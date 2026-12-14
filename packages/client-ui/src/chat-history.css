@@ -34,16 +34,13 @@ button.bubble.chat-history-card:focus-visible {
   padding: 0;
   overflow: hidden;
 }
-.chat-history-heading {
+.chat-history-dialog > .modal-header.chat-history-heading {
   flex: none;
   margin: 0;
   padding: 16px 16px 12px 20px;
   border-bottom: 1px solid var(--line);
 }
-.chat-history-heading h2 {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
+.chat-history-heading .modal-header-title {
   overflow: hidden;
   font-size: 16px;
   white-space: nowrap;

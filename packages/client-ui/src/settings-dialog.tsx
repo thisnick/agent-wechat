@@ -5,7 +5,8 @@ import { DesktopPreferences } from "./desktop-ui.tsx";
 import { LocalCacheSettings } from "./local-cache-settings.tsx";
 import type { Connection } from "./connection.ts";
 import type { Account, HubSession, SessionState } from "./session.ts";
-import { Button, LanguageSelect } from "./ui.tsx";
+import { LanguageSelect } from "./ui.tsx";
+import { ModalHeader } from "./primitives/modal-header.tsx";
 import { AccountSettings } from "./account-settings.tsx";
 import { router } from "./router.ts";
 import type { ViewRoute } from "./routes.ts";
@@ -47,10 +48,7 @@ export function SettingsDialog({
   return (
     <div className="overlay-backdrop" onClick={() => router.up(view)}>
       <section className="modal settings-modal" role="dialog" aria-modal="true" aria-label={t("main.settings")} onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head">
-          <h2>{t("main.settings")}</h2>
-          <Button icon="close" label={t("main.closeSettings")} onClick={() => router.up(view)} />
-        </div>
+        <ModalHeader title={t("main.settings")} onClose={() => router.up(view)} closeLabel={t("main.closeSettings")} />
         <div className="modal-body">
           <label className="setting">
             {t("main.appearance")}

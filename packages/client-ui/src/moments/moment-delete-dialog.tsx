@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
+import { ModalHeader } from "../primitives/modal-header.tsx";
 import { isMomentNotFoundError, momentErrorMessage } from "./moment-errors.ts";
 
 export type DeleteMomentOutcome = {
@@ -80,7 +81,7 @@ export function MomentDeleteDialog({
         if (!busy) onClose();
       }}
     >
-      <h2 id={headingId}>{t("moments.deletePostTitle")}</h2>
+      <ModalHeader title={t("moments.deletePostTitle")} titleId={headingId} />
       <p id={descriptionId} className="moments-delete-copy">
         {t("moments.deletePostBody")}
       </p>

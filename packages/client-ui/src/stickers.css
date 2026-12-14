@@ -38,9 +38,7 @@
 .sticker-modal { width: min(620px, calc(100vw - 28px)); max-height: min(720px, calc(100dvh - 40px)); border: 1px solid var(--line, #dbe4df); border-radius: 20px; padding: 0; color: var(--ink, #23312d); background: var(--surface, #fff); box-shadow: 0 24px 80px #14291d33; }
 .sticker-modal::backdrop { background: #162d2345; backdrop-filter: blur(3px); }
 .sticker-modal-body { padding: 22px; }
-.sticker-modal header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.sticker-modal h2 { margin: 0 0 8px; font-size: 20px; }
-.sticker-modal header p { margin: 0 0 12px; font-size: 13px; color: var(--muted, #6b7b70); }
+.sticker-modal .modal-header { margin-bottom: 12px; }
 .sticker-browser-tabs { display: flex; gap: 5px; margin: 12px 0; }
 .sticker-pack-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0; }
 .sticker-pack-card { display: flex; align-items: center; text-align: left; gap: 12px; padding: 12px; border: 1px solid var(--line, #dbe4df); background: transparent; color: inherit; border-radius: 12px; cursor: pointer; }

@@ -6,6 +6,7 @@ import { HubAvatar } from "../avatars.tsx";
 import { t } from "../i18n.ts";
 import { inventory, readableError } from "../session.ts";
 import { Button, Icon } from "../ui.tsx";
+import { ModalHeader } from "../primitives/modal-header.tsx";
 import { offerKey, type CallController } from "./call-controller.ts";
 import { localVideoFrameLayout, type LocalPreviewSurface, type LocalVideoDimensions, type RemoteVideoFrame } from "./media-backend.ts";
 
@@ -616,10 +617,11 @@ export function GroupCallPickerModal({
       }}
     >
       <section className="modal new-chat call-picker-modal" onClick={(event) => event.stopPropagation()}>
-        <div className="modal-head">
-          <h2>{mode === "start" ? t("calls.startGroupCallTitle", { name: groupName }) : t("calls.inviteMembersTitle")}</h2>
-          <Button icon="close" label={t("calls.close")} onClick={onClose} />
-        </div>
+        <ModalHeader
+          title={mode === "start" ? t("calls.startGroupCallTitle", { name: groupName }) : t("calls.inviteMembersTitle")}
+          onClose={onClose}
+          closeLabel={t("calls.close")}
+        />
 
         {mode === "start" && (
           <div className="new-chat-tabs" role="tablist" aria-label={t("calls.callMode")}>
