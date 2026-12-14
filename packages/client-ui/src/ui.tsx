@@ -369,7 +369,7 @@ export function Welcome({ children, simulator, topActions }: { children: ReactNo
       <Story />
       <section className="onboarding-main">
         <header className="onboarding-top">
-          {simulator ? <span className="demo-tag">{t("ui.simulator")}</span> : <span />}
+          {simulator ? <span className="demo-tag">{t("ui.simulator")}</span> : topActions ? <span /> : null}
           {topActions}
         </header>
         <div className="onboarding-center">{children}</div>
