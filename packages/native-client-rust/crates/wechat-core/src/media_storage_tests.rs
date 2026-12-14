@@ -763,3 +763,90 @@ fn unsupported_readback_send_keeps_upload_in_use_for_reuse() {
         source.id
     );
 }
+
+#[test]
+fn accepted_grouped_image_send_projects_media_group_into_profile() {
+    let (_dir, core) = profile_core();
+    let png_bytes = send::tests::png(16);
+    let uploaded_media = |quality: MediaQuality, bytes: &[u8], tag: &str| UploadedMedia {
+        descriptor: MediaDescriptor {
+            file_id: format!("synthetic-group-{tag}"),
+            aes_key: vec![4; 16],
+            quality,
+            expected_bytes: Some(bytes.len() as u64),
+            expected_md5: Some(hex_string(&wechat_protocol::crypto::md5(bytes))),
+            strict_size: true,
+            expires_at: None,
+        },
+        plaintext_bytes: bytes.len() as u32,
+        md5: hex_string(&wechat_protocol::crypto::md5(bytes)),
+        sha256: digest(bytes),
+        file_name: "set.png".into(),
+        width: Some(16),
+        height: Some(16),
+    };
+    let project_image =
+        |job_id: &str, server_id: &str, group: Option<wechat_protocol::media_send::MediaGroup>| {
+            let source = core
+                .upload_source("one", "set.png", "image/png", &png_bytes)
+                .unwrap();
+            let (orig, std_img, thumb) = image_variants(
+                &png_bytes,
+                None,
+                None,
+                ImageVariantSizing::default(),
+                ImageSendQuality::default(),
+            )
+            .unwrap();
+            let mut plan = tests::file_plan();
+            plan.request.kind = MediaKind::Image;
+            plan.request.source_id = source.id.clone();
+            plan.uploaded_file = None;
+            plan.uploaded_image = Some(ImageUploadReceipt {
+                uploaded: UploadedImage {
+                    original: Some(uploaded_media(MediaQuality::Original, &orig, job_id)),
+                    standard: uploaded_media(MediaQuality::Standard, &std_img, job_id),
+                    thumbnail: uploaded_media(MediaQuality::Thumbnail, &thumb, job_id),
+                },
+                unadvertised_original: None,
+            });
+            plan.media_group = group;
+            tests::plan_job(&core, job_id, &plan);
+            let mut row = core.store.media_job("one", job_id).unwrap();
+            row.state = "accepted".into();
+            row.data = json!({
+                "sourceId": source.id,
+                "threadId": "filehelper",
+                "serverMessageId": server_id,
+            });
+            core.store.save_media_job("one", &row).unwrap();
+            core.project_media_send_receipts("one", job_id).unwrap();
+        };
+
+    let group_uuid = uuid::Uuid::parse_str("0b7f3c1e-5d2a-4c8e-9f61-2a4b6c8d0e1f").unwrap();
+    let group = wechat_protocol::media_send::MediaGroup::new(group_uuid, 3)
+        .unwrap()
+        .with_media_expire_at(1_701_209_600);
+    project_image("send-grouped", "9000000000000000010", Some(group));
+    project_image("send-plain", "9000000000000000011", None);
+
+    let messages = core.messages("one", "filehelper", None, None).unwrap();
+    let items = messages["items"].as_array().unwrap();
+    let grouped = items
+        .iter()
+        .find(|m| m["serverId"] == "9000000000000000010")
+        .expect("grouped outgoing message");
+    assert_eq!(
+        grouped["mediaGroup"],
+        json!({
+            "id": group_uuid.to_string(),
+            "count": 3,
+            "type": 1,
+        })
+    );
+    let plain = items
+        .iter()
+        .find(|m| m["serverId"] == "9000000000000000011")
+        .expect("plain outgoing message");
+    assert!(plain.get("mediaGroup").is_none());
+}
