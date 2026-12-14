@@ -84,7 +84,7 @@ impl HeldCdn {
         ensure!(*released, "synthetic transfer timed out");
         Ok(())
     }
-    fn release(&self) {
+    pub(in crate::media) fn release(&self) {
         *self.released.0.lock().unwrap() = true;
         self.released.1.notify_all();
     }

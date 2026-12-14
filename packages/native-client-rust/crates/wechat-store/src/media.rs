@@ -662,8 +662,9 @@ impl Store {
     pub fn cancel_media_job(&self, account: &str, id: &str) -> Result<MediaJobRecord> {
         self.control(account,|db|{
             let tx=db.transaction()?;let old=read_job(&tx,id)?;
+            if old.kind=="send_batch" {let row=batch::cancel_media_batch(&tx,account,&old)?;tx.commit()?;return Ok(row);}
             if !matches!(old.state.as_str(),"available"|"accepted"|"partial"|"expired"|"unsupported"|"needs_review") {
-                tx.execute("UPDATE media_jobs SET cancel_requested=1,state=CASE WHEN state='queued' THEN 'cancelled' ELSE state END,retryable=CASE WHEN kind IN ('download','sticker_prepare','send_batch') THEN 1 ELSE retryable END,updated_at=?2 WHERE id=?1",params![id,chrono::Utc::now().to_rfc3339()])?;
+                tx.execute("UPDATE media_jobs SET cancel_requested=1,state=CASE WHEN state='queued' THEN 'cancelled' ELSE state END,retryable=CASE WHEN kind IN ('download','sticker_prepare') THEN 1 ELSE retryable END,updated_at=?2 WHERE id=?1",params![id,chrono::Utc::now().to_rfc3339()])?;
             }
             let row=read_job(&tx,id)?;if job_changed(&old,&row){job_event(&tx,account,&row)?;}
             tx.commit()?;Ok(row)
@@ -739,6 +740,7 @@ impl Store {
                      error_code='worker_interrupted',updated_at=?1 WHERE state='running'",
                     [&now],
                 )?;
+                batch::cancel_recovered_batch_children(&tx, account, &ids, &now)?;
             }
             for id in &ids {job_event(&tx,account,&read_job(&tx,id)?)?;}
             tx.commit()?;Ok(ids.len())

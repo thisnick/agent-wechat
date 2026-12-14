@@ -1,8 +1,31 @@
 //! A batch sends its items one after another as their own send jobs, carries one set on every
 //! item when asked, continues past a failed item and, on retry, sends again only the items that
 //! can be retried.
-use super::super::send::tests::{connected, png, HeldCdn};
+use super::super::send::tests::{connected, png, HeldCdn, Hold};
 use super::*;
+
+fn logout_operation(id: &str) -> wechat_store::Operation {
+    let stamp = chrono::Utc::now().to_rfc3339();
+    wechat_store::Operation {
+        id: id.into(),
+        account_id: "one".into(),
+        kind: "logout".into(),
+        state: "queued".into(),
+        result: json!({}),
+        created_at: stamp.clone(),
+        updated_at: stamp,
+    }
+}
+
+fn simulate_relogin(core: &Core) {
+    core.store.clear_runtime("one", "logged-out").unwrap();
+    core.store
+        .put_runtime("one", "desired", b"connected")
+        .unwrap();
+    core.store
+        .mark_validated_if_active("one", &core.ownership_generation)
+        .unwrap();
+}
 
 fn image(core: &Core, name: &str) -> MediaBatchItem {
     let source = core
@@ -324,25 +347,234 @@ async fn a_batch_cancelled_by_logout_is_not_sent_again() {
     let job = core
         .send_media_batch("one", "fenced", batch(items, true))
         .unwrap();
-    let stamp = chrono::Utc::now().to_rfc3339();
     core.store
-        .begin_logout(
-            &wechat_store::Operation {
-                id: "logout-test".into(),
-                account_id: "one".into(),
-                kind: "logout".into(),
-                state: "queued".into(),
-                result: json!({}),
-                created_at: stamp.clone(),
-                updated_at: stamp,
-            },
-            b"logout-epoch",
-        )
+        .begin_logout(&logout_operation("logout-test"), b"logout-epoch")
         .unwrap();
     let cancelled = core.media_job("one", &job.id).unwrap();
     assert_eq!(cancelled.state, "cancelled");
+    assert!(!cancelled.retryable);
+    // Cancelling a logout-cancelled batch again must not make it retryable.
+    assert!(!core.cancel_media_job("one", &job.id).unwrap().retryable);
     let error = core.retry_media_job("one", &job.id).unwrap_err();
     assert!(codes::MEDIA_JOB_NOT_RETRYABLE.is(&error), "{error:#}");
+    assert_eq!(submissions(&cdn), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_running_batch_stopped_by_logout_does_not_resume_after_login() {
+    let (_dir, core, cdn, starts) = connected(Some(Hold::Upload), png(2));
+    let items = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
+    let job = core
+        .send_media_batch("one", "logout-running", batch(items, true))
+        .unwrap();
+    assert_eq!(
+        starts.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Hold::Upload
+    );
+    assert_eq!(core.media_job("one", &job.id).unwrap().state, "running");
+    core.store
+        .begin_logout(&logout_operation("logout-running"), b"epoch-after-run")
+        .unwrap();
+    cdn.release();
+    let done = ended(&core, &job.id).await;
+    assert_eq!(done.state, "needs_review");
+    assert!(!done.retryable);
+    assert!(done.cancel_requested);
+    let outcome = result(&done);
+    assert_eq!(outcome.items[0].state, MediaBatchItemState::NeedsReview);
+    for item in &outcome.items[1..] {
+        assert_eq!(item.state, MediaBatchItemState::Cancelled);
+        assert_eq!(item.reason.as_deref(), Some(LOGOUT_BEFORE_SUBMISSION));
+        assert!(!item.retryable);
+    }
+    simulate_relogin(&core);
+    assert_eq!(core.resume_media_jobs().unwrap(), 0);
+    assert_eq!(submissions(&cdn), 0);
+    let error = core.retry_media_job("one", &job.id).unwrap_err();
+    assert!(codes::MEDIA_JOB_NOT_RETRYABLE.is(&error), "{error:#}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_batch_fenced_by_logout_epoch_ends_cancelled_after_restart_and_login() {
+    let (_dir, core, cdn, _) = connected(None, png(2));
+    core.store
+        .put_runtime("one", "desired", b"disconnected")
+        .unwrap();
+    let items = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
+    let job = core
+        .send_media_batch("one", "logout-restart", batch(items, true))
+        .unwrap();
+    // Simulate logout while the batch was running, followed by a crash before it could finish.
+    assert!(core.store.claim_media_job("one", &job.id).unwrap());
+    core.store
+        .begin_logout(&logout_operation("logout-restart"), b"epoch-restarted")
+        .unwrap();
+    core.store.recover_media_jobs("one").unwrap();
+    assert_eq!(core.media_job("one", &job.id).unwrap().state, "queued");
+    // A subsequent login clears `logged-out`, leaving only the rotated `logout-epoch`.
+    simulate_relogin(&core);
+    assert_eq!(core.resume_media_jobs().unwrap(), 1);
+    let done = ended(&core, &job.id).await;
+    assert_eq!(done.state, "cancelled");
+    assert_eq!(done.reason.as_deref(), Some(LOGOUT_BEFORE_SUBMISSION));
+    assert!(!done.retryable);
+    for item in result(&done).items {
+        assert_eq!(item.state, MediaBatchItemState::Cancelled);
+        assert_eq!(item.reason.as_deref(), Some(LOGOUT_BEFORE_SUBMISSION));
+        assert!(!item.retryable);
+    }
+    assert_eq!(submissions(&cdn), 0);
+    let error = core.retry_media_job("one", &job.id).unwrap_err();
+    assert!(codes::MEDIA_JOB_NOT_RETRYABLE.is(&error), "{error:#}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancelled_batch_cannot_be_retried_after_logout_and_login() {
+    let (_dir, core, cdn, _) = connected(None, png(2));
+    core.store
+        .put_runtime("one", "desired", b"disconnected")
+        .unwrap();
+    let items = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
+    let job = core
+        .send_media_batch("one", "cancel-then-logout", batch(items, true))
+        .unwrap();
+    let cancelled = core.cancel_media_job("one", &job.id).unwrap();
+    assert_eq!(cancelled.state, "cancelled");
+    assert!(cancelled.retryable);
+    core.store
+        .begin_logout(&logout_operation("logout-after-cancel"), b"epoch-new")
+        .unwrap();
+    simulate_relogin(&core);
+    let error = core.retry_media_job("one", &job.id).unwrap_err();
+    assert!(codes::MEDIA_JOB_NOT_RETRYABLE.is(&error), "{error:#}");
+    assert_eq!(submissions(&cdn), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelling_a_queued_batch_also_cancels_its_existing_child_job() {
+    let (_dir, core, cdn, _) = connected(None, png(2));
+    core.store
+        .put_runtime("one", "desired", b"disconnected")
+        .unwrap();
+    let items: Vec<_> = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
+    let job = core
+        .send_media_batch("one", "queued-with-child", batch(items.clone(), true))
+        .unwrap();
+    let mut row = core.store.media_job("one", &job.id).unwrap();
+    let plan: BatchPlan = serde_json::from_slice(
+        &core
+            .vault
+            .open_record("one", &format!("media-job:{}", job.id), &row.payload)
+            .unwrap(),
+    )
+    .unwrap();
+    // Simulate a running batch that created item 0's child job before restarting while suspended.
+    assert!(core.store.claim_media_job("one", &job.id).unwrap());
+    let first_child = core
+        .send_media_in_group(
+            "one",
+            &format!("__batch:{}:0", job.id),
+            items[0].send_request("filehelper"),
+            plan.media_group,
+        )
+        .unwrap();
+    assert!(core.store.claim_media_job("one", &first_child.id).unwrap());
+    let mut batch_result = result(&job);
+    batch_result.items[0].job_id = Some(first_child.id.clone());
+    batch_result.items[0].state = MediaBatchItemState::Sending;
+    row = core.store.media_job("one", &job.id).unwrap();
+    row.data["result"] = serde_json::to_value(&batch_result).unwrap();
+    core.store.save_media_job("one", &row).unwrap();
+    core.store.recover_media_jobs("one").unwrap();
+    assert_eq!(core.media_job("one", &job.id).unwrap().state, "queued");
+    assert_eq!(
+        core.media_job("one", &first_child.id).unwrap().state,
+        "queued"
+    );
+
+    let cancelled = core.cancel_media_job("one", &job.id).unwrap();
+    assert_eq!(cancelled.state, "cancelled");
+    assert!(cancelled.retryable);
+    assert_eq!(
+        core.media_job("one", &first_child.id).unwrap().state,
+        "cancelled"
+    );
+    let outcome = result(&cancelled);
+    for item in &outcome.items {
+        assert_eq!(item.state, MediaBatchItemState::Cancelled);
+        assert!(item.retryable);
+    }
+    assert_eq!(
+        outcome.items[0].job_id.as_deref(),
+        Some(first_child.id.as_str())
+    );
+
+    // Bringing the network up must not let the cancelled child send on its own.
+    core.store
+        .put_runtime("one", "desired", b"connected")
+        .unwrap();
+    assert_eq!(core.resume_media_jobs().unwrap(), 0);
+    assert_eq!(submissions(&cdn), 0);
+    assert_eq!(
+        core.media_job("one", &first_child.id).unwrap().state,
+        "cancelled"
+    );
+
+    // Retrying the batch sends all three items under the same set, reusing item 0's child job.
+    assert_eq!(
+        core.retry_media_job("one", &job.id).unwrap().state,
+        "queued"
+    );
+    let done = ended(&core, &job.id).await;
+    assert_eq!(done.state, "accepted");
+    assert_eq!(submissions(&cdn), 3);
+    assert_eq!(child(&core, &job.id, 0).id, first_child.id);
+    assert_eq!(child(&core, &job.id, 0).attempts, 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recovering_a_cancelled_running_batch_also_cancels_its_child() {
+    let (_dir, core, cdn, _) = connected(None, png(2));
+    core.store
+        .put_runtime("one", "desired", b"disconnected")
+        .unwrap();
+    let items: Vec<_> = (0..2).map(|n| image(&core, &format!("{n}.png"))).collect();
+    let job = core
+        .send_media_batch("one", "recover-cancel", batch(items.clone(), false))
+        .unwrap();
+    assert!(core.store.claim_media_job("one", &job.id).unwrap());
+    let first_child = core
+        .send_media_in_group(
+            "one",
+            &format!("__batch:{}:0", job.id),
+            items[0].send_request("filehelper"),
+            None,
+        )
+        .unwrap();
+    assert!(core.store.claim_media_job("one", &first_child.id).unwrap());
+    // Cancel the running batch: both batch and running child get cancel_requested=1 immediately.
+    core.cancel_media_job("one", &job.id).unwrap();
+    assert_eq!(core.media_job("one", &job.id).unwrap().state, "running");
+    assert!(
+        core.media_job("one", &first_child.id)
+            .unwrap()
+            .cancel_requested
+    );
+    // Simulate a crash before the workers exit.
+    core.store.recover_media_jobs("one").unwrap();
+    let recovered = core.media_job("one", &job.id).unwrap();
+    assert_eq!(recovered.state, "cancelled");
+    assert_eq!(
+        core.media_job("one", &first_child.id).unwrap().state,
+        "cancelled"
+    );
+    for item in result(&recovered).items {
+        assert_eq!(item.state, MediaBatchItemState::Cancelled);
+    }
+    core.store
+        .put_runtime("one", "desired", b"connected")
+        .unwrap();
+    assert_eq!(core.resume_media_jobs().unwrap(), 0);
     assert_eq!(submissions(&cdn), 0);
 }
 
@@ -357,13 +589,13 @@ async fn a_batch_asked_to_stop_is_not_paused() {
         .send_media_batch("one", "stop", batch(items, false))
         .unwrap();
     assert!(core.store.claim_media_job("one", &job.id).unwrap());
-    assert!(core.store.pause_media_batch("one", &job.id).unwrap());
+    assert!(core.store.pause_media_batch("one", &job.id, None).unwrap());
     assert_eq!(core.media_job("one", &job.id).unwrap().state, "queued");
     // A cancel that reaches a running batch before its pause leaves it running, so the batch
     // itself records how it ended instead of waiting queued for a claim that never comes.
     assert!(core.store.claim_media_job("one", &job.id).unwrap());
     core.store.cancel_media_job("one", &job.id).unwrap();
-    assert!(!core.store.pause_media_batch("one", &job.id).unwrap());
+    assert!(!core.store.pause_media_batch("one", &job.id, None).unwrap());
     assert_eq!(core.media_job("one", &job.id).unwrap().state, "running");
 }
 
@@ -425,7 +657,7 @@ async fn an_ending_batch_waits_for_the_message_of_its_last_item() {
             retryable: false,
         }],
     };
-    core.await_item_messages("one", &mut result, &AtomicBool::new(false))
+    core.await_item_messages("one", &mut result, &AtomicBool::new(false), false)
         .await
         .unwrap();
     writer.await.unwrap();

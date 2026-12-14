@@ -54,7 +54,7 @@ pub(crate) struct MessageSendArgs {
     pub(crate) media: MediaArgs,
     /// Show three or more --image and --video files together as one set in the chat, as
     /// WeChat's option to show photos merged after sending does.
-    #[arg(long)]
+    #[arg(long, requires = "media", conflicts_with = "payload")]
     pub(crate) as_set: bool,
     /// Send this file as an attachment.
     #[arg(long, group = "payload")]
@@ -177,17 +177,24 @@ const MEDIA_FLAGS: [(&str, wechat_core::MediaKind, &str); 2] = [
 
 impl clap::Args for MediaArgs {
     fn augment_args(command: clap::Command) -> clap::Command {
-        MEDIA_FLAGS.iter().fold(command, |command, (id, _, help)| {
-            command.arg(
-                clap::Arg::new(*id)
-                    .long(*id)
-                    .value_name("PATH")
-                    .action(clap::ArgAction::Append)
-                    .value_parser(clap::value_parser!(PathBuf))
-                    .conflicts_with("payload")
-                    .help(*help),
+        MEDIA_FLAGS
+            .iter()
+            .fold(command, |command, (id, _, help)| {
+                command.arg(
+                    clap::Arg::new(*id)
+                        .long(*id)
+                        .value_name("PATH")
+                        .action(clap::ArgAction::Append)
+                        .value_parser(clap::value_parser!(PathBuf))
+                        .conflicts_with("payload")
+                        .help(*help),
+                )
+            })
+            .group(
+                clap::ArgGroup::new("media")
+                    .args(["image", "video"])
+                    .multiple(true),
             )
-        })
     }
     fn augment_args_for_update(command: clap::Command) -> clap::Command {
         Self::augment_args(command)
@@ -272,6 +279,26 @@ mod tests {
             let flags = ["--image", "a.jpg", other[0], other[1]];
             assert!(send_args(&flags).is_err(), "{other:?}");
         }
+        // `--as-set` requires at least one `--image` or `--video` and rejects other payloads.
+        for bad in [
+            vec!["--as-set"],
+            vec!["--text", "hi", "--as-set"],
+            vec!["--pat", "alice", "--as-set"],
+            vec![
+                "--music",
+                "https://example.invalid/s",
+                "--title",
+                "Song",
+                "--as-set",
+            ],
+            vec!["--file", "d.txt", "--as-set"],
+            vec!["--voice", "e.wav", "--as-set"],
+        ] {
+            assert!(send_args(&bad).is_err(), "{bad:?}");
+        }
+        assert!(send_args(&["--video", "a.mp4", "--as-set"]).is_ok());
+        assert!(send_args(&["--text", "hi"]).is_ok());
+        assert!(send_args(&["--pat", "alice"]).is_ok());
     }
 
     #[test]
