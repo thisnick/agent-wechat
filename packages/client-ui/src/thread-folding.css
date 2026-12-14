@@ -177,6 +177,12 @@
   padding-right: 88px;
 }
 
+@media (pointer: coarse) {
+  .fold-detail-setting {
+    gap: 10px;
+  }
+}
+
 @media (max-width: 720px), (pointer: coarse), (hover: none) {
   /* Keep two 44px quick actions on touch rows; Pin remains in the menu and Details. */
   .chat-row-frame.has-three-actions .thread-row-pin {

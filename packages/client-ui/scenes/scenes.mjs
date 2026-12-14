@@ -854,7 +854,7 @@ export const scenes = [
     actions: async ({ page, expect }) => {
       await page.getByRole("button", { name: "Desktop settings" }).click();
       await expect(page.getByRole("heading", { name: "Desktop settings" })).toBeVisible();
-      await expect(page.getByRole("checkbox", { name: "Keep this device’s hub running" })).toBeVisible();
+      await expect(page.getByRole("switch", { name: "Keep this device’s hub running" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Stop leftover hub" })).toBeVisible();
     },
   },

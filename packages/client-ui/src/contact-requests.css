@@ -441,24 +441,6 @@
   background: var(--accent-soft);
   border-color: var(--accent-ink);
 }
-.contact-privacy-fields input {
-  accent-color: var(--accent-ink);
-}
-.contact-moments-options {
-  margin-top: 10px;
-}
-.contact-moments-options label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 11px 2px;
-  font-size: 14px;
-}
-.contact-moments-options input {
-  width: 17px;
-  height: 17px;
-  cursor: pointer;
-}
 .contact-privacy-fields:disabled {
   opacity: 0.6;
 }
@@ -569,10 +551,6 @@
 .contact-access-options label:has(input:checked) { background: var(--surface); border-color: var(--line); }
 .contact-access-options input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .contact-access-options label:has(input:focus-visible) { outline: 2px solid var(--accent-ink); }
-.contact-moments-options input { appearance: none; position: relative; width: 34px; height: 20px; border-radius: 12px; background: var(--line); }
-.contact-moments-options input::before { content: ''; position: absolute; width: 14px; height: 14px; left: 3px; top: 3px; border-radius: 50%; background: var(--surface); }
-.contact-moments-options input:checked { background: var(--accent-ink); }
-.contact-moments-options input:checked::before { left: 17px; }
 
 .omni-result-copy time { color: var(--muted); font-size: 11px; }
 .omni-load-more { display: block; margin: 6px 10px 12px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--muted); cursor: pointer; }

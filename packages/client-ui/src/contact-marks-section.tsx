@@ -2,6 +2,7 @@ import { useId, useState, type ReactNode, type RefObject } from "react";
 import { t } from "./i18n.ts";
 import type { ContactPrivacy } from "./contact-privacy.ts";
 import { InfoPopover } from "./info-popover.tsx";
+import { Switch } from "./primitives/switch.tsx";
 
 /**
  * Friend & request controls inside `ContactCard`:
@@ -125,37 +126,26 @@ export function ContactMarksSection({
                     <label htmlFor={`${remarkFieldId}-chats-only`}>{t("contactsUi.chatsOnly")}</label>
                     <InfoPopover label={t("contactsUi.aboutChatsOnly")}>{t("contactsUi.chatsOnlyPopover")}</InfoPopover>
                   </span>
-                  <input
-                    id={`${remarkFieldId}-chats-only`}
-                    type="checkbox"
-                    role="switch"
-                    aria-checked={privacy.chatsOnly}
-                    checked={privacy.chatsOnly}
-                    onChange={(e) => onPrivacyChange({ ...privacy, chatsOnly: e.target.checked })}
-                  />
+                  <Switch id={`${remarkFieldId}-chats-only`} checked={privacy.chatsOnly} onChange={(chatsOnly) => onPrivacyChange({ ...privacy, chatsOnly })} />
                 </div>
                 {!privacy.chatsOnly && (
                   <>
-                    <label className="contact-switch-row">
-                      <span>{t("contactsUi.hideMyPosts")}</span>
-                      <input
-                        type="checkbox"
-                        role="switch"
-                        aria-checked={privacy.hideMyPosts}
+                    <div className="contact-switch-row">
+                      <label htmlFor={`${remarkFieldId}-hide-my-posts`}>{t("contactsUi.hideMyPosts")}</label>
+                      <Switch
+                        id={`${remarkFieldId}-hide-my-posts`}
                         checked={privacy.hideMyPosts}
-                        onChange={(e) => onPrivacyChange({ ...privacy, hideMyPosts: e.target.checked })}
+                        onChange={(hideMyPosts) => onPrivacyChange({ ...privacy, hideMyPosts })}
                       />
-                    </label>
-                    <label className="contact-switch-row">
-                      <span>{t("contactsUi.hideTheirPosts")}</span>
-                      <input
-                        type="checkbox"
-                        role="switch"
-                        aria-checked={privacy.hideTheirPosts}
+                    </div>
+                    <div className="contact-switch-row">
+                      <label htmlFor={`${remarkFieldId}-hide-their-posts`}>{t("contactsUi.hideTheirPosts")}</label>
+                      <Switch
+                        id={`${remarkFieldId}-hide-their-posts`}
                         checked={privacy.hideTheirPosts}
-                        onChange={(e) => onPrivacyChange({ ...privacy, hideTheirPosts: e.target.checked })}
+                        onChange={(hideTheirPosts) => onPrivacyChange({ ...privacy, hideTheirPosts })}
                       />
-                    </label>
+                    </div>
                   </>
                 )}
               </div>
@@ -167,16 +157,14 @@ export function ContactMarksSection({
                 <span className="contact-section-label">{t("contactsUi.privacy")}</span>
               </legend>
               <div className="contact-switch-list">
-                <label className="contact-switch-row">
-                  <span>{t("contactsUi.hideTheirPosts")}</span>
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    aria-checked={privacy.hideTheirPosts}
+                <div className="contact-switch-row">
+                  <label htmlFor={`${remarkFieldId}-wecom-hide-their-posts`}>{t("contactsUi.hideTheirPosts")}</label>
+                  <Switch
+                    id={`${remarkFieldId}-wecom-hide-their-posts`}
                     checked={privacy.hideTheirPosts}
-                    onChange={(e) => onPrivacyChange({ chatsOnly: false, hideMyPosts: false, hideTheirPosts: e.target.checked })}
+                    onChange={(hideTheirPosts) => onPrivacyChange({ chatsOnly: false, hideMyPosts: false, hideTheirPosts })}
                   />
-                </label>
+                </div>
               </div>
             </fieldset>
           )}
@@ -195,16 +183,13 @@ export function ContactMarksSection({
               <label htmlFor={`${remarkFieldId}-block`}>{t("contactsUi.block")}</label>
               {blockStatus}
             </span>
-            <input
+            <Switch
               id={`${remarkFieldId}-block`}
-              type="checkbox"
-              role="switch"
-              aria-checked={blocked || confirmBlock}
-              className="contact-switch-destructive"
+              tone="destructive"
               disabled={locked}
               checked={blocked || confirmBlock}
-              onChange={(e) => {
-                if (e.target.checked) {
+              onChange={(nextChecked) => {
+                if (nextChecked) {
                   setConfirmBlock(true);
                 } else if (confirmBlock && !blocked) {
                   setConfirmBlock(false);
