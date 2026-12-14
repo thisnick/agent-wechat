@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Check, Plus, Tag } from "lucide-react";
 import type { Favorite, FavoriteSummary, FavoriteTag, FavoriteTagName } from "@agent-wechat/shared";
 import { t } from "../i18n.ts";
+import { Dialog } from "../primitives/dialog.tsx";
 import { ModalHeader } from "../primitives/modal-header.tsx";
 import { readableError } from "../session.ts";
 import { useDismissableLayer } from "../use-dismissable-layer.ts";
@@ -156,7 +156,6 @@ export function CreateTagDialog({
   onCreate: (itemId: number, name: string) => Promise<void>;
   onClose: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const headingId = useId();
   const [name, setName] = useState("");
@@ -166,17 +165,6 @@ export function CreateTagDialog({
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    const focused = document.activeElement;
-    dialog?.showModal();
-    inputRef.current?.focus();
-    return () => {
-      dialog?.close();
-      if (focused instanceof HTMLElement && focused.isConnected) focused.focus();
-    };
-  }, []);
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -197,16 +185,8 @@ export function CreateTagDialog({
     }
   }
 
-  return createPortal(
-    <dialog
-      ref={dialogRef}
-      className="modal fav-modal"
-      aria-labelledby={headingId}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onClose();
-      }}
-    >
+  return (
+    <Dialog className="modal fav-modal" size="sm" labelledBy={headingId} initialFocusRef={inputRef} closeDisabled={busy} onClose={onClose}>
       <ModalHeader title={t("favorites.newTagTitle")} titleId={headingId} />
       <p className="fav-modal-copy">{t("favorites.newTagDescription")}</p>
       <form onSubmit={(event) => void handleSubmit(event)}>
@@ -249,8 +229,7 @@ export function CreateTagDialog({
           </button>
         </div>
       </form>
-    </dialog>,
-    document.body,
+    </Dialog>
   );
 }
 
@@ -266,23 +245,11 @@ export function RenameTagDialog({
   onRename: (tagId: number, name: string) => Promise<void>;
   onClose: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const headingId = useId();
   const [name, setName] = useState(tag.name);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    const focused = document.activeElement;
-    dialog?.showModal();
-    inputRef.current?.focus();
-    return () => {
-      dialog?.close();
-      if (focused instanceof HTMLElement && focused.isConnected) focused.focus();
-    };
-  }, []);
 
   const validation = validateFavoriteTagName(name, allTags, tag);
 
@@ -304,16 +271,8 @@ export function RenameTagDialog({
     }
   }
 
-  return createPortal(
-    <dialog
-      ref={dialogRef}
-      className="modal fav-modal"
-      aria-labelledby={headingId}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onClose();
-      }}
-    >
+  return (
+    <Dialog className="modal fav-modal" size="sm" labelledBy={headingId} initialFocusRef={inputRef} closeDisabled={busy} onClose={onClose}>
       <ModalHeader title={t("favorites.renameTagTitle")} titleId={headingId} />
       <form onSubmit={(event) => void handleSubmit(event)}>
         <label className="field">
@@ -352,8 +311,7 @@ export function RenameTagDialog({
           </button>
         </div>
       </form>
-    </dialog>,
-    document.body,
+    </Dialog>
   );
 }
 
@@ -375,23 +333,11 @@ export function ConfirmFavoriteActionDialog({
   onConfirm: () => Promise<void> | void;
   onClose: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const headingId = useId();
   const descriptionId = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    const focused = document.activeElement;
-    dialog?.showModal();
-    cancelRef.current?.focus();
-    return () => {
-      dialog?.close();
-      if (focused instanceof HTMLElement && focused.isConnected) focused.focus();
-    };
-  }, []);
 
   async function handleConfirm() {
     if (busy) return;
@@ -406,16 +352,15 @@ export function ConfirmFavoriteActionDialog({
     }
   }
 
-  return createPortal(
-    <dialog
-      ref={dialogRef}
+  return (
+    <Dialog
       className="modal fav-modal"
-      aria-labelledby={headingId}
-      aria-describedby={descriptionId}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onClose();
-      }}
+      size="sm"
+      labelledBy={headingId}
+      describedBy={descriptionId}
+      initialFocusRef={cancelRef}
+      closeDisabled={busy}
+      onClose={onClose}
     >
       <ModalHeader title={title} titleId={headingId} />
       <p id={descriptionId} className="fav-modal-copy">
@@ -434,7 +379,6 @@ export function ConfirmFavoriteActionDialog({
           {busy ? (busyLabel ?? t("favorites.deleting")) : confirmLabel}
         </button>
       </div>
-    </dialog>,
-    document.body,
+    </Dialog>
   );
 }

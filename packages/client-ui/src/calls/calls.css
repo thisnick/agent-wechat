@@ -309,20 +309,6 @@
   padding: 0 22px 10px;
 }
 
-dialog.call-picker-dialog {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  max-width: min(460px, calc(100vw - 24px));
-  width: 100%;
-  overflow: visible;
-}
-
-dialog.call-picker-dialog::backdrop {
-  background: #0000005c;
-  backdrop-filter: blur(4px);
-}
-
 /* Header Return pill when a call is popped out */
 .call-return-chip {
   display: inline-flex;

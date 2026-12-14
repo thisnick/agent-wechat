@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, useId } from "react";
-import { createPortal } from "react-dom";
 import { NativeApiError } from "@agent-wechat/shared";
 import { MediaDownloadSettings } from "./media-download-settings.tsx";
 import { AccountNotifications } from "./account-notifications.tsx";
+import { Dialog } from "./primitives/dialog.tsx";
 import { CloseButton } from "./ui.tsx";
 import { canRemoveProfile, profileRemovalName } from "./profile-removal.ts";
 import type { Connection } from "./connection.ts";
@@ -249,36 +249,18 @@ export function ProfileDialog({
   removed: () => void;
   signedIn: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const title = useId();
-  useEffect(() => {
-    const target = dialog.current;
-    const focus = document.activeElement;
-    target?.showModal();
-    return () => {
-      target?.close();
-      if (focus instanceof HTMLElement && focus.isConnected) focus.focus();
-    };
-  }, []);
-  return createPortal(
-    <dialog
-      ref={dialog}
-      className="modal recall-confirm profile-dialog"
-      aria-labelledby={title}
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-    >
+  return (
+    <Dialog className="modal recall-confirm profile-dialog" size="md" labelledBy={title} initialFocusRef={closeRef} onClose={close}>
       <header>
         <div>
           <h2 id={title}>{profileRemovalName(account)}</h2>
           <p>{account.authenticated ? t("accountSettings.signed") : t("accountSettings.signedOut")}</p>
         </div>
-        <CloseButton autoFocus size="lg" className="profile-close" label={t("accountSettings.closeProfileSettings")} title={false} onClick={close} />
+        <CloseButton ref={closeRef} size="lg" className="profile-close" label={t("accountSettings.closeProfileSettings")} title={false} onClick={close} />
       </header>
       <AccountSettings connection={connection} account={account} signedOut={signedOut} removed={removed} signedIn={signedIn} />
-    </dialog>,
-    document.body,
+    </Dialog>
   );
 }

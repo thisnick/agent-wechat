@@ -67,7 +67,7 @@
 }
 
 /* Dialogs */
-.group-extras-dialog {
+dialog.ui-dialog.group-extras-dialog {
   width: min(480px, calc(100vw - 32px));
   overflow: visible;
 }
@@ -145,7 +145,7 @@
 }
 
 /* Group QR Dialog */
-.group-qr-dialog {
+dialog.ui-dialog.group-qr-dialog {
   width: min(500px, calc(100vw - 32px));
   min-height: 290px;
   overflow: visible;

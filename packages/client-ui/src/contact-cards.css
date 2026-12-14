@@ -165,7 +165,7 @@
   color: var(--danger, #ae4141);
   overflow-wrap: anywhere;
 }
-.share-card-dialog {
+dialog.ui-dialog.share-card-dialog[open] {
   display: flex;
   flex-direction: column;
   gap: 12px;

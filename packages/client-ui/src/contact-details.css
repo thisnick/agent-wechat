@@ -2,9 +2,16 @@
    and Contacts sidebar filters/grouping. */
 
 /* Keep the full Option C1 ContactCard (including primary footer actions) visible on 800px desktop viewports. */
-.contact-detail-dialog {
+dialog.ui-dialog.contact-detail-dialog {
+  width: min(490px, calc(100vw - 32px));
   max-height: min(92vh, 780px);
   padding: 20px 22px;
+}
+@media (max-width: 420px) {
+  dialog.ui-dialog.contact-detail-dialog {
+    padding: 18px;
+    max-height: calc(100dvh - 24px);
+  }
 }
 .contact-detail-dialog > .modal-header {
   margin-bottom: 14px;

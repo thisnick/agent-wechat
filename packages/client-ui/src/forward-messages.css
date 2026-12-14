@@ -103,7 +103,7 @@
   filter: brightness(0.95);
 }
 
-.forward-dialog {
+dialog.ui-dialog.forward-dialog[open] {
   display: flex;
   flex-direction: column;
   gap: 12px;

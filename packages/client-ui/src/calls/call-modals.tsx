@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { createPortal } from "react-dom";
 import { isNativeTombstone, type NativeGroupMember } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
 import { HubAvatar } from "../avatars.tsx";
 import { t } from "../i18n.ts";
 import { inventory, readableError } from "../session.ts";
 import { Button, Icon } from "../ui.tsx";
+import { Dialog } from "../primitives/dialog.tsx";
 import { ModalHeader } from "../primitives/modal-header.tsx";
 import { offerKey, type CallController } from "./call-controller.ts";
 import { localVideoFrameLayout, type LocalPreviewSurface, type LocalVideoDimensions, type RemoteVideoFrame } from "./media-backend.ts";
@@ -530,7 +530,7 @@ export function GroupCallPickerModal({
 }) {
   const session = connection.session;
   const sessionState = useSyncExternalStore(session.subscribe, session.snapshot);
-  const dialogRef = useRef<HTMLDialogElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [members, setMembers] = useState<NativeGroupMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -555,19 +555,6 @@ export function GroupCallPickerModal({
       return next.length === prev.length ? prev : next;
     });
   }, [excluded]);
-
-  useEffect(() => {
-    const el = dialogRef.current;
-    if (!el) return;
-    if (!el.open) {
-      try {
-        el.showModal();
-      } catch {}
-    }
-    return () => {
-      if (el.open) el.close();
-    };
-  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -603,141 +590,133 @@ export function GroupCallPickerModal({
     setSelected((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : prev.length >= 100 ? prev : [...prev, id]));
   };
 
-  return createPortal(
-    <dialog
-      ref={dialogRef}
-      className="call-picker-dialog"
-      aria-label={mode === "start" ? t("calls.startGroupCallTitle", { name: groupName }) : t("calls.inviteMembersTitle")}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
+  return (
+    <Dialog
+      className="modal new-chat call-picker-modal"
+      size="md"
+      label={mode === "start" ? t("calls.startGroupCallTitle", { name: groupName }) : t("calls.inviteMembersTitle")}
+      initialFocusRef={searchInputRef}
+      onClose={onClose}
     >
-      <section className="modal new-chat call-picker-modal" onClick={(event) => event.stopPropagation()}>
-        <ModalHeader
-          title={mode === "start" ? t("calls.startGroupCallTitle", { name: groupName }) : t("calls.inviteMembersTitle")}
-          onClose={onClose}
-          closeLabel={t("calls.close")}
-        />
+      <ModalHeader
+        title={mode === "start" ? t("calls.startGroupCallTitle", { name: groupName }) : t("calls.inviteMembersTitle")}
+        onClose={onClose}
+        closeLabel={t("calls.close")}
+      />
 
-        {mode === "start" && (
-          <div className="new-chat-tabs" role="tablist" aria-label={t("calls.callMode")}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={callType === "voice"}
-              onClick={() => {
-                setCallType("voice");
-                setCameraEnabled(false);
-              }}
-            >
-              {t("calls.voiceCall")}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={callType === "video"}
-              disabled={!allowVideo}
-              onClick={() => {
-                setCallType("video");
-                setCameraEnabled(true);
-              }}
-            >
-              {t("calls.videoCall")}
-            </button>
-          </div>
-        )}
-
-        <label className="search">
-          <input
-            autoFocus
-            aria-label={t("calls.searchMembers")}
-            placeholder={t("calls.searchMembers")}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
-
-        {error && (
-          <p className="attachment-error" role="alert">
-            {error}
-          </p>
-        )}
-
-        <div className="new-chat-contacts">
-          {loading ? (
-            <p className="no-results">{t("calls.loadingMembers")}</p>
-          ) : candidates.length === 0 ? (
-            <p className="no-results">{t("calls.noMembersAvailable")}</p>
-          ) : (
-            candidates.map((member) => {
-              const checked = selected.includes(member.id);
-              return (
-                <label className="new-chat-contact" key={member.id}>
-                  <HubAvatar connection={connection} account={account} username={member.id} name={member.label} />
-                  <span>{member.label}</span>
-                  <input
-                    type="checkbox"
-                    aria-label={t("calls.selectMember", { name: member.label })}
-                    checked={checked}
-                    disabled={!checked && selected.length >= 100}
-                    onChange={() => toggle(member.id)}
-                  />
-                </label>
-              );
-            })
-          )}
-        </div>
-
-        {mode === "start" && (
-          <div className="call-picker-options">
-            <button type="button" className={`call-toggle-pill ${muted ? "is-off" : ""}`} aria-pressed={muted} onClick={() => setMuted((v) => !v)}>
-              <Icon name={muted ? "mic-off" : "mic"} />
-              {muted ? t("calls.startMuted") : t("calls.microphoneOn")}
-            </button>
-            {callType === "video" && (
-              <button
-                type="button"
-                className={`call-toggle-pill ${!cameraEnabled ? "is-off" : ""}`}
-                aria-pressed={cameraEnabled}
-                onClick={() => setCameraEnabled((v) => !v)}
-              >
-                <Icon name={cameraEnabled ? "video" : "video-off"} />
-                {cameraEnabled ? t("calls.cameraOn") : t("calls.cameraOff")}
-              </button>
-            )}
-          </div>
-        )}
-
-        <div className="new-chat-footer">
-          <small>{t("calls.membersSelected", { count: selected.length })}</small>
+      {mode === "start" && (
+        <div className="new-chat-tabs" role="tablist" aria-label={t("calls.callMode")}>
           <button
             type="button"
-            className="primary call-start-btn"
-            disabled={selected.length === 0 || busy}
-            onClick={() =>
-              onSubmit({
-                invitees: selected,
-                callType,
-                muted,
-                cameraEnabled: callType === "video" ? cameraEnabled : false,
-              })
-            }
+            role="tab"
+            aria-selected={callType === "voice"}
+            onClick={() => {
+              setCallType("voice");
+              setCameraEnabled(false);
+            }}
           >
-            <Icon name={mode === "invite" ? "user-plus" : callType === "video" ? "video" : "phone"} />
-            {mode === "invite"
-              ? t("calls.inviteSelected", { count: selected.length })
-              : callType === "video"
-                ? t("calls.startGroupVideoCall")
-                : t("calls.startGroupVoiceCall")}
+            {t("calls.voiceCall")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={callType === "video"}
+            disabled={!allowVideo}
+            onClick={() => {
+              setCallType("video");
+              setCameraEnabled(true);
+            }}
+          >
+            {t("calls.videoCall")}
           </button>
         </div>
-      </section>
-    </dialog>,
-    document.body,
+      )}
+
+      <label className="search">
+        <input
+          ref={searchInputRef}
+          aria-label={t("calls.searchMembers")}
+          placeholder={t("calls.searchMembers")}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </label>
+
+      {error && (
+        <p className="attachment-error" role="alert">
+          {error}
+        </p>
+      )}
+
+      <div className="new-chat-contacts">
+        {loading ? (
+          <p className="no-results">{t("calls.loadingMembers")}</p>
+        ) : candidates.length === 0 ? (
+          <p className="no-results">{t("calls.noMembersAvailable")}</p>
+        ) : (
+          candidates.map((member) => {
+            const checked = selected.includes(member.id);
+            return (
+              <label className="new-chat-contact" key={member.id}>
+                <HubAvatar connection={connection} account={account} username={member.id} name={member.label} />
+                <span>{member.label}</span>
+                <input
+                  type="checkbox"
+                  aria-label={t("calls.selectMember", { name: member.label })}
+                  checked={checked}
+                  disabled={!checked && selected.length >= 100}
+                  onChange={() => toggle(member.id)}
+                />
+              </label>
+            );
+          })
+        )}
+      </div>
+
+      {mode === "start" && (
+        <div className="call-picker-options">
+          <button type="button" className={`call-toggle-pill ${muted ? "is-off" : ""}`} aria-pressed={muted} onClick={() => setMuted((v) => !v)}>
+            <Icon name={muted ? "mic-off" : "mic"} />
+            {muted ? t("calls.startMuted") : t("calls.microphoneOn")}
+          </button>
+          {callType === "video" && (
+            <button
+              type="button"
+              className={`call-toggle-pill ${!cameraEnabled ? "is-off" : ""}`}
+              aria-pressed={cameraEnabled}
+              onClick={() => setCameraEnabled((v) => !v)}
+            >
+              <Icon name={cameraEnabled ? "video" : "video-off"} />
+              {cameraEnabled ? t("calls.cameraOn") : t("calls.cameraOff")}
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="new-chat-footer">
+        <small>{t("calls.membersSelected", { count: selected.length })}</small>
+        <button
+          type="button"
+          className="primary call-start-btn"
+          disabled={selected.length === 0 || busy}
+          onClick={() =>
+            onSubmit({
+              invitees: selected,
+              callType,
+              muted,
+              cameraEnabled: callType === "video" ? cameraEnabled : false,
+            })
+          }
+        >
+          <Icon name={mode === "invite" ? "user-plus" : callType === "video" ? "video" : "phone"} />
+          {mode === "invite"
+            ? t("calls.inviteSelected", { count: selected.length })
+            : callType === "video"
+              ? t("calls.startGroupVideoCall")
+              : t("calls.startGroupVoiceCall")}
+        </button>
+      </div>
+    </Dialog>
   );
 }
 

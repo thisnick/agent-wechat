@@ -4,6 +4,7 @@ import { formatGroupQrExpiry, groupQrFilename, readableGroupQrError } from "./gr
 import { t } from "./i18n.ts";
 import { Spinner } from "./primitives/spinner.tsx";
 import { Icon } from "./ui.tsx";
+import { Dialog } from "./primitives/dialog.tsx";
 import { ModalHeader } from "./primitives/modal-header.tsx";
 import "./contact-requests.css";
 import "./group-settings.css";
@@ -88,16 +89,11 @@ export function GroupQrDialog({
 
   useEffect(() => {
     mountedRef.current = true;
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    dialog.showModal();
-    closeRef.current?.focus();
     return () => {
       mountedRef.current = false;
       abortRef.current?.abort();
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       revokeObjectUrl();
-      if (dialog.open) dialog.close();
     };
   }, [revokeObjectUrl]);
 
@@ -140,16 +136,7 @@ export function GroupQrDialog({
   const isPng = !qr || qr.contentType.startsWith("image/png");
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="contact-request-dialog group-qr-dialog"
-      aria-label={t("groupSettings.groupQrCode")}
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-      onClose={close}
-    >
+    <Dialog ref={dialogRef} className="group-qr-dialog" size="md" label={t("groupSettings.groupQrCode")} initialFocusRef={closeRef} onClose={close}>
       <ModalHeader
         className="group-qr-heading"
         title={t("groupSettings.groupQrCode")}
@@ -214,6 +201,6 @@ export function GroupQrDialog({
           </div>
         )}
       </div>
-    </dialog>
+    </Dialog>
   );
 }

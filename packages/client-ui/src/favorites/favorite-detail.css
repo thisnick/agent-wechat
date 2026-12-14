@@ -450,16 +450,6 @@
   overflow-wrap: anywhere;
 }
 
-.fav-modal {
-  max-width: 400px;
-  width: calc(100vw - 32px);
-  padding: 24px;
-  border-radius: 14px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--ink);
-}
-
 .fav-modal > .modal-header {
   margin-bottom: 8px;
 }
