@@ -9055,6 +9055,33 @@
         ],
         "type": "object"
       },
+      "NativeMediaGroup": {
+        "description": "A group of photos and videos sent together. Each one is its own message; messages of one group\nshare its `id` and follow each other in the chat.",
+        "properties": {
+          "count": {
+            "description": "How many photos and videos the sender put in the group, or 0 when the message does not say.\nSome of them may not have arrived, or may have been recalled.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "description": "The ID every message of the group shares, as WeChat sent it.",
+            "type": "string"
+          },
+          "type": {
+            "description": "WeChat's type for the group: 1 for photos and videos sent together, or 0 when the message\ndoes not say.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "count",
+          "type"
+        ],
+        "type": "object"
+      },
       "NativeMediaJobRetryRequest": {
         "additionalProperties": false,
         "description": "Options for retrying a media job.",
@@ -9339,6 +9366,17 @@
             "description": "Always an empty list today. Use the message's media routes to list its attachments.",
             "items": true,
             "type": "array"
+          },
+          "mediaGroup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NativeMediaGroup"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The group of photos and videos this photo or video was sent in, which WeChat shows together\nas one collage. Kept when the message is recalled. Omitted for other messages."
           },
           "mentions": {
             "$ref": "#/components/schemas/NativeMentions",
@@ -22342,7 +22380,7 @@
             ]
           }
         ],
-        "summary": "List the saved messages of one chat, newest first.",
+        "summary": "List the saved messages of one chat, newest first. A page ending inside a media group may include up to 100 extra items to finish the group.",
         "tags": [
           "messages"
         ],

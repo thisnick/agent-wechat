@@ -712,7 +712,7 @@ pub(crate) const ROUTES: &[Route] = &[
         response: Body::Type("NativeMessagePage"),
         status: 200,
         sdk: &[("response", "NativePage<NativeMessage>")],
-        summary: "List the saved messages of one chat, newest first.",
+        summary: "List the saved messages of one chat, newest first. A page ending inside a media group may include up to 100 extra items to finish the group.",
     },
     Route {
         method: "GET",

@@ -2791,7 +2791,7 @@ impl Core {
             // to the profile and the encrypted cache from it in steps.
             let (source, source_file) = self.source_file(account, &plan.request.source_id)?;
             let (kind, content, summary) =
-                send_projection::accepted_message_content(&own, &plan, &source)?;
+                send_projection::accepted_message_content(&own, &plan, &source, None)?;
             let target = self.project_accepted_media(
                 account,
                 &plan.request.thread_id,

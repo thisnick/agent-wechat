@@ -8,6 +8,8 @@ use wechat_profile::{
 };
 use wechat_protocol::wire::{AddMessage, SyncCommand};
 
+#[path = "accepted_media_rows.rs"]
+mod accepted_media_rows;
 #[path = "sync_commands.rs"]
 mod commands;
 #[cfg(test)]
@@ -3017,7 +3019,6 @@ impl Core {
     }
 
     #[allow(clippy::too_many_arguments)]
-    #[expect(clippy::too_many_lines)]
     pub(crate) fn project_accepted_media_source(
         &self,
         account: &str,
@@ -3113,61 +3114,19 @@ impl Core {
             }
             source
         } else {
-            let sort = wechat_profile::choose_message_sort_sequence(
-                &location,
-                &keys,
-                destination,
-                server_message_id,
-                time,
-                &options,
-            )?;
-            let source_compressed = message_type == 43;
-            let mut fields = RawFields::new();
-            for (k, n) in [
-                ("local_type", local_type as i64),
-                ("sort_seq", sort),
-                ("create_time", time),
-                ("status", 2),
-                ("upload_status", if message_type == 43 { 3 } else { 0 }),
-                ("download_status", 0),
-                ("server_seq", 0),
-                ("origin_source", 1),
-                ("WCDB_CT_message_content", 4),
-                ("WCDB_CT_source", if source_compressed { 4 } else { 0 }),
-            ] {
-                fields.insert(k.into(), SqlValue::Integer(n.to_string()));
-            }
-            let local_source = outgoing_source
-                .unwrap_or("<msgsource><alnode><fr>1</fr></alnode></msgsource>")
-                .as_bytes();
-            fields.insert(
-                "message_content".into(),
-                wechat_profile::compressed_profile_field(content.as_bytes())?,
-            );
-            fields.insert(
-                "source".into(),
-                if source_compressed {
-                    wechat_profile::compressed_profile_field(local_source)?
-                } else {
-                    SqlValue::Text(std::str::from_utf8(local_source)?.into())
+            accepted_media_rows::insert_accepted_row(
+                (&location, &keys, &options),
+                &state.own_username,
+                &accepted_media_rows::AcceptedRow {
+                    destination,
+                    server_message_id,
+                    message_type,
+                    local_type,
+                    content,
+                    time,
+                    outgoing_source,
                 },
-            );
-            fields.insert("compress_content".into(), SqlValue::Text(String::new()));
-            wechat_profile::apply_message_projection(
-                &location,
-                &keys,
-                &MessageProjection {
-                    peer: destination.into(),
-                    sender: state.own_username.clone(),
-                    from: state.own_username.clone(),
-                    to: destination.into(),
-                    server_message_id: server_message_id.into(),
-                    fields,
-                    packed_other_fields: vec![],
-                },
-                &options,
             )?
-            .source_id
         };
         let recalled = if let Some(marker) =
             self.store
@@ -3225,3 +3184,7 @@ mod business_sync_tests;
 #[cfg(test)]
 #[path = "sync_automatic_voice_tests.rs"]
 mod automatic_voice_tests;
+
+#[cfg(test)]
+#[path = "media_group_tests.rs"]
+mod media_group_tests;

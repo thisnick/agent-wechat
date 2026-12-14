@@ -13,7 +13,10 @@ use rusqlite::params;
 
 // Related XML serializers live in `wechat-protocol/src/xml.rs` and `wechat-core/src/xml_writer.rs`;
 // this helper additionally encodes `\r` as `&#13;` so XML 1.0 normalization preserves CRLF notices.
-fn build_recall_xml(notice: &str, revoked_at: i64) -> String {
+/// The notice that replaces a recalled message. A recalled member of a group
+/// of photos and videos keeps the group's `<extcommoninfo>` after
+/// `<revokemsg>`, as the official client stores it.
+fn build_recall_xml(notice: &str, revoked_at: i64, group: Option<&MediaGroup>) -> String {
     let mut writer = Writer::new(Vec::new());
     let mut sysmsg = BytesStart::new("sysmsg");
     sysmsg.push_attribute(("type", "revokemsg"));
@@ -47,6 +50,11 @@ fn build_recall_xml(notice: &str, revoked_at: i64) -> String {
     writer
         .write_event(Event::End(BytesEnd::new("revokemsg")))
         .expect("in-memory XML write cannot fail");
+    if let Some(group) = group {
+        writer
+            .write_event(Event::Text(BytesText::from_escaped(group.to_xml())))
+            .expect("in-memory XML write cannot fail");
+    }
     writer
         .write_event(Event::End(BytesEnd::new("sysmsg")))
         .expect("in-memory XML write cannot fail");
@@ -124,8 +132,9 @@ pub fn apply_recall_projection_with_notice(
     )?;
     // The caller retains the operation receipt for recovery. Clean search in
     // its own transaction before clearing this row; either phase can be replayed.
+    let group = crate::media_groups::row_media_group(&messages, &source.table, local)?;
     remove_recalled_search(location, keys, peer, server_id, &source, created, options)?;
-    let xml = build_recall_xml(notice, recalled_at.unwrap_or(0));
+    let xml = build_recall_xml(notice, recalled_at.unwrap_or(0), group.as_ref());
     let tx = messages.transaction()?;
     tx.execute(
         "INSERT INTO Name2Id(user_name,is_session) VALUES('',0) ON CONFLICT(user_name) DO NOTHING",
@@ -151,10 +160,25 @@ pub fn apply_recall_projection_with_notice(
 #[cfg(test)]
 mod tests {
     use super::build_recall_xml;
+    use crate::MediaGroup;
+
+    #[test]
+    fn a_recalled_group_member_keeps_its_group() {
+        let group = MediaGroup::new("0123456789abcdef0123456789abcdef", 4, 1)
+            .unwrap()
+            .with_media_expire_at(1_700_432_000);
+        let xml = build_recall_xml("recalled", 1_700_000_000, Some(&group));
+        assert!(xml.ends_with(
+            "</revoketime></revokemsg><extcommoninfo><groupinfo><type>1</type>\
+             <id>0123456789abcdef0123456789abcdef</id><count>4</count></groupinfo>\
+             <media_expire_at>1700432000</media_expire_at></extcommoninfo></sysmsg>"
+        ));
+        assert_eq!(MediaGroup::parse(&xml), Some(group));
+    }
 
     #[test]
     fn recall_xml_escapes_markup_and_preserves_carriage_returns() {
-        let xml = build_recall_xml("Line 1\r\n<notice> & \"quote\" 's'", 1_700_000_000);
+        let xml = build_recall_xml("Line 1\r\n<notice> & \"quote\" 's'", 1_700_000_000, None);
         assert_eq!(
             xml,
             "<sysmsg type=\"revokemsg\"><revokemsg><content>Line 1&#13;\n&lt;notice&gt; &amp; &quot;quote&quot; &apos;s&apos;</content><revoketime>1700000000</revoketime></revokemsg></sysmsg>"

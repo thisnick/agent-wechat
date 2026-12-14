@@ -12,6 +12,8 @@ use wechat_store::RecallMarker;
 mod call_records;
 #[path = "chatroom_deletion.rs"]
 mod chatroom_deletion;
+#[path = "sync_media_groups.rs"]
+mod media_groups;
 #[path = "message_commit.rs"]
 mod message_commit;
 #[path = "sync_upload_notices.rs"]
@@ -43,6 +45,8 @@ struct MessageStep<'a> {
     sid: &'a str,
     voice: &'a Option<VoiceXmlMeta>,
     state: &'a AccountState,
+    /// The group of photos and videos the message is a member of.
+    group: Option<&'a wechat_profile::MediaGroup>,
 }
 
 /// What the message's saved row has to match, and this receipt's
@@ -550,7 +554,7 @@ impl Core {
         step: SyncStep<'_>,
         target: ProfileTarget<'_>,
         state: &AccountState,
-        message: AddMessage,
+        mut message: AddMessage,
         download_media: bool,
     ) -> Result<()> {
         let SyncStep {
@@ -561,7 +565,10 @@ impl Core {
             keys,
             options,
         } = target;
-        let (sender, body) = envelope(&message)?;
+        let (sender, body_offset) = {
+            let (sender, body) = envelope(&message)?;
+            (sender, message.content.len() - body.len())
+        };
         identity(&sender)?;
         let sid = message
             .server_message_id
@@ -587,6 +594,40 @@ impl Core {
         } else {
             None
         };
+        let upload_step = MessageStep {
+            message: &message,
+            sender: &sender,
+            body: &message.content[body_offset..],
+            sid,
+            voice: &incoming_voice,
+            state,
+            group: None,
+        };
+        if let upload_reconcile::UploadStep::Finished =
+            self.reconcile_upload(step, target, upload_step, recall.is_some(), download_media)?
+        {
+            return Ok(());
+        }
+        // Validate identities, size and sequence before mutating MessageGroupTimeInfo.
+        if message.content.len() > 4 * 1024 * 1024 {
+            bail!(codes::MESSAGE_CONTENT_TOO_LARGE);
+        }
+        if message.server_sequence.is_none() {
+            bail!(codes::MISSING_VERIFIED_MESSAGE_SEQUENCE);
+        }
+        for name in [&message.peer, &sender, &message.from, &message.to] {
+            identity(name)?;
+        }
+        let own_insert = || -> Result<bool> {
+            let started = format!("{receipt}:message-started");
+            Ok(self.store.runtime(account, &started)?.is_some())
+        };
+        let member = media_groups::place_group_member(target, &mut message, own_insert)?;
+        let body = &message.content[body_offset..];
+        let sid = message
+            .server_message_id
+            .as_deref()
+            .context(codes::MISSING_MESSAGE_SERVER_IDENTITY)?;
         let incoming = MessageStep {
             message: &message,
             sender: &sender,
@@ -594,20 +635,19 @@ impl Core {
             sid,
             voice: &incoming_voice,
             state,
+            group: member.as_ref().map(|member| &member.group),
         };
-        if let upload_reconcile::UploadStep::Finished =
-            self.reconcile_upload(step, target, incoming, recall.is_some(), download_media)?
-        {
-            return Ok(());
-        }
-        let Some(planned_sort) = self.plan_message_sort(step, target, incoming)? else {
+        let planned_sort = if let Some(member) = &member {
+            member.placement.sort_seq
+        } else if let Some(sort) = self.plan_message_sort(step, target, incoming)? {
+            sort
+        } else {
             return Ok(());
         };
         let (stored_fields, summary) = fields(&message, body, planned_sort)?;
         // Minimal cached identities do not manufacture friendship flags, owner,
         // nickname, membership or a contact/group catalog entry from remote names.
         for name in [&message.peer, &sender, &message.from, &message.to] {
-            identity(name)?;
             wechat_profile::apply_contact_patch(
                 location,
                 keys,
@@ -751,6 +791,7 @@ impl Core {
             message,
             sender,
             sid,
+            group,
             ..
         } = incoming;
         let existing =
@@ -788,7 +829,10 @@ impl Core {
                     to: message.to.clone(),
                     server_message_id: sid.into(),
                     fields: stored_fields,
-                    packed_other_fields: vec![88, 0],
+                    packed_other_fields: media_groups::received_packed_fields(
+                        group,
+                        message.outgoing,
+                    ),
                 },
                 options,
             )?;
@@ -824,6 +868,7 @@ impl Core {
             sid,
             voice: incoming_voice,
             state,
+            ..
         } = incoming;
         let ExpectedRow {
             local_type: expected_local_type,

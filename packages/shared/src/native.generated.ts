@@ -2198,6 +2198,21 @@ recalledAt?: string,
  * The notice text WeChat saved in place of the message. Omitted or null when there is none.
  */
 replacementText?: string | null, };
+export type NativeMediaGroup = {
+/**
+ * The ID every message of the group shares, as WeChat sent it.
+ */
+id: string,
+/**
+ * How many photos and videos the sender put in the group, or 0 when the message does not say.
+ * Some of them may not have arrived, or may have been recalled.
+ */
+count: number,
+/**
+ * WeChat's type for the group: 1 for photos and videos sent together, or 0 when the message
+ * does not say.
+ */
+type: number, };
 export type NativeMessage = {
 /**
  * Message ID. Pass it back unchanged to routes that take a message ID.
@@ -2260,6 +2275,11 @@ chatHistory?: ChatHistory,
  * `[Message recalled]`.
  */
 recall?: NativeRecallInfo,
+/**
+ * The group of photos and videos this photo or video was sent in, which WeChat shows together
+ * as one collage. Kept when the message is recalled. Omitted for other messages.
+ */
+mediaGroup?: NativeMediaGroup,
 /**
  * `outgoing` when this account sent the message and `incoming` when someone else did. Null for
  * system notices and when it cannot be determined.
