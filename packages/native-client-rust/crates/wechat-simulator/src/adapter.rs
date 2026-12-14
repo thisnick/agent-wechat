@@ -206,6 +206,32 @@ impl Upstream for SimulatorUpstream {
             service_code: 0,
         })
     }
+    fn sync_typing_tickets(
+        &self,
+        state: &mut AccountState,
+        synckey: u64,
+        scene: u32,
+    ) -> Result<wechat_protocol::typing::TypingTicketSyncReply> {
+        self.rpc(&Request::SyncTypingTickets {
+            session: self.session(state)?,
+            synckey,
+            scene,
+        })
+    }
+    fn send_typing_direct(
+        &self,
+        state: &mut AccountState,
+        status: wechat_protocol::typing::TypingStatus,
+        receiver: &str,
+        _ticket: &[u8],
+    ) -> Result<()> {
+        let _: serde_json::Value = self.rpc(&Request::SendTyping {
+            session: self.session(state)?,
+            receiver: receiver.to_owned(),
+            status,
+        })?;
+        Ok(())
+    }
     fn notify_moment_notices_read(
         &self,
         state: &mut AccountState,

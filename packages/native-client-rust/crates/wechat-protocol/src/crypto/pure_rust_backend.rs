@@ -5,7 +5,7 @@ use aes::cipher::{
 };
 use aes_gcm::{
     aead::{consts::U12, AeadInPlace},
-    Aes128Gcm, AesGcm, Nonce, Tag,
+    Aes128Gcm, Aes256Gcm, AesGcm, Nonce, Tag,
 };
 use anyhow::{ensure, Result};
 use chacha20::cipher::{StreamCipher, StreamCipherSeek};
@@ -95,7 +95,7 @@ pub(crate) fn gcm_seal(
     aad: &[u8],
     plain: &[u8],
 ) -> Result<(Vec<u8>, [u8; 16])> {
-    ensure!(matches!(key.len(), 16 | 24), "Invalid GCM key");
+    ensure!(matches!(key.len(), 16 | 24 | 32), "Invalid GCM key");
     ensure!(iv.len() == 12, "Invalid GCM nonce");
     let nonce = Nonce::from_slice(iv);
     let mut out = plain.to_vec();
@@ -106,6 +106,10 @@ pub(crate) fn gcm_seal(
         }
         24 => {
             let cipher = Aes192Gcm::new_from_slice(key).map_err(|_| CryptoBackendError)?;
+            cipher.encrypt_in_place_detached(nonce, aad, &mut out)
+        }
+        32 => {
+            let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| CryptoBackendError)?;
             cipher.encrypt_in_place_detached(nonce, aad, &mut out)
         }
         _ => unreachable!(),
@@ -127,7 +131,7 @@ pub(crate) fn gcm_open(
     encrypted: &[u8],
     tag: &[u8],
 ) -> Result<Vec<u8>> {
-    ensure!(matches!(key.len(), 16 | 24), "Invalid GCM key");
+    ensure!(matches!(key.len(), 16 | 24 | 32), "Invalid GCM key");
     ensure!(iv.len() == 12 && tag.len() == 16, "Invalid GCM envelope");
     let nonce = Nonce::from_slice(iv);
     let tag = Tag::from_slice(tag);
@@ -139,6 +143,10 @@ pub(crate) fn gcm_open(
         }
         24 => {
             let cipher = Aes192Gcm::new_from_slice(key).map_err(|_| CryptoBackendError)?;
+            cipher.decrypt_in_place_detached(nonce, aad, &mut out, tag)
+        }
+        32 => {
+            let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| CryptoBackendError)?;
             cipher.decrypt_in_place_detached(nonce, aad, &mut out, tag)
         }
         _ => unreachable!(),
@@ -729,8 +737,9 @@ mod tests {
             assert!(gcm_open(key, &iv, aad, &sealed, &bad_tag).is_err());
             assert!(gcm_open(key, &iv, b"other", &sealed, &sealed_tag).is_err());
         }
-        // Only 128- and 192-bit keys and 96-bit nonces are accepted.
-        assert!(gcm_seal(&[0u8; 32], &iv, &aad, b"x").is_err());
+        // Only 128-, 192-, and 256-bit keys and 96-bit nonces are accepted.
+        assert!(gcm_seal(&[0u8; 15], &iv, &aad, b"x").is_err());
+        assert!(gcm_seal(&[0u8; 40], &iv, &aad, b"x").is_err());
         assert!(gcm_seal(&key_128, &[0u8; 11], &aad, b"x").is_err());
     }
 

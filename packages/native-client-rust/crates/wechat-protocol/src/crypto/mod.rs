@@ -91,6 +91,22 @@ pub fn expand(secret: &[u8], info: &[u8], size: usize) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// HKDF-Extract + HKDF-Expand (RFC 5869) using HMAC-SHA256.
+///
+/// An empty `salt` is normalized to 32 zero bytes as required by RFC 5869 §2.2.
+pub fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], size: usize) -> Result<Vec<u8>> {
+    let zero_salt = [0u8; 32];
+    let salt = if salt.is_empty() {
+        &zero_salt[..]
+    } else {
+        salt
+    };
+    let mut prk = hmac(salt, ikm)?;
+    let okm = expand(&prk, info, size);
+    prk.zeroize();
+    okm
+}
+
 /// Compress `plain` with zlib within [`MAX_MESSAGE_BYTES`].
 pub fn deflate(plain: &[u8]) -> Result<Vec<u8>> {
     ensure!(plain.len() <= MAX_MESSAGE_BYTES, "Plaintext too large");
@@ -118,12 +134,12 @@ pub fn inflate(zipped: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Encrypt and authenticate `plain` with AES-128-GCM or AES-192-GCM.
+/// Encrypt and authenticate `plain` with AES-128-GCM, AES-192-GCM or AES-256-GCM.
 pub fn gcm_seal(key: &[u8], iv: &[u8], aad: &[u8], plain: &[u8]) -> Result<(Vec<u8>, [u8; 16])> {
     active::gcm_seal(key, iv, aad, plain)
 }
 
-/// Decrypt and authenticate `encrypted` with AES-128-GCM or AES-192-GCM.
+/// Decrypt and authenticate `encrypted` with AES-128-GCM, AES-192-GCM or AES-256-GCM.
 pub fn gcm_open(
     key: &[u8],
     iv: &[u8],
@@ -371,6 +387,63 @@ mod tests {
             hex::encode(expand(&prk, &hex::decode("f0f1f2f3f4f5f6f7f8f9").unwrap(), 42).unwrap()),
             "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
         );
+        // RFC 5869 Appendix A.1 (basic HKDF-SHA256)
+        assert_eq!(
+            hex::encode(
+                hkdf_sha256(
+                    &hex::decode("000102030405060708090a0b0c").unwrap(),
+                    &hex::decode("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b").unwrap(),
+                    &hex::decode("f0f1f2f3f4f5f6f7f8f9").unwrap(),
+                    42,
+                )
+                .unwrap()
+            ),
+            "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+        );
+        // RFC 5869 Appendix A.3 (empty salt and info)
+        assert_eq!(
+            hex::encode(
+                hkdf_sha256(
+                    b"",
+                    &hex::decode("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b").unwrap(),
+                    b"",
+                    42,
+                )
+                .unwrap()
+            ),
+            "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8"
+        );
+    }
+
+    #[test]
+    fn nist_sp800_38d_aes256_gcm() {
+        // NIST GCM Test Case 14 (256-bit key, 96-bit IV, 128-bit plaintext, empty AAD)
+        let key = [0u8; 32];
+        let iv = [0u8; 12];
+        let plain = [0u8; 16];
+        let (ct, tag) = gcm_seal(&key, &iv, b"", &plain).unwrap();
+        assert_eq!(hex::encode(&ct), "cea7403d4d606b6e074ec5d3baf39d18");
+        assert_eq!(hex::encode(tag), "d0d1c8a799996bf0265b98b5d48ab919");
+        assert_eq!(gcm_open(&key, &iv, b"", &ct, &tag).unwrap(), plain);
+
+        // NIST GCM Test Case 16 (256-bit key, 96-bit IV, non-empty plaintext + AAD)
+        let key = hex::decode("feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308")
+            .unwrap();
+        let iv = hex::decode("cafebabefacedbaddecaf888").unwrap();
+        let plain = hex::decode(
+            "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72\
+             1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+        )
+        .unwrap();
+        let aad = hex::decode("feedfacedeadbeeffeedfacedeadbeefabaddad2").unwrap();
+        let (ct, tag) = gcm_seal(&key, &iv, &aad, &plain).unwrap();
+        assert_eq!(
+            hex::encode(&ct),
+            "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa\
+             8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662"
+        );
+        assert_eq!(hex::encode(tag), "76fc6ece0f4e1768cddf8853bb2d551b");
+        assert_eq!(gcm_open(&key, &iv, &aad, &ct, &tag).unwrap(), plain);
     }
 
     #[test]

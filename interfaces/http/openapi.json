@@ -12604,6 +12604,104 @@
           }
         ]
       },
+      "TypingDeliveryStatus": {
+        "description": "Outcome of a best-effort typing indicator request.",
+        "oneOf": [
+          {
+            "const": "sent",
+            "description": "The typing frame was written to the active push connection.",
+            "type": "string"
+          },
+          {
+            "const": "unsupported_thread",
+            "description": "WeChat only supports typing indicators on 1:1 personal contacts (not groups, WeCom or system chats).",
+            "type": "string"
+          },
+          {
+            "const": "ticket_unavailable",
+            "description": "No per-contact typing ticket was issued by WeChat for this peer.",
+            "type": "string"
+          },
+          {
+            "const": "disconnected",
+            "description": "The account has no active push long-link connection right now.",
+            "type": "string"
+          }
+        ]
+      },
+      "TypingMode": {
+        "description": "Indicator kind sent to a 1:1 personal contact.",
+        "oneOf": [
+          {
+            "const": "typing",
+            "description": "Text typing indicator (`对方正在输入...` / `Typing...`).",
+            "type": "string"
+          },
+          {
+            "const": "recording",
+            "description": "Voice-recording indicator (`对方正在讲话...` / `Speaking...`).",
+            "type": "string"
+          }
+        ]
+      },
+      "TypingSendRequest": {
+        "additionalProperties": false,
+        "description": "Request body for setting or clearing a thread's typing indicator.",
+        "properties": {
+          "active": {
+            "description": "True to start or refresh the indicator; false to clear it immediately.",
+            "type": "boolean"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TypingMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Indicator kind: `typing` (default) or `recording`."
+          }
+        },
+        "required": [
+          "active"
+        ],
+        "type": "object"
+      },
+      "TypingUpdate": {
+        "description": "Result returned when setting or clearing a thread's typing indicator.",
+        "properties": {
+          "active": {
+            "description": "Whether the request asked to show (`true`) or clear (`false`) the indicator.",
+            "type": "boolean"
+          },
+          "delivered": {
+            "description": "True when the typing frame was submitted to WeChat.",
+            "type": "boolean"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/TypingMode",
+            "description": "Indicator mode that was requested."
+          },
+          "status": {
+            "$ref": "#/components/schemas/TypingDeliveryStatus",
+            "description": "Outcome status explaining delivery or why the request was skipped."
+          },
+          "threadId": {
+            "description": "Target conversation ID.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId",
+          "active",
+          "mode",
+          "delivered",
+          "status"
+        ],
+        "type": "object"
+      },
       "UpdateAccountRequest": {
         "additionalProperties": false,
         "description": "Request to change an account.",
@@ -22280,6 +22378,80 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/threads/{id}/typing": {
+      "put": {
+        "operationId": "setThreadTyping",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Chat ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TypingSendRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypingUpdate"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Send or clear a typing or voice-recording indicator in a 1:1 personal chat. Best-effort; unsupported chat types, missing tickets and offline push sessions return delivered=false. Repeating it sets the same transient state, so no Idempotency-Key is needed.",
+        "tags": [
+          "threads"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/TypingSendRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/TypingUpdate"
           }
         ]
       }

@@ -365,6 +365,25 @@ impl NativeClient {
         .await
     }
 
+    /// Sync per-contact typing tickets (CGI 17849, `bypinfosynctypingcontactticket`).
+    pub async fn sync_typing_tickets(
+        &self,
+        synckey: u64,
+        scene: u32,
+    ) -> Result<crate::typing::TypingTicketSyncReply> {
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    crate::typing::TICKET_SYNC_CGI,
+                    Cow::Borrowed(crate::typing::TICKET_SYNC_PATH),
+                    crate::typing::encode_ticket_sync_request(state, synckey, scene)?,
+                ))
+            },
+            |_, raw| crate::typing::decode_ticket_sync_response(&raw),
+        )
+        .await
+    }
+
     pub async fn notify_read_session(
         &self,
         notification: &crate::SessionReadNotification,

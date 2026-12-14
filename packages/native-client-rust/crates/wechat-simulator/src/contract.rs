@@ -162,6 +162,18 @@ pub enum Request {
         session: Session,
         request: FavoritesRpc,
     },
+    /// Sync synthetic 1:1 personal contact typing tickets (CGI 17849).
+    SyncTypingTickets {
+        session: Session,
+        synckey: u64,
+        scene: u32,
+    },
+    /// Send a synthetic typing or voice-recording status update (cmdId 636).
+    SendTyping {
+        session: Session,
+        receiver: String,
+        status: wechat_protocol::typing::TypingStatus,
+    },
 }
 impl Request {
     /// The request's `op` tag, for counting what the hub asked for.
@@ -196,6 +208,8 @@ impl Request {
             Self::Room { .. } => "room",
             Self::Moments { request, .. } => request.op(),
             Self::Favorites { request, .. } => request.op(),
+            Self::SyncTypingTickets { .. } => "sync_typing_tickets",
+            Self::SendTyping { .. } => "send_typing",
         }
     }
 }

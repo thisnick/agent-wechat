@@ -461,6 +461,9 @@ impl AsyncAccountRequest {
             request: &crate::red_packets::RedPacketDetailRequest
         ) -> crate::red_packets::RedPacketDetailReply);
     scoped!(
+        /// Sync per-contact typing tickets (`bypinfosynctypingcontactticket`, CGI 17849).
+        sync_typing_tickets(synckey: u64, scene: u32) -> crate::typing::TypingTicketSyncReply);
+    scoped!(
         /// Tell the server a conversation was read.
         notify_read_session(request: &crate::SessionReadNotification) -> crate::SessionReadReply);
     scoped!(

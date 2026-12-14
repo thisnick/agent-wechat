@@ -84,6 +84,10 @@ To mention group members, put the member IDs in `channelData` on the `message` t
 
 Use `"mentions": { "all": true }` to mention everyone. Mentions work only in group text messages, not in direct chats, attachments, voice notes or video. They can be combined with `replyTo`.
 
+## Typing indicators
+
+In 1:1 personal chats, the plugin shows WeChat's native **Typing...** indicator while OpenClaw runs a turn and switches to **Speaking...** while uploading a voice note, then clears it when the turn finishes, errors or ends with `NO_REPLY`. Timing follows OpenClaw's `agents.defaults.typingMode` and `agents.defaults.typingIntervalSeconds` settings. Group chats, WeCom chats and system chats are skipped automatically, and typing failures never block a reply.
+
 ## Calling
 
 Calling has its own permission. Turning on voice in the plugin does not give the agent the `wechat_call` tool. Add it to the agent's `tools.alsoAllow`, keeping any entries already there:

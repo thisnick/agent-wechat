@@ -34,6 +34,7 @@ mod stickers;
 #[cfg(test)]
 mod test_accounts;
 mod transfers;
+mod typing;
 use anyhow::{bail, Context, Result};
 use axum::{
     extract::{DefaultBodyLimit, Extension, Path, Query, Request, State},
@@ -995,6 +996,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(moments::routes())
         .merge(article::routes())
         .merge(contact_labels::routes())
+        .merge(typing::routes())
         .merge(call_routes())
         .with_state(app.clone());
     // Resolve aliases before route matching so scope checks and vault AAD always

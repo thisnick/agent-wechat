@@ -320,6 +320,10 @@ wx chats pin <ID> | position 1, required | Chat ID from wx chats list
 wx chats read | - | Mark the whole chat read using its current read-state version
 wx chats read --expected-version | required, takes <EXPECTED_VERSION> | Read-state version from wx chats get; refused if the chat changed since
 wx chats read <ID> | position 1, required | Chat ID from wx chats list
+wx chats typing | - | Send or clear a typing or voice-recording indicator in a 1:1 personal chat
+wx chats typing --mode | takes <MODE>, default typing, values typing|recording | Indicator mode: typing or recording
+wx chats typing --stop | switch | Clear the active indicator instead of starting or refreshing it
+wx chats typing <ID> | position 1, required | Chat ID from wx chats list
 wx chats unfold | - | Take a chat out of "Minimized Groups"
 wx chats unfold --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx chats unfold --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends

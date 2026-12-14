@@ -206,5 +206,6 @@ impl Core {
             reg.clear_account(account);
         }
         self.forget_favorites(account);
+        self.forget_typing(account);
     }
 }

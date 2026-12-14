@@ -422,6 +422,9 @@ request TokenRequest.accounts | array of string, required | Account IDs the toke
 request TokenRequest.expiresAt | integer, nullable, format int64 | Unix time in seconds when the token stops working. Omit it for no expiry.
 request TokenRequest.name | string, required | A label for the token.
 request TokenRequest.scopes | array of string, required | Scopes the token grants: `read`, `send`, `media`, `login`, `calls`, `admin` and so on.
+request TypingSendRequest | object, rejects unknown fields | Request body for setting or clearing a thread's typing indicator.
+request TypingSendRequest.active | boolean, required | True to start or refresh the indicator; false to clear it immediately.
+request TypingSendRequest.mode | string, nullable, values typing|recording | Indicator kind: `typing` (default) or `recording`.
 request UpdateAccountRequest | object, rejects unknown fields | Request to change an account.
 request UpdateAccountRequest.alias | string, nullable | The new alias.
 request UpdateAccountRequest.autoConnect | boolean, nullable | Whether the account connects automatically when the daemon starts.
@@ -2924,6 +2927,12 @@ response TransferActionResult.retcode | string, nullable | WeChat's result code 
 response TransferActionResult.sent | boolean, required | Whether the accept or refuse request was sent to WeChat.
 response TransferActionResult.serviceCode | integer, nullable, format int32 | WeChat's base result code when it refused the action there, for example a sign-in problem. Omitted otherwise.
 response TransferActionResult.transferStatus | string, nullable, values pending|pending_delayed|accepted|accepted_delayed|rejected|expired|unknown | The transfer's status from WeChat's last answer. Omitted when no status query was answered.
+response TypingUpdate | object | Result returned when setting or clearing a thread's typing indicator.
+response TypingUpdate.active | boolean, required | Whether the request asked to show (`true`) or clear (`false`) the indicator.
+response TypingUpdate.delivered | boolean, required | True when the typing frame was submitted to WeChat.
+response TypingUpdate.mode | string, required, values typing|recording | Indicator mode that was requested.
+response TypingUpdate.status | string, required, values sent|unsupported_thread|ticket_unavailable|disconnected | Outcome status explaining delivery or why the request was skipped.
+response TypingUpdate.threadId | string, required | Target conversation ID.
 route DELETE /v1/accounts/{a} | scope admin, request NativeAccountRemovalRequest, response NativeAccountRemoval, sdk response NativeAccountRemoval | Unregister a signed-out account. Its local files are kept. The body must repeat the account ID to confirm.
 route DELETE /v1/accounts/{a}/account-operations/{id} | scope varies, response NativeOperation, sdk response NativeOperation | Ask an account operation to stop. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
 route DELETE /v1/accounts/{a}/contact-labels/{id} | scope admin, response NativeOperation, status 202, sdk response NativeOperation | Delete a saved contact label, addressed by its ID. It no longer shows on any contact. Takes no idempotency key; a label that is already gone returns 404 `contact_label_not_found`.
@@ -3090,3 +3099,4 @@ route PUT /v1/accounts/{a}/sticker-packs/{id}/membership | scope send, idempoten
 route PUT /v1/accounts/{a}/threads/{id}/fold | scope admin, request NativeThreadFoldRequest, response NativeOperation, status 202, sdk response NativeOperation | Fold a chat into "Minimized Groups" or take it out. Only a muted chat can be folded (`fold_requires_mute`), and folding a pinned chat also unpins it. Repeating it sets the same state, so no Idempotency-Key is needed. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.
 route PUT /v1/accounts/{a}/threads/{id}/notifications | scope admin, request NativeThreadNotificationsRequest, response NativeOperation, status 202, sdk response NativeOperation | Mute or unmute notifications for a chat. Repeating it sets the same state, so no Idempotency-Key is needed. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.
 route PUT /v1/accounts/{a}/threads/{id}/pin | scope admin, request NativeThreadPinRequest, response NativeOperation, status 202, sdk response NativeOperation | Pin or unpin a chat. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.
+route PUT /v1/accounts/{a}/threads/{id}/typing | scope send, request TypingSendRequest, response TypingUpdate, sdk request TypingSendRequest, sdk response TypingUpdate | Send or clear a typing or voice-recording indicator in a 1:1 personal chat. Best-effort; unsupported chat types, missing tickets and offline push sessions return delivered=false. Repeating it sets the same transient state, so no Idempotency-Key is needed.

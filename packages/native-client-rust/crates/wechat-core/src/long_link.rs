@@ -22,6 +22,12 @@ use wechat_error::codes;
 const START_WAIT: Duration = Duration::from_secs(20);
 /// How long a started piece may take before its outcome is unknown.
 const REPLY_WAIT: Duration = Duration::from_secs(180);
+/// How long a best-effort typing frame may wait for the session to start it.
+const TYPING_START_WAIT: Duration = Duration::from_secs(2);
+/// How long a started one-way typing frame may take to flush.
+const TYPING_REPLY_WAIT: Duration = Duration::from_secs(5);
+/// Maximum queued typing frames per account mailbox.
+const MAX_TYPING_QUEUE: usize = 64;
 
 /// One owned sticker piece queued for the long link.
 pub(crate) struct LongLinkStickerChunk {
@@ -59,10 +65,32 @@ pub(crate) enum LongLinkOutcome {
     NotSent,
 }
 
+/// One owned typing frame queued for the persistent long link.
+pub(crate) struct LongLinkTypingFrame {
+    pub(crate) status: wechat_protocol::typing::TypingStatus,
+    pub(crate) receiver: String,
+    pub(crate) ticket: Vec<u8>,
+}
+
+struct TypingRequest {
+    frame: LongLinkTypingFrame,
+    taken: Arc<AtomicBool>,
+    reply: mpsc::SyncSender<Result<()>>,
+}
+
+/// Result of handing a one-way typing frame to the push session.
+pub(crate) enum LongLinkTypingOutcome {
+    /// The session submitted the frame; this is its transport result.
+    Sent(Result<()>),
+    /// The session never started the frame (disconnected or timed out waiting).
+    NotSent,
+}
+
 /// Pieces waiting for one account's push session.
 #[derive(Default)]
 pub(crate) struct LongLinkMailbox {
     queue: Mutex<VecDeque<Request>>,
+    typing_queue: Mutex<VecDeque<TypingRequest>>,
     closed: AtomicBool,
 }
 impl LongLinkMailbox {
@@ -85,10 +113,14 @@ impl LongLinkMailbox {
             let _ = request.reply.send(send(&request.chunk));
         }
     }
-    /// Whether any piece is waiting.
+    /// Whether any piece or typing frame is waiting.
     #[cfg(test)]
     pub(crate) fn pending(&self) -> bool {
         self.queue.lock().is_ok_and(|queue| !queue.is_empty())
+            || self
+                .typing_queue
+                .lock()
+                .is_ok_and(|queue| !queue.is_empty())
     }
     /// Hand one piece to the session and wait for its result.
     pub(crate) fn submit(&self, chunk: LongLinkStickerChunk) -> LongLinkOutcome {
@@ -147,10 +179,106 @@ impl LongLinkMailbox {
         queue.retain(|request| !Arc::ptr_eq(&request.taken, &taken));
         LongLinkOutcome::NotSent
     }
+    /// Run every queued one-way typing frame with `send`. Only the owning push
+    /// session calls this, on its own connection, between polls.
+    ///
+    /// Returns `Err` when a send fails after submission (so the caller drops
+    /// and reconnects the potentially desynchronized MMTLS stream). Local
+    /// pre-submission errors tagged with [`wechat_protocol::NativeRequestNotSubmitted`]
+    /// are forwarded to the requester without tearing down the connection.
+    pub(crate) fn run_typing(
+        &self,
+        mut send: impl FnMut(&LongLinkTypingFrame) -> Result<()>,
+    ) -> Result<()> {
+        loop {
+            let request = {
+                let Ok(mut queue) = self.typing_queue.lock() else {
+                    return Ok(());
+                };
+                let Some(request) = queue.pop_front() else {
+                    return Ok(());
+                };
+                request.taken.store(true, Ordering::Release);
+                request
+            };
+            match send(&request.frame) {
+                Ok(()) => {
+                    let _ = request.reply.send(Ok(()));
+                }
+                Err(error) => {
+                    let fatal = !error.is::<wechat_protocol::NativeRequestNotSubmitted>();
+                    let disconnect = fatal
+                        .then(|| anyhow::anyhow!("Native longlink typing write failed: {error}"));
+                    let _ = request.reply.send(Err(error));
+                    if let Some(disconnect) = disconnect {
+                        return Err(disconnect);
+                    }
+                }
+            }
+        }
+    }
+    /// Hand one typing frame to the session and wait briefly for it to write.
+    pub(crate) fn submit_typing(&self, frame: LongLinkTypingFrame) -> LongLinkTypingOutcome {
+        self.submit_typing_within(frame, TYPING_START_WAIT, TYPING_REPLY_WAIT)
+    }
+    fn submit_typing_within(
+        &self,
+        frame: LongLinkTypingFrame,
+        start_wait: Duration,
+        reply_wait: Duration,
+    ) -> LongLinkTypingOutcome {
+        let taken = Arc::new(AtomicBool::new(false));
+        let (reply, receive) = mpsc::sync_channel(1);
+        {
+            let Ok(mut queue) = self.typing_queue.lock() else {
+                return LongLinkTypingOutcome::NotSent;
+            };
+            if self.closed.load(Ordering::Acquire) {
+                return LongLinkTypingOutcome::NotSent;
+            }
+            if queue.len() >= MAX_TYPING_QUEUE {
+                queue.pop_front();
+            }
+            queue.push_back(TypingRequest {
+                frame,
+                taken: taken.clone(),
+                reply,
+            });
+        }
+        let started = Instant::now();
+        loop {
+            match receive.recv_timeout(Duration::from_millis(50)) {
+                Ok(result) => return LongLinkTypingOutcome::Sent(result),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            if !taken.load(Ordering::Acquire) && started.elapsed() >= start_wait {
+                break;
+            }
+            if started.elapsed() >= start_wait + reply_wait {
+                break;
+            }
+        }
+        let Ok(mut queue) = self.typing_queue.lock() else {
+            return LongLinkTypingOutcome::NotSent;
+        };
+        if taken.load(Ordering::Acquire) {
+            drop(queue);
+            return match receive.try_recv() {
+                Ok(result) => LongLinkTypingOutcome::Sent(result),
+                Err(_) => LongLinkTypingOutcome::NotSent,
+            };
+        }
+        queue.retain(|request| !Arc::ptr_eq(&request.taken, &taken));
+        LongLinkTypingOutcome::NotSent
+    }
     /// Stop accepting pieces and release queued ones unsent.
     pub(crate) fn close(&self) {
+        self.closed.store(true, Ordering::Release);
         if let Ok(mut queue) = self.queue.lock() {
-            self.closed.store(true, Ordering::Release);
+            queue.clear();
+        }
+        if let Ok(mut queue) = self.typing_queue.lock() {
             queue.clear();
         }
     }
@@ -200,6 +328,7 @@ impl Drop for LongLinkRegistration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wechat_protocol::typing::TypingStatus;
 
     fn chunk(offset: u32) -> LongLinkStickerChunk {
         LongLinkStickerChunk {
@@ -279,5 +408,77 @@ mod tests {
             sent(reply).as_deref(),
             Some("Native longlink response timed out")
         );
+    }
+
+    #[test]
+    fn typing_frames_deliver_when_drained_and_drop_when_closed() {
+        let mailbox = Arc::new(LongLinkMailbox::default());
+        let session = mailbox.clone();
+        let worker = std::thread::spawn(move || {
+            while !session.pending() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            session
+                .run_typing(|frame| {
+                    assert_eq!(frame.receiver, "wxid_peer_001");
+                    assert_eq!(frame.status, TypingStatus::Typing);
+                    assert_eq!(frame.ticket, vec![7, 8, 9]);
+                    Ok(())
+                })
+                .unwrap();
+        });
+        let outcome = mailbox.submit_typing(LongLinkTypingFrame {
+            status: TypingStatus::Typing,
+            receiver: "wxid_peer_001".into(),
+            ticket: vec![7, 8, 9],
+        });
+        worker.join().unwrap();
+        assert!(matches!(outcome, LongLinkTypingOutcome::Sent(Ok(()))));
+
+        // Pre-submission errors do not fail the session; post-submission write errors do.
+        let session = mailbox.clone();
+        let worker = std::thread::spawn(move || {
+            while !session.pending() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            session
+                .run_typing(|_| {
+                    Err(anyhow::anyhow!("local invalid ticket")
+                        .context(wechat_protocol::NativeRequestNotSubmitted))
+                })
+                .expect("pre-submission error must keep connection alive");
+        });
+        let pre_err = mailbox.submit_typing(LongLinkTypingFrame {
+            status: TypingStatus::Typing,
+            receiver: "wxid_peer_001".into(),
+            ticket: vec![1],
+        });
+        worker.join().unwrap();
+        assert!(matches!(pre_err, LongLinkTypingOutcome::Sent(Err(_))));
+
+        let session = mailbox.clone();
+        let worker = std::thread::spawn(move || {
+            while !session.pending() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(session
+                .run_typing(|_| Err(anyhow::anyhow!("broken pipe")))
+                .is_err());
+        });
+        let io_err = mailbox.submit_typing(LongLinkTypingFrame {
+            status: TypingStatus::Typing,
+            receiver: "wxid_peer_001".into(),
+            ticket: vec![1],
+        });
+        worker.join().unwrap();
+        assert!(matches!(io_err, LongLinkTypingOutcome::Sent(Err(_))));
+
+        mailbox.close();
+        let closed = mailbox.submit_typing(LongLinkTypingFrame {
+            status: TypingStatus::StopTyping,
+            receiver: "wxid_peer_001".into(),
+            ticket: vec![7, 8, 9],
+        });
+        assert!(matches!(closed, LongLinkTypingOutcome::NotSent));
     }
 }

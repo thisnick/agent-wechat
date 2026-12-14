@@ -4,6 +4,7 @@ import { resolveWeChatAccount } from "./types.ts";
 import { ensureNativeHost } from "./native-host.ts";
 import { sendNativeAttachment, validateNativeMediaSendOptions, type NativeMediaSendOptions } from "./native-media.ts";
 import { nativeOutboundDelivery, submitNativeText, type NativeOutboundDelivery } from "./native-send.ts";
+import { isOpenClawTypingDisabled, sendNativeTyping } from "./native-typing.ts";
 import { validateWeChatMentionSend, type WeChatTextMentions } from "./outbound-mentions.ts";
 import { nativeReplyMessageId, nativeReplyReference, parseWeChatReplyTo, validateWeChatReplySend } from "./outbound-reply.ts";
 
@@ -42,10 +43,28 @@ export async function sendWeChatMedia(
       serverIds: send.serverId ? [send.serverId] : undefined,
     });
   }
-  const result = await sendNativeAttachment(client, account, to, mediaUrl, audioAsVoice, key, beforeSend, options, mediaAccess);
-  if (text) {
+  const nativeAccountId = account.native.accountId;
+  const mode = audioAsVoice ? "recording" : "typing";
+  const typingDisabled = isOpenClawTypingDisabled(cfg);
+  let typingAttempted = false;
+  let typingStarted = false;
+  const startTypingBeforeUpload = async () => {
     await beforeSend?.();
-    await submitNativeText(client, account.native.accountId, to, text, createHash("sha256").update(`${key}\0caption`).digest("hex"));
+    if (!typingDisabled && !typingAttempted) {
+      typingAttempted = true;
+      typingStarted = await sendNativeTyping(client, nativeAccountId, to, true, { mode });
+    }
+  };
+  try {
+    const result = await sendNativeAttachment(client, account, to, mediaUrl, audioAsVoice, key, startTypingBeforeUpload, options, mediaAccess);
+    if (text) {
+      await beforeSend?.();
+      await submitNativeText(client, nativeAccountId, to, text, createHash("sha256").update(`${key}\0caption`).digest("hex"));
+    }
+    return result;
+  } finally {
+    if (typingStarted) {
+      await sendNativeTyping(client, nativeAccountId, to, false, { mode });
+    }
   }
-  return result;
 }

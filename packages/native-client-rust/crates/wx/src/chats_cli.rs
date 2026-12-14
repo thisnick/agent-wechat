@@ -2,6 +2,23 @@
 //! pin, mute and fold settings.
 use super::*;
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(crate) enum TypingModeArg {
+    /// Text typing indicator ("Typing...").
+    Typing,
+    /// Voice-recording indicator ("Speaking...").
+    Recording,
+}
+
+impl TypingModeArg {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Typing => "typing",
+            Self::Recording => "recording",
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub(crate) enum ChatCommand {
     /// Pin an ordinary direct chat or group to the top of the thread list.
@@ -82,6 +99,17 @@ pub(crate) enum ChatCommand {
         #[arg(long)]
         expected_version: String,
     },
+    /// Send or clear a typing or voice-recording indicator in a 1:1 personal chat.
+    Typing {
+        /// Chat ID from wx chats list.
+        id: String,
+        /// Clear the active indicator instead of starting or refreshing it.
+        #[arg(long)]
+        stop: bool,
+        /// Indicator mode: typing or recording.
+        #[arg(long, value_enum, default_value_t = TypingModeArg::Typing)]
+        mode: TypingModeArg,
+    },
     /// Retained for compatibility; opening a native GUI is unsupported.
     #[command(hide = true)]
     Open {
@@ -156,6 +184,19 @@ pub(crate) async fn chats(r: &Remote, command: ChatCommand) -> Result<Value> {
             r.post(
                 &r.path(&format!("threads/{}/read-state", encode(&id)))?,
                 body,
+            )
+            .await?
+        }
+        ChatCommand::Typing { id, stop, mode } => {
+            let body = json!({
+                "active": !stop,
+                "mode": mode.as_str(),
+            });
+            r.request(
+                reqwest::Method::PUT,
+                &r.path(&format!("threads/{}/typing", encode(&id)))?,
+                Some(body),
+                None,
             )
             .await?
         }
