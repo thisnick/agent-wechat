@@ -598,3 +598,80 @@ fn overflow_bounds_and_slot_999_fallback() {
     let next = place(&s, "12", 2001, 5001).unwrap();
     assert_eq!((next.create_time, next.sort_seq), (2000, 2_000_001));
 }
+
+#[test]
+fn session_projection_counts_late_group_member_via_unread_time() {
+    let s = setup();
+    let (_, location, keys, options) = &s;
+    let group = MediaGroup::new(GROUP, 2, 1).unwrap();
+    let first = store(
+        location,
+        keys,
+        options,
+        "1",
+        (1000, 1_000_000),
+        Some(&group),
+    );
+    apply_message_session_projection(
+        location,
+        keys,
+        &MessageSessionProjection {
+            source: first,
+            peer: PEER.into(),
+            summary: "[Photo]".into(),
+            outgoing: false,
+            unread: true,
+            sender: Some(PEER.into()),
+            sender_display: None,
+            created_by_this_intent: true,
+        },
+        options,
+    )
+    .unwrap();
+    mark_read_thread(location, keys, PEER, 1000, options).unwrap();
+    let second = store(
+        location,
+        keys,
+        options,
+        "2",
+        (1000, 1_000_001),
+        Some(&group),
+    );
+    let projection = MessageSessionProjection {
+        source: second,
+        peer: PEER.into(),
+        summary: "[Photo]".into(),
+        outgoing: false,
+        unread: true,
+        sender: Some(PEER.into()),
+        sender_display: None,
+        created_by_this_intent: true,
+    };
+    assert!(apply_message_session_projection_with_unread_time(
+        location,
+        keys,
+        &projection,
+        -1,
+        options
+    )
+    .is_err());
+    apply_message_session_projection_with_unread_time(location, keys, &projection, 1003, options)
+        .unwrap();
+    let reader = ProfileReader::open(
+        location.clone(),
+        keys.clone(),
+        ReadOptions {
+            stopped_or_consistent_snapshot: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let thread = reader
+        .threads(&ListQuery::default())
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|t| t.username == PEER)
+        .unwrap();
+    assert_eq!(thread.unread_count, Some(1));
+}

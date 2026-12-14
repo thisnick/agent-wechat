@@ -9,4 +9,4 @@ Keep photos and videos that were sent together as one group together, as the off
 - **Message pages**: one chat's messages are listed in sort-sequence order, and a page that ends inside a group runs on to the group's end (at most 100 more messages).
 - **HTTP API & SDK**: messages carry `mediaGroup` with the group's `id`, `count` and `type`.
 - **CLI**: `wx messages list` shows a grouped photo or video as `[Photo, group of 3]`.
-- **`wechat-profile`**: adds `MediaGroup` (with `MediaGroup::with_media_expire_at`), `Message::media_group`, `apply_media_group_placement`, `GroupPlacement`, `ProfileReader::media_group_extent`, `MEDIA_GROUP_TIME_SECONDS` and `MAX_MEDIA_GROUP_TAIL`.
+- **`wechat-profile`**: adds `MediaGroup` (with `MediaGroup::with_media_expire_at`), `Message::media_group`, `apply_media_group_placement`, `apply_message_session_projection_with_unread_time`, `GroupPlacement`, `ProfileReader::media_group_extent`, `MEDIA_GROUP_TIME_SECONDS` and `MAX_MEDIA_GROUP_TAIL`.

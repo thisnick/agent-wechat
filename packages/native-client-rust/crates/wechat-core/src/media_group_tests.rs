@@ -424,3 +424,80 @@ fn redelivered_later_group_member_under_new_receipt_is_a_benign_duplicate() {
         .unwrap()
         .is_some());
 }
+
+fn thread_row(core: &Core, peer: &str) -> Value {
+    core.catalog_page("one", "threads", None, &CatalogQuery::default())
+        .unwrap()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == peer)
+        .cloned()
+        .unwrap()
+}
+
+fn mark_peer_read(core: &Arc<Core>, peer: &str) -> Value {
+    let version = thread_row(core, peer)["readStateVersion"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(core.mark_thread_read("one", peer, &version))
+        .unwrap()
+}
+
+/// A later group member arriving with a newer wire timestamp after the thread
+/// was marked read still counts as unread (even though its stored `create_time`
+/// is the first member's older time), and a subsequent mark-read clears it.
+#[test]
+fn later_group_member_after_mark_read_counts_unread_and_clears() {
+    let (_temporary, core) = fixture();
+    receive(&core, &[(801, 1_000, Some(1))], 3);
+    assert_eq!(thread_row(&core, "peer")["unreadCount"], 1);
+    let first_read = mark_peer_read(&core, "peer");
+    assert_eq!(first_read["projection"]["unreadCountAfter"], 0);
+    assert_eq!(first_read["projection"]["lastClearUnreadTimestamp"], 1_000);
+    // Member 2 arrives 3 s later; stored create_time is 1000, wire time is 1003.
+    receive(&core, &[(802, 1_003, Some(2))], 3);
+    assert_eq!(thread_row(&core, "peer")["unreadCount"], 1);
+    let second_read = mark_peer_read(&core, "peer");
+    assert_eq!(second_read["projection"]["unreadCountAfter"], 0);
+    assert_eq!(second_read["projection"]["removedUnreadRows"], 1);
+    assert_eq!(thread_row(&core, "peer")["unreadCount"], 0);
+}
+
+/// When `first_member_second` places a group (create_time T) after a newer text
+/// (create_time T+1), `mark_thread_read` covers T+1 so the text does not stay
+/// unread and the read notification reports T+1; and if the T+1 text was
+/// already marked read before the group arrived, the group still counts unread.
+#[test]
+fn sort_fixed_group_after_newer_text_tracks_read_and_unread_cleanly() {
+    // Case A: both text (1001) and sort-fixed group (1000 -> sort_seq 1_002_000)
+    // are unread, then mark_thread_read clears both and reports 1001.
+    let (_temporary, core) = fixture();
+    receive(&core, &[(901, 1_001, None), (902, 1_000, Some(1))], 2);
+    assert_eq!(server_ids(&page(&core, 10, None)), ["902", "901"]);
+    assert_eq!(thread_row(&core, "peer")["unreadCount"], 2);
+    let read = mark_peer_read(&core, "peer");
+    assert_eq!(read["projection"]["removedUnreadRows"], 2);
+    assert_eq!(read["projection"]["unreadCountAfter"], 0);
+    assert_eq!(read["projection"]["lastClearUnreadTimestamp"], 1_001);
+    assert_eq!(read["phoneNotification"]["lastMessageCreateTime"], 1_001);
+    assert_eq!(thread_row(&core, "peer")["unreadCount"], 0);
+
+    // Case B: text (1001) is already marked read before the sort-fixed group
+    // (wire 1000 -> sort_seq 1_002_000) arrives; the group still counts unread
+    // and clears on the next mark_thread_read.
+    let (_temporary2, core2) = fixture();
+    receive(&core2, &[(911, 1_001, None)], 2);
+    assert_eq!(thread_row(&core2, "peer")["unreadCount"], 1);
+    let first = mark_peer_read(&core2, "peer");
+    assert_eq!(first["projection"]["unreadCountAfter"], 0);
+    receive(&core2, &[(912, 1_000, Some(1))], 2);
+    assert_eq!(thread_row(&core2, "peer")["unreadCount"], 1);
+    let second = mark_peer_read(&core2, "peer");
+    assert_eq!(second["projection"]["removedUnreadRows"], 1);
+    assert_eq!(second["projection"]["unreadCountAfter"], 0);
+    assert_eq!(thread_row(&core2, "peer")["unreadCount"], 0);
+}

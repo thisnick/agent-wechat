@@ -56,7 +56,31 @@ pub fn apply_message_session_projection(
     input: &MessageSessionProjection,
     options: &WriteOptions,
 ) -> Result<()> {
-    project_message_session(location, keys, input, options, true)
+    project_message_session(location, keys, input, None, options, true)
+}
+
+/// Reconcile a committed message into its desktop session like
+/// [`apply_message_session_projection`], also considering `unread_time` (the
+/// message's original creation time before media-group normalization) alongside
+/// the saved `create_time` and `sort_seq / 1000` when deciding whether the
+/// message is newer than `SessionTable.last_clear_unread_timestamp`.
+///
+/// **Files and records changed:** writes the same `session/session.db` tables
+/// as [`apply_message_session_projection`]; `SessionUnreadListTable_1` and
+/// `SessionTable.last_timestamp` still record the row's stored `create_time`.
+/// Replay and caller obligations are identical to
+/// [`apply_message_session_projection`].
+pub fn apply_message_session_projection_with_unread_time(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    input: &MessageSessionProjection,
+    unread_time: i64,
+    options: &WriteOptions,
+) -> Result<()> {
+    if unread_time < 0 {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    project_message_session(location, keys, input, Some(unread_time), options, true)
 }
 
 /// Reconcile a message saved already recalled, whose `summary` is the recall
@@ -69,13 +93,14 @@ pub fn apply_recalled_message_session_projection(
     input: &MessageSessionProjection,
     options: &WriteOptions,
 ) -> Result<()> {
-    project_message_session(location, keys, input, options, false)
+    project_message_session(location, keys, input, None, options, false)
 }
 
 fn project_message_session(
     location: &ProfileLocation,
     keys: &KeyFile,
     input: &MessageSessionProjection,
+    unread_time: Option<i64>,
     options: &WriteOptions,
     merge_holder: bool,
 ) -> Result<()> {
@@ -152,13 +177,14 @@ fn project_message_session(
     if pat && input.created_by_this_intent && !done {
         crate::pats::mark_first_unread_pat(&tx, &input.peer, local, sort)?;
     }
+    let effective_unread_time = time.max(sort / 1000).max(unread_time.unwrap_or(time));
     let counted = !input.outgoing
         && input.unread
         && !pat
         && input.created_by_this_intent
         && unread.is_none()
         && !done
-        && old.3 < time;
+        && old.3 < effective_unread_time;
     if counted {
         // A newer sidebar summary is not a read marker: sync may arrive out of
         // order. Only an intent-owned new row and the explicit local clear cutoff

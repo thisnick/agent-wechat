@@ -47,6 +47,8 @@ struct MessageStep<'a> {
     state: &'a AccountState,
     /// The group of photos and videos the message is a member of.
     group: Option<&'a wechat_profile::MediaGroup>,
+    /// The original wire creation time before media-group normalization.
+    wire_created_at: i64,
 }
 
 /// What the message's saved row has to match, and this receipt's
@@ -594,6 +596,7 @@ impl Core {
         } else {
             None
         };
+        let wire_created_at = i64::from(message.created_at);
         let upload_step = MessageStep {
             message: &message,
             sender: &sender,
@@ -602,6 +605,7 @@ impl Core {
             voice: &incoming_voice,
             state,
             group: None,
+            wire_created_at,
         };
         if let upload_reconcile::UploadStep::Finished =
             self.reconcile_upload(step, target, upload_step, recall.is_some(), download_media)?
@@ -632,6 +636,7 @@ impl Core {
             voice: &incoming_voice,
             state,
             group: member.as_ref().map(|member| &member.group),
+            wire_created_at,
         };
         let planned_sort = if let Some(member) = &member {
             member.placement.sort_seq
@@ -1094,21 +1099,32 @@ impl Core {
             }
         }
         if !already_expanded {
-            wechat_profile::apply_message_session_projection(
-                location,
-                keys,
-                &MessageSessionProjection {
-                    source: source.clone(),
-                    peer: message.peer.clone(),
-                    summary,
-                    outgoing: message.outgoing,
-                    unread: origin != "profile_import",
-                    sender: Some(sender.to_owned()),
-                    sender_display: None,
-                    created_by_this_intent: created_by_intent,
-                },
-                options,
-            )?;
+            let projection = MessageSessionProjection {
+                source: source.clone(),
+                peer: message.peer.clone(),
+                summary,
+                outgoing: message.outgoing,
+                unread: origin != "profile_import",
+                sender: Some(sender.to_owned()),
+                sender_display: None,
+                created_by_this_intent: created_by_intent,
+            };
+            if incoming.group.is_some() {
+                wechat_profile::apply_message_session_projection_with_unread_time(
+                    location,
+                    keys,
+                    &projection,
+                    incoming.wire_created_at,
+                    options,
+                )?;
+            } else {
+                wechat_profile::apply_message_session_projection(
+                    location,
+                    keys,
+                    &projection,
+                    options,
+                )?;
+            }
         }
         let id = crate::message_id(&source)?;
         let mut defer_commit = false;
