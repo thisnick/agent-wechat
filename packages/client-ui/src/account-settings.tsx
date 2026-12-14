@@ -40,12 +40,24 @@ export function AccountSettings({
   const [confirmation, setConfirmation] = useState("");
   const [uncertain, setUncertain] = useState(false);
   const lifetime = useRef(new AbortController());
+  const signOutPendingRef = useRef(false);
+  const onSignOutPendingRef = useRef(onSignOutPending);
+  onSignOutPendingRef.current = onSignOutPending;
 
   useEffect(() => {
     setAlias(displayName);
   }, [displayName]);
 
-  useEffect(() => () => lifetime.current.abort(), []);
+  useEffect(
+    () => () => {
+      lifetime.current.abort();
+      if (signOutPendingRef.current) {
+        signOutPendingRef.current = false;
+        onSignOutPendingRef.current?.(false);
+      }
+    },
+    [],
+  );
 
   async function remove() {
     if (busy || !canRemoveProfile(account, confirmation)) return;
@@ -94,13 +106,15 @@ export function AccountSettings({
   async function logout() {
     setBusy(true);
     setNotice(t("accountSettings.signingOut"));
-    onSignOutPending?.(true);
+    signOutPendingRef.current = true;
+    onSignOutPendingRef.current?.(true);
     try {
       const operation = await connection.logout(account.id);
       const deadline = Date.now() + 90000;
       while (!lifetime.current.signal.aborted && Date.now() < deadline) {
         const current = await connection.session.client.operation(account.id, operation.id, lifetime.current.signal);
         if (current.state === "succeeded") {
+          signOutPendingRef.current = false;
           connection.incomingMedia.clear(account.id);
           connection.avatars.clear(account.id);
           setConfirm(false);
@@ -111,7 +125,8 @@ export function AccountSettings({
           return;
         }
         if (["failed", "cancelled", "rejected", "needs_review"].includes(current.state)) {
-          onSignOutPending?.(false);
+          signOutPendingRef.current = false;
+          onSignOutPendingRef.current?.(false);
           setUncertain(true);
           setNotice(t("accountSettings.signOutCouldNotFully"));
           return;
@@ -119,13 +134,15 @@ export function AccountSettings({
         await pause(700, lifetime.current.signal);
       }
       if (!lifetime.current.signal.aborted) {
-        onSignOutPending?.(false);
+        signOutPendingRef.current = false;
+        onSignOutPendingRef.current?.(false);
         setUncertain(true);
         setNotice(t("accountSettings.signOutStillPendingCheck"));
       }
     } catch (error) {
       if (!lifetime.current.signal.aborted) {
-        onSignOutPending?.(false);
+        signOutPendingRef.current = false;
+        onSignOutPendingRef.current?.(false);
         setUncertain(true);
         setNotice(readableError(error));
       }

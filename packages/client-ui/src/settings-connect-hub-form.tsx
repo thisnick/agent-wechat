@@ -40,7 +40,7 @@ export function ConnectHubForm({
         name: name.trim(),
         endpoint: endpoint.trim(),
         key: accessKey.trim(),
-        certificate: certificate.trim() || null,
+        certificate: https ? certificate.trim() || null : null,
       });
       if (result.ok) {
         onCancel();

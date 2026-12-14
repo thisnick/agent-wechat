@@ -540,6 +540,50 @@ test("AccountSettings clears local cache before session.accounts() refreshes on 
   }
 });
 
+test("AccountSettings clears onSignOutPending when unmounted mid-sign-out", async () => {
+  const harness = createSettingsHarness();
+  const pendingEvents = [];
+  let resolveLogout;
+  const { props } = makeSettingsProps({
+    initialSection: "accounts",
+    initialAccountId: "acc-1",
+    onActiveAccountSignOutPending: (account, pending) => pendingEvents.push([account.id, pending]),
+  });
+  props.connection.logout = () =>
+    new Promise((resolve) => {
+      resolveLogout = resolve;
+    });
+  try {
+    await harness.render(createElement(SettingsDialog, props));
+    const dialog = harness.findDialog();
+
+    const signOutBtn = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.textContent.trim() === "Sign out")[0];
+    await act(async () => {
+      harness.dispatch(signOutBtn, "click");
+    });
+
+    const confirmBtn = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.textContent.trim() === "Sign out")[0];
+    await act(async () => {
+      harness.dispatch(confirmBtn, "click");
+    });
+    assert.deepEqual(pendingEvents, [["acc-1", true]]);
+
+    // Switching tabs unmounts AccountSettings while logout is still pending.
+    const tabs = findNodes(dialog, (node) => node.getAttribute("role") === "tab");
+    await act(async () => {
+      harness.dispatch(tabs[0], "click");
+    });
+    assert.deepEqual(pendingEvents, [
+      ["acc-1", true],
+      ["acc-1", false],
+    ]);
+
+    resolveLogout?.({ id: "op-logout" });
+  } finally {
+    await harness.unmount();
+  }
+});
+
 test("Guardrail: ProfileDialog is retired, CLI tool lives in General, and settings-dialog.css covers [open], dark, narrow, coarse, and reduced motion", () => {
   for (const file of walkFiles(SRC_ROOT, [".ts", ".tsx", ".css"])) {
     const rel = relative(SRC_ROOT, file).replaceAll("\\", "/");
