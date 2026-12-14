@@ -1,4 +1,4 @@
-import { ImageOff, Link2, Maximize2, Play, Radio, RotateCw } from "lucide-react";
+import { ImageOff, Link2, Maximize2, Radio, RotateCw } from "lucide-react";
 import { type ReactNode, type Ref, useState } from "react";
 import { channelsVideoSourceLine, channelsVideoTitle, formatChannelsDuration } from "./channels-card-helpers.ts";
 import type { Connection } from "./connection.ts";
@@ -9,6 +9,7 @@ import { saveMediaToDisk } from "./media-download.ts";
 import { MediaFrame } from "./media-frame.tsx";
 import { MediaLightbox } from "./media-lightbox.tsx";
 import { isRetryableMediaError, momentErrorMessage } from "./moments/moment-errors.ts";
+import { PlayBadge } from "./primitives/play-badge.tsx";
 import { StreamingVideo } from "./streaming-video.tsx";
 import { type ChannelsMediaSource, useChannelsMedia } from "./use-channels-media.ts";
 import type { MediaTicketInput } from "./use-media-stream.ts";
@@ -69,11 +70,7 @@ export function ChannelsVideoCard({
           ) : (
             <Link2 strokeWidth={1.5} />
           ))}
-        {showPlay && !loadingCover && (
-          <span className="shared-link-play">
-            <Play size={18} fill="currentColor" />
-          </span>
-        )}
+        {showPlay && !loadingCover && <PlayBadge size={compact ? "xs" : "sm"} className="shared-link-play" />}
         {showPlay && !loadingCover && duration && <span className="shared-link-duration">{duration}</span>}
       </span>
       <span className="shared-link-copy">

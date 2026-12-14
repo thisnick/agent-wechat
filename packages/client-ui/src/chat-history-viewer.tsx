@@ -22,6 +22,7 @@ import { t } from "./i18n.ts";
 import type { IncomingMedia } from "./media-inbox.ts";
 import { canAutoRetrieve, canRetrieve, downloadAsset } from "./media-variants.ts";
 import { AssetContent, MediaDownload } from "./media.tsx";
+import { PlayBadge } from "./primitives/play-badge.tsx";
 import { Spinner } from "./primitives/spinner.tsx";
 import { sharedLinkTarget } from "./shared-link-target.ts";
 import { Icon } from "./ui.tsx";
@@ -287,11 +288,7 @@ function ItemThumbnail({ item, model, connection, open }: { item: ChatHistoryIte
         ) : (
           <MediaPlaceholder model={model} asset={asset} loaded={state.loaded} video={video} />
         )}
-        {video && (
-          <span className="video-play">
-            <Icon name="play" />
-          </span>
-        )}
+        {video && <PlayBadge size="md" className="video-play" />}
         {duration && <span className="chat-history-duration">{duration}</span>}
       </button>
       <MediaAction model={model} asset={asset} />

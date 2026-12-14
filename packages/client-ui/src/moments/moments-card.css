@@ -385,23 +385,9 @@
   cursor: pointer;
 }
 
-.moments-video-play {
-  width: 58px;
-  height: 58px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  padding-left: 3px;
-  background: rgba(20, 21, 24, 0.58);
-  color: #ffffff;
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  transition: transform 160ms ease, background 160ms ease;
-}
-
 .moments-video-poster-hit:hover:not(:disabled) .moments-video-play {
-  transform: scale(1.06);
-  background: rgba(20, 21, 24, 0.76);
+  transform: scale(var(--ui-play-badge-hover-scale));
+  background-color: var(--ui-play-badge-hover-bg);
 }
 
 .moments-video-hud {

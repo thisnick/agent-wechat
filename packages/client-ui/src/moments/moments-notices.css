@@ -288,13 +288,6 @@
   position: absolute;
   right: 3px;
   bottom: 3px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: rgba(20, 21, 24, 0.72);
-  color: #ffffff;
-  display: grid;
-  place-items: center;
 }
 
 /* Loading skeleton rows */

@@ -13,7 +13,7 @@ import {
 } from "./pull-to-refresh-state.ts";
 import "./pull-to-refresh.css";
 
-const IGNORED_TARGET_SELECTOR = "input, textarea, select, video, audio, .filter-scroller";
+const IGNORED_TARGET_SELECTOR = "input, textarea, select, video, audio, .filter-scroller, .ui-horizontal-scroller";
 
 export type UsePullToRefreshOptions = {
   /** Scroll container element (reactive — reattaches listeners when conditionally mounted/unmounted). */

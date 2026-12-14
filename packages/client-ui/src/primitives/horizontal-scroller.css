@@ -1,0 +1,91 @@
+/* Shared zero-dependency horizontal overflow scroller for pill/filter rows. */
+.ui-horizontal-scroller {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.ui-horizontal-scroller-viewport {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--scroller-fade-left, 0px),
+    #000 calc(100% - var(--scroller-fade-right, 0px)),
+    transparent
+  );
+}
+
+.ui-horizontal-scroller-viewport::-webkit-scrollbar {
+  display: none;
+}
+
+.ui-horizontal-scroller-viewport[data-can-scroll-left="true"] {
+  --scroller-fade-left: 14px;
+}
+
+.ui-horizontal-scroller-viewport[data-can-scroll-right="true"] {
+  --scroller-fade-right: 14px;
+}
+
+.ui-horizontal-scroller-content {
+  display: flex;
+  gap: 2px;
+  width: max-content;
+}
+
+.ui-horizontal-scroller-btn {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 17px;
+  height: 30px;
+  flex: none;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ui-horizontal-scroller-btn:hover:not(:disabled) {
+  background-color: var(--canvas);
+}
+
+.dark .ui-horizontal-scroller-btn:hover:not(:disabled) {
+  background-color: #3a3c38;
+  color: var(--ink);
+}
+
+.ui-horizontal-scroller-btn:focus-visible {
+  outline-offset: -2px;
+}
+
+.ui-horizontal-scroller-btn:disabled {
+  visibility: hidden;
+}
+
+.ui-horizontal-scroller-btn .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.ui-horizontal-scroller-btn.previous .icon {
+  rotate: 180deg;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-horizontal-scroller-viewport {
+    scroll-behavior: auto;
+  }
+}
+
+@media (pointer: coarse) {
+  .ui-horizontal-scroller-btn {
+    display: none;
+  }
+}

@@ -1,0 +1,87 @@
+/* Shared circular video play overlay badge primitive. */
+.ui-play-badge {
+  --ui-play-badge-hover-scale: 1.06;
+  --ui-play-badge-hover-bg: rgba(20, 21, 24, 0.8);
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  padding: 0;
+  border-radius: 50%;
+  background-color: rgba(20, 21, 24, 0.62);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  transition: transform 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+
+.dark .ui-play-badge {
+  --ui-play-badge-hover-bg: rgba(16, 17, 20, 0.88);
+  background-color: rgba(16, 17, 20, 0.72);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.ui-play-badge > svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+/* Size presets: xs (18px), sm (28px), md (40px), lg (56px). */
+.ui-play-badge.ui-play-badge--xs {
+  width: 18px;
+  height: 18px;
+  background-color: rgba(20, 21, 24, 0.74);
+  backdrop-filter: none;
+}
+
+.dark .ui-play-badge.ui-play-badge--xs {
+  background-color: rgba(16, 17, 20, 0.82);
+}
+
+.ui-play-badge.ui-play-badge--xs > svg {
+  width: 10px;
+  height: 10px;
+  transform: translateX(0.75px);
+}
+
+.ui-play-badge.ui-play-badge--sm {
+  width: 28px;
+  height: 28px;
+}
+
+.ui-play-badge.ui-play-badge--sm > svg {
+  width: 14px;
+  height: 14px;
+  transform: translateX(1px);
+}
+
+.ui-play-badge.ui-play-badge--md {
+  width: 40px;
+  height: 40px;
+}
+
+.ui-play-badge.ui-play-badge--md > svg {
+  width: 18px;
+  height: 18px;
+  transform: translateX(1.5px);
+}
+
+.ui-play-badge.ui-play-badge--lg {
+  width: 56px;
+  height: 56px;
+  backdrop-filter: blur(8px);
+}
+
+.ui-play-badge.ui-play-badge--lg > svg {
+  width: 22px;
+  height: 22px;
+  transform: translateX(2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-play-badge {
+    --ui-play-badge-hover-scale: 1;
+    transition: none;
+  }
+}

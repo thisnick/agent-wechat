@@ -22,11 +22,7 @@
 .fav-row-thumb-play {
   position: absolute;
   inset: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(18, 18, 22, 0.36);
-  color: #ffffff;
+  margin: auto;
 }
 
 .fav-photo-card {
@@ -199,23 +195,9 @@
   cursor: pointer;
 }
 
-.fav-video-play-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 54px;
-  height: 54px;
-  padding-left: 3px;
-  border-radius: 999px;
-  background: rgba(20, 20, 24, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  color: #ffffff;
-  transition: transform 0.14s ease, background-color 0.14s ease;
-}
-
 .fav-video-poster-overlay.is-playable:hover:not(:disabled) .fav-video-play-btn {
-  transform: scale(1.05);
-  background: rgba(20, 20, 24, 0.92);
+  transform: scale(var(--ui-play-badge-hover-scale));
+  background-color: var(--ui-play-badge-hover-bg);
 }
 
 .fav-video-loading,
@@ -499,10 +481,4 @@
 
 .dark .fav-note-rich a {
   color: #7eb2f2;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fav-video-play-btn {
-    transition: none;
-  }
 }
