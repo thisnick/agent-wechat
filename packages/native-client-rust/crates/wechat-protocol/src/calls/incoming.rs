@@ -416,15 +416,18 @@ fn check_matching_binding(
     inner: Option<&str>,
     mismatch_message: &'static str,
 ) -> Result<()> {
-    let outer = outer.filter(|value| !value.is_empty());
-    let inner = inner.filter(|value| !value.is_empty());
-    for value in [outer, inner].into_iter().flatten() {
+    let inner = inner
+        .filter(|value| !value.is_empty())
+        .context("Conference invitation participant binding missing")?;
+    ensure!(
+        inner.len() <= 128 && !inner.chars().any(char::is_control),
+        "Conference invitation participant binding missing"
+    );
+    if let Some(outer) = outer.filter(|value| !value.is_empty()) {
         ensure!(
-            value.len() <= 128 && !value.chars().any(char::is_control),
+            outer.len() <= 128 && !outer.chars().any(char::is_control),
             "Conference invitation participant binding invalid"
         );
-    }
-    if let (Some(outer), Some(inner)) = (outer, inner) {
         ensure!(outer == inner, "{mismatch_message}");
     }
     Ok(())
@@ -522,6 +525,8 @@ mod conference_context_tests {
                 p::uint(1, 42),
                 p::uint(2, 43),
                 p::uint(4, room_type),
+                p::bytes(5, b"caller-open"),
+                p::bytes(6, b"callee-open"),
                 p::bytes(7, b"caller"),
                 p::bytes(8, b"callee"),
                 p::bytes(10, b"wechat"),
@@ -540,6 +545,34 @@ mod conference_context_tests {
                 expected_ok,
                 "room_type={room_type}"
             );
+        }
+
+        // Missing inner participant openids still fail closed.
+        for omit_field in [5u32, 6u32] {
+            let mut fields = vec![
+                p::uint(1, 42),
+                p::uint(2, 43),
+                p::uint(4, 2),
+                p::bytes(7, b"caller"),
+                p::bytes(8, b"callee"),
+                p::bytes(10, b"wechat"),
+                p::bytes(11, b"voip-mt"),
+                p::bytes(13, b"test@chatroom"),
+            ];
+            if omit_field != 5 {
+                fields.push(p::bytes(5, b"caller-open"));
+            }
+            if omit_field != 6 {
+                fields.push(p::bytes(6, b"callee-open"));
+            }
+            let inner = p::message(&fields).unwrap();
+            let envelope = p::message(&[p::uint(1, 2), p::bytes(2, &inner)]).unwrap();
+            let missing_openid = NotificationCarrier::decode(
+                CarrierKind::Invite,
+                &p::message(&[p::bytes(3, b"ctx"), p::bytes(6, &envelope)]).unwrap(),
+            )
+            .unwrap();
+            assert!(missing_openid.conference_join_context().is_err());
         }
 
         // Mismatched outer openid binding still fails closed.
