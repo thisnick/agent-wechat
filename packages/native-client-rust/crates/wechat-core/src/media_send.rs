@@ -225,6 +225,7 @@ impl Core {
                         encoded: &part.encoded,
                         duration_ms: part.duration_ms,
                     },
+                    group: None,
                 },
             );
             let receipt = match result {
@@ -655,14 +656,7 @@ impl Core {
                 upload: plan.uploaded_file.as_ref().unwrap(),
                 reservation: plan.reservation.as_ref(),
             },
-            MediaKind::Image => MediaBody::Image(
-                &plan.uploaded_image.as_ref().unwrap().uploaded,
-                plan.request
-                    .image_group
-                    .as_deref()
-                    .map(str::parse)
-                    .transpose()?,
-            ),
+            MediaKind::Image => MediaBody::Image(&plan.uploaded_image.as_ref().unwrap().uploaded),
             MediaKind::Video => MediaBody::Video {
                 upload: plan.uploaded_video.as_ref().unwrap(),
                 seconds: plan
@@ -680,6 +674,7 @@ impl Core {
                 client_id: &plan.client_id,
                 created_at: plan.created_at,
                 body,
+                group: plan.media_group,
             },
         );
         match result {
@@ -697,4 +692,4 @@ impl Core {
 
 #[cfg(test)]
 #[path = "media_send_tests.rs"]
-mod tests;
+pub(super) mod tests;

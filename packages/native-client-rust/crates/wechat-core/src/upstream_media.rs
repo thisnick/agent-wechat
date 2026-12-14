@@ -377,10 +377,7 @@ pub enum MediaBody<'a> {
         upload: &'a UploadedMedia,
         reservation: Option<&'a wechat_protocol::file_upload::FileUploadReservation>,
     },
-    Image(
-        &'a UploadedImage,
-        Option<wechat_protocol::media_send::ImageGroup>,
-    ),
+    Image(&'a UploadedImage),
     Video {
         upload: &'a UploadedVideo,
         seconds: u32,
@@ -395,4 +392,7 @@ pub struct MediaSubmission<'a> {
     pub client_id: &'a str,
     pub created_at: u32,
     pub body: MediaBody<'a>,
+    /// The set of photos and videos this image or video belongs to. Always `None` for files and
+    /// voice notes.
+    pub group: Option<wechat_protocol::media_send::MediaGroup>,
 }

@@ -314,6 +314,9 @@ struct SendPlan {
     voice: Vec<VoicePart>,
     #[serde(default)]
     reuse_completed_upload: Option<CompletedUploadReuse>,
+    /// The set this image or video is shown in, when it is an item of a batch sent as a set.
+    #[serde(default)]
+    media_group: Option<wechat_protocol::media_send::MediaGroup>,
 }
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 pub(crate) enum ImageVariantSizing {
@@ -431,7 +434,9 @@ pub(crate) fn digest(bytes: &[u8]) -> String {
 }
 #[path = "media_send_validation.rs"]
 mod send_validation;
-use send_validation::validate_send_source_sizes;
+use send_validation::{validate_send_source_sizes, CheckedMediaSend};
+#[path = "media_batch.rs"]
+mod batch;
 
 fn file_upload_quality(bytes: usize) -> MediaQuality {
     if bytes > wechat_protocol::media::MAX_CDN_TRANSFER_BYTES {
@@ -476,9 +481,6 @@ fn media_request_hash(
     let mut normalized = json!({"threadId":request.thread_id,"kind":request.kind,"playSeconds":request.play_seconds,"durationMs":request.duration_ms,"filename":filename,"sourceHashes":{"primary":primary,"standard":standard,"thumbnail":thumbnail}});
     if let Some(quality) = request.video_quality {
         normalized["videoQuality"] = serde_json::to_value(quality)?;
-    }
-    if let Some(group) = &request.image_group {
-        normalized["imageGroup"] = json!(group);
     }
     // Omitted and `standard` are the same request, so only `original` is hashed.
     if request.image_quality == Some(ImageSendQuality::Original) {
@@ -779,6 +781,9 @@ impl Core {
         Ok(public_job(account, &row))
     }
     pub(crate) fn retry_media_job(self: &Arc<Self>, account: &str, id: &str) -> Result<MediaJob> {
+        if self.store.media_job(account, id)?.kind == SEND_BATCH_KIND {
+            return self.retry_media_batch(account, id);
+        }
         let row = self.store.retry_media_job(account, id)?;
         self.spawn_media_worker(account, id);
         Ok(public_job(account, &row))
@@ -1266,66 +1271,28 @@ impl Core {
         self: &Arc<Self>,
         account: &str,
         key: &str,
-        mut request: MediaSendRequest,
+        request: MediaSendRequest,
+    ) -> Result<MediaJob> {
+        self.send_media_in_group(account, key, request, None)
+    }
+    /// Queue one send. An item of a batch sent as a set carries its `media_group`.
+    fn send_media_in_group(
+        self: &Arc<Self>,
+        account: &str,
+        key: &str,
+        request: MediaSendRequest,
+        media_group: Option<wechat_protocol::media_send::MediaGroup>,
     ) -> Result<MediaJob> {
         ensure!(
             request.kind == MediaKind::Video || request.video_quality.is_none(),
             codes::INVALID_VIDEO_QUALITY
         );
-        if request.kind == MediaKind::Video {
-            request.video_quality = Some(request.video_quality.unwrap_or_default());
-        }
-        self.account_state(account)?;
-        if self.store.send_by_key(account, key).is_ok() {
-            bail!(codes::IDEMPOTENCY_CONFLICT);
-        }
-        ensure!(
-            !key.is_empty() && key.len() <= 200 && !key.chars().any(char::is_control),
-            codes::INVALID_MEDIA_IDEMPOTENCY_KEY
-        );
-        ensure!(
-            request.play_seconds.is_none_or(|n| n > 0 && n <= 3600),
-            codes::INVALID_VIDEO_DURATION
-        );
-        ensure!(
-            request.kind == MediaKind::Image || request.standard_source_id.is_none(),
-            codes::UNSUPPORTED_STANDARD_VARIANT
-        );
-        ensure!(
-            matches!(request.kind, MediaKind::Image | MediaKind::Video)
-                || request.thumbnail_source_id.is_none(),
-            codes::UNSUPPORTED_THUMBNAIL_VARIANT
-        );
-        validate_destination(&request.thread_id)?;
-        ensure!(
-            request.kind != MediaKind::Sticker,
-            codes::STICKER_SEND_UNSUPPORTED
-        );
-        // Only the metadata row is read here; the bytes are checked when the
-        // job runs, before any network request.
-        let source = self
-            .store
-            .media_source_metadata(account, &request.source_id)?;
-        let extra_source = |id: &Option<String>| -> Result<Option<OwnedMediaSource>> {
-            id.as_ref()
-                .map(|id| self.store.media_source_metadata(account, id))
-                .transpose()
-        };
-        let standard = extra_source(&request.standard_source_id)?;
-        let thumbnail = extra_source(&request.thumbnail_source_id)?;
-        validate_send_source_sizes(
-            &request,
-            source.byte_length,
-            standard.as_ref().map(|source| source.byte_length),
-            thumbnail.as_ref().map(|source| source.byte_length),
-        )?;
-        let hash = media_request_hash(
-            &request,
-            &source.sha256,
-            standard.as_ref().map(|source| source.sha256.as_str()),
-            thumbnail.as_ref().map(|source| source.sha256.as_str()),
-            (request.kind == MediaKind::File).then_some(source.name.as_str()),
-        )?;
+        self.admit_send_key(account, key)?;
+        let CheckedMediaSend {
+            request,
+            primary_bytes,
+            hash,
+        } = self.check_media_send(account, request)?;
         let id = format!("job_{}", uuid::Uuid::new_v4());
         let mut plan = SendPlan {
             request: request.clone(),
@@ -1343,8 +1310,9 @@ impl Core {
             original_video_material: None,
             voice: vec![],
             reuse_completed_upload: None,
+            media_group,
         };
-        initialize_file_upload_ids(&mut plan, source.byte_length as usize)?;
+        initialize_file_upload_ids(&mut plan, primary_bytes as usize)?;
         let payload = self.vault.seal(
             account,
             &format!("media-job:{id}"),
@@ -1478,6 +1446,9 @@ impl Core {
     }
     async fn run_media_worker(self: Arc<Self>, account: &str, id: &str) -> Result<()> {
         let kind = self.store.media_job(account, id)?.kind;
+        if kind == SEND_BATCH_KIND {
+            return self.run_media_batch(account, id).await;
+        }
         let incoming = kind == "download";
         let _preparation_permit = if matches!(kind.as_str(), "sticker_prepare" | "sticker_acquire")
         {
@@ -4125,7 +4096,6 @@ mod tests {
                 duration_ms: None,
                 video_quality: None,
                 image_quality: None,
-                image_group: None,
             },
             client_id: "persisted-client-id".into(),
             created_at: 123,
@@ -4141,6 +4111,7 @@ mod tests {
             original_video_material: None,
             voice: vec![],
             reuse_completed_upload: None,
+            media_group: None,
         }
     }
     pub(super) fn plan_job(core: &Core, id: &str, plan: &SendPlan) {
@@ -4713,7 +4684,6 @@ mod tests {
             duration_ms: None,
             video_quality: None,
             image_quality: None,
-            image_group: None,
         };
         let before = media_request_hash(
             &request,
@@ -5430,13 +5400,6 @@ mod tests {
             media_request_hash(request, "source", None, None, None).unwrap()
         };
         let omitted = hash(&plan.request);
-        plan.request.image_group = Some("12345678-1234-4234-9234-123456789abc:3".into());
-        assert_ne!(omitted, hash(&plan.request));
-        assert!(validate_send_source_sizes(&plan.request, 1, None, None).is_ok());
-        plan.request.kind = MediaKind::File;
-        assert!(validate_send_source_sizes(&plan.request, 1, None, None).is_err());
-        plan.request.kind = MediaKind::Image;
-        plan.request.image_group = None;
         plan.request.image_quality = Some(ImageSendQuality::Standard);
         assert_eq!(omitted, hash(&plan.request));
         plan.request.image_quality = Some(ImageSendQuality::Original);

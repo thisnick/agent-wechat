@@ -666,7 +666,6 @@ pub async fn send(
         video,
         video_quality,
         image_quality,
-        None,
         voice,
         key,
         detach,
@@ -696,7 +695,6 @@ pub async fn send_with_replay_status(
     video: Option<PathBuf>,
     video_quality: Option<String>,
     image_quality: Option<String>,
-    image_group: Option<String>,
     voice: Option<PathBuf>,
     key: Option<String>,
     detach: bool,
@@ -790,32 +788,8 @@ pub async fn send_with_replay_status(
         ("text", bytes, None)
     } else {
         let (kind, path) = &inputs[0];
-        let max_source_bytes = send_kind_source_limit(kind)?;
-        let mut file = wechat_platform::OpenOptions::new()
-            .read(true)
-            .custom_flags(wechat_platform::NOFOLLOW)
-            .open(path)?;
-        let metadata = file.metadata()?;
-        if !metadata.is_file() || metadata.len() == 0 || metadata.len() > max_source_bytes as u64 {
-            bail!("source must be a nonempty regular file within the native source limit");
-        }
-        let mut bytes = Vec::with_capacity(metadata.len() as usize);
-        (&mut file)
-            .take(max_source_bytes as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() > max_source_bytes {
-            bail!("source exceeds native source limit");
-        }
-        (
-            *kind,
-            bytes,
-            Some(
-                path.file_name()
-                    .and_then(|n| n.to_str())
-                    .context("invalid source filename")?
-                    .to_string(),
-            ),
-        )
+        let (bytes, name) = read_send_source(kind, path)?;
+        (*kind, bytes, Some(name))
     };
     submit_payload(
         r,
@@ -827,7 +801,6 @@ pub async fn send_with_replay_status(
         quote.is_some() || mentions.is_some(),
         video_quality,
         image_quality,
-        image_group,
         key,
         detach,
         wait,
@@ -838,6 +811,31 @@ pub async fn send_with_replay_status(
 mod submission;
 pub(crate) use submission::receipt;
 use submission::submit_payload;
+/// Read a file to send as `kind`, with its file name, within the daemon's limit for that kind.
+pub(crate) fn read_send_source(kind: &str, path: &std::path::Path) -> Result<(Vec<u8>, String)> {
+    let max_source_bytes = send_kind_source_limit(kind)?;
+    let mut file = wechat_platform::OpenOptions::new()
+        .read(true)
+        .custom_flags(wechat_platform::NOFOLLOW)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > max_source_bytes as u64 {
+        bail!("source must be a nonempty regular file within the native source limit");
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    (&mut file)
+        .take(max_source_bytes as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > max_source_bytes {
+        bail!("source exceeds native source limit");
+    }
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .context("invalid source filename")?
+        .to_string();
+    Ok((bytes, name))
+}
 fn send_kind_source_limit(kind: &str) -> Result<usize> {
     use wechat_core::MediaKind;
     let kind = match kind {
@@ -854,34 +852,6 @@ fn send_kind_source_limit(kind: &str) -> Result<usize> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn photo_group_requires_an_image_and_a_valid_size() {
-        let parse = |kind, group| {
-            Cli::try_parse_from([
-                "wx",
-                "messages",
-                "send",
-                "filehelper",
-                kind,
-                "a.jpg",
-                "--image-group",
-                group,
-            ])
-        };
-        let group = "12345678-1234-4234-9234-123456789abc:3";
-        assert!(parse("--image", group).is_ok());
-        for kind in [
-            "--file",
-            "--video",
-            "--voice",
-            "--text",
-            "--pat",
-            "--contact-card",
-        ] {
-            assert!(parse(kind, group).is_err());
-        }
-        assert!(parse("--image", "12345678-1234-4234-9234-123456789abc:10").is_err());
-    }
     #[test]
     fn chat_pin_takes_no_idempotency_key() {
         for name in ["pin", "unpin"] {
@@ -1156,7 +1126,6 @@ mod tests {
                 None,
                 quality,
                 None,
-                None,
             )
         };
         let (_, original) = make(Some("normal")).unwrap();
@@ -1178,26 +1147,9 @@ mod tests {
                 None,
                 None,
                 quality,
-                None,
             )
         };
         // A compact send records no image quality, as before the option existed.
-        let grouped = |group| {
-            submission::media_receipt(
-                &config,
-                &remote,
-                "filehelper",
-                "image",
-                "source-sha",
-                "group-key",
-                None,
-                None,
-                None,
-                group,
-            )
-        };
-        assert!(grouped(Some("12345678-1234-4234-9234-123456789abc:3")).is_ok());
-        assert!(grouped(None).is_err());
         let (_, compact) = image("compact-key", None).unwrap();
         assert!(compact.get("imageQuality").is_none());
         assert!(image("compact-key", None).is_ok());

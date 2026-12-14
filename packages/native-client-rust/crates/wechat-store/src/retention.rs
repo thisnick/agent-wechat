@@ -11,7 +11,7 @@
 //! | --- | --- | --- | --- |
 //! | Sync batches (`apply_intents`), Moments sync replies included | pending or blocked; a message batch among the newest 256, which recall evidence and the voice fallback read | batch ID, for duplicate detection | 7 days after arrival |
 //! | Text sends (`outbox`) | unfinished; accepted but not yet written to the profile; for a day | state, server ID and key | 90 days; key retired |
-//! | Media sends | unfinished or awaiting profile writeback; for a day, and until their upload is released | public job record | 90 days; key retired |
+//! | Media sends | unfinished or awaiting profile writeback; for a day, and until their upload is released; a batch's own job (`send_batch`) while it is unfinished | public job record | 90 days; key retired |
 //! | Message forwards (`message_forwards`) | unfinished or awaiting profile writeback; for a day | operation record and key | 90 days; key retired |
 //! | Moments comments (`moment_comments`) | unfinished; for a day | operation record, client ID and key | 7 days after creation whatever their state, unlike the other jobs (owner decision 2026-12-08); a stuck queued or submitting job is ended first; ID retired, key not, so a reused key starts a new comment |
 //! | Moments posts (`moment_posts`) | unfinished; for a day | operation record, client ID and key | 90 days; key retired |

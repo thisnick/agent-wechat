@@ -1,0 +1,486 @@
+//! Send several images and videos to one chat as one job, optionally shown as one set.
+//!
+//! A `send_batch` job holds the request. It sends each item as an ordinary `send` job keyed
+//! `__batch:{job}:{index}`, one at a time: an item starts only after the previous item's job has
+//! ended, as the official client waits for each upload's reply. A failed item does not stop the
+//! batch. Items of a set all carry the batch's [`MediaGroup`] in their sealed plan.
+//!
+//! The batch job never talks to WeChat itself, so it runs outside the account's one-at-a-time
+//! media slot that its items need. It resumes after a restart: an item whose job exists is waited
+//! for or read, never queued twice. Retrying the batch sends again only items that failed or were
+//! cancelled and whose own job can be retried, never an item whose outcome is unknown.
+use super::*;
+use crate::media_types::MediaBatchItemState as Item;
+use crate::runtime::forwards::{extract_media_job_message_id, extract_media_job_server_id};
+use std::sync::atomic::AtomicBool;
+use wechat_protocol::media_send::MediaGroup;
+
+/// Fewest and most items of one batch. 99 is the most the official mobile client lets one pick
+/// for a chat.
+const ITEMS: std::ops::RangeInclusive<usize> = 2..=99;
+/// The official client marks every item of a set to expire 14 days after it is sent, its default
+/// for both images and videos.
+const SET_EXPIRY_SECONDS: u32 = 14 * 86_400;
+/// How often a running batch looks for a cancel request.
+const CANCEL_POLL: Duration = Duration::from_millis(100);
+
+/// Run store work on the blocking pool.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .context(codes::MEDIA_WORKER_STOPPED)?
+}
+
+/// The sealed request of a batch.
+#[derive(Serialize, Deserialize)]
+struct BatchPlan {
+    request: MediaBatchSendRequest,
+    media_group: Option<MediaGroup>,
+    /// Size of each item's primary upload, for progress.
+    item_bytes: Vec<u64>,
+}
+
+/// How a batch ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BatchState {
+    Accepted,
+    Partial,
+    Failed,
+    NeedsReview,
+    Cancelled,
+}
+
+impl BatchState {
+    /// `cancelled` is whether the batch's job was asked to stop.
+    fn of(items: &[MediaBatchItemOutcome], cancelled: bool) -> Self {
+        let has = |state: Item| items.iter().any(|item| item.state == state);
+        let accepted = items
+            .iter()
+            .filter(|item| item.state == Item::Accepted)
+            .count();
+        if has(Item::NeedsReview) {
+            Self::NeedsReview
+        } else if accepted == items.len() {
+            Self::Accepted
+        } else if cancelled && has(Item::Cancelled) {
+            Self::Cancelled
+        } else if accepted == 0 {
+            Self::Failed
+        } else {
+            Self::Partial
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::Partial => "partial",
+            Self::Failed => "failed",
+            Self::NeedsReview => "needs_review",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    /// The batch's own error code: the first reason of an item that ended this way.
+    fn reason(self, items: &[MediaBatchItemOutcome]) -> Option<String> {
+        let first = |state: Item| {
+            items
+                .iter()
+                .find(|item| item.state == state)
+                .and_then(|item| item.reason.clone())
+        };
+        match self {
+            Self::Accepted => None,
+            Self::NeedsReview => first(Item::NeedsReview),
+            Self::Cancelled => Some(codes::MEDIA_CANCELLED.as_str().into()),
+            Self::Partial | Self::Failed => first(Item::Failed).or_else(|| first(Item::Cancelled)),
+        }
+    }
+}
+
+/// Record where an item stands from its own send job.
+fn apply_item_job(item: &mut MediaBatchItemOutcome, job: &MediaJob) {
+    let (state, retryable) = match job.state.as_str() {
+        "accepted" => (Item::Accepted, false),
+        "queued" | "running" => (Item::Sending, false),
+        "failed" | "expired" | "unsupported" => (Item::Failed, job.retryable),
+        "cancelled" => (Item::Cancelled, job.retryable),
+        // `needs_review` and anything this batch does not know: never send it again.
+        _ => (Item::NeedsReview, false),
+    };
+    item.job_id = Some(job.id.clone());
+    item.state = state;
+    item.retryable = retryable;
+    item.server_message_id = extract_media_job_server_id(job);
+    item.message_id = extract_media_job_message_id(job);
+    item.reason = match state {
+        Item::Accepted | Item::Sending | Item::Pending => None,
+        _ => Some(
+            job.reason
+                .clone()
+                .unwrap_or_else(|| codes::SUBMISSION_OUTCOME_UNKNOWN.as_str().into()),
+        ),
+    };
+}
+
+/// Write the batch's progress into its job record.
+fn record_progress(
+    row: &mut MediaJobRecord,
+    plan: &BatchPlan,
+    result: &mut MediaBatchResult,
+) -> Result<()> {
+    result.message_ids = result
+        .items
+        .iter()
+        .filter_map(|item| item.message_id.clone())
+        .collect();
+    let done: u64 = result
+        .items
+        .iter()
+        .zip(&plan.item_bytes)
+        .filter(|(item, _)| item.state == Item::Accepted)
+        .map(|(_, bytes)| bytes)
+        .sum();
+    row.data["completedBytes"] = done.into();
+    row.data["result"] = serde_json::to_value(&*result)?;
+    Ok(())
+}
+
+impl Core {
+    /// Queue a batch of images and videos. Every item and upload is checked first, so a batch
+    /// with an invalid item sends nothing.
+    pub fn send_media_batch(
+        self: &Arc<Self>,
+        account: &str,
+        key: &str,
+        request: MediaBatchSendRequest,
+    ) -> Result<MediaJob> {
+        let count = request.items.len();
+        ensure!(
+            ITEMS.contains(&count)
+                && request
+                    .items
+                    .iter()
+                    .all(|item| matches!(item.kind, MediaKind::Image | MediaKind::Video)),
+            codes::INVALID_MEDIA_BATCH
+        );
+        let as_set = request.as_set.unwrap_or(false);
+        ensure!(
+            !as_set || count >= MediaGroup::MIN_COUNT as usize,
+            codes::MEDIA_SET_TOO_SMALL
+        );
+        self.admit_send_key(account, key)?;
+        let mut hashes = Vec::with_capacity(count);
+        let mut item_bytes = Vec::with_capacity(count);
+        for item in &request.items {
+            let checked = self.check_media_send(account, item.send_request(&request.thread_id))?;
+            hashes.push(checked.hash);
+            item_bytes.push(checked.primary_bytes);
+        }
+        let hash = digest(&serde_json::to_vec(
+            &json!({"kind":SEND_BATCH_KIND,"asSet":as_set,"items":hashes}),
+        )?);
+        let media_group = if as_set {
+            let expires = wechat_protocol::wire::unix_time()?.saturating_add(SET_EXPIRY_SECONDS);
+            Some(MediaGroup::new(uuid::Uuid::new_v4(), count as u32)?.with_media_expire_at(expires))
+        } else {
+            None
+        };
+        let result = MediaBatchResult {
+            message_ids: vec![],
+            media_group: media_group.map(|group| MediaBatchGroup {
+                id: group.id().to_string(),
+                count: group.count(),
+            }),
+            items: request
+                .items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| MediaBatchItemOutcome {
+                    index: index as u32,
+                    kind: item.kind,
+                    source_id: item.source_id.clone(),
+                    job_id: None,
+                    state: Item::Pending,
+                    server_message_id: None,
+                    message_id: None,
+                    reason: None,
+                    retryable: false,
+                })
+                .collect(),
+        };
+        let data = json!({
+            "threadId": request.thread_id,
+            "completedBytes": 0,
+            "totalBytes": item_bytes.iter().sum::<u64>(),
+            "result": result,
+        });
+        let id = format!("job_{}", uuid::Uuid::new_v4());
+        let plan = BatchPlan {
+            request,
+            media_group,
+            item_bytes,
+        };
+        let payload = self.vault.seal(
+            account,
+            &format!("media-job:{id}"),
+            &serde_json::to_vec(&plan)?,
+        )?;
+        let (row, new) = self.store.create_media_job(
+            account,
+            &id,
+            &format!("send:{key}"),
+            &hash,
+            SEND_BATCH_KIND,
+            &data,
+            &payload,
+        )?;
+        if new {
+            self.spawn_media_worker(account, &row.id);
+        }
+        Ok(public_job(account, &row))
+    }
+
+    /// Queue an ended batch again to send its failed and cancelled items that can be retried,
+    /// under the same set.
+    pub(super) fn retry_media_batch(self: &Arc<Self>, account: &str, id: &str) -> Result<MediaJob> {
+        let row = self.store.media_job(account, id)?;
+        ensure!(!row.payload.is_empty(), codes::MEDIA_JOB_NOT_RETRYABLE);
+        let mut result: MediaBatchResult = serde_json::from_value(row.data["result"].clone())?;
+        let mut again = false;
+        for item in &mut result.items {
+            let resend = matches!(item.state, Item::Failed | Item::Cancelled) && item.retryable;
+            if resend || matches!(item.state, Item::Pending | Item::Sending) {
+                again = true;
+                item.state = Item::Pending;
+                item.reason = None;
+                item.retryable = false;
+            }
+        }
+        ensure!(again, codes::MEDIA_JOB_NOT_RETRYABLE);
+        let mut data = row.data.clone();
+        data["result"] = serde_json::to_value(&result)?;
+        let row = self.store.requeue_media_batch(account, id, &data)?;
+        self.spawn_media_worker(account, id);
+        Ok(public_job(account, &row))
+    }
+
+    /// Send the batch's pending items, then record how it ended. Returns early, leaving the job
+    /// to resume, when the daemon stops or the account's network is suspended.
+    pub(super) async fn run_media_batch(self: Arc<Self>, account: &str, id: &str) -> Result<()> {
+        if self.media_network_suspended(account)? {
+            return Ok(());
+        }
+        let (core, owned, job) = (self.clone(), account.to_owned(), id.to_owned());
+        let Some((plan, mut result)) = blocking(move || {
+            if !core.store.claim_media_job(&owned, &job)? {
+                return Ok(None);
+            }
+            let row = core.store.media_job(&owned, &job)?;
+            let plan: BatchPlan = serde_json::from_slice(&core.vault.open_record(
+                &owned,
+                &format!("media-job:{job}"),
+                &row.payload,
+            )?)?;
+            let result: MediaBatchResult = serde_json::from_value(row.data["result"].clone())?;
+            Ok(Some((plan, result)))
+        })
+        .await?
+        else {
+            return Ok(());
+        };
+        let plan = Arc::new(plan);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let watcher = tokio::spawn(self.clone().watch_batch_cancel(
+            account.to_owned(),
+            id.to_owned(),
+            cancel.clone(),
+        ));
+        let sent = self
+            .send_batch_items(account, id, &plan, &mut result, &cancel)
+            .await;
+        watcher.abort();
+        if !sent? {
+            return Ok(());
+        }
+        let (core, owned, job) = (self.clone(), account.to_owned(), id.to_owned());
+        blocking(move || core.finish_media_batch(&owned, &job, &plan, &mut result)).await
+    }
+
+    /// Send each pending item in order. False when the batch must stop and resume later.
+    async fn send_batch_items(
+        self: &Arc<Self>,
+        account: &str,
+        id: &str,
+        plan: &Arc<BatchPlan>,
+        result: &mut MediaBatchResult,
+        cancel: &AtomicBool,
+    ) -> Result<bool> {
+        for index in 0..result.items.len() {
+            if !matches!(result.items[index].state, Item::Pending | Item::Sending) {
+                continue;
+            }
+            if cancel.load(Ordering::SeqCst) && result.items[index].state == Item::Pending {
+                // Not started in this run; an item being sent is cancelled through its own job.
+                let item = &mut result.items[index];
+                item.state = Item::Cancelled;
+                item.reason = Some(codes::MEDIA_CANCELLED.as_str().into());
+                item.retryable = true;
+                continue;
+            }
+            if self.stopping.load(Ordering::Acquire) {
+                return Ok(false);
+            }
+            if self.media_network_suspended(account)? {
+                let (core, owned, job) = (self.clone(), account.to_owned(), id.to_owned());
+                blocking(move || core.pause_media_batch(&owned, &job)).await?;
+                return Ok(false);
+            }
+            let (core, owned, job, batch) = (
+                self.clone(),
+                account.to_owned(),
+                id.to_owned(),
+                plan.clone(),
+            );
+            let started =
+                blocking(move || core.start_batch_item(&owned, &job, &batch, index)).await;
+            let job = match started {
+                Ok(job) => job,
+                Err(error) => {
+                    let item = &mut result.items[index];
+                    item.state = Item::Failed;
+                    item.reason = Some(classify_error(&error));
+                    item.retryable = true;
+                    self.save_batch_progress(account, id, plan, result).await?;
+                    continue;
+                }
+            };
+            apply_item_job(&mut result.items[index], &job);
+            self.save_batch_progress(account, id, plan, result).await?;
+            if result.items[index].state != Item::Sending {
+                continue;
+            }
+            // The next item waits only for this one to end, as the official client does; the
+            // message ID is read again when the batch finishes.
+            let done = self
+                .wait_media_job_for(account, &job.id, cancel, Duration::ZERO)
+                .await?;
+            apply_item_job(&mut result.items[index], &done);
+            if result.items[index].state == Item::Sending {
+                // The daemon is stopping; the item's job resumes on its own.
+                return Ok(false);
+            }
+            self.save_batch_progress(account, id, plan, result).await?;
+        }
+        Ok(true)
+    }
+
+    /// The send job of item `index`: the existing one, queued again when it failed or was
+    /// cancelled and can be retried, or a new one.
+    fn start_batch_item(
+        self: &Arc<Self>,
+        account: &str,
+        id: &str,
+        plan: &BatchPlan,
+        index: usize,
+    ) -> Result<MediaJob> {
+        let key = format!("__batch:{id}:{index}");
+        let Ok(row) = self.store.media_job_by_key(account, &format!("send:{key}")) else {
+            let request = plan.request.items[index].send_request(&plan.request.thread_id);
+            return self.send_media_in_group(account, &key, request, plan.media_group);
+        };
+        if matches!(row.state.as_str(), "failed" | "cancelled") && row.retryable {
+            let row = self.store.retry_media_job(account, &row.id)?;
+            self.spawn_media_worker(account, &row.id);
+            return Ok(public_job(account, &row));
+        }
+        Ok(public_job(account, &row))
+    }
+
+    async fn save_batch_progress(
+        self: &Arc<Self>,
+        account: &str,
+        id: &str,
+        plan: &Arc<BatchPlan>,
+        result: &MediaBatchResult,
+    ) -> Result<()> {
+        let (core, owned, job, batch) = (
+            self.clone(),
+            account.to_owned(),
+            id.to_owned(),
+            plan.clone(),
+        );
+        let mut result = result.clone();
+        blocking(move || {
+            let mut row = core.store.media_job(&owned, &job)?;
+            record_progress(&mut row, &batch, &mut result)?;
+            core.store.save_media_job(&owned, &row)?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Put a running batch back in the queue while the account's network is suspended, as a
+    /// single send waits queued. It starts again with the account's other queued jobs.
+    fn pause_media_batch(&self, account: &str, id: &str) -> Result<()> {
+        let mut row = self.store.media_job(account, id)?;
+        row.state = "queued".into();
+        self.store.save_media_job(account, &row)?;
+        Ok(())
+    }
+
+    /// Record how the batch ended. An accepted item whose message reached the profile after the
+    /// batch stopped waiting gets its message ID here.
+    fn finish_media_batch(
+        &self,
+        account: &str,
+        id: &str,
+        plan: &BatchPlan,
+        result: &mut MediaBatchResult,
+    ) -> Result<()> {
+        for item in &mut result.items {
+            if item.state == Item::Accepted && item.message_id.is_none() {
+                if let Some(job_id) = item.job_id.clone() {
+                    apply_item_job(item, &self.media_job(account, &job_id)?);
+                }
+            }
+        }
+        let mut row = self.store.media_job(account, id)?;
+        let state = BatchState::of(&result.items, row.cancel_requested);
+        row.state = state.as_str().into();
+        row.phase = "completed".into();
+        row.error_code = state.reason(&result.items);
+        row.retryable = result.items.iter().any(|item| item.retryable);
+        record_progress(&mut row, plan, result)?;
+        self.store.save_media_job(account, &row)?;
+        Ok(())
+    }
+
+    /// Set `cancel` once the batch's job is asked to stop, so the item being sent is cancelled
+    /// too.
+    async fn watch_batch_cancel(
+        self: Arc<Self>,
+        account: String,
+        id: String,
+        cancel: Arc<AtomicBool>,
+    ) {
+        loop {
+            tokio::time::sleep(CANCEL_POLL).await;
+            let (core, owned, job) = (self.clone(), account.clone(), id.clone());
+            match blocking(move || core.store.media_job(&owned, &job)).await {
+                Ok(row) if row.cancel_requested => {
+                    cancel.store(true, Ordering::SeqCst);
+                    return;
+                }
+                Ok(row) if row.state == "running" => {}
+                _ => return,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "media_batch_tests.rs"]
+mod tests;

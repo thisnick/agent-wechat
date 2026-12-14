@@ -50,25 +50,21 @@ pub(crate) struct MessageSendArgs {
     /// Mention all group members (WeChat enforces the account's permissions).
     #[arg(long, requires = "text", conflicts_with_all = ["mention", "share", "contact_card", "image", "file", "video", "voice"])]
     pub(crate) mention_all: bool,
-    /// Send this image file.
-    #[arg(long, group = "payload")]
-    pub(crate) image: Option<PathBuf>,
+    #[command(flatten)]
+    pub(crate) media: MediaArgs,
+    /// Show three or more --image and --video files together as one set in the chat, as
+    /// WeChat's option to show photos merged after sending does.
+    #[arg(long)]
+    pub(crate) as_set: bool,
     /// Send this file as an attachment.
     #[arg(long, group = "payload")]
     pub(crate) file: Option<PathBuf>,
-    /// Send this MP4 video file.
-    #[arg(long, group = "payload")]
-    pub(crate) video: Option<PathBuf>,
     /// Prepare normal playback, or include the unchanged original video too.
     #[arg(long, requires = "video", value_parser = ["normal", "original"])]
     pub(crate) video_quality: Option<String>,
     /// Send a compressed image (default), or include its full-resolution original.
     #[arg(long, requires = "image", value_parser = ["standard", "original"])]
     pub(crate) image_quality: Option<String>,
-    /// Group 3–9 separate photo sends. Repeat the same lowercase UUIDv4:COUNT for each --image.
-    #[arg(long, requires = "image", value_parser = parse_image_group,
-        conflicts_with_all = ["file", "video", "voice", "text", "share", "music", "contact_card", "pat"])]
-    pub(crate) image_group: Option<String>,
     /// Send this audio file as a voice message.
     #[arg(long, group = "payload")]
     pub(crate) voice: Option<PathBuf>,
@@ -159,8 +155,71 @@ impl MusicCardArgs {
     }
 }
 
-fn parse_image_group(value: &str) -> Result<String, &'static str> {
-    wechat_core::parse_image_group(value).map(|_| value.to_owned())
+/// The `--image` and `--video` files of `wx messages send`, in the order they were given. One
+/// file is a single send; two or more are sent as one batch.
+pub(crate) struct MediaArgs {
+    /// Each file with its kind, in command-line order.
+    pub(crate) items: Vec<(wechat_core::MediaKind, PathBuf)>,
+}
+
+const MEDIA_FLAGS: [(&str, wechat_core::MediaKind, &str); 2] = [
+    (
+        "image",
+        wechat_core::MediaKind::Image,
+        "Send this image file. Repeat --image and --video to send several, in the order given.",
+    ),
+    (
+        "video",
+        wechat_core::MediaKind::Video,
+        "Send this MP4 video file. Repeat --image and --video to send several, in the order given.",
+    ),
+];
+
+impl clap::Args for MediaArgs {
+    fn augment_args(command: clap::Command) -> clap::Command {
+        MEDIA_FLAGS.iter().fold(command, |command, (id, _, help)| {
+            command.arg(
+                clap::Arg::new(*id)
+                    .long(*id)
+                    .value_name("PATH")
+                    .action(clap::ArgAction::Append)
+                    .value_parser(clap::value_parser!(PathBuf))
+                    .conflicts_with("payload")
+                    .help(*help),
+            )
+        })
+    }
+    fn augment_args_for_update(command: clap::Command) -> clap::Command {
+        Self::augment_args(command)
+    }
+}
+
+impl clap::FromArgMatches for MediaArgs {
+    fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
+        let mut items = Vec::new();
+        for (id, kind, _) in MEDIA_FLAGS {
+            if let (Some(indices), Some(paths)) =
+                (matches.indices_of(id), matches.get_many::<PathBuf>(id))
+            {
+                items.extend(
+                    indices
+                        .zip(paths)
+                        .map(|(at, path)| (at, kind, path.clone())),
+                );
+            }
+        }
+        items.sort_by_key(|(at, ..)| *at);
+        Ok(Self {
+            items: items
+                .into_iter()
+                .map(|(_, kind, path)| (kind, path))
+                .collect(),
+        })
+    }
+    fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -178,6 +237,41 @@ mod tests {
         };
         let args = *args;
         args.music.request(&args.thread, args.title)
+    }
+
+    fn send_args(flags: &[&str]) -> Result<crate::MessageSendArgs, clap::Error> {
+        let argv = ["wx", "messages", "send", "peer"].iter().chain(flags);
+        let Command::Messages {
+            command: MessageCommand::Send(args),
+        } = Cli::try_parse_from(argv)?.command
+        else {
+            panic!("expected messages send");
+        };
+        Ok(*args)
+    }
+
+    #[test]
+    fn image_and_video_flags_keep_their_order() {
+        use wechat_core::MediaKind::{Image, Video};
+        let args = send_args(&[
+            "--image", "a.jpg", "--video", "b.mp4", "--image", "c.png", "--as-set",
+        ])
+        .unwrap();
+        let items: Vec<_> = args
+            .media
+            .items
+            .iter()
+            .map(|(kind, path)| (*kind, path.to_str().unwrap()))
+            .collect();
+        assert_eq!(
+            items,
+            [(Image, "a.jpg"), (Video, "b.mp4"), (Image, "c.png")]
+        );
+        assert!(args.as_set);
+        for other in [["--text", "hi"], ["--file", "d.txt"], ["--voice", "e.wav"]] {
+            let flags = ["--image", "a.jpg", other[0], other[1]];
+            assert!(send_args(&flags).is_err(), "{other:?}");
+        }
     }
 
     #[test]

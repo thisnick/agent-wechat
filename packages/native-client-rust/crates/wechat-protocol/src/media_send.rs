@@ -389,7 +389,10 @@ pub fn file_send_request_with_reservation(
 #[path = "image_request.rs"]
 mod images;
 pub(crate) use images::image_request;
-pub use images::{image_send_request, ImageGroup};
+pub use images::image_send_request;
+#[path = "media_group.rs"]
+mod group;
+pub use group::MediaGroup;
 
 pub fn video_send_request(
     state: &AccountState,
@@ -397,6 +400,16 @@ pub fn video_send_request(
     client_id: &str,
     video: &UploadedVideo,
     play_seconds: u32,
+) -> Result<Vec<u8>> {
+    video_request(state, destination, client_id, video, play_seconds, None)
+}
+pub(crate) fn video_request(
+    state: &AccountState,
+    destination: &str,
+    client_id: &str,
+    video: &UploadedVideo,
+    play_seconds: u32,
+    group: Option<&MediaGroup>,
 ) -> Result<Vec<u8>> {
     clean(destination, 512)?;
     clean(client_id, 1024)?;
@@ -457,6 +470,10 @@ pub fn video_send_request(
             p::bytes(50, hex::encode(&original.descriptor.aes_key).as_bytes()),
             p::uint(51, u64::from(original.plaintext_bytes)),
         ]);
+    }
+    if let Some(group) = group {
+        // CGI 149 field 58 (`0x69e5cfb`, serializer `0x7d09676` in Linux 4.1.13.26).
+        fields.push(group.request_field(58));
     }
     p::message(&fields)
 }
@@ -1156,6 +1173,28 @@ mod tests {
         assert_eq!(p::data(&fields, 49).unwrap(), b"raw-object");
         assert_eq!(p::data(&fields, 50).unwrap(), "03".repeat(16).as_bytes());
         assert_eq!(p::scalar(&fields, 51).unwrap(), 536_870_912);
+        // A set's element follows the original-video fields as field 58, wire type 2: tag
+        // (58 << 3) | 2 = 466 is varint D2 03, and the 175-byte element's length is AF 01.
+        let id = uuid::Uuid::parse_str("0f8e5d2a-6b1c-4d3e-9f40-1a2b3c4d5e6f").unwrap();
+        let group = MediaGroup::new(id, 99)
+            .unwrap()
+            .with_media_expire_at(1_797_292_800);
+        let grouped = video_request(
+            &synthetic_state(),
+            "filehelper",
+            "client",
+            &video,
+            4,
+            Some(&group),
+        )
+        .unwrap();
+        let element = b"<extcommoninfo><groupinfo><type>1</type>\
+            <id>0f8e5d2a-6b1c-4d3e-9f40-1a2b3c4d5e6f</id><count>99</count></groupinfo>\
+            <media_expire_at>1797292800</media_expire_at></extcommoninfo>";
+        assert_eq!(
+            grouped,
+            [&request[..], &[0xd2, 0x03, 0xaf, 0x01], element].concat()
+        );
         let xml = local_video_xml(&video, 4).unwrap();
         for expected in [
             "cdnvideourl=\"normal-object\"",
@@ -1222,31 +1261,26 @@ mod tests {
         assert_eq!(p::scalar(&fields, 11).unwrap(), 0);
         assert_eq!(p::data(&fields, 15).unwrap(), b"");
         assert!(p::data(&fields, 56).is_err());
-        let id = "12345678-1234-4234-9234-123456789abc";
-        for bad in ["2", "10", "03", "3</count>"] {
-            assert!(format!("{id}:{bad}").parse::<ImageGroup>().is_err());
-        }
-        assert!(format!("{}:3", id.replace("-4234", "-1234"))
-            .parse::<ImageGroup>()
-            .is_err());
-        for count in [3, 9] {
-            let group = format!("{id}:{count}").parse().unwrap();
-            let grouped = image_request(
-                &synthetic_state(),
-                "filehelper",
-                "client",
-                &image,
-                Some(group),
-            )
-            .unwrap();
-            // The literal XML follows the observed three-photo display format.
-            let expected = format!("<extcommoninfo><groupinfo><type>1</type><id>{id}</id><count>{count}</count></groupinfo></extcommoninfo>");
-            assert_eq!(
-                p::data(&p::decode(&grouped).unwrap(), 56).unwrap(),
-                expected.as_bytes()
-            );
-            assert!(grouped.starts_with(&raw));
-        }
+        // A set's element follows the request's last field as field 56, wire type 2. The tag and
+        // length bytes are written out by hand: (56 << 3) | 2 = 450 is varint C2 03 and the
+        // 129-byte element's length is varint 81 01.
+        let id = uuid::Uuid::parse_str("0f8e5d2a-6b1c-4d3e-9f40-1a2b3c4d5e6f").unwrap();
+        let group = MediaGroup::new(id, 3).unwrap();
+        let grouped = image_request(
+            &synthetic_state(),
+            "filehelper",
+            "client",
+            &image,
+            Some(&group),
+        )
+        .unwrap();
+        let element = b"<extcommoninfo><groupinfo><type>1</type>\
+            <id>0f8e5d2a-6b1c-4d3e-9f40-1a2b3c4d5e6f</id><count>3</count></groupinfo>\
+            </extcommoninfo>";
+        assert_eq!(
+            grouped,
+            [&raw[..], &[0xc2, 0x03, 0x81, 0x01], element].concat()
+        );
         assert_eq!(p::scalar(&fields, 19).unwrap(), 0);
         assert_eq!(p::data(&fields, 16).unwrap(), b"standard-copy");
         assert_eq!(p::scalar(&fields, 20).unwrap(), 60);

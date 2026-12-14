@@ -776,6 +776,7 @@ impl crate::upstream::Upstream for BoundUpstream {
         input: crate::upstream::media::MediaSubmission<'_>,
     ) -> Result<wechat_protocol::media_send::MediaSendResult> {
         use crate::upstream::media::MediaBody;
+        let group = input.group;
         mirror(&self.client, state, async |request| match input.body {
             MediaBody::File {
                 upload,
@@ -791,14 +792,20 @@ impl crate::upstream::Upstream for BoundUpstream {
                     )
                     .await
             }
-            MediaBody::Image(upload, group) => {
+            MediaBody::Image(upload) => {
                 request
                     .send_image_with_group(input.destination, input.client_id, upload, group)
                     .await
             }
             MediaBody::Video { upload, seconds } => {
                 request
-                    .send_video(input.destination, input.client_id, upload, seconds)
+                    .send_video_with_group(
+                        input.destination,
+                        input.client_id,
+                        upload,
+                        seconds,
+                        group,
+                    )
                     .await
             }
             MediaBody::Voice {

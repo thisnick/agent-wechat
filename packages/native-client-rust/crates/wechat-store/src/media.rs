@@ -479,9 +479,9 @@ impl Store {
         payload: &[u8],
     ) -> Result<(MediaJobRecord, bool)> {
         self.control(account, |db| {
-            if key.is_empty() || key.len()>250 || id.is_empty() || id.len()>100 || hash.len()!=64 || !matches!(kind,"download"|"send"|"sticker_prepare"|"sticker_saved"|"sticker_pack"|"sticker_acquire"|"sticker_send") { bail!("invalid media job"); }
+            if key.is_empty() || key.len()>250 || id.is_empty() || id.len()>100 || hash.len()!=64 || !matches!(kind,"download"|"send"|"send_batch"|"sticker_prepare"|"sticker_saved"|"sticker_pack"|"sticker_acquire"|"sticker_send") { bail!("invalid media job"); }
             let tx = db.transaction()?;
-            if kind == "send" {
+            if matches!(kind, "send" | "send_batch") {
                 let inhibited:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM runtime WHERE key='logged-out')",[],|r|r.get(0))?;
                 if inhibited {bail!(codes::AUTH_REQUIRED);}
                 let key = key.strip_prefix("send:").ok_or_else(||anyhow::anyhow!("invalid media idempotency namespace"))?;
@@ -660,7 +660,7 @@ impl Store {
     pub fn cancel_media_job(&self, account: &str, id: &str) -> Result<MediaJobRecord> {
         self.control(account,|db|{
             let tx=db.transaction()?;let old=read_job(&tx,id)?;
-            if !matches!(old.state.as_str(),"available"|"accepted"|"expired"|"unsupported"|"needs_review") {
+            if !matches!(old.state.as_str(),"available"|"accepted"|"partial"|"expired"|"unsupported"|"needs_review") {
                 tx.execute("UPDATE media_jobs SET cancel_requested=1,state=CASE WHEN state='queued' THEN 'cancelled' ELSE state END,retryable=CASE WHEN kind IN ('download','sticker_prepare') THEN 1 ELSE retryable END,updated_at=?2 WHERE id=?1",params![id,chrono::Utc::now().to_rfc3339()])?;
             }
             let row=read_job(&tx,id)?;if job_changed(&old,&row){job_event(&tx,account,&row)?;}
@@ -674,6 +674,24 @@ impl Store {
             let queued:u32=tx.query_row("SELECT count(*) FROM media_jobs WHERE state IN ('queued','running')",[],|r|r.get(0))?;
             if queued>=100 {return Err(crate::MediaQueueFullError.into());}
             tx.execute("UPDATE media_jobs SET state='queued',cancel_requested=0,error_code=NULL,retryable=0,updated_at=?2 WHERE id=?1",params![id,chrono::Utc::now().to_rfc3339()])?;
+            let row=read_job(&tx,id)?;job_event(&tx,account,&row)?;
+            tx.commit()?;Ok(row)
+        })
+    }
+    /// Queue an ended batch again with `data`, in which the core marked the items to send again.
+    /// The batch's job only waits on its items' own send jobs, which keep their own retry rules.
+    pub fn requeue_media_batch(
+        &self,
+        account: &str,
+        id: &str,
+        data: &Value,
+    ) -> Result<MediaJobRecord> {
+        self.control(account,|db|{
+            let tx=db.transaction()?;let row=read_job(&tx,id)?;
+            if row.kind!="send_batch" || !matches!(row.state.as_str(),"partial"|"failed"|"cancelled"|"needs_review") {bail!(codes::MEDIA_JOB_NOT_RETRYABLE);}
+            let queued:u32=tx.query_row("SELECT count(*) FROM media_jobs WHERE state IN ('queued','running')",[],|r|r.get(0))?;
+            if queued>=100 {return Err(crate::MediaQueueFullError.into());}
+            tx.execute("UPDATE media_jobs SET state='queued',phase='queued',cancel_requested=0,error_code=NULL,retryable=0,data_json=?2,updated_at=?3 WHERE id=?1",params![id,serde_json::to_string(data)?,chrono::Utc::now().to_rfc3339()])?;
             let row=read_job(&tx,id)?;job_event(&tx,account,&row)?;
             tx.commit()?;Ok(row)
         })
@@ -727,7 +745,8 @@ impl Store {
             // With no running job, the transaction only reads (#988).
             let now=chrono::Utc::now().to_rfc3339();let running=!ids.is_empty();
             if running {tx.execute("UPDATE media_jobs SET state='needs_review',error_code=CASE WHEN phase='reserving' THEN 'restart_during_reservation' ELSE 'restart_after_submission' END,retryable=0,updated_at=?1 WHERE state='running' AND kind IN ('send','sticker_saved','sticker_pack','sticker_acquire','sticker_send') AND phase IN ('reserving','uploading','submitting')",[&now])?;}
-            if running {tx.execute("UPDATE media_jobs SET state=CASE WHEN cancel_requested=1 THEN 'cancelled' WHEN attempts<3 THEN 'queued' ELSE 'failed' END,retryable=CASE WHEN attempts<3 THEN 1 ELSE 0 END,error_code='worker_interrupted',updated_at=?1 WHERE state='running'",[&now])?;}
+            // A batch only waits on its items' own jobs, so it always resumes.
+            if running {tx.execute("UPDATE media_jobs SET state=CASE WHEN cancel_requested=1 THEN 'cancelled' WHEN attempts<3 OR kind='send_batch' THEN 'queued' ELSE 'failed' END,retryable=CASE WHEN attempts<3 THEN 1 ELSE 0 END,error_code='worker_interrupted',updated_at=?1 WHERE state='running'",[&now])?;}
             for id in &ids {job_event(&tx,account,&read_job(&tx,id)?)?;}
             tx.commit()?;Ok(ids.len())
         })

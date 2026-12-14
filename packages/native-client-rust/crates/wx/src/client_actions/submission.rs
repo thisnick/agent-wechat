@@ -8,9 +8,7 @@ pub(crate) fn receipt(
     key: &str,
     server_id: Option<&str>,
 ) -> Result<(PathBuf, Value)> {
-    media_receipt(
-        config, r, target, kind, hash, key, server_id, None, None, None,
-    )
+    media_receipt(config, r, target, kind, hash, key, server_id, None, None)
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) fn media_receipt(
@@ -23,7 +21,6 @@ pub(super) fn media_receipt(
     server_id: Option<&str>,
     video_quality: Option<&str>,
     image_quality: Option<&str>,
-    image_group: Option<&str>,
 ) -> Result<(PathBuf, Value)> {
     if key.is_empty() || key.len() > 200 || key.chars().any(char::is_control) {
         bail!("invalid idempotency key");
@@ -51,9 +48,6 @@ pub(super) fn media_receipt(
     if let Some(quality) = image_quality {
         value["imageQuality"] = json!(quality);
     }
-    if let Some(group) = image_group {
-        value["imageGroup"] = json!(group);
-    }
     if let Some(server_id) = server_id {
         value["serverId"] = json!(server_id);
     }
@@ -69,7 +63,6 @@ pub(super) fn media_receipt(
             "serverId",
             "videoQuality",
             "imageQuality",
-            "imageGroup",
         ] {
             if existing[field] != value[field] {
                 bail!("idempotency_conflict: receipt input changed");
@@ -92,7 +85,6 @@ pub(super) async fn submit_payload(
     structured_text: bool,
     video_quality: Option<String>,
     image_quality: Option<String>,
-    image_group: Option<String>,
     key: Option<String>,
     detach: bool,
     wait: u64,
@@ -114,7 +106,6 @@ pub(super) async fn submit_payload(
         None,
         video_quality.as_deref(),
         image_quality.as_deref(),
-        image_group.as_deref(),
     )?;
     eprintln!("Submission receipt: {}", path.display());
     if receipt["resourceId"].is_string() {
@@ -177,9 +168,6 @@ pub(super) async fn submit_payload(
                     }
                     if let Some(quality) = image_quality {
                         request["imageQuality"] = quality.into();
-                    }
-                    if let Some(group) = image_group {
-                        request["imageGroup"] = group.into();
                     }
                     request
                 }),

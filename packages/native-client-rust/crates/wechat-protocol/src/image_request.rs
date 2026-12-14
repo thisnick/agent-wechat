@@ -1,44 +1,5 @@
-//! Image submission and optional photo group metadata.
+//! Image submission, optionally as one item of a set (`MediaGroup`).
 use super::*;
-
-/// One member of a merged photo display. Each photo is still a separate send.
-#[derive(Clone, Copy, Debug)]
-pub struct ImageGroup {
-    id: uuid::Uuid,
-    count: u8,
-}
-
-impl std::str::FromStr for ImageGroup {
-    type Err = anyhow::Error;
-
-    fn from_str(value: &str) -> Result<Self> {
-        let (id, count) = value
-            .split_once(':')
-            .ok_or_else(|| anyhow::anyhow!("Expected UUID:COUNT"))?;
-        let parsed = uuid::Uuid::parse_str(id)?;
-        ensure!(
-            parsed.get_version_num() == 4
-                && parsed.get_variant() == uuid::Variant::RFC4122
-                && parsed.hyphenated().to_string() == id,
-            "Expected a lowercase UUID v4"
-        );
-        ensure!(
-            matches!(count.as_bytes(), [b'3'..=b'9']),
-            "Expected 3 to 9 photos"
-        );
-        Ok(Self {
-            id: parsed,
-            count: count.parse()?,
-        })
-    }
-}
-
-impl ImageGroup {
-    fn field(self) -> Vec<u8> {
-        let xml = format!("<extcommoninfo><groupinfo><type>1</type><id>{}</id><count>{}</count></groupinfo></extcommoninfo>", self.id, self.count);
-        p::bytes(56, xml.as_bytes())
-    }
-}
 
 /// Build a submission for the uploaded image copies, including an original when present.
 pub fn image_send_request(
@@ -55,7 +16,7 @@ pub(crate) fn image_request(
     destination: &str,
     client_id: &str,
     image: &UploadedImage,
-    group: Option<ImageGroup>,
+    group: Option<&MediaGroup>,
 ) -> Result<Vec<u8>> {
     clean(destination, 512)?;
     clean(client_id, 4096)?;
@@ -122,7 +83,8 @@ pub(crate) fn image_request(
         p::uint(41, 0),
     ];
     if let Some(group) = group {
-        fields.push(group.field());
+        // CGI 110 field 56 (`0x6983b53`, serializer `0x7d0077e` in Linux 4.1.13.26).
+        fields.push(group.request_field(56));
     }
     p::message(&fields)
 }

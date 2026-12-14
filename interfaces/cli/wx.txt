@@ -742,6 +742,7 @@ wx messages red-packet show <ID> | position 1, required | Message ID of the red 
 wx messages send | - | Send text, a URL share, a music card, a contact card, an image, a file, a video, a voice note, a Group Note entry or a pat
 wx messages send --album | takes <ALBUM> | Album name carried on the music card
 wx messages send --app-id | takes <APP_ID> | App ID whose registered icon and name WeChat shows below the music card
+wx messages send --as-set | switch | Show three or more --image and --video files together as one set in the chat, as WeChat's option to show photos merged after sending does
 wx messages send --audio-url | takes <URL> | Audio stream URL the music card plays
 wx messages send --contact-card | takes <CONTACT_ID> | Send a contact card for a contact ID, Official Account ID, or "self"
 wx messages send --cover-url | takes <URL> | Cover image URL of the music card, without a port or fragment
@@ -753,8 +754,7 @@ wx messages send --group-note-format | takes <FORMAT> | Example line for entries
 wx messages send --group-note-join | takes <MESSAGE_ID> | Add --text as your entry to this Group Note
 wx messages send --group-note-title | takes <TITLE> | Start a new Group Note with this title; --text is your first entry
 wx messages send --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
-wx messages send --image | takes <IMAGE> | Send this image file
-wx messages send --image-group | takes <IMAGE_GROUP> | Group 3–9 separate photo sends. Repeat the same lowercase UUIDv4:COUNT for each --image
+wx messages send --image | takes <PATH>, repeatable | Send this image file. Repeat --image and --video to send several, in the order given.
 wx messages send --image-quality | takes <IMAGE_QUALITY>, values standard|original | Send a compressed image (default), or include its full-resolution original
 wx messages send --lyric | takes <LYRIC> | Lyrics carried on the music card
 wx messages send --mention | takes <MENTION>, repeatable | Mention a group member by account ID; repeat for multiple members
@@ -770,7 +770,7 @@ wx messages send --singer | takes <SINGER> | Singer shown on the music card
 wx messages send --text | takes <TEXT> | Send this text message
 wx messages send --thumbnail-url | takes <THUMBNAIL_URL> | Thumbnail image URL shown on the shared link card
 wx messages send --title | takes <TITLE> | Title shown on the shared link card or music card
-wx messages send --video | takes <VIDEO> | Send this MP4 video file
+wx messages send --video | takes <PATH>, repeatable | Send this MP4 video file. Repeat --image and --video to send several, in the order given.
 wx messages send --video-nonce-id | takes <ID> | Channels nonce ID of the music video
 wx messages send --video-object-id | takes <ID> | Channels object ID of the music video
 wx messages send --video-quality | takes <VIDEO_QUALITY>, values normal|original | Prepare normal playback, or include the unchanged original video too

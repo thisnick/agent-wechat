@@ -545,13 +545,15 @@ impl NativeClient {
             .await
     }
 
-    /// Submit one photo, optionally sharing a display group with adjacent image sends.
+    /// Submit the uploaded image copies as one item of `group`, the set of photos and videos
+    /// WeChat shows together; `None` sends an ordinary photo. Send the items of a set one after
+    /// another, each with its own client ID and the same `group`.
     pub async fn send_image_with_group(
         &self,
         destination: &str,
         client_id: &str,
         upload: &crate::media::UploadedImage,
-        group: Option<crate::media_send::ImageGroup>,
+        group: Option<crate::media_send::MediaGroup>,
     ) -> Result<crate::media_send::MediaSendResult> {
         let (destination_req, destination_dec, client_id_req, client_id_dec) = (
             destination.to_owned(),
@@ -570,7 +572,7 @@ impl NativeClient {
                         &destination_req,
                         &client_id_req,
                         &upload,
-                        group,
+                        group.as_ref(),
                     )?,
                 ))
             },
@@ -593,6 +595,20 @@ impl NativeClient {
         upload: &crate::media::UploadedVideo,
         play_seconds: u32,
     ) -> Result<crate::media_send::MediaSendResult> {
+        self.send_video_with_group(destination, client_id, upload, play_seconds, None)
+            .await
+    }
+
+    /// Submit an uploaded video as one item of `group`, the set of photos and videos WeChat
+    /// shows together; `None` sends an ordinary video.
+    pub async fn send_video_with_group(
+        &self,
+        destination: &str,
+        client_id: &str,
+        upload: &crate::media::UploadedVideo,
+        play_seconds: u32,
+        group: Option<crate::media_send::MediaGroup>,
+    ) -> Result<crate::media_send::MediaSendResult> {
         let (destination, client_id_req, client_id_dec) = (
             destination.to_owned(),
             client_id.to_owned(),
@@ -604,12 +620,13 @@ impl NativeClient {
                 Ok((
                     149,
                     Cow::Borrowed("/cgi-bin/micromsg-bin/uploadvideo"),
-                    crate::media_send::video_send_request(
+                    crate::media_send::video_request(
                         state,
                         &destination,
                         &client_id_req,
                         &upload,
                         play_seconds,
+                        group.as_ref(),
                     )?,
                 ))
             },

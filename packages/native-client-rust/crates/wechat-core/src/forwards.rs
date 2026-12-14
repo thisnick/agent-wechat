@@ -425,7 +425,7 @@ fn is_game_sticker(xml: &str) -> bool {
         )
 }
 
-fn extract_media_job_message_id(job: &crate::MediaJob) -> Option<String> {
+pub(crate) fn extract_media_job_message_id(job: &crate::MediaJob) -> Option<String> {
     job.result["messageIds"]
         .as_array()
         .and_then(|arr| arr.first())
@@ -435,7 +435,7 @@ fn extract_media_job_message_id(job: &crate::MediaJob) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn extract_media_job_server_id(job: &crate::MediaJob) -> Option<String> {
+pub(crate) fn extract_media_job_server_id(job: &crate::MediaJob) -> Option<String> {
     job.server_message_id
         .as_deref()
         .or_else(|| job.result["serverMessageId"].as_str())
@@ -1743,7 +1743,17 @@ impl Core {
                             match core.send_media(
                                 &account_s,
                                 &send_key,
-                                MediaSendRequest::ungrouped(destination, media_kind, source_id),
+                                MediaSendRequest {
+                                    thread_id: destination,
+                                    kind: media_kind,
+                                    source_id,
+                                    standard_source_id: None,
+                                    thumbnail_source_id: None,
+                                    play_seconds: None,
+                                    duration_ms: None,
+                                    video_quality: None,
+                                    image_quality: None,
+                                },
                             ) {
                                 Ok(job) => Ok(job),
                                 Err(err) => {

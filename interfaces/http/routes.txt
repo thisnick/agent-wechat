@@ -94,11 +94,23 @@ request LoginRequest.qrRefresh.maxRefreshes | integer, min 0, max 255, format ui
 request LoginRequest.qrRefresh.mode | string, values auto|manual, default auto | Whether an expired QR code that nobody scanned is replaced automatically. The default is `auto`.
 request LoginRequest.strategy | string, values auto|saved-device|qr, default auto | How to sign in. The default is `auto`.
 request LoginRequest.timeoutSeconds | integer, min 0, format uint64, default 300 | How long to wait for the sign-in to finish, from 10 to 900 seconds. The default is 300.
+request MediaBatchSendRequest | object, rejects unknown fields | Request to send 2 to 99 uploaded images and videos to one chat. They are sent one after another in the order given, each as its own message. With `asSet`, WeChat shows them together as one set. The response is a `send_batch` media job.
+request MediaBatchSendRequest.asSet | boolean, nullable | Show the items together as one set, as WeChat's option to show photos merged after sending does. Needs at least 3 items. False when omitted.
+request MediaBatchSendRequest.items | array of object, required | The images and videos to send, 2 to 99, in the order they are sent.
+request MediaBatchSendRequest.items[] | object, rejects unknown fields | One image or video of a batch send. Its fields mean the same as in a single media send.
+request MediaBatchSendRequest.items[].imageQuality | string, nullable, values standard|original | `original` includes a full-resolution original; `standard`, the default, offers only compressed standard and thumbnail copies. Only valid for images.
+request MediaBatchSendRequest.items[].kind | string, required, values image|file|video|voice|sticker | `image` or `video`.
+request MediaBatchSendRequest.items[].playSeconds | integer, nullable, min 0, format uint32 | Length of a video in seconds, from 1 to 3600. Optional, because the daemon measures the video itself.
+request MediaBatchSendRequest.items[].sourceId | string, required | ID of the uploaded source to send, as returned by the upload route.
+request MediaBatchSendRequest.items[].standardSourceId | string, nullable | ID of an uploaded JPEG to use as the standard-size copy of an image instead of generating one. Only valid for images.
+request MediaBatchSendRequest.items[].thumbnailSourceId | string, nullable | ID of an uploaded JPEG to use as the thumbnail instead of generating one.
+request MediaBatchSendRequest.items[].videoQuality | string, nullable, values normal|original | How to send a video, `normal` by default or `original`. Only valid for videos.
+request MediaBatchSendRequest.kind | string, required, values media_batch | Must be `media_batch`.
+request MediaBatchSendRequest.threadId | string, required | ID of the chat to send to.
 request MediaQuery | object, rejects unknown fields | Options for fetching a saved image.
 request MediaQuery.quality | string, nullable | `best` (the default), `original`, `standard` or `thumbnail`.
 request MediaSendRequest | object, rejects unknown fields | Request to send an uploaded file, image, video or voice note. Upload the bytes first, then send with the returned source ID.
 request MediaSendRequest.durationMs | integer, nullable, min 0, format uint32 | Length of a voice note in milliseconds. Optional, because the daemon measures the audio itself.
-request MediaSendRequest.imageGroup | string, nullable | Shared lowercase UUID v4 and total photo count (3–9), formatted as UUID:COUNT. Images only.
 request MediaSendRequest.imageQuality | string, nullable, values standard|original | `original` includes a full-resolution original; `standard`, the default, offers only compressed standard and thumbnail copies. Only valid for image sends.
 request MediaSendRequest.kind | string, required, values image|file|video|voice|sticker | What to send. Stickers cannot be sent.
 request MediaSendRequest.playSeconds | integer, nullable, min 0, format uint32 | Length of a video in seconds, from 1 to 3600. Optional, because the daemon measures the video itself.
@@ -773,14 +785,14 @@ response MediaJob.cancelRequested | boolean, required | True when a cancel has b
 response MediaJob.completedBytes | integer, required, min 0, format uint64 | Bytes transferred so far.
 response MediaJob.createdAt | string, required | When the job was created, as an RFC 3339 time.
 response MediaJob.id | string, required | Job ID.
-response MediaJob.kind | string, required | `send`, `download`, `sticker_prepare`, `sticker_saved`, `sticker_pack`, `sticker_acquire` or `sticker_send`.
+response MediaJob.kind | string, required | `send`, `send_batch`, `download`, `sticker_prepare`, `sticker_saved`, `sticker_pack`, `sticker_acquire` or `sticker_send`.
 response MediaJob.phase | string, required | Current step: `queued`, `preparing`, `downloading`, `reserving`, `uploading`, `submitting`, `readback`, `projecting` or `completed`.
 response MediaJob.reason | string, required, nullable | Error code of the last failure. Null when there has been none.
-response MediaJob.result | any, required | Details of the outcome. Its fields depend on the job, and it is null until there is something to report.
+response MediaJob.result | any, required | Details of the outcome. Its fields depend on the job, and it is null until there is something to report. A `send_batch` job reports a `MediaBatchResult`.
 response MediaJob.retryable | boolean, required | True when the job can be retried.
 response MediaJob.serverMessageId | string, required, nullable | WeChat's ID of the sent message once WeChat accepted it. Null until then.
 response MediaJob.sourceId | string, required, nullable | ID of the uploaded source being sent. Null for downloads.
-response MediaJob.state | string, required | Where the job stands: `queued`, `running`, `available` (operation finished), `accepted` (WeChat took the send), `needs_review` (the outcome is unknown, so check before sending again), `cancelled`, `expired`, `unsupported` or `failed`.
+response MediaJob.state | string, required | Where the job stands: `queued`, `running`, `available` (operation finished), `accepted` (WeChat took the send), `partial` (WeChat took some items of a `send_batch` but not all), `needs_review` (the outcome is unknown, so check before sending again), `cancelled`, `expired`, `unsupported` or `failed`.
 response MediaJob.threadId | string, required, nullable | ID of the chat a send goes to. Null for downloads.
 response MediaJob.totalBytes | integer, required, nullable, min 0, format uint64 | Total bytes to transfer, when known. Null otherwise.
 response MediaJob.updatedAt | string, required | When the job last changed, as an RFC 3339 time.
@@ -3072,7 +3084,7 @@ route POST /v1/accounts/{a}/moments | scope send, idempotency key optional, requ
 route POST /v1/accounts/{a}/moments/{id}/comments | scope send, idempotency key optional, request MomentCommentBody, response MomentCommentOperation, status 202, sdk request MomentCommentBody, sdk response MomentCommentOperation | Comment on a post or reply to one of its comments, once; poll the returned operation. When the outcome is unknown it stops at needs_review and is never sent again. An Idempotency-Key is optional: the same key returns the same operation for 7 days, when the operation and its key are removed. Without a key, or with one reused after that, a repeated request may post the comment twice.
 route POST /v1/accounts/{a}/projection/recover | scope admin, response untyped | Repair the account profile from records the daemon already holds. It never resends messages or starts transfers.
 route POST /v1/accounts/{a}/search/contacts | scope read, request NativeContactSearchRequest, response NativeContactSearch, sdk response NativeContactSearch | Discover a person on WeChat and return an opaque send reference.
-route POST /v1/accounts/{a}/sends | scope varies, idempotency key required, request untyped, response untyped, status 202, sdk request NativeTextSendRequest|ShareSendRequest|ContactCardSendRequest|MediaSendRequest|StickerSendRequest|GroupNoteSendRequest|PatSendRequest, sdk response NativeSendIntent|MediaJob | Send text, a share card, a contact card, staged media, a stable sticker reference, a Group Note entry or a pat. The body shape follows its kind; the same Idempotency-Key returns the original send. Scope: send, plus read when a text send quotes a message or a Group Note is sent.
+route POST /v1/accounts/{a}/sends | scope varies, idempotency key required, request untyped, response untyped, status 202, sdk request NativeTextSendRequest|ShareSendRequest|ContactCardSendRequest|MediaSendRequest|MediaBatchSendRequest|StickerSendRequest|GroupNoteSendRequest|PatSendRequest, sdk response NativeSendIntent|MediaJob | Send text, a share card, a contact card, staged media, a batch of staged images and videos, a stable sticker reference, a Group Note entry or a pat. The body shape follows its kind; the same Idempotency-Key returns the original send. Scope: send, plus read when a text send quotes a message or a Group Note is sent.
 route POST /v1/accounts/{a}/sends/{id}/cancel | scope send, response untyped, sdk response NativeSendIntent|MediaJob | Cancel a send that has not gone out yet.
 route POST /v1/accounts/{a}/sticker-downloads | scope media, idempotency key required, request StickerDownloadRequest, response MediaJob, status 202, sdk request StickerDownloadRequest, sdk response MediaJob | Acquire one Saved original, one pack item, one selected pack or an advertised preview asset, independently of membership.
 route POST /v1/accounts/{a}/sticker-preparations | scope send, idempotency key required, request StickerPreparationRequest, response MediaJob, status 202, sdk request StickerPreparationRequest, sdk response MediaJob | Prepare an uploaded image or GIF without saving or sending it.

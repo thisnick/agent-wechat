@@ -4,6 +4,8 @@
 use super::run_startup::Session;
 use super::*;
 
+#[path = "media_batch_cli.rs"]
+mod media_batch_cli;
 #[path = "request_send_cli.rs"]
 mod request_send_cli;
 use reqwest::Method;
@@ -332,12 +334,11 @@ async fn send(
         quote_server_id,
         mention,
         mention_all,
-        image,
+        media,
+        as_set,
         file,
-        video,
         video_quality,
         image_quality,
-        image_group,
         voice,
         pat,
         pat_message,
@@ -377,6 +378,24 @@ async fn send(
         let send = request_send_cli::JsonSend::new("music", thread, body, idempotency_key);
         return send.run(r, settings, detach, wait).await;
     }
+    if as_set || media.items.len() > 1 {
+        let batch = media_batch_cli::MediaBatchSend {
+            thread,
+            items: media.items,
+            as_set,
+            image_quality,
+            video_quality,
+            key: idempotency_key,
+        };
+        return batch.run(r, settings, detach, wait).await;
+    }
+    let (mut image, mut video) = (None, None);
+    for (kind, path) in media.items {
+        match kind {
+            wechat_core::MediaKind::Video => video = Some(path),
+            _ => image = Some(path),
+        }
+    }
     client_actions::send_with_replay_status(
         r,
         settings,
@@ -396,7 +415,6 @@ async fn send(
         video,
         video_quality,
         image_quality,
-        image_group,
         voice,
         idempotency_key,
         detach,
