@@ -303,6 +303,27 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
+}
+.onboarding-settings-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 550;
+}
+.onboarding-settings-btn:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--accent);
+}
+.onboarding-settings-btn > .icon {
+  width: 14px;
+  height: 14px;
 }
 .demo-tag {
   display: flex;

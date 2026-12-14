@@ -22,14 +22,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { NativeApiError, type NativeMessage } from "@agent-wechat/shared";
 import { bootstrap, type Connection } from "./connection.ts";
 import { readableError, type Account } from "./session.ts";
-import { ErrorNotice, Welcome } from "./ui.tsx";
+import { ErrorNotice, Icon, Welcome } from "./ui.tsx";
 import { useContactCardDrafts, useStickerDrafts } from "./composer-drafts.ts";
 import { ShareContactCardDialog } from "./contact-cards.tsx";
 import type { ShareCardAttempt, ShareCardTarget } from "./contact-card-helpers.ts";
 import { sendAttachmentBatch } from "./attachment-drafts.ts";
 import { conversationName, orderThreads } from "./thread-preview.ts";
-import { AccountChooser } from "./account-chooser.tsx";
-import { SettingsDialog } from "./settings-dialog.tsx";
+import { AccountChooser, type ChooserSettingsTarget } from "./account-chooser.tsx";
+import { SettingsDialog, type SettingsSection } from "./settings-dialog.tsx";
 import { AccountMenu } from "./account-menu.tsx";
 import { NewChat } from "./new-chat.tsx";
 import { router, useHash, useRoute } from "./router.ts";
@@ -235,8 +235,10 @@ function Client({
   const [notice, setNotice] = useState<{ text: string; hash: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [signingIn, setSigningIn] = useState<string | null>(null);
+  const [signingOutAccount, setSigningOutAccount] = useState<string | null>(null);
   const adding = useRef(false);
-  const [managed, setManaged] = useState<string | null>(null);
+  const [chooserSettings, setChooserSettings] = useState<ChooserSettingsTarget | null>(null);
+  const supportIssueUrl = useSupportIssueUrl(connection.hubVersion);
   const known = useRef(new Set<string>());
   for (const item of state.accounts) known.current.add(item.id);
   const accountsRoute: Route = { name: "accounts", server: serverId };
@@ -247,7 +249,21 @@ function Client({
   }
   const account = intent.name !== "accounts" ? state.accounts.find((item) => item.id === intent.account) : undefined;
   const screen: "accounts" | "login" | "chats" | "opening" =
-    intent.name === "accounts" ? "accounts" : !account ? "opening" : !account.authenticated || signingIn === account.id ? "login" : "chats";
+    intent.name === "accounts"
+      ? "accounts"
+      : !account
+        ? "opening"
+        : !account.authenticated && signingOutAccount === account.id
+          ? "accounts"
+          : !account.authenticated || signingIn === account.id
+            ? "login"
+            : "chats";
+  useEffect(() => {
+    if (!signingOutAccount || !account || account.id !== signingOutAccount || account.authenticated) return;
+    setSigningOutAccount(null);
+    setChooserSettings({ section: "accounts", accountId: account.id });
+    router.replace({ name: "accounts", server: serverId });
+  }, [signingOutAccount, account, serverId]);
   useEffect(() => {
     if (own) return;
     const home = homeRoute(connection, state.accounts);
@@ -305,7 +321,11 @@ function Client({
   useEffect(() => {
     document.body.classList.toggle("onboarding-active", !showing);
   }, [showing]);
+  useEffect(() => {
+    if (screen !== "accounts") setChooserSettings(null);
+  }, [screen]);
   function open(item: Account) {
+    setChooserSettings(null);
     setError("");
     router.push({ name: item.authenticated ? "chats" : "login", server: serverId, account: item.id });
   }
@@ -373,22 +393,60 @@ function Client({
   if (screen === "accounts") {
     const shown = notice?.hash === hash ? notice.text : "";
     return (
-      <Welcome simulator={simulator}>
+      <Welcome
+        simulator={simulator}
+        topActions={
+          <button type="button" className="onboarding-settings-btn" aria-label={t("main.settings")} onClick={() => setChooserSettings({ section: "general" })}>
+            <Icon name="settings" />
+            <span>{t("settings.openSettings")}</span>
+          </button>
+        }
+      >
         <AccountChooser
           connection={connection}
-          session={session}
           state={state}
           simulator={simulator}
           busy={busy}
           error={error}
           shown={shown}
           localHubBanner={localHubBanner}
-          managed={managed}
-          setManaged={setManaged}
           open={open}
           add={add}
           disconnect={disconnect}
+          openSettings={setChooserSettings}
         />
+        {chooserSettings && (
+          <SettingsDialog
+            connection={connection}
+            session={session}
+            state={state}
+            account={undefined}
+            simulator={simulator}
+            theme={theme}
+            setTheme={setTheme}
+            onClose={() => setChooserSettings(null)}
+            onOpenAccount={open}
+            onAddAccount={() => {
+              setChooserSettings(null);
+              void add();
+            }}
+            addingAccount={busy}
+            onConnect={(next) => {
+              setChooserSettings(null);
+              onConnect(next);
+            }}
+            disconnect={(openSettings = false) => {
+              setChooserSettings(null);
+              disconnect(openSettings);
+            }}
+            isLocalActive={isLocalActive}
+            localHubStatus={localHubStatus}
+            focusTroubleshoot={chooserSettings.focusTroubleshoot}
+            initialSection={chooserSettings.section}
+            initialAccountId={chooserSettings.accountId}
+            supportIssueUrl={supportIssueUrl}
+          />
+        )}
       </Welcome>
     );
   }
@@ -403,6 +461,19 @@ function Client({
       theme={theme}
       setTheme={setTheme}
       switchAccount={switchAccount}
+      openAccount={open}
+      onActiveAccountLeft={(leftAccount, reason) => {
+        setSigningOutAccount(null);
+        if (reason === "signedOut") {
+          setChooserSettings({ section: "accounts", accountId: leftAccount.id });
+        } else {
+          setChooserSettings(null);
+        }
+        switchAccount(true);
+      }}
+      onActiveAccountSignOutPending={(targetAccount, pending) => {
+        setSigningOutAccount(pending ? targetAccount.id : null);
+      }}
       addAccount={() => void add()}
       addingAccount={busy}
       onConnect={onConnect}
@@ -410,6 +481,7 @@ function Client({
       isLocalActive={isLocalActive}
       localHubStatus={localHubStatus}
       localHubBanner={localHubBanner}
+      supportIssueUrl={supportIssueUrl}
     />
   );
 }
@@ -422,6 +494,9 @@ function Chats({
   theme,
   setTheme,
   switchAccount,
+  openAccount,
+  onActiveAccountLeft,
+  onActiveAccountSignOutPending,
   addAccount,
   addingAccount,
   onConnect,
@@ -429,6 +504,7 @@ function Chats({
   isLocalActive,
   localHubStatus,
   localHubBanner,
+  supportIssueUrl,
 }: {
   connection: Connection;
   route: ChatsRoute;
@@ -439,6 +515,9 @@ function Chats({
   theme: string;
   setTheme: (t: string) => void;
   switchAccount: (replace?: boolean) => void;
+  openAccount: (account: Account) => void;
+  onActiveAccountLeft: (account: Account, reason: "signedOut" | "removed") => void;
+  onActiveAccountSignOutPending: (account: Account, pending: boolean) => void;
   addAccount: () => void;
   addingAccount: boolean;
   onConnect: (connection: Connection) => void;
@@ -446,10 +525,12 @@ function Chats({
   isLocalActive: boolean;
   localHubStatus: LocalHubStatus | null;
   localHubBanner: string | null;
+  supportIssueUrl: string;
 }) {
   const { session, simulator } = connection,
     state = useSyncExternalStore(session.subscribe, session.snapshot);
   const [focusTroubleshoot, setFocusTroubleshoot] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection | undefined>(undefined);
   const [query] = useState("");
   const [omniScope, setOmniScope] = useState<string | null>(null);
   const [requestSelection, setRequestSelection] = useState<RequestSelection | null>(null);
@@ -554,7 +635,10 @@ function Chats({
   const details = view.name === "info";
   const settings = route.name === "settings";
   useEffect(() => {
-    if (!settings) setFocusTroubleshoot(false);
+    if (!settings) {
+      setFocusTroubleshoot(false);
+      setSettingsInitialSection(undefined);
+    }
   }, [settings]);
   const newChat = route.name === "new-chat";
   const synced = route.account === state.account;
@@ -739,7 +823,6 @@ function Chats({
     forwardEnabled,
     downloadEnabled,
   });
-  const supportIssueUrl = useSupportIssueUrl(connection.hubVersion);
   const supportHardInterrupt =
     !state.connected ||
     state.reconnecting ||
@@ -1217,7 +1300,11 @@ function Chats({
           state={state}
           here={here}
           setAccountMenu={setAccountMenu}
-          switchAccount={switchAccount}
+          openAccount={openAccount}
+          manageAccounts={() => {
+            setSettingsInitialSection("accounts");
+            router.push({ name: "settings", ...here });
+          }}
           addAccount={addAccount}
           addingAccount={addingAccount}
         />
@@ -1232,15 +1319,20 @@ function Chats({
           state={state}
           account={account}
           simulator={simulator}
-          view={view}
           theme={theme}
           setTheme={setTheme}
-          switchAccount={switchAccount}
+          onClose={() => router.up(view)}
+          onOpenAccount={openAccount}
+          onAddAccount={addAccount}
+          addingAccount={addingAccount}
+          onActiveAccountLeft={onActiveAccountLeft}
+          onActiveAccountSignOutPending={onActiveAccountSignOutPending}
           onConnect={onConnect}
           disconnect={disconnect}
           isLocalActive={isLocalActive}
           localHubStatus={localHubStatus}
           focusTroubleshoot={focusTroubleshoot}
+          initialSection={settingsInitialSection}
           supportIssueUrl={supportIssueUrl}
         />
       )}

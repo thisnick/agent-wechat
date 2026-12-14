@@ -119,7 +119,11 @@ export async function hubRecoveryAcceptance({ script, invoke, until }) {
     await script("[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Troubleshoot').click(); return true");
     await until("return document.body.innerText", (text) => text.includes("Troubleshoot") && text.includes("Restart hub") && text.includes("Report issue"));
     await script("[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Restart hub').click(); return true");
-    await until("return document.body.innerText", (text) => text.includes("Add WeChat account"), 40000);
+    await until(
+      "return !document.querySelector('dialog.settings-dialog') && document.body.innerText.includes('Add WeChat account') && !document.body.innerText.includes('stopped unexpectedly')",
+      Boolean,
+      40000,
+    );
     settings = await invoke("desktop_settings");
     assert.equal(settings.localHubStatus.state, "running");
 

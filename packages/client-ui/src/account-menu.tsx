@@ -1,17 +1,18 @@
-import { t } from "./i18n.ts";
-import type { Connection } from "./connection.ts";
-import type { SessionState } from "./session.ts";
-import { Icon } from "./ui.tsx";
 import { HubAvatar } from "./avatars.tsx";
+import type { Connection } from "./connection.ts";
+import { t } from "./i18n.ts";
 import { router } from "./router.ts";
+import type { Account, SessionState } from "./session.ts";
+import { Icon } from "./ui.tsx";
 
-/** The menu of the rail's account button: the WeChat accounts on this hub, and adding or choosing one. */
+/** The menu of the rail's account button: the WeChat accounts on this hub, adding one, or managing accounts in Settings. */
 export function AccountMenu({
   connection,
   state,
   here,
   setAccountMenu,
-  switchAccount,
+  openAccount,
+  manageAccounts,
   addAccount,
   addingAccount,
 }: {
@@ -19,7 +20,8 @@ export function AccountMenu({
   state: SessionState;
   here: { server: string; account: string };
   setAccountMenu: (open: boolean) => void;
-  switchAccount: (replace?: boolean) => void;
+  openAccount: (account: Account) => void;
+  manageAccounts: () => void;
   addAccount: () => void;
   addingAccount: boolean;
 }) {
@@ -29,11 +31,12 @@ export function AccountMenu({
       {state.accounts.map((a) => (
         <button
           key={a.id}
+          type="button"
           className={`account-option ${a.id === state.account ? "selected" : ""}`}
           onClick={() => {
             setAccountMenu(false);
             if (a.authenticated) router.push({ name: "chats", server: here.server, account: a.id });
-            else switchAccount();
+            else openAccount(a);
           }}
         >
           <HubAvatar connection={connection} account={a.id} username={a.ownUsername} name={a.alias || a.id} />
@@ -44,6 +47,7 @@ export function AccountMenu({
         </button>
       ))}
       <button
+        type="button"
         className="account-option account-action"
         disabled={addingAccount}
         onClick={() => {
@@ -53,8 +57,15 @@ export function AccountMenu({
       >
         <Icon name="plus" /> <span>{addingAccount ? t("main.opening") : t("main.addWechatAccount")}</span>
       </button>
-      <button className="account-option account-action" onClick={() => switchAccount()}>
-        <Icon name="people" /> <span>{t("main.chooseAccount")}</span>
+      <button
+        type="button"
+        className="account-option account-action"
+        onClick={() => {
+          setAccountMenu(false);
+          manageAccounts();
+        }}
+      >
+        <Icon name="settings" /> <span>{t("settings.manageAccounts")}</span>
       </button>
     </div>
   );
