@@ -304,19 +304,19 @@ export async function interfaceAcceptance({ script, invoke, until, resize, captu
     await script("document.querySelector('[data-message-id=link-reply] .quote-preview').click(); return true");
     await until("return document.querySelector('.quote-target')?.dataset.messageId", (id) => id === "link-original");
     await script("document.querySelector('button[aria-label=\"Settings\"]').click(); return true");
-    const accountToggle = "document.querySelector('.account-settings .setting input[type=checkbox]')";
+    const accountToggle = "document.querySelector('.account-settings .setting [role=\"switch\"]')";
     await until(`return ${accountToggle} && !${accountToggle}.disabled`, Boolean);
-    assert.equal(await script(`return ${accountToggle}.checked`), true);
+    assert.equal(await script(`return ${accountToggle}.getAttribute('aria-checked') === 'true'`), true);
     const accountScope = { connectionId: connection.id, serverId: "interface-fixture", accountId: "fixture" };
     for (const enabled of [false, true]) {
       await script(`${accountToggle}.click(); return true`);
       await until(`return ${accountToggle}.disabled`, (value) => !value);
       assert.equal((await invoke("notifications_account_settings", accountScope)).enabled, enabled);
     }
-    const masterToggle = "document.querySelector('.desktop-preferences input[aria-label=\"Message notifications\"]')";
+    const masterToggle = 'document.querySelector(\'.desktop-preferences [role="switch"][aria-label="Message notifications"]\')';
     await script(`${masterToggle}.click(); return true`);
     await until("return document.querySelector('.account-settings').innerText.includes('Desktop notifications are turned off.')", Boolean);
-    assert.equal(await script(`return ${accountToggle}.checked`), true, "the master switch must preserve account preferences");
+    assert.equal(await script(`return ${accountToggle}.getAttribute('aria-checked') === 'true'`), true, "the master switch must preserve account preferences");
     await until(`return ${masterToggle}.disabled`, (value) => !value);
     await script(`${masterToggle}.click(); return true`);
     await until("return document.querySelector('.account-settings').innerText.includes('Desktop notifications are turned off.')", (value) => !value);
