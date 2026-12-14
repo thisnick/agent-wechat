@@ -1117,6 +1117,23 @@ pub(crate) const ROUTES: &[Route] = &[
         summary: "Fold a chat into \"Minimized Groups\" or take it out. Only a muted chat can be folded (`fold_requires_mute`), and folding a pinned chat also unpins it. Repeating it sets the same state, so no Idempotency-Key is needed. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.",
     },
     Route {
+        method: "PUT",
+        path: "/v1/accounts/{a}/threads/{id}/typing",
+        id: "setThreadTyping",
+        tag: "threads",
+        scope: Scope::One("send"),
+        idempotency: Idempotency::No,
+        request: Body::Type("TypingSendRequest"),
+        query: Body::None,
+        response: Body::Type("TypingUpdate"),
+        status: 200,
+        sdk: &[
+            ("request", "TypingSendRequest"),
+            ("response", "TypingUpdate"),
+        ],
+        summary: "Send or clear a typing or voice-recording indicator in a 1:1 personal chat. Best-effort; unsupported chat types, missing tickets and offline push sessions return delivered=false. Repeating it sets the same transient state, so no Idempotency-Key is needed.",
+    },
+    Route {
         method: "GET",
         path: "/v1/accounts/{a}/settings",
         id: "getAccountSettings",

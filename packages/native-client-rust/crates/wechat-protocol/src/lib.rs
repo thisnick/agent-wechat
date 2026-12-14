@@ -113,6 +113,7 @@ pub mod read_control;
 pub mod red_packets;
 pub mod silk;
 pub mod transport;
+pub mod typing;
 pub mod webview_a8key;
 pub mod wire;
 pub(crate) mod xml;

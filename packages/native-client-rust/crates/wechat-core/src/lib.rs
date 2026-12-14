@@ -134,6 +134,19 @@ mod recalls;
 mod thread_summaries;
 mod transfer_list;
 pub use transfer_list::TransferDirection;
+mod typing;
+pub use typing::{
+    is_typing_supported_thread, TypingDeliveryStatus, TypingMode, TypingSendRequest, TypingUpdate,
+};
+
+pub(crate) async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> anyhow::Result<T> {
+    use anyhow::Context;
+    tokio::task::spawn_blocking(f)
+        .await
+        .context("account worker stopped")?
+}
 mod upload_notices;
 pub use media_types::*;
 mod runtime;

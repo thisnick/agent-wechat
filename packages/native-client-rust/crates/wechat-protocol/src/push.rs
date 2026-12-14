@@ -22,6 +22,11 @@ const KEEPALIVE_TIMEOUT_MS: u64 = 15_000;
 pub const FAVORITES_NOTIFY_COMMAND: u32 = 192;
 
 /// The `command` reported for a longlink 356 ReliableNotify whose biz
+/// bitmask has bit 7 (per-contact typing ticket sync, CGI 17849). It is not a
+/// longlink command number. `selector` carries the notify sequence when one
+/// fits in 32 bits, or 0 otherwise.
+pub const TYPING_TICKET_NOTICE: u32 = 356_007;
+/// The `command` reported for a longlink 356 ReliableNotify whose biz
 /// bitmask has bit 12 (WeCom contact sync, CGI 15031). It is not a longlink
 /// command number. `selector` then carries the notify sequence
 /// (`ReliableSyncNotifyData` field 1) for the request's field 3, or 0 when it
@@ -34,6 +39,8 @@ const RELIABLE_NOTIFY_COMMAND: u32 = 356;
 /// ReliableNotify action code whose biz bitmask starts at biz 0. Action 12's
 /// starts at biz 64, so it never names either contact stream.
 const RELIABLE_NOTIFY_ACTION: u64 = 11;
+/// ReliableNotify biz 7, per-contact typing ticket sync, as a bit of the action-11 mask.
+const TYPING_TICKET_RELIABLE_BIZ: u64 = 1 << 7;
 /// ReliableNotify biz 11, the contact drain, as a bit of the action-11 mask.
 const CONTACT_RELIABLE_BIZ: u64 = 1 << 11;
 /// ReliableNotify biz 12, WeCom contact sync, as a bit of the action-11 mask.
@@ -67,6 +74,12 @@ impl Notification {
     /// it doesn't fit in 32 bits.
     pub fn is_contact_notice(&self) -> bool {
         self.command == RELIABLE_NOTIFY_COMMAND
+    }
+
+    /// True for a [`TYPING_TICKET_NOTICE`]: refresh typing tickets via CGI
+    /// 17849 (`bypinfosynctypingcontactticket`) with scene 3.
+    pub fn is_typing_ticket_notice(&self) -> bool {
+        self.command == TYPING_TICKET_NOTICE
     }
 
     /// True for an [`OPENIM_CONTACT_NOTICE`]: run CGI 15031 with scene 3 and
@@ -119,6 +132,7 @@ fn reliable_notices(packet: &Longlink) -> Result<Vec<Notification>> {
     };
     let selector = u32::try_from(sequence).unwrap_or(0);
     let streams = [
+        (TYPING_TICKET_RELIABLE_BIZ, TYPING_TICKET_NOTICE),
         (CONTACT_RELIABLE_BIZ, RELIABLE_NOTIFY_COMMAND),
         (OPENIM_RELIABLE_BIZ, OPENIM_CONTACT_NOTICE),
     ];
@@ -192,7 +206,11 @@ impl Inbox {
                     prior.command == next.command
                         && prior.is_openim_sync_notice() == next.is_openim_sync_notice()
                 }) {
-                    Some(prior) if next.is_contact_notice() || next.is_openim_contact_notice() => {
+                    Some(prior)
+                        if next.is_contact_notice()
+                            || next.is_openim_contact_notice()
+                            || next.is_typing_ticket_notice() =>
+                    {
                         if next.selector != 0 {
                             prior.selector = next.selector
                         }
@@ -340,6 +358,21 @@ impl AsyncConnection {
     ) -> Result<Vec<u8>> {
         let request = crate::sticker_send::sticker_send_request(state, chunk)?;
         self.rpc(state, 175, 68, &request, before_submit).await
+    }
+
+    pub(crate) async fn send_one_way_guarded(
+        &mut self,
+        command: u32,
+        payload: &[u8],
+        before_submit: impl FnOnce() -> Result<()>,
+    ) -> Result<u32> {
+        self.keepalive().await?;
+        let sequence = next_sequence(&mut self.sequence)?;
+        before_submit()?;
+        self.session
+            .send_application(command, sequence, payload)
+            .await?;
+        Ok(sequence)
     }
 
     pub(crate) async fn sync_guarded(
@@ -512,11 +545,21 @@ mod tests {
     fn any_action_11_mask_with_bit_11_asks_for_the_contact_drain() {
         // Hand-written from a notice seen live right after a longlink
         // connected: {2: 11, 3: {1: 537921664}}, bits 7, 11, 20 and 29, with
-        // no notify data. Linux runs the contact drain for bit 11 with
-        // sequence 0; bits 7, 20 and 29 name nothing this build syncs.
+        // no notify data. Bit 7 announces typing-ticket sync and bit 11 runs
+        // the contact drain (both with sequence 0); bits 20 and 29 are ignored.
         let found = notifications(&reliable("100b1a06088091c08002")).unwrap();
-        assert_eq!(found, vec![contact(0)]);
-        assert!(found[0].is_contact_notice() && !found[0].is_openim_contact_notice());
+        assert_eq!(
+            found,
+            vec![
+                Notification {
+                    command: TYPING_TICKET_NOTICE,
+                    selector: 0,
+                },
+                contact(0),
+            ]
+        );
+        assert!(found[0].is_typing_ticket_notice() && !found[0].is_contact_notice());
+        assert!(found[1].is_contact_notice() && !found[1].is_openim_contact_notice());
         // Mask 2048 with the notify sequence of a live phone remark edit,
         // {2: 11, 3: {1: 2048, 2: {1: 0x4000004}}}.
         assert_eq!(
@@ -559,10 +602,18 @@ mod tests {
         inbox
             .observe(&reliable("100b1a0a08801012050884808020"))
             .unwrap();
-        // A later notice without notify data keeps the queued sequence.
+        // A later notice without notify data keeps the queued contact sequence
+        // and queues the distinct biz-7 typing-ticket notice once.
         inbox.observe(&reliable("100b1a06088091c08002")).unwrap();
-        assert_eq!(inbox.pending.len(), 2);
+        assert_eq!(inbox.pending.len(), 3);
         assert_eq!(inbox.pending[1], contact(0x4000004));
+        assert_eq!(
+            inbox.pending[2],
+            Notification {
+                command: TYPING_TICKET_NOTICE,
+                selector: 0,
+            }
+        );
     }
     #[test]
     fn wecom_sync_pushes_are_kept_apart_from_message_pushes() {
@@ -886,5 +937,30 @@ mod tests {
 
         conn.close().await.unwrap();
         assert!(closed.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn reliable_notify_bit_7_yields_typing_ticket_notice() {
+        use crate::protobuf as p;
+        let biz_data = p::message(&[
+            p::uint(1, 1 << 7),
+            p::bytes(2, &p::message(&[p::uint(1, 42)]).unwrap()),
+        ])
+        .unwrap();
+        let payload = p::message(&[p::uint(2, 11), p::bytes(3, &biz_data)]).unwrap();
+        let packet = Longlink {
+            command: RELIABLE_NOTIFY_COMMAND,
+            sequence: 0,
+            payload,
+        };
+        let notices = notifications(&packet).unwrap();
+        assert_eq!(
+            notices,
+            vec![Notification {
+                command: TYPING_TICKET_NOTICE,
+                selector: 42,
+            }]
+        );
+        assert!(notices[0].is_typing_ticket_notice());
     }
 }

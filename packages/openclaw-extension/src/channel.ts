@@ -16,6 +16,7 @@ import { startNativeMonitor } from "./native-monitor.ts";
 import { nativeLoginStart, nativeLoginWait } from "./native-login.ts";
 import { createWeChatDurableFinal } from "./native-outbound-recovery.ts";
 import { createWeChatMessagingAdapter } from "./native-target.ts";
+import { clearWeChatHeartbeatTyping, sendWeChatHeartbeatTyping, sendWeChatHeartbeatTypingGuarded } from "./native-typing.ts";
 
 const mediaHandlers = createWeChatMediaHandlers();
 const wechatMessageAdapter = createChannelMessageAdapterFromOutbound({
@@ -267,6 +268,10 @@ export const wechatPlugin: ChannelPlugin<ResolvedWeChatAccount> = {
         return { ok: false, reason: "wechat-native-unreachable" };
       }
     },
+    sendTyping: ({ cfg, to, accountId }) => sendWeChatHeartbeatTyping({ cfg, to, accountId }),
+    clearTyping: ({ cfg, to, accountId }) => clearWeChatHeartbeatTyping({ cfg, to, accountId }),
+    sendTypingGuarded: ({ cfg, to, accountId, signal, assertPlatformSendAuthorized }) =>
+      sendWeChatHeartbeatTypingGuarded({ cfg, to, accountId, signal, assertPlatformSendAuthorized }),
   },
   setup: {
     applyAccountConfig: ({ cfg, input }: { cfg: any; accountId?: string; input: any }) => {

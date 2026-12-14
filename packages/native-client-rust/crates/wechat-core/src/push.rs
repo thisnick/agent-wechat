@@ -304,6 +304,14 @@ impl Core {
                 .run_openim_sync(account, fence, OpenImTrigger::Push)
                 .await;
             self.openim_outcome(account, run)?;
+        } else if notification.is_typing_ticket_notice() {
+            let _ = self
+                .refresh_typing_tickets_if_active(
+                    account,
+                    fence,
+                    wechat_protocol::typing::TICKET_SYNC_SCENE_NOTIFIED,
+                )
+                .await;
         } else if notification.is_favorites_notice() {
             // Every notice runs the whole sync, as the official client
             // does, whatever stream it names.
@@ -456,6 +464,9 @@ fn poll_with_long_link(
     let deadline = Instant::now() + timeout;
     loop {
         mailbox.run(|chunk| connection.send_sticker_chunk(&chunk.borrowed()));
+        mailbox.run_typing(|frame| {
+            connection.send_typing(frame.status, &frame.receiver, &frame.ticket)
+        })?;
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Ok(None);

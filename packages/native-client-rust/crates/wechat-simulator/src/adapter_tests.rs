@@ -362,3 +362,101 @@ async fn saved_login_poll_returns_approved_on_first_rpc() {
     );
     server.abort();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn typing_route_syncs_tickets_lazily_and_records_simulator_events() {
+    let hub = crate::test_hub::TestHub::start("typing-e2e", "one").await;
+
+    // Idle startup performs zero typing ticket syncs.
+    let initial_snap = hub.engine.snapshot().unwrap();
+    assert_eq!(
+        initial_snap["requests"]["sync_typing_tickets"]
+            .as_u64()
+            .unwrap_or(0),
+        0
+    );
+
+    // Group chat is filtered locally without syncing tickets.
+    let group_resp = hub
+        .client
+        .put(format!("{}/threads/sim_room%40chatroom/typing", hub.base))
+        .bearer_auth(hub.token)
+        .json(&serde_json::json!({"active": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(group_resp.status(), reqwest::StatusCode::OK);
+    let group_body: serde_json::Value = group_resp.json().await.unwrap();
+    assert_eq!(group_body["delivered"], false);
+    assert_eq!(group_body["status"], "unsupported_thread");
+
+    // 1:1 personal contact lazily syncs tickets once and delivers typing + recording + stop.
+    let start_resp = hub
+        .client
+        .put(format!("{}/threads/sim_mei/typing", hub.base))
+        .bearer_auth(hub.token)
+        .json(&serde_json::json!({"active": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(start_resp.status(), reqwest::StatusCode::OK);
+    let start_body: serde_json::Value = start_resp.json().await.unwrap();
+    assert_eq!(
+        start_body,
+        serde_json::json!({
+            "threadId": "sim_mei",
+            "active": true,
+            "mode": "typing",
+            "delivered": true,
+            "status": "sent",
+        })
+    );
+
+    let stop_resp = hub
+        .client
+        .put(format!("{}/threads/sim_mei/typing", hub.base))
+        .bearer_auth(hub.token)
+        .json(&serde_json::json!({"active": false, "mode": "recording"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stop_resp.status(), reqwest::StatusCode::OK);
+    let stop_body: serde_json::Value = stop_resp.json().await.unwrap();
+    assert_eq!(
+        stop_body,
+        serde_json::json!({
+            "threadId": "sim_mei",
+            "active": false,
+            "mode": "recording",
+            "delivered": true,
+            "status": "sent",
+        })
+    );
+
+    // Unknown peer returns ticket_unavailable (200 OK, delivered: false).
+    let missing_resp = hub
+        .client
+        .put(format!("{}/threads/wxid_no_ticket/typing", hub.base))
+        .bearer_auth(hub.token)
+        .json(&serde_json::json!({"active": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing_resp.status(), reqwest::StatusCode::OK);
+    let missing_body: serde_json::Value = missing_resp.json().await.unwrap();
+    assert_eq!(missing_body["delivered"], false);
+    assert_eq!(missing_body["status"], "ticket_unavailable");
+
+    // Tickets were synced only once (second call hit cache, unknown peer respected miss cooldown).
+    let final_snap = hub.engine.snapshot().unwrap();
+    assert_eq!(
+        final_snap["requests"]["sync_typing_tickets"]
+            .as_u64()
+            .unwrap_or(0),
+        1
+    );
+    assert_eq!(
+        final_snap["requests"]["send_typing"].as_u64().unwrap_or(0),
+        2
+    );
+}

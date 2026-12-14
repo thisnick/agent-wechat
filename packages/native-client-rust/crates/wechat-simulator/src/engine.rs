@@ -91,6 +91,7 @@ impl Engine {
         CREATE TABLE IF NOT EXISTS contact_labels(account TEXT NOT NULL, id INTEGER NOT NULL, name TEXT NOT NULL, PRIMARY KEY(account,id));
         CREATE TABLE IF NOT EXISTS contact_label_sets(account TEXT NOT NULL, username TEXT NOT NULL, ids TEXT NOT NULL, PRIMARY KEY(account,username));
         CREATE TABLE IF NOT EXISTS metadata_faults(account TEXT NOT NULL, kind TEXT NOT NULL, remaining INTEGER NOT NULL, PRIMARY KEY(account,kind));
+        CREATE TABLE IF NOT EXISTS typing_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT, account TEXT NOT NULL, receiver TEXT NOT NULL, status TEXT NOT NULL);
         INSERT OR IGNORE INTO groups(account,room,name,members) SELECT account,room,name,members FROM group_creations;")?;
         moments::create(&db)?;
         contacts::openim::create(&db)?;
@@ -308,6 +309,16 @@ impl Engine {
             Request::Favorites { session, request } => {
                 favorites::request(&mut db, &session, request)
             }
+            Request::SyncTypingTickets {
+                session,
+                synckey,
+                scene: _,
+            } => sync_typing_tickets_rpc(&db, &session, synckey),
+            Request::SendTyping {
+                session,
+                receiver,
+                status,
+            } => send_typing_rpc(&db, &session, &receiver, status),
             Request::StartLogin {
                 account,
                 device,
@@ -1188,6 +1199,57 @@ fn validate_peer(peer: &str) -> Result<()> {
         "unknown_synthetic_peer"
     );
     Ok(())
+}
+
+fn sync_typing_tickets_rpc(db: &Connection, session: &Session, synckey: u64) -> Result<Value> {
+    check_session(db, session)?;
+    let items = if synckey == 0 {
+        ["sim_mei", "sim_daniel"]
+            .into_iter()
+            .map(|peer| {
+                let mut ticket = vec![0x5a; 129];
+                let name = peer.as_bytes();
+                ticket[..name.len()].copy_from_slice(name);
+                wechat_protocol::typing::TypingTicketItem {
+                    username: peer.to_owned(),
+                    ticket,
+                    sub_type: 0,
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok(serde_json::to_value(
+        wechat_protocol::typing::TypingTicketSyncReply {
+            continue_flag: 0,
+            synckey: synckey.max(1),
+            reset: false,
+            items,
+        },
+    )?)
+}
+
+fn send_typing_rpc(
+    db: &Connection,
+    session: &Session,
+    receiver: &str,
+    status: wechat_protocol::typing::TypingStatus,
+) -> Result<Value> {
+    check_session(db, session)?;
+    ensure!(
+        matches!(receiver, "sim_mei" | "sim_daniel"),
+        "unknown_synthetic_peer"
+    );
+    let status_text = serde_json::to_value(status)?
+        .as_str()
+        .unwrap_or("typing")
+        .to_owned();
+    db.execute(
+        "INSERT INTO typing_events(account, receiver, status) VALUES(?1, ?2, ?3)",
+        params![session.account, receiver, status_text],
+    )?;
+    Ok(json!({ "accepted": true }))
 }
 /// A message a group receives names its sender in a `username:\n` prefix, as WeChat
 /// delivers it; an unprefixed group message cannot be attributed and stalls the

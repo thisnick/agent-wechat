@@ -1,4 +1,14 @@
-import type { NativeGroup, NativeGroupCreateRequest, NativeGroupMember, NativeGroupMemberLookup, NativeOperation, NativePage } from "./native.generated.js";
+import type {
+  NativeGroup,
+  NativeGroupCreateRequest,
+  NativeGroupMember,
+  NativeGroupMemberLookup,
+  NativeOperation,
+  NativePage,
+  TypingMode,
+  TypingSendRequest,
+  TypingUpdate,
+} from "./native.generated.js";
 import { NativeDaemonMethods } from "./native-daemon.ts";
 import type { NativeListOptions } from "./native-transport.ts";
 import { id, listQuery } from "./native-transport.ts";
@@ -117,6 +127,19 @@ export class NativeGroupMethods extends NativeDaemonMethods {
   setThreadFolded(accountId: string, threadId: string, folded: boolean, signal?: AbortSignal): Promise<NativeOperation> {
     if (typeof folded !== "boolean") throw new Error("Thread folded state must be a boolean");
     return this.groupMutation(accountId, `threads/${id(threadId)}/fold`, "PUT", { folded }, undefined, "fold", threadId, signal);
+  }
+  /**
+   * Send or clear a typing or voice-recording indicator for a 1:1 personal chat.
+   * Best-effort; repeating it sets the same transient state and needs no idempotency key.
+   */
+  setThreadTyping(accountId: string, threadId: string, active: boolean, options?: { mode?: TypingMode; signal?: AbortSignal }): Promise<TypingUpdate> {
+    if (typeof active !== "boolean") throw new Error("Thread typing state must be a boolean");
+    const body: TypingSendRequest = options?.mode ? { active, mode: options.mode } : { active };
+    return this.request<TypingUpdate>(`v1/accounts/${id(accountId)}/threads/${id(threadId)}/typing`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+      signal: options?.signal,
+    });
   }
   refreshGroup(accountId: string, roomId: string): Promise<NativeOperation> {
     return this.request(`v1/accounts/${id(accountId)}/groups/${id(roomId)}/refresh`, { method: "POST", body: "{}" });
