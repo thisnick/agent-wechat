@@ -299,43 +299,39 @@ pub struct ConferenceJoinContext {
 }
 
 impl NotificationCarrier {
+    /// Extract validated group-conference join context from an invitation
+    /// carrier. Unknown protobuf fields across all three layers are ignored;
+    /// optional outer mirror fields are verified to agree with the inner
+    /// payload when present.
     pub fn conference_join_context(&self) -> Result<ConferenceJoinContext> {
         ensure!(
             self.kind == CarrierKind::Invite,
             "Conference entry needs an invitation"
         );
-        ensure!(
-            self.fields
-                .iter()
-                .all(|field| (1..=10).contains(&field.number)),
-            "Unsupported conference carrier fields"
-        );
         let conference = self.conference_notification()?;
-        ensure!(
-            conference.unknown_fields.is_empty(),
-            "Unsupported conference envelope fields"
-        );
         let NotificationPayload::Invite(invite) = conference.payload()? else {
             bail!("Conference invitation missing");
         };
         ensure!(
-            invite.unknown_fields.is_empty()
-                && invite.room_type == Some(1)
+            matches!(invite.room_type, Some(1 | 2))
                 && invite.app_id.as_deref() == Some("wechat")
                 && invite.sub_app_id.as_deref() == Some("voip-mt"),
             "Unsupported conference invitation"
         );
-        let group_id =
-            optional_string(&self.fields, 1)?.context("Conference chat identity missing")?;
-        let context_id =
-            optional_string(&self.fields, 3)?.context("Conference entry context missing")?;
+        let group_id = resolve_matching_string(
+            optional_string(&self.fields, 1)?,
+            invite.wechat_group_id,
+            "Conference chat identity missing",
+            "Conference chat identities disagree",
+        )?;
         ensure!(
             group_id.ends_with("@chatroom")
                 && group_id.len() <= 128
-                && !group_id.chars().any(char::is_control)
-                && invite.wechat_group_id.as_deref() == Some(group_id.as_str()),
+                && !group_id.chars().any(char::is_control),
             "Conference chat identities disagree"
         );
+        let context_id =
+            optional_string(&self.fields, 3)?.context("Conference entry context missing")?;
         ensure!(
             !context_id.is_empty()
                 && context_id.len() <= 1024
@@ -350,33 +346,32 @@ impl NotificationCarrier {
             .room_key
             .filter(|key| *key != 0)
             .context("Conference room key missing")?;
-        ensure!(
-            optional_u64(&self.fields, 2)? == Some(room_id),
-            "Conference room identities disagree"
-        );
-        for identity in [&invite.caller_openid, &invite.callee_openid] {
+        if let Some(outer_room_id) = optional_u64(&self.fields, 2)?.filter(|id| *id != 0) {
             ensure!(
-                identity.as_deref().is_some_and(|value| !value.is_empty()
-                    && value.len() <= 128
-                    && !value.chars().any(char::is_control)),
-                "Conference invitation participant binding missing"
+                outer_room_id == room_id,
+                "Conference room identities disagree"
             );
         }
-        ensure!(
-            optional_string(&self.fields, 4)? == invite.caller_openid
-                && optional_string(&self.fields, 5)? == invite.callee_openid,
-            "Conference invitation bindings disagree"
-        );
-        let caller_username = invite
-            .caller_username
-            .context("Conference caller missing")?;
+        check_matching_binding(
+            optional_string(&self.fields, 4)?.as_deref(),
+            invite.caller_openid.as_deref(),
+            "Conference invitation bindings disagree",
+        )?;
+        check_matching_binding(
+            optional_string(&self.fields, 5)?.as_deref(),
+            invite.callee_openid.as_deref(),
+            "Conference invitation bindings disagree",
+        )?;
+        let caller_username = resolve_matching_string(
+            optional_string(&self.fields, 8)?,
+            invite.caller_username,
+            "Conference caller missing",
+            "Conference caller identities disagree",
+        )?;
         let callee_username = invite
             .callee_username
+            .filter(|value| !value.is_empty())
             .context("Conference recipient missing")?;
-        ensure!(
-            optional_string(&self.fields, 8)?.as_deref() == Some(caller_username.as_str()),
-            "Conference caller identities disagree"
-        );
         for identity in [&caller_username, &callee_username] {
             ensure!(
                 !identity.is_empty()
@@ -386,18 +381,56 @@ impl NotificationCarrier {
                 "Invalid conference participant"
             );
         }
-        optional_u64(&self.fields, 9)?;
-        optional_u32(&self.fields, 10)?;
         Ok(ConferenceJoinContext {
             group_id,
             context_id,
             room_id,
             room_key,
-            own_member: u16::try_from(invite.member_id.context("Conference member missing")?)?,
+            own_member: u16::try_from(invite.member_id.unwrap_or(0))?,
             caller_username,
             callee_username,
         })
     }
+}
+
+fn resolve_matching_string(
+    outer: Option<String>,
+    inner: Option<String>,
+    missing_message: &'static str,
+    mismatch_message: &'static str,
+) -> Result<String> {
+    let outer = outer.filter(|value| !value.is_empty());
+    let inner = inner.filter(|value| !value.is_empty());
+    match (outer, inner) {
+        (Some(outer), Some(inner)) => {
+            ensure!(outer == inner, "{mismatch_message}");
+            Ok(inner)
+        }
+        (Some(value), None) | (None, Some(value)) => Ok(value),
+        (None, None) => bail!("{missing_message}"),
+    }
+}
+
+fn check_matching_binding(
+    outer: Option<&str>,
+    inner: Option<&str>,
+    mismatch_message: &'static str,
+) -> Result<()> {
+    let inner = inner
+        .filter(|value| !value.is_empty())
+        .context("Conference invitation participant binding missing")?;
+    ensure!(
+        inner.len() <= 128 && !inner.chars().any(char::is_control),
+        "Conference invitation participant binding missing"
+    );
+    if let Some(outer) = outer.filter(|value| !value.is_empty()) {
+        ensure!(
+            outer.len() <= 128 && !outer.chars().any(char::is_control),
+            "Conference invitation participant binding invalid"
+        );
+        ensure!(outer == inner, "{mismatch_message}");
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -447,5 +480,126 @@ mod conference_context_tests {
         ] {
             assert!(source.conference_join_context().is_err());
         }
+    }
+
+    #[test]
+    fn mobile_and_linux_invite_wire_shapes_admit_conference_join_context() {
+        // Hand-encoded VoIPMtInviteMsg wire bytes following official Linux 4.1.13.26
+        // (outer f1..=f7 only, no f8) and Android 8.0.80 (room_type=2 voice call,
+        // proto3 omitted member_id=0, unknown fields across all three layers).
+        #[rustfmt::skip]
+        const RAW_CARRIER: &[u8] = &[
+            0x0a, 0x0a, b'g', b'@', b'c', b'h', b'a', b't', b'r', b'o', b'o', b'm',
+            0x10, 0x2a,
+            0x1a, 0x04, b'c', b't', b'x', b'1',
+            0x32, 0x3f,
+                0x08, 0x02,
+                0x12, 0x39,
+                    0x08, 0x2a,
+                    0x10, 0x2b,
+                    0x20, 0x02,
+                    0x2a, 0x02, b'c', b'o',
+                    0x32, 0x02, b't', b'o',
+                    0x3a, 0x05, b'a', b'l', b'i', b'c', b'e',
+                    0x42, 0x03, b'b', b'o', b'b',
+                    0x52, 0x06, b'w', b'e', b'c', b'h', b'a', b't',
+                    0x5a, 0x07, b'v', b'o', b'i', b'p', b'-', b'm', b't',
+                    0x6a, 0x0a, b'g', b'@', b'c', b'h', b'a', b't', b'r', b'o', b'o', b'm',
+                    0x70, 0x01,
+                0x48, 0x07,
+            0x58, 0x09,
+        ];
+        let decoded = NotificationCarrier::decode(CarrierKind::Invite, RAW_CARRIER).unwrap();
+        let ctx = decoded.conference_join_context().unwrap();
+        assert_eq!(ctx.group_id, "g@chatroom");
+        assert_eq!(ctx.context_id, "ctx1");
+        assert_eq!(ctx.room_id, 42);
+        assert_eq!(ctx.room_key, 43);
+        assert_eq!(ctx.own_member, 0);
+        assert_eq!(ctx.caller_username, "alice");
+        assert_eq!(ctx.callee_username, "bob");
+
+        // room_type=1 (video) and room_type=2 (voice) both succeed; 0 and 3 fail.
+        for (room_type, expected_ok) in [(1, true), (2, true), (0, false), (3, false)] {
+            let inner = p::message(&[
+                p::uint(1, 42),
+                p::uint(2, 43),
+                p::uint(4, room_type),
+                p::bytes(5, b"caller-open"),
+                p::bytes(6, b"callee-open"),
+                p::bytes(7, b"caller"),
+                p::bytes(8, b"callee"),
+                p::bytes(10, b"wechat"),
+                p::bytes(11, b"voip-mt"),
+                p::bytes(13, b"test@chatroom"),
+            ])
+            .unwrap();
+            let envelope = p::message(&[p::uint(1, 2), p::bytes(2, &inner)]).unwrap();
+            let carrier = NotificationCarrier::decode(
+                CarrierKind::Invite,
+                &p::message(&[p::bytes(3, b"ctx"), p::bytes(6, &envelope)]).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                carrier.conference_join_context().is_ok(),
+                expected_ok,
+                "room_type={room_type}"
+            );
+        }
+
+        // Missing inner participant openids still fail closed.
+        for omit_field in [5u32, 6u32] {
+            let mut fields = vec![
+                p::uint(1, 42),
+                p::uint(2, 43),
+                p::uint(4, 2),
+                p::bytes(7, b"caller"),
+                p::bytes(8, b"callee"),
+                p::bytes(10, b"wechat"),
+                p::bytes(11, b"voip-mt"),
+                p::bytes(13, b"test@chatroom"),
+            ];
+            if omit_field != 5 {
+                fields.push(p::bytes(5, b"caller-open"));
+            }
+            if omit_field != 6 {
+                fields.push(p::bytes(6, b"callee-open"));
+            }
+            let inner = p::message(&fields).unwrap();
+            let envelope = p::message(&[p::uint(1, 2), p::bytes(2, &inner)]).unwrap();
+            let missing_openid = NotificationCarrier::decode(
+                CarrierKind::Invite,
+                &p::message(&[p::bytes(3, b"ctx"), p::bytes(6, &envelope)]).unwrap(),
+            )
+            .unwrap();
+            assert!(missing_openid.conference_join_context().is_err());
+        }
+
+        // Mismatched outer openid binding still fails closed.
+        let inner = p::message(&[
+            p::uint(1, 42),
+            p::uint(2, 43),
+            p::uint(4, 2),
+            p::bytes(5, b"caller-open"),
+            p::bytes(6, b"callee-open"),
+            p::bytes(7, b"caller"),
+            p::bytes(8, b"callee"),
+            p::bytes(10, b"wechat"),
+            p::bytes(11, b"voip-mt"),
+            p::bytes(13, b"test@chatroom"),
+        ])
+        .unwrap();
+        let envelope = p::message(&[p::uint(1, 2), p::bytes(2, &inner)]).unwrap();
+        let mismatched = NotificationCarrier::decode(
+            CarrierKind::Invite,
+            &p::message(&[
+                p::bytes(3, b"ctx"),
+                p::bytes(4, b"wrong-open"),
+                p::bytes(6, &envelope),
+            ])
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(mismatched.conference_join_context().is_err());
     }
 }

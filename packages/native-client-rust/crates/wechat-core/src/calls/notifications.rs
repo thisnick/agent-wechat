@@ -13,9 +13,9 @@ use tokio::sync::watch;
 use wechat_protocol::{
     calls::{
         incoming::NotificationPayload,
-        system_message::{decode_system_control, DecodedCallControl},
+        system_message::{decode_system_control, DecodedCallControl, NotificationFamily},
     },
-    wire::{decode_add_message, SyncBatch},
+    wire::{decode_add_message, AddMessage, SyncBatch},
 };
 
 /// One authenticated live-sync control, copied only after encrypted staging.
@@ -374,32 +374,45 @@ pub(crate) fn after_sync_staged(
         }
         let source = u64::from(message.created_at);
         if !fresh_invitation(source, received / 1000) {
+            if let Some(family) = call_sysmsg_family_hint(&message) {
+                core.count_sync(crate::SyncWork::CallNotificationDropped {
+                    family,
+                    reason: "stale_invitation",
+                });
+            }
             continue;
         }
-        let Ok(Some(control)) = decode_system_control(&message) else {
-            continue;
-        };
-        let conference = message.from.ends_with("@chatroom");
-        let remaining = ring_limit(conference);
-        if conference {
-            let Some(sender) = control
-                .source_sender
-                .as_deref()
-                .filter(|sender| valid_identity(sender))
-            else {
-                continue;
-            };
-            if matches!(&control.payload, NotificationPayload::Invite(invite) if invite.caller_username.as_deref()!=Some(sender) || invite.callee_username.as_deref()!=Some(own.as_str()))
-            {
+        let control = match decode_system_control(&message) {
+            Ok(Some(control)) => control,
+            Ok(None) => continue,
+            Err(_) => {
+                if let Some(family) = call_sysmsg_family_hint(&message) {
+                    core.count_sync(crate::SyncWork::CallNotificationDropped {
+                        family,
+                        reason: "decode_failed",
+                    });
+                }
                 continue;
             }
+        };
+        let family = call_family_name(control.family);
+        let conference = is_conference_control(&control, &message.from);
+        let remaining = ring_limit(conference);
+        if conference {
+            let caller = match conference_caller(&control, &own) {
+                Ok(caller) => caller,
+                Err(reason) => {
+                    core.count_sync(crate::SyncWork::CallNotificationDropped { family, reason });
+                    continue;
+                }
+            };
             let note = IncomingNotification {
                 lease: lease.clone(),
                 receipt_id: format!("{batch_id}:{index}"),
                 source_created_at: source,
                 received_at_unix_ms: received,
                 own_username: own.clone(),
-                caller_username: sender.to_owned(),
+                caller_username: caller,
                 original_message: Arc::from(command.payload.clone()),
                 control,
                 core: Arc::downgrade(core),
@@ -407,37 +420,20 @@ pub(crate) fn after_sync_staged(
             };
             if let Ok(service) = core.call_service(&lease.authority().account_id) {
                 service.observe_conference(Arc::new(note), remaining);
+            } else {
+                core.count_sync(crate::SyncWork::CallNotificationDropped {
+                    family,
+                    reason: "service_unavailable",
+                });
             }
             continue;
         }
-        let caller = match &control.payload {
-            NotificationPayload::Invite(invite) => {
-                if !matches!(invite.room_type, Some(1 | 2))
-                    || invite.app_id.as_deref() != Some("wechat")
-                    || invite.sub_app_id.as_deref() != Some("voip-2p")
-                    || invite.callee_username.as_deref() != Some(own.as_str())
-                    || invite
-                        .wechat_group_id
-                        .as_deref()
-                        .is_some_and(|group| !group.is_empty())
-                    || invite.room_id.is_none_or(|id| id == 0)
-                    || invite.room_key.is_none_or(|key| key == 0)
-                    || invite.member_id.is_none()
-                    || !invite.caller_openid.as_deref().is_some_and(valid_identity)
-                    || !invite.callee_openid.as_deref().is_some_and(valid_identity)
-                {
-                    continue;
-                }
-                let Some(caller) = invite
-                    .caller_username
-                    .as_deref()
-                    .filter(|caller| valid_identity(caller) && *caller != own)
-                else {
-                    continue;
-                };
-                caller.to_owned()
+        let caller = match direct_caller(&control, &message.from, &own) {
+            Ok(caller) => caller,
+            Err(reason) => {
+                core.count_sync(crate::SyncWork::CallNotificationDropped { family, reason });
+                continue;
             }
-            NotificationPayload::Cancel(_) => String::new(),
         };
         let note = IncomingNotification {
             lease: lease.clone(),
@@ -453,7 +449,141 @@ pub(crate) fn after_sync_staged(
         };
         if let Ok(service) = core.call_service(&lease.authority().account_id) {
             service.ingest_incoming(note, remaining);
+        } else {
+            core.count_sync(crate::SyncWork::CallNotificationDropped {
+                family,
+                reason: "service_unavailable",
+            });
         }
+    }
+}
+
+pub(super) fn call_family_name(family: NotificationFamily) -> &'static str {
+    match family {
+        NotificationFamily::ILinkVoip => "ilinkvoip",
+        NotificationFamily::VoipMt => "voipmt",
+        _ => "unknown",
+    }
+}
+
+fn call_sysmsg_family_hint(message: &AddMessage) -> Option<&'static str> {
+    let mut end = message.content.len().min(512);
+    while end > 0 && std::str::from_utf8(&message.content[..end]).is_err() {
+        end -= 1;
+    }
+    let head = std::str::from_utf8(&message.content[..end]).ok()?;
+    let xml = if message.from.ends_with("@chatroom") && !head.trim_start().starts_with('<') {
+        head.split_once(":\n").map(|(_, rest)| rest).unwrap_or(head)
+    } else {
+        head
+    };
+    let rest = xml.trim_start().strip_prefix("<sysmsg")?;
+    if !rest.starts_with(|character: char| character.is_ascii_whitespace()) {
+        return None;
+    }
+    let open_tag = rest.split('>').next()?;
+    if open_tag.contains("type=\"voipmt\"") || open_tag.contains("type='voipmt'") {
+        Some("voipmt")
+    } else if open_tag.contains("type=\"ilinkvoip\"") || open_tag.contains("type='ilinkvoip'") {
+        Some("ilinkvoip")
+    } else {
+        None
+    }
+}
+
+fn is_conference_control(control: &DecodedCallControl, from: &str) -> bool {
+    control.family == NotificationFamily::VoipMt
+        || matches!(
+            &control.payload,
+            NotificationPayload::Invite(invite)
+                if invite.sub_app_id.as_deref() == Some("voip-mt")
+                    || invite
+                        .wechat_group_id
+                        .as_deref()
+                        .is_some_and(|group| !group.is_empty())
+        )
+        || (matches!(control.payload, NotificationPayload::Cancel(_))
+            && from.ends_with("@chatroom"))
+}
+
+fn conference_caller(
+    control: &DecodedCallControl,
+    own: &str,
+) -> std::result::Result<String, &'static str> {
+    match &control.payload {
+        NotificationPayload::Invite(invite) => {
+            if invite.callee_username.as_deref() != Some(own) {
+                return Err("callee_mismatch");
+            }
+            let resolved = invite
+                .caller_username
+                .as_deref()
+                .filter(|caller| !caller.is_empty())
+                .map(ToOwned::to_owned)
+                .or_else(|| {
+                    control
+                        .carrier
+                        .conference_join_context()
+                        .ok()
+                        .map(|context| context.caller_username)
+                });
+            let Some(caller) = resolved.filter(|caller| valid_identity(caller) && caller != own)
+            else {
+                return Err("invalid_caller");
+            };
+            if let Some(source_sender) = control.source_sender.as_deref() {
+                if !valid_identity(source_sender) || source_sender != caller {
+                    return Err("source_sender_mismatch");
+                }
+            }
+            Ok(caller)
+        }
+        NotificationPayload::Cancel(_) => match control.source_sender.as_deref() {
+            Some(source_sender) if valid_identity(source_sender) => Ok(source_sender.to_owned()),
+            Some(_) => Err("invalid_caller"),
+            None => Ok(String::new()),
+        },
+    }
+}
+
+fn direct_caller(
+    control: &DecodedCallControl,
+    from: &str,
+    own: &str,
+) -> std::result::Result<String, &'static str> {
+    if from.ends_with("@chatroom") {
+        return Err("invalid_direct_invite");
+    }
+    match &control.payload {
+        NotificationPayload::Invite(invite) => {
+            if invite.callee_username.as_deref() != Some(own) {
+                return Err("callee_mismatch");
+            }
+            if !matches!(invite.room_type, Some(1 | 2))
+                || invite.app_id.as_deref() != Some("wechat")
+                || invite.sub_app_id.as_deref() != Some("voip-2p")
+                || invite
+                    .wechat_group_id
+                    .as_deref()
+                    .is_some_and(|group| !group.is_empty())
+                || invite.room_id.is_none_or(|id| id == 0)
+                || invite.room_key.is_none_or(|key| key == 0)
+                || invite.member_id.is_none()
+                || !invite.caller_openid.as_deref().is_some_and(valid_identity)
+                || !invite.callee_openid.as_deref().is_some_and(valid_identity)
+            {
+                return Err("invalid_direct_invite");
+            }
+            let Some(caller) = invite
+                .caller_username
+                .as_deref()
+                .filter(|caller| valid_identity(caller) && *caller != own)
+            else {
+                return Err("invalid_caller");
+            };
+            Ok(caller.to_owned())
+        }
+        NotificationPayload::Cancel(_) => Ok(String::new()),
     }
 }
 fn valid_identity(value: &str) -> bool {

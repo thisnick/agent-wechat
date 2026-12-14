@@ -43,8 +43,10 @@ pub struct DecodedCallControl {
 }
 
 /// Decode a type-10002 call control, leaving type-50 history and every runtime
-/// effect to their separate owners. Unknown XML children fail closed, rather
-/// than treating a known child as proof the whole control has been handled.
+/// effect to their separate owners. Auxiliary sibling elements (such as
+/// `multitalk_mode`, `banner`, or `tipsbar`) are ignored when a single
+/// supported control child is present; ambiguous or unsupported controls fail
+/// closed.
 pub fn decode_system_control(message: &AddMessage) -> Result<Option<DecodedCallControl>> {
     if message.message_type != 10002 {
         return Ok(None);
@@ -54,23 +56,7 @@ pub fn decode_system_control(message: &AddMessage) -> Result<Option<DecodedCallC
         "Call XML too large"
     );
     let content = std::str::from_utf8(&message.content)?;
-    let (source_sender, xml) = if message.from.ends_with("@chatroom") {
-        let (sender, xml) = content
-            .split_once(":\n")
-            .context("Missing group call sender prefix")?;
-        ensure!(
-            !sender.is_empty()
-                && sender.len() <= 128
-                && !sender.ends_with("@chatroom")
-                && !sender
-                    .chars()
-                    .any(|character| character.is_control() || character == ':'),
-            "Invalid group call sender prefix"
-        );
-        (Some(sender.to_owned()), xml)
-    } else {
-        (None, content)
-    };
+    let (source_sender, xml) = split_group_sender_prefix(&message.from, content)?;
     let document = roxmltree::Document::parse_with_options(
         xml,
         roxmltree::ParsingOptions {
@@ -100,26 +86,12 @@ pub fn decode_system_control(message: &AddMessage) -> Result<Option<DecodedCallC
         Some("voipmt") => NotificationFamily::VoipMt,
         _ => return Ok(None),
     };
+    let container = select_voipmt_container(root)?;
+    let (kind, leaf) = select_control_leaf(family, container)?;
     ensure!(
-        root.attributes().len() == 1,
-        "Unsupported call root attributes"
-    );
-    let container = only_element(root)?;
-    ensure!(
-        ordinary(container, "voipmt") && container.attributes().len() == 0,
-        "Unsupported call container"
-    );
-    let leaf = only_element(container)?;
-    ensure!(
-        leaf.attributes().len() == 0 && leaf.children().all(|node| node.is_text()),
+        leaf.children().all(|node| node.is_text()),
         "Unsupported call leaf"
     );
-    let kind = match (family, leaf.tag_name().name()) {
-        (_, "invite") => CarrierKind::Invite,
-        (NotificationFamily::ILinkVoip, "cancel")
-        | (NotificationFamily::VoipMt, "cancelinvite") => CarrierKind::Cancel,
-        _ => anyhow::bail!("Unsupported call control child"),
-    };
     let text: String = leaf.children().filter_map(|node| node.text()).collect();
     let raw = decode_base64(&text)?;
     let carrier = NotificationCarrier::decode(kind, &raw)?;
@@ -134,18 +106,42 @@ pub fn decode_system_control(message: &AddMessage) -> Result<Option<DecodedCallC
     }))
 }
 
+fn split_group_sender_prefix<'a>(
+    from: &str,
+    content: &'a str,
+) -> Result<(Option<String>, &'a str)> {
+    if !from.ends_with("@chatroom") || content.trim_start().starts_with('<') {
+        return Ok((None, content));
+    }
+    let (sender, xml) = content
+        .split_once(":\n")
+        .context("Missing group call sender prefix")?;
+    ensure!(
+        !sender.is_empty()
+            && sender.len() <= 128
+            && !sender.ends_with("@chatroom")
+            && !sender
+                .chars()
+                .any(|character| character.is_control() || character == ':'),
+        "Invalid group call sender prefix"
+    );
+    Ok((Some(sender.to_owned()), xml))
+}
+
 fn ordinary(node: roxmltree::Node<'_, '_>, name: &str) -> bool {
     node.tag_name().name() == name && node.tag_name().namespace().is_none()
 }
 
-fn only_element<'a, 'input>(
-    node: roxmltree::Node<'a, 'input>,
+fn select_voipmt_container<'a, 'input>(
+    root: roxmltree::Node<'a, 'input>,
 ) -> Result<roxmltree::Node<'a, 'input>> {
     let mut selected = None;
-    for child in node.children() {
+    for child in root.children() {
         if child.is_element() {
-            ensure!(selected.is_none(), "Ambiguous call XML children");
-            selected = Some(child);
+            if ordinary(child, "voipmt") {
+                ensure!(selected.is_none(), "Ambiguous call container");
+                selected = Some(child);
+            }
         } else {
             ensure!(
                 child.is_text() && child.text().is_some_and(|text| text.trim().is_empty()),
@@ -153,7 +149,38 @@ fn only_element<'a, 'input>(
             );
         }
     }
-    selected.context("Missing call XML child")
+    selected.context("Missing call container")
+}
+
+fn select_control_leaf<'a, 'input>(
+    family: NotificationFamily,
+    container: roxmltree::Node<'a, 'input>,
+) -> Result<(CarrierKind, roxmltree::Node<'a, 'input>)> {
+    let mut selected = None;
+    for child in container.children() {
+        if child.is_element() {
+            let kind = match (family, child.tag_name().name()) {
+                (_, "invite") => Some(CarrierKind::Invite),
+                (NotificationFamily::ILinkVoip, "cancel")
+                | (NotificationFamily::VoipMt, "cancelinvite") => Some(CarrierKind::Cancel),
+                (NotificationFamily::VoipMt, "cancel")
+                | (NotificationFamily::ILinkVoip, "cancelinvite") => {
+                    anyhow::bail!("Unsupported call control child")
+                }
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                ensure!(selected.is_none(), "Ambiguous call control children");
+                selected = Some((kind, child));
+            }
+        } else {
+            ensure!(
+                child.is_text() && child.text().is_some_and(|text| text.trim().is_empty()),
+                "Unsupported call XML content"
+            );
+        }
+    }
+    selected.context("Unsupported call control child")
 }
 
 fn decode_base64(text: &str) -> Result<Vec<u8>> {
@@ -161,8 +188,13 @@ fn decode_base64(text: &str) -> Result<Vec<u8>> {
         !text.is_empty() && text.len() <= MAX_SIGNALING_BYTES,
         "Invalid call carrier size"
     );
-    // Standard padded alphabet. Whitespace/URL-safe forms are not normalized.
-    Ok(STANDARD.decode(text)?)
+    // Standard padded alphabet; ignore ASCII whitespace from MIME line wraps.
+    let compact: String = text
+        .chars()
+        .filter(|character| !matches!(character, ' ' | '\t' | '\r' | '\n'))
+        .collect();
+    ensure!(!compact.is_empty(), "Invalid call carrier size");
+    Ok(STANDARD.decode(&compact)?)
 }
 
 #[cfg(test)]
@@ -227,9 +259,80 @@ mod tests {
             input.from = "test@chatroom".into();
             assert!(decode_system_control(&input).is_err());
         }
-        let mut input = message(10002, &xml("voipmt", "invite", &carrier(true)));
+        let missing_colon = format!("caller\n{}", xml("voipmt", "invite", &carrier(true)));
+        let mut input = message(10002, &missing_colon);
         input.from = "test@chatroom".into();
         assert!(decode_system_control(&input).is_err());
+    }
+
+    #[test]
+    fn mobile_and_auxiliary_xml_shapes_decode_cleanly() {
+        // Hand-encoded VoIPMtInviteMsg wire bytes following official Linux 4.1.13.26
+        // (outer f1..=f7 only, no f8) and Android 8.0.80 (room_type=2 voice call,
+        // proto3 omitted member_id=0, unknown fields across all three layers).
+        #[rustfmt::skip]
+        const RAW_CARRIER: &[u8] = &[
+            0x0a, 0x0a, b'g', b'@', b'c', b'h', b'a', b't', b'r', b'o', b'o', b'm',
+            0x10, 0x2a,
+            0x1a, 0x04, b'c', b't', b'x', b'1',
+            0x32, 0x3f,
+                0x08, 0x02,
+                0x12, 0x39,
+                    0x08, 0x2a,
+                    0x10, 0x2b,
+                    0x20, 0x02,
+                    0x2a, 0x02, b'c', b'o',
+                    0x32, 0x02, b't', b'o',
+                    0x3a, 0x05, b'a', b'l', b'i', b'c', b'e',
+                    0x42, 0x03, b'b', b'o', b'b',
+                    0x52, 0x06, b'w', b'e', b'c', b'h', b'a', b't',
+                    0x5a, 0x07, b'v', b'o', b'i', b'p', b'-', b'm', b't',
+                    0x6a, 0x0a, b'g', b'@', b'c', b'h', b'a', b't', b'r', b'o', b'o', b'm',
+                    0x70, 0x01,
+                0x48, 0x07,
+            0x58, 0x09,
+        ];
+        let encoded = STANDARD.encode(RAW_CARRIER);
+        let wrapped = format!("\n  {}\r\n  {}\n", &encoded[..20], &encoded[20..]);
+        let mobile_xml = format!(
+            "<sysmsg type='voipmt' extra='1'>\
+             <multitalk_mode>1</multitalk_mode>\
+             <voipmt version='2'>\
+             <banner>opaque</banner>\
+             <invite>{wrapped}</invite>\
+             <tipsbar>opaque</tipsbar>\
+             </voipmt>\
+             </sysmsg>"
+        );
+
+        // Prefixless @chatroom message decodes with source_sender = None.
+        let mut group_prefixless = message(10002, &mobile_xml);
+        group_prefixless.from = "g@chatroom".into();
+        let control = decode_system_control(&group_prefixless).unwrap().unwrap();
+        assert_eq!(control.family, NotificationFamily::VoipMt);
+        assert_eq!(control.source_sender, None);
+        let ctx = control.carrier.conference_join_context().unwrap();
+        assert_eq!(ctx.group_id, "g@chatroom");
+        assert_eq!(ctx.context_id, "ctx1");
+        assert_eq!(ctx.room_id, 42);
+        assert_eq!(ctx.room_key, 43);
+        assert_eq!(ctx.own_member, 0);
+        assert_eq!(ctx.caller_username, "alice");
+        assert_eq!(ctx.callee_username, "bob");
+
+        // Non-@chatroom FromUserName (mobile caller sender) decodes cleanly.
+        let mut direct_from = message(10002, &mobile_xml);
+        direct_from.from = "alice".into();
+        let control = decode_system_control(&direct_from).unwrap().unwrap();
+        assert_eq!(control.family, NotificationFamily::VoipMt);
+        assert_eq!(control.source_sender, None);
+
+        // Prefixed @chatroom message preserves source_sender.
+        let prefixed = format!("alice:\n{mobile_xml}");
+        let mut group_prefixed = message(10002, &prefixed);
+        group_prefixed.from = "g@chatroom".into();
+        let control = decode_system_control(&group_prefixed).unwrap().unwrap();
+        assert_eq!(control.source_sender.as_deref(), Some("alice"));
     }
 
     #[test]
@@ -290,16 +393,29 @@ mod tests {
     #[test]
     fn malformed_ambiguous_extended_and_oversized_xml_fail_closed() {
         let valid = xml("ilinkvoip", "invite", &carrier(true));
+        let valid_mt = xml("voipmt", "invite", &carrier(true));
+        let cancel_b64 = STANDARD.encode(carrier(false));
+        let invite_b64 = STANDARD.encode(carrier(true));
         let invalid = [
             format!("<!DOCTYPE sysmsg [<!ENTITY x SYSTEM 'file:///private'>]>{valid}"),
             valid.replace("<sysmsg ", "<sysmsg xmlns='urn:unknown' "),
-            valid.replace("<sysmsg ", "<sysmsg extra='1' "),
-            valid.replace("<voipmt>", "<voipmt type='ilinkvoip'>"),
-            valid.replace("</voipmt>", "<tipsbar>opaque</tipsbar></voipmt>"),
             valid.replace("</invite>", "<unknown/></invite>"),
             valid.replace("</sysmsg>", "</sysmsg><sysmsg/>"),
             valid.replace("<invite>", "<invite><!--comment-->"),
             valid.replace("<invite>", "<invite><?unknown value?>"),
+            valid_mt.replace(
+                "</voipmt>",
+                &format!("<cancelinvite>{cancel_b64}</cancelinvite></voipmt>"),
+            ),
+            valid_mt.replace(
+                "</voipmt>",
+                &format!("<invite>{invite_b64}</invite></voipmt>"),
+            ),
+            valid_mt.replace(
+                "</sysmsg>",
+                &format!("<voipmt><invite>{invite_b64}</invite></voipmt></sysmsg>"),
+            ),
+            valid_mt.replace("<voipmt>", "<voipmt>stray-text"),
         ];
         for source in invalid {
             assert!(decode_system_control(&message(10002, &source)).is_err());
@@ -339,7 +455,7 @@ mod tests {
         ))
         .is_err());
 
-        for encoded in ["__8=", "Zg", "Zg===", " Zg==", "Zg==\n", "Zh==", ""] {
+        for encoded in ["__8=", "Zg", "Zg===", "Zh==", "", " \r\n\t "] {
             let source = format!(
                 "<sysmsg type='ilinkvoip'><voipmt><invite>{encoded}</invite></voipmt></sysmsg>"
             );

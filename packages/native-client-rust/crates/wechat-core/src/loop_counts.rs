@@ -131,6 +131,12 @@ pub enum SyncWork {
         projection: ControlProjection,
         classification: &'static str,
     },
+    /// A live call system notification was dropped before surfacing to
+    /// controllers, by system-message family and fixed reason label.
+    CallNotificationDropped {
+        family: &'static str,
+        reason: &'static str,
+    },
 }
 
 impl SyncWork {
@@ -158,6 +164,7 @@ impl SyncWork {
             Self::ProfileWalConverted => "profileWalConverted",
             Self::ProfileWalConversionSkipped => "profileWalConversionSkipped",
             Self::ControlObserved { .. } => "controlObserved",
+            Self::CallNotificationDropped { .. } => "callNotificationDropped",
         }
     }
 }
@@ -173,6 +180,9 @@ impl fmt::Display for SyncWork {
                 "controlObserved:{}:{classification}",
                 projection.as_str()
             ),
+            Self::CallNotificationDropped { family, reason } => {
+                write!(f, "callNotificationDropped:{family}:{reason}")
+            }
             other => f.write_str(other.name()),
         }
     }
@@ -326,6 +336,14 @@ mod tests {
         assert_eq!(
             skipped.to_string(),
             "controlObserved:skipped:status_notification"
+        );
+        let dropped = SyncWork::CallNotificationDropped {
+            family: "voipmt",
+            reason: "invalid_join_context",
+        };
+        assert_eq!(
+            dropped.to_string(),
+            "callNotificationDropped:voipmt:invalid_join_context"
         );
     }
 }
