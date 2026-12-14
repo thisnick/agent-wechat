@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { desktopInvoke } from "./desktop.ts";
 import { t } from "./i18n.ts";
+import { Switch } from "./primitives/switch.tsx";
 type UpdateSettings = {
   currentVersion: string;
   automatic: boolean;
@@ -85,15 +86,14 @@ export function DesktopUpdates({ notice = false }: { notice?: boolean }) {
       </div>
       <div className="setting">
         <label htmlFor="automatic-updates">{t("desktopUpdates.checkAutomatically")}</label>
-        <input
+        <Switch
           id="automatic-updates"
-          type="checkbox"
           checked={settings.automatic}
           disabled={busy}
-          onChange={(event) =>
+          onChange={(automatic) =>
             void action("updates_preferences", {
               preferences: {
-                automatic: event.target.checked,
+                automatic,
                 prereleases: settings.prereleases,
               },
             })
@@ -102,16 +102,15 @@ export function DesktopUpdates({ notice = false }: { notice?: boolean }) {
       </div>
       <div className="setting">
         <label htmlFor="prerelease-updates">{t("desktopUpdates.includePrereleases")}</label>
-        <input
+        <Switch
           id="prerelease-updates"
-          type="checkbox"
           checked={settings.prereleases}
           disabled={busy}
-          onChange={(event) =>
+          onChange={(prereleases) =>
             void action("updates_preferences", {
               preferences: {
                 automatic: settings.automatic,
-                prereleases: event.target.checked,
+                prereleases,
               },
             })
           }

@@ -11,6 +11,7 @@ import {
 } from "./desktop.ts";
 import type { Connection } from "./connection.ts";
 import { richText, t } from "./i18n.ts";
+import { Switch } from "./primitives/switch.tsx";
 import { useSupportIssueUrl } from "./support-prompt.tsx";
 import { Icon, Notice, NoticeAction, NoticeDescription, NoticeTitle, Welcome } from "./ui.tsx";
 const message = (error: unknown) => (typeof error === "string" ? error : error instanceof Error ? error.message : t("desktopUi.operationCouldNotCompleted"));
@@ -407,13 +408,11 @@ export function DesktopPreferences({
           {t("desktopUi.messageNotifications")}
           <small>{translateNotificationStatus(settings?.notificationStatus)}</small>
         </span>
-        <input
-          type="checkbox"
-          aria-label={t("desktopUi.messageNotifications")}
+        <Switch
+          label={t("desktopUi.messageNotifications")}
           checked={settings?.notificationsEnabled ?? true}
           disabled={busy || !settings}
-          onChange={(event) => {
-            const enabled = event.target.checked;
+          onChange={(enabled) => {
             void action(async () => {
               await desktopInvoke("notifications_enabled", { enabled });
               window.dispatchEvent(new Event("desktop-notifications-changed"));
@@ -424,13 +423,11 @@ export function DesktopPreferences({
       </div>
       <div className="setting">
         <span>{t("desktopUi.notificationSound")}</span>
-        <input
-          type="checkbox"
-          aria-label={t("desktopUi.notificationSound")}
+        <Switch
+          label={t("desktopUi.notificationSound")}
           checked={settings?.notificationSoundEnabled ?? true}
           disabled={busy || !settings}
-          onChange={(event) => {
-            const enabled = event.target.checked;
+          onChange={(enabled) => {
             void action(async () => {
               await desktopInvoke("notifications_sound_enabled", { enabled });
               await refresh();
@@ -440,12 +437,11 @@ export function DesktopPreferences({
       </div>
       <div className="setting">
         <span>{t("desktopUi.openLogin")}</span>
-        <input
-          type="checkbox"
+        <Switch
+          label={t("desktopUi.openLogin")}
           checked={autostart}
           disabled={busy}
-          onChange={(event) => {
-            const enabled = event.target.checked;
+          onChange={(enabled) => {
             void action(async () => {
               await desktopInvoke(`plugin:autostart|${enabled ? "enable" : "disable"}`);
               setAutostart(enabled);
@@ -459,13 +455,11 @@ export function DesktopPreferences({
             {t("desktopUi.keepLocalHubRunning")}
             <small>{t("desktopUi.keepLocalHubRunningHelp")}</small>
           </span>
-          <input
-            type="checkbox"
-            aria-label={t("desktopUi.keepLocalHubRunning")}
+          <Switch
+            label={t("desktopUi.keepLocalHubRunning")}
             checked={settings?.keepLocalHubRunning ?? false}
             disabled={busy || !settings}
-            onChange={(event) => {
-              const enabled = event.target.checked;
+            onChange={(enabled) => {
               void action(async () => {
                 try {
                   await desktopInvoke("desktop_keep_local_hub", { enabled });

@@ -864,30 +864,6 @@ h1 {
   font-size: 11px;
   margin: 18px 0;
 }
-.switch {
-  width: 29px;
-  height: 17px;
-  border-radius: 9px;
-  background: #dbdbdc;
-  position: relative;
-}
-.switch:after {
-  content: "";
-  width: 13px;
-  height: 13px;
-  position: absolute;
-  left: 2px;
-  top: 2px;
-  background: white;
-  border-radius: 50%;
-  box-shadow: 0 1px 2px #0002;
-}
-.switch.on {
-  background: #828184;
-}
-.switch.on:after {
-  left: 14px;
-}
 .banner {
   padding: 9px 20px;
   font-size: 11px;

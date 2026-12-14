@@ -1,0 +1,159 @@
+.ui-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ui-switch:not(.ui-switch--row) {
+  justify-content: center;
+  border-radius: 999px;
+}
+
+.ui-switch.ui-switch--row {
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+}
+
+.ui-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ui-switch[aria-disabled="true"] {
+  opacity: 0.45;
+}
+
+.ui-switch-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ui-switch-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 20px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--line);
+  transition: background-color 150ms ease;
+}
+
+.ui-switch-thumb {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  transition:
+    transform 150ms ease,
+    background-color 150ms ease;
+}
+
+.dark .ui-switch-thumb {
+  background: #d5d6d2;
+}
+
+.ui-switch.is-checked .ui-switch-track {
+  background: var(--accent);
+}
+
+.ui-switch.is-checked .ui-switch-thumb,
+.dark .ui-switch.is-checked .ui-switch-thumb {
+  transform: translateX(14px);
+  background: #ffffff;
+}
+
+.ui-switch.ui-switch--destructive.is-checked .ui-switch-track {
+  background: #b42318;
+}
+
+.dark .ui-switch.ui-switch--destructive.is-checked .ui-switch-track {
+  background: #e05246;
+}
+
+.ui-switch:hover:not(:disabled):not([aria-disabled="true"]):not(.is-unknown) .ui-switch-track {
+  background: color-mix(in srgb, var(--line) 82%, var(--muted));
+}
+
+.ui-switch.is-checked:hover:not(:disabled):not([aria-disabled="true"]) .ui-switch-track {
+  background: var(--accent-hover);
+}
+
+.ui-switch.ui-switch--destructive.is-checked:hover:not(:disabled):not([aria-disabled="true"]) .ui-switch-track {
+  background: #991b1b;
+}
+
+.dark .ui-switch.ui-switch--destructive.is-checked:hover:not(:disabled):not([aria-disabled="true"]) .ui-switch-track {
+  background: #ec655a;
+}
+
+.ui-switch.is-unknown:not([aria-disabled="true"]) {
+  cursor: not-allowed;
+}
+
+.ui-switch.is-unknown .ui-switch-track {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+}
+
+.ui-switch.is-unknown:not(:disabled):not([aria-disabled="true"]) .ui-switch-track {
+  opacity: 0.65;
+}
+
+.ui-switch-unknown {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--muted);
+}
+
+.ui-switch:not(.ui-switch--row):focus-visible {
+  outline: none;
+}
+
+.ui-switch:not(.ui-switch--row):focus-visible .ui-switch-track {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ui-switch.ui-switch--row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+@media (pointer: coarse) {
+  button.ui-switch:not(.ui-switch--row) {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: flex-end;
+    padding: 12px 0 12px 10px;
+    margin: -12px 0 -12px -10px;
+  }
+
+  button.ui-switch.ui-switch--row {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-switch-track,
+  .ui-switch-thumb {
+    transition: none;
+  }
+}

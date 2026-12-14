@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
-import { Spinner } from "./primitives/spinner.tsx";
+import { Switch } from "./primitives/switch.tsx";
 import { PinFeedback } from "./thread-pinning.tsx";
 import { Icon } from "./ui.tsx";
 export function ThreadNotifications({ connection, account, threadId }: { connection: Connection; account: string; threadId: string }) {
@@ -12,21 +12,18 @@ export function ThreadNotifications({ connection, account, threadId }: { connect
   return (
     <div className="detail-section">
       <div className="pin-detail-setting">
-        <button
+        <Switch
           className="group-toggle"
-          role={known ? "switch" : undefined}
-          aria-label={known ? t("threadNotifications.muteNotifications") : t("threadNotifications.notificationStateUnavailable")}
-          aria-checked={known ? state.muted! : undefined}
+          checked={state.muted === true}
+          unknown={!known}
+          label={known ? t("threadNotifications.muteNotifications") : t("threadNotifications.notificationStateUnavailable")}
           aria-busy={state.busy}
           disabled={state.disabled}
-          onClick={() => void model.toggle()}
+          loading={state.saving}
+          onToggle={() => void model.toggle()}
         >
           <span>{t("threadNotifications.muteNotifications")}</span>
-          {state.saving && <Spinner size="xs" />}
-          <span className={`toggle-track ${state.muted ? "on" : ""} ${known ? "" : "unknown"}`} aria-hidden="true">
-            {known ? <i /> : <span>−</span>}
-          </span>
-        </button>
+        </Switch>
         {!known && (
           <button
             className="icon-btn"

@@ -50,8 +50,8 @@ async function updatePreferences(expected) {
         const automatic = document.querySelector('#automatic-updates');
         const prereleases = document.querySelector('#prerelease-updates');
         if (!automatic && !prereleases) return true;
-        return automatic?.checked === ${expected.automatic} &&
-          prereleases?.checked === ${expected.prereleases} &&
+        return automatic?.getAttribute('aria-checked') === '${expected.automatic}' &&
+          prereleases?.getAttribute('aria-checked') === '${expected.prereleases}' &&
           !automatic.disabled && !prereleases.disabled;
       `))
     )
@@ -118,7 +118,7 @@ try {
   await script("[...document.querySelectorAll('button')].find(button => button.textContent === 'Desktop settings').click(); return true");
   await until("return document.body.innerText", (value) => value.includes("Export key for CLI"));
   await until("return document.body.innerText", (value) => value.includes("App updates"));
-  const soundToggle = `document.querySelector('input[aria-label="Notification sound"]')`;
+  const soundToggle = `document.querySelector('[role="switch"][aria-label="Notification sound"]')`;
   for (const enabled of [false, true]) {
     await script(`${soundToggle}.click(); return true`);
     await until(`return ${soundToggle}.disabled`, (value) => !value);

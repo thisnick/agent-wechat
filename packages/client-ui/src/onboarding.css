@@ -74,8 +74,7 @@ body {
   color: var(--outgoing-ink);
   border-color: transparent;
 }
-.count,
-.switch.on {
+.count {
   background: var(--accent);
 }
 .header-actions .active {

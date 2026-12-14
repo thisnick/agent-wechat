@@ -2,7 +2,7 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { NativeThread } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
-import { Spinner } from "./primitives/spinner.tsx";
+import { Switch } from "./primitives/switch.tsx";
 import type { ThreadPreference } from "./thread-pinning.ts";
 import { Icon } from "./ui.tsx";
 
@@ -51,22 +51,19 @@ export function ThreadPinSwitch({ connection, account, threadId }: { connection:
   return (
     <div className="detail-section">
       <div className="pin-detail-setting">
-        <button
+        <Switch
           className="group-toggle"
-          role={known ? "switch" : undefined}
-          aria-checked={known ? displayed! : undefined}
-          aria-label={known ? t("threadPinning.pinChat") : t("threadPinning.pinChatStateUnavailable")}
+          checked={Boolean(displayed)}
+          unknown={!known}
+          label={known ? t("threadPinning.pinChat") : t("threadPinning.pinChatStateUnavailable")}
           aria-busy={state.busy}
           disabled={state.disabled}
+          loading={state.saving}
           title={known ? t("threadPinning.keepChatTop") : t("threadPinning.pinStateUnavailable")}
-          onClick={() => void model.toggle()}
+          onToggle={() => void model.toggle()}
         >
           <span>{t("threadPinning.pinChat")}</span>
-          {state.saving && <Spinner size="xs" />}
-          <span className={`toggle-track ${displayed ? "on" : ""} ${known ? "" : "unknown"}`} aria-hidden="true">
-            {known ? <i /> : <span>−</span>}
-          </span>
-        </button>
+        </Switch>
         {!known && (
           <button
             className="icon-btn"

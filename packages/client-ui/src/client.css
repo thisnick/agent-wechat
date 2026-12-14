@@ -964,7 +964,7 @@ input:focus-visible {
   line-height: 1.55;
   margin: 8px 0 16px;
 }
-.group-settings button:not(.text-button):not(.group-toggle):not(.member-button):not(.group-qr-row) {
+.group-settings button:not(.text-button):not(.group-toggle):not(.ui-switch):not(.member-button):not(.group-qr-row) {
   border: 1px solid var(--line);
   border-radius: 7px;
   padding: 7px 10px;
@@ -1001,30 +1001,6 @@ input:focus-visible {
   display: block;
   margin-top: 5px;
   color: var(--muted);
-}
-.toggle-track {
-  display: block;
-  flex-shrink: 0;
-  width: 32px;
-  height: 19px;
-  border-radius: 12px;
-  background: var(--line);
-  padding: 3px;
-}
-.toggle-track i {
-  display: block;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: var(--muted);
-  transition: transform 0.15s;
-}
-.toggle-track.on {
-  background: var(--accent);
-}
-.toggle-track.on i {
-  transform: translateX(13px);
-  background: white;
 }
 .group-announcement {
   padding: 16px 0;
@@ -2256,11 +2232,6 @@ button.video-poster:hover:not(:disabled) .video-play,
 .pin-detail-setting .group-toggle > span:first-child {
   flex: 1;
   text-align: left;
-}
-.toggle-track.unknown {
-  display: grid;
-  place-items: center;
-  opacity: 0.65;
 }
 .pin-feedback {
   display: flex;
