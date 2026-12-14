@@ -525,6 +525,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::INVALID_GROUP_SOURCE_STREAM, 400, "invalid_request"),
     (codes::INVALID_GROUP_TRANSITION, 400, "invalid_request"),
     (codes::INVALID_IDEMPOTENCY_KEY, 400, "invalid_request"),
+    (codes::INVALID_IMAGE_GROUP, 400, "invalid_request"),
     (codes::INVALID_IMAGE_QUALITY, 400, "invalid_request"),
     (codes::INVALID_LANGUAGE, 400, "invalid_language"),
     (codes::INVALID_LIMIT, 400, "invalid_request"),

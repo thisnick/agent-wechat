@@ -377,7 +377,10 @@ pub enum MediaBody<'a> {
         upload: &'a UploadedMedia,
         reservation: Option<&'a wechat_protocol::file_upload::FileUploadReservation>,
     },
-    Image(&'a UploadedImage),
+    Image(
+        &'a UploadedImage,
+        Option<wechat_protocol::media_send::ImageGroup>,
+    ),
     Video {
         upload: &'a UploadedVideo,
         seconds: u32,

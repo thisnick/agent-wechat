@@ -196,6 +196,7 @@ codes! {
     INVALID_GROUP_SOURCE_STREAM = "invalid_group_source_stream",
     INVALID_GROUP_TRANSITION = "invalid_group_transition",
     INVALID_IDEMPOTENCY_KEY = "invalid_idempotency_key",
+    INVALID_IMAGE_GROUP = "invalid_image_group",
     INVALID_IMAGE_QUALITY = "invalid_image_quality",
     INVALID_LANGUAGE = "invalid_language",
     INVALID_LIMIT = "invalid_limit",

@@ -541,6 +541,18 @@ impl NativeClient {
         client_id: &str,
         upload: &crate::media::UploadedImage,
     ) -> Result<crate::media_send::MediaSendResult> {
+        self.send_image_with_group(destination, client_id, upload, None)
+            .await
+    }
+
+    /// Submit one photo, optionally sharing a display group with adjacent image sends.
+    pub async fn send_image_with_group(
+        &self,
+        destination: &str,
+        client_id: &str,
+        upload: &crate::media::UploadedImage,
+        group: Option<crate::media_send::ImageGroup>,
+    ) -> Result<crate::media_send::MediaSendResult> {
         let (destination_req, destination_dec, client_id_req, client_id_dec) = (
             destination.to_owned(),
             destination.to_owned(),
@@ -553,11 +565,12 @@ impl NativeClient {
                 Ok((
                     110,
                     Cow::Borrowed("/cgi-bin/micromsg-bin/uploadmsgimg"),
-                    crate::media_send::image_send_request(
+                    crate::media_send::image_request(
                         state,
                         &destination_req,
                         &client_id_req,
                         &upload,
+                        group,
                     )?,
                 ))
             },

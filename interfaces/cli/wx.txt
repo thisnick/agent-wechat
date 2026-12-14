@@ -754,6 +754,7 @@ wx messages send --group-note-join | takes <MESSAGE_ID> | Add --text as your ent
 wx messages send --group-note-title | takes <TITLE> | Start a new Group Note with this title; --text is your first entry
 wx messages send --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx messages send --image | takes <IMAGE> | Send this image file
+wx messages send --image-group | takes <IMAGE_GROUP> | Group 3–9 separate photo sends. Repeat the same lowercase UUIDv4:COUNT for each --image
 wx messages send --image-quality | takes <IMAGE_QUALITY>, values standard|original | Send a compressed image (default), or include its full-resolution original
 wx messages send --lyric | takes <LYRIC> | Lyrics carried on the music card
 wx messages send --mention | takes <MENTION>, repeatable | Mention a group member by account ID; repeat for multiple members

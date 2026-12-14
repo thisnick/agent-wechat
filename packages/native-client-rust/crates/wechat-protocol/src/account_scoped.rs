@@ -519,6 +519,10 @@ impl AsyncAccountRequest {
         /// Submit the uploaded standard and thumbnail copies, including an original when present.
         send_image(destination: &str, client_id: &str, upload: &crate::media::UploadedImage) -> crate::media_send::MediaSendResult);
     scoped!(
+        /// Submit one photo with optional merged display metadata.
+        send_image_with_group(destination: &str, client_id: &str, upload: &crate::media::UploadedImage,
+            group: Option<crate::media_send::ImageGroup>) -> crate::media_send::MediaSendResult);
+    scoped!(
         /// Submit an uploaded video.
         send_video(destination: &str, client_id: &str, upload: &crate::media::UploadedVideo, seconds: u32) -> crate::media_send::MediaSendResult);
     scoped!(

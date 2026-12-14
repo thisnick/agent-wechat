@@ -65,6 +65,10 @@ pub(crate) struct MessageSendArgs {
     /// Send a compressed image (default), or include its full-resolution original.
     #[arg(long, requires = "image", value_parser = ["standard", "original"])]
     pub(crate) image_quality: Option<String>,
+    /// Group 3–9 separate photo sends. Repeat the same lowercase UUIDv4:COUNT for each --image.
+    #[arg(long, requires = "image", value_parser = parse_image_group,
+        conflicts_with_all = ["file", "video", "voice", "text", "share", "music", "contact_card", "pat"])]
+    pub(crate) image_group: Option<String>,
     /// Send this audio file as a voice message.
     #[arg(long, group = "payload")]
     pub(crate) voice: Option<PathBuf>,
@@ -153,6 +157,10 @@ impl MusicCardArgs {
             },
         )))
     }
+}
+
+fn parse_image_group(value: &str) -> Result<String, &'static str> {
+    wechat_core::parse_image_group(value).map(|_| value.to_owned())
 }
 
 #[cfg(test)]

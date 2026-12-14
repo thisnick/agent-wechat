@@ -1743,17 +1743,7 @@ impl Core {
                             match core.send_media(
                                 &account_s,
                                 &send_key,
-                                MediaSendRequest {
-                                    thread_id: destination,
-                                    kind: media_kind,
-                                    source_id,
-                                    standard_source_id: None,
-                                    thumbnail_source_id: None,
-                                    play_seconds: None,
-                                    duration_ms: None,
-                                    video_quality: None,
-                                    image_quality: None,
-                                },
+                                MediaSendRequest::ungrouped(destination, media_kind, source_id),
                             ) {
                                 Ok(job) => Ok(job),
                                 Err(err) => {

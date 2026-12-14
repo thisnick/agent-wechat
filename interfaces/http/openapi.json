@@ -4277,6 +4277,13 @@
               "null"
             ]
           },
+          "imageGroup": {
+            "description": "Shared lowercase UUID v4 and total photo count (3–9), formatted as UUID:COUNT. Images only.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "imageQuality": {
             "anyOf": [
               {

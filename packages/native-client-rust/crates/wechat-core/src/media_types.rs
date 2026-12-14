@@ -138,7 +138,29 @@ pub struct MediaSendRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub image_quality: Option<ImageSendQuality>,
+    /// Shared lowercase UUID v4 and total photo count (3–9), formatted as UUID:COUNT. Images only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_group: Option<String>,
 }
+
+impl MediaSendRequest {
+    pub(crate) fn ungrouped(thread_id: String, kind: MediaKind, source_id: String) -> Self {
+        Self {
+            thread_id,
+            kind,
+            source_id,
+            standard_source_id: None,
+            thumbnail_source_id: None,
+            play_seconds: None,
+            duration_ms: None,
+            video_quality: None,
+            image_quality: None,
+            image_group: None,
+        }
+    }
+}
+
 /// A separately hashed still image. Its bytes never replace the source asset.
 #[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -298,6 +320,15 @@ pub struct MediaContentStream {
     /// The selected bytes. A read error means they failed a check; the
     /// response must then be cut short, never completed.
     pub body: Box<dyn std::io::Read + Send>,
+}
+
+/// Validate the photo group before uploading or enqueueing the source.
+pub fn parse_image_group(
+    value: &str,
+) -> std::result::Result<wechat_protocol::media_send::ImageGroup, &'static str> {
+    value
+        .parse()
+        .map_err(|_| "expected lowercase UUIDv4:COUNT with 3 to 9 images")
 }
 
 #[cfg(test)]

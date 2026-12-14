@@ -386,78 +386,11 @@ pub fn file_send_request_with_reservation(
     fields.extend([p::uint(9, 0), p::uint(10, 0), p::uint(11, 2)]);
     p::message(&fields)
 }
-/// Build a submission for the uploaded image copies, including an original when present.
-pub fn image_send_request(
-    state: &AccountState,
-    destination: &str,
-    client_id: &str,
-    image: &UploadedImage,
-) -> Result<Vec<u8>> {
-    clean(destination, 512)?;
-    clean(client_id, 4096)?;
-    if let Some(original) = &image.original {
-        descriptor(original, MediaQuality::Original)?;
-        ensure!(
-            original.descriptor.aes_key == image.standard.descriptor.aes_key,
-            "Image main variants require one shared key"
-        );
-    }
-    descriptor(&image.standard, MediaQuality::Standard)?;
-    descriptor(&image.thumbnail, MediaQuality::Thumbnail)?;
-    let main = image.original.as_ref().unwrap_or(&image.standard);
-    let original_id = image
-        .original
-        .as_ref()
-        .map(|v| v.descriptor.file_id.as_bytes())
-        .unwrap_or(&[]);
-    let original_bytes = image
-        .original
-        .as_ref()
-        .map(|v| v.plaintext_bytes)
-        .unwrap_or(0);
-    let thumbnail = &image.thumbnail;
-    let width = thumbnail
-        .width
-        .ok_or_else(|| anyhow::anyhow!("Missing thumbnail width"))?;
-    let height = thumbnail
-        .height
-        .ok_or_else(|| anyhow::anyhow!("Missing thumbnail height"))?;
-    ensure!(
-        width > 0 && width <= 8192 && height > 0 && height <= 8192,
-        "Invalid thumbnail dimensions"
-    );
-    let sk = |s: &[u8]| p::bytes(1, s);
-    p::message(&[
-        p::bytes(1, &base_request(&state.device, state.uin, 0)?),
-        p::bytes(2, &sk(client_id.as_bytes())),
-        p::bytes(3, &sk(state.own_username.as_bytes())),
-        p::bytes(4, &sk(destination.as_bytes())),
-        p::uint(5, thumbnail.plaintext_bytes as u64),
-        p::uint(6, 0),
-        p::uint(7, thumbnail.plaintext_bytes as u64),
-        p::bytes(8, &p::buffer(&[])),
-        p::uint(9, 3),
-        p::uint(11, u64::from(image.original.is_some())),
-        p::int32(12, 2),
-        p::int32(13, 0),
-        p::bytes(15, original_id),
-        p::bytes(16, image.standard.descriptor.file_id.as_bytes()),
-        p::bytes(17, hex::encode(&main.descriptor.aes_key).as_bytes()),
-        p::int32(18, 1),
-        p::int32(19, original_bytes as i32),
-        p::int32(20, image.standard.plaintext_bytes as i32),
-        p::bytes(21, thumbnail.descriptor.file_id.as_bytes()),
-        p::int32(22, thumbnail.plaintext_bytes as i32),
-        p::int32(23, height as i32),
-        p::int32(24, width as i32),
-        p::bytes(25, hex::encode(&thumbnail.descriptor.aes_key).as_bytes()),
-        p::bytes(27, hex32(&main.md5)?.as_bytes()),
-        p::uint(28, 0),
-        p::uint(30, 0),
-        p::uint(36, 0),
-        p::uint(41, 0),
-    ])
-}
+#[path = "image_request.rs"]
+mod images;
+pub(crate) use images::image_request;
+pub use images::{image_send_request, ImageGroup};
+
 pub fn video_send_request(
     state: &AccountState,
     destination: &str,
@@ -1288,6 +1221,32 @@ mod tests {
         let fields = p::decode(&raw).unwrap();
         assert_eq!(p::scalar(&fields, 11).unwrap(), 0);
         assert_eq!(p::data(&fields, 15).unwrap(), b"");
+        assert!(p::data(&fields, 56).is_err());
+        let id = "12345678-1234-4234-9234-123456789abc";
+        for bad in ["2", "10", "03", "3</count>"] {
+            assert!(format!("{id}:{bad}").parse::<ImageGroup>().is_err());
+        }
+        assert!(format!("{}:3", id.replace("-4234", "-1234"))
+            .parse::<ImageGroup>()
+            .is_err());
+        for count in [3, 9] {
+            let group = format!("{id}:{count}").parse().unwrap();
+            let grouped = image_request(
+                &synthetic_state(),
+                "filehelper",
+                "client",
+                &image,
+                Some(group),
+            )
+            .unwrap();
+            // The literal XML follows the observed three-photo display format.
+            let expected = format!("<extcommoninfo><groupinfo><type>1</type><id>{id}</id><count>{count}</count></groupinfo></extcommoninfo>");
+            assert_eq!(
+                p::data(&p::decode(&grouped).unwrap(), 56).unwrap(),
+                expected.as_bytes()
+            );
+            assert!(grouped.starts_with(&raw));
+        }
         assert_eq!(p::scalar(&fields, 19).unwrap(), 0);
         assert_eq!(p::data(&fields, 16).unwrap(), b"standard-copy");
         assert_eq!(p::scalar(&fields, 20).unwrap(), 60);

@@ -429,40 +429,10 @@ fn completed_upload_binding(plan: &SendPlan) -> Result<String> {
 pub(crate) fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
-fn validate_send_source_sizes(
-    request: &MediaSendRequest,
-    primary: u64,
-    standard: Option<u64>,
-    thumbnail: Option<u64>,
-) -> Result<()> {
-    ensure!(
-        request.kind == MediaKind::Video || request.video_quality.is_none(),
-        codes::INVALID_VIDEO_QUALITY
-    );
-    ensure!(
-        request.kind == MediaKind::Image || request.image_quality.is_none(),
-        codes::INVALID_IMAGE_QUALITY
-    );
-    ensure!(
-        request.kind == MediaKind::Image || standard.is_none(),
-        codes::UNSUPPORTED_STANDARD_VARIANT
-    );
-    ensure!(
-        matches!(request.kind, MediaKind::Image | MediaKind::Video) || thumbnail.is_none(),
-        codes::UNSUPPORTED_THUMBNAIL_VARIANT
-    );
-    ensure!(
-        primary > 0 && primary <= request.kind.max_source_bytes() as u64,
-        codes::SOURCE_SIZE_LIMIT
-    );
-    for size in [standard, thumbnail].into_iter().flatten() {
-        ensure!(
-            size > 0 && size <= MAX_ORDINARY_SOURCE_BYTES as u64,
-            codes::SOURCE_SIZE_LIMIT
-        );
-    }
-    Ok(())
-}
+#[path = "media_send_validation.rs"]
+mod send_validation;
+use send_validation::validate_send_source_sizes;
+
 fn file_upload_quality(bytes: usize) -> MediaQuality {
     if bytes > wechat_protocol::media::MAX_CDN_TRANSFER_BYTES {
         MediaQuality::LargeFile
@@ -506,6 +476,9 @@ fn media_request_hash(
     let mut normalized = json!({"threadId":request.thread_id,"kind":request.kind,"playSeconds":request.play_seconds,"durationMs":request.duration_ms,"filename":filename,"sourceHashes":{"primary":primary,"standard":standard,"thumbnail":thumbnail}});
     if let Some(quality) = request.video_quality {
         normalized["videoQuality"] = serde_json::to_value(quality)?;
+    }
+    if let Some(group) = &request.image_group {
+        normalized["imageGroup"] = json!(group);
     }
     // Omitted and `standard` are the same request, so only `original` is hashed.
     if request.image_quality == Some(ImageSendQuality::Original) {
@@ -4152,6 +4125,7 @@ mod tests {
                 duration_ms: None,
                 video_quality: None,
                 image_quality: None,
+                image_group: None,
             },
             client_id: "persisted-client-id".into(),
             created_at: 123,
@@ -4739,6 +4713,7 @@ mod tests {
             duration_ms: None,
             video_quality: None,
             image_quality: None,
+            image_group: None,
         };
         let before = media_request_hash(
             &request,
@@ -5455,6 +5430,13 @@ mod tests {
             media_request_hash(request, "source", None, None, None).unwrap()
         };
         let omitted = hash(&plan.request);
+        plan.request.image_group = Some("12345678-1234-4234-9234-123456789abc:3".into());
+        assert_ne!(omitted, hash(&plan.request));
+        assert!(validate_send_source_sizes(&plan.request, 1, None, None).is_ok());
+        plan.request.kind = MediaKind::File;
+        assert!(validate_send_source_sizes(&plan.request, 1, None, None).is_err());
+        plan.request.kind = MediaKind::Image;
+        plan.request.image_group = None;
         plan.request.image_quality = Some(ImageSendQuality::Standard);
         assert_eq!(omitted, hash(&plan.request));
         plan.request.image_quality = Some(ImageSendQuality::Original);

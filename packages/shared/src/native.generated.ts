@@ -4439,7 +4439,11 @@ videoQuality?: VideoSendQuality,
  * `original` includes a full-resolution original; `standard`, the default, offers only
  * compressed standard and thumbnail copies. Only valid for image sends.
  */
-imageQuality?: ImageSendQuality, };
+imageQuality?: ImageSendQuality,
+/**
+ * Shared lowercase UUID v4 and total photo count (3–9), formatted as UUID:COUNT. Images only.
+ */
+imageGroup?: string, };
 export type MediaImagePreview = {
 /**
  * SHA-256 of the original image bytes this preview was made from.

@@ -242,7 +242,7 @@ pub(super) fn submit(
                 None,
             )
         }
-        MediaBody::Image(upload) => (
+        MediaBody::Image(upload, _) => (
             3,
             wechat_protocol::media_send::local_image_xml(upload)?,
             None,

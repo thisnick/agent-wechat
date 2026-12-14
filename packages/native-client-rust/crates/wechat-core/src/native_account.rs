@@ -791,9 +791,9 @@ impl crate::upstream::Upstream for BoundUpstream {
                     )
                     .await
             }
-            MediaBody::Image(upload) => {
+            MediaBody::Image(upload, group) => {
                 request
-                    .send_image(input.destination, input.client_id, upload)
+                    .send_image_with_group(input.destination, input.client_id, upload, group)
                     .await
             }
             MediaBody::Video { upload, seconds } => {

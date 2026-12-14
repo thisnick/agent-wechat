@@ -655,7 +655,14 @@ impl Core {
                 upload: plan.uploaded_file.as_ref().unwrap(),
                 reservation: plan.reservation.as_ref(),
             },
-            MediaKind::Image => MediaBody::Image(&plan.uploaded_image.as_ref().unwrap().uploaded),
+            MediaKind::Image => MediaBody::Image(
+                &plan.uploaded_image.as_ref().unwrap().uploaded,
+                plan.request
+                    .image_group
+                    .as_deref()
+                    .map(str::parse)
+                    .transpose()?,
+            ),
             MediaKind::Video => MediaBody::Video {
                 upload: plan.uploaded_video.as_ref().unwrap(),
                 seconds: plan

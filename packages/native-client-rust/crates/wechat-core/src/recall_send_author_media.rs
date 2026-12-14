@@ -149,17 +149,11 @@ mod tests {
             raw_fields: Default::default(),
         };
         let plan = SendPlan {
-            request: MediaSendRequest {
-                thread_id: "room@chatroom".into(),
+            request: MediaSendRequest::ungrouped(
+                "room@chatroom".into(),
                 kind,
-                source_id: "synthetic-source".into(),
-                standard_source_id: None,
-                thumbnail_source_id: None,
-                play_seconds: None,
-                duration_ms: None,
-                video_quality: None,
-                image_quality: None,
-            },
+                "synthetic-source".into(),
+            ),
             client_id: "synthetic-client".into(),
             created_at: 123,
             material: None,

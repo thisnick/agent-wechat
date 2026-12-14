@@ -37,6 +37,11 @@ wx messages send filehelper --image ./photo.jpg --image-quality original --wait 
 wx messages send filehelper --video ./clip.mp4 --video-quality original --wait 3600
 ```
 
+For merged display, send 3–9 photos separately with the same `--image-group UUID:COUNT`
+(HTTP `imageGroup`). Generate a fresh lowercase UUID v4 per group and use the total number of photos as COUNT.
+Use a different idempotency key for each photo. Wait for each media job to reach `accepted` before submitting the next photo. HTTP 202 only confirms queuing.
+A partial batch cannot be rolled back automatically. Display depends on the receiving client.
+
 Leave out the quality flag for the default. The job's result shows whether the original was offered; for example, `imagePreparation.originalAdvertised` is `true` for an original image.
 
 </TabItem>
