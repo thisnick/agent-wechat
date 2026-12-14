@@ -10,7 +10,7 @@ This repository provides a standalone native WeChat daemon, Rust CLI and OpenCla
 | `packages/shared/` | Private native TypeScript HTTP/SSE SDK and generated Rust contracts |
 | `packages/cli/` | npm `wx` launcher and verified executable installer |
 | `packages/openclaw-extension/` | OpenClaw native hosting, event custody, model handoff and media |
-| `packages/client-ui/` | React client UI, its scenes, journeys and locales. Runs inside the desktop app, or in a browser against the simulator or a daemon. See `packages/client-ui/README.md` |
+| `packages/client-ui/` | React client UI, its design system, scenes, journeys and locales. Runs inside the desktop app, or in a browser against the simulator or a daemon. See `packages/client-ui/AGENTS.md`, `packages/client-ui/DESIGN.md` and `packages/client-ui/README.md` |
 | `packages/desktop/` | Tauri desktop app: bundles the client UI, `wx`, FFmpeg and FFprobe, and runs calls and notifications natively. See `packages/desktop/README.md` |
 | `packages/rust-crates/` | Changesets package that versions the published Rust crates; not published to npm. See `packages/rust-crates/README.md` |
 | `deploy/native/` | Native-only image, Compose and optional user-service examples |
