@@ -1,10 +1,10 @@
 import { NATIVE_MAX_SOURCE_BYTES, type NativeContact, type NativeContactLabel } from "@agent-wechat/shared";
 import { AlertCircle, Film, Image, Link2, Newspaper, Type } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
 import type { Connection } from "../connection.ts";
 import { isSavedGroupContact } from "../group-creation.ts";
 import { t } from "../i18n.ts";
+import { Dialog } from "../primitives/dialog.tsx";
 import { ModalHeader } from "../primitives/modal-header.tsx";
 import { Spinner } from "../primitives/spinner.tsx";
 import type { Account } from "../session.ts";
@@ -299,7 +299,6 @@ export function MomentComposerDialog({
   onOpenOwnAlbum: () => void;
   onClose: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const headingId = useId();
   const { draft, setDraft, localError, setLocalError, addPhotos, removePhoto, selectVideo, removeVideo, setCoverFile, setCoverMode } = useMomentComposerDraft(
     prefill,
@@ -321,16 +320,6 @@ export function MomentComposerDialog({
   useEffect(() => {
     if (draft.visibilityKind === "only_me" && openPicker === "mentions") setOpenPicker(null);
   }, [draft.visibilityKind, openPicker]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    const focused = document.activeElement;
-    dialog?.showModal();
-    return () => {
-      dialog?.close();
-      if (focused instanceof HTMLElement && focused.isConnected) focused.focus();
-    };
-  }, []);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -377,19 +366,8 @@ export function MomentComposerDialog({
       : t("moments.composerPublishing");
   const errorText = localError || (!hasRecovery ? postState.error : "") || liveComposerValidationError(draft);
 
-  return createPortal(
-    <dialog
-      ref={dialogRef}
-      className="modal moments-composer-modal"
-      aria-labelledby={headingId}
-      onMouseDown={(event) => {
-        if (event.target === dialogRef.current) requestClose();
-      }}
-      onCancel={(event) => {
-        event.preventDefault();
-        requestClose();
-      }}
-    >
+  return (
+    <Dialog className="modal moments-composer-modal" size="lg" padded={false} labelledBy={headingId} closeDisabled={postState.busy} onClose={requestClose}>
       <ModalHeader
         className="moments-composer-head"
         title={draft.fromShare ? t("moments.composerShareTitle") : t("moments.composerTitle")}
@@ -625,7 +603,6 @@ export function MomentComposerDialog({
           </div>
         </footer>
       </form>
-    </dialog>,
-    document.body,
+    </Dialog>
   );
 }

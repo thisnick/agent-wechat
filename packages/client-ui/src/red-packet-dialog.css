@@ -1,17 +1,8 @@
-.red-packet-dialog {
+dialog.ui-dialog.red-packet-dialog {
   width: min(380px, calc(100vw - 32px));
   max-height: min(620px, calc(100vh - 48px));
-  padding: 0;
   border: none;
-  border-radius: 16px;
-  overflow: hidden;
-  background: var(--surface);
-  color: var(--ink);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.34);
-}
-.red-packet-dialog::backdrop {
-  background: rgba(15, 16, 20, 0.56);
-  backdrop-filter: blur(2px);
 }
 .red-packet-close.icon-btn {
   position: absolute;

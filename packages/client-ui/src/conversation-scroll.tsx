@@ -85,6 +85,8 @@ function ConversationViewport({
           else followIfAtEnd(event.currentTarget);
         }}
         onPointerDown={(event) => {
+          // Ignore portal interactions outside the viewport's DOM subtree.
+          if (!event.currentTarget.contains(event.target as Node)) return;
           // Scrollbar dragging counts as user scrolling; clicking a quote
           // or restoring a cached position must not fetch older pages.
           upward.current = event.target === event.currentTarget;

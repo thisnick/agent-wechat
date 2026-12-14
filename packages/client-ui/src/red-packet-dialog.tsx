@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Gift } from "lucide-react";
 import type { RedPacketDetail, RedPacketOpenResult, RedPacketView } from "@agent-wechat/shared";
 import { HubAvatar } from "./avatars.tsx";
 import type { Connection } from "./connection.ts";
 import { emojiText } from "./emoji-text.ts";
 import { t } from "./i18n.ts";
+import { Dialog } from "./primitives/dialog.tsx";
 import { Spinner } from "./primitives/spinner.tsx";
 import { canRetryRedPacket, formatClaimTime, formatFen, type RedPacketProblem, RedPacketViewer } from "./red-packet.ts";
 import { Avatar, CloseButton } from "./ui.tsx";
@@ -269,8 +269,6 @@ export function RedPacketDialog({
   fallbackGreeting?: string | null;
   close: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const backdropDown = useRef(false);
   const [viewer] = useState(() => new RedPacketViewer(connection.session.client, { accountId: account, messageId }));
   const state = useSyncExternalStore(viewer.subscribe, viewer.snapshot);
   const greeting = fallbackGreeting?.trim() || t("messageSummary.redPacket");
@@ -280,42 +278,16 @@ export function RedPacketDialog({
     return () => viewer.close();
   }, [viewer]);
 
-  useEffect(() => {
-    const target = dialog.current;
-    const focused = document.activeElement;
-    if (target && !target.open) target.showModal();
-    return () => {
-      if (target?.open) target.close();
-      if (focused instanceof HTMLElement && focused.isConnected) focused.focus();
-    };
-  }, []);
-
   const title = state.status === "ready" ? state.view.wishing?.trim() || greeting : greeting;
 
-  return createPortal(
-    <dialog
-      ref={dialog}
+  return (
+    <Dialog
       className="red-packet-dialog"
-      aria-label={t("redPacket.dialogLabel", { title })}
-      aria-busy={state.status === "loading" || (state.status === "ready" && (state.opening || state.loadingDetail || state.loadingMore))}
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
+      size="sm"
+      padded={false}
+      label={t("redPacket.dialogLabel", { title })}
+      busy={state.status === "loading" || (state.status === "ready" && (state.opening || state.loadingDetail || state.loadingMore))}
       onClose={close}
-      onWheel={(event) => event.stopPropagation()}
-      onKeyDown={(event) => event.stopPropagation()}
-      onPointerDown={(event) => {
-        event.stopPropagation();
-        backdropDown.current = event.target === event.currentTarget;
-      }}
-      onClick={(event) => {
-        if (backdropDown.current && event.target === event.currentTarget) close();
-        backdropDown.current = false;
-      }}
-      onTouchStart={(event) => event.stopPropagation()}
-      onTouchMove={(event) => event.stopPropagation()}
-      onTouchEnd={(event) => event.stopPropagation()}
     >
       {state.status === "ready" && state.viewingDetail && state.view.detail ? (
         <RedPacketDetailView
@@ -370,7 +342,6 @@ export function RedPacketDialog({
           <p>{t("redPacket.loading")}</p>
         </div>
       )}
-    </dialog>,
-    document.body,
+    </Dialog>
   );
 }

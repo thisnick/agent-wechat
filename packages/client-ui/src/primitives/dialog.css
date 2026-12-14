@@ -1,0 +1,76 @@
+/* Shared modal <dialog> shell and unified backdrop primitive. */
+dialog.ui-dialog {
+  box-sizing: border-box;
+  margin: auto;
+  padding: 24px;
+  max-width: calc(100vw - 24px);
+  max-height: min(88dvh, calc(100dvh - 32px));
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 24px 64px rgba(15, 16, 20, 0.24);
+}
+
+.dark dialog.ui-dialog {
+  box-shadow: 0 24px 72px rgba(0, 0, 0, 0.52);
+}
+
+dialog.ui-dialog:not([open]) {
+  display: none;
+}
+
+dialog.ui-dialog::backdrop {
+  background: rgba(15, 16, 20, 0.44);
+  backdrop-filter: blur(3px);
+}
+
+.dark dialog.ui-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.62);
+}
+
+.ui-dialog.ui-dialog--sm {
+  width: min(400px, calc(100vw - 32px));
+}
+
+.ui-dialog.ui-dialog--md {
+  width: min(460px, calc(100vw - 32px));
+}
+
+.ui-dialog.ui-dialog--lg {
+  width: min(600px, calc(100vw - 28px));
+}
+
+.ui-dialog.ui-dialog--xl {
+  width: min(760px, calc(100vw - 24px));
+}
+
+.ui-dialog.ui-dialog--flush {
+  padding: 0;
+  overflow: hidden;
+}
+
+:where(.ui-dialog:not(.ui-dialog--flush)) > .modal-header {
+  margin-bottom: 18px;
+}
+
+@media (max-width: 640px) {
+  dialog.ui-dialog {
+    padding: 20px;
+    max-width: calc(100vw - 20px);
+    max-height: calc(100dvh - 24px);
+  }
+
+  .ui-dialog.ui-dialog--flush {
+    padding: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.ui-dialog,
+  dialog.ui-dialog::backdrop {
+    animation: none;
+    transition: none;
+  }
+}

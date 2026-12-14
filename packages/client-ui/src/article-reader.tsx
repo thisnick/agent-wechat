@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { ArrowUpRight, Check, Copy } from "lucide-react";
 import type { MessageArticle, NativeMessage } from "@agent-wechat/shared";
 import { webAddress } from "./article-markdown.ts";
@@ -10,6 +9,7 @@ import { emojiText } from "./emoji-text.ts";
 import { formatLocale, t } from "./i18n.ts";
 import { Spinner } from "./primitives/spinner.tsx";
 import { Icon } from "./ui.tsx";
+import { Dialog } from "./primitives/dialog.tsx";
 import { ModalHeader } from "./primitives/modal-header.tsx";
 import "./article-reader.css";
 
@@ -62,8 +62,6 @@ export function ArticleReaderDialog(props: ArticleReaderDialogProps) {
   const fallbackSource = "message" in props ? props.message.link?.sourceName : props.fallbackSource;
   const fallbackUrl = "message" in props ? props.message.link?.url : props.fallbackUrl;
 
-  const dialog = useRef<HTMLDialogElement>(null);
-  const backdropDown = useRef(false);
   const [copied, setCopied] = useState(false);
   const [reader] = useState(() => new ArticleReader(connection.session.client));
   const view = useSyncExternalStore(reader.subscribe, reader.snapshot);
@@ -81,47 +79,12 @@ export function ArticleReaderDialog(props: ArticleReaderDialogProps) {
     reader.open(next);
     return () => reader.close();
   }, [reader, sourceKind, sourceAccountId, sourceTargetId]);
-  useEffect(() => {
-    const target = dialog.current;
-    const focused = document.activeElement;
-    if (target && !target.open) target.showModal();
-    return () => {
-      if (target?.open) target.close();
-      if (focused instanceof HTMLElement && focused.isConnected) focused.focus();
-    };
-  }, []);
   const article = view.status === "ready" ? view.article : null;
   const cardTitle = fallbackTitle?.trim() || t("articleReader.label");
   const title = article?.title.trim() || cardTitle;
   const original = webAddress(article?.url ?? fallbackUrl ?? "");
-  return createPortal(
-    <dialog
-      ref={dialog}
-      className="contact-request-dialog article-dialog"
-      aria-label={title}
-      aria-busy={view.status === "loading"}
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-      // A browser may close the dialog even after a prevented cancel; keep React in step.
-      onClose={close}
-      // The dialog is a portal inside the conversation's scroller: scrolling and keys here
-      // must not page or scroll the conversation behind it.
-      onWheel={(event) => event.stopPropagation()}
-      onKeyDown={(event) => event.stopPropagation()}
-      onPointerDown={(event) => {
-        event.stopPropagation();
-        backdropDown.current = event.target === event.currentTarget;
-      }}
-      onClick={(event) => {
-        if (backdropDown.current && event.target === event.currentTarget) close();
-        backdropDown.current = false;
-      }}
-      onTouchStart={(event) => event.stopPropagation()}
-      onTouchMove={(event) => event.stopPropagation()}
-      onTouchEnd={(event) => event.stopPropagation()}
-    >
+  return (
+    <Dialog className="article-dialog" size="xl" padded={false} label={title} busy={view.status === "loading"} onClose={close}>
       <ModalHeader
         className="article-bar"
         title={emojiText(article?.accountName?.trim() || fallbackSource?.trim() || t("articleReader.label"))}
@@ -175,8 +138,7 @@ export function ArticleReaderDialog(props: ArticleReaderDialogProps) {
           <p>{t("articleReader.loading")}</p>
         </div>
       )}
-    </dialog>,
-    document.body,
+    </Dialog>
   );
 }
 

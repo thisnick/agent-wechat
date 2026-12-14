@@ -1,5 +1,4 @@
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
 import { ChevronRight, Contact, FileText, Grid2x2, Link2, MapPin, MessageSquareText, Mic, Music, Radio, Smile, SquarePlay } from "lucide-react";
 import type { ChatHistory, ChatHistoryItem, MediaAsset, NativeMessage } from "@agent-wechat/shared";
 import {
@@ -26,6 +25,7 @@ import { PlayBadge } from "./primitives/play-badge.tsx";
 import { Spinner } from "./primitives/spinner.tsx";
 import { sharedLinkTarget } from "./shared-link-target.ts";
 import { Icon } from "./ui.tsx";
+import { Dialog } from "./primitives/dialog.tsx";
 import { ModalHeader } from "./primitives/modal-header.tsx";
 import { useVisible } from "./visible.tsx";
 import "./chat-history.css";
@@ -109,15 +109,6 @@ export function ChatHistoryViewer({
     },
   ]);
   const level = levels[levels.length - 1];
-  useEffect(() => {
-    const target = dialog.current;
-    const focused = document.activeElement;
-    if (target && !target.open) target.showModal();
-    return () => {
-      if (target?.open) target.close();
-      if (focused instanceof HTMLElement && focused.isConnected) focused.focus();
-    };
-  }, []);
   const opened = useRef(false);
   useLayoutEffect(() => {
     // Only a history screen has a list; a large image or video leaves the ref empty.
@@ -134,26 +125,18 @@ export function ChatHistoryViewer({
     if (levels.length > 1) setLevels(levels.slice(0, -1));
   };
   const media = (item: ChatHistoryItem) => connection.incomingMedia.get(message.accountId, message.id, item.id);
-  return createPortal(
-    <dialog
+  return (
+    <Dialog
       ref={dialog}
-      className="contact-request-dialog chat-history-dialog"
-      aria-label={levelTitle(level)}
-      onCancel={(event) => {
-        event.preventDefault();
+      className="chat-history-dialog"
+      size="lg"
+      padded={false}
+      label={levelTitle(level)}
+      onClose={close}
+      onEscape={() => {
         if (levels.length > 1) back();
         else close();
       }}
-      // A browser may close the dialog even after a prevented cancel; keep React in step.
-      onClose={close}
-      // The dialog is a portal inside the conversation's scroller: scrolling and keys here
-      // must not page or scroll the conversation behind it.
-      onWheel={(event) => event.stopPropagation()}
-      onKeyDown={(event) => event.stopPropagation()}
-      onPointerDown={(event) => event.stopPropagation()}
-      onTouchStart={(event) => event.stopPropagation()}
-      onTouchMove={(event) => event.stopPropagation()}
-      onTouchEnd={(event) => event.stopPropagation()}
     >
       <ModalHeader
         className="chat-history-heading"
@@ -173,8 +156,7 @@ export function ChatHistoryViewer({
       ) : (
         <LargeMedia key={level.item.id} item={level.item} model={media(level.item)} connection={connection} />
       )}
-    </dialog>,
-    document.body,
+    </Dialog>
   );
 }
 

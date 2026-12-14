@@ -1,9 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
 import type { ShareCardTarget } from "./contact-card-helpers.ts";
 import type { RequestSelection } from "./contact-requests.tsx";
 import { ContactCard } from "./contact-card.tsx";
+import { Dialog } from "./primitives/dialog.tsx";
 
 export function ContactDetailDialog({
   connection,
@@ -26,28 +27,18 @@ export function ContactDetailDialog({
   review: (selection: RequestSelection) => void;
   onShareCard?: (target: ShareCardTarget) => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
   const flushRef = useRef<() => void>(() => {});
   const title = "removeContact" in selection ? t("contactsUi.removeContact") : t("contactsUi.contactDetails");
 
-  useEffect(() => {
-    const dialog = ref.current;
-    if (!dialog) return;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-
   return (
-    <dialog
-      ref={ref}
+    <Dialog
       className="contact-request-dialog contact-detail-dialog"
-      aria-label={title}
-      onCancel={(e) => {
-        e.preventDefault();
+      size="md"
+      label={title}
+      onClose={() => {
         flushRef.current();
         close();
       }}
-      onClose={close}
     >
       <ContactCard
         connection={connection}
@@ -63,6 +54,6 @@ export function ContactDetailDialog({
           flushRef.current = flush;
         }}
       />
-    </dialog>
+    </Dialog>
   );
 }

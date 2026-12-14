@@ -1,4 +1,4 @@
-.article-dialog[open] {
+dialog.ui-dialog.article-dialog[open] {
   display: flex;
   flex-direction: column;
   width: min(760px, calc(100vw - 24px));
@@ -6,9 +6,6 @@
   max-height: none;
   padding: 0;
   overflow: hidden;
-}
-.dark .article-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.55);
 }
 .article-dialog > .modal-header.article-bar {
   flex: none;
@@ -260,10 +257,11 @@
 }
 
 @media (max-width: 520px) {
-  .article-dialog[open] {
+  dialog.ui-dialog.article-dialog[open] {
     width: 100vw;
     max-width: none;
     height: 100dvh;
+    max-height: none;
     margin: 0;
     border: 0;
     border-radius: 0;
