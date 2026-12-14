@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import { type ReactNode, type Ref, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import "./horizontal-scroller.css";
 
 export type HorizontalScrollerStep = number | ((viewportWidth: number) => number);
@@ -13,22 +13,11 @@ export interface HorizontalScrollerProps {
   scrollRightLabel: string;
   /** Optional extra class name(s) applied to the outer scroller track container. */
   className?: string;
-  /** Optional extra class name(s) applied to the scrollable viewport element. */
-  scrollerClassName?: string;
-  /** Optional extra class name(s) applied to the inner content row. */
-  contentClassName?: string;
   /**
    * Pixel step (or callback taking the viewport's `clientWidth`) scrolled per button click.
    * Defaults to the viewport's full `clientWidth`.
    */
   scrollStep?: HorizontalScrollerStep;
-  /** Optional ref forwarded to the scroll viewport element. */
-  scrollerRef?: Ref<HTMLDivElement>;
-  /**
-   * Optional key that triggers edge and overflow re-measurement when dynamic content changes
-   * without waiting for a `ResizeObserver` tick.
-   */
-  contentKey?: string | number;
 }
 
 /**
@@ -39,44 +28,15 @@ export interface HorizontalScrollerProps {
  * touch pointers while preserving native touch swiping), and keeps `.filter-scroller` on the
  * viewport so touch pull-to-refresh never hijacks horizontal drags.
  */
-export function HorizontalScroller({
-  children,
-  scrollLeftLabel,
-  scrollRightLabel,
-  className,
-  scrollerClassName,
-  contentClassName,
-  scrollStep,
-  scrollerRef,
-  contentKey,
-}: HorizontalScrollerProps) {
+export function HorizontalScroller({ children, scrollLeftLabel, scrollRightLabel, className, scrollStep }: HorizontalScrollerProps) {
   const trackRef = useRef<HTMLDivElement | null>(null);
-  const scrollerRefInternal = useRef<HTMLDivElement | null>(null);
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const [overflow, setOverflow] = useState(false);
   const [edges, setEdges] = useState({ start: true, end: true });
 
-  const setScrollerNode = useCallback(
-    (node: HTMLDivElement | null) => {
-      scrollerRefInternal.current = node;
-      if (typeof scrollerRef === "function") {
-        const cleanup = scrollerRef(node);
-        if (typeof cleanup === "function") {
-          return () => {
-            scrollerRefInternal.current = null;
-            cleanup();
-          };
-        }
-      } else if (scrollerRef) {
-        scrollerRef.current = node;
-      }
-      return undefined;
-    },
-    [scrollerRef],
-  );
-
   const updateEdges = useCallback(() => {
-    const list = scrollerRefInternal.current;
+    const list = scrollerRef.current;
     if (!list) return;
     const scrollLeft = list.scrollLeft ?? 0;
     const scrollWidth = list.scrollWidth ?? 0;
@@ -89,7 +49,7 @@ export function HorizontalScroller({
   const measure = useCallback(() => {
     const container = trackRef.current;
     const row = contentRef.current;
-    const list = scrollerRefInternal.current;
+    const list = scrollerRef.current;
     if (!container || !row || !list) return;
     // Measure the content row against the full track so the scroll buttons cannot cause overflow.
     const rowWidth = row.offsetWidth ?? 0;
@@ -104,7 +64,7 @@ export function HorizontalScroller({
   useEffect(() => {
     const container = trackRef.current;
     const row = contentRef.current;
-    const list = scrollerRefInternal.current;
+    const list = scrollerRef.current;
     if (!container || !row || !list) return;
     measure();
     if (typeof ResizeObserver !== "function") return;
@@ -115,17 +75,9 @@ export function HorizontalScroller({
     return () => observer.disconnect();
   }, [measure]);
 
-  const lastContentKeyRef = useRef(contentKey);
-  useEffect(() => {
-    if (lastContentKeyRef.current !== contentKey) {
-      lastContentKeyRef.current = contentKey;
-      measure();
-    }
-  }, [contentKey, measure]);
-
   const scrollByDirection = useCallback(
     (direction: -1 | 1) => {
-      const list = scrollerRefInternal.current;
+      const list = scrollerRef.current;
       if (!list || typeof list.scrollBy !== "function") return;
       const viewportWidth = list.clientWidth ?? 0;
       const rawStep = typeof scrollStep === "function" ? scrollStep(viewportWidth) : scrollStep;
@@ -141,8 +93,6 @@ export function HorizontalScroller({
   );
 
   const trackClasses = ["ui-horizontal-scroller", className].filter(Boolean).join(" ");
-  const viewportClasses = ["ui-horizontal-scroller-viewport", "filter-scroller", scrollerClassName].filter(Boolean).join(" ");
-  const contentClasses = ["ui-horizontal-scroller-content", "filter-chips", contentClassName].filter(Boolean).join(" ");
 
   return (
     <div className={trackClasses} ref={trackRef}>
@@ -157,8 +107,14 @@ export function HorizontalScroller({
           <ChevronRight className="icon" aria-hidden="true" strokeWidth={1.7} />
         </button>
       )}
-      <div className={viewportClasses} data-can-scroll-left={!edges.start} data-can-scroll-right={!edges.end} ref={setScrollerNode} onScroll={updateEdges}>
-        <div className={contentClasses} ref={contentRef}>
+      <div
+        className="ui-horizontal-scroller-viewport filter-scroller"
+        data-can-scroll-left={!edges.start}
+        data-can-scroll-right={!edges.end}
+        ref={scrollerRef}
+        onScroll={updateEdges}
+      >
+        <div className="ui-horizontal-scroller-content filter-chips" ref={contentRef}>
           {children}
         </div>
       </div>

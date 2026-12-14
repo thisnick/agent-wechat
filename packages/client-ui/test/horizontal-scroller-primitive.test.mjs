@@ -4,7 +4,7 @@ import { registerHooks } from "node:module";
 import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { act, createElement, createRef } from "react";
+import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import ts from "typescript";
 import { ensureFakeDom } from "./fixtures/react-dom-harness.mjs";
@@ -141,9 +141,8 @@ function setupEnvironment({ reducedMotion = false } = {}) {
   };
 }
 
-test("HorizontalScroller tracks overflow, edges, disabled states, ref forwarding, and pull-to-refresh classes", async () => {
+test("HorizontalScroller tracks overflow, edges, disabled states, unmount cleanup, and pull-to-refresh classes", async () => {
   const env = setupEnvironment();
-  const scrollerRef = createRef();
 
   try {
     await env.render(
@@ -151,11 +150,8 @@ test("HorizontalScroller tracks overflow, edges, disabled states, ref forwarding
         HorizontalScroller,
         {
           className: "filter-track",
-          scrollerClassName: "custom-viewport",
-          contentClassName: "custom-row",
           scrollLeftLabel: "Scroll filters left",
           scrollRightLabel: "Scroll filters right",
-          scrollerRef,
         },
         createElement("button", { type: "button", className: "filter-chip" }, "Notes"),
         createElement("button", { type: "button", className: "filter-chip" }, "Photos"),
@@ -170,10 +166,7 @@ test("HorizontalScroller tracks overflow, edges, disabled states, ref forwarding
     assert.ok(hasClass(track, "filter-track"), "forwards className to outer track");
     assert.ok(viewport, "renders .ui-horizontal-scroller-viewport");
     assert.ok(hasClass(viewport, "filter-scroller"), "preserves .filter-scroller hook for pull-to-refresh");
-    assert.ok(hasClass(viewport, "custom-viewport"), "forwards scrollerClassName to viewport");
-    assert.equal(scrollerRef.current, viewport, "forwards scrollerRef to scroll viewport");
     assert.ok(content, "renders .ui-horizontal-scroller-content");
-    assert.ok(hasClass(content, "custom-row"), "forwards contentClassName to content row");
 
     // Initially no overflow: buttons hidden and both edge attributes false.
     assert.equal(walkNodes(env.container, (n) => hasClass(n, "ui-horizontal-scroller-btn")).length, 0);
@@ -248,13 +241,11 @@ test("HorizontalScroller tracks overflow, edges, disabled states, ref forwarding
     await env.cleanup();
   }
   assert.equal(env.observers[0].disconnected, true, "disconnects ResizeObserver on unmount");
-  assert.equal(scrollerRef.current, null, "clears scrollerRef on unmount");
 });
 
 test("HorizontalScroller scrolls by viewport width, fixed/proportional scrollStep, and respects prefers-reduced-motion", async () => {
   const env = setupEnvironment({ reducedMotion: false });
   const calls = [];
-  let viewportNode = null;
 
   try {
     await env.render(
@@ -263,23 +254,20 @@ test("HorizontalScroller scrolls by viewport width, fixed/proportional scrollSte
         {
           scrollLeftLabel: "Left",
           scrollRightLabel: "Right",
-          scrollerRef: (node) => {
-            viewportNode = node;
-          },
         },
         createElement("span", null, "Items"),
       ),
     );
 
-    assert.ok(viewportNode, "callback scrollerRef receives viewport node");
     const [track] = walkNodes(env.container, (n) => hasClass(n, "ui-horizontal-scroller"));
+    const [viewport] = walkNodes(env.container, (n) => hasClass(n, "ui-horizontal-scroller-viewport"));
     const [content] = walkNodes(env.container, (n) => hasClass(n, "ui-horizontal-scroller-content"));
     track.clientWidth = 220;
     content.offsetWidth = 600;
-    viewportNode.clientWidth = 186;
-    viewportNode.scrollWidth = 600;
-    viewportNode.scrollLeft = 90;
-    viewportNode.scrollBy = (options) => {
+    viewport.clientWidth = 186;
+    viewport.scrollWidth = 600;
+    viewport.scrollLeft = 90;
+    viewport.scrollBy = (options) => {
       calls.push(options);
     };
     await env.triggerResize();
@@ -304,9 +292,6 @@ test("HorizontalScroller scrolls by viewport width, fixed/proportional scrollSte
           scrollLeftLabel: "Left",
           scrollRightLabel: "Right",
           scrollStep: 140,
-          scrollerRef: (node) => {
-            viewportNode = node;
-          },
         },
         createElement("span", null, "Items"),
       ),
@@ -331,9 +316,6 @@ test("HorizontalScroller scrolls by viewport width, fixed/proportional scrollSte
           scrollLeftLabel: "Left",
           scrollRightLabel: "Right",
           scrollStep: (width) => Math.max(120, width * 0.75),
-          scrollerRef: (node) => {
-            viewportNode = node;
-          },
         },
         createElement("span", null, "Items"),
       ),
@@ -348,58 +330,8 @@ test("HorizontalScroller scrolls by viewport width, fixed/proportional scrollSte
   }
 });
 
-test("HorizontalScroller re-measures overflow and edges when contentKey changes", async () => {
+test("HorizontalScroller mounts cleanly without ResizeObserver", async () => {
   const env = setupEnvironment();
-
-  try {
-    await env.render(
-      createElement(
-        HorizontalScroller,
-        {
-          scrollLeftLabel: "Left",
-          scrollRightLabel: "Right",
-          contentKey: 1,
-        },
-        createElement("span", null, "One"),
-      ),
-    );
-    const [track] = walkNodes(env.container, (n) => hasClass(n, "ui-horizontal-scroller"));
-    const [viewport] = walkNodes(env.container, (n) => hasClass(n, "ui-horizontal-scroller-viewport"));
-    const [content] = walkNodes(env.container, (n) => hasClass(n, "ui-horizontal-scroller-content"));
-
-    assert.equal(walkNodes(env.container, (n) => hasClass(n, "ui-horizontal-scroller-btn")).length, 0);
-
-    // Update layout dimensions and bump contentKey without triggering ResizeObserver.
-    track.clientWidth = 200;
-    content.offsetWidth = 350;
-    viewport.clientWidth = 200;
-    viewport.scrollWidth = 350;
-    viewport.scrollLeft = 0;
-
-    await env.render(
-      createElement(
-        HorizontalScroller,
-        {
-          scrollLeftLabel: "Left",
-          scrollRightLabel: "Right",
-          contentKey: 2,
-        },
-        createElement("span", null, "One"),
-        createElement("span", null, "Two"),
-      ),
-    );
-
-    assert.equal(walkNodes(env.container, (n) => hasClass(n, "ui-horizontal-scroller-btn")).length, 2);
-    assert.equal(viewport.getAttribute("data-can-scroll-right"), "true");
-  } finally {
-    await env.cleanup();
-  }
-});
-
-test("HorizontalScroller supports React 19 ref cleanup callbacks and mounts cleanly without ResizeObserver", async () => {
-  const env = setupEnvironment();
-  let cleanupCount = 0;
-  let attachedNode = null;
 
   try {
     globalThis.ResizeObserver = undefined;
@@ -409,22 +341,17 @@ test("HorizontalScroller supports React 19 ref cleanup callbacks and mounts clea
         {
           scrollLeftLabel: "Left",
           scrollRightLabel: "Right",
-          scrollerRef: (node) => {
-            attachedNode = node;
-            return () => {
-              cleanupCount += 1;
-            };
-          },
         },
         createElement("span", null, "One"),
       ),
     );
-    assert.ok(attachedNode, "ref callback receives viewport node when ResizeObserver is unavailable");
-    assert.equal(cleanupCount, 0);
+    const [viewport] = walkNodes(env.container, (n) => hasClass(n, "ui-horizontal-scroller-viewport"));
+    assert.ok(viewport, "renders viewport when ResizeObserver is unavailable");
+    assert.equal(viewport.getAttribute("data-can-scroll-left"), "false");
+    assert.equal(viewport.getAttribute("data-can-scroll-right"), "false");
   } finally {
     await env.cleanup();
   }
-  assert.equal(cleanupCount, 1, "invokes React 19 ref cleanup callback on unmount");
 });
 
 test("HorizontalScroller CSS, pull-to-refresh safety, and filter bar migrations hold", () => {
