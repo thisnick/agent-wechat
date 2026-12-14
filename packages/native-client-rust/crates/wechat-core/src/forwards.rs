@@ -425,7 +425,7 @@ fn is_game_sticker(xml: &str) -> bool {
         )
 }
 
-fn extract_media_job_message_id(job: &crate::MediaJob) -> Option<String> {
+pub(crate) fn extract_media_job_message_id(job: &crate::MediaJob) -> Option<String> {
     job.result["messageIds"]
         .as_array()
         .and_then(|arr| arr.first())
@@ -435,7 +435,7 @@ fn extract_media_job_message_id(job: &crate::MediaJob) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn extract_media_job_server_id(job: &crate::MediaJob) -> Option<String> {
+pub(crate) fn extract_media_job_server_id(job: &crate::MediaJob) -> Option<String> {
     job.server_message_id
         .as_deref()
         .or_else(|| job.result["serverMessageId"].as_str())

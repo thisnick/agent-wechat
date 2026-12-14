@@ -360,17 +360,7 @@ async fn job(
         .or_else(|_| c.require(Some(&a), "send"))?;
     let media = app.core.media(&a);
     let job = media.job(&id)?;
-    c.require(
-        Some(&a),
-        if matches!(
-            job.kind.as_str(),
-            "send" | "sticker_saved" | "sticker_pack" | "sticker_send"
-        ) {
-            "send"
-        } else {
-            "media"
-        },
-    )?;
+    c.require(Some(&a), job.scope())?;
     Ok(Json(job))
 }
 async fn cancel_job(
@@ -382,17 +372,7 @@ async fn cancel_job(
         .or_else(|_| c.require(Some(&a), "send"))?;
     let media = app.core.media(&a);
     let job = media.job(&id)?;
-    c.require(
-        Some(&a),
-        if matches!(
-            job.kind.as_str(),
-            "send" | "sticker_saved" | "sticker_pack" | "sticker_send"
-        ) {
-            "send"
-        } else {
-            "media"
-        },
-    )?;
+    c.require(Some(&a), job.scope())?;
     Ok(Json(media.cancel_job(&id)?))
 }
 async fn retry_job(
@@ -405,17 +385,7 @@ async fn retry_job(
         .or_else(|_| c.require(Some(&a), "send"))?;
     let media = app.core.media(&a);
     let job = media.job(&id)?;
-    c.require(
-        Some(&a),
-        if matches!(
-            job.kind.as_str(),
-            "send" | "sticker_saved" | "sticker_pack" | "sticker_send"
-        ) {
-            "send"
-        } else {
-            "media"
-        },
-    )?;
+    c.require(Some(&a), job.scope())?;
     let reuse = request
         .and_then(|Json(request)| request.reuse_completed_upload)
         .unwrap_or(false);
@@ -828,6 +798,16 @@ pub(super) async fn send(
         let request: wechat_core::StickerSendRequest = serde_json::from_value(input)
             .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
         let job = app.core.stickers(&a)?.send(key, request).await?;
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(serde_json::to_value(job).map_err(anyhow::Error::from)?),
+        ));
+    }
+    if input.get("kind").is_some_and(|v| v == "media_batch") {
+        let request: wechat_core::MediaBatchSendRequest = serde_json::from_value(input)
+            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+        let (core, key) = (app.core.clone(), key.to_owned());
+        let job = super::work(move || core.send_media_batch(&a, &key, request)).await?;
         return Ok((
             StatusCode::ACCEPTED,
             Json(serde_json::to_value(job).map_err(anyhow::Error::from)?),

@@ -16,7 +16,7 @@ use wechat_store::describe_counts;
 
 /// The transfer a test keeps open.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Hold {
+pub(in crate::media) enum Hold {
     Upload,
     /// The first variant read back after the upload.
     Readback,
@@ -35,7 +35,7 @@ enum Change {
 /// A CDN that tries the account lock from inside every transfer and can keep
 /// one transfer open until the test releases it, and an upstream that accepts
 /// the message.
-struct HeldCdn {
+pub(in crate::media) struct HeldCdn {
     /// The core whose account lock each transfer tries.
     core: OnceLock<Weak<Core>>,
     /// Who held the account lock when a transfer tried it.
@@ -51,7 +51,10 @@ struct HeldCdn {
     /// Downloads written to a sink as they arrive.
     streams: AtomicUsize,
     /// The cookie each submission was sent with.
-    submitted: Mutex<Vec<Vec<u8>>>,
+    pub(in crate::media) submitted: Mutex<Vec<Vec<u8>>>,
+    /// The client ID and set of each submission.
+    pub(in crate::media) sent:
+        Mutex<Vec<(String, Option<wechat_protocol::media_send::MediaGroup>)>>,
 }
 impl HeldCdn {
     /// Try the account lock as another task would, and note who holds it if it
@@ -81,7 +84,7 @@ impl HeldCdn {
         ensure!(*released, "synthetic transfer timed out");
         Ok(())
     }
-    fn release(&self) {
+    pub(in crate::media) fn release(&self) {
         *self.released.0.lock().unwrap() = true;
         self.released.1.notify_all();
     }
@@ -210,9 +213,13 @@ impl Upstream for Arc<HeldCdn> {
     fn submit_media(
         &self,
         state: &mut wechat_protocol::AccountState,
-        _: MediaSubmission<'_>,
+        submission: MediaSubmission<'_>,
     ) -> Result<MediaSendResult> {
         self.submitted.lock().unwrap().push(state.cookie.clone());
+        self.sent
+            .lock()
+            .unwrap()
+            .push((submission.client_id.to_owned(), submission.group));
         Ok(MediaSendResult {
             status: SendStatus::ServerAccepted,
             service_code: 0,
@@ -222,7 +229,7 @@ impl Upstream for Arc<HeldCdn> {
     }
 }
 
-fn png(size: u32) -> Vec<u8> {
+pub(in crate::media) fn png(size: u32) -> Vec<u8> {
     picture(size, image::ImageFormat::Png)
 }
 fn picture(size: u32, format: image::ImageFormat) -> Vec<u8> {
@@ -237,7 +244,7 @@ fn picture(size: u32, format: image::ImageFormat) -> Vec<u8> {
 
 /// A connected account whose CDN returns `stored` and holds `hold` open, if
 /// given.
-fn connected(
+pub(in crate::media) fn connected(
     hold: Option<Hold>,
     stored: Vec<u8>,
 ) -> (
@@ -262,6 +269,7 @@ fn connected(
         downloads: AtomicUsize::new(0),
         streams: AtomicUsize::new(0),
         submitted: Mutex::new(vec![]),
+        sent: Mutex::new(vec![]),
     });
     let core = Core::with_upstream(store, None, Arc::new(cdn.clone())).unwrap();
     assert!(cdn.core.set(Arc::downgrade(&core)).is_ok());

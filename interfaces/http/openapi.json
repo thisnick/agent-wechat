@@ -4059,6 +4059,109 @@
         ],
         "type": "object"
       },
+      "MediaBatchItem": {
+        "additionalProperties": false,
+        "description": "One image or video of a batch send. Its fields mean the same as in a single media send.",
+        "properties": {
+          "imageQuality": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageSendQuality"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`original` includes a full-resolution original; `standard`, the default, offers only\ncompressed standard and thumbnail copies. Only valid for images."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MediaKind",
+            "description": "`image` or `video`."
+          },
+          "playSeconds": {
+            "description": "Length of a video in seconds, from 1 to 3600. Optional, because the daemon measures the\nvideo itself.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sourceId": {
+            "description": "ID of the uploaded source to send, as returned by the upload route.",
+            "type": "string"
+          },
+          "standardSourceId": {
+            "description": "ID of an uploaded JPEG to use as the standard-size copy of an image instead of generating\none. Only valid for images.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "thumbnailSourceId": {
+            "description": "ID of an uploaded JPEG to use as the thumbnail instead of generating one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "videoQuality": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoSendQuality"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How to send a video, `normal` by default or `original`. Only valid for videos."
+          }
+        },
+        "required": [
+          "kind",
+          "sourceId"
+        ],
+        "type": "object"
+      },
+      "MediaBatchSendKind": {
+        "const": "media_batch",
+        "description": "Discriminator for a batch of images and videos on the messages resource.",
+        "type": "string"
+      },
+      "MediaBatchSendRequest": {
+        "additionalProperties": false,
+        "description": "Request to send 2 to 99 uploaded images and videos to one chat. They are sent one after\nanother in the order given, each as its own message. With `asSet`, WeChat shows them together\nas one set. The response is a `send_batch` media job.",
+        "properties": {
+          "asSet": {
+            "description": "Show the items together as one set, as WeChat's option to show photos merged after\nsending does. Needs at least 3 items. False when omitted.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "items": {
+            "description": "The images and videos to send, 2 to 99, in the order they are sent.",
+            "items": {
+              "$ref": "#/components/schemas/MediaBatchItem"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MediaBatchSendKind",
+            "description": "Must be `media_batch`."
+          },
+          "threadId": {
+            "description": "ID of the chat to send to.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "threadId",
+          "items"
+        ],
+        "type": "object"
+      },
       "MediaImagePreview": {
         "description": "A separately hashed still image. Its bytes never replace the source asset.",
         "properties": {
@@ -4138,7 +4241,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "`send`, `download`, `sticker_prepare`, `sticker_saved`, `sticker_pack`,\n`sticker_acquire` or `sticker_send`.",
+            "description": "`send`, `send_batch`, `download`, `sticker_prepare`, `sticker_saved`, `sticker_pack`,\n`sticker_acquire` or `sticker_send`.",
             "type": "string"
           },
           "phase": {
@@ -4153,7 +4256,7 @@
             ]
           },
           "result": {
-            "description": "Details of the outcome. Its fields depend on the job, and it is null until there is\nsomething to report."
+            "description": "Details of the outcome. Its fields depend on the job, and it is null until there is\nsomething to report. A `send_batch` job reports a `MediaBatchResult`."
           },
           "retryable": {
             "description": "True when the job can be retried.",
@@ -4174,7 +4277,7 @@
             ]
           },
           "state": {
-            "description": "Where the job stands: `queued`, `running`, `available` (operation finished), `accepted`\n(WeChat took the send), `needs_review` (the outcome is unknown, so check before sending\nagain), `cancelled`, `expired`, `unsupported` or `failed`.",
+            "description": "Where the job stands: `queued`, `running`, `available` (operation finished), `accepted`\n(WeChat took the send), `partial` (WeChat took some items of a `send_batch` but not all),\n`needs_review` (the outcome is unknown, so check before sending again), `cancelled`,\n`expired`, `unsupported` or `failed`.",
             "type": "string"
           },
           "threadId": {
@@ -20776,7 +20879,7 @@
             ]
           }
         ],
-        "summary": "Send text, a share card, a contact card, staged media, a stable sticker reference, a Group Note entry or a pat. The body shape follows its kind; the same Idempotency-Key returns the original send.",
+        "summary": "Send text, a share card, a contact card, staged media, a batch of staged images and videos, a stable sticker reference, a Group Note entry or a pat. The body shape follows its kind; the same Idempotency-Key returns the original send.",
         "tags": [
           "messages"
         ],
@@ -20793,6 +20896,9 @@
           },
           {
             "$ref": "#/components/schemas/MediaSendRequest"
+          },
+          {
+            "$ref": "#/components/schemas/MediaBatchSendRequest"
           },
           {
             "$ref": "#/components/schemas/StickerSendRequest"

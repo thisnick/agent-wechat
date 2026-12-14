@@ -220,6 +220,20 @@ impl Core {
         job_id: &str,
         cancel: &AtomicBool,
     ) -> Result<crate::MediaJob> {
+        self.wait_media_job_for(account, job_id, cancel, ACCEPTED_PROJECTION_WAIT_LIMIT)
+            .await
+    }
+
+    /// Wait until a media job ends, cancelling it once `cancel` is set. An accepted job is
+    /// returned once its message is in the profile, or after `projection_wait`. Returns early,
+    /// with the job still queued or running, when the daemon is stopping.
+    pub(crate) async fn wait_media_job_for(
+        self: &Arc<Self>,
+        account: &str,
+        job_id: &str,
+        cancel: &AtomicBool,
+        projection_wait: Duration,
+    ) -> Result<crate::MediaJob> {
         let mut cancel_sent = false;
         let mut accepted_since: Option<Instant> = None;
         loop {
@@ -234,7 +248,7 @@ impl Core {
                     return Ok(job);
                 }
                 let started = *accepted_since.get_or_insert_with(Instant::now);
-                if started.elapsed() >= ACCEPTED_PROJECTION_WAIT_LIMIT {
+                if started.elapsed() >= projection_wait {
                     return Ok(job);
                 }
             } else if !matches!(job.state.as_str(), "queued" | "running") {

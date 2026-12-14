@@ -28,6 +28,7 @@ voice-silk = ["dep:cc"]
 pure-rust-crypto = []
 
 [dependencies]
+uuid = { version = "1", default-features = false }
 wechat-media = { path = "../wechat-media", version = "=4.7.2" }
 anyhow.workspace = true
 quick-xml.workspace = true

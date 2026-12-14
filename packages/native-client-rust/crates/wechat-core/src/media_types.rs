@@ -3,6 +3,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+#[path = "media_batch_types.rs"]
+mod batch;
+pub use batch::*;
+
 /// Largest source accepted by staging; send limits depend on the selected kind.
 pub const MAX_SOURCE_BYTES: usize = wechat_media::MAX_FILE_BYTES;
 pub const MAX_ORDINARY_SOURCE_BYTES: usize = 25 * 1024 * 1024 - 17;
@@ -236,12 +240,13 @@ pub struct MediaJob {
     pub id: String,
     /// ID of the account the job belongs to.
     pub account_id: String,
-    /// `send`, `download`, `sticker_prepare`, `sticker_saved`, `sticker_pack`,
+    /// `send`, `send_batch`, `download`, `sticker_prepare`, `sticker_saved`, `sticker_pack`,
     /// `sticker_acquire` or `sticker_send`.
     pub kind: String,
     /// Where the job stands: `queued`, `running`, `available` (operation finished), `accepted`
-    /// (WeChat took the send), `needs_review` (the outcome is unknown, so check before sending
-    /// again), `cancelled`, `expired`, `unsupported` or `failed`.
+    /// (WeChat took the send), `partial` (WeChat took some items of a `send_batch` but not all),
+    /// `needs_review` (the outcome is unknown, so check before sending again), `cancelled`,
+    /// `expired`, `unsupported` or `failed`.
     pub state: String,
     /// Current step: `queued`, `preparing`, `downloading`, `reserving`, `uploading`, `submitting`,
     /// `readback`, `projecting` or `completed`.
@@ -270,13 +275,27 @@ pub struct MediaJob {
     #[ts(type = "number | null")]
     pub total_bytes: Option<u64>,
     /// Details of the outcome. Its fields depend on the job, and it is null until there is
-    /// something to report.
+    /// something to report. A `send_batch` job reports a `MediaBatchResult`.
     #[ts(type = "unknown")]
     pub result: Value,
     /// When the job was created, as an RFC 3339 time.
     pub created_at: String,
     /// When the job last changed, as an RFC 3339 time.
     pub updated_at: String,
+}
+impl MediaJob {
+    /// The permission scope needed to read, cancel or retry the job: `send` for a job that sends
+    /// something, `media` otherwise.
+    pub fn scope(&self) -> &'static str {
+        if matches!(
+            self.kind.as_str(),
+            "send" | SEND_BATCH_KIND | "sticker_saved" | "sticker_pack" | "sticker_send"
+        ) {
+            "send"
+        } else {
+            "media"
+        }
+    }
 }
 pub struct MediaContent {
     pub bytes: Vec<u8>,

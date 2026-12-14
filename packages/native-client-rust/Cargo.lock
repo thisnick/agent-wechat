@@ -3780,6 +3780,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "url",
+ "uuid",
  "webpki-roots",
  "wechat-media",
  "wechat-platform",
