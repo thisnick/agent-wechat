@@ -789,16 +789,55 @@ export const scenes = [
   {
     name: "settings",
     route: "settings",
-    description: "Settings for the app, the hub and the signed-in account.",
+    description: "Settings dialog on the General tab with display, call preferences and support links.",
     viewports: ["desktop", "narrow"],
     setup: standardWorld,
     target: () => ({ account: ACCOUNT.id }),
     ready: async ({ page, expect }) => {
       await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+      await expect(page.getByRole("switch", { name: "Camera preview before video calls" })).toBeVisible();
+    },
+    // The hub address carries the scenes server's port in the rail context.
+    mask: (page) => [page.getByText(/^http:\/\/127\.0\.0\.1:\d+$/)],
+  },
+  {
+    name: "settings-accounts",
+    route: "settings",
+    description: "Settings dialog on the Accounts tab with multiple hub accounts and scoped settings.",
+    viewports: ["desktop", "narrow"],
+    setup: async (sim) => {
+      const world = await standardWorld(sim);
+      await sim.addAccount(SPARE);
+      return world;
+    },
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      await page.getByRole("tab", { name: /^Accounts/ }).click();
+      await expect(page.getByText(SPARE.alias)).toBeVisible();
       await expect(page.getByText("Automatic downloads")).toBeVisible();
     },
-    // The hub address carries the scenes server's port, and the cache totals depend on what was opened.
+    // The hub address carries the scenes server's port, and cache totals depend on what was opened.
     mask: (page) => [page.getByText(/^http:\/\/127\.0\.0\.1:\d+$/), page.locator(".cache-usage")],
+  },
+  {
+    name: "settings-hubs",
+    route: "settings",
+    description: "Settings dialog on the Hubs tab showing the active hub connection and switch controls.",
+    viewports: ["desktop", "narrow"],
+    setup: standardWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      await page.getByRole("tab", { name: /^Hubs/ }).click();
+      await expect(page.getByRole("button", { name: "Switch hub" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Connect hub" })).toBeVisible();
+    },
+    mask: (page) => [page.getByText(/^http:\/\/127\.0\.0\.1:\d+$/)],
   },
   {
     name: "hub-picker",

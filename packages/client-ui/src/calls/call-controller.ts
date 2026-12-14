@@ -46,14 +46,13 @@ import {
   type RemoteVideoFrame,
 } from "./media-backend.ts";
 import { CallSoundPlayer, type CallSoundController } from "./ringtone.ts";
+import { readSavedCallDevices, readSkipVideoPreview, subscribeCallPreferences, writeSavedCallDevices, writeSkipVideoPreview } from "./call-preferences.ts";
 
 export { EMPTY_CAPABILITIES, canCallThread, formatCallDuration, hasAnyCallCapability, isCancellableCall } from "./call-helpers.ts";
 export { isSelfParticipant, isTerminalCallState, levelsMeaningfullyChanged, normalizeCapabilities, offerKey } from "./call-helpers.ts";
 
 /** Hard WeChat call cap is 20 minutes; warn at 18:30 (1110 seconds). */
 export const CALL_CAP_WARNING_SECONDS = 18 * 60 + 30;
-const SKIP_PREVIEW_STORAGE_KEY = "agentwechat-call-skip-preview";
-const DEVICES_STORAGE_KEY = "agentwechat-call-devices";
 
 export type CallOffer = NonNullable<CallSnapshot["currentOffer"]>;
 export type CallView = NonNullable<CallSnapshot["currentCall"]>;
@@ -107,28 +106,6 @@ export type CallControllerState = {
   /** Incremented whenever a remote track receives a new frame or clears. */
   remoteTrackFrames: Record<number, number>;
 };
-
-function readSkipPreview(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(SKIP_PREVIEW_STORAGE_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function readSavedDevices(): CallDeviceSelection {
-  try {
-    const parsed = JSON.parse(globalThis.localStorage?.getItem(DEVICES_STORAGE_KEY) ?? "null");
-    if (parsed && typeof parsed === "object") {
-      return {
-        ...(typeof parsed.inputDeviceId === "string" ? { inputDeviceId: parsed.inputDeviceId } : {}),
-        ...(typeof parsed.outputDeviceId === "string" ? { outputDeviceId: parsed.outputDeviceId } : {}),
-        ...(typeof parsed.cameraDeviceId === "string" ? { cameraDeviceId: parsed.cameraDeviceId } : {}),
-      };
-    }
-  } catch {}
-  return {};
-}
 
 function defaultWebSocketFactory(): NativeCallWebSocketFactory {
   return (url) => new WebSocket(url) as unknown as NativeCallSocket;
@@ -578,6 +555,8 @@ export class CallController {
   private reconnectDelayMs = 1000;
   private durationTimer: ReturnType<typeof setInterval> | null = null;
   private preConnectCameraDirty = false;
+  private stopCallPreferences: (() => void) | null = null;
+  private syncingPreferences = false;
 
   constructor(options: CallControllerOptions) {
     this.transport = options.disabled ? null : (options.transport ?? null);
@@ -614,12 +593,28 @@ export class CallController {
       mediaWarning: null,
       notice: null,
       devices: { ...EMPTY_CALL_DEVICES },
-      selectedDevices: readSavedDevices(),
-      skipVideoPreview: readSkipPreview(),
+      selectedDevices: readSavedCallDevices(),
+      skipVideoPreview: readSkipVideoPreview(),
       levels: { ...EMPTY_CALL_LEVELS },
       localStream: null,
       remoteTrackFrames: {},
     };
+    this.stopCallPreferences = subscribeCallPreferences((patch) => {
+      if (this.disposed || this.syncingPreferences) return;
+      const next: Partial<CallControllerState> = {};
+      if (patch.skipVideoPreview !== undefined && patch.skipVideoPreview !== this.state.skipVideoPreview) {
+        next.skipVideoPreview = patch.skipVideoPreview;
+      }
+      if (patch.selectedDevices !== undefined) {
+        next.selectedDevices = patch.selectedDevices;
+      }
+      if (Object.keys(next).length > 0) {
+        this.update(next);
+        if (patch.selectedDevices && this.transport && this.state.currentCall?.ownedByThisClient) {
+          void this.transport.switchDevices(patch.selectedDevices).catch(() => {});
+        }
+      }
+    });
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -688,6 +683,8 @@ export class CallController {
   close(): void {
     this.disposed = true;
     this.started = false;
+    this.stopCallPreferences?.();
+    this.stopCallPreferences = null;
     this.osAlert = { callId: null, mode: "app" };
     this.soundSession.resetAll();
     this.probeAbort?.abort();
@@ -715,21 +712,27 @@ export class CallController {
   }
 
   setSkipVideoPreview(skip: boolean): void {
+    this.syncingPreferences = true;
     try {
-      if (skip) globalThis.localStorage?.setItem(SKIP_PREVIEW_STORAGE_KEY, "1");
-      else globalThis.localStorage?.removeItem(SKIP_PREVIEW_STORAGE_KEY);
-    } catch {}
+      writeSkipVideoPreview(skip);
+    } finally {
+      this.syncingPreferences = false;
+    }
     this.update({ skipVideoPreview: skip });
   }
 
   async selectDevices(selection: CallDeviceSelection): Promise<void> {
     const merged: CallDeviceSelection = { ...this.state.selectedDevices, ...selection };
+    let cleaned: CallDeviceSelection = merged;
+    this.syncingPreferences = true;
     try {
-      globalThis.localStorage?.setItem(DEVICES_STORAGE_KEY, JSON.stringify(merged));
-    } catch {}
-    this.update({ selectedDevices: merged });
+      cleaned = writeSavedCallDevices(merged);
+    } finally {
+      this.syncingPreferences = false;
+    }
+    this.update({ selectedDevices: cleaned });
     if (this.transport && this.state.currentCall?.ownedByThisClient) {
-      await this.transport.switchDevices(merged);
+      await this.transport.switchDevices(cleaned);
     }
   }
 

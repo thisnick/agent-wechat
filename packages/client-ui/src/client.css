@@ -161,44 +161,6 @@
   border: 1px solid var(--line);
   border-radius: 5px;
 }
-.settings-modal .modal-header {
-  padding: 20px 24px;
-  border-bottom: 1px solid var(--line);
-}
-.settings-modal .modal-body {
-  padding: 0 24px 24px;
-}
-.settings-modal .setting {
-  padding: 20px 0;
-  gap: 16px;
-}
-.settings-modal .setting > span {
-  min-width: 0;
-  line-height: 1.45;
-}
-.settings-modal .setting small {
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.settings-modal .setting > button,
-.settings-modal .setting > select {
-  flex-shrink: 0;
-}
-.settings-modal .local-cache-setting {
-  flex-wrap: wrap;
-}
-.settings-modal .local-cache-setting > span {
-  flex: 1;
-}
-.settings-modal .local-cache-notice {
-  flex-basis: 100%;
-  margin: 0;
-}
-.settings-modal .account-settings {
-  margin-top: 0;
-  padding-top: 20px;
-  border-top: 0;
-}
 .workspace {
   min-width: 0;
 }
@@ -1911,38 +1873,9 @@ button.video-poster:hover:not(:disabled) .video-play,
   color: var(--muted);
   margin-right: 8px;
 }
-.profile-close.icon-btn {
-  flex: 0 0 40px;
-  border-radius: 7px;
-  color: var(--muted);
-}
-.profile-manage:hover,
-.profile-close.icon-btn:hover:not(:disabled),
-.dark .profile-close.icon-btn:hover:not(:disabled) {
+.profile-manage:hover:not(:disabled) {
   background: var(--bubble);
   color: var(--ink);
-}
-dialog.ui-dialog.profile-dialog {
-  width: min(440px, calc(100vw - 32px));
-  max-height: calc(100dvh - 40px);
-  overflow-y: auto;
-}
-.profile-dialog > header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  margin-bottom: 24px;
-}
-.profile-dialog > header p {
-  color: var(--muted);
-  font-size: 13px;
-  margin: 6px 0 0;
-}
-.profile-dialog .account-settings {
-  margin-top: 0;
-  border-top: 0;
-  padding-top: 0;
 }
 .profile-removal {
   border-top: 1px solid var(--line);

@@ -6,7 +6,7 @@ import { Switch } from "./primitives/switch.tsx";
 
 type Preference = { enabled: boolean; desktopEnabled: boolean };
 
-export function AccountNotifications({ connection, account }: { connection: Connection; account: string }) {
+export function AccountNotifications({ connection, account, onOpenGeneral }: { connection: Connection; account: string; onOpenGeneral?: () => void }) {
   const id = useId();
   const [saved, setSaved] = useState<Preference>();
   const [busy, setBusy] = useState(false);
@@ -40,7 +40,7 @@ export function AccountNotifications({ connection, account }: { connection: Conn
   }, [connection, account]);
   if (!desktop || !connection.desktopId) return null;
   return (
-    <div>
+    <div className="account-notifications-row">
       <div className="setting">
         <label htmlFor={id}>
           {t("accountNotifications.messageNotifications")}
@@ -68,7 +68,16 @@ export function AccountNotifications({ connection, account }: { connection: Conn
           }}
         />
       </div>
-      {saved && !saved.desktopEnabled && <small>{t("accountNotifications.desktopNotificationsTurnedOff")}</small>}
+      {saved && !saved.desktopEnabled && (
+        <div className="settings-inline-warning">
+          <small>{t("accountNotifications.desktopNotificationsTurnedOff")}</small>
+          {onOpenGeneral && (
+            <button type="button" className="settings-link-btn" onClick={onOpenGeneral}>
+              {t("settings.turnOnInGeneral")}
+            </button>
+          )}
+        </div>
+      )}
       {error && <small role="alert">{error}</small>}
     </div>
   );

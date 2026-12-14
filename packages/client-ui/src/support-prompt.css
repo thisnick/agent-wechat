@@ -149,18 +149,6 @@
   height: 13px;
 }
 
-.settings-modal .setting.support-settings {
-  padding: 20px 0 0;
-  border-bottom: 0;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.settings-modal .account-settings + .setting.support-settings {
-  margin-top: 20px;
-  border-top: 1px solid var(--line);
-}
-
 .support-settings-links {
   display: flex;
   flex-wrap: wrap;

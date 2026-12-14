@@ -304,6 +304,19 @@ export async function interfaceAcceptance({ script, invoke, until, resize, captu
     await script("document.querySelector('[data-message-id=link-reply] .quote-preview').click(); return true");
     await until("return document.querySelector('.quote-target')?.dataset.messageId", (id) => id === "link-original");
     await script("document.querySelector('button[aria-label=\"Settings\"]').click(); return true");
+    const clickSettingsTab = (name) =>
+      script(
+        `[...document.querySelectorAll('dialog.settings-dialog [role="tab"]')].find(tab => tab.textContent.trim().startsWith(${JSON.stringify(name)})).click(); return true`,
+      );
+    const masterToggle = 'document.querySelector(\'.desktop-preferences [role="switch"][aria-label="Message notifications"]\')';
+    await until(`return ${masterToggle} && !${masterToggle}.disabled`, Boolean);
+    assert.equal(
+      await script("return [...document.querySelectorAll('.desktop-preferences button')].some(button => button.textContent.trim() === 'Preview')"),
+      false,
+    );
+    await until("return Boolean(document.querySelector('.desktop-update-settings'))", Boolean);
+    assert.equal(await script("return getComputedStyle(document.querySelector('.desktop-update-settings')).borderBottomWidth"), "0px");
+    await clickSettingsTab("Accounts");
     const accountToggle = "document.querySelector('.account-settings .setting [role=\"switch\"]')";
     await until(`return ${accountToggle} && !${accountToggle}.disabled`, Boolean);
     assert.equal(await script(`return ${accountToggle}.getAttribute('aria-checked') === 'true'`), true);
@@ -313,18 +326,23 @@ export async function interfaceAcceptance({ script, invoke, until, resize, captu
       await until(`return ${accountToggle}.disabled`, (value) => !value);
       assert.equal((await invoke("notifications_account_settings", accountScope)).enabled, enabled);
     }
-    const masterToggle = 'document.querySelector(\'.desktop-preferences [role="switch"][aria-label="Message notifications"]\')';
+    await clickSettingsTab("General");
+    await until(`return ${masterToggle} && !${masterToggle}.disabled`, Boolean);
     await script(`${masterToggle}.click(); return true`);
-    await until("return document.querySelector('.account-settings').innerText.includes('Desktop notifications are turned off.')", Boolean);
-    assert.equal(await script(`return ${accountToggle}.getAttribute('aria-checked') === 'true'`), true, "the master switch must preserve account preferences");
     await until(`return ${masterToggle}.disabled`, (value) => !value);
+    await clickSettingsTab("Accounts");
+    await until("return document.querySelector('.account-settings')?.innerText.includes('Desktop notifications are turned off.')", Boolean);
+    assert.equal(await script(`return ${accountToggle}.getAttribute('aria-checked') === 'true'`), true, "the master switch must preserve account preferences");
+    await click("Turn on in General");
+    await until(`return ${masterToggle} && !${masterToggle}.disabled`, Boolean);
     await script(`${masterToggle}.click(); return true`);
-    await until("return document.querySelector('.account-settings').innerText.includes('Desktop notifications are turned off.')", (value) => !value);
-    assert.equal(
-      await script("return [...document.querySelectorAll('.desktop-preferences button')].some(button => button.textContent.trim() === 'Preview')"),
-      false,
+    await until(`return ${masterToggle}.disabled`, (value) => !value);
+    await clickSettingsTab("Accounts");
+    await until(
+      "return document.querySelector('.account-settings') && !document.querySelector('.account-settings').innerText.includes('Desktop notifications are turned off.')",
+      Boolean,
     );
-    assert.equal(await script("return getComputedStyle(document.querySelector('.desktop-update-settings')).borderBottomWidth"), "0px");
+    await clickSettingsTab("Hubs");
     await click("Switch hub");
     await until("return document.body.innerText", (text) => text.includes("Welcome to AgentWechat"));
     await click("Desktop settings");

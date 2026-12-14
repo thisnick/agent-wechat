@@ -492,7 +492,6 @@
     "accountSettings": "账号设置",
     "cancel": "取消",
     "checkSignOutStatus": "检查退出状态",
-    "closeProfileSettings": "关闭账号数据设置",
     "keepSigned": "保持登录",
     "lettersNumbersHyphensUnderscores": "仅支持字母、数字、连字符和下划线。",
     "remove": "移除 {{name}}？",
@@ -1250,7 +1249,6 @@
     "checkingStorage": "正在检查存储…",
     "clearTemporaryData": "清除临时数据",
     "clearing": "正在清除…",
-    "device": "在此设备上",
     "mbChatsMessages": "{{size}} MB · {{chats}} 个会话 · {{messages}} 条消息",
     "mediaLimit256Mb": "媒体缓存上限：256 MB",
     "temporaryDataClearedDraftsPending": "临时数据已清除，草稿与待发送项已保留。"
@@ -1335,7 +1333,6 @@
     "loseNextAcknowledgment": "丢失下一次确认",
     "mainNavigation": "主导航",
     "manage": "管理 {{value}}",
-    "manage2": "管理",
     "manageProfile": "管理账号数据",
     "matchesInConversationMore_other": "此会话中找到 {{count}}+ 条匹配结果",
     "matchesInConversation_other": "此会话中找到 {{count}} 条匹配结果",
