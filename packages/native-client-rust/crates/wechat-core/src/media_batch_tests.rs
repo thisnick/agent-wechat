@@ -153,6 +153,18 @@ async fn a_set_sends_each_item_in_order_with_one_group() {
         .collect();
     let planned: Vec<_> = jobs.iter().map(|job| client_id(&core, job)).collect();
     assert_eq!(sent, planned);
+    // Outgoing set rows carry `<extcommoninfo><groupinfo>` in the projected profile.
+    let projected = core.messages("one", "filehelper", None, None).unwrap();
+    let projected_items = projected["items"].as_array().unwrap();
+    assert!(!projected_items.is_empty());
+    assert_eq!(
+        projected_items[0]["mediaGroup"],
+        json!({
+            "id": group.id().to_string(),
+            "count": 3,
+            "type": 1,
+        })
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -166,6 +178,10 @@ async fn a_batch_not_sent_as_a_set_carries_no_group() {
     assert_eq!(job.state, "accepted");
     assert_eq!(groups(&cdn), vec![None, None]);
     assert_eq!(result(&job).media_group, None);
+    let projected = core.messages("one", "filehelper", None, None).unwrap();
+    for item in projected["items"].as_array().unwrap() {
+        assert!(item.get("mediaGroup").is_none());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
