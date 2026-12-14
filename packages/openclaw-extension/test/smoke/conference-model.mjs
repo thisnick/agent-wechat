@@ -323,9 +323,18 @@ try {
   assert.equal(result.originalOwnersUnchanged, true);
   assert.equal(result.separateSessions, true);
   assert.equal(await readFile(configPath, "utf8"), afterStartup, "the group grant changed the saved Gateway configuration");
-  const migrated = JSON.parse(afterStartup);
-  for (const key of ["commands", "channels", "agents", "gateway", "tools"])
-    assert.deepEqual(migrated[key], config[key], `Gateway startup changed the saved ${key} configuration`);
+  // Startup may only add `meta` and extra `plugins.allow` entries; everything else stays as written.
+  const migrated = JSON.parse(afterStartup),
+    written = structuredClone(config);
+  assert.ok(
+    written.plugins.allow.every((id) => migrated.plugins?.allow?.includes(id)),
+    "Gateway startup removed a plugins.allow entry",
+  );
+  for (const value of [migrated, written]) {
+    delete value.meta;
+    delete value.plugins.allow;
+  }
+  assert.deepEqual(migrated, written, "Gateway startup changed the saved configuration beyond its own migrations");
   assert.ok(requests.length >= 6);
   assert.ok(requests.every((body) => body.model === "fixture-model"));
   assert.deepEqual(
