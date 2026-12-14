@@ -13,7 +13,7 @@ const root = resolve(dirname(new URL(import.meta.url).pathname), "../../../..");
 const { build } = createRequire(join(root, "packages/openclaw-extension/package.json"))("esbuild");
 const sdk = await realpath(process.env.OPENCLAW_TEST_SDK_ROOT ?? join(root, "packages/openclaw-extension/node_modules/openclaw"));
 assert.ok(
-  ["2026.10.9", "2026.10.10", "2026.11.1", "2026.11.2", "2026.11.4", "2026.11.7", "2026.11.12", "2026.12.4"].includes(
+  ["2026.10.9", "2026.10.10", "2026.11.1", "2026.11.2", "2026.11.4", "2026.11.7", "2026.11.12", "2026.12.4", "2026.12.11"].includes(
     JSON.parse(await readFile(join(sdk, "package.json"), "utf8")).version,
   ),
 );
@@ -21,6 +21,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const temporary = await mkdtemp(join(tmpdir(), "native-conference-model-"));
 const requests = [],
   streams = new Set();
+// Owner-only tools a read-only consultation was shown, and the host refusals it received for them.
+const restrictedListed = new Set(),
+  restrictedRefusals = [];
+let restrictedAttempts = 0;
 let child,
   log = "";
 const token = "synthetic-native-token-".repeat(3);
@@ -81,6 +85,8 @@ const upstream = createServer(async (req, res) => {
         await writeFile(join(temporary, "revoked"), "revoked");
         await sleep(150);
       }
+      const restricted =
+        current.includes("group-read-only-probe") || current.includes("group-restricted-probe") || current.includes("agent-conference-read-only-probe");
       const tool = !toolReply && (ownerQuestion || revokedQuestion || hangupQuestion);
       const toolName = hangupQuestion ? "wechat_call" : "conference_owner_probe";
       if (tool && !revokedQuestion && !names.includes(toolName)) {
@@ -88,28 +94,47 @@ const upstream = createServer(async (req, res) => {
         return json({ choices: [{ message: { role: "assistant", content: "Fixture owner tool missing" }, finish_reason: "stop" }] });
       }
       if (hangupQuestion && !toolReply) assert.ok(names.includes("wechat_call"), "owner call-control tool was not advertised to the model");
-      if (current.includes("group-read-only-probe") || current.includes("group-restricted-probe") || current.includes("agent-conference-read-only-probe")) {
-        assert.ok(!names.includes("conference_owner_probe"), "restricted group received the owner-only fixture tool");
-        assert.ok(!names.includes("wechat_call"), "restricted group received call-control tools");
-      }
+      // OpenClaw 2026.12.11 keeps a run's full tool list visible and refuses tools outside its
+      // toolsAllow when they run; older hosts omit them. Either way a restricted consultation must
+      // not run them: it attempts every owner-only tool it is shown and must get the host refusal.
+      // The final checks also require that neither tool reached its implementation.
+      const attempts = restricted && !toolReply ? ["conference_owner_probe", "wechat_call"].filter((name) => names.includes(name)) : [];
+      for (const name of attempts) restrictedListed.add(name);
+      restrictedAttempts += attempts.length;
+      if (restricted && toolReply)
+        for (const message of body.messages.filter((message) => message.role === "tool")) {
+          const reply = text(message.content);
+          assert.match(reply, /is outside the tools this run allows/, `restricted group ran an owner-only tool: ${reply}`);
+          restrictedRefusals.push(reply);
+        }
       res.writeHead(200, { "content-type": "text/event-stream" });
-      const delta = tool
+      const delta = attempts.length
         ? {
             role: "assistant",
-            tool_calls: [
-              {
-                index: 0,
-                id: "synthetic-probe-call",
-                type: "function",
-                function: { name: toolName, arguments: hangupQuestion ? '{"action":"hangup"}' : "{}" },
-              },
-            ],
+            tool_calls: attempts.map((name, index) => ({
+              index,
+              id: `synthetic-restricted-call-${index}`,
+              type: "function",
+              function: { name, arguments: name === "wechat_call" ? '{"action":"hangup"}' : "{}" },
+            })),
           }
-        : { role: "assistant", content: "Local conference fixture reply" };
+        : tool
+          ? {
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "synthetic-probe-call",
+                  type: "function",
+                  function: { name: toolName, arguments: hangupQuestion ? '{"action":"hangup"}' : "{}" },
+                },
+              ],
+            }
+          : { role: "assistant", content: "Local conference fixture reply" };
       const chunk = (delta, finish_reason) =>
         `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture-model", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
       res.write(chunk(delta, null));
-      res.write(chunk({}, tool ? "tool_calls" : "stop"));
+      res.write(chunk({}, tool || attempts.length ? "tool_calls" : "stop"));
       res.end("data: [DONE]\n\n");
       return;
     }
@@ -250,8 +275,13 @@ try {
     });
   // Post-ready maintenance can refresh the plugin registry and register the
   // plugin again. Start the fixture's checks after it, or after 45s at most.
+  // OpenClaw 2026.12.11 records its own startup config migrations (`meta`, a `plugins.allow`
+  // entry) in the saved file, so the grant check compares against the file as it stands once
+  // startup is done and before the fixture's checks begin.
+  let afterStartup;
   const started = (async () => {
     for (let i = 0; i < 450 && !/startup phase: post-ready\.startup-maintenance \d/.test(log); i++) await sleep(100);
+    afterStartup = await readFile(configPath, "utf8");
     await writeFile(join(temporary, "start"), "start");
   })();
   let result;
@@ -284,11 +314,27 @@ try {
   assert.equal(result.calls[1].senderId, "synthetic-human-owner");
   assert.equal(result.calls[1].owner, true);
   assert.deepEqual(result.callControls, ["call.hangup"], "the owner consultation did not reach the call-control port");
+  // Every owner-only tool shown to a restricted consultation was attempted and refused by the host.
+  // A later turn in the same session repeats earlier refusals from its history, so this is a lower bound.
+  assert.ok(restrictedRefusals.length >= restrictedAttempts, "restricted owner-only tool attempts were not refused");
+  assert.ok(!log.includes("Fixture failure"), `model fixture rejected a request: ${log.slice(-2500)}`);
   assert.ok(result.calls[0].sessionKey.includes("wechat-conference:"));
   assert.equal(result.revoked, true);
   assert.equal(result.originalOwnersUnchanged, true);
   assert.equal(result.separateSessions, true);
-  assert.equal(await readFile(configPath, "utf8"), initial, "the group grant changed the saved Gateway configuration");
+  assert.equal(await readFile(configPath, "utf8"), afterStartup, "the group grant changed the saved Gateway configuration");
+  // Startup may only add `meta` and extra `plugins.allow` entries; everything else stays as written.
+  const migrated = JSON.parse(afterStartup),
+    written = structuredClone(config);
+  assert.ok(
+    written.plugins.allow.every((id) => migrated.plugins?.allow?.includes(id)),
+    "Gateway startup removed a plugins.allow entry",
+  );
+  for (const value of [migrated, written]) {
+    delete value.meta;
+    delete value.plugins.allow;
+  }
+  assert.deepEqual(migrated, written, "Gateway startup changed the saved configuration beyond its own migrations");
   assert.ok(requests.length >= 6);
   assert.ok(requests.every((body) => body.model === "fixture-model"));
   assert.deepEqual(
@@ -301,6 +347,7 @@ try {
   );
   console.log(
     "Pinned conference Gateway passed: per-agent optional calling-tool grant, owner consultation reaches local hangup control, read-only tool rejection, agent/TTS direct and owner/read-only conference pipelines, caller/roster context, audio and interruption, group principal, revocation, normal configured model routing and unchanged saved/global owner config. No external provider, login, WeChat send or deployment.",
+    JSON.stringify({ restrictedToolsShown: [...restrictedListed], restrictedAttempts, restrictedRefusals: restrictedRefusals.length }),
   );
 } finally {
   if (child && child.exitCode === null && child.signalCode === null) {
