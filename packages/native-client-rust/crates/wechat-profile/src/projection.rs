@@ -1328,7 +1328,10 @@ pub fn find_projected_message(
 /// Choose the first unused millisecond slot in this message's second, or retain
 /// the already stored slot for a replay. This is an independent collision policy
 /// within the observed native 1000-slots/second representation, not a recovered
-/// native rollover algorithm. Caller holds the lease through insertion.
+/// native rollover algorithm. As in the official client, a second in which a
+/// group of photos and videos in the same chat started belongs to that group,
+/// so the message moves to the next second in which no group started. Caller
+/// holds the lease through insertion.
 pub fn choose_message_sort_sequence(
     location: &ProfileLocation,
     keys: &KeyFile,
@@ -1342,20 +1345,34 @@ pub fn choose_message_sort_sequence(
     if time < 0 {
         return Err(ProfileError::InvalidMetadata);
     }
-    let base = time.checked_mul(1000).ok_or(ProfileError::ResourceLimit)?;
-    let end = base.checked_add(999).ok_or(ProfileError::ResourceLimit)?;
+    let mut base = time.checked_mul(1000).ok_or(ProfileError::ResourceLimit)?;
+    let _ = base.checked_add(999).ok_or(ProfileError::ResourceLimit)?;
     let db = find_database(location, "message_0.db")?;
     let c = open_write(location, &db, keys, options.allow_plaintext)?;
     let table = format!("Msg_{:x}", Md5::digest(peer.as_bytes()));
-    if c.query_row(
+    let present = c.query_row(
         "SELECT count(*)FROM sqlite_master WHERE type='table' AND name=?1",
         [&table],
         |r| r.get::<_, i64>(0),
-    )? == 0
-    {
+    )? > 0;
+    let replay = if present {
+        find_projected_message(location, keys, peer, server_id, options)?
+    } else {
+        None
+    };
+    // Past 64 seconds in a row that each started a group, the message takes
+    // the 65th second anyway rather than fail the sync that brought it.
+    for _ in 0..64 {
+        if replay.is_some() || !crate::media_groups::group_reserved_second(&c, peer, base)? {
+            break;
+        }
+        base = base.checked_add(1000).ok_or(ProfileError::ResourceLimit)?;
+    }
+    let end = base.checked_add(999).ok_or(ProfileError::ResourceLimit)?;
+    if !present {
         return Ok(base);
     }
-    if let Some(id) = find_projected_message(location, keys, peer, server_id, options)? {
+    if let Some(id) = replay {
         let value = c.query_row(
             &format!(
                 "SELECT create_time,sort_seq FROM {} WHERE local_id=?1",

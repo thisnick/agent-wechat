@@ -249,7 +249,9 @@ export function SupportPrompt({
   );
 }
 
-export function SupportSettingsLinks({ issueUrl }: { issueUrl: string }) {
+const DOCS_URL = "https://thisnick.github.io/agent-wechat/";
+
+export function SupportSettingsLinks({ issueUrl, showDocs = false }: { issueUrl: string; showDocs?: boolean }) {
   return (
     <div className="setting support-settings">
       <span>
@@ -257,6 +259,12 @@ export function SupportSettingsLinks({ issueUrl }: { issueUrl: string }) {
         <small>{t("supportPrompt.settingsDescription")}</small>
       </span>
       <div className="support-settings-links">
+        {showDocs && (
+          <a className="support-prompt-btn secondary" href={DOCS_URL} target="_blank" rel="noopener noreferrer">
+            {t("ui.docs")}
+            <ArrowUpRight className="icon" aria-hidden="true" strokeWidth={1.8} />
+          </a>
+        )}
         <a className="support-prompt-btn secondary" href={GITHUB_REPO_URL} target="_blank" rel="noopener noreferrer">
           <Star className="icon" aria-hidden="true" strokeWidth={1.7} />
           {t("supportPrompt.starAction")}

@@ -327,7 +327,10 @@ fn retire_send_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> Result<
     }
     let jobs = {
         let mut query = tx.prepare(
-            "SELECT id,idempotency_key FROM media_jobs WHERE kind='send' AND length(payload)=0 AND retryable=0 AND state IN ('accepted','failed','cancelled','needs_review') AND updated_at<=?1 LIMIT ?2",
+            "SELECT id,idempotency_key FROM media_jobs \
+             WHERE ((kind='send' AND length(payload)=0 AND retryable=0 AND state IN ('accepted','failed','cancelled','needs_review')) \
+                OR (kind='send_batch' AND state IN ('accepted','partial','failed','cancelled','needs_review'))) \
+               AND updated_at<=?1 LIMIT ?2",
         )?;
         let rows = query.query_map(params![old_sends, (*budget).max(0)], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))

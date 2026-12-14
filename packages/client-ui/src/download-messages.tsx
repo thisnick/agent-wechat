@@ -20,6 +20,7 @@ import {
 } from "./download-helpers.ts";
 import { t } from "./i18n.ts";
 import { Icon } from "./ui.tsx";
+import { Dialog } from "./primitives/dialog.tsx";
 import { ModalHeader } from "./primitives/modal-header.tsx";
 import "./download-messages.css";
 
@@ -134,7 +135,6 @@ export function DownloadMessagesDialog({
   close: () => void;
   completed: (bundle: MessageDownload) => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const qualityId = useId();
   const messageIds = useMemo(() => messages.map((m) => m.id), [messages]);
   const [quality, setQuality] = useState<DownloadQuality>("original");
@@ -155,8 +155,6 @@ export function DownloadMessagesDialog({
   }
 
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
     return () => {
       abortRef.current?.abort();
       const id = activeBundleId.current;
@@ -164,7 +162,6 @@ export function DownloadMessagesDialog({
       if (id) {
         void connection.session.client.cancelMessageDownload(account, id).catch(() => {});
       }
-      if (dialog?.open) dialog.close();
     };
   }, [account, connection]);
 
@@ -279,14 +276,12 @@ export function DownloadMessagesDialog({
   const primaryLabel = phase === "ready" ? t("download.saveAgain") : packaging === "single_file" ? t("download.startSingle") : t("download.startZip");
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="contact-request-dialog download-dialog"
-      aria-label={single ? t("download.dialogTitleSingle") : t("download.dialogTitle")}
-      onCancel={(event) => {
-        event.preventDefault();
-        cancelAndClose();
-      }}
+    <Dialog
+      className="download-dialog"
+      size="md"
+      label={single ? t("download.dialogTitleSingle") : t("download.dialogTitle")}
+      closeOnBackdrop={false}
+      onClose={cancelAndClose}
     >
       <ModalHeader title={single ? t("download.dialogTitleSingle") : t("download.dialogTitle")} onClose={cancelAndClose} closeLabel={t("contactsUi.close")} />
 
@@ -370,6 +365,6 @@ export function DownloadMessagesDialog({
           {primaryLabel}
         </button>
       </div>
-    </dialog>
+    </Dialog>
   );
 }

@@ -1,0 +1,606 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { dirname, relative, resolve } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import ts from "typescript";
+import { SKIP_PREVIEW_STORAGE_KEY } from "../src/calls/call-preferences.ts";
+import { ensureFakeDom } from "./fixtures/react-dom-harness.mjs";
+
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith(".css")) {
+      return { format: "module", shortCircuit: true, source: "export {};" };
+    }
+    if (url.endsWith(".tsx")) {
+      const sourceText = readFileSync(fileURLToPath(url), "utf8");
+      const transpiled = ts.transpileModule(sourceText, {
+        fileName: fileURLToPath(url),
+        compilerOptions: {
+          jsx: ts.JsxEmit.ReactJSX,
+          module: ts.ModuleKind.ESNext,
+          target: ts.ScriptTarget.ES2022,
+        },
+      });
+      return { format: "module", shortCircuit: true, source: transpiled.outputText };
+    }
+    return nextLoad(url, context);
+  },
+});
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SRC_ROOT = resolve(HERE, "../src");
+const { SettingsDialog } = await import("../src/settings-dialog.tsx");
+
+function walkFiles(dir, exts, out = []) {
+  for (const entry of readdirSync(dir)) {
+    const full = resolve(dir, entry);
+    if (statSync(full).isDirectory()) walkFiles(full, exts, out);
+    else if (exts.some((ext) => full.endsWith(ext))) out.push(full);
+  }
+  return out;
+}
+
+function findNodes(root, predicate, out = []) {
+  if (!root) return out;
+  if (predicate(root)) out.push(root);
+  for (const child of root.childNodes ?? []) {
+    findNodes(child, predicate, out);
+  }
+  return out;
+}
+
+function createSettingsHarness() {
+  const doc = ensureFakeDom();
+  if (typeof doc.createElementNS !== "function") {
+    doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  }
+  const prevCreateElement = doc.createElement;
+  const prevGetElementById = doc.getElementById;
+  const prevStorage = globalThis.localStorage;
+  const prevIO = globalThis.IntersectionObserver;
+  const prevAddListener = globalThis.addEventListener;
+  const prevRemoveListener = globalThis.removeEventListener;
+  doc.getElementById = (id) => findNodes(doc.body, (node) => node.getAttribute("id") === id)[0] ?? null;
+  if (!("oninput" in doc)) doc.oninput = null;
+  if (typeof globalThis.addEventListener !== "function") globalThis.addEventListener = () => {};
+  if (typeof globalThis.removeEventListener !== "function") globalThis.removeEventListener = () => {};
+  if (typeof globalThis.IntersectionObserver !== "function") {
+    globalThis.IntersectionObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  }
+  const storageMap = new Map();
+  globalThis.localStorage = {
+    getItem: (key) => storageMap.get(String(key)) ?? null,
+    setItem: (key, value) => {
+      storageMap.set(String(key), String(value));
+    },
+    removeItem: (key) => {
+      storageMap.delete(String(key));
+    },
+    clear: () => storageMap.clear(),
+  };
+
+  const attachListenerMethods = (node, map) => {
+    node.addEventListener = (type, fn) => {
+      const list = map.get(type) ?? [];
+      list.push(fn);
+      map.set(type, list);
+    };
+    node.removeEventListener = (type, fn) => {
+      const list = map.get(type);
+      if (!list) return;
+      const idx = list.indexOf(fn);
+      if (idx >= 0) list.splice(idx, 1);
+    };
+  };
+
+  if (!doc.body._portalListeners) {
+    doc.body._portalListeners = new Map();
+    attachListenerMethods(doc.body, doc.body._portalListeners);
+  }
+  const bodyListeners = doc.body._portalListeners;
+  const host = doc.createElement("div");
+  const containerListeners = new Map();
+  attachListenerMethods(host, containerListeners);
+  doc.body.appendChild(host);
+
+  doc.createElement = (tag) => {
+    const node = prevCreateElement(tag);
+    node.isConnected = true;
+    const nodeListeners = new Map();
+    attachListenerMethods(node, nodeListeners);
+    node._listeners = nodeListeners;
+    node.focus = () => {
+      doc.activeElement = node;
+    };
+    node.scrollIntoView = () => {};
+    node.scrollTo = () => {};
+    if (tag.toLowerCase() === "input") {
+      node.type = "text";
+      node.value = "";
+    }
+    if (tag.toLowerCase() === "select") {
+      Object.defineProperty(node, "options", {
+        get() {
+          return findNodes(node, (child) => child.tagName === "OPTION");
+        },
+      });
+    }
+    if (tag.toLowerCase() === "dialog") {
+      node.open = false;
+      node.getBoundingClientRect = () => ({ left: 80, top: 40, right: 860, bottom: 680, width: 780, height: 640 });
+      node.showModal = () => {
+        node.open = true;
+        node.setAttribute("open", "");
+      };
+      node.close = () => {
+        node.open = false;
+        node.removeAttribute("open");
+      };
+    }
+    return node;
+  };
+
+  function dispatch(target, type, init = {}) {
+    const event = {
+      type,
+      target,
+      currentTarget: target,
+      bubbles: init.bubbles ?? true,
+      cancelable: init.cancelable ?? true,
+      defaultPrevented: false,
+      propagationStopped: false,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+      stopPropagation() {
+        this.propagationStopped = true;
+      },
+      stopImmediatePropagation() {
+        this.propagationStopped = true;
+      },
+      ...init,
+    };
+    for (const fn of [...(target._listeners?.get(type) ?? [])]) {
+      event.currentTarget = target;
+      fn.call(target, event);
+    }
+    if (event.bubbles !== false) {
+      for (const root of [host, doc.body]) {
+        const map = root === host ? containerListeners : bodyListeners;
+        const isInside = findNodes(root, (n) => n === target).length > 0;
+        if (!isInside) continue;
+        for (const fn of [...(map.get(type) ?? [])]) {
+          event.currentTarget = root;
+          fn.call(root, event);
+        }
+      }
+    }
+    return event;
+  }
+
+  const root = createRoot(host);
+  return {
+    doc,
+    storageMap,
+    dispatch,
+    findDialog() {
+      const dialogs = findNodes(doc.body, (node) => node.tagName === "DIALOG");
+      assert.equal(dialogs.length, 1, `expected 1 mounted <dialog>, found ${dialogs.length}`);
+      return dialogs[0];
+    },
+    async render(element) {
+      await act(async () => {
+        root.render(element);
+      });
+    },
+    async unmount() {
+      await act(async () => {
+        root.unmount();
+      });
+      host.parentNode?.removeChild(host);
+      doc.createElement = prevCreateElement;
+      doc.getElementById = prevGetElementById;
+      if (prevStorage === undefined) delete globalThis.localStorage;
+      else globalThis.localStorage = prevStorage;
+      if (prevIO === undefined) delete globalThis.IntersectionObserver;
+      else globalThis.IntersectionObserver = prevIO;
+      if (prevAddListener === undefined) delete globalThis.addEventListener;
+      else globalThis.addEventListener = prevAddListener;
+      if (prevRemoveListener === undefined) delete globalThis.removeEventListener;
+      else globalThis.removeEventListener = prevRemoveListener;
+    },
+  };
+}
+
+function makeSettingsProps(overrides = {}) {
+  const accounts = [
+    {
+      id: "acc-1",
+      alias: "Lin Wei",
+      wxid: "wxid_linwei",
+      nickname: "Lin Wei",
+      authenticated: true,
+      status: "ready",
+    },
+    {
+      id: "acc-2",
+      alias: "Spare",
+      wxid: "wxid_spare",
+      nickname: "Spare",
+      authenticated: false,
+      status: "logged_out",
+    },
+  ];
+  const state = {
+    connected: true,
+    error: "",
+    accounts,
+    serverId: "srv-1",
+    version: { backend: "native", version: "3.14.0" },
+  };
+  const calls = {
+    clearCache: [],
+    deactivate: [],
+    removeAccount: [],
+    logout: [],
+  };
+  const client = {
+    accountSettings: async (accountId) => ({
+      autoDownloadMaxBytes: accountId === "acc-1" ? 20 * 1024 * 1024 : 0,
+    }),
+    updateAccountSettings: async (_accountId, body) => ({
+      autoDownloadMaxBytes: body.autoDownloadMaxBytes ?? 0,
+    }),
+    updateAccount: async () => ({}),
+    operation: async () => ({ id: "op-logout", state: "succeeded" }),
+    removeAccount: async (id, confirm) => {
+      calls.removeAccount.push([id, confirm]);
+      return {};
+    },
+    avatarUrl: () => "",
+  };
+  const session = {
+    client,
+    subscribe: () => () => {},
+    snapshot: () => ({ opening: false }),
+    accounts: async () => accounts,
+    deactivate: (id) => {
+      calls.deactivate.push(id);
+    },
+    avatarUrl: () => "",
+  };
+  const connection = {
+    endpoint: "http://127.0.0.1:6174",
+    serverId: "srv-1",
+    name: "Local Hub",
+    simulator: false,
+    devHubs: [],
+    token: "tok",
+    local: false,
+    connectionId: undefined,
+    session,
+    incomingMedia: { clear: () => {} },
+    cache: {
+      namespace: ["http://127.0.0.1:6174", "srv-1"],
+      stats: async () => ({ bytes: 0, messages: 0, chats: 0, available: true }),
+      clearAccount: async () => {},
+    },
+    clearCache: async (id) => {
+      calls.clearCache.push(id);
+    },
+    logout: async (id) => {
+      calls.logout.push(id);
+      return { id: "op-logout" };
+    },
+    avatars: {
+      subscribeKey: () => () => {},
+      get: () => undefined,
+      request: () => {},
+      clear: () => {},
+    },
+    client,
+  };
+  return {
+    calls,
+    props: {
+      connection,
+      session,
+      state,
+      account: accounts[0],
+      simulator: false,
+      theme: "system",
+      setTheme: () => {},
+      onClose: () => {},
+      onOpenAccount: () => {},
+      onAddAccount: () => {},
+      onConnect: () => {},
+      disconnect: () => {},
+      isLocalActive: false,
+      localHubStatus: null,
+      supportIssueUrl: "https://github.com/thisnick/agent-wechat/issues/new",
+      ...overrides,
+    },
+  };
+}
+
+test("SettingsDialog renders a single 3-tab tablist, defaults to General with Calls preview switch, and supports arrow navigation", async () => {
+  const harness = createSettingsHarness();
+  try {
+    await harness.render(createElement(SettingsDialog, makeSettingsProps().props));
+
+    const dialog = harness.findDialog();
+    assert.ok(dialog.getAttribute("class")?.includes("ui-dialog"));
+    assert.ok(dialog.getAttribute("class")?.includes("settings-dialog"));
+    assert.ok(dialog.getAttribute("aria-labelledby"), "SettingsDialog must bind aria-labelledby via ModalHeader");
+
+    const tablists = findNodes(dialog, (node) => node.getAttribute("role") === "tablist");
+    assert.equal(tablists.length, 1, "SettingsDialog must render exactly one role=tablist");
+
+    const tabs = findNodes(tablists[0], (node) => node.getAttribute("role") === "tab");
+    assert.equal(tabs.length, 3);
+    assert.equal(tabs[0].getAttribute("aria-selected"), "true");
+    assert.equal(tabs[1].getAttribute("aria-selected"), "false");
+    assert.equal(tabs[2].getAttribute("aria-selected"), "false");
+
+    // Calls preview switch defaults to ON (skipVideoPreview === false) and toggles localStorage.
+    const previewSwitch = findNodes(
+      dialog,
+      (node) => node.getAttribute("role") === "switch" && node.getAttribute("aria-label") === "Camera preview before video calls",
+    )[0];
+    assert.ok(previewSwitch, "General tab must render the Camera preview before video calls switch");
+    assert.equal(previewSwitch.getAttribute("aria-checked"), "true");
+
+    await act(async () => {
+      harness.dispatch(previewSwitch, "click");
+    });
+    assert.equal(previewSwitch.getAttribute("aria-checked"), "false");
+    assert.equal(harness.storageMap.get(SKIP_PREVIEW_STORAGE_KEY), "1");
+
+    await act(async () => {
+      harness.dispatch(previewSwitch, "click");
+    });
+    assert.equal(previewSwitch.getAttribute("aria-checked"), "true");
+    assert.equal(harness.storageMap.has(SKIP_PREVIEW_STORAGE_KEY), false);
+
+    // About & support links live inside General.
+    assert.ok(dialog.textContent.includes("Docs"));
+    assert.ok(dialog.textContent.includes("Star on GitHub"));
+
+    // Keyboard navigation advances tabs cleanly.
+    await act(async () => {
+      harness.dispatch(tabs[0], "keydown", { key: "ArrowDown" });
+    });
+    assert.equal(tabs[1].getAttribute("aria-selected"), "true");
+    assert.equal(harness.doc.activeElement, tabs[1]);
+
+    await act(async () => {
+      harness.dispatch(tabs[1], "keydown", { key: "End" });
+    });
+    assert.equal(tabs[2].getAttribute("aria-selected"), "true");
+    assert.equal(harness.doc.activeElement, tabs[2]);
+    // Web Hubs tab always exposes Switch hub and a valid Connect hub form without nested buttons inside labels.
+    assert.ok(dialog.textContent.includes("Switch hub"));
+    const connectBtn = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.textContent.includes("Connect hub"))[0];
+    assert.ok(connectBtn, "Hubs tab must expose Connect hub toggle");
+    await act(async () => {
+      harness.dispatch(connectBtn, "click");
+    });
+    const labels = findNodes(dialog, (node) => node.tagName === "LABEL");
+    for (const label of labels) {
+      assert.equal(findNodes(label, (child) => child.tagName === "BUTTON").length, 0, "ConnectHubForm must never nest a <button> inside a <label>");
+    }
+  } finally {
+    await harness.unmount();
+  }
+});
+
+test("SettingsDialog opens Accounts tab pre-selected to any hub account and lets users switch inspected accounts", async () => {
+  const harness = createSettingsHarness();
+  try {
+    await harness.render(
+      createElement(
+        SettingsDialog,
+        makeSettingsProps({
+          initialSection: "accounts",
+          initialAccountId: "acc-2",
+        }).props,
+      ),
+    );
+
+    const dialog = harness.findDialog();
+    const tabs = findNodes(dialog, (node) => node.getAttribute("role") === "tab");
+    assert.equal(tabs[1].getAttribute("aria-selected"), "true");
+
+    // Both accounts on the hub appear in the selectable list, with acc-2 selected.
+    const accountButtons = findNodes(dialog, (node) => node.getAttribute("class")?.includes("settings-selectable-trigger"));
+    assert.equal(accountButtons.length, 2);
+    assert.equal(accountButtons[0].getAttribute("aria-pressed"), "false");
+    assert.equal(accountButtons[1].getAttribute("aria-pressed"), "true");
+    assert.ok(dialog.textContent.includes("Remove profile"), "signed-out selected account must expose Remove profile");
+    assert.ok(dialog.textContent.includes("Local temporary cache"));
+
+    // Clicking the first account switches the detail view to Lin Wei (signed in).
+    await act(async () => {
+      harness.dispatch(accountButtons[0], "click");
+    });
+    assert.equal(accountButtons[0].getAttribute("aria-pressed"), "true");
+    assert.ok(dialog.textContent.includes("Sign out of WeChat"));
+  } finally {
+    await harness.unmount();
+  }
+});
+
+test("SettingsDialog focusTroubleshoot opens directly on Hubs tab", async () => {
+  const harness = createSettingsHarness();
+  try {
+    await harness.render(
+      createElement(
+        SettingsDialog,
+        makeSettingsProps({
+          focusTroubleshoot: true,
+        }).props,
+      ),
+    );
+
+    const dialog = harness.findDialog();
+    const tabs = findNodes(dialog, (node) => node.getAttribute("role") === "tab");
+    assert.equal(tabs[2].getAttribute("aria-selected"), "true");
+  } finally {
+    await harness.unmount();
+  }
+});
+
+test("AccountSettings invokes sign-out handoff before session.accounts() refreshes and clears cache on removal", async () => {
+  const harness = createSettingsHarness();
+  const events = [];
+  const { props, calls } = makeSettingsProps({
+    initialSection: "accounts",
+    initialAccountId: "acc-1",
+    onActiveAccountSignOutPending: (account, pending) => events.push(["pending", account.id, pending]),
+    onActiveAccountLeft: (account, reason) => events.push(["left", account.id, reason]),
+  });
+  props.session.accounts = async () => {
+    events.push(["accounts-refresh"]);
+    return props.state.accounts;
+  };
+  try {
+    await harness.render(createElement(SettingsDialog, props));
+    const dialog = harness.findDialog();
+
+    const signOutBtn = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.textContent.trim() === "Sign out")[0];
+    assert.ok(signOutBtn, "signed-in account must render Sign out button");
+    await act(async () => {
+      harness.dispatch(signOutBtn, "click");
+    });
+
+    const confirmBtn = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.textContent.trim() === "Sign out")[0];
+    assert.ok(confirmBtn, "sign-out confirmation must render Sign out submit button");
+    await act(async () => {
+      harness.dispatch(confirmBtn, "click");
+    });
+
+    assert.deepEqual(events, [["pending", "acc-1", true], ["left", "acc-1", "signedOut"], ["accounts-refresh"]]);
+    assert.deepEqual(calls.deactivate, ["acc-1"]);
+  } finally {
+    await harness.unmount();
+  }
+});
+
+test("AccountSettings clears local cache before session.accounts() refreshes on profile removal", async () => {
+  const harness = createSettingsHarness();
+  const events = [];
+  const { props, calls } = makeSettingsProps({
+    initialSection: "accounts",
+    initialAccountId: "acc-2",
+  });
+  props.connection.clearCache = async (id) => {
+    calls.clearCache.push(id);
+    events.push(["clear-cache", id]);
+  };
+  props.session.accounts = async () => {
+    events.push(["accounts-refresh"]);
+    return props.state.accounts.filter((item) => item.id !== "acc-2");
+  };
+  try {
+    await harness.render(createElement(SettingsDialog, props));
+    const dialog = harness.findDialog();
+
+    const removeToggle = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.textContent.trim() === "Remove profile")[0];
+    assert.ok(removeToggle, "signed-out account must render Remove profile button");
+    await act(async () => {
+      harness.dispatch(removeToggle, "click");
+    });
+
+    const reactProps = (node) => node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))];
+    const form = findNodes(dialog, (node) => node.tagName === "FORM" && node.textContent.includes("Remove Spare?"))[0];
+    assert.ok(form, "Remove profile confirmation form must be mounted");
+    const confirmInput = findNodes(form, (node) => node.tagName === "INPUT")[0];
+    assert.ok(confirmInput, "Remove profile form must render confirmation input");
+    confirmInput.value = "Spare";
+    await act(async () => {
+      reactProps(confirmInput).onChange({ target: confirmInput });
+    });
+
+    await act(async () => {
+      reactProps(form).onSubmit({ preventDefault() {} });
+    });
+
+    assert.deepEqual(calls.removeAccount, [["acc-2", "acc-2"]]);
+    assert.deepEqual(events, [["clear-cache", "acc-2"], ["accounts-refresh"]]);
+  } finally {
+    await harness.unmount();
+  }
+});
+
+test("AccountSettings clears onSignOutPending when unmounted mid-sign-out", async () => {
+  const harness = createSettingsHarness();
+  const pendingEvents = [];
+  let resolveLogout;
+  const { props } = makeSettingsProps({
+    initialSection: "accounts",
+    initialAccountId: "acc-1",
+    onActiveAccountSignOutPending: (account, pending) => pendingEvents.push([account.id, pending]),
+  });
+  props.connection.logout = () =>
+    new Promise((resolve) => {
+      resolveLogout = resolve;
+    });
+  try {
+    await harness.render(createElement(SettingsDialog, props));
+    const dialog = harness.findDialog();
+
+    const signOutBtn = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.textContent.trim() === "Sign out")[0];
+    await act(async () => {
+      harness.dispatch(signOutBtn, "click");
+    });
+
+    const confirmBtn = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.textContent.trim() === "Sign out")[0];
+    await act(async () => {
+      harness.dispatch(confirmBtn, "click");
+    });
+    assert.deepEqual(pendingEvents, [["acc-1", true]]);
+
+    // Switching tabs unmounts AccountSettings while logout is still pending.
+    const tabs = findNodes(dialog, (node) => node.getAttribute("role") === "tab");
+    await act(async () => {
+      harness.dispatch(tabs[0], "click");
+    });
+    assert.deepEqual(pendingEvents, [
+      ["acc-1", true],
+      ["acc-1", false],
+    ]);
+
+    resolveLogout?.({ id: "op-logout" });
+  } finally {
+    await harness.unmount();
+  }
+});
+
+test("Guardrail: ProfileDialog is retired, CLI tool lives in General, and settings-dialog.css covers [open], dark, narrow, coarse, and reduced motion", () => {
+  for (const file of walkFiles(SRC_ROOT, [".ts", ".tsx", ".css"])) {
+    const rel = relative(SRC_ROOT, file).replaceAll("\\", "/");
+    const content = readFileSync(file, "utf8");
+    assert.doesNotMatch(content, /\bProfileDialog\b/, `${rel} must not reintroduce ProfileDialog`);
+    assert.doesNotMatch(content, /\.profile-dialog\b/, `${rel} must not reintroduce .profile-dialog styles`);
+  }
+
+  const generalSrc = readFileSync(resolve(SRC_ROOT, "settings-general-tab.tsx"), "utf8");
+  const hubsSrc = readFileSync(resolve(SRC_ROOT, "settings-hubs-tab.tsx"), "utf8");
+  assert.match(generalSrc, /desktopUi\.commandLineTool/);
+  assert.doesNotMatch(hubsSrc, /desktopUi\.commandLineTool/);
+
+  const css = readFileSync(resolve(SRC_ROOT, "settings-dialog.css"), "utf8");
+  assert.match(css, /dialog\.ui-dialog\.settings-dialog\[open\]/);
+  assert.match(css, /\.dark\s+\.settings-/);
+  assert.match(css, /@media \(max-width:\s*720px\)/);
+  assert.match(css, /@media \(pointer:\s*coarse\)/);
+  assert.match(css, /@media \(prefers-reduced-motion:\s*reduce\)/);
+});

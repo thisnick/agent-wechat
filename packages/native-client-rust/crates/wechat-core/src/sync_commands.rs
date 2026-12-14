@@ -12,6 +12,8 @@ use wechat_store::RecallMarker;
 mod call_records;
 #[path = "chatroom_deletion.rs"]
 mod chatroom_deletion;
+#[path = "sync_media_groups.rs"]
+mod media_groups;
 #[path = "message_commit.rs"]
 mod message_commit;
 #[path = "sync_upload_notices.rs"]
@@ -43,6 +45,10 @@ struct MessageStep<'a> {
     sid: &'a str,
     voice: &'a Option<VoiceXmlMeta>,
     state: &'a AccountState,
+    /// The group of photos and videos the message is a member of.
+    group: Option<&'a wechat_profile::MediaGroup>,
+    /// The original wire creation time before media-group normalization.
+    wire_created_at: i64,
 }
 
 /// What the message's saved row has to match, and this receipt's
@@ -550,7 +556,7 @@ impl Core {
         step: SyncStep<'_>,
         target: ProfileTarget<'_>,
         state: &AccountState,
-        message: AddMessage,
+        mut message: AddMessage,
         download_media: bool,
     ) -> Result<()> {
         let SyncStep {
@@ -561,7 +567,10 @@ impl Core {
             keys,
             options,
         } = target;
-        let (sender, body) = envelope(&message)?;
+        let (sender, body_offset) = {
+            let (sender, body) = envelope(&message)?;
+            (sender, message.content.len() - body.len())
+        };
         identity(&sender)?;
         let sid = message
             .server_message_id
@@ -587,6 +596,38 @@ impl Core {
         } else {
             None
         };
+        let wire_created_at = i64::from(message.created_at);
+        let upload_step = MessageStep {
+            message: &message,
+            sender: &sender,
+            body: &message.content[body_offset..],
+            sid,
+            voice: &incoming_voice,
+            state,
+            group: None,
+            wire_created_at,
+        };
+        if let upload_reconcile::UploadStep::Finished =
+            self.reconcile_upload(step, target, upload_step, recall.is_some(), download_media)?
+        {
+            return Ok(());
+        }
+        // Validate identities, size and sequence before mutating MessageGroupTimeInfo.
+        if message.content.len() > 4 * 1024 * 1024 {
+            bail!(codes::MESSAGE_CONTENT_TOO_LARGE);
+        }
+        if message.server_sequence.is_none() {
+            bail!(codes::MISSING_VERIFIED_MESSAGE_SEQUENCE);
+        }
+        for name in [&message.peer, &sender, &message.from, &message.to] {
+            identity(name)?;
+        }
+        let member = self.place_group_member(step, target, &mut message, &sender, state)?;
+        let body = &message.content[body_offset..];
+        let sid = message
+            .server_message_id
+            .as_deref()
+            .context(codes::MISSING_MESSAGE_SERVER_IDENTITY)?;
         let incoming = MessageStep {
             message: &message,
             sender: &sender,
@@ -594,20 +635,20 @@ impl Core {
             sid,
             voice: &incoming_voice,
             state,
+            group: member.as_ref().map(|member| &member.group),
+            wire_created_at,
         };
-        if let upload_reconcile::UploadStep::Finished =
-            self.reconcile_upload(step, target, incoming, recall.is_some(), download_media)?
-        {
-            return Ok(());
-        }
-        let Some(planned_sort) = self.plan_message_sort(step, target, incoming)? else {
+        let planned_sort = if let Some(member) = &member {
+            member.placement.sort_seq
+        } else if let Some(sort) = self.plan_message_sort(step, target, incoming)? {
+            sort
+        } else {
             return Ok(());
         };
         let (stored_fields, summary) = fields(&message, body, planned_sort)?;
         // Minimal cached identities do not manufacture friendship flags, owner,
         // nickname, membership or a contact/group catalog entry from remote names.
         for name in [&message.peer, &sender, &message.from, &message.to] {
-            identity(name)?;
             wechat_profile::apply_contact_patch(
                 location,
                 keys,
@@ -751,6 +792,7 @@ impl Core {
             message,
             sender,
             sid,
+            group,
             ..
         } = incoming;
         let existing =
@@ -788,7 +830,10 @@ impl Core {
                     to: message.to.clone(),
                     server_message_id: sid.into(),
                     fields: stored_fields,
-                    packed_other_fields: vec![88, 0],
+                    packed_other_fields: media_groups::received_packed_fields(
+                        group,
+                        message.outgoing,
+                    ),
                 },
                 options,
             )?;
@@ -824,6 +869,7 @@ impl Core {
             sid,
             voice: incoming_voice,
             state,
+            ..
         } = incoming;
         let ExpectedRow {
             local_type: expected_local_type,
@@ -1053,21 +1099,32 @@ impl Core {
             }
         }
         if !already_expanded {
-            wechat_profile::apply_message_session_projection(
-                location,
-                keys,
-                &MessageSessionProjection {
-                    source: source.clone(),
-                    peer: message.peer.clone(),
-                    summary,
-                    outgoing: message.outgoing,
-                    unread: origin != "profile_import",
-                    sender: Some(sender.to_owned()),
-                    sender_display: None,
-                    created_by_this_intent: created_by_intent,
-                },
-                options,
-            )?;
+            let projection = MessageSessionProjection {
+                source: source.clone(),
+                peer: message.peer.clone(),
+                summary,
+                outgoing: message.outgoing,
+                unread: origin != "profile_import",
+                sender: Some(sender.to_owned()),
+                sender_display: None,
+                created_by_this_intent: created_by_intent,
+            };
+            if incoming.group.is_some() {
+                wechat_profile::apply_message_session_projection_with_unread_time(
+                    location,
+                    keys,
+                    &projection,
+                    incoming.wire_created_at,
+                    options,
+                )?;
+            } else {
+                wechat_profile::apply_message_session_projection(
+                    location,
+                    keys,
+                    &projection,
+                    options,
+                )?;
+            }
         }
         let id = crate::message_id(&source)?;
         let mut defer_commit = false;

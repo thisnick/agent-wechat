@@ -2198,6 +2198,21 @@ recalledAt?: string,
  * The notice text WeChat saved in place of the message. Omitted or null when there is none.
  */
 replacementText?: string | null, };
+export type NativeMediaGroup = {
+/**
+ * The ID every message of the group shares, as WeChat sent it.
+ */
+id: string,
+/**
+ * How many photos and videos the sender put in the group, or 0 when the message does not say.
+ * Some of them may not have arrived, or may have been recalled.
+ */
+count: number,
+/**
+ * WeChat's type for the group: 1 for photos and videos sent together, or 0 when the message
+ * does not say.
+ */
+type: number, };
 export type NativeMessage = {
 /**
  * Message ID. Pass it back unchanged to routes that take a message ID.
@@ -2260,6 +2275,11 @@ chatHistory?: ChatHistory,
  * `[Message recalled]`.
  */
 recall?: NativeRecallInfo,
+/**
+ * The group of photos and videos this photo or video was sent in, which WeChat shows together
+ * as one collage. Kept when the message is recalled. Omitted for other messages.
+ */
+mediaGroup?: NativeMediaGroup,
 /**
  * `outgoing` when this account sent the message and `incoming` when someone else did. Null for
  * system notices and when it cannot be determined.
@@ -4472,6 +4492,117 @@ videoQuality?: VideoSendQuality,
  * compressed standard and thumbnail copies. Only valid for image sends.
  */
 imageQuality?: ImageSendQuality, };
+export type MediaBatchSendKind = "media_batch";
+export type MediaBatchSendRequest = {
+/**
+ * Must be `media_batch`.
+ */
+kind: MediaBatchSendKind,
+/**
+ * ID of the chat to send to.
+ */
+threadId: string,
+/**
+ * Show the items together as one set, as WeChat's option to show photos merged after
+ * sending does. Needs at least 3 items. False when omitted.
+ */
+asSet?: boolean,
+/**
+ * The images and videos to send, 2 to 99, in the order they are sent.
+ */
+items: Array<MediaBatchItem>, };
+export type MediaBatchItem = {
+/**
+ * `image` or `video`.
+ */
+kind: MediaKind,
+/**
+ * ID of the uploaded source to send, as returned by the upload route.
+ */
+sourceId: string,
+/**
+ * ID of an uploaded JPEG to use as the standard-size copy of an image instead of generating
+ * one. Only valid for images.
+ */
+standardSourceId?: string,
+/**
+ * ID of an uploaded JPEG to use as the thumbnail instead of generating one.
+ */
+thumbnailSourceId?: string,
+/**
+ * Length of a video in seconds, from 1 to 3600. Optional, because the daemon measures the
+ * video itself.
+ */
+playSeconds?: number,
+/**
+ * How to send a video, `normal` by default or `original`. Only valid for videos.
+ */
+videoQuality?: VideoSendQuality,
+/**
+ * `original` includes a full-resolution original; `standard`, the default, offers only
+ * compressed standard and thumbnail copies. Only valid for images.
+ */
+imageQuality?: ImageSendQuality, };
+export type MediaBatchResult = {
+/**
+ * IDs of the messages sent so far, in item order.
+ */
+messageIds: Array<string>,
+/**
+ * The set the items are shown in, when the batch was sent with `asSet`. Null otherwise.
+ */
+mediaGroup: MediaBatchGroup | null,
+/**
+ * What happened to each item, in request order.
+ */
+items: Array<MediaBatchItemOutcome>, };
+export type MediaBatchGroup = {
+/**
+ * ID that every item of the set carries.
+ */
+id: string,
+/**
+ * Number of items in the set.
+ */
+count: number, };
+export type MediaBatchItemOutcome = {
+/**
+ * Position of the item in the request, from 0.
+ */
+index: number,
+/**
+ * `image` or `video`.
+ */
+kind: MediaKind,
+/**
+ * ID of the uploaded source the item sends.
+ */
+sourceId: string,
+/**
+ * ID of the item's own `send` job. Null until the item is queued.
+ */
+jobId: string | null,
+/**
+ * Where the item stands.
+ */
+state: MediaBatchItemState,
+/**
+ * WeChat's ID of the sent message once WeChat accepted it. Null until then.
+ */
+serverMessageId: string | null,
+/**
+ * ID of the sent message in the profile, once it is there. Null until then.
+ */
+messageId: string | null,
+/**
+ * Error code when the item failed, was cancelled or needs review. Null otherwise.
+ */
+reason: string | null,
+/**
+ * True when retrying the batch sends this item again.
+ */
+retryable: boolean, };
+export type MediaBatchItemState = "pending" | "sending" | "accepted" | "failed" | "cancelled" | "needs_review";
 export type MediaImagePreview = {
 /**
  * SHA-256 of the original image bytes this preview was made from.
@@ -4633,14 +4764,15 @@ id: string,
  */
 accountId: string,
 /**
- * `send`, `download`, `sticker_prepare`, `sticker_saved`, `sticker_pack`,
+ * `send`, `send_batch`, `download`, `sticker_prepare`, `sticker_saved`, `sticker_pack`,
  * `sticker_acquire` or `sticker_send`.
  */
 kind: string,
 /**
  * Where the job stands: `queued`, `running`, `available` (operation finished), `accepted`
- * (WeChat took the send), `needs_review` (the outcome is unknown, so check before sending
- * again), `cancelled`, `expired`, `unsupported` or `failed`.
+ * (WeChat took the send), `partial` (WeChat took some items of a `send_batch` but not all),
+ * `needs_review` (the outcome is unknown, so check before sending again), `cancelled`,
+ * `expired`, `unsupported` or `failed`.
  */
 state: string,
 /**
@@ -4691,7 +4823,7 @@ completedBytes: number,
 totalBytes: number | null,
 /**
  * Details of the outcome. Its fields depend on the job, and it is null until there is
- * something to report.
+ * something to report. A `send_batch` job reports a `MediaBatchResult`.
  */
 result: unknown,
 /**

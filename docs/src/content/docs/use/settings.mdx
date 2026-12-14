@@ -5,12 +5,14 @@ description: Set the app language, desktop notifications and the size limit for 
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
-Open **Settings** in the app to change the language and notifications. Automatic
-downloads are set per account, in the app or from the CLI or HTTP API.
+Open **Settings** in the app to manage device preferences under **General** (language,
+call devices and preview, and desktop notifications), per-account settings under **Accounts**
+(account name, automatic downloads, per-account notifications and local cache), and hub
+connections under **Hubs**. Automatic downloads can also be set from the CLI or HTTP API.
 
 ## Language
 
-Choose **Language** in Settings, or use the language menu at the bottom of the
+Choose **Language** under **Settings → General**, or use the language menu at the bottom of the
 sign-in screen. The app is available in English and Simplified Chinese (简体中文).
 
 | Choice | Shows the app in |
@@ -22,10 +24,21 @@ The desktop tray menu and message notifications follow the same choice. Text wit
 a translation yet appears in English. Message text, contact names and CLI output are
 never translated.
 
+## Calls
+
+Under **Settings → General**, choose your default **Microphone**, **Speaker** (when the
+browser or desktop app supports output selection) and **Camera**, and turn **Camera preview
+before video calls** on or off. Leaving a device on **System default** follows your
+operating system. Changes are stored on this device and apply immediately to calls in the
+app; see [Make and answer calls](/use/calls/#in-call-controls) for in-call switching and
+CLI device flags.
+
 ## Notifications
 
-In the desktop app, **Message notifications** appear while the window is hidden.
-Muted chats, the chat you are reading, and old or duplicate messages stay silent.
+In the desktop app, **Message notifications** under **Settings → General** control
+notifications while the window is hidden. Muted chats, the chat you are reading, and old or
+duplicate messages stay silent. You can also turn notifications on or off per account under
+**Settings → Accounts**.
 
 Turn **Notification sound** on or off separately. Bursts of messages play at most one sound every three
 seconds. Turning **Notification sound** off also silences incoming call alerts while the window is in the
@@ -51,8 +64,8 @@ The limit can be 0 to 512 MB. `0` keeps only thumbnails and voice notes automati
 <Tabs syncKey="client">
 <TabItem label="App">
 
-Open **Settings**, enter a number of MB next to **Automatic downloads** (**Up to**),
-then choose **Save**. The largest value is 512 MB.
+Open **Settings**, choose **Accounts**, select an account, enter a number of MB next to
+**Automatic downloads** (**Up to**), then choose **Save**. The largest value is 512 MB.
 
 </TabItem>
 <TabItem label="CLI">

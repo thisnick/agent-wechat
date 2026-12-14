@@ -174,6 +174,7 @@ mod tests {
             original_video_material: None,
             voice: vec![],
             reuse_completed_upload: None,
+            media_group: None,
         };
         (temporary, store, core, message, plan)
     }

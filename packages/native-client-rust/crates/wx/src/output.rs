@@ -1,6 +1,7 @@
 use anyhow::Result;
 use serde_json::Value;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use wechat_api::contracts::NativeMediaGroup;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Output {
@@ -144,22 +145,23 @@ fn message_row(message: &Value) -> [String; 4] {
                 "Unknown sender"
             })
     };
+    let label = match kind {
+        Some(3) => "[Photo]",
+        Some(34) => "[Voice message]",
+        Some(43 | 62) => "[Video]",
+        Some(47) => "[Sticker]",
+        Some(wechat_core::app_subtypes::MESSAGE_TYPE) => app_message_label(message),
+        _ => "[Message text unavailable]",
+    };
     let body = message["recall"]["replacementText"]
         .as_str()
         .or_else(|| message["body"].as_str())
         .or_else(|| message["content"]["text"].as_str())
         .filter(|text| !text.trim().is_empty())
-        .unwrap_or(match kind {
-            Some(3) => "[Photo]",
-            Some(34) => "[Voice message]",
-            Some(43 | 62) => "[Video]",
-            Some(47) => "[Sticker]",
-            Some(wechat_core::app_subtypes::MESSAGE_TYPE) => app_message_label(message),
-            _ => "[Message text unavailable]",
-        });
+        .map_or_else(|| media_group_label(message, label), str::to_owned);
     let body = match upload_size(message) {
         Some(size) => format!("{body} ({})", format_size(size)),
-        None => body.to_owned(),
+        None => body,
     };
     let id = message["id"]
         .as_str()
@@ -178,6 +180,21 @@ fn message_row(message: &Value) -> [String; 4] {
         one_line(timestamp.as_deref().unwrap_or("—")),
         id,
     ]
+}
+
+/// `label` with the size of the group of photos and videos the message was
+/// sent in, such as `[Photo, group of 3]`. Only photos, videos and recalled
+/// members carry a group, and a recalled one always has a body.
+fn media_group_label(message: &Value, label: &str) -> String {
+    let Ok(group) = serde_json::from_value::<NativeMediaGroup>(message["mediaGroup"].clone())
+    else {
+        return label.to_owned();
+    };
+    let name = label.trim_start_matches('[').trim_end_matches(']');
+    match group.count {
+        0 => format!("[{name}, group]"),
+        count => format!("[{name}, group of {count}]"),
+    }
 }
 
 /// The size of the file an upload notice announces, from its summary.
@@ -501,6 +518,26 @@ mod tests {
         let text = serde_json::json!({"type":49,"appMessageType":6,"body":"[File] q3.pdf"});
         assert_eq!(body(text), "[File] q3.pdf");
         assert_eq!(body(serde_json::json!({"type":49})), "[Shared content]");
+    }
+
+    #[test]
+    fn grouped_photos_and_videos_print_their_group_size() {
+        let body = |message: Value| message_row(&message)[1].clone();
+        let group = serde_json::json!({"id":"g","count":3,"type":1});
+        assert_eq!(
+            body(serde_json::json!({"type":3,"body":null,"mediaGroup":group})),
+            "[Photo, group of 3]"
+        );
+        assert_eq!(
+            body(
+                serde_json::json!({"type":43,"body":null,"mediaGroup":{"id":"g","count":0,"type":0}})
+            ),
+            "[Video, group]"
+        );
+        assert_eq!(body(serde_json::json!({"type":3,"body":null})), "[Photo]");
+        let recalled =
+            serde_json::json!({"type":10000,"body":"[Message recalled]","mediaGroup":group});
+        assert_eq!(body(recalled), "[Message recalled]");
     }
 
     #[test]

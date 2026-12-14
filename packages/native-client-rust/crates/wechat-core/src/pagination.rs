@@ -47,6 +47,8 @@ struct View {
     message_threads: BTreeMap<String, String>,
 }
 const MAX_ITEMS: usize = 100_000;
+#[path = "message_pages.rs"]
+mod message_pages;
 // Large history exports need a bounded window longer than an interactive read.
 const VIEW_SECONDS: i64 = 30 * 60;
 
@@ -60,14 +62,7 @@ impl Core {
         let reader = self.profile_reader_owned(account)?;
         let own = self.profile_username(account)?;
         let mut member = self
-            .catalog_rows(
-                account,
-                "members",
-                Some(group),
-                &reader,
-                own.as_deref(),
-                None,
-            )?
+            .catalog_rows(account, "members", Some(group), &reader, own.as_deref())?
             .into_iter()
             .find(|m| m["username"] == username);
         if let Some(member) = member.as_mut() {
@@ -128,7 +123,7 @@ impl Core {
         let reader = self.profile_reader_owned(account)?;
         let own = self.profile_username(account)?;
         let mut item = self
-            .catalog_rows(account, kind, None, &reader, own.as_deref(), None)?
+            .catalog_rows(account, kind, None, &reader, own.as_deref())?
             .into_iter()
             .find(|r| r["id"] == id)
             .context(codes::NOT_FOUND)?;
@@ -182,30 +177,23 @@ impl Core {
         if !(1..=200).contains(&limit) {
             bail!(codes::INVALID_REQUEST);
         }
-        let selected = if kind == "messages" {
-            q.cursor
-                .as_deref()
-                .map(|cursor| {
-                    let (_, view, _, start) =
-                        self.pagination_continuation(account, &query, cursor)?;
-                    view.ids
-                        .iter()
-                        .skip(start)
-                        .take(limit)
-                        .map(|id| {
-                            let peer = subject
-                                .or_else(|| view.message_threads.get(id).map(String::as_str))
-                                .context(codes::INVALID_CURSOR)?;
-                            Ok((id.clone(), peer.to_owned()))
-                        })
-                        .collect::<Result<Vec<_>>>()
-                })
-                .transpose()?
-        } else {
-            None
+        let continuation = match q.cursor.as_deref() {
+            Some(cursor) if kind == "messages" => {
+                let (_, view, _, start) = self.pagination_continuation(account, &query, cursor)?;
+                Some((view, start))
+            }
+            _ => None,
         };
         let reader = self.profile_reader_owned(account)?;
         let own = self.profile_username(account)?;
+        // A page of one chat runs on to the end of a group of photos and videos.
+        let group_pages = subject.is_some() && q.search.is_none() && q.thread_kind.is_none();
+        let selected = continuation
+            .map(|(view, start)| {
+                Self::continued_message_ids((&view, start), subject, limit, group_pages, &reader)
+            })
+            .transpose()?;
+        let mut size = selected.as_ref().map_or(limit, Vec::len);
         // A continuation resolves retained IDs against the current generation.
         // New arrivals and renames cannot change the original view membership.
         let rows = if let Some(ids) = selected {
@@ -261,17 +249,14 @@ impl Core {
             // An unfiltered first page needs the full membership/order, but
             // only its delivered rows need content and recall normalization.
             // Search still requires every normalized body for matching.
-            let message_limit =
-                (kind == "messages" && q.search.is_none() && q.thread_kind.is_none())
-                    .then_some(limit);
-            self.catalog_rows(
-                account,
-                kind,
-                subject,
-                &reader,
-                own.as_deref(),
-                message_limit,
-            )?
+            if kind == "messages" && q.search.is_none() && q.thread_kind.is_none() {
+                let (rows, first_size) =
+                    self.first_message_rows(account, subject, &reader, own.as_deref(), limit)?;
+                size = first_size;
+                rows
+            } else {
+                self.catalog_rows(account, kind, subject, &reader, own.as_deref())?
+            }
         };
         let rows = if kind == "contacts" && (relation != "all" || q.blocked.is_some()) {
             rows.into_iter()
@@ -293,7 +278,7 @@ impl Core {
         };
         let metadata = json!({"sourceGeneration":reader.generation(),"coverage":reader.coverage(),"order":rows.iter().map(|r|r["id"].clone()).collect::<Vec<_>>()});
         let keys = search_keys(kind, q.search.as_deref(), q.cursor.is_some(), &reader)?;
-        let mut page = self.paginate_values(account, &query, q, rows, metadata, &keys)?;
+        let mut page = self.paginate_view(account, &query, q, rows, metadata, &keys, size)?;
         if kind == "threads" {
             self.thread_summaries(
                 account,
@@ -331,6 +316,21 @@ impl Core {
         if !(1..=200).contains(&limit) {
             bail!(codes::INVALID_REQUEST);
         }
+        self.paginate_view(account, query, q, rows, metadata, search_keys, limit)
+    }
+    /// One page of `size` items from the view of `rows`, or from the view
+    /// `q.cursor` continues.
+    #[allow(clippy::too_many_arguments)]
+    fn paginate_view(
+        &self,
+        account: &str,
+        query: &str,
+        q: &CatalogQuery,
+        rows: Vec<Value>,
+        metadata: Value,
+        search_keys: &SearchKeys,
+        size: usize,
+    ) -> Result<Value> {
         let current: BTreeMap<String, Value> = rows
             .into_iter()
             .map(|item| {
@@ -396,7 +396,7 @@ impl Core {
             let id = uuid::Uuid::new_v4().to_string();
             let boundary = self.store.event_boundary(account)?;
             let expires = wechat_store::unix_seconds() + VIEW_SECONDS;
-            if view.ids.len() > limit {
+            if view.ids.len() > size {
                 let payload = self.vault.seal(
                     account,
                     &format!("pagination-view:{id}"),
@@ -409,7 +409,7 @@ impl Core {
             }
             (id, view, boundary, expires, 0)
         };
-        let end = start.saturating_add(limit).min(view.ids.len());
+        let end = start.saturating_add(size).min(view.ids.len());
         let items: Vec<_> = view.ids[start..end]
             .iter()
             .map(|id| {
@@ -442,7 +442,6 @@ impl Core {
         object.insert("viewExpiresAt".into(), json!(expires));
         Ok(result)
     }
-    #[expect(clippy::too_many_lines)]
     fn catalog_rows(
         &self,
         account: &str,
@@ -450,7 +449,6 @@ impl Core {
         subject: Option<&str>,
         reader: &ProfileReader,
         own: Option<&str>,
-        message_limit: Option<usize>,
     ) -> Result<Vec<Value>> {
         let mut result = Vec::new();
         let mut cursor = None;
@@ -462,61 +460,6 @@ impl Core {
         } else {
             BTreeMap::new()
         };
-        if let Some(limit) = message_limit {
-            let references = reader.message_references(subject, MAX_ITEMS).map_err(|e| {
-                if matches!(e, wechat_profile::ProfileError::ResourceLimit) {
-                    anyhow::anyhow!(codes::PAGINATION_CAPACITY_EXCEEDED)
-                } else {
-                    e.into()
-                }
-            })?;
-            let ids = references
-                .iter()
-                .take(limit)
-                .map(|m| m.id.clone())
-                .collect::<Vec<_>>();
-            let peers: BTreeMap<_, _> = references
-                .iter()
-                .take(limit)
-                .map(|reference| Ok((crate::message_id(&reference.id)?, reference.peer.clone())))
-                .collect::<Result<BTreeMap<_, _>>>()?;
-            let mut messages = reader.messages_by_ids(&ids, own)?;
-            for message in &mut messages {
-                message.peer = peers
-                    .get(&crate::message_id(&message.id)?)
-                    .context("history row missing from snapshot")?
-                    .clone();
-            }
-            let mut delivered = self
-                .normalize_recalled_batch(account, messages, own, reader)?
-                .map(|message| {
-                    let message = message?;
-                    Ok((
-                        message["id"]
-                            .as_str()
-                            .context("invalid message ID")?
-                            .to_owned(),
-                        message,
-                    ))
-                })
-                .collect::<Result<BTreeMap<_, _>>>()?;
-            for (offset, reference) in references.into_iter().enumerate() {
-                let id = crate::message_id(&reference.id)?;
-                let item = if offset < limit {
-                    delivered
-                        .remove(&id)
-                        .context("history row missing from snapshot")?
-                } else {
-                    json!({"id":id,"threadId":reference.peer})
-                };
-                encoded_bytes = encoded_bytes.saturating_add(serde_json::to_vec(&item)?.len());
-                if encoded_bytes > 32 * 1024 * 1024 {
-                    bail!(codes::PAGINATION_CAPACITY_EXCEEDED);
-                }
-                result.push(item);
-            }
-            return Ok(result);
-        }
         loop {
             let q = ListQuery {
                 limit: Some(200),

@@ -386,84 +386,30 @@ pub fn file_send_request_with_reservation(
     fields.extend([p::uint(9, 0), p::uint(10, 0), p::uint(11, 2)]);
     p::message(&fields)
 }
-/// Build a submission for the uploaded image copies, including an original when present.
-pub fn image_send_request(
-    state: &AccountState,
-    destination: &str,
-    client_id: &str,
-    image: &UploadedImage,
-) -> Result<Vec<u8>> {
-    clean(destination, 512)?;
-    clean(client_id, 4096)?;
-    if let Some(original) = &image.original {
-        descriptor(original, MediaQuality::Original)?;
-        ensure!(
-            original.descriptor.aes_key == image.standard.descriptor.aes_key,
-            "Image main variants require one shared key"
-        );
-    }
-    descriptor(&image.standard, MediaQuality::Standard)?;
-    descriptor(&image.thumbnail, MediaQuality::Thumbnail)?;
-    let main = image.original.as_ref().unwrap_or(&image.standard);
-    let original_id = image
-        .original
-        .as_ref()
-        .map(|v| v.descriptor.file_id.as_bytes())
-        .unwrap_or(&[]);
-    let original_bytes = image
-        .original
-        .as_ref()
-        .map(|v| v.plaintext_bytes)
-        .unwrap_or(0);
-    let thumbnail = &image.thumbnail;
-    let width = thumbnail
-        .width
-        .ok_or_else(|| anyhow::anyhow!("Missing thumbnail width"))?;
-    let height = thumbnail
-        .height
-        .ok_or_else(|| anyhow::anyhow!("Missing thumbnail height"))?;
-    ensure!(
-        width > 0 && width <= 8192 && height > 0 && height <= 8192,
-        "Invalid thumbnail dimensions"
-    );
-    let sk = |s: &[u8]| p::bytes(1, s);
-    p::message(&[
-        p::bytes(1, &base_request(&state.device, state.uin, 0)?),
-        p::bytes(2, &sk(client_id.as_bytes())),
-        p::bytes(3, &sk(state.own_username.as_bytes())),
-        p::bytes(4, &sk(destination.as_bytes())),
-        p::uint(5, thumbnail.plaintext_bytes as u64),
-        p::uint(6, 0),
-        p::uint(7, thumbnail.plaintext_bytes as u64),
-        p::bytes(8, &p::buffer(&[])),
-        p::uint(9, 3),
-        p::uint(11, u64::from(image.original.is_some())),
-        p::int32(12, 2),
-        p::int32(13, 0),
-        p::bytes(15, original_id),
-        p::bytes(16, image.standard.descriptor.file_id.as_bytes()),
-        p::bytes(17, hex::encode(&main.descriptor.aes_key).as_bytes()),
-        p::int32(18, 1),
-        p::int32(19, original_bytes as i32),
-        p::int32(20, image.standard.plaintext_bytes as i32),
-        p::bytes(21, thumbnail.descriptor.file_id.as_bytes()),
-        p::int32(22, thumbnail.plaintext_bytes as i32),
-        p::int32(23, height as i32),
-        p::int32(24, width as i32),
-        p::bytes(25, hex::encode(&thumbnail.descriptor.aes_key).as_bytes()),
-        p::bytes(27, hex32(&main.md5)?.as_bytes()),
-        p::uint(28, 0),
-        p::uint(30, 0),
-        p::uint(36, 0),
-        p::uint(41, 0),
-    ])
-}
+#[path = "image_request.rs"]
+mod images;
+pub(crate) use images::image_request;
+pub use images::image_send_request;
+#[path = "media_group.rs"]
+mod group;
+pub use group::MediaGroup;
+
 pub fn video_send_request(
     state: &AccountState,
     destination: &str,
     client_id: &str,
     video: &UploadedVideo,
     play_seconds: u32,
+) -> Result<Vec<u8>> {
+    video_request(state, destination, client_id, video, play_seconds, None)
+}
+pub(crate) fn video_request(
+    state: &AccountState,
+    destination: &str,
+    client_id: &str,
+    video: &UploadedVideo,
+    play_seconds: u32,
+    group: Option<&MediaGroup>,
 ) -> Result<Vec<u8>> {
     clean(destination, 512)?;
     clean(client_id, 1024)?;
@@ -524,6 +470,10 @@ pub fn video_send_request(
             p::bytes(50, hex::encode(&original.descriptor.aes_key).as_bytes()),
             p::uint(51, u64::from(original.plaintext_bytes)),
         ]);
+    }
+    if let Some(group) = group {
+        // CGI 149 field 58 (`0x69e5cfb`, serializer `0x7d09676` in Linux 4.1.13.26).
+        fields.push(group.request_field(58));
     }
     p::message(&fields)
 }
@@ -1223,6 +1173,28 @@ mod tests {
         assert_eq!(p::data(&fields, 49).unwrap(), b"raw-object");
         assert_eq!(p::data(&fields, 50).unwrap(), "03".repeat(16).as_bytes());
         assert_eq!(p::scalar(&fields, 51).unwrap(), 536_870_912);
+        // A set's element follows the original-video fields as field 58, wire type 2: tag
+        // (58 << 3) | 2 = 466 is varint D2 03, and the 175-byte element's length is AF 01.
+        let id = uuid::Uuid::parse_str("0f8e5d2a-6b1c-4d3e-9f40-1a2b3c4d5e6f").unwrap();
+        let group = MediaGroup::new(id, 99)
+            .unwrap()
+            .with_media_expire_at(1_797_292_800);
+        let grouped = video_request(
+            &synthetic_state(),
+            "filehelper",
+            "client",
+            &video,
+            4,
+            Some(&group),
+        )
+        .unwrap();
+        let element = b"<extcommoninfo><groupinfo><type>1</type>\
+            <id>0f8e5d2a-6b1c-4d3e-9f40-1a2b3c4d5e6f</id><count>99</count></groupinfo>\
+            <media_expire_at>1797292800</media_expire_at></extcommoninfo>";
+        assert_eq!(
+            grouped,
+            [&request[..], &[0xd2, 0x03, 0xaf, 0x01], element].concat()
+        );
         let xml = local_video_xml(&video, 4).unwrap();
         for expected in [
             "cdnvideourl=\"normal-object\"",
@@ -1288,6 +1260,27 @@ mod tests {
         let fields = p::decode(&raw).unwrap();
         assert_eq!(p::scalar(&fields, 11).unwrap(), 0);
         assert_eq!(p::data(&fields, 15).unwrap(), b"");
+        assert!(p::data(&fields, 56).is_err());
+        // A set's element follows the request's last field as field 56, wire type 2. The tag and
+        // length bytes are written out by hand: (56 << 3) | 2 = 450 is varint C2 03 and the
+        // 129-byte element's length is varint 81 01.
+        let id = uuid::Uuid::parse_str("0f8e5d2a-6b1c-4d3e-9f40-1a2b3c4d5e6f").unwrap();
+        let group = MediaGroup::new(id, 3).unwrap();
+        let grouped = image_request(
+            &synthetic_state(),
+            "filehelper",
+            "client",
+            &image,
+            Some(&group),
+        )
+        .unwrap();
+        let element = b"<extcommoninfo><groupinfo><type>1</type>\
+            <id>0f8e5d2a-6b1c-4d3e-9f40-1a2b3c4d5e6f</id><count>3</count></groupinfo>\
+            </extcommoninfo>";
+        assert_eq!(
+            grouped,
+            [&raw[..], &[0xc2, 0x03, 0x81, 0x01], element].concat()
+        );
         assert_eq!(p::scalar(&fields, 19).unwrap(), 0);
         assert_eq!(p::data(&fields, 16).unwrap(), b"standard-copy");
         assert_eq!(p::scalar(&fields, 20).unwrap(), 60);

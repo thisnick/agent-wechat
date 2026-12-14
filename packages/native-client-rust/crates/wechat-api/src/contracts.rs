@@ -87,6 +87,11 @@ pub struct NativeMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub recall: Option<NativeRecallInfo>,
+    /// The group of photos and videos this photo or video was sent in, which WeChat shows together
+    /// as one collage. Kept when the message is recalled. Omitted for other messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub media_group: Option<NativeMediaGroup>,
     /// `outgoing` when this account sent the message and `incoming` when someone else did. Null for
     /// system notices and when it cannot be determined.
     pub direction: Option<String>,
@@ -103,6 +108,21 @@ pub struct NativeMessage {
     /// Always an empty list today. Use the message's media routes to list its attachments.
     #[ts(type = "unknown[]")]
     pub media: Vec<Value>,
+}
+/// A group of photos and videos sent together. Each one is its own message; messages of one group
+/// share its `id` and follow each other in the chat.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeMediaGroup {
+    /// The ID every message of the group shares, as WeChat sent it.
+    pub id: String,
+    /// How many photos and videos the sender put in the group, or 0 when the message does not say.
+    /// Some of them may not have arrived, or may have been recalled.
+    pub count: u32,
+    /// WeChat's type for the group: 1 for photos and videos sent together, or 0 when the message
+    /// does not say.
+    #[serde(rename = "type")]
+    pub kind: u32,
 }
 /// Details of a recalled message.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -887,6 +907,7 @@ pub fn typescript() -> String {
         wechat_core::GroupNoteEntry::decl(),
         wechat_core::MessageSummary::decl(),
         NativeRecallInfo::decl(),
+        NativeMediaGroup::decl(),
         NativeMessage::decl(),
         wechat_core::PeerCategory::decl(),
         wechat_core::PeerNamespace::decl(),
@@ -1019,6 +1040,13 @@ pub fn typescript() -> String {
         wechat_core::media_types::MediaTransferRequest::decl(),
         wechat_core::media_types::FavoriteMediaTransferRequest::decl(),
         wechat_core::media_types::MediaSendRequest::decl(),
+        wechat_core::media_types::MediaBatchSendKind::decl(),
+        wechat_core::media_types::MediaBatchSendRequest::decl(),
+        wechat_core::media_types::MediaBatchItem::decl(),
+        wechat_core::media_types::MediaBatchResult::decl(),
+        wechat_core::media_types::MediaBatchGroup::decl(),
+        wechat_core::media_types::MediaBatchItemOutcome::decl(),
+        wechat_core::media_types::MediaBatchItemState::decl(),
         wechat_core::media_types::MediaImagePreview::decl(),
         wechat_core::media_types::MediaAsset::decl(),
         NativeMediaBatchRequest::decl(),

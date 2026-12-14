@@ -728,7 +728,10 @@ impl Core {
         reader: &'a wechat_profile::ProfileReader,
         enrich_quotes: bool,
     ) -> Result<impl Iterator<Item = Result<Value>> + 'a> {
-        ensure!(messages.len() <= 200, codes::INVALID_RECALL_QUERY);
+        ensure!(
+            messages.len() <= 200 + wechat_profile::MAX_MEDIA_GROUP_TAIL,
+            codes::INVALID_RECALL_QUERY
+        );
         let current: Vec<_> = messages
             .iter()
             .filter_map(|message| {
@@ -740,7 +743,10 @@ impl Core {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let current_markers = self.store.recalled_targets(account, &current)?;
+        let mut current_markers = BTreeSet::new();
+        for chunk in current.chunks(200) {
+            current_markers.extend(self.store.recalled_targets(account, chunk)?);
+        }
         let targets: Vec<_> = messages
             .iter()
             .filter(|_| enrich_quotes)
@@ -752,27 +758,34 @@ impl Core {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let mut recalled = self.store.recalled_targets(account, &targets)?;
+        let mut recalled = BTreeSet::new();
+        for chunk in targets.chunks(200) {
+            recalled.extend(self.store.recalled_targets(account, chunk)?);
+        }
         let missing: Vec<_> = targets
             .into_iter()
             .filter(|target| !recalled.contains(target))
             .collect();
         let payments = crate::payments::PaymentStatuses::load(reader, &messages);
-        reader.visit_messages_by_server_ids::<anyhow::Error>(&missing, own, |original| {
-            // Normal rows need no second per-target journal read. An official
-            // recall or a pending own row still uses the existing observer to
-            // retain repair/dedup evidence and exact-source recall admission.
-            let pending = original.outgoing == Some(true)
-                && matches!(original.raw_fields.get("status"), Some(wechat_profile::SqlValue::Integer(n)) if n == "7");
-            if (official_recall(&original).is_some() || pending)
-                && self.observe_profile_recall(account, &original)?.is_some()
-            {
-                if let (Some(thread), Some(server)) = (original.peer, original.server_message_id) {
-                    recalled.insert((thread, server));
+        for chunk in missing.chunks(200) {
+            reader.visit_messages_by_server_ids::<anyhow::Error>(chunk, own, |original| {
+                // Normal rows need no second per-target journal read. An official
+                // recall or a pending own row still uses the existing observer to
+                // retain repair/dedup evidence and exact-source recall admission.
+                let pending = original.outgoing == Some(true)
+                    && matches!(original.raw_fields.get("status"), Some(wechat_profile::SqlValue::Integer(n)) if n == "7");
+                if (official_recall(&original).is_some() || pending)
+                    && self.observe_profile_recall(account, &original)?.is_some()
+                {
+                    if let (Some(thread), Some(server)) =
+                        (original.peer, original.server_message_id)
+                    {
+                        recalled.insert((thread, server));
+                    }
                 }
-            }
-            Ok(())
-        })?;
+                Ok(())
+            })?;
+        }
         Ok(messages.into_iter().map(move |message| {
             let marker_absent = message.peer.as_ref().zip(message.server_message_id.as_ref())
                 .is_some_and(|(thread, server)| !current_markers.contains(&(thread.clone(), server.clone())))

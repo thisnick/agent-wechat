@@ -177,23 +177,6 @@
 .omni-action {
   white-space: nowrap;
 }
-.contact-request-dialog {
-  width: min(440px, calc(100vw - 32px));
-  max-height: 85vh;
-  overflow: auto;
-  background: var(--surface);
-  color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 24px;
-  z-index: 70;
-}
-.contact-request-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.3);
-}
-.contact-request-dialog > .modal-header {
-  margin-bottom: 20px;
-}
 .contact-remark {
   display: block;
   margin: 0 0 18px;
@@ -364,10 +347,6 @@
   align-items: center;
   gap: 6px;
 }
-.contact-detail-dialog {
-  width: min(490px, calc(100vw - 32px));
-  padding: 24px;
-}
 .contact-detail-identity {
   display: flex;
   gap: 14px;
@@ -480,9 +459,6 @@
   }
 }
 @media (max-width: 420px) {
-  .contact-detail-dialog {
-    padding: 18px;
-  }
   .contact-request-actions {
     gap: 6px;
   }
@@ -512,9 +488,6 @@
 }
 
 @media (max-width: 420px) {
-  .contact-detail-dialog {
-    max-height: calc(100dvh - 24px);
-  }
   .contact-access-options label {
     font-size: 13px;
     padding: 11px 8px;

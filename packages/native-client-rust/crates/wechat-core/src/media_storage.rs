@@ -640,6 +640,10 @@ fn upload_use_with(
         let set = if done { &mut finished } else { &mut needed };
         set.extend(ids.into_iter().flatten());
     }
+    let Some(batches) = super::batch::batch_sources_in_use(store, vault, account)? else {
+        return Ok(None);
+    };
+    needed.extend(batches);
     for (source, done) in store
         .moment_post_sources_for_release(account, grace)?
         .into_iter()

@@ -349,10 +349,10 @@ export function Story() {
   );
 }
 /** Chooses the UI language; "System" follows the operating system or browser. */
-export function LanguageSelect({ className, label }: { className?: string; label?: string }) {
+export function LanguageSelect({ id, className, label }: { id?: string; className?: string; label?: string }) {
   const [preference, setPreference] = useLanguage();
   return (
-    <select className={className} aria-label={label} value={preference} onChange={(event) => setPreference(event.target.value as LanguagePreference)}>
+    <select id={id} className={className} aria-label={label} value={preference} onChange={(event) => setPreference(event.target.value as LanguagePreference)}>
       <option value="system">{t("ui.languageSystem")}</option>
       {languages.map((language) => (
         <option key={language.tag} value={language.tag} lang={language.tag}>
@@ -363,12 +363,15 @@ export function LanguageSelect({ className, label }: { className?: string; label
   );
 }
 
-export function Welcome({ children, simulator }: { children: ReactNode; simulator: boolean }) {
+export function Welcome({ children, simulator, topActions }: { children: ReactNode; simulator: boolean; topActions?: ReactNode }) {
   return (
     <main className="onboarding-shell">
       <Story />
       <section className="onboarding-main">
-        <header className="onboarding-top">{simulator && <span className="demo-tag">{t("ui.simulator")}</span>}</header>
+        <header className="onboarding-top">
+          {simulator ? <span className="demo-tag">{t("ui.simulator")}</span> : topActions ? <span /> : null}
+          {topActions}
+        </header>
         <div className="onboarding-center">{children}</div>
         <footer className="onboarding-footer">
           <span className="connection-location">

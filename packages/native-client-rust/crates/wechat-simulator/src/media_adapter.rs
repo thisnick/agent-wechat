@@ -230,7 +230,7 @@ pub(super) fn submit(
     input: MediaSubmission<'_>,
 ) -> Result<MediaSendResult> {
     let own = format!("sim_{}", session.account);
-    let (message_type, content, voice) = match input.body {
+    let (message_type, mut content, voice) = match input.body {
         MediaBody::File {
             upload,
             reservation,
@@ -270,6 +270,13 @@ pub(super) fn submit(
             )
         }
     };
+    if let Some(group) = input.group {
+        // WeChat stores a set's `<extcommoninfo>` inside `<msg>`, after the media element.
+        let end = content
+            .rfind("</msg>")
+            .context("unsupported_simulator_operation")?;
+        content.insert_str(end, &group.to_string());
+    }
     let reply: SendReply = upstream.rpc(&Request::Media {
         session,
         request: MediaRequest::Submit {

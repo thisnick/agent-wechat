@@ -103,6 +103,7 @@ payloads! {
     "MediaTransferRequest" => wechat_core::MediaTransferRequest,
     "FavoriteMediaTransferRequest" => wechat_core::FavoriteMediaTransferRequest,
     "MediaSendRequest" => wechat_core::MediaSendRequest,
+    "MediaBatchSendRequest" => wechat_core::MediaBatchSendRequest,
     "StickerSendRequest" => wechat_core::StickerSendRequest,
     "ShareSendRequest" => wechat_core::ShareSendRequest,
     "ContactCardSendRequest" => wechat_core::ContactCardSendRequest,

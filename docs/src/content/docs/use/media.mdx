@@ -61,6 +61,44 @@ The TypeScript SDK's `client.upload` and `client.sendMedia` do the same two step
 </TabItem>
 </Tabs>
 
+## Send several photos and videos
+
+Send 2 to 99 images and videos to one chat in one go. They go out one after another in the order you give, each as its own message. To have WeChat show three or more of them together as one set, as its "show photos merged after sending" option does, send them as a set.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+Repeat `--image` and `--video`, and add `--as-set` to show them as one set:
+
+```bash
+wx messages send filehelper --image ./1.jpg --video ./2.mp4 --image ./3.jpg \
+  --as-set --wait 3600
+```
+
+`--image-quality` and `--video-quality` apply to every image or video in the send.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+Upload each file, then send them together with `kind` `media_batch`:
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -H 'Idempotency-Key: trip-photos' \
+  -d '{"kind":"media_batch","threadId":"filehelper","asSet":true,"items":[
+        {"kind":"image","sourceId":"SOURCE_1"},
+        {"kind":"video","sourceId":"SOURCE_2"},
+        {"kind":"image","sourceId":"SOURCE_3"}]}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+The send returns one `send_batch` job. Its `result.items` shows each item's state and message. The TypeScript SDK's `client.sendMediaBatch` sends the same request.
+
+</TabItem>
+</Tabs>
+
+If an item fails, the rest are still sent and the job ends `partial`. Retrying the job (`wx media-jobs retry JOB_ID`) sends again only the items that failed or were cancelled, in the same set. An item whose outcome is unknown is never sent again; check the chat first.
+
 ## Limits
 
 | Kind | Maximum source size |

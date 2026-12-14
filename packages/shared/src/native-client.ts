@@ -26,6 +26,7 @@ import type {
   LoginRequest,
   MediaAsset,
   NativeMediaAssets,
+  MediaBatchSendRequest,
   MediaJob,
   MediaSendRequest,
   MediaTransferRequest,
@@ -876,6 +877,17 @@ export class NativeWeChatClient extends NativeSocialMethods {
     return this.stickerSubmission(accountId, "sends", "POST", input, key, undefined, signal);
   }
   sendMedia(accountId: string, input: MediaSendRequest, key: string): Promise<MediaJob> {
+    return this.sendMediaJob(accountId, input, key);
+  }
+  /**
+   * Send 2 to 99 uploaded images and videos to one chat, one after another, as a `send_batch` job. With `asSet`
+   * (at least 3 items) WeChat shows them together as one set. The job ends `partial` when some items failed;
+   * retrying it sends again only the items that can be retried. Reuse the key after timeouts.
+   */
+  sendMediaBatch(accountId: string, input: Omit<MediaBatchSendRequest, "kind">, key: string): Promise<MediaJob> {
+    return this.sendMediaJob(accountId, { ...input, kind: "media_batch" }, key);
+  }
+  private sendMediaJob(accountId: string, input: MediaSendRequest | MediaBatchSendRequest, key: string): Promise<MediaJob> {
     if (!key || /[\r\n]/.test(key)) throw new Error("An idempotency key is required");
     return this.request(`v1/accounts/${id(accountId)}/sends`, { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(input) });
   }

@@ -15,6 +15,7 @@ import type { Connection } from "./connection.ts";
 import { readableError } from "./session.ts";
 import { t } from "./i18n.ts";
 import { Button, CloseButton, Icon } from "./ui.tsx";
+import { Dialog } from "./primitives/dialog.tsx";
 import { ModalHeader } from "./primitives/modal-header.tsx";
 import { StickerJobError, waitStickerJob } from "./sticker-jobs.ts";
 import { loadStickerPreview, loadStickerTileAsset } from "./sticker-tile-media.ts";
@@ -1094,6 +1095,7 @@ export function StickerPicker({ connection, account, enabled, stage }: Props) {
         <StickerModal
           className="sticker-import-modal"
           label={t("stickers.addToSaved")}
+          closeDisabled={busy}
           close={() => {
             if (!busy) closeImports();
           }}
@@ -1352,33 +1354,26 @@ function StickerSlider({ id, label, min, max, step = 1, value, text, valueText, 
 function StickerModal({
   label,
   close,
+  closeDisabled = false,
   children,
   onDrop,
   className,
 }: {
   label: string;
   close: () => void;
+  closeDisabled?: boolean;
   children: React.ReactNode;
   onDrop?: (event: DragEvent) => void;
   className?: string;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-    return () => ref.current?.close();
-  }, []);
-  return createPortal(
-    <dialog
-      ref={ref}
+  return (
+    <Dialog
       className={`sticker-modal${className ? ` ${className}` : ""}`}
-      aria-label={label}
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) close();
-      }}
+      size="lg"
+      padded={false}
+      label={label}
+      closeDisabled={closeDisabled}
+      onClose={close}
       onDragOver={(event) => {
         if (onDrop) {
           event.preventDefault();
@@ -1388,7 +1383,6 @@ function StickerModal({
       onDrop={onDrop}
     >
       <div className="sticker-modal-body">{children}</div>
-    </dialog>,
-    document.body,
+    </Dialog>
   );
 }

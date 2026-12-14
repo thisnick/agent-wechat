@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
 import { isFavoritableMessage, type NativeMessage } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
@@ -16,6 +15,7 @@ import { prefillFromMessage } from "./moments/moment-composer-state.ts";
 import { messageSummary } from "./thread-preview.ts";
 import { emojiText } from "./emoji-text.ts";
 import { Button, Icon } from "./ui.tsx";
+import { Dialog } from "./primitives/dialog.tsx";
 import { ModalHeader } from "./primitives/modal-header.tsx";
 import { useDismissableLayer } from "./use-dismissable-layer.ts";
 import { waitStickerJob } from "./stickers.tsx";
@@ -258,41 +258,30 @@ function RecallButton({ message, connection }: { message: NativeMessage; connect
 }
 
 function RecallConfirmation({ message, close, confirm }: { message: NativeMessage; close: () => void; confirm: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const heading = useId();
   const description = useId();
-  useEffect(() => {
-    const target = dialog.current;
-    const focused = document.activeElement;
-    target?.showModal();
-    return () => {
-      target?.close();
-      if (focused instanceof HTMLElement && focused.isConnected) focused.focus();
-    };
-  }, []);
-  return createPortal(
-    <dialog
-      ref={dialog}
+  return (
+    <Dialog
       className="modal recall-confirm"
-      aria-labelledby={heading}
-      aria-describedby={description}
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
+      size="sm"
+      labelledBy={heading}
+      describedBy={description}
+      initialFocusRef={cancelRef}
+      closeOnBackdrop={false}
+      onClose={close}
     >
       <ModalHeader title={t("messageActions.recallMessage")} titleId={heading} />
       <p id={description}>{t("messageActions.canTUndone")}</p>
       <blockquote className="recall-preview">{emojiText(messageSummary(message, t("messageActions.you")).text).slice(0, 240)}</blockquote>
       <div className="recall-confirm-actions">
-        <button className="secondary" autoFocus onClick={close}>
+        <button ref={cancelRef} className="secondary" onClick={close}>
           {t("messageActions.cancel")}
         </button>
         <button className="primary" onClick={confirm}>
           {t("messageActions.recall")}
         </button>
       </div>
-    </dialog>,
-    document.body,
+    </Dialog>
   );
 }

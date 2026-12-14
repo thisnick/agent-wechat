@@ -392,4 +392,7 @@ pub struct MediaSubmission<'a> {
     pub client_id: &'a str,
     pub created_at: u32,
     pub body: MediaBody<'a>,
+    /// The set of photos and videos this image or video belongs to. Always `None` for files and
+    /// voice notes.
+    pub group: Option<wechat_protocol::media_send::MediaGroup>,
 }

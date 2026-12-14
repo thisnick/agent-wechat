@@ -641,6 +641,7 @@ pub(crate) fn normalized_message(
     generation: &str,
 ) -> Result<Value> {
     let thread = msg.peer.clone();
+    let media_group = msg.media_group();
     let system = matches!(msg.message_type, 10000 | 10002);
     let mut text = if msg.message_type == 1 {
         msg.content.text.clone()
@@ -723,6 +724,9 @@ pub(crate) fn normalized_message(
     }
     if let Some(history) = chat_history.flatten() {
         value["chatHistory"] = serde_json::to_value(history)?;
+    }
+    if let Some(group) = media_group {
+        value["mediaGroup"] = json!({"id": group.id, "count": group.count, "type": group.kind});
     }
     Ok(value)
 }

@@ -21,6 +21,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io::Read,
 };
+#[path = "reader_messages.rs"]
+mod messages;
 #[path = "thread_previews.rs"]
 pub(crate) mod thread_previews;
 
@@ -101,6 +103,13 @@ enum CursorKey {
     },
     Message {
         time: i64,
+        database: String,
+        table: String,
+        local: i64,
+    },
+    /// One chat's messages, which are ordered by sort sequence.
+    ChatMessage {
+        sort: i64,
         database: String,
         table: String,
         local: i64,
@@ -639,104 +648,6 @@ impl ProfileReader {
         }
         Ok(out)
     }
-    /// Capture complete history membership in one pass per shard. This reads
-    /// only IDs/timestamps; callers resolve delivered content with
-    /// `messages_by_ids` against this same snapshot. No state is cached across
-    /// snapshots, and incompatible message tables remain errors.
-    pub fn message_references(
-        &self,
-        chat: Option<&str>,
-        max_items: usize,
-    ) -> Result<Vec<MessageReference>> {
-        if max_items == 0 || max_items > 100_000 {
-            return Err(ProfileError::InvalidQuery);
-        }
-        if let Some(chat) = chat {
-            validate_name(chat)?;
-        }
-        let target = chat.map(|s| format!("Msg_{:x}", Md5::digest(s.as_bytes())));
-        let mut names: BTreeSet<String> = self.labels()?.into_keys().collect();
-        if let Some(chat) = chat {
-            names.insert(chat.to_owned());
-        }
-        let mut records = Vec::new();
-        let mut found = false;
-        for db in self
-            .snapshot
-            .inventory
-            .iter()
-            .filter(|v| shard(&v.relative_path))
-        {
-            if db.state != DatabaseState::Readable {
-                continue;
-            }
-            let schema = self
-                .schemas
-                .iter()
-                .find(|s| s.database == db.relative_path)
-                .ok_or(ProfileError::InvalidMetadata)?;
-            let c = self.snapshot.open(&db.relative_path)?;
-            names.extend(name_map(&c)?.into_values());
-            for table in schema.tables.iter().filter(|t| {
-                message_table(&t.name)
-                    && target
-                        .as_ref()
-                        .is_none_or(|wanted| wanted.eq_ignore_ascii_case(&t.name))
-            }) {
-                require_message_columns(table, &db.relative_path)?;
-                found = true;
-                let sql = format!(
-                    "SELECT local_id,create_time FROM {} LIMIT ?1",
-                    quote_identifier(&table.name)
-                );
-                let mut statement = c.prepare(&sql)?;
-                let mut rows = statement.query([max_items + 1 - records.len()])?;
-                while let Some(row) = rows.next()? {
-                    let local: i64 = row.get(0)?;
-                    let time: i64 = row.get(1)?;
-                    records.push((time, db.relative_path.clone(), table.name.clone(), local));
-                    if records.len() > max_items {
-                        return Err(ProfileError::ResourceLimit);
-                    }
-                }
-            }
-        }
-        if !found
-            && self
-                .snapshot
-                .inventory
-                .iter()
-                .any(|d| shard(&d.relative_path) && d.state != DatabaseState::Readable)
-        {
-            return Err(ProfileError::KeyUnavailable("message shards".into()));
-        }
-        let mut hashes: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for name in names {
-            hashes
-                .entry(format!("{:x}", Md5::digest(name.as_bytes())))
-                .or_default()
-                .push(name);
-        }
-        records.sort_unstable_by(|a, b| b.cmp(a));
-        Ok(records
-            .into_iter()
-            .map(|(_, database, table, local)| {
-                let peer = hashes
-                    .get(&table[4..].to_ascii_lowercase())
-                    .filter(|v| v.len() == 1)
-                    .map(|v| v[0].clone());
-                MessageReference {
-                    id: SourceMessageId {
-                        database,
-                        table,
-                        local_id: local.to_string(),
-                    },
-                    peer,
-                }
-            })
-            .collect())
-    }
-
     /// Read the latest saved message for each requested conversation in one
     /// snapshot. One compound query per shard selects one indexed row per
     /// conversation; no point lookups or older-body decoding are needed.
@@ -861,168 +772,6 @@ impl ProfileReader {
         Ok(result)
     }
 
-    #[expect(clippy::too_many_lines)]
-    pub fn messages(&self, q: &MessageQuery) -> Result<Page<Message>> {
-        let n = limit(q.limit)?;
-        if let Some(chat) = &q.chat {
-            validate_name(chat)?;
-        }
-        if let Some(own) = &q.own_username {
-            validate_name(own)?;
-        }
-        let hash = query_hash("messages", &(&q.chat, &q.own_username, q.message_type))?;
-        let after = match decode_cursor(q.cursor.as_deref(), self.generation(), &hash)? {
-            None => None,
-            Some(CursorKey::Message {
-                time,
-                database,
-                table,
-                local,
-            }) if message_table(&table) => Some((time, database, table, local)),
-            _ => return Err(ProfileError::InvalidCursor),
-        };
-        let target = q
-            .chat
-            .as_ref()
-            .map(|s| format!("Msg_{:x}", Md5::digest(s.as_bytes())));
-        let mut all_names: BTreeSet<String> = self.labels()?.into_keys().collect();
-        for db in self
-            .snapshot
-            .inventory
-            .iter()
-            .filter(|v| shard(&v.relative_path) && v.state == DatabaseState::Readable)
-        {
-            let c = self.snapshot.open(&db.relative_path)?;
-            all_names.extend(name_map(&c)?.into_values());
-        }
-        if let Some(chat) = &q.chat {
-            all_names.insert(chat.clone());
-        }
-        let mut hashes: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for name in all_names {
-            hashes
-                .entry(format!("{:x}", Md5::digest(name.as_bytes())))
-                .or_default()
-                .push(name);
-        }
-        let mut items = Vec::new();
-        let mut found = false;
-        for db in self
-            .snapshot
-            .inventory
-            .iter()
-            .filter(|v| shard(&v.relative_path))
-        {
-            if db.state != DatabaseState::Readable {
-                continue;
-            }
-            let schema = self
-                .schemas
-                .iter()
-                .find(|s| s.database == db.relative_path)
-                .ok_or(ProfileError::InvalidMetadata)?;
-            let c = self.snapshot.open(&db.relative_path)?;
-            let names = name_map(&c)?;
-            for table in schema.tables.iter().filter(|t| {
-                message_table(&t.name)
-                    && target
-                        .as_ref()
-                        .is_none_or(|wanted| wanted.eq_ignore_ascii_case(&t.name))
-            }) {
-                let table_name = &table.name;
-                require_message_columns(table, &db.relative_path)?;
-                found = true;
-                let (max_time, equal_mode, local_bound) =
-                    if let Some((time, ref database, ref last_table, local)) = after {
-                        let cmp = (&db.relative_path, table_name).cmp(&(database, last_table));
-                        (
-                            Some(time),
-                            if cmp.is_lt() {
-                                1
-                            } else if cmp.is_gt() {
-                                -1
-                            } else {
-                                0
-                            },
-                            Some(local),
-                        )
-                    } else {
-                        (None, 0, None)
-                    };
-                let sql=format!("SELECT * FROM {} WHERE (?1 IS NULL OR create_time<?1 OR (create_time=?1 AND (?2=1 OR (?2=0 AND local_id<?3)))) AND (?4 IS NULL OR (local_type & 2147483647)=?4) ORDER BY create_time DESC,local_id DESC LIMIT ?5",quote_identifier(table_name));
-                let mut s = c.prepare(&sql)?;
-                let records = s
-                    .query_map(
-                        params![max_time, equal_mode, local_bound, q.message_type, n + 1],
-                        raw,
-                    )?
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                let peer = hashes
-                    .get(&table_name[4..].to_ascii_lowercase())
-                    .filter(|v| v.len() == 1)
-                    .map(|v| v[0].clone());
-                for r in records {
-                    let local = num(&r, "local_id").ok_or(ProfileError::InvalidMetadata)?;
-                    let signed = num(&r, "server_id");
-                    let sender = num(&r, "real_sender_id").and_then(|id| names.get(&id).cloned());
-                    let outgoing = q
-                        .own_username
-                        .as_ref()
-                        .and_then(|own| sender.as_ref().map(|s| s == own));
-                    let local_type = num(&r, "local_type").ok_or(ProfileError::InvalidMetadata)?;
-                    items.push(Message {
-                        id: SourceMessageId {
-                            database: db.relative_path.clone(),
-                            table: table_name.clone(),
-                            local_id: local.to_string(),
-                        },
-                        server_message_id: signed
-                            .filter(|v| *v != 0)
-                            .map(|v| (v as u64).to_string()),
-                        server_id_signed: signed.map(|n| n.to_string()),
-                        peer: peer.clone(),
-                        sender,
-                        outgoing,
-                        message_type: local_type & 0x7fff_ffff,
-                        local_type: local_type.to_string(),
-                        create_time: num(&r, "create_time").ok_or(ProfileError::InvalidMetadata)?,
-                        sort_seq: num(&r, "sort_seq").map(|n| n.to_string()),
-                        content: decode(
-                            &r,
-                            "message_content",
-                            "WCDB_CT_message_content",
-                            self.snapshot.options.max_blob_bytes,
-                        )?,
-                        source: decode(
-                            &r,
-                            "source",
-                            "WCDB_CT_source",
-                            self.snapshot.options.max_blob_bytes,
-                        )?,
-                        raw_fields: r,
-                    });
-                }
-                items.sort_by(|a, b| message_order(b).cmp(&message_order(a)));
-                items.truncate(n + 1);
-            }
-        }
-        if !found
-            && self
-                .snapshot
-                .inventory
-                .iter()
-                .any(|d| shard(&d.relative_path) && d.state != DatabaseState::Readable)
-        {
-            return Err(ProfileError::KeyUnavailable("message shards".into()));
-        }
-        self.page(items, n, &hash, |v| CursorKey::Message {
-            time: v.create_time,
-            database: v.id.database.clone(),
-            table: v.id.table.clone(),
-            local: v.id.local_id.parse().unwrap_or(0),
-        })
-    }
-
     /// Read one source-qualified observation without paging through history.
     /// Resolve sender numbers only through this database's own Name2Id map.
     pub fn message(&self, id: &SourceMessageId, own_username: Option<&str>) -> Result<Message> {
@@ -1035,15 +784,15 @@ impl ProfileReader {
         self.message_from_connection(&c, id, own_username, &labels, &names)
     }
 
-    /// Resolve at most one page without decoding unrelated history. Missing rows
-    /// are omitted; unreadable databases and incompatible records remain errors.
-    /// Source-qualified IDs preserve each shard's own sender namespace.
+    /// Resolve at most one page (up to `200 + MAX_MEDIA_GROUP_TAIL` IDs) without
+    /// decoding unrelated history. Missing rows are omitted; unreadable databases and
+    /// incompatible records remain errors. Source-qualified IDs keep each shard's sender space.
     pub fn messages_by_ids(
         &self,
         ids: &[SourceMessageId],
         own_username: Option<&str>,
     ) -> Result<Vec<Message>> {
-        if ids.len() > 200 {
+        if ids.len() > 200 + crate::MAX_MEDIA_GROUP_TAIL {
             return Err(ProfileError::InvalidQuery);
         }
         if ids.is_empty() {
@@ -1348,6 +1097,18 @@ impl ProfileReader {
                 None
             }
         };
+        self.message_record(r, id, peer, own_username, names)
+    }
+
+    /// Build a message from its row, its chat and the shard's sender names.
+    fn message_record(
+        &self,
+        r: RawFields,
+        id: &SourceMessageId,
+        peer: Option<String>,
+        own_username: Option<&str>,
+        names: &BTreeMap<i64, String>,
+    ) -> Result<Message> {
         let signed = num(&r, "server_id");
         let sender = num(&r, "real_sender_id").and_then(|n| names.get(&n).cloned());
         let outgoing = own_username.and_then(|own| sender.as_ref().map(|s| s == own));
