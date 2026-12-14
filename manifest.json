@@ -1,0 +1,30 @@
+[
+  {
+    "name": "media-set-send",
+    "description": "Staging three photos and videos with Send as a set, sending them as a borderless collage in chat, and opening one in the carousel.",
+    "viewport": "desktop",
+    "seconds": 25.9,
+    "chapters": [
+      {
+        "title": "Received media set",
+        "at": 0.721
+      },
+      {
+        "title": "Send as a set",
+        "at": 4.145
+      },
+      {
+        "title": "Open in carousel",
+        "at": 17.71
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "media-set-send.gif",
+      "mp4": "media-set-send.mp4",
+      "frames": "media-set-send-frames.png"
+    },
+    "commit": "c4c9b8f616945a615d5c17149898277245650995",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/49415570942"
+  }
+]
