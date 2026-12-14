@@ -3066,6 +3066,15 @@ impl Core {
                 &options,
             )?;
         }
+        let row = accepted_media_rows::AcceptedRow {
+            destination,
+            server_message_id,
+            message_type,
+            local_type,
+            content,
+            time,
+            outgoing_source,
+        };
         let source = if let Some(source) = wechat_profile::find_projected_message(
             &location,
             &keys,
@@ -3076,60 +3085,22 @@ impl Core {
             let existing = self
                 .profile_reader(account)?
                 .message(&source, Some(&state.own_username))?;
-            let content_matches = existing.content.text.as_deref() == Some(content)
-                || existing.content.text.as_deref().is_some_and(|stored| {
-                    crate::contact_cards::contact_card_echo_matches(
-                        i64::from(message_type),
-                        destination,
-                        existing.sender.as_deref().or(Some(&state.own_username)),
-                        stored,
-                        Some(&state.own_username),
-                        content,
-                    ) || (message_type == 48
-                        && crate::runtime::forwards::location_echo_matches(
-                            destination,
-                            existing.sender.as_deref().or(Some(&state.own_username)),
-                            stored,
-                            Some(&state.own_username),
-                            content,
-                        ))
-                        || (message_type == 49
-                            && crate::runtime::forwards::app_msg_echo_matches(
-                                destination,
-                                existing.sender.as_deref().or(Some(&state.own_username)),
-                                stored,
-                                Some(&state.own_username),
-                                content,
-                            ))
-                });
-            if self
+            let has_recall = self
                 .store
                 .recall_marker(account, destination, server_message_id)?
-                .is_none()
-                && (existing.local_type != local_type.to_string()
-                    || existing.sender.as_deref() != Some(&state.own_username)
-                    || !content_matches
-                    || outgoing_source.is_some_and(|source| {
-                        crate::mentions(existing.source.text.as_deref(), Some(&state.own_username))
-                            != crate::mentions(Some(source), Some(&state.own_username))
-                    }))
-            {
-                bail!(codes::ACCEPTED_MEDIA_IDENTITY_CONFLICT)
-            }
+                .is_some();
+            accepted_media_rows::verify_existing_accepted_row(
+                &existing,
+                &state.own_username,
+                &row,
+                has_recall,
+            )?;
             source
         } else {
             accepted_media_rows::insert_accepted_row(
                 (&location, &keys, &options),
                 &state.own_username,
-                &accepted_media_rows::AcceptedRow {
-                    destination,
-                    server_message_id,
-                    message_type,
-                    local_type,
-                    content,
-                    time,
-                    outgoing_source,
-                },
+                &row,
             )?
         };
         let recalled = if let Some(marker) =

@@ -17,6 +17,57 @@ pub(super) struct AcceptedRow<'a> {
     pub(super) outgoing_source: Option<&'a str>,
 }
 
+/// Verify an already-projected row matches the accepted outgoing send unless a recall marker
+/// already supersedes its content.
+pub(super) fn verify_existing_accepted_row(
+    existing: &wechat_profile::Message,
+    own: &str,
+    row: &AcceptedRow<'_>,
+    has_recall_marker: bool,
+) -> Result<()> {
+    if has_recall_marker {
+        return Ok(());
+    }
+    let sender = existing.sender.as_deref().or(Some(own));
+    let content_matches = existing.content.text.as_deref() == Some(row.content)
+        || existing.content.text.as_deref().is_some_and(|stored| {
+            crate::contact_cards::contact_card_echo_matches(
+                i64::from(row.message_type),
+                row.destination,
+                sender,
+                stored,
+                Some(own),
+                row.content,
+            ) || (row.message_type == 48
+                && crate::runtime::forwards::location_echo_matches(
+                    row.destination,
+                    sender,
+                    stored,
+                    Some(own),
+                    row.content,
+                ))
+                || (row.message_type == 49
+                    && crate::runtime::forwards::app_msg_echo_matches(
+                        row.destination,
+                        sender,
+                        stored,
+                        Some(own),
+                        row.content,
+                    ))
+        });
+    if existing.local_type != row.local_type.to_string()
+        || existing.sender.as_deref() != Some(own)
+        || !content_matches
+        || row.outgoing_source.is_some_and(|source| {
+            crate::mentions(existing.source.text.as_deref(), Some(own))
+                != crate::mentions(Some(source), Some(own))
+        })
+    {
+        bail!(codes::ACCEPTED_MEDIA_IDENTITY_CONFLICT)
+    }
+    Ok(())
+}
+
 /// Store `row` sent by `own`. A photo or video whose XML names a group is
 /// placed in the group and marked as a member.
 pub(super) fn insert_accepted_row(
