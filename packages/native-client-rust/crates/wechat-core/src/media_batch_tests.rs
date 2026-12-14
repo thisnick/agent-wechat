@@ -83,9 +83,9 @@ async fn a_set_sends_each_item_in_order_with_one_group() {
     let job = core
         .send_media_batch("one", "set", batch(items, true))
         .unwrap();
-    let after = wechat_protocol::wire::unix_time().unwrap();
     assert_eq!(job.kind, SEND_BATCH_KIND);
     let job = ended(&core, &job.id).await;
+    let after = wechat_protocol::wire::unix_time().unwrap();
     assert_eq!(job.state, "accepted");
     assert_eq!(job.reason, None);
     assert!(!job.retryable);
@@ -93,10 +93,14 @@ async fn a_set_sends_each_item_in_order_with_one_group() {
     let groups = groups(&cdn);
     assert_eq!(groups.len(), 3);
     let group = groups[0].expect("every item of a set carries its group");
-    assert!(groups.iter().all(|each| *each == Some(group)));
     assert_eq!(group.count(), 3);
-    let expires = group.media_expire_at().unwrap();
-    assert!((before + 14 * 86_400..=after + 14 * 86_400).contains(&expires));
+    for each in &groups {
+        let each = each.expect("every item of a set carries its group");
+        assert_eq!((each.id(), each.count()), (group.id(), 3));
+        // Each item expires 14 days after its own job was created.
+        let expires = each.media_expire_at().unwrap();
+        assert!((before + 14 * 86_400..=after + 14 * 86_400).contains(&expires));
+    }
 
     let outcome = result(&job);
     assert_eq!(
@@ -224,7 +228,10 @@ async fn retry_sends_the_cancelled_items_and_retries_a_failed_item_job() {
         "the failed item's own job is sent again"
     );
     assert_eq!(retried.attempts, 2);
-    assert!(groups(&cdn).iter().all(|group| *group == plan.media_group));
+    let set = plan.media_group.unwrap();
+    assert!(groups(&cdn)
+        .iter()
+        .all(|group| group.is_some_and(|group| group.id() == set.id() && group.count() == 3)));
     // Nothing is left to send again.
     let error = core.retry_media_job("one", &job.id).unwrap_err();
     assert!(codes::MEDIA_JOB_NOT_RETRYABLE.is(&error));
@@ -252,6 +259,12 @@ async fn a_batch_is_checked_whole_before_it_is_queued() {
     reject(
         batch(vec![one.clone(); 2], true),
         codes::MEDIA_SET_TOO_SMALL,
+    );
+    let mut quality = one.clone();
+    quality.video_quality = Some(VideoSendQuality::Original);
+    reject(
+        batch(vec![one.clone(), quality], false),
+        codes::INVALID_VIDEO_QUALITY,
     );
     let mut missing = one.clone();
     missing.source_id = "missing".into();
@@ -299,4 +312,77 @@ async fn a_running_batch_always_resumes_after_a_restart() {
             "queued"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_batch_cancelled_by_logout_is_not_sent_again() {
+    let (_dir, core, cdn, _) = connected(None, png(2));
+    core.store
+        .put_runtime("one", "desired", b"disconnected")
+        .unwrap();
+    let items = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
+    let job = core
+        .send_media_batch("one", "fenced", batch(items, true))
+        .unwrap();
+    let stamp = chrono::Utc::now().to_rfc3339();
+    core.store
+        .begin_logout(
+            &wechat_store::Operation {
+                id: "logout-test".into(),
+                account_id: "one".into(),
+                kind: "logout".into(),
+                state: "queued".into(),
+                result: json!({}),
+                created_at: stamp.clone(),
+                updated_at: stamp,
+            },
+            b"logout-epoch",
+        )
+        .unwrap();
+    let cancelled = core.media_job("one", &job.id).unwrap();
+    assert_eq!(cancelled.state, "cancelled");
+    let error = core.retry_media_job("one", &job.id).unwrap_err();
+    assert!(codes::MEDIA_JOB_NOT_RETRYABLE.is(&error), "{error:#}");
+    assert_eq!(submissions(&cdn), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_batch_asked_to_stop_is_not_paused() {
+    let (_dir, core, _cdn, _) = connected(None, png(2));
+    core.store
+        .put_runtime("one", "desired", b"disconnected")
+        .unwrap();
+    let items = (0..2).map(|n| image(&core, &format!("{n}.png"))).collect();
+    let job = core
+        .send_media_batch("one", "stop", batch(items, false))
+        .unwrap();
+    assert!(core.store.claim_media_job("one", &job.id).unwrap());
+    assert!(core.store.pause_media_batch("one", &job.id).unwrap());
+    assert_eq!(core.media_job("one", &job.id).unwrap().state, "queued");
+    // A cancel that reaches a running batch before its pause leaves it running, so the batch
+    // itself records how it ended instead of waiting queued for a claim that never comes.
+    assert!(core.store.claim_media_job("one", &job.id).unwrap());
+    core.store.cancel_media_job("one", &job.id).unwrap();
+    assert!(!core.store.pause_media_batch("one", &job.id).unwrap());
+    assert_eq!(core.media_job("one", &job.id).unwrap().state, "running");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn uploads_a_batch_may_still_send_are_kept() {
+    let (_dir, core, _cdn, _) = connected(None, png(2));
+    core.store
+        .put_runtime("one", "desired", b"disconnected")
+        .unwrap();
+    let items: Vec<_> = (0..2).map(|n| image(&core, &format!("{n}.png"))).collect();
+    let job = core
+        .send_media_batch("one", "kept", batch(items.clone(), false))
+        .unwrap();
+    let error = core.release_upload("one", &items[1].source_id).unwrap_err();
+    assert!(codes::UPLOAD_IN_USE.is(&error), "{error:#}");
+    // Once the batch ended with nothing to retry, its uploads are free again.
+    let mut row = core.store.media_job("one", &job.id).unwrap();
+    row.state = "accepted".into();
+    row.retryable = false;
+    core.store.save_media_job("one", &row).unwrap();
+    assert!(core.release_upload("one", &items[1].source_id).unwrap());
 }
