@@ -1,5 +1,22 @@
 # @agent-wechat/desktop
 
+## 4.7.2
+
+### Patch Changes
+
+- [#1248](https://github.com/thisnick/agent-wechat/pull/1248) [`a516043`](https://github.com/thisnick/agent-wechat/commit/a5160439edca5495540eee4447f02890d4186c48) Thanks [@thisnick](https://github.com/thisnick)! - Client UI: center multi-item carousel images in the media lightbox by moving arrow-clearance padding from `react-zoom-pan-pinch`'s `.photo-stage` wrapper to `.photo-viewer-body.has-arrows`.
+
+- [#1254](https://github.com/thisnick/agent-wechat/pull/1254) [`fe8b3e3`](https://github.com/thisnick/agent-wechat/commit/fe8b3e30efd341b67390e199f90ecfedfd9fd326) Thanks [@thisnick](https://github.com/thisnick)! - Client UI: standardize icon/close button geometry (`IconButton`, `CloseButton`) and the outgoing message progress/cancel indicator (`ProgressRing`), fixing off-center and horizontally squished close buttons across pending sends, video views, composer attachments, chips, stickers, and dialogs.
+
+- [#1252](https://github.com/thisnick/agent-wechat/pull/1252) [`18029b6`](https://github.com/thisnick/agent-wechat/commit/18029b697d0bba1773543634af48e91319f664c5) Thanks [@thisnick](https://github.com/thisnick)! - Client UI: migrate the bespoke `<Icon>` SVG path map, onboarding external-link arrows, and sticker reorder arrows onto `lucide-react` while keeping `<Logo>` and the WeChat Moments aperture mark intact.
+
+- [#1253](https://github.com/thisnick/agent-wechat/pull/1253) [`fdba18e`](https://github.com/thisnick/agent-wechat/commit/fdba18ec4cfec655c283a45deefc3ad7c6b0e0b9) Thanks [@thisnick](https://github.com/thisnick)! - Client UI: standardize modal and dialog headers onto a shared `<ModalHeader>` primitive with centered 32x32 close buttons while preserving existing dialog lifecycle, focus management, and accessibility bindings.
+
+- [#1251](https://github.com/thisnick/agent-wechat/pull/1251) [`636d84c`](https://github.com/thisnick/agent-wechat/commit/636d84c699ad66856eafea7e2a4d1f92af5763d7) Thanks [@thisnick](https://github.com/thisnick)! - Client UI: standardize loading spinners onto a shared zero-dependency `<Spinner>` primitive with unified sizing, tones, ARIA status semantics, reduced-motion support, and a single `@keyframes ui-spinner-rotate` animation.
+
+- Updated dependencies [[`a516043`](https://github.com/thisnick/agent-wechat/commit/a5160439edca5495540eee4447f02890d4186c48), [`fe8b3e3`](https://github.com/thisnick/agent-wechat/commit/fe8b3e30efd341b67390e199f90ecfedfd9fd326), [`18029b6`](https://github.com/thisnick/agent-wechat/commit/18029b697d0bba1773543634af48e91319f664c5), [`fdba18e`](https://github.com/thisnick/agent-wechat/commit/fdba18ec4cfec655c283a45deefc3ad7c6b0e0b9), [`636d84c`](https://github.com/thisnick/agent-wechat/commit/636d84c699ad66856eafea7e2a4d1f92af5763d7)]:
+  - @agent-wechat/client-ui@0.15.2
+
 ## 4.7.1
 
 ### Patch Changes
