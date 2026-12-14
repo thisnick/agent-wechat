@@ -36,6 +36,17 @@ The app sends JPEG, PNG, GIF and WebP files as images, and MOV, MP4, 3GP, 3G2 an
    wx messages send filehelper --voice ./note.mp3 --wait 3600
    ```
 
+3. To show three photos together, generate one group ID and reuse it for all three sends. Wait for each photo to finish sending before starting the next.
+
+   ```bash
+   group=$(python3 -c 'import uuid; print(uuid.uuid4())')
+   wx messages send filehelper --image ./one.jpg   --image-group "$group:3" --wait 3600
+   wx messages send filehelper --image ./two.jpg   --image-group "$group:3" --wait 3600
+   wx messages send filehelper --image ./three.jpg --image-group "$group:3" --wait 3600
+   ```
+
+   Use a new lowercase UUID v4 for each group. The number after the colon is the total photo count.
+
 See the [`wx messages send` reference](/reference/cli/messages/) for every flag.
 
 </TabItem>
@@ -190,6 +201,7 @@ See the [HTTP messages reference](/reference/http/messages/) for the request and
 </Tabs>
 
 <Aside title="Good to know">
+- **Grouped photos.** The CLI accepts 3–9 photos per group. Merged display has been verified on the receiving side for 3 and 9 photos. Groups of 4–8 remain unverified.
 - **Gateways and proxies.** Their own timeouts also apply. After a lost response, inspect the job for the same idempotency key instead of sending again. See [Sends and recovery](/how-it-works/sends/).
 - **Sent is not opened.** `accepted` means WeChat accepted the message. It doesn't confirm the recipient has opened it.
 - **Temporary space.** While the daemon sends or downloads a large file, it keeps a private copy in `TMPDIR`. Leave room there for your biggest attachment.
