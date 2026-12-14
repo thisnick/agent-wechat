@@ -24,6 +24,7 @@ const requests = [],
 // Owner-only tools a read-only consultation was shown, and the host refusals it received for them.
 const restrictedListed = new Set(),
   restrictedRefusals = [];
+let restrictedAttempts = 0;
 let child,
   log = "";
 const token = "synthetic-native-token-".repeat(3);
@@ -99,6 +100,7 @@ const upstream = createServer(async (req, res) => {
       // The final checks also require that neither tool reached its implementation.
       const attempts = restricted && !toolReply ? ["conference_owner_probe", "wechat_call"].filter((name) => names.includes(name)) : [];
       for (const name of attempts) restrictedListed.add(name);
+      restrictedAttempts += attempts.length;
       if (restricted && toolReply)
         for (const message of body.messages.filter((message) => message.role === "tool")) {
           const reply = text(message.content);
@@ -313,7 +315,9 @@ try {
   assert.equal(result.calls[1].owner, true);
   assert.deepEqual(result.callControls, ["call.hangup"], "the owner consultation did not reach the call-control port");
   // Every owner-only tool shown to a restricted consultation was attempted and refused by the host.
-  if (restrictedListed.size) assert.ok(restrictedRefusals.length >= restrictedListed.size, "restricted owner-only tool attempts were not refused");
+  // A later turn in the same session repeats earlier refusals from its history, so this is a lower bound.
+  assert.ok(restrictedRefusals.length >= restrictedAttempts, "restricted owner-only tool attempts were not refused");
+  assert.ok(!log.includes("Fixture failure"), `model fixture rejected a request: ${log.slice(-2500)}`);
   assert.ok(result.calls[0].sessionKey.includes("wechat-conference:"));
   assert.equal(result.revoked, true);
   assert.equal(result.originalOwnersUnchanged, true);
@@ -334,7 +338,7 @@ try {
   );
   console.log(
     "Pinned conference Gateway passed: per-agent optional calling-tool grant, owner consultation reaches local hangup control, read-only tool rejection, agent/TTS direct and owner/read-only conference pipelines, caller/roster context, audio and interruption, group principal, revocation, normal configured model routing and unchanged saved/global owner config. No external provider, login, WeChat send or deployment.",
-    JSON.stringify({ restrictedToolsShown: [...restrictedListed], restrictedRefusals: restrictedRefusals.length }),
+    JSON.stringify({ restrictedToolsShown: [...restrictedListed], restrictedAttempts, restrictedRefusals: restrictedRefusals.length }),
   );
 } finally {
   if (child && child.exitCode === null && child.signalCode === null) {
