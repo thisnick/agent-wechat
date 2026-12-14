@@ -75,6 +75,16 @@ export function useMessageSelection({
     setSelection({ threadId: message.threadId, ids: [message.id] });
   }
 
+  function startSelectMany(targets: readonly NativeMessage[]) {
+    if (!selectedThreadId) return;
+    const ids = targets
+      .filter((message) => message.accountId === account && message.threadId === selectedThreadId && canSelect(message))
+      .slice(0, MAX_SELECTED_MESSAGES)
+      .map((message) => message.id);
+    if (ids.length === 0) return;
+    setSelection({ threadId: selectedThreadId, ids });
+  }
+
   function toggleSelect(message: NativeMessage) {
     if (!canSelect(message)) return;
     setSelection((current) => {
@@ -92,12 +102,55 @@ export function useMessageSelection({
     });
   }
 
+  function toggleSelectMany(targets: readonly NativeMessage[]) {
+    if (!selectedThreadId) return;
+    const selectable = targets.filter((message) => message.accountId === account && message.threadId === selectedThreadId && canSelect(message));
+    if (selectable.length === 0) return;
+    setSelection((current) => {
+      const existing = current && current.threadId === selectedThreadId ? current.ids : [];
+      const existingSet = new Set(existing);
+      const allSelected = selectable.every((message) => existingSet.has(message.id));
+      if (allSelected) {
+        const drop = new Set(selectable.map((message) => message.id));
+        return { threadId: selectedThreadId, ids: existing.filter((id) => !drop.has(id)) };
+      }
+      const next = [...existing];
+      for (const message of selectable) {
+        if (existingSet.has(message.id)) continue;
+        if (next.length >= MAX_SELECTED_MESSAGES) break;
+        next.push(message.id);
+      }
+      return { threadId: selectedThreadId, ids: next };
+    });
+  }
+
   function forwardOne(message: NativeMessage) {
     if (message.accountId !== account || !canForwardMessage(message)) return;
     setForwardDialog({
       sourceThreadId: message.threadId,
       messages: [message],
       initialMode: "separate",
+    });
+  }
+
+  function forwardMany(targets: readonly NativeMessage[]) {
+    if (!selectedThreadId) return;
+    const forwardable = targets.filter((message) => message.accountId === account && message.threadId === selectedThreadId && canForwardMessage(message));
+    if (forwardable.length === 0) return;
+    setForwardDialog({
+      sourceThreadId: selectedThreadId,
+      messages: forwardable,
+      initialMode: "separate",
+    });
+  }
+
+  function downloadMany(targets: readonly NativeMessage[]) {
+    if (!selectedThreadId) return;
+    const downloadable = targets.filter((message) => message.accountId === account && message.threadId === selectedThreadId && canDownloadMessage(message));
+    if (downloadable.length === 0) return;
+    setDownloadDialog({
+      sourceThreadId: selectedThreadId,
+      messages: downloadable,
     });
   }
 
@@ -133,8 +186,12 @@ export function useMessageSelection({
     forwardAttempts,
     canSelect,
     startSelect,
+    startSelectMany,
     toggleSelect,
+    toggleSelectMany,
     forwardOne,
+    forwardMany,
+    downloadMany,
     openForward,
     openDownload,
     clearSelection: () => setSelection(null),

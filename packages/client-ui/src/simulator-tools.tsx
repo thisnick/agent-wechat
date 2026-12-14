@@ -81,6 +81,25 @@ export function SimulatorTools({
             })}
           </button>
         ))}
+        <button
+          type="button"
+          disabled={!Array.isArray(state.capabilities.mediaKinds) || !state.capabilities.mediaKinds.includes("image")}
+          onClick={() =>
+            void simulate({
+              op: "receive_media_group",
+              peer: state.selected || "sim_mei",
+              items: [
+                { kind: "image", art: "sunset" },
+                { kind: "video", art: "forest" },
+                { kind: "image", art: "coffee" },
+                { kind: "image", art: "harbor" },
+                { kind: "image", art: "autumn" },
+              ],
+            })
+          }
+        >
+          {t("main.receiveMediaSet")}
+        </button>
         <button onClick={() => void simulate({ op: "send_fault", fault: "reject" })}>{t("main.rejectNextSend")}</button>
         <button
           onClick={() =>

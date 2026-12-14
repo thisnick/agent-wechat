@@ -257,7 +257,7 @@ function RecallButton({ message, connection }: { message: NativeMessage; connect
   );
 }
 
-function RecallConfirmation({ message, close, confirm }: { message: NativeMessage; close: () => void; confirm: () => void }) {
+export function RecallConfirmation({ message, close, confirm }: { message: NativeMessage; close: () => void; confirm: () => void }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const heading = useId();
   const description = useId();

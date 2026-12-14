@@ -2,11 +2,16 @@ import type { MediaOutbox, SendQuality } from "./media-outbox.ts";
 import { MAX_COMPOSER_ATTACHMENTS, reviewAttachments, type ReviewedAttachment, type AttachmentLimits } from "./composer-attachments.ts";
 import { t } from "./i18n.ts";
 
+export const MIN_MEDIA_SET_ITEMS = 3;
+export const MAX_MEDIA_SET_ITEMS = 99;
+
 export type StagedAttachment = ReviewedAttachment & { id: string };
 export type AttachmentDraft = {
   files: readonly StagedAttachment[];
   /** One choice for every staged image and video, as in the official client. */
   quality: SendQuality;
+  /** Send 3 or more staged photos and videos together as one set. Resets after sending. */
+  asSet: boolean;
   submission?: string;
 };
 export type AttachmentBatch = AttachmentDraft & {
@@ -14,7 +19,30 @@ export type AttachmentBatch = AttachmentDraft & {
   thread: string;
   submission: string;
 };
-const empty: AttachmentDraft = { files: [], quality: "normal" };
+export type MediaSetEligibility = {
+  mediaCount: number;
+  hasOtherFiles: boolean;
+  visible: boolean;
+  enabled: boolean;
+};
+
+/** Whether the staged files can be sent together as one photo/video set (`asSet: true`). */
+export function mediaSetEligibility(files: readonly ReviewedAttachment[]): MediaSetEligibility {
+  let mediaCount = 0;
+  let hasOtherFiles = false;
+  for (const item of files) {
+    if (item.kind === "image" || item.kind === "video") mediaCount += 1;
+    else hasOtherFiles = true;
+  }
+  return {
+    mediaCount,
+    hasOtherFiles,
+    visible: mediaCount >= MIN_MEDIA_SET_ITEMS,
+    enabled: mediaCount >= MIN_MEDIA_SET_ITEMS && mediaCount <= MAX_MEDIA_SET_ITEMS && !hasOtherFiles,
+  };
+}
+
+const empty: AttachmentDraft = { files: [], quality: "normal", asSet: false };
 const key = (account: string, thread: string) => JSON.stringify([account, thread]);
 
 /** Unsent File handles stay in memory on this connection, never in receipt storage. */
@@ -43,26 +71,45 @@ export class AttachmentDrafts {
     const reviewed = reviewAttachments(files, supported, limits);
     if (draft.files.length + reviewed.length > MAX_COMPOSER_ATTACHMENTS)
       throw new Error(t("attachmentDrafts.stageUpToFiles", { limit: MAX_COMPOSER_ATTACHMENTS }));
+    const nextFiles = [...draft.files, ...reviewed.map((item) => ({ ...item, id: crypto.randomUUID() }))];
     this.put(account, thread, {
       ...draft,
-      files: [...draft.files, ...reviewed.map((item) => ({ ...item, id: crypto.randomUUID() }))],
+      files: nextFiles,
+      asSet: draft.asSet && mediaSetEligibility(nextFiles).enabled,
     });
   }
   remove(account: string, thread: string, id: string) {
     const draft = this.get(account, thread);
     if (draft.submission) return;
     const files = draft.files.filter((item) => item.id !== id);
-    this.put(account, thread, files.length ? { ...draft, files } : undefined);
+    this.put(
+      account,
+      thread,
+      files.length
+        ? {
+            ...draft,
+            files,
+            asSet: draft.asSet && mediaSetEligibility(files).enabled,
+          }
+        : undefined,
+    );
   }
   quality(account: string, thread: string, quality: SendQuality) {
     const draft = this.get(account, thread);
     if (!draft.submission && draft.files.length) this.put(account, thread, { ...draft, quality });
+  }
+  asSet(account: string, thread: string, value: boolean) {
+    const draft = this.get(account, thread);
+    if (draft.submission || !draft.files.length) return;
+    if (value && !mediaSetEligibility(draft.files).enabled) return;
+    this.put(account, thread, { ...draft, asSet: value });
   }
   claim(account: string, thread: string): AttachmentBatch | null {
     const draft = this.get(account, thread);
     if (!draft.files.length || draft.submission) return null;
     const batch = {
       ...draft,
+      asSet: draft.asSet && mediaSetEligibility(draft.files).enabled,
       account,
       thread,
       submission: crypto.randomUUID(),
@@ -80,6 +127,7 @@ export class AttachmentDrafts {
         : {
             files: batch.files,
             quality: batch.quality,
+            asSet: batch.asSet && mediaSetEligibility(batch.files).enabled,
           },
     );
     return true;
@@ -90,7 +138,12 @@ export class AttachmentDrafts {
   }
 }
 
-/** Each selected file gets its own existing outbox operation and receipt. */
-export async function sendAttachmentBatch(outbox: Pick<MediaOutbox, "send">, batch: AttachmentBatch) {
+/** Sends a staged draft as one `media_batch` set when `asSet` is checked, or individually otherwise. */
+export async function sendAttachmentBatch(outbox: Pick<MediaOutbox, "send"> & Partial<Pick<MediaOutbox, "sendBatch">>, batch: AttachmentBatch) {
+  if (batch.asSet && mediaSetEligibility(batch.files).enabled && outbox.sendBatch) {
+    const items = batch.files.filter((item): item is StagedAttachment & { kind: "image" | "video" } => item.kind === "image" || item.kind === "video");
+    await outbox.sendBatch(batch.thread, items, batch.quality, true);
+    return;
+  }
   for (const item of batch.files) await outbox.send(batch.thread, item.file, item.kind, batch.quality);
 }

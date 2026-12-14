@@ -136,6 +136,9 @@ export function ChatComposer({
               focusMessage();
             }}
             quality={(original) => connection.attachmentDrafts.quality(state.account!, state.selected!, original ? "original" : "normal")}
+            asSet={(value) => {
+              if (state.account && state.selected) connection.attachmentDrafts.asSet(state.account, state.selected, value);
+            }}
           />
           {attachmentSendError?.target === draftKey && (
             <p className="attachment-error" role="alert">

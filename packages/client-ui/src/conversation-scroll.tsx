@@ -14,12 +14,14 @@ export function ConversationScroll({
   history,
   leading,
   position,
+  resolveAnchorId,
 }: {
   children: ReactNode;
   searching: boolean;
   history: HistoryPage;
   leading?: ReactNode;
   position?: { cache: BrowserCache; account: string; thread: string };
+  resolveAnchorId?: (id: string) => string;
 }) {
   const showedHistory = useRef(false);
   showedHistory.current ||= history.hasMore;
@@ -31,8 +33,8 @@ export function ConversationScroll({
     );
   return (
     <MessageScroller.Provider autoScroll defaultScrollPosition="end">
-      <ScrollToQuotedMessage />
-      {position && <CachedScroll position={position} loading={history.loading} />}
+      <ScrollToQuotedMessage resolveAnchorId={resolveAnchorId} />
+      {position && <CachedScroll position={position} loading={history.loading} resolveAnchorId={resolveAnchorId} />}
       <ConversationViewport history={history} showedHistory={showedHistory.current} leading={leading}>
         {children}
       </ConversationViewport>
@@ -135,7 +137,15 @@ function ConversationViewport({
   );
 }
 
-function CachedScroll({ position, loading }: { position: { cache: BrowserCache; account: string; thread: string }; loading: boolean }) {
+function CachedScroll({
+  position,
+  loading,
+  resolveAnchorId,
+}: {
+  position: { cache: BrowserCache; account: string; thread: string };
+  loading: boolean;
+  resolveAnchorId?: (id: string) => string;
+}) {
   const { cache, account, thread } = position;
   const key = `scroll:${JSON.stringify([account, thread])}`;
   const { scrollToMessage } = useMessageScroller();
@@ -144,6 +154,8 @@ function CachedScroll({ position, loading }: { position: { cache: BrowserCache; 
   const [ready, setReady] = useState(false);
   const restoring = useRef(false);
   const latest = useRef<{ anchor: string | null; atEnd: boolean } | undefined>(undefined);
+  const resolveRef = useRef(resolveAnchorId);
+  resolveRef.current = resolveAnchorId;
   useEffect(() => {
     if (loading || ready || restoring.current) return;
     restoring.current = true;
@@ -151,7 +163,10 @@ function CachedScroll({ position, loading }: { position: { cache: BrowserCache; 
     let second = 0;
     const frame = requestAnimationFrame(() => {
       // Only restore anchors in the retained pages; never fetch history to restore a position.
-      if (saved?.atEnd === false && typeof saved.anchor === "string") scrollToMessage(saved.anchor, { align: "start", behavior: "instant" });
+      if (saved?.atEnd === false && typeof saved.anchor === "string") {
+        const anchor = resolveRef.current ? resolveRef.current(saved.anchor) : saved.anchor;
+        scrollToMessage(anchor, { align: "start", behavior: "instant" });
+      }
       second = requestAnimationFrame(() => setReady(true));
     });
     return () => {

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { NativeApiError } from "@agent-wechat/shared";
-import { MediaOutbox } from "../src/media-outbox.ts";
+import { activeBatchSuppressedIds, MediaOutbox, pendingMediaCommitted } from "../src/media-outbox.ts";
 
 const storage = () => {
   let value = [];
@@ -581,4 +581,345 @@ test("a refused retry shows why, and the send's current state", async (t) => {
   await outbox.retry("k");
   assert.equal(outbox.snapshot()[0].job.retryable, false);
   assert.ok(outbox.snapshot()[0].error);
+});
+
+const batchJob = (state = "accepted", overrides = {}) => ({
+  id: "batch-job-1",
+  accountId: "a",
+  kind: "send_batch",
+  state,
+  phase: state === "running" || state === "queued" ? "sending" : "completed",
+  retryable: false,
+  result: {
+    messageIds: state === "accepted" ? ["m1", "m2", "m3"] : [],
+    mediaGroup: { id: "g-1", count: 3 },
+    items: [
+      { index: 0, kind: "image", sourceId: "src-1", jobId: "j1", state: "accepted", serverMessageId: "s1", messageId: "m1", reason: null, retryable: false },
+      { index: 1, kind: "video", sourceId: "src-2", jobId: "j2", state: "accepted", serverMessageId: "s2", messageId: "m2", reason: null, retryable: false },
+      {
+        index: 2,
+        kind: "image",
+        sourceId: "src-3",
+        jobId: "j3",
+        state: state === "partial" ? "failed" : "accepted",
+        serverMessageId: state === "partial" ? null : "s3",
+        messageId: state === "partial" ? null : "m3",
+        reason: state === "partial" ? "upstream_failed" : null,
+        retryable: state === "partial",
+      },
+    ],
+  },
+  ...overrides,
+});
+
+const batchMediaItems = () => [
+  { file: new File(["img1"], "one.jpg", { type: "image/jpeg" }), kind: "image" },
+  { file: new File(["vid2"], "two.mp4", { type: "video/mp4" }), kind: "video" },
+  { file: new File(["img3"], "three.png", { type: "image/png" }), kind: "image" },
+];
+
+test("sendBatch uploads items, handles partial failure retry, and settles all accepted messages", async (t) => {
+  const saved = storage();
+  const uploads = [];
+  const loads = [];
+  let retries = 0;
+  let currentJob = batchJob("partial", {
+    retryable: true,
+    result: {
+      messageIds: ["m1", "m2"],
+      mediaGroup: { id: "g-1", count: 3 },
+      items: [
+        { index: 0, kind: "image", sourceId: "src-1", jobId: "j1", state: "accepted", serverMessageId: "s1", messageId: "m1", reason: null, retryable: false },
+        { index: 1, kind: "video", sourceId: "src-2", jobId: "j2", state: "accepted", serverMessageId: "s2", messageId: "m2", reason: null, retryable: false },
+        {
+          index: 2,
+          kind: "image",
+          sourceId: "src-3",
+          jobId: "j3",
+          state: "failed",
+          serverMessageId: null,
+          messageId: null,
+          reason: "upstream_failed",
+          retryable: true,
+        },
+      ],
+    },
+  });
+  const outbox = new MediaOutbox(
+    {
+      upload: async (_account, _bytes, name) => {
+        uploads.push(name);
+        return { id: `src-${uploads.length}` };
+      },
+      sendMediaBatch: async () => currentJob,
+      retryJob: async () => {
+        retries += 1;
+        currentJob = batchJob("accepted");
+        return currentJob;
+      },
+      job: async () => currentJob,
+    },
+    "a",
+    saved,
+    async (id) => void loads.push(id),
+  );
+  t.after(() => outbox.close());
+
+  await outbox.sendBatch("mei", batchMediaItems(), "original", true);
+  assert.deepEqual(uploads, ["one.jpg", "two.mp4", "three.png"]);
+  const pending = outbox.snapshot()[0];
+  assert.equal(pending.job.state, "partial");
+  assert.equal(pending.uncertain, false, "partial send_batch with known outcomes is retryable, not uncertain");
+  assert.equal(pending.batch.asSet, true);
+
+  const suppressed = activeBatchSuppressedIds(outbox.snapshot(), "mei", []);
+  assert.deepEqual([...suppressed.ids], ["m1", "m2"]);
+  assert.deepEqual([...suppressed.serverIds], ["s1", "s2"]);
+
+  await outbox.retry(pending.key);
+  assert.equal(retries, 1);
+  await eventually(() => outbox.snapshot().length === 0);
+  assert.deepEqual(loads, ["m1", "m2", "m3"]);
+  assert.deepEqual(saved.read(), []);
+});
+
+test("sendBatch needs_review stays uncertain and refuses retry", async (t) => {
+  let retries = 0;
+  let uploads = 0;
+  const outbox = new MediaOutbox(
+    {
+      upload: async () => ({ id: `src-${++uploads}` }),
+      sendMediaBatch: async () => batchJob("needs_review", { retryable: true }),
+      retryJob: async () => {
+        retries += 1;
+        return batchJob("accepted");
+      },
+    },
+    "a",
+    storage(),
+  );
+  t.after(() => outbox.close());
+
+  await outbox.sendBatch("mei", batchMediaItems(), "normal", true);
+  const pending = outbox.snapshot()[0];
+  assert.equal(pending.uncertain, true);
+  await outbox.retry(pending.key);
+  assert.equal(retries, 0);
+});
+
+test("sendBatch upload cancellation aborts before submission and leaves no receipt", async (t) => {
+  const secondUpload = deferred();
+  let uploads = 0;
+  let submissions = 0;
+  const outbox = new MediaOutbox(
+    {
+      upload: () => {
+        uploads += 1;
+        return uploads === 1 ? Promise.resolve({ id: "src-1" }) : secondUpload.promise;
+      },
+      sendMediaBatch: async () => {
+        submissions += 1;
+        return batchJob("accepted");
+      },
+    },
+    "a",
+    storage(),
+  );
+  t.after(() => outbox.close());
+
+  const sending = outbox.sendBatch("mei", batchMediaItems(), "normal", true);
+  await eventually(() => uploads === 2);
+  await outbox.cancel(outbox.snapshot()[0].key);
+  secondUpload.resolve({ id: "src-2" });
+  await sending;
+  assert.equal(submissions, 0);
+  assert.deepEqual(outbox.snapshot(), []);
+});
+
+test("uncertain sendBatch admission recovers by key across reload without re-uploading", async (t) => {
+  const saved = storage();
+  let uploads = 0;
+  let submissions = 0;
+  const lookups = [];
+  const client = {
+    upload: async () => ({ id: `src-${++uploads}` }),
+    sendMediaBatch: async () => {
+      submissions += 1;
+      throw new Error("lost response");
+    },
+    sendByKey: async (account, key) => {
+      lookups.push({ account, key });
+      return batchJob("accepted");
+    },
+  };
+  const first = new MediaOutbox(client, "a", saved);
+  await first.sendBatch("mei", batchMediaItems(), "normal", true);
+  const key = first.snapshot()[0].key;
+  assert.equal(first.snapshot()[0].uncertain, true);
+  assert.equal(uploads, 3);
+  assert.equal(submissions, 1);
+  first.close();
+
+  const reopened = new MediaOutbox(client, "a", saved);
+  t.after(() => reopened.close());
+  await eventually(() => reopened.snapshot()[0]?.job?.state === "accepted");
+  assert.deepEqual(lookups, [{ account: "a", key }]);
+  assert.equal(uploads, 3);
+  assert.equal(submissions, 1);
+});
+
+test("cancelling a partially sent batch loads already-accepted messages before dismissing", async (t) => {
+  const loads = [];
+  const running = batchJob("running");
+  const cancelled = batchJob("cancelled", {
+    result: {
+      messageIds: ["m1"],
+      mediaGroup: { id: "g-1", count: 3 },
+      items: [
+        { index: 0, kind: "image", sourceId: "src-1", jobId: "j1", state: "accepted", serverMessageId: "s1", messageId: "m1", reason: null, retryable: false },
+        {
+          index: 1,
+          kind: "video",
+          sourceId: "src-2",
+          jobId: "j2",
+          state: "cancelled",
+          serverMessageId: null,
+          messageId: null,
+          reason: "media_cancelled",
+          retryable: true,
+        },
+        {
+          index: 2,
+          kind: "image",
+          sourceId: "src-3",
+          jobId: "j3",
+          state: "cancelled",
+          serverMessageId: null,
+          messageId: null,
+          reason: "media_cancelled",
+          retryable: true,
+        },
+      ],
+    },
+  });
+  const saved = storage();
+  saved.write([
+    {
+      key: "batch-k",
+      threadId: "mei",
+      name: "one.jpg",
+      kind: "image",
+      size: 100,
+      stage: "job",
+      sourceId: "src-1",
+      batch: { asSet: true, uploadedCount: 3, items: batchMediaItems().map((x) => ({ name: x.file.name, kind: x.kind, size: x.file.size })) },
+      job: running,
+    },
+  ]);
+  const outbox = new MediaOutbox(
+    {
+      job: async () => running,
+      cancelJob: async () => cancelled,
+    },
+    "a",
+    saved,
+    async (id) => void loads.push(id),
+  );
+  t.after(() => outbox.close());
+
+  await outbox.cancel("batch-k");
+  await eventually(() => loads.length === 1);
+  assert.deepEqual(loads, ["m1"]);
+  assert.deepEqual(outbox.snapshot(), []);
+});
+
+test("pendingMediaCommitted and activeBatchSuppressedIds match per-item serverMessageIds when result.messageIds is empty", () => {
+  const acceptedWithoutIds = batchJob("accepted", {
+    result: {
+      messageIds: [],
+      mediaGroup: { id: "g-1", count: 3 },
+      items: [
+        { index: 0, kind: "image", sourceId: "src-1", jobId: "j1", state: "accepted", serverMessageId: "s1", messageId: null, reason: null, retryable: false },
+        { index: 1, kind: "video", sourceId: "src-2", jobId: "j2", state: "accepted", serverMessageId: "s2", messageId: null, reason: null, retryable: false },
+        { index: 2, kind: "image", sourceId: "src-3", jobId: "j3", state: "accepted", serverMessageId: "s3", messageId: null, reason: null, retryable: false },
+      ],
+    },
+  });
+  const entry = {
+    key: "batch-k",
+    threadId: "mei",
+    name: "one.jpg",
+    kind: "image",
+    size: 100,
+    stage: "job",
+    batch: { asSet: true, uploadedCount: 3, items: batchMediaItems().map((x) => ({ name: x.file.name, kind: x.kind, size: x.file.size })) },
+    job: acceptedWithoutIds,
+  };
+  const partialMessages = [
+    { id: "m1", serverId: "s1" },
+    { id: "m2", serverId: "s2" },
+  ];
+  assert.equal(pendingMediaCommitted(entry, partialMessages), false);
+  assert.deepEqual([...activeBatchSuppressedIds([entry], "mei", partialMessages).serverIds], ["s1", "s2", "s3"]);
+
+  const allMessages = [...partialMessages, { id: "m3", serverId: "s3" }];
+  assert.equal(pendingMediaCommitted(entry, allMessages), true);
+  assert.equal(activeBatchSuppressedIds([entry], "mei", allMessages).serverIds.size, 0);
+});
+
+test("dismissing a partial send_batch loads accepted items and retry refuses needs_review even without uncertain flag", async (t) => {
+  const loads = [];
+  let retries = 0;
+  const saved = storage();
+  saved.write([
+    {
+      key: "partial-k",
+      threadId: "mei",
+      name: "one.jpg",
+      kind: "image",
+      size: 100,
+      stage: "job",
+      sourceId: "src-1",
+      batch: { asSet: true, uploadedCount: 3, items: batchMediaItems().map((x) => ({ name: x.file.name, kind: x.kind, size: x.file.size })) },
+      job: batchJob("partial", {
+        retryable: true,
+        result: {
+          messageIds: ["m1", "m2"],
+          mediaGroup: { id: "g-1", count: 3 },
+          items: batchJob("partial").result.items,
+        },
+      }),
+    },
+    {
+      key: "review-k",
+      threadId: "mei",
+      name: "one.jpg",
+      kind: "image",
+      size: 100,
+      stage: "job",
+      sourceId: "src-1",
+      batch: { asSet: true, uploadedCount: 3, items: batchMediaItems().map((x) => ({ name: x.file.name, kind: x.kind, size: x.file.size })) },
+      job: batchJob("needs_review", { retryable: true }),
+    },
+  ]);
+  const outbox = new MediaOutbox(
+    {
+      job: async () => batchJob("needs_review"),
+      retryJob: async () => {
+        retries += 1;
+        return batchJob("running");
+      },
+    },
+    "a",
+    saved,
+    async (id) => void loads.push(id),
+  );
+  t.after(() => outbox.close());
+
+  await outbox.retry("review-k");
+  assert.equal(retries, 0);
+
+  outbox.dismiss("partial-k");
+  await eventually(() => loads.length === 2);
+  assert.deepEqual(loads, ["m1", "m2"]);
 });

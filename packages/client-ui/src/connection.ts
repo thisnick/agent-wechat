@@ -9,7 +9,7 @@ import {
 import { BrowserCache } from "./browser-cache.ts";
 import { HubSession, type Account, type PendingSend } from "./session.ts";
 import { LoginAttempt, type SavedLogin } from "./login-attempt.ts";
-import { MediaOutbox, type PendingMedia } from "./media-outbox.ts";
+import { MediaOutbox, validPendingMediaBatch, type PendingMedia } from "./media-outbox.ts";
 import { AttachmentDrafts } from "./attachment-drafts.ts";
 import { AvatarCache } from "./avatar-cache.ts";
 import { clearCardAvatars, closeCardAvatars, invalidateCardAvatar } from "./card-avatar-cache.ts";
@@ -444,7 +444,8 @@ export async function connect(
                           typeof item.key === "string" &&
                           typeof item.threadId === "string" &&
                           typeof item.name === "string" &&
-                          ["file", "image", "voice", "video"].includes(item.kind),
+                          ["file", "image", "voice", "video"].includes(item.kind) &&
+                          (item.batch === undefined || validPendingMediaBatch(item.batch)),
                       )
                       .slice(-50)
                   : [];

@@ -7,7 +7,8 @@ import { fileSize } from "./file-size.ts";
 import { t } from "./i18n.ts";
 import { MediaFrame, ProgressiveImage } from "./media-frame.tsx";
 import type { IncomingMedia } from "./media-inbox.ts";
-import type { MediaOutbox, PendingMedia } from "./media-outbox.ts";
+import { pendingMediaCommitted, type MediaOutbox, type PendingMedia } from "./media-outbox.ts";
+import { PendingBatchAttachment } from "./pending-media-batch.tsx";
 import { mediaPreviewIdentity } from "./media-preview-cache.ts";
 import {
   cachedOriginal,
@@ -54,13 +55,17 @@ export function PendingAttachments({
   useEffect(() => {
     if (newest && threadId) outbox.refresh(threadId);
   }, [outbox, newest, threadId]);
-  const visible = pending.filter((item) => item.threadId === threadId && !committed(item, messages));
+  const visible = pending.filter((item) => item.threadId === threadId && !pendingMediaCommitted(item, messages));
   if (visible.length === 0) return <>{empty}</>;
   return (
     <>
       {visible.map((item) => (
         <ConversationItem key={item.key} messageId={`pending-media:${item.key}`}>
-          <PendingAttachment item={item} outbox={outbox} />
+          {item.batch ? (
+            <PendingBatchAttachment item={item} outbox={outbox} connection={connection} messages={messages} />
+          ) : (
+            <PendingAttachment item={item} outbox={outbox} />
+          )}
         </ConversationItem>
       ))}
     </>
@@ -178,14 +183,6 @@ function LocalPreview({ url, video, name, placeholder }: { url: string; video: b
   );
 }
 
-function committed(item: PendingMedia, messages: NativeMessage[]): boolean {
-  if (item.job?.state !== "accepted") return false;
-  const ids = (item.job.result as { messageIds?: string[] })?.messageIds;
-  return Array.isArray(ids) && ids.length > 0
-    ? ids.every((id) => messages.some((message) => message.id === id))
-    : !!item.job.serverMessageId && messages.some((message) => message.serverId === item.job?.serverMessageId);
-}
-
 type AssetPreviewState = {
   url: string;
   loading: boolean;
@@ -194,7 +191,7 @@ type AssetPreviewState = {
 };
 
 /** Acquire a cached image or audio blob URL from `MediaPreviewCache` (never used for streaming video). */
-function useAssetPreview(connection: Connection, asset: MediaAsset | undefined, enabled = true): AssetPreviewState {
+export function useAssetPreview(connection: Connection, asset: MediaAsset | undefined, enabled = true): AssetPreviewState {
   const cache = connection.incomingMedia.previews;
   const readyAsset = enabled && asset && cachedVariant(asset) ? asset : undefined;
   const identity = readyAsset ? mediaPreviewIdentity(readyAsset) : "";

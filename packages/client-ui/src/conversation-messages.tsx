@@ -1,3 +1,4 @@
+import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { NativeThread } from "@agent-wechat/shared";
 import type { RequestSelection } from "./contact-requests.tsx";
 import { t } from "./i18n.ts";
@@ -5,11 +6,19 @@ import type { Connection } from "./connection.ts";
 import type { Account, HubSession, SessionState } from "./session.ts";
 import { Icon } from "./ui.tsx";
 import { PendingAttachments } from "./media.tsx";
+import { MediaCollageMessage } from "./media-collage.tsx";
+import { buildMessageAnchorMap, entryCreatedAt, entryLastCreatedAt, groupConversationMessages } from "./media-groups.ts";
+import { activeBatchSuppressedIds, type PendingMedia } from "./media-outbox.ts";
 import { messageDate as date } from "./message-time.ts";
 import type { ViewRoute } from "./routes.ts";
 import type { useMessageSelection } from "./message-selection.ts";
+import { useConversationNavigation } from "./conversation-navigation.tsx";
 import { ConversationScroll, ConversationItem } from "./conversation-scroll.tsx";
 import { Message, MessageDate, Pending, SearchResults } from "./chat-message.tsx";
+
+const NOOP_SUBSCRIBE = () => () => {};
+const EMPTY_OUTBOX: PendingMedia[] = [];
+const EMPTY_OUTBOX_SNAPSHOT = () => EMPTY_OUTBOX;
 
 /** A conversation's messages, pending sends and media, or the results of finding in it. */
 export function ConversationMessages({
@@ -41,6 +50,21 @@ export function ConversationMessages({
   openMessageSenderCard: (senderId: string, groupId?: string) => void;
   setRequestSelection: (selection: RequestSelection) => void;
 }) {
+  const navigation = useConversationNavigation();
+  const outbox = state.account ? connection.mediaOutbox(state.account) : null;
+  const pendingMedia = useSyncExternalStore(outbox ? outbox.subscribe : NOOP_SUBSCRIBE, outbox ? outbox.snapshot : EMPTY_OUTBOX_SNAPSHOT);
+  const suppressed = useMemo(() => activeBatchSuppressedIds(pendingMedia, state.selected, state.messages), [pendingMedia, state.selected, state.messages]);
+  const visibleMessages = useMemo(() => {
+    if (suppressed.ids.size === 0 && suppressed.serverIds.size === 0) return state.messages;
+    const targetedId = navigation?.target?.id;
+    return state.messages.filter(
+      (message) => message.id === targetedId || (!suppressed.ids.has(message.id) && (!message.serverId || !suppressed.serverIds.has(message.serverId))),
+    );
+  }, [state.messages, suppressed, navigation?.target?.id]);
+  const entries = useMemo(() => groupConversationMessages(visibleMessages), [visibleMessages]);
+  const anchorMap = useMemo(() => buildMessageAnchorMap(entries), [entries]);
+  const resolveAnchorId = (id: string) => anchorMap.get(id) ?? id;
+
   const pendingSends = state.sends.filter((s) => s.threadId === state.selected && !s.dismissed && s.intent?.state !== "cancelled");
   const emptyNotice =
     !state.loading && state.selected && state.messages.length === 0 && pendingSends.length === 0 ? (
@@ -52,6 +76,7 @@ export function ConversationMessages({
     <ConversationScroll
       key={`${state.account}:${state.selected}:${!!(find && inChat.trim())}`}
       searching={!!(find && inChat.trim())}
+      resolveAnchorId={resolveAnchorId}
       position={
         state.account && state.selected && view.name !== "message"
           ? {
@@ -66,7 +91,7 @@ export function ConversationMessages({
         loading: state.loading,
         load: () => session.older(),
       }}
-      leading={state.messages[0] ? <MessageDate value={state.messages[0].createdAt} /> : null}
+      leading={entries[0] ? <MessageDate value={entryCreatedAt(entries[0])} /> : null}
     >
       {find && inChat.trim() && state.account && state.selected ? (
         <SearchResults
@@ -80,59 +105,103 @@ export function ConversationMessages({
         />
       ) : (
         <>
-          {state.messages.map((m, index) => {
-            const canSelect = msgSelection.canSelect(m);
-            const isChecked = msgSelection.selectedIds.has(m.id);
-            const messageNode = (
-              <Message
-                message={m}
-                thread={selectedThread?.id === m.threadId ? selectedThread : undefined}
-                connection={connection}
-                name={name}
-                ownUsername={account?.ownUsername}
-                onOpenSenderCard={msgSelection.selectingForThread ? undefined : openMessageSenderCard}
-                onOpenContactCard={
-                  msgSelection.selectingForThread
-                    ? undefined
-                    : (messageId, summary) =>
-                        setRequestSelection({
-                          card: { messageId, summary },
-                        })
-                }
-              />
-            );
+          {entries.map((entry, index) => {
+            const nextEntry = entries[index + 1];
+            const dateSeparator =
+              nextEntry && date(entryLastCreatedAt(entry)).toDateString() !== date(entryCreatedAt(nextEntry)).toDateString() ? (
+                <MessageDate value={entryCreatedAt(nextEntry)} />
+              ) : null;
+
+            let canSelect: boolean;
+            let checkedState: boolean | "mixed";
+            let isRowSelected: boolean;
+            let selectLabel: string;
+            let onToggleRow: () => void;
+            let contentNode: ReactNode;
+
+            if (entry.kind === "collage") {
+              const selectable = entry.messages.filter((m) => msgSelection.canSelect(m));
+              canSelect = selectable.length > 0;
+              const selectedCount = selectable.filter((m) => msgSelection.selectedIds.has(m.id)).length;
+              const allChecked = canSelect && selectedCount === selectable.length;
+              const someChecked = selectedCount > 0 && !allChecked;
+              checkedState = allChecked ? true : someChecked ? "mixed" : false;
+              isRowSelected = allChecked || someChecked;
+              selectLabel = t("mediaCollage.selectMediaSet", { count: entry.messages.length });
+              onToggleRow = () => msgSelection.toggleSelectMany(entry.messages);
+              contentNode = (
+                <MediaCollageMessage
+                  messages={entry.messages}
+                  groupId={entry.groupId}
+                  thread={selectedThread?.id === entry.messages[0].threadId ? selectedThread : undefined}
+                  connection={connection}
+                  name={name}
+                  ownUsername={account?.ownUsername}
+                  onOpenSenderCard={msgSelection.selectingForThread ? undefined : openMessageSenderCard}
+                />
+              );
+            } else {
+              const m = entry.message;
+              canSelect = msgSelection.canSelect(m);
+              const isChecked = msgSelection.selectedIds.has(m.id);
+              checkedState = isChecked;
+              isRowSelected = isChecked;
+              selectLabel = t("forward.selectMessage");
+              onToggleRow = () => msgSelection.toggleSelect(m);
+              contentNode = (
+                <Message
+                  message={m}
+                  thread={selectedThread?.id === m.threadId ? selectedThread : undefined}
+                  connection={connection}
+                  name={name}
+                  ownUsername={account?.ownUsername}
+                  onOpenSenderCard={msgSelection.selectingForThread ? undefined : openMessageSenderCard}
+                  onOpenContactCard={
+                    msgSelection.selectingForThread
+                      ? undefined
+                      : (messageId, summary) =>
+                          setRequestSelection({
+                            card: { messageId, summary },
+                          })
+                  }
+                />
+              );
+            }
+
             return (
-              <ConversationItem key={m.id} messageId={m.id}>
+              <ConversationItem key={entry.id} messageId={entry.id}>
                 {msgSelection.selectingForThread ? (
                   <div
-                    className={`message-select-row${canSelect ? " is-selectable" : ""}${isChecked ? " is-selected" : ""}`}
+                    className={`message-select-row${canSelect ? " is-selectable" : ""}${isRowSelected ? " is-selected" : ""}`}
                     onClick={(event) => {
                       // Clicks in a dialog a message opened (a portal) reach
                       // here through React but are not inside the row.
                       if (!canSelect || !event.currentTarget.contains(event.target as Node) || (event.target as HTMLElement).closest("button, a, input"))
                         return;
-                      msgSelection.toggleSelect(m);
+                      onToggleRow();
                     }}
                   >
                     <button
                       type="button"
                       role="checkbox"
-                      aria-checked={isChecked}
-                      aria-label={t("forward.selectMessage")}
+                      aria-checked={checkedState}
+                      aria-label={selectLabel}
                       disabled={!canSelect}
                       className="message-select-check"
-                      onClick={() => msgSelection.toggleSelect(m)}
+                      onClick={onToggleRow}
                     >
-                      {isChecked && <Icon name="check" />}
+                      {checkedState === true ? (
+                        <Icon name="check" />
+                      ) : checkedState === "mixed" ? (
+                        <span className="message-select-check-mixed" aria-hidden="true" />
+                      ) : null}
                     </button>
-                    {messageNode}
+                    {contentNode}
                   </div>
                 ) : (
-                  messageNode
+                  contentNode
                 )}
-                {state.messages[index + 1] && date(m.createdAt).toDateString() !== date(state.messages[index + 1].createdAt).toDateString() && (
-                  <MessageDate value={state.messages[index + 1].createdAt} />
-                )}
+                {dateSeparator}
               </ConversationItem>
             );
           })}

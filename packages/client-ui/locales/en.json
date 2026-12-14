@@ -37,6 +37,7 @@
   },
   "attachmentPicker": {
     "aboutOriginalMediaQuality": "About original media quality",
+    "aboutSendAsSet": "About sending as a set",
     "attachFile": "Attach file",
     "attachmentCount_one": "{{count}} attachment",
     "attachmentCount_other": "{{count}} attachments",
@@ -50,6 +51,9 @@
     "includeUnchangedVideoFileAlongside": "Include the unchanged video file alongside the playback copy.",
     "originalMediaQuality": "Original media quality",
     "remove": "Remove {{name}}",
+    "sendAsSet": "Send as a set",
+    "sendAsSetHelp": "Send 3 or more photos and videos together as one collage in chat.",
+    "sendAsSetOnlyMediaHint": "Remove non-photo/video files to send as a set.",
     "stagedAttachments": "Staged attachments",
     "stagedImage": "Staged image",
     "stagedVideo": "Staged video",
@@ -496,6 +500,7 @@
     "quotedMessage": "Quoted message",
     "quotedMessageUnavailable": "Quoted message unavailable",
     "receive": "Receive {{kind}}",
+    "receiveMediaSet": "Receive media set",
     "receiveMessage": "Receive message",
     "reconnecting": "Reconnecting…",
     "reconnectingLiveUpdates": "Reconnecting live updates…",
@@ -572,6 +577,11 @@
   "media": {
     "acceptedLoadingMessage": "Accepted · loading message…",
     "attachment": "Attachment",
+    "batchPartialSummary": "{{sent}} sent · {{failed}} failed",
+    "batchSendingProgress": "Sending {{done}} of {{total}}…",
+    "batchTileFailed": "Failed",
+    "batchTileUncertain": "Check",
+    "batchUploadingProgress": "Uploading {{done}} of {{total}}…",
     "cancel": "Cancel",
     "cancelDownload": "Cancel download",
     "cancelOriginalDownload": "Cancel original download",
@@ -607,6 +617,7 @@
     "originalUnavailable2": " · Original unavailable",
     "previewUnavailable": "Preview unavailable",
     "retry": "Retry",
+    "retryUnsent": "Retry unsent",
     "retryVoiceMessage": "Retry voice message",
     "saving": "Saving…",
     "sending": "Sending",
@@ -617,6 +628,17 @@
     "videoUnavailable": "Video unavailable",
     "voiceMessage": "Voice message",
     "voiceMessageUnavailable": "Voice message unavailable"
+  },
+  "mediaCollage": {
+    "downloadSet": "Download set",
+    "kindPhoto": "Photo",
+    "kindVideo": "Video",
+    "mediaSetCount_one": "Media set ({{count}} item)",
+    "mediaSetCount_other": "Media set ({{count}} items)",
+    "openTile": "{{kind}} {{index}} of {{total}}",
+    "openTileMore": "Open item {{index}} of {{total}} (+{{more}} more)",
+    "selectMediaSet_one": "Select {{count}} item in media set",
+    "selectMediaSet_other": "Select {{count}} items in media set"
   },
   "mediaDownloadSettings": {
     "agentWechatHubThumbnailsVoice": "On agent-wechat hub. Thumbnails and voice notes always download.",
@@ -906,7 +928,9 @@
     "invalidFavoriteText": "Enter valid text within WeChat’s Favorites size limit.",
     "invalidFavoriteType": "That Favorites filter type isn’t supported.",
     "unsupportedFavoriteMessageType": "This message type can’t be saved to Favorites.",
-    "unsupportedFavoriteNote": "Notes with voice clips or other unsupported items can’t be edited right now."
+    "unsupportedFavoriteNote": "Notes with voice clips or other unsupported items can’t be edited right now.",
+    "invalidMediaBatch": "Choose 2 to 99 photos or videos to send together.",
+    "mediaSetTooSmall": "Sending as a set needs at least 3 photos or videos."
   },
   "settings": {
     "sectionsLabel": "Settings sections",

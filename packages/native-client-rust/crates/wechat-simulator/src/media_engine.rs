@@ -7,6 +7,10 @@ use wechat_protocol::media::{
 mod app_message_fixtures;
 #[path = "chat_history_fixture.rs"]
 mod chat_history;
+#[path = "media_group_engine.rs"]
+mod media_group;
+
+pub(super) use media_group::{recall_message, receive_group, ReceiveGroupParams};
 
 pub(super) fn request(
     db: &mut Connection,
@@ -678,5 +682,120 @@ mod tests {
             .unwrap(),
             1
         );
+    }
+
+    #[test]
+    fn receive_media_group_emits_distinct_grouped_items_and_supports_recall() {
+        let temp = wechat_platform::private_tempdir("sim-media-group-").unwrap();
+        let engine = Engine::open(&temp.path().join("state.sqlite")).unwrap();
+        let session = login(&engine, "first");
+        let reply = engine
+            .control(Control::ReceiveMediaGroup {
+                account: "first".into(),
+                peer: "sim_mei".into(),
+                items: vec![
+                    MediaGroupSeedItem {
+                        kind: "image".into(),
+                        art: Some("sunset".into()),
+                    },
+                    MediaGroupSeedItem {
+                        kind: "video".into(),
+                        art: Some("forest".into()),
+                    },
+                    MediaGroupSeedItem {
+                        kind: "image".into(),
+                        art: Some("coffee".into()),
+                    },
+                ],
+                sender: None,
+                group_id: None,
+                count: None,
+                self_sent: false,
+            })
+            .unwrap();
+        let group_id = reply["group_id"].as_str().unwrap().to_owned();
+        let server_ids: Vec<String> = reply["server_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(server_ids.len(), 3);
+        let payloads: Vec<String> = {
+            let db = engine.db.lock().unwrap();
+            let mut stmt = db
+                .prepare("SELECT command FROM messages WHERE account='first' ORDER BY sequence ASC")
+                .unwrap();
+            let rows: Vec<String> = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(|raw| {
+                    String::from_utf8_lossy(
+                        &serde_json::from_str::<SyncCommand>(&raw.unwrap())
+                            .unwrap()
+                            .payload,
+                    )
+                    .into_owned()
+                })
+                .collect();
+            rows
+        };
+        let expected_tag = format!(
+            "<extcommoninfo><groupinfo><type>1</type><id>{group_id}</id><count>3</count></groupinfo></extcommoninfo>"
+        );
+        let grouped_payloads: Vec<&String> = payloads
+            .iter()
+            .filter(|xml| xml.contains(&expected_tag))
+            .collect();
+        assert_eq!(grouped_payloads.len(), 3);
+        let descriptors: Vec<MediaDescriptor> = {
+            let db = engine.db.lock().unwrap();
+            let mut stmt = db
+                .prepare("SELECT metadata FROM media_objects WHERE account='first'")
+                .unwrap();
+            let rows: Vec<MediaDescriptor> = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(|raw| {
+                    serde_json::from_str::<UploadedMedia>(&raw.unwrap())
+                        .unwrap()
+                        .descriptor
+                })
+                .collect();
+            rows
+        };
+        assert_eq!(descriptors.len(), 8);
+        for descriptor in descriptors {
+            engine
+                .request(Request::Media {
+                    session: session.clone(),
+                    request: MediaRequest::Download { descriptor },
+                })
+                .unwrap();
+        }
+        engine
+            .control(Control::RecallMessage {
+                account: "first".into(),
+                peer: "sim_mei".into(),
+                server_id: server_ids[1].clone(),
+                replacement_text: Some("Mei recalled a message".into()),
+                sender: None,
+            })
+            .unwrap();
+        let last_payload = {
+            let db = engine.db.lock().unwrap();
+            let raw: String = db
+                .query_row(
+                    "SELECT command FROM messages WHERE account='first' ORDER BY sequence DESC LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            String::from_utf8_lossy(&serde_json::from_str::<SyncCommand>(&raw).unwrap().payload)
+                .into_owned()
+        };
+        assert!(last_payload.contains("<sysmsg type=\"revokemsg\">"));
+        assert!(last_payload.contains(&format!("<newmsgid>{}</newmsgid>", server_ids[1])));
+        assert!(last_payload.contains("<replacemsg>Mei recalled a message</replacemsg>"));
     }
 }

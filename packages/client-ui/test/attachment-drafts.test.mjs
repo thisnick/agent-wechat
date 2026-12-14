@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AttachmentDrafts, sendAttachmentBatch } from "../src/attachment-drafts.ts";
+import { AttachmentDrafts, mediaSetEligibility, sendAttachmentBatch } from "../src/attachment-drafts.ts";
 import { MediaOutbox } from "../src/media-outbox.ts";
 
 const supported = ["image", "video", "file"];
@@ -126,4 +126,100 @@ test("Send creates individual outbox operations with distinct keys and captured 
   );
   assert.equal(drafts.get("a", "mei").files.length, 0);
   assert.equal(drafts.get("b", "dan").files.length, 1);
+});
+
+test("Send as a set requires 3+ photos/videos, disables when other files are staged, and resets after send", async (t) => {
+  const drafts = new AttachmentDrafts();
+  drafts.add("a", "mei", [file("one.jpg", "image/jpeg"), file("two.mp4", "video/mp4")], supported);
+  assert.deepEqual(mediaSetEligibility(drafts.get("a", "mei").files), {
+    mediaCount: 2,
+    hasOtherFiles: false,
+    visible: false,
+    enabled: false,
+  });
+  drafts.asSet("a", "mei", true);
+  assert.equal(drafts.get("a", "mei").asSet, false, "cannot enable asSet with fewer than 3 media items");
+
+  drafts.add("a", "mei", [file("three.png", "image/png")], supported);
+  assert.deepEqual(mediaSetEligibility(drafts.get("a", "mei").files), {
+    mediaCount: 3,
+    hasOtherFiles: false,
+    visible: true,
+    enabled: true,
+  });
+  assert.equal(drafts.get("a", "mei").asSet, false, "defaults to unchecked");
+  drafts.asSet("a", "mei", true);
+  assert.equal(drafts.get("a", "mei").asSet, true);
+
+  // Adding a non-photo/video file disables and clears asSet.
+  drafts.add("a", "mei", [file("notes.pdf", "application/pdf")], supported);
+  assert.deepEqual(mediaSetEligibility(drafts.get("a", "mei").files), {
+    mediaCount: 3,
+    hasOtherFiles: true,
+    visible: true,
+    enabled: false,
+  });
+  assert.equal(drafts.get("a", "mei").asSet, false);
+
+  // Removing the PDF makes it eligible again.
+  const pdfId = drafts.get("a", "mei").files.find((item) => item.kind === "file").id;
+  drafts.remove("a", "mei", pdfId);
+  drafts.asSet("a", "mei", true);
+  drafts.quality("a", "mei", "original");
+  assert.equal(drafts.get("a", "mei").asSet, true);
+
+  // Failed text admission preserves asSet.
+  const rejected = drafts.claim("a", "mei");
+  assert.equal(drafts.finish(rejected, false), true);
+  assert.equal(drafts.get("a", "mei").asSet, true);
+
+  // Sending with asSet checked submits one media_batch and resets the draft to unchecked.
+  const uploads = [];
+  const batchRequests = [];
+  let singleSends = 0;
+  const outbox = new MediaOutbox(
+    {
+      upload: async (account, _bytes, name) => {
+        uploads.push({ account, name });
+        return { id: `src-${uploads.length}` };
+      },
+      sendMedia: async () => {
+        singleSends += 1;
+        throw new Error("should not call single sendMedia");
+      },
+      sendMediaBatch: async (account, request, key) => {
+        batchRequests.push({ account, request, key });
+        return {
+          id: "batch-job-1",
+          accountId: account,
+          kind: "send_batch",
+          state: "accepted",
+          phase: "completed",
+          retryable: false,
+          result: { messageIds: ["m1", "m2", "m3"], mediaGroup: { id: "g1", count: 3 }, items: [] },
+        };
+      },
+    },
+    "a",
+    { read: () => [], write() {} },
+  );
+  t.after(() => outbox.close());
+
+  const batch = drafts.claim("a", "mei");
+  assert.equal(drafts.finish(batch, true), true);
+  assert.equal(drafts.get("a", "mei").asSet, false, "resets to unchecked after sending");
+  await sendAttachmentBatch(outbox, batch);
+
+  assert.equal(singleSends, 0);
+  assert.equal(batchRequests.length, 1);
+  assert.equal(batchRequests[0].account, "a");
+  assert.deepEqual(batchRequests[0].request, {
+    threadId: "mei",
+    asSet: true,
+    items: [
+      { kind: "image", sourceId: "src-1", imageQuality: "original" },
+      { kind: "video", sourceId: "src-2", videoQuality: "original" },
+      { kind: "image", sourceId: "src-3", imageQuality: "original" },
+    ],
+  });
 });

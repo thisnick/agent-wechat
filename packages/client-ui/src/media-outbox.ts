@@ -1,7 +1,32 @@
-import { NativeApiError, type ImageSendQuality, type MediaJob, type MediaKind, type NativeWeChatClient, type VideoSendQuality } from "@agent-wechat/shared";
+import {
+  NativeApiError,
+  type ImageSendQuality,
+  type MediaBatchItem,
+  type MediaBatchItemOutcome,
+  type MediaBatchResult,
+  type MediaJob,
+  type MediaKind,
+  type NativeMessage,
+  type NativeWeChatClient,
+  type VideoSendQuality,
+} from "@agent-wechat/shared";
 import { pause, readableError } from "./session.ts";
 import { validateAttachmentSource } from "./composer-attachments.ts";
 import { t } from "./i18n.ts";
+
+export type PendingBatchItem = {
+  id?: string;
+  name: string;
+  kind: "image" | "video";
+  size: number;
+  sourceId?: string;
+};
+
+export type PendingMediaBatch = {
+  asSet: boolean;
+  items: PendingBatchItem[];
+  uploadedCount: number;
+};
 
 export type PendingMedia = {
   key: string;
@@ -14,6 +39,7 @@ export type PendingMedia = {
   stage: "uploading" | "submitting" | "checking" | "failed" | "cancelled" | "job";
   sourceId?: string;
   job?: MediaJob;
+  batch?: PendingMediaBatch;
   uncertain?: boolean;
   /** Accepted, but its message still can't be loaded after several attempts. */
   unloaded?: boolean;
@@ -42,13 +68,101 @@ const firstWait = 800;
 const waitLimit = 60_000;
 /** Attempts to load an accepted send's messages before the bubble offers Dismiss. */
 const unloadedAfter = 5;
-const sentPreviewLimit = 20;
+const sentPreviewLimit = 50;
+const EMPTY_PREVIEWS: readonly (string | undefined)[] = [];
 
 const refused = (error: unknown) => error instanceof NativeApiError && !error.retryable;
 
 function messageIds(job: MediaJob): string[] {
   const ids = (job.result as { messageIds?: unknown } | null)?.messageIds;
-  return Array.isArray(ids) ? ids : [];
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+}
+
+/** Validate and extract a typed `MediaBatchResult` from a `send_batch` job's `result`. */
+export function parseMediaBatchResult(job: MediaJob | undefined): MediaBatchResult | null {
+  if (job?.kind !== "send_batch" || !job.result || typeof job.result !== "object" || Array.isArray(job.result)) {
+    return null;
+  }
+  const raw = job.result as Partial<MediaBatchResult>;
+  if (!Array.isArray(raw.items)) return null;
+  const ids = Array.isArray(raw.messageIds) ? raw.messageIds.filter((id): id is string => typeof id === "string") : [];
+  const mediaGroup =
+    typeof raw.mediaGroup?.id === "string" && typeof raw.mediaGroup?.count === "number" ? { id: raw.mediaGroup.id, count: raw.mediaGroup.count } : null;
+  const items: MediaBatchItemOutcome[] = raw.items.filter(
+    (entry): entry is MediaBatchItemOutcome => typeof entry?.index === "number" && typeof entry.kind === "string" && typeof entry.state === "string",
+  );
+  return { messageIds: ids, mediaGroup, items };
+}
+
+/** True when an accepted outbox entry has all of its sent messages present in `messages`. */
+export function pendingMediaCommitted(item: PendingMedia, messages: readonly NativeMessage[]): boolean {
+  if (item.job?.state !== "accepted") return false;
+  const batchResult = parseMediaBatchResult(item.job);
+  if (batchResult) {
+    const accepted = batchResult.items.filter((outcome) => outcome.state === "accepted");
+    if (accepted.length > 0) {
+      return accepted.every(
+        (outcome) =>
+          (Boolean(outcome.messageId) && messages.some((message) => message.id === outcome.messageId)) ||
+          (Boolean(outcome.serverMessageId) && messages.some((message) => message.serverId === outcome.serverMessageId)),
+      );
+    }
+  }
+  const ids = messageIds(item.job);
+  return ids.length > 0
+    ? ids.every((id) => messages.some((message) => message.id === id))
+    : !!item.job.serverMessageId && messages.some((message) => message.serverId === item.job?.serverMessageId);
+}
+
+/**
+ * Message IDs and server IDs already represented by a still-visible `send_batch` outbox
+ * collage in `threadId`, so partial/in-flight batch sends do not duplicate above the outbox card.
+ */
+export function activeBatchSuppressedIds(
+  pending: readonly PendingMedia[],
+  threadId: string | null,
+  messages: readonly NativeMessage[],
+): { ids: Set<string>; serverIds: Set<string> } {
+  const ids = new Set<string>();
+  const serverIds = new Set<string>();
+  if (!threadId) return { ids, serverIds };
+  for (const item of pending) {
+    if (item.threadId !== threadId || !item.batch || pendingMediaCommitted(item, messages)) continue;
+    const result = parseMediaBatchResult(item.job);
+    if (!result) continue;
+    for (const id of result.messageIds) ids.add(id);
+    for (const outcome of result.items) {
+      if (outcome.messageId) ids.add(outcome.messageId);
+      if (outcome.serverMessageId) serverIds.add(outcome.serverMessageId);
+    }
+  }
+  return { ids, serverIds };
+}
+
+/** Validate a stored `PendingMediaBatch` record restored from persistence. */
+export function validPendingMediaBatch(value: unknown): value is PendingMediaBatch {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const batch = value as Partial<PendingMediaBatch>;
+  return (
+    typeof batch.asSet === "boolean" &&
+    typeof batch.uploadedCount === "number" &&
+    Array.isArray(batch.items) &&
+    batch.items.length >= 2 &&
+    batch.items.every(
+      (item) =>
+        Boolean(item) &&
+        typeof item === "object" &&
+        typeof item.name === "string" &&
+        (item.kind === "image" || item.kind === "video") &&
+        typeof item.size === "number",
+    )
+  );
+}
+
+function batchItemFailureText(reason: string | null | undefined): string | undefined {
+  if (reason === "image_decode_limit") return t("mediaOutbox.imageTooLargeProcessResize");
+  if (reason === "image_decode_failed") return t("mediaOutbox.couldnTReadImageTry");
+  return undefined;
 }
 
 /** One account owns each queue. Checking an uncertain submission never sends it again. */
@@ -64,6 +178,8 @@ export class MediaOutbox {
   private watching = new Set<string>();
   /** Object URLs of picked files. They stay in memory and never reach storage. */
   private files = new Map<string, string>();
+  /** Object URLs of picked files for `send_batch` entries, indexed by batch item position. */
+  private batchFiles = new Map<string, (string | undefined)[]>();
   /** The same URLs by message, for showing a sent photo while it loads its own copy. */
   private sent = new Map<string, string>();
   constructor(client: NativeWeChatClient, account: string, storage: Storage, loadMessage?: LoadMessage) {
@@ -89,6 +205,7 @@ export class MediaOutbox {
   }
   snapshot = (): PendingMedia[] => this.value;
   preview = (key: string): string | undefined => this.files.get(key);
+  batchPreviews = (key: string): readonly (string | undefined)[] => this.batchFiles.get(key) ?? EMPTY_PREVIEWS;
   sentPreview = (messageId: string): string | undefined => this.sent.get(messageId);
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -105,22 +222,60 @@ export class MediaOutbox {
   close(): void {
     this.controller.abort();
     this.listeners.clear();
-    for (const url of [...this.files.values(), ...this.sent.values()]) URL.revokeObjectURL(url);
+    const urls = new Set<string>();
+    for (const url of this.files.values()) urls.add(url);
+    for (const list of this.batchFiles.values()) for (const url of list) if (url) urls.add(url);
+    for (const url of this.sent.values()) urls.add(url);
+    for (const url of urls) URL.revokeObjectURL(url);
     this.files.clear();
+    this.batchFiles.clear();
     this.sent.clear();
   }
   dismiss(key: string): void {
     if (this.controller.signal.aborted) return;
+    const existing = this.value.find((item) => item.key === key);
+    if (existing?.batch && existing.job && (existing.job.state === "partial" || existing.job.state === "needs_review")) {
+      this.rememberBatchSentPreviews(key, existing.job);
+      const load = this.loadMessage;
+      const ids = messageIds(existing.job);
+      if (load && ids.length > 0) void Promise.all(ids.map((id) => load(id).catch(() => {})));
+    }
     const url = this.files.get(key);
     this.files.delete(key);
     this.release(url);
+    const batchUrls = this.batchFiles.get(key);
+    this.batchFiles.delete(key);
+    if (batchUrls) for (const entry of batchUrls) this.release(entry);
     this.value = this.value.filter((item) => item.key !== key);
     this.storage.write(this.value.slice(-50));
     for (const listener of this.listeners) listener();
   }
+  private rememberBatchSentPreviews(key: string, job: MediaJob): void {
+    const batchResult = parseMediaBatchResult(job);
+    const urls = this.batchFiles.get(key);
+    if (!batchResult || !urls) return;
+    for (const outcome of batchResult.items) {
+      const url = urls[outcome.index];
+      if (url && outcome.kind === "image" && outcome.state === "accepted" && outcome.messageId) {
+        this.rememberSentPreview(outcome.messageId, url);
+      }
+    }
+  }
+  private rememberSentPreview(messageId: string, url: string): void {
+    this.sent.set(messageId, url);
+    if (this.sent.size > sentPreviewLimit) {
+      const [oldest, oldestUrl] = this.sent.entries().next().value!;
+      this.sent.delete(oldest);
+      this.release(oldestUrl);
+    }
+  }
   /** Frees a picked file's URL once neither its bubble nor its message can show it. */
   private release(url: string | undefined): void {
-    if (url && ![...this.files.values(), ...this.sent.values()].includes(url)) URL.revokeObjectURL(url);
+    if (!url) return;
+    for (const active of this.files.values()) if (active === url) return;
+    for (const list of this.batchFiles.values()) for (const active of list) if (active === url) return;
+    for (const active of this.sent.values()) if (active === url) return;
+    URL.revokeObjectURL(url);
   }
   async send(threadId: string, file: FileSource, kind: MediaKind, quality: SendQuality = "normal"): Promise<void> {
     if (this.controller.signal.aborted) return;
@@ -182,35 +337,135 @@ export class MediaOutbox {
       this.uploads.delete(key);
     }
   }
+  async sendBatch(
+    threadId: string,
+    items: readonly { file: FileSource; kind: "image" | "video" }[],
+    quality: SendQuality = "normal",
+    asSet = true,
+  ): Promise<void> {
+    if (this.controller.signal.aborted) return;
+    const minItems = asSet ? 3 : 2;
+    if (!threadId || items.length < minItems || items.length > 99) {
+      throw new Error("Choose a conversation and valid photo/video set.");
+    }
+    for (const item of items) validateAttachmentSource(item.file, item.kind);
+    const key = crypto.randomUUID();
+    const previewUrls = items.map(({ file }) => (file instanceof Blob ? URL.createObjectURL(file) : undefined));
+    if (previewUrls.some(Boolean)) this.batchFiles.set(key, previewUrls);
+    const pendingItems: PendingBatchItem[] = items.map(({ file, kind }) => ({
+      id: crypto.randomUUID(),
+      name: file.name,
+      kind,
+      size: file.size,
+    }));
+    const totalSize = items.reduce((sum, item) => sum + item.file.size, 0);
+    const hasVideo = items.some((item) => item.kind === "video");
+    const hasImage = items.some((item) => item.kind === "image");
+    this.value = [
+      ...this.value,
+      {
+        key,
+        threadId,
+        name: items[0].file.name,
+        kind: items[0].kind,
+        size: totalSize,
+        ...(hasVideo ? { videoQuality: quality } : {}),
+        ...(hasImage && quality === "original" ? { imageQuality: "original" as const } : {}),
+        stage: "uploading",
+        batch: {
+          asSet,
+          items: pendingItems,
+          uploadedCount: 0,
+        },
+      },
+    ];
+    this.update(key, {});
+    const upload = new AbortController();
+    this.uploads.set(key, upload);
+    let submitted = false;
+    try {
+      const requestItems: MediaBatchItem[] = [];
+      const updatedItems = [...pendingItems];
+      for (let index = 0; index < items.length; index += 1) {
+        const { file, kind } = items[index];
+        const source = await this.client.upload(
+          this.account,
+          file instanceof Blob ? file : new Uint8Array(await file.arrayBuffer()),
+          file.name,
+          file.type || "application/octet-stream",
+          AbortSignal.any([upload.signal, this.controller.signal]),
+        );
+        if (upload.signal.aborted || this.controller.signal.aborted) return;
+        updatedItems[index] = { ...updatedItems[index], sourceId: source.id };
+        requestItems.push({
+          kind,
+          sourceId: source.id,
+          ...qualityFields(kind, quality),
+        });
+        this.update(key, {
+          batch: {
+            asSet,
+            items: [...updatedItems],
+            uploadedCount: index + 1,
+          },
+        });
+      }
+      this.update(key, { sourceId: requestItems[0].sourceId, stage: "submitting" });
+      submitted = true;
+      const job = await this.client.sendMediaBatch(
+        this.account,
+        {
+          threadId,
+          asSet,
+          items: requestItems,
+        },
+        key,
+      );
+      this.accept(key, job);
+      void this.watch(key);
+    } catch (error) {
+      if (!upload.signal.aborted) {
+        this.update(key, {
+          stage: submitted ? "checking" : "failed",
+          uncertain: submitted,
+          error: readableError(error),
+        });
+      }
+    } finally {
+      this.uploads.delete(key);
+    }
+  }
   private accept(key: string, job: MediaJob): void {
-    if (!job || job.accountId !== this.account || job.kind !== "send" || !job.id) throw new Error("Attachment receipt belongs to another account.");
+    const existing = this.value.find((item) => item.key === key);
+    const expectedKind = existing?.batch ? "send_batch" : "send";
+    if (!job || job.accountId !== this.account || job.kind !== expectedKind || !job.id) {
+      throw new Error("Attachment receipt belongs to another account.");
+    }
     if (job.state === "cancelled") {
+      if (existing?.batch) {
+        this.rememberBatchSentPreviews(key, job);
+        const load = this.loadMessage;
+        const ids = messageIds(job);
+        if (load && ids.length > 0) void Promise.all(ids.map((id) => load(id).catch(() => {})));
+      }
       this.dismiss(key);
       return;
     }
-    const file = this.files.get(key);
-    const [messageId, ...others] = job.state === "accepted" ? messageIds(job) : [];
-    const image = this.value.find((item) => item.key === key)?.kind === "image";
-    if (file && image && messageId && !others.length) {
-      this.sent.set(messageId, file);
-      if (this.sent.size > sentPreviewLimit) {
-        const [oldest, url] = this.sent.entries().next().value!;
-        this.sent.delete(oldest);
-        this.release(url);
+    if (existing?.batch) {
+      this.rememberBatchSentPreviews(key, job);
+    } else {
+      const file = this.files.get(key);
+      const [messageId, ...others] = job.state === "accepted" ? messageIds(job) : [];
+      const image = existing?.kind === "image";
+      if (file && image && messageId && !others.length) {
+        this.rememberSentPreview(messageId, file);
       }
     }
     this.update(key, {
       job,
       stage: "job",
       uncertain: job.state === "needs_review",
-      error:
-        job.state === "failed"
-          ? job.reason === "image_decode_limit"
-            ? t("mediaOutbox.imageTooLargeProcessResize")
-            : job.reason === "image_decode_failed"
-              ? t("mediaOutbox.couldnTReadImageTry")
-              : undefined
-          : undefined,
+      error: job.state === "failed" ? batchItemFailureText(job.reason) : undefined,
     });
   }
   /** Asks about a conversation's unfinished sends at once, for example when a sent message appears. */
@@ -315,7 +570,7 @@ export class MediaOutbox {
   }
   async retry(key: string): Promise<void> {
     const item = this.value.find((item) => item.key === key);
-    if (!item?.job?.retryable || item.uncertain) return;
+    if (!item?.job?.retryable || item.uncertain || item.job.state === "needs_review") return;
     try {
       this.accept(key, await this.client.retryJob(this.account, item.job.id));
       void this.watch(key);
@@ -323,7 +578,9 @@ export class MediaOutbox {
       // The hub may have started it and the answer was lost; asking never resends.
       await this.check(key);
       const current = this.value.find((entry) => entry.key === key);
-      if (refused(error) && current?.job?.state === "failed") this.update(key, { error: readableError(error) });
+      if (refused(error) && (current?.job?.state === "failed" || current?.job?.state === "partial")) {
+        this.update(key, { error: readableError(error) });
+      }
     }
   }
 }

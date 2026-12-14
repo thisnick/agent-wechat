@@ -228,6 +228,31 @@ export function seeder(stack, { templates } = {}) {
      * the chat's latest notice.
      */
     media: (peer, kind, { sender } = {}) => stack.control({ op: "receive_media", account: ACCOUNT.id, peer, kind, sender }),
+    /**
+     * Delivers a group of photos and/or videos sharing one `<groupinfo>` so the hub projects
+     * them together as a media set. Returns `{ group_id, server_ids }`.
+     */
+    mediaGroup: (peer, items, { sender, groupId, count, self = false } = {}) =>
+      stack.control({
+        op: "receive_media_group",
+        account: ACCOUNT.id,
+        peer,
+        items: items.map((item) => (typeof item === "string" ? { kind: item } : item)),
+        ...(sender !== undefined ? { sender } : {}),
+        ...(groupId !== undefined ? { group_id: groupId } : {}),
+        ...(count !== undefined ? { count } : {}),
+        ...(self ? { self_sent: true } : {}),
+      }),
+    /** Delivers an incoming recall notice targeting `serverId`, optionally with custom text. */
+    recallMessage: (peer, serverId, { replacementText, sender } = {}) =>
+      stack.control({
+        op: "recall_message",
+        account: ACCOUNT.id,
+        peer,
+        server_id: serverId,
+        ...(replacementText !== undefined ? { replacement_text: replacementText } : {}),
+        ...(sender !== undefined ? { sender } : {}),
+      }),
     /** Creates a group and returns its conversation ID. */
     async createGroup(name, members) {
       const operation = await client.createGroup(ACCOUNT.id, { name, members }, key("group"));
