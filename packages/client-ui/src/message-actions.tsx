@@ -262,7 +262,15 @@ function RecallConfirmation({ message, close, confirm }: { message: NativeMessag
   const heading = useId();
   const description = useId();
   return (
-    <Dialog className="modal recall-confirm" size="sm" labelledBy={heading} describedBy={description} initialFocusRef={cancelRef} onClose={close}>
+    <Dialog
+      className="modal recall-confirm"
+      size="sm"
+      labelledBy={heading}
+      describedBy={description}
+      initialFocusRef={cancelRef}
+      closeOnBackdrop={false}
+      onClose={close}
+    >
       <ModalHeader title={t("messageActions.recallMessage")} titleId={heading} />
       <p id={description}>{t("messageActions.canTUndone")}</p>
       <blockquote className="recall-preview">{emojiText(messageSummary(message, t("messageActions.you")).text).slice(0, 240)}</blockquote>

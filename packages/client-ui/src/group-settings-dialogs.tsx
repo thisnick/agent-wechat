@@ -221,7 +221,15 @@ export function GroupRemarkDialog({
   }
 
   return (
-    <Dialog className="group-extras-dialog" size="md" label={t("groupSettings.groupRemark")} initialFocusRef={inputRef} closeDisabled={busy} onClose={close}>
+    <Dialog
+      className="group-extras-dialog"
+      size="md"
+      label={t("groupSettings.groupRemark")}
+      initialFocusRef={inputRef}
+      closeDisabled={busy}
+      closeOnBackdrop={false}
+      onClose={close}
+    >
       <ModalHeader title={t("groupSettings.groupRemark")} onClose={close} closeLabel={t("groupSettings.closeGroupSettings")} closeDisabled={busy} />
       <form
         onSubmit={(event) => {
@@ -317,6 +325,7 @@ export function GroupAnnouncementDialog({
       size="md"
       label={t("groupSettings.groupAnnouncement")}
       initialFocusRef={textareaRef}
+      closeOnBackdrop={false}
       onClose={close}
     >
       <ModalHeader title={t("groupSettings.groupAnnouncement")} onClose={close} closeLabel={t("groupSettings.closeGroupSettings")} />
@@ -450,6 +459,7 @@ export function GroupEditDialog({
       size="md"
       label={mode === "result" ? t("groupSettings.groupChangeResult") : groupLabel(mode)}
       initialFocusRef={inputRef}
+      closeOnBackdrop={false}
       onClose={close}
     >
       <ModalHeader

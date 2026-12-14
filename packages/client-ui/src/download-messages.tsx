@@ -276,7 +276,13 @@ export function DownloadMessagesDialog({
   const primaryLabel = phase === "ready" ? t("download.saveAgain") : packaging === "single_file" ? t("download.startSingle") : t("download.startZip");
 
   return (
-    <Dialog className="download-dialog" size="md" label={single ? t("download.dialogTitleSingle") : t("download.dialogTitle")} onClose={cancelAndClose}>
+    <Dialog
+      className="download-dialog"
+      size="md"
+      label={single ? t("download.dialogTitleSingle") : t("download.dialogTitle")}
+      closeOnBackdrop={false}
+      onClose={cancelAndClose}
+    >
       <ModalHeader title={single ? t("download.dialogTitleSingle") : t("download.dialogTitle")} onClose={cancelAndClose} closeLabel={t("contactsUi.close")} />
 
       {loadingPreview && !preview && <p className="download-muted-text">{t("download.loadingPreview")}</p>}

@@ -333,7 +333,7 @@ export function ShareContactCardDialog({
   const selectedLabel = selectedThread ? resolveName(selectedThread) : "";
 
   return (
-    <Dialog className="share-card-dialog" size="md" label={t("contactCards.shareDialogTitle")} closeDisabled={busy} onClose={close}>
+    <Dialog className="share-card-dialog" size="md" label={t("contactCards.shareDialogTitle")} closeDisabled={busy} closeOnBackdrop={false} onClose={close}>
       <ModalHeader title={t("contactCards.shareDialogTitle")} onClose={close} closeLabel={t("contactsUi.close")} closeDisabled={busy} />
       <div className="share-card-preview">
         <ContactCardSurface summary={target.summary} connection={connection} account={account} messageId={target.previewMessageId} />

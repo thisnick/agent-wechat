@@ -92,7 +92,15 @@ export function GroupNoteDialog({
 
   const heading = join ? t("groupNote.joinTitle") : t("groupNote.startTitle");
   return (
-    <Dialog className="contact-request-dialog group-note-dialog" size="md" label={heading} initialFocusRef={entryInputRef} closeDisabled={busy} onClose={close}>
+    <Dialog
+      className="contact-request-dialog group-note-dialog"
+      size="md"
+      label={heading}
+      initialFocusRef={entryInputRef}
+      closeDisabled={busy}
+      closeOnBackdrop={false}
+      onClose={close}
+    >
       <ModalHeader title={heading} onClose={close} closeLabel={t("contactsUi.close")} closeDisabled={busy} />
       {join ? (
         <div className="group-note-current">

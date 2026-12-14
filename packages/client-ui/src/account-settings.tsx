@@ -252,7 +252,7 @@ export function ProfileDialog({
   const closeRef = useRef<HTMLButtonElement>(null);
   const title = useId();
   return (
-    <Dialog className="modal recall-confirm profile-dialog" size="md" labelledBy={title} initialFocusRef={closeRef} onClose={close}>
+    <Dialog className="modal recall-confirm profile-dialog" size="md" labelledBy={title} initialFocusRef={closeRef} closeOnBackdrop={false} onClose={close}>
       <header>
         <div>
           <h2 id={title}>{profileRemovalName(account)}</h2>

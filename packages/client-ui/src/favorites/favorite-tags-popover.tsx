@@ -186,7 +186,15 @@ export function CreateTagDialog({
   }
 
   return (
-    <Dialog className="modal fav-modal" size="sm" labelledBy={headingId} initialFocusRef={inputRef} closeDisabled={busy} onClose={onClose}>
+    <Dialog
+      className="modal fav-modal"
+      size="sm"
+      labelledBy={headingId}
+      initialFocusRef={inputRef}
+      closeDisabled={busy}
+      closeOnBackdrop={false}
+      onClose={onClose}
+    >
       <ModalHeader title={t("favorites.newTagTitle")} titleId={headingId} />
       <p className="fav-modal-copy">{t("favorites.newTagDescription")}</p>
       <form onSubmit={(event) => void handleSubmit(event)}>
@@ -272,7 +280,15 @@ export function RenameTagDialog({
   }
 
   return (
-    <Dialog className="modal fav-modal" size="sm" labelledBy={headingId} initialFocusRef={inputRef} closeDisabled={busy} onClose={onClose}>
+    <Dialog
+      className="modal fav-modal"
+      size="sm"
+      labelledBy={headingId}
+      initialFocusRef={inputRef}
+      closeDisabled={busy}
+      closeOnBackdrop={false}
+      onClose={onClose}
+    >
       <ModalHeader title={t("favorites.renameTagTitle")} titleId={headingId} />
       <form onSubmit={(event) => void handleSubmit(event)}>
         <label className="field">
@@ -360,6 +376,7 @@ export function ConfirmFavoriteActionDialog({
       describedBy={descriptionId}
       initialFocusRef={cancelRef}
       closeDisabled={busy}
+      closeOnBackdrop={false}
       onClose={onClose}
     >
       <ModalHeader title={title} titleId={headingId} />

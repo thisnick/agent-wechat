@@ -238,7 +238,14 @@ export function ForwardMessagesDialog({
   const extraCount = Math.max(0, messages.length - previewItems.length);
 
   return (
-    <Dialog className="contact-request-dialog forward-dialog" size="md" label={t("forward.dialogTitle")} closeDisabled={busy} onClose={close}>
+    <Dialog
+      className="contact-request-dialog forward-dialog"
+      size="md"
+      label={t("forward.dialogTitle")}
+      closeDisabled={busy}
+      closeOnBackdrop={false}
+      onClose={close}
+    >
       <ModalHeader title={t("forward.dialogTitle")} onClose={close} closeLabel={t("contactsUi.close")} closeDisabled={busy} />
 
       <div className="forward-preview" aria-label={t("forward.previewLabel")}>
