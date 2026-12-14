@@ -189,7 +189,7 @@ pub struct PeerClassification {
     pub open_im: Option<PeerOpenIm>,
 }
 
-fn system_peer(id: &str) -> bool {
+pub(crate) fn system_peer(id: &str) -> bool {
     matches!(
         id,
         "filehelper"

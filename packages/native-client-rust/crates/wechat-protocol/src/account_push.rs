@@ -72,6 +72,32 @@ impl AsyncPushConnection {
         finish_push_exchange(exchange, &state, result)
     }
 
+    /// Send a one-way typing or voice-recording indicator frame (`cmdId = 636`)
+    /// on this long link without awaiting a reply.
+    pub async fn send_typing(
+        &mut self,
+        status: crate::typing::TypingStatus,
+        receiver: &str,
+        ticket: &[u8],
+    ) -> Result<u32> {
+        let (exchange, state) = begin_push_request(&self.client, self.credential_generation)?;
+        let seq = self
+            .clock
+            .unix_time_secs()
+            .map_err(|error| error.context(NativeRequestNotSubmitted))?;
+        let payload = crate::typing::encode_typing_send(&state, seq, status, receiver, ticket)
+            .map_err(|error| error.context(NativeRequestNotSubmitted))?;
+        let result = self
+            .connection
+            .send_one_way_guarded(crate::typing::SEND_COMMAND, &payload, || {
+                exchange
+                    .check()
+                    .map_err(|error| error.context(NativeRequestNotSubmitted))
+            })
+            .await;
+        finish_push_exchange(exchange, &state, result)
+    }
+
     /// Submit one journaled sticker probe or byte continuation on this long
     /// link, returning raw bytes for durable retention before validating.
     pub async fn send_sticker_chunk_raw(

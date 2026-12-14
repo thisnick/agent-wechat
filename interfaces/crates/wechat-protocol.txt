@@ -141,6 +141,7 @@ const wechat_protocol::openim::VERIFY_CGI | (u16, &str) | CGI and path of the ve
 const wechat_protocol::push::FAVORITES_NOTIFY_COMMAND | u32 | Push command announcing a Favorites change. The official client syncs tags, then items, then details after every one, so every notice is kept whatever its payload holds. A four-byte payload is read as the notice's selector, big-endian; any other payload gives selector 0.
 const wechat_protocol::push::OPENIM_CONTACT_NOTICE | u32 | The `command` reported for a longlink 356 ReliableNotify whose biz bitmask has bit 12 (WeCom contact sync, CGI 15031). It is not a longlink command number. `selector` then carries the notify sequence (`ReliableSyncNotifyData` field 1) for the request's field 3, or 0 when it doesn't fit in 32 bits.
 const wechat_protocol::push::SYNC_NOTIFY_COMMAND | u32 | Push command announcing sync work, with a four-byte big-endian selector.
+const wechat_protocol::push::TYPING_TICKET_NOTICE | u32 | The `command` reported for a longlink 356 ReliableNotify whose biz bitmask has bit 7 (per-contact typing ticket sync, CGI 17849). It is not a longlink command number. `selector` carries the notify sequence when one fits in 32 bits, or 0 otherwise.
 const wechat_protocol::quote_send::MAX_QUOTE_CONTENT_BYTES | usize | MISSING DOC
 const wechat_protocol::quote_send::MAX_QUOTE_XML_BYTES | usize | MISSING DOC
 const wechat_protocol::red_packets::DEFAULT_DETAIL_LIMIT | u32 | The default page size official Linux sends for `qrydetailwxhb`.
@@ -154,6 +155,13 @@ const wechat_protocol::silk::MAX_STREAM_BYTES | usize | Largest encoded stream b
 const wechat_protocol::silk::SAMPLE_RATE | u32 | MISSING DOC
 const wechat_protocol::sticker_send::STICKER_SEND_CHUNK | usize | Maximum native byte continuation; the initial probe has a present empty buffer.
 const wechat_protocol::sticker_upload::STICKER_UPLOAD_CHUNK_BYTES | usize | Maximum plaintext bytes carried by one direct sticker upload request.
+const wechat_protocol::typing::FUNC_ID | u32 | Four-byte big-endian function identifier prefix on typing envelopes.
+const wechat_protocol::typing::RECEIVE_COMMAND | u32 | Persistent long-link command ID for inbound typing push frames.
+const wechat_protocol::typing::SEND_COMMAND | u32 | Persistent long-link command ID for one-way outbound typing frames.
+const wechat_protocol::typing::TICKET_SYNC_CGI | u16 | Short-link CGI number for syncing per-contact typing tickets.
+const wechat_protocol::typing::TICKET_SYNC_PATH | &str | Short-link CGI path for syncing per-contact typing tickets.
+const wechat_protocol::typing::TICKET_SYNC_SCENE_DEFAULT | u32 | Default scene used when initially syncing typing tickets.
+const wechat_protocol::typing::TICKET_SYNC_SCENE_NOTIFIED | u32 | Scene used when refreshing typing tickets after a ReliableNotify hint.
 const wechat_protocol::webview_a8key::REASON_MINOR | u32 | Reason that selects the minor-mode CGI.
 const wechat_protocol::webview_a8key::REASON_OPEN | u32 | Reason for a first load of a page.
 const wechat_protocol::webview_a8key::SCENE_CHAT | u32 | Scene of a link opened from a chat message.
@@ -229,6 +237,7 @@ enum wechat_protocol::transport::DestinationPolicy | #[non_exhaustive] enum | Wh
 enum wechat_protocol::transport::HttpMethod | enum | HTTP request method supported by protocol and media exchanges.
 enum wechat_protocol::transport::ReadOutcome | enum | Result of a bounded [`AsyncByteStream::read`] call.
 enum wechat_protocol::transport::TransportError | #[non_exhaustive] enum | Typed transport failure categories shared across native and custom transports for retryable login-poll, call-RPC, CDN failover, and media receive-budget classification.
+enum wechat_protocol::typing::TypingStatus | enum | Wire status code carried inside a typing indicator protobuf payload.
 enum wechat_protocol::webview_a8key::A8KeyRoute | enum | Which authorization CGI serves an address.
 field wechat_protocol::AcceptContactRequest::privacy | core::option::Option<wechat_protocol::client::contact_privacy::ContactPrivacySettings> | Optional privacy selections applied while accepting this request.
 field wechat_protocol::AcceptContactRequest::target | wechat_protocol::client::contact_requests::ContactRequestTarget | Exact resolved verification target and private ticket.
@@ -1888,6 +1897,16 @@ field wechat_protocol::transport::ProtocolTransport::clock | alloc::sync::Arc<dy
 field wechat_protocol::transport::ProtocolTransport::http | alloc::sync::Arc<dyn wechat_protocol::transport::HttpTransport> | HTTP transport for MMTLS short-link exchanges.
 field wechat_protocol::transport::ProtocolTransport::streams | alloc::sync::Arc<dyn wechat_protocol::transport::StreamTransport> | Raw byte-stream transport for MMTLS long-link handshakes and persistent push connections.
 field wechat_protocol::transport::ReadOutcome::Bytes::0 | usize | -
+field wechat_protocol::typing::TypingStatusPush::sender | alloc::string::String | Peer username (`wxid_...`) that emitted the status.
+field wechat_protocol::typing::TypingStatusPush::seq | u32 | Sender-chosen sequence timestamp in Unix seconds.
+field wechat_protocol::typing::TypingStatusPush::status | wechat_protocol::typing::TypingStatus | Decoded typing or recording status.
+field wechat_protocol::typing::TypingTicketItem::sub_type | u32 | Server-assigned ticket subtype.
+field wechat_protocol::typing::TypingTicketItem::ticket | alloc::vec::Vec<u8> | Raw opaque ticket bytes; empty when the server cleared a contact's ticket.
+field wechat_protocol::typing::TypingTicketItem::username | alloc::string::String | Peer username (`wxid_...`) this ticket authorizes.
+field wechat_protocol::typing::TypingTicketSyncReply::continue_flag | u32 | Non-zero when another page of tickets is available.
+field wechat_protocol::typing::TypingTicketSyncReply::items | alloc::vec::Vec<wechat_protocol::typing::TypingTicketItem> | Per-contact ticket entries in this page.
+field wechat_protocol::typing::TypingTicketSyncReply::reset | bool | True when the server instructs the client to discard cached tickets before applying `items`.
+field wechat_protocol::typing::TypingTicketSyncReply::synckey | u64 | Updated incremental sync key to send on the next ticket sync.
 field wechat_protocol::webview_a8key::WebA8KeyRequest::language | alloc::string::String | Client language tag, such as `zh_CN`.
 field wechat_protocol::webview_a8key::WebA8KeyRequest::reason | u32 | Why the page is loading: [`REASON_OPEN`] for a first load, or [`REASON_MINOR`] for minor mode.
 field wechat_protocol::webview_a8key::WebA8KeyRequest::scene | u32 | Where the link was opened from: [`SCENE_CHAT`], [`SCENE_MOMENTS`], or [`SCENE_FAVORITES`].
@@ -2079,12 +2098,14 @@ fn wechat_protocol::AsyncAccountRequest::sticker_pack_detail_raw | async fn(&mut
 fn wechat_protocol::AsyncAccountRequest::sticker_pack_page_raw | async fn(&mut self, feed: wechat_protocol::sticker_packs::StickerPackFeed, cursor: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Read a native pack-list page as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::sync | async fn(&mut self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one sync page.
 fn wechat_protocol::AsyncAccountRequest::sync_scene | async fn(&mut self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one sync page for `scene` (6 or 7).
+fn wechat_protocol::AsyncAccountRequest::sync_typing_tickets | async fn(&mut self, synckey: u64, scene: u32) -> anyhow::Result<wechat_protocol::typing::TypingTicketSyncReply> | Sync per-contact typing tickets (`bypinfosynctypingcontactticket`, CGI 17849).
 fn wechat_protocol::AsyncAccountRequest::upload_sticker_chunk | async fn(&mut self, source: &[u8], offset: u32) -> anyhow::Result<wechat_protocol::sticker_upload::StickerUploadAcknowledgement> | Submit one direct sticker upload chunk. Journal the attempt before calling.
 fn wechat_protocol::AsyncAccountRequest::upload_sticker_chunk_raw | async fn(&mut self, source: &[u8], offset: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one direct sticker upload chunk and return its raw acknowledgement.
 fn wechat_protocol::AsyncPushConnection::close | async fn(self) -> anyhow::Result<()> | Best-effort graceful close of the underlying stream.
 fn wechat_protocol::AsyncPushConnection::heartbeat | async fn(&mut self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::Heartbeat> | Send a long-link heartbeat (CGI 518 / command 238) and associate the authenticated account with this persistent connection.
 fn wechat_protocol::AsyncPushConnection::poll | async fn(&mut self, timeout: core::time::Duration) -> anyhow::Result<core::option::Option<wechat_protocol::push::Notification>> | Wait up to `timeout` (at most 300s) for the next push notification while observing account shutdown and credential renewals promptly.
 fn wechat_protocol::AsyncPushConnection::send_sticker_chunk_raw | async fn(&mut self, chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled sticker probe or byte continuation on this long link, returning raw bytes for durable retention before validating.
+fn wechat_protocol::AsyncPushConnection::send_typing | async fn(&mut self, status: wechat_protocol::typing::TypingStatus, receiver: &str, ticket: &[u8]) -> anyhow::Result<u32> | Send a one-way typing or voice-recording indicator frame (`cmdId = 636`) on this long link without awaiting a reply.
 fn wechat_protocol::AsyncPushConnection::sync | async fn(&mut self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one NewSync page over this long-link connection (CGI 138 / command 121).
 fn wechat_protocol::CdnHttpStatus::find | fn(error: &anyhow::Error) -> core::option::Option<&Self> | Find this error anywhere in an error and its causes.
 fn wechat_protocol::CdnHttpStatus::is_refusal | fn(&self) -> bool | True for a status from 400 to 499: the CDN refused the request without acting on it.
@@ -2222,6 +2243,7 @@ fn wechat_protocol::NativeClient::stop | fn(&self) -> anyhow::Result<()> | Fence
 fn wechat_protocol::NativeClient::stopped | async fn(&self) -> anyhow::Result<()> | Completes when this account owner stops, including through another clone.
 fn wechat_protocol::NativeClient::sync | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one sync page using the owned account. The application still owns command retention, projection and committing the returned cursor.
 fn wechat_protocol::NativeClient::sync_scene | async fn(&self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | MISSING DOC
+fn wechat_protocol::NativeClient::sync_typing_tickets | async fn(&self, synckey: u64, scene: u32) -> anyhow::Result<wechat_protocol::typing::TypingTicketSyncReply> | Sync per-contact typing tickets (CGI 17849, `bypinfosynctypingcontactticket`).
 fn wechat_protocol::NativeClient::upload_sticker_chunk | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<wechat_protocol::sticker_upload::StickerUploadAcknowledgement> | Upload one direct custom-sticker chunk. Journal before submission and retain the receipt; failure does not authorize an automatic resend.
 fn wechat_protocol::NativeClient::upload_sticker_chunk_raw | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one direct custom-sticker upload chunk and return its raw acknowledgement for retention before validation. Journal each attempted offset; an error after submission has an uncertain outcome.
 fn wechat_protocol::NativeClient::with_request_options | fn(&self, options: wechat_protocol::client::NativeOptions) -> anyhow::Result<Self> | Change transport deadlines/budgets for a handle while retaining the same account owner, configured transport, and admission rules. This never imports credential state.
@@ -2509,8 +2531,9 @@ fn wechat_protocol::crypto::deflate | fn(plain: &[u8]) -> anyhow::Result<alloc::
 fn wechat_protocol::crypto::envelope_open | fn(input: &[u8], key: &[u8], aad: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Open and decompress an AES-192-GCM business envelope.
 fn wechat_protocol::crypto::envelope_seal | fn(plain: &[u8], key: &[u8], aad: &[u8], iv: [u8; 12]) -> anyhow::Result<alloc::vec::Vec<u8>> | Compress and seal a business payload using AES-192-GCM.
 fn wechat_protocol::crypto::expand | fn(secret: &[u8], info: &[u8], size: usize) -> anyhow::Result<alloc::vec::Vec<u8>> | HKDF-Expand (RFC 5869) using HMAC-SHA256.
-fn wechat_protocol::crypto::gcm_open | fn(key: &[u8], iv: &[u8], aad: &[u8], encrypted: &[u8], tag: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Decrypt and authenticate `encrypted` with AES-128-GCM or AES-192-GCM.
-fn wechat_protocol::crypto::gcm_seal | fn(key: &[u8], iv: &[u8], aad: &[u8], plain: &[u8]) -> anyhow::Result<(alloc::vec::Vec<u8>, [u8; 16])> | Encrypt and authenticate `plain` with AES-128-GCM or AES-192-GCM.
+fn wechat_protocol::crypto::gcm_open | fn(key: &[u8], iv: &[u8], aad: &[u8], encrypted: &[u8], tag: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Decrypt and authenticate `encrypted` with AES-128-GCM, AES-192-GCM or AES-256-GCM.
+fn wechat_protocol::crypto::gcm_seal | fn(key: &[u8], iv: &[u8], aad: &[u8], plain: &[u8]) -> anyhow::Result<(alloc::vec::Vec<u8>, [u8; 16])> | Encrypt and authenticate `plain` with AES-128-GCM, AES-192-GCM or AES-256-GCM.
+fn wechat_protocol::crypto::hkdf_sha256 | fn(salt: &[u8], ikm: &[u8], info: &[u8], size: usize) -> anyhow::Result<alloc::vec::Vec<u8>> | HKDF-Extract + HKDF-Expand (RFC 5869) using HMAC-SHA256.
 fn wechat_protocol::crypto::hmac | fn(key: &[u8], input: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Compute HMAC-SHA256 over `input` using `key`.
 fn wechat_protocol::crypto::inflate | fn(zipped: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Decompress zlib data, enforcing [`MAX_MESSAGE_BYTES`] and rejecting trailing bytes.
 fn wechat_protocol::crypto::md5 | fn(b: &[u8]) -> alloc::vec::Vec<u8> | Compute the MD5 digest of `b`.
@@ -2875,6 +2898,7 @@ fn wechat_protocol::push::Notification::is_contact_notice | fn(&self) -> bool | 
 fn wechat_protocol::push::Notification::is_favorites_notice | fn(&self) -> bool | True for a [`FAVORITES_NOTIFY_COMMAND`] notification.
 fn wechat_protocol::push::Notification::is_openim_contact_notice | fn(&self) -> bool | True for an [`OPENIM_CONTACT_NOTICE`]: run CGI 15031 with scene 3 and this notification's `selector` as the notify sequence.
 fn wechat_protocol::push::Notification::is_openim_sync_notice | fn(&self) -> bool | True for a push command 24 that asks only for WeCom sync: selector bit [`crate::openim::OPENIM_SELECTOR`] with no message bits. Linux runs CGI 810 for exactly this case.
+fn wechat_protocol::push::Notification::is_typing_ticket_notice | fn(&self) -> bool | True for a [`TYPING_TICKET_NOTICE`]: refresh typing tickets via CGI 17849 (`bypinfosynctypingcontactticket`) with scene 3.
 fn wechat_protocol::push::Notification::requests_message_sync | fn(&self) -> bool | True for a sync notice (command 24) whose selector asks for message work: bit 1, 2 or 4.
 fn wechat_protocol::push::Notification::requests_moments_sync | fn(&self) -> bool | True for a sync notice (command 24) whose selector has the Moments sync bit, [`SYNC_SELECTOR`](crate::moments::SYNC_SELECTOR).
 fn wechat_protocol::quote_send::QuoteReference::validate | fn(&self) -> anyhow::Result<()> | MISSING DOC
@@ -2947,6 +2971,13 @@ fn wechat_protocol::transport::TaskSpawner::spawn | required fn(&self, task: wec
 fn wechat_protocol::transport::TokioSpawner::current | fn() -> anyhow::Result<Self> | Spawn onto the Tokio runtime the caller is running in. Fails outside a runtime.
 fn wechat_protocol::transport::TokioSpawner::new | fn(handle: tokio::runtime::handle::Handle) -> Self | Spawn onto the runtime that `handle` refers to.
 fn wechat_protocol::transport::TokioStreamTransport::new | fn() -> Self | Construct a TCP stream transport.
+fn wechat_protocol::typing::TypingStatus::from_wire | const fn(code: u32) -> core::option::Option<Self> | Decode a wire integer into a known [`TypingStatus`].
+fn wechat_protocol::typing::TypingStatus::wire_code | const fn(self) -> u32 | Wire integer value encoded in field 2 of the typing payload.
+fn wechat_protocol::typing::decode_ticket_sync_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::typing::TypingTicketSyncReply> | Decode the protobuf response body from CGI `17849` (`bypinfosynctypingcontactticket`).
+fn wechat_protocol::typing::decode_typing_push | fn(state: &wechat_protocol::client::AccountState, payload: &[u8]) -> anyhow::Result<wechat_protocol::typing::TypingStatusPush> | Decode an inbound typing status push payload received on [`RECEIVE_COMMAND`].
+fn wechat_protocol::typing::derive_typing_key | fn(uin: u32, session_key: &[u8]) -> anyhow::Result<zeroize::Zeroizing<[u8; 32]>> | Derive the 32-byte AES-256-GCM key used for typing indicator envelopes.
+fn wechat_protocol::typing::encode_ticket_sync_request | fn(state: &wechat_protocol::client::AccountState, synckey: u64, scene: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode the protobuf request body for CGI `17849` (`bypinfosynctypingcontactticket`).
+fn wechat_protocol::typing::encode_typing_send | fn(state: &wechat_protocol::client::AccountState, seq: u32, status: wechat_protocol::typing::TypingStatus, receiver: &str, ticket: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an outbound typing frame payload for long-link command [`SEND_COMMAND`].
 fn wechat_protocol::webview_a8key::A8KeyRoute::cgi_id | fn(self) -> u16 | Numeric CGI ID of this route.
 fn wechat_protocol::webview_a8key::A8KeyRoute::path | fn(self) -> &'static str | CGI path of this route.
 fn wechat_protocol::webview_a8key::WebA8KeyRequest::from_chat | fn(url: impl core::convert::Into<alloc::string::String>) -> Self | A request to open `url` from a chat message.
@@ -3317,6 +3348,10 @@ impl core::clone::Clone for wechat_protocol::transport::SystemClock | impl | -
 impl core::clone::Clone for wechat_protocol::transport::TokioSpawner | impl | -
 impl core::clone::Clone for wechat_protocol::transport::TokioStreamTransport | impl | -
 impl core::clone::Clone for wechat_protocol::transport::TransportError | impl | -
+impl core::clone::Clone for wechat_protocol::typing::TypingStatus | impl | -
+impl core::clone::Clone for wechat_protocol::typing::TypingStatusPush | impl | -
+impl core::clone::Clone for wechat_protocol::typing::TypingTicketItem | impl | -
+impl core::clone::Clone for wechat_protocol::typing::TypingTicketSyncReply | impl | -
 impl core::clone::Clone for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
 impl core::clone::Clone for wechat_protocol::webview_a8key::WebA8KeyRequest | impl | -
 impl core::clone::Clone for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
@@ -3558,6 +3593,10 @@ impl core::cmp::Eq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::HttpMethod | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::ReadOutcome | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::TransportError | impl | -
+impl core::cmp::Eq for wechat_protocol::typing::TypingStatus | impl | -
+impl core::cmp::Eq for wechat_protocol::typing::TypingStatusPush | impl | -
+impl core::cmp::Eq for wechat_protocol::typing::TypingTicketItem | impl | -
+impl core::cmp::Eq for wechat_protocol::typing::TypingTicketSyncReply | impl | -
 impl core::cmp::Eq for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
 impl core::cmp::Eq for wechat_protocol::webview_a8key::WebA8KeyRequest | impl | -
 impl core::cmp::Eq for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
@@ -3794,6 +3833,10 @@ impl core::cmp::PartialEq for wechat_protocol::transport::DestinationPolicy | im
 impl core::cmp::PartialEq for wechat_protocol::transport::HttpMethod | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::ReadOutcome | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::TransportError | impl | -
+impl core::cmp::PartialEq for wechat_protocol::typing::TypingStatus | impl | -
+impl core::cmp::PartialEq for wechat_protocol::typing::TypingStatusPush | impl | -
+impl core::cmp::PartialEq for wechat_protocol::typing::TypingTicketItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::typing::TypingTicketSyncReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
 impl core::cmp::PartialEq for wechat_protocol::webview_a8key::WebA8KeyRequest | impl | -
 impl core::cmp::PartialEq for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
@@ -4149,6 +4192,10 @@ impl core::fmt::Debug for wechat_protocol::transport::SystemClock | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::TokioSpawner | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::TokioStreamTransport | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::TransportError | impl | -
+impl core::fmt::Debug for wechat_protocol::typing::TypingStatus | impl | -
+impl core::fmt::Debug for wechat_protocol::typing::TypingStatusPush | impl | -
+impl core::fmt::Debug for wechat_protocol::typing::TypingTicketItem | impl | -
+impl core::fmt::Debug for wechat_protocol::typing::TypingTicketSyncReply | impl | -
 impl core::fmt::Debug for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
 impl core::fmt::Debug for wechat_protocol::webview_a8key::WebA8KeyRequest | impl | -
 impl core::fmt::Debug for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
@@ -4193,6 +4240,7 @@ impl core::hash::Hash for wechat_protocol::favorites::FavoriteSyncScene | impl |
 impl core::hash::Hash for wechat_protocol::favorites::FavoriteSyncSelector | impl | -
 impl core::hash::Hash for wechat_protocol::favorites::FavoriteTagOperation | impl | -
 impl core::hash::Hash for wechat_protocol::media_send::MediaGroup | impl | -
+impl core::hash::Hash for wechat_protocol::typing::TypingStatus | impl | -
 impl core::marker::Copy for wechat_protocol::AccountInterrupted | impl | -
 impl core::marker::Copy for wechat_protocol::AccountLifecycle | impl | -
 impl core::marker::Copy for wechat_protocol::CdnHttpStatus | impl | -
@@ -4272,6 +4320,7 @@ impl core::marker::Copy for wechat_protocol::transport::DestinationPolicy | impl
 impl core::marker::Copy for wechat_protocol::transport::HttpMethod | impl | -
 impl core::marker::Copy for wechat_protocol::transport::ReadOutcome | impl | -
 impl core::marker::Copy for wechat_protocol::transport::TransportError | impl | -
+impl core::marker::Copy for wechat_protocol::typing::TypingStatus | impl | -
 impl core::marker::Copy for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
 impl core::marker::Copy for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::AccountIdentity | impl | -
@@ -4501,6 +4550,10 @@ impl core::marker::StructuralPartialEq for wechat_protocol::transport::Destinati
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::HttpMethod | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::ReadOutcome | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::TransportError | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::typing::TypingStatus | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::typing::TypingStatusPush | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::typing::TypingTicketItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::typing::TypingTicketSyncReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::webview_a8key::WebA8KeyRequest | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
@@ -4691,6 +4744,10 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::Sticke
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackPage | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackSummary | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::typing::TypingStatus | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::typing::TypingStatusPush | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::typing::TypingTicketItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::typing::TypingTicketSyncReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::wire::AddMessage | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::wire::AppAttachChunk | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::wire::AppAttachRequest | impl<'de> | -
@@ -4867,6 +4924,10 @@ impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackD
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackPage | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackSummary | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::typing::TypingStatus | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::typing::TypingStatusPush | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::typing::TypingTicketItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::typing::TypingTicketSyncReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::wire::AddMessage | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::wire::AppAttachChunk | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::wire::AppAttachRequest | impl | -
@@ -4937,6 +4998,7 @@ mod wechat_protocol::sticker_packs | - | Official pack metadata reads and member
 mod wechat_protocol::sticker_send | - | Single-intent sticker sends with a probe and bounded byte continuations.
 mod wechat_protocol::sticker_upload | - | Direct custom-sticker upload chunks. This operation does not send a chat message.
 mod wechat_protocol::transport | - | Pluggable async stream, HTTP, and clock abstractions for native and WebAssembly (`wasm32-unknown-unknown`) hosts.
+mod wechat_protocol::typing | - | Wire codecs for WeChat's native typing and voice-recording indicators.
 mod wechat_protocol::webview_a8key | - | Web page authorization (`geta8key` family).
 mod wechat_protocol::wire | - | Typed numbered business messages for the supported native profile.
 struct wechat_protocol::AcceptContactRequest | struct { public fields } | Acceptance input, bound to the latest received request.
@@ -5254,6 +5316,9 @@ struct wechat_protocol::transport::ProtocolTransport | struct { private fields }
 struct wechat_protocol::transport::SystemClock | #[cfg(not(target_arch = \"wasm32\"))] struct { private fields } | System-backed [`Clock`] using `std::time::Instant` and `std::time::SystemTime`.
 struct wechat_protocol::transport::TokioSpawner | struct { private fields } | [`TaskSpawner`] that runs detached account exchanges on a Tokio runtime.
 struct wechat_protocol::transport::TokioStreamTransport | struct { private fields } | [`StreamTransport`] that opens Tokio TCP connections.
+struct wechat_protocol::typing::TypingStatusPush | struct { public fields } | Decoded inbound typing status push (`cmdId = 1000000637`).
+struct wechat_protocol::typing::TypingTicketItem | struct { public fields } | One per-contact typing ticket entry returned by CGI `17849`.
+struct wechat_protocol::typing::TypingTicketSyncReply | struct { public fields } | Decoded response from CGI `17849` (`bypinfosynctypingcontactticket`).
 struct wechat_protocol::webview_a8key::WebA8KeyRequest | struct { public fields } | One authorization request for a web address.
 struct wechat_protocol::webview_a8key::WebA8KeyResponse | struct { public fields } | The authorization reply.
 struct wechat_protocol::webview_a8key::WebHttpHeader | struct { public fields } | One request header the reply asks the page load to carry.
@@ -5346,6 +5411,7 @@ variant wechat_protocol::Service::QrLogin | - | QR challenge creation.
 variant wechat_protocol::Service::Room | - | Group member roster.
 variant wechat_protocol::Service::SavedDeviceLogin | - | Confirmation push for a saved device.
 variant wechat_protocol::Service::Sync | - | Message sync.
+variant wechat_protocol::Service::TypingTicketSync | - | Per-contact typing ticket sync (`bypinfosynctypingcontactticket`).
 variant wechat_protocol::Service::Voice | - | Voice chunk download.
 variant wechat_protocol::Service::WebView | - | Web page authorization (`geta8key` family).
 variant wechat_protocol::calls::audio_packet::LiveMediaError::AuthenticationFailed | - | The packet's authentication tag did not verify with this channel's key.
@@ -5597,6 +5663,10 @@ variant wechat_protocol::transport::TransportError::Interrupted | - | The connec
 variant wechat_protocol::transport::TransportError::ResponseTooLarge | - | The HTTP response body exceeded `HttpRequest::max_response_bytes`.
 variant wechat_protocol::transport::TransportError::Timeout | - | Connection, read, or write deadline elapsed.
 variant wechat_protocol::transport::TransportError::TlsUnsupported | - | The transport opens no TLS connections: [`StreamTransport::connect_tls`] has no implementation here. No connection was made.
+variant wechat_protocol::typing::TypingStatus::Recording | = 3 | Voice recording started or kept alive (`3`).
+variant wechat_protocol::typing::TypingStatus::StopRecording | = 4 | Voice recording cleared (`4`).
+variant wechat_protocol::typing::TypingStatus::StopTyping | = 2 | Text typing cleared (`2`).
+variant wechat_protocol::typing::TypingStatus::Typing | = 1 | Text typing started or kept alive (`1`).
 variant wechat_protocol::webview_a8key::A8KeyRoute::Minor | - | Minor-mode pages (`minor-geta8key`, CGI 812).
 variant wechat_protocol::webview_a8key::A8KeyRoute::Mp | - | Official Account and Open Platform pages (`mp-geta8key`, CGI 238).
 variant wechat_protocol::webview_a8key::A8KeyRoute::Pay | - | WeChat Pay pages (`pay-geta8key`, CGI 835).

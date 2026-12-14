@@ -67,6 +67,15 @@ pub trait PushConnection: Send {
     ) -> Result<Vec<u8>> {
         bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
     }
+    /// Send a one-way typing or voice-recording indicator frame on this long link.
+    fn send_typing(
+        &mut self,
+        _status: wechat_protocol::typing::TypingStatus,
+        _receiver: &str,
+        _ticket: &[u8],
+    ) -> Result<()> {
+        bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
+    }
 }
 
 /// Simulation implements decoded operations explicitly. All remaining native
@@ -697,6 +706,25 @@ pub trait Upstream: Send + Sync {
                 "account_runtime_required"
             }
         )
+    }
+    /// Sync per-contact typing tickets (`bypinfosynctypingcontactticket`, CGI 17849).
+    fn sync_typing_tickets(
+        &self,
+        _state: &mut AccountState,
+        _synckey: u64,
+        _scene: u32,
+    ) -> Result<wechat_protocol::typing::TypingTicketSyncReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Direct typing delivery used by the local simulator without polling a long-link mailbox.
+    fn send_typing_direct(
+        &self,
+        _state: &mut AccountState,
+        _status: wechat_protocol::typing::TypingStatus,
+        _receiver: &str,
+        _ticket: &[u8],
+    ) -> Result<()> {
+        bail!(unavailable(self.kind()))
     }
     /// Tell other devices of this account that Moments notices were read
     /// (`statusnotify`, CGI 251, opcode 7).

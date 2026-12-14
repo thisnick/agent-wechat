@@ -9,6 +9,7 @@ import { ChatsRail, ChatsSidebar } from "./chat-sidebar.tsx";
 import { conversationCategory, conversationUnreadCounts, savedConversationCategories } from "./conversation-filters.ts";
 import { minimizedThreads } from "./minimized-groups.ts";
 import { useMinimizedSidebar } from "./use-minimized-sidebar.ts";
+import { useTypingIndicator } from "./use-typing-indicator.ts";
 import { useThreadPinPreview } from "./thread-pinning.tsx";
 import { t, useLanguage } from "./i18n.ts";
 import { DesktopUpdates } from "./desktop-updates.tsx";
@@ -736,10 +737,23 @@ function Chats({
   const allMentionBlocked = draftMentions.some((token) => token.userId === null) && !allowAllMention;
   const inlineCapable = state.capabilities.inlineTextMentions === true && !!state.selected?.endsWith("@chatroom");
   const inlineEditor = inlineCapable || draftMentions.length > 0;
+  const typingIndicator = useTypingIndicator({
+    client: session.client,
+    account: state.account,
+    threadId: state.selected,
+    ownUsername: account?.ownUsername,
+    enabled:
+      account?.authenticated !== false &&
+      state.selectedGroup?.isInGroup !== false &&
+      state.connected &&
+      !state.reconnecting &&
+      state.capabilities.typingIndicator === true,
+  });
   function changeDraft(text: string, tokens: MentionToken[] = []) {
     draftsNow.current = { ...draftsNow.current, [draftKey]: text };
     setDrafts((values) => ({ ...values, [draftKey]: text }));
     setMentionDrafts((values) => ({ ...values, [draftKey]: tokens }));
+    typingIndicator.onDraftInput(text);
   }
   useEffect(() => {
     if (!state.account || !state.selected) return;
@@ -876,6 +890,7 @@ function Chats({
     if (attachments.files.length && !batch) return;
     const outbox = batch ? connection.mediaOutbox(batch.account) : null;
     setAttachmentSendError(null);
+    typingIndicator.onMessageSent({ sentText: !!text.trim() });
     if (text.trim()) {
       connection.cache.writeState(state.account, state.selected, null, "drafts");
       changeDraft("");

@@ -17,6 +17,7 @@ import { NATIVE_CATCH_UP_LIMIT, NATIVE_CATCH_UP_WINDOW_MS, NativeConsumerState }
 import { invalidateNativePreparedInputs, nativeDispatchManifest, nativeSourceMessageSid, trackNativePreparedInput } from "./native-prepared-boundary.ts";
 import { nativeRecallInfo, type NativeRecallObservation } from "./native-recall-state.ts";
 import { submitNativeText } from "./native-send.ts";
+import { createNativeReplyTyping, isOpenClawTypingDisabled } from "./native-typing.ts";
 import { nativePayloadMediaOptions } from "./outbound-options.ts";
 import { validateWeChatMentionSend } from "./outbound-mentions.ts";
 import { nativeReplyMessageId, nativeReplyReference, parseWeChatReplyTo, validateWeChatReplySend } from "./outbound-reply.ts";
@@ -466,6 +467,12 @@ async function dispatchNativeMessageInput(params: NativeDispatchParams, revision
       ? state.preparedCallback([message.id], readPolicy)
       : undefined;
   if (callback) trackNativePreparedInput(dispatchManifest, callback);
+  const replyTyping = createNativeReplyTyping({
+    client,
+    accountId: account.native?.accountId ?? "",
+    threadId: message.threadId,
+    disabled: isOpenClawTypingDisabled(cfg, route.agentId),
+  });
   const beforeSend = () => recheck(admitted);
   let failed = false;
   let delivery = 0;
@@ -475,6 +482,8 @@ async function dispatchNativeMessageInput(params: NativeDispatchParams, revision
       cfg,
       dispatcherOptions: {
         ...prefixOptions,
+        onReplyStart: replyTyping.onReplyStart,
+        onCleanup: replyTyping.onCleanup,
         deliver: async (payload: any) => {
           params.signal?.throwIfAborted();
           if (state.get(message.id)?.invalidatedByRecall) return;
@@ -491,7 +500,15 @@ async function dispatchNativeMessageInput(params: NativeDispatchParams, revision
           if (payload.audioAsVoice && !urls.length) throw new Error("Native voice reply requires an audio attachment");
           for (const url of urls) {
             const key = createHash("sha256").update(`${dispatchManifest.messageSid}\0${delivery++}`).digest("hex");
-            await sendNativeAttachment(client, account, message.threadId, url, payload.audioAsVoice === true, key, beforeSend);
+            await sendNativeAttachment(
+              client,
+              account,
+              message.threadId,
+              url,
+              payload.audioAsVoice === true,
+              key,
+              replyTyping.wrapAttachmentBeforeSend(beforeSend, payload.audioAsVoice === true),
+            );
           }
           if (payload.text) {
             await beforeSend();
@@ -531,6 +548,8 @@ async function dispatchNativeMessageInput(params: NativeDispatchParams, revision
   } catch {
     state.finish(message.id, revision);
     return state.isRecalled(message) ? "ignored" : "needs_review";
+  } finally {
+    await replyTyping.stop();
   }
 }
 const isExpiredCursor = (error: unknown) => error instanceof NativeApiError && error.code === "event_cursor_expired";

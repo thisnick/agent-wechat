@@ -177,6 +177,8 @@ async fn capabilities(
             "threadNotificationTargets": ["direct", "group"],
             "threadPinningTargets": ["direct", "group"],
             "threadPinningScope": "admin",
+            "typingIndicator": true,
+            "typingIndicatorTargets": ["direct"],
             "incomingGroupUpdates": "partial",
             "mediaKinds": ["image", "file", "video", "voice"],
             "downloadQualities": ["best", "thumbnail", "standard", "original", "normal", "encoded"],
@@ -224,6 +226,8 @@ async fn capabilities(
         "threadNotificationTargets": ["direct", "group"],
         "threadPinningTargets": ["direct", "group"],
         "threadPinningScope": "admin",
+        "typingIndicator": true,
+        "typingIndicatorTargets": ["direct"],
         "incomingGroupUpdates": "partial",
     })))
 }

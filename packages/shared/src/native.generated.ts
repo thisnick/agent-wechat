@@ -4305,6 +4305,38 @@ export type NativeReadRequest = {
  * changed since.
  */
 expectedVersion: string, };
+export type TypingMode = "typing" | "recording";
+export type TypingSendRequest = {
+/**
+ * True to start or refresh the indicator; false to clear it immediately.
+ */
+active: boolean,
+/**
+ * Indicator kind: `typing` (default) or `recording`.
+ */
+mode?: TypingMode, };
+export type TypingDeliveryStatus = "sent" | "unsupported_thread" | "ticket_unavailable" | "disconnected";
+export type TypingUpdate = {
+/**
+ * Target conversation ID.
+ */
+threadId: string,
+/**
+ * Whether the request asked to show (`true`) or clear (`false`) the indicator.
+ */
+active: boolean,
+/**
+ * Indicator mode that was requested.
+ */
+mode: TypingMode,
+/**
+ * True when the typing frame was submitted to WeChat.
+ */
+delivered: boolean,
+/**
+ * Outcome status explaining delivery or why the request was skipped.
+ */
+status: TypingDeliveryStatus, };
 export type NativeForgetRequest = {
 /**
  * Must be true. It confirms that the credentials should be deleted.

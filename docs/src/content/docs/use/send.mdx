@@ -33,6 +33,39 @@ Every send needs an `Idempotency-Key`. Reusing a key returns the original send i
 </TabItem>
 </Tabs>
 
+## Show typing status
+
+In a 1:1 personal chat, you can show **Typing...** (`typing`) or **Speaking...** (`recording`) while composing a reply or recording a voice note. The desktop app sends this automatically as you type and clears it when you pause, clear the draft or switch chats.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx chats typing CHAT_ID
+wx chats typing CHAT_ID --mode recording
+wx chats typing CHAT_ID --stop
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"active": true, "mode": "typing"}' \
+  "$WX/accounts/$ACCOUNT/threads/CHAT_ID/typing"
+```
+
+The token needs `send` scope, and no `Idempotency-Key` is needed. Refresh every few seconds while composing, and send `{"active": false}` to clear the status early.
+
+</TabItem>
+</Tabs>
+
+<Aside title="Good to know">
+- **1:1 personal chats only.** WeChat does not issue typing tickets for group chats, WeCom chats, Official Accounts or built-in system chats; requests for those return `delivered: false` with `status: "unsupported_thread"`.
+- **Best-effort.** If the account is reconnecting or has no ticket for that contact, the request still returns HTTP `200` with `delivered: false` so it never blocks message sending.
+- **Outbound only.** WeChat delivers typing indicators to mobile clients, not to desktop sessions, so incoming typing states from other people are not shown.
+</Aside>
+
 ## Quote a message
 
 <Tabs syncKey="client">

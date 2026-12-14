@@ -64,6 +64,8 @@ pub enum Service {
     GroupQrCode,
     /// Web page authorization (`geta8key` family).
     WebView,
+    /// Per-contact typing ticket sync (`bypinfosynctypingcontactticket`).
+    TypingTicketSync,
 }
 
 impl Service {
@@ -99,6 +101,7 @@ impl Service {
             Self::Favorites => "Favorites service",
             Self::GroupQrCode => "Group QR code",
             Self::WebView => "Web page authorization",
+            Self::TypingTicketSync => "Typing ticket sync service",
         }
     }
 }
@@ -158,6 +161,7 @@ impl ServiceRejected {
                     | Service::Sync
                     | Service::Contact
                     | Service::ContactSync
+                    | Service::TypingTicketSync
                     | Service::AppAttachment
                     | Service::SavedDeviceLogin
                     | Service::AccountAuthentication
