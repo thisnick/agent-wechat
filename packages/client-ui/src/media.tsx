@@ -23,6 +23,7 @@ import {
 } from "./media-variants.ts";
 import { useMediaViewer } from "./media-viewer-context.ts";
 import { messageTime } from "./message-time.ts";
+import { PlayBadge } from "./primitives/play-badge.tsx";
 import { Spinner } from "./primitives/spinner.tsx";
 import { PendingMessage, type PendingStatus } from "./pending-send.tsx";
 import { readableError } from "./session.ts";
@@ -172,9 +173,7 @@ function LocalPreview({ url, video, name, placeholder }: { url: string; video: b
       <video className="media-preview" src={url} muted preload="metadata" aria-label={name} onError={() => setBroken(true)}>
         <track kind="captions" />
       </video>
-      <span className="video-play">
-        <Icon name="play" />
-      </span>
+      <PlayBadge size="md" className="video-play" />
     </div>
   );
 }
@@ -562,11 +561,7 @@ function VideoPoster({
         loadingLabel={t("media.loadingVideo")}
         imgClassName="media-preview"
       />
-      {!showLoading && (
-        <span className="video-play">
-          <Icon name="play" />
-        </span>
-      )}
+      {!showLoading && <PlayBadge size={compact ? "sm" : "md"} className="video-play" />}
     </>
   );
   return open ? (

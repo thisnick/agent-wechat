@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { Play } from "lucide-react";
 import type { Favorite, FavoriteDataItem, FavoriteSummary } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
 import { MediaFrame } from "../media-frame.tsx";
+import { PlayBadge } from "../primitives/play-badge.tsx";
 import { useMediaStreamUrl } from "../use-media-stream.ts";
 import { useVisible } from "../visible.tsx";
 import { favoriteChannelsOf } from "./favorite-channels-view.tsx";
@@ -77,11 +77,7 @@ export function FavoriteSidebarThumb({
     return (
       <span ref={element} className="fav-row-thumb">
         <img src={imageUrl} alt="" loading="lazy" onError={() => setBrokenUrl(imageUrl)} />
-        {isVideo && (
-          <span className="fav-row-thumb-play" aria-hidden="true">
-            <Play size={10} fill="currentColor" strokeWidth={1.5} />
-          </span>
-        )}
+        {isVideo && <PlayBadge size="xs" className="fav-row-thumb-play" />}
       </span>
     );
   }
@@ -138,11 +134,7 @@ export function FavoriteAttachmentThumb({
     return (
       <span className="fav-note-att-thumb">
         <img src={blob.url} alt="" onError={() => setBrokenUrl(blob.url)} />
-        {(item.type === "video" || item.type === "sight") && (
-          <span className="fav-row-thumb-play" aria-hidden="true">
-            <Play size={10} fill="currentColor" strokeWidth={1.5} />
-          </span>
-        )}
+        {(item.type === "video" || item.type === "sight") && <PlayBadge size="xs" className="fav-row-thumb-play" />}
       </span>
     );
   }
