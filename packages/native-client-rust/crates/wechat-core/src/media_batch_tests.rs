@@ -386,3 +386,48 @@ async fn uploads_a_batch_may_still_send_are_kept() {
     core.store.save_media_job("one", &row).unwrap();
     assert!(core.release_upload("one", &items[1].source_id).unwrap());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ending_batch_waits_for_the_message_of_its_last_item() {
+    let (_dir, core, _cdn, _) = connected(None, png(2));
+    core.store
+        .put_runtime("one", "desired", b"disconnected")
+        .unwrap();
+    let item = image(&core, "0.png");
+    let child = core
+        .send_media_in_group("one", "late", item.send_request("filehelper"), None)
+        .unwrap();
+    // WeChat accepted the item, and its message reaches the profile a moment later.
+    let mut row = core.store.media_job("one", &child.id).unwrap();
+    row.state = "accepted".into();
+    core.store.save_media_job("one", &row).unwrap();
+    let writer = {
+        let (core, id) = (core.clone(), child.id.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let mut row = core.store.media_job("one", &id).unwrap();
+            row.data["result"]["messageIds"] = json!(["msg_late"]);
+            core.store.save_media_job("one", &row).unwrap();
+        })
+    };
+    let mut result = MediaBatchResult {
+        message_ids: vec![],
+        media_group: None,
+        items: vec![MediaBatchItemOutcome {
+            index: 0,
+            kind: MediaKind::Image,
+            source_id: item.source_id,
+            job_id: Some(child.id),
+            state: MediaBatchItemState::Accepted,
+            server_message_id: None,
+            message_id: None,
+            reason: None,
+            retryable: false,
+        }],
+    };
+    core.await_item_messages("one", &mut result, &AtomicBool::new(false))
+        .await
+        .unwrap();
+    writer.await.unwrap();
+    assert_eq!(result.items[0].message_id.as_deref(), Some("msg_late"));
+}

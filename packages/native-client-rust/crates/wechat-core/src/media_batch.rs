@@ -14,6 +14,7 @@ use super::*;
 use crate::media_types::MediaBatchItemState as Item;
 use crate::runtime::forwards::{extract_media_job_message_id, extract_media_job_server_id};
 use std::sync::atomic::AtomicBool;
+use std::time::Instant;
 use wechat_protocol::media_send::MediaGroup;
 
 /// Fewest and most items of one batch. 99 is the most the official mobile client lets one pick
@@ -22,6 +23,10 @@ const ITEMS: std::ops::RangeInclusive<usize> = 2..=99;
 /// The official client marks every item of a set to expire 14 days after it is sent, its default
 /// for both images and videos.
 const SET_EXPIRY_SECONDS: u32 = 14 * 86_400;
+/// How long an ending batch waits in all for the messages of its accepted items to reach the
+/// profile, as a forward waits for its media. The last item's message usually arrives just after
+/// its job ends.
+const MESSAGE_WAIT: Duration = Duration::from_secs(5);
 /// How often a running batch looks for a cancel request to pass on to the item being sent.
 const CANCEL_POLL: Duration = Duration::from_secs(1);
 
@@ -313,6 +318,8 @@ impl Core {
         if !sent? {
             return Ok(());
         }
+        self.await_item_messages(account, &mut result, &cancel)
+            .await?;
         let (core, owned, job) = (self.clone(), account.to_owned(), id.to_owned());
         blocking(move || core.finish_media_batch(&owned, &job, &plan, &mut result)).await
     }
@@ -391,6 +398,31 @@ impl Core {
         Ok(true)
     }
 
+    /// Read the message ID of each accepted item, waiting up to [`MESSAGE_WAIT`] in all for
+    /// those whose message is not in the profile yet.
+    async fn await_item_messages(
+        self: &Arc<Self>,
+        account: &str,
+        result: &mut MediaBatchResult,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let deadline = Instant::now() + MESSAGE_WAIT;
+        for item in &mut result.items {
+            let Some(job_id) = item.job_id.clone() else {
+                continue;
+            };
+            if item.state != Item::Accepted || item.message_id.is_some() {
+                continue;
+            }
+            let wait = deadline.saturating_duration_since(Instant::now());
+            let job = self
+                .wait_media_job_for(account, &job_id, cancel, wait)
+                .await?;
+            apply_item_job(item, &job);
+        }
+        Ok(())
+    }
+
     /// The send job of item `index`: the existing one, queued again when it failed or was
     /// cancelled and can be retried, or a new one. A new item of a set expires 14 days after its
     /// job is created, the time its message carries; a retried job keeps both.
@@ -442,8 +474,7 @@ impl Core {
         .await
     }
 
-    /// Record how the batch ended. An accepted item whose message reached the profile after the
-    /// batch stopped waiting gets its message ID here.
+    /// Record how the batch ended.
     fn finish_media_batch(
         &self,
         account: &str,
@@ -451,13 +482,6 @@ impl Core {
         plan: &BatchPlan,
         result: &mut MediaBatchResult,
     ) -> Result<()> {
-        for item in &mut result.items {
-            if item.state == Item::Accepted && item.message_id.is_none() {
-                if let Some(job_id) = item.job_id.clone() {
-                    apply_item_job(item, &self.media_job(account, &job_id)?);
-                }
-            }
-        }
         let mut row = self.store.media_job(account, id)?;
         let state = JobState::ended(&result.items, row.cancel_requested);
         row.state = state.name()?;
