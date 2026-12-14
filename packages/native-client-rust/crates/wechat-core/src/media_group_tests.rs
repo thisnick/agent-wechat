@@ -371,3 +371,56 @@ fn malformed_incoming_group_message_does_not_write_group_time() {
         Some(&wechat_profile::SqlValue::Integer("3000000".into()))
     );
 }
+
+/// Redelivering a later group member (whose wire `created_at` differs from the
+/// group's canonical `create_time`) under a new sync batch receipt succeeds as
+/// a benign duplicate without recording a `message_already_in_profile` skip.
+/// A redelivery whose stored row differs (such as an own-sent row with local
+/// XML) still falls through to `plan_message_sort` instead of failing sync.
+#[test]
+fn redelivered_later_group_member_under_new_receipt_is_a_benign_duplicate() {
+    let (_temporary, core) = fixture();
+    receive(&core, &[(601, 1_000, Some(1)), (602, 1_003, Some(2))], 2);
+    // Redeliver member 2 with its original wire time (1003 != stored group time 1000)
+    // under a brand-new sync batch receipt.
+    let duplicate = add(
+        3,
+        "peer",
+        "synthetic_self",
+        grouped_image(2, 2).as_bytes(),
+        602,
+        1_003,
+    );
+    core.apply_sync_command("one", &duplicate, "projected:batch-2:0", "live")
+        .unwrap();
+    assert!(core
+        .store
+        .runtime_prefix("one", "skipped-control:", 100)
+        .unwrap()
+        .is_empty());
+    assert_eq!(server_ids(&page(&core, 10, None)), ["602", "601"]);
+    // An own-sent row projected with local XML whose server echo arrives with
+    // different XML and a different time falls back to `message_already_in_profile`
+    // rather than stalling sync on a content conflict.
+    core.project_accepted_media_source(
+        "one",
+        "peer",
+        3,
+        &grouped_image(1, 2),
+        "[Photo]",
+        2_000,
+        "701",
+        "send-701",
+        None,
+    )
+    .unwrap();
+    let echo_xml = format!("<?xml version=\"1.0\"?>{}", grouped_image(1, 2));
+    let echo = add(3, "synthetic_self", "peer", echo_xml.as_bytes(), 701, 2_002);
+    core.apply_sync_command("one", &echo, "projected:batch-2:1", "live")
+        .unwrap();
+    assert!(core
+        .store
+        .runtime("one", "skipped-control:projected:batch-2:1")
+        .unwrap()
+        .is_some());
+}

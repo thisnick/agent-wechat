@@ -618,11 +618,7 @@ impl Core {
         for name in [&message.peer, &sender, &message.from, &message.to] {
             identity(name)?;
         }
-        let own_insert = || -> Result<bool> {
-            let started = format!("{receipt}:message-started");
-            Ok(self.store.runtime(account, &started)?.is_some())
-        };
-        let member = media_groups::place_group_member(target, &mut message, own_insert)?;
+        let member = self.place_group_member(step, target, &mut message, &sender, state)?;
         let body = &message.content[body_offset..];
         let sid = message
             .server_message_id
