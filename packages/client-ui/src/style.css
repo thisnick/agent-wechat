@@ -209,35 +209,7 @@ h1 {
   margin: 10px 0 0;
 }
 .filter-track {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
   border-inline-start: 1px solid var(--line);
-}
-.filter-scroller {
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-  mask-image: linear-gradient(
-    to right,
-    transparent,
-    #000 var(--filter-fade-left, 0px),
-    #000 calc(100% - var(--filter-fade-right, 0px)),
-    transparent
-  );
-}
-.filter-scroller[data-can-scroll-left="true"] {
-  --filter-fade-left: 14px;
-}
-.filter-scroller[data-can-scroll-right="true"] {
-  --filter-fade-right: 14px;
-}
-.filter-chips {
-  display: flex;
-  gap: 2px;
-  width: max-content;
 }
 .filter-chip {
   display: inline-flex;
@@ -251,8 +223,7 @@ h1 {
   border-radius: 6px;
   white-space: nowrap;
 }
-.filter-chip:hover,
-.filter-scroll:not(:disabled):hover {
+.filter-chip:hover {
   background-color: var(--canvas);
 }
 .filter-chip[aria-pressed="true"] {
@@ -261,25 +232,6 @@ h1 {
 }
 .filter-chip:focus-visible {
   outline-offset: -2px;
-}
-.filter-scroll {
-  display: grid;
-  place-items: center;
-  padding: 0;
-  width: 17px;
-  height: 30px;
-  flex: none;
-  border-radius: 7px;
-}
-.filter-scroll:disabled {
-  visibility: hidden;
-}
-.filter-scroll .icon {
-  width: 13px;
-  height: 13px;
-}
-.filter-scroll.previous .icon {
-  rotate: 180deg;
 }
 .filter-unread {
   display: inline-block;
@@ -301,9 +253,6 @@ h1 {
     border-block: 6px solid transparent;
     border-radius: 6px / 12px;
     background-clip: padding-box;
-  }
-  .filter-scroll {
-    display: none;
   }
 }
 .chat-list {
