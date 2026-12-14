@@ -694,8 +694,7 @@
     animation: none;
   }
 
-  .moments-photo-tile:hover .moments-media-img,
-  .moments-video-poster-hit:hover:not(:disabled) .moments-video-play {
+  .moments-photo-tile:hover .moments-media-img {
     transform: none;
   }
 }

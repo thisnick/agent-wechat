@@ -1,5 +1,5 @@
 import type { Moment, MomentMediaItem, MomentMediaVariant } from "@agent-wechat/shared";
-import { Maximize2, Play } from "lucide-react";
+import { Maximize2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
@@ -8,6 +8,7 @@ import { momentMediaDownloadVariant, saveMediaToDisk, suggestMediaFilename } fro
 import { positiveAspectRatio } from "../media-frame-state.ts";
 import { ProgressiveImage } from "../media-frame.tsx";
 import { MediaLightbox } from "../media-lightbox.tsx";
+import { PlayBadge } from "../primitives/play-badge.tsx";
 import { StreamingVideo } from "../streaming-video.tsx";
 import { useVisible } from "../visible.tsx";
 import { isRetryableMediaError, momentErrorMessage } from "./moment-errors.ts";
@@ -276,9 +277,7 @@ export function MomentVideoPlayer({
           />
           {!thumb.error && (
             <button type="button" className="moments-video-poster-hit" aria-label={t("moments.playVideo")} onClick={() => setPlaying(true)}>
-              <span className="moments-video-play" aria-hidden="true">
-                <Play size={22} fill="currentColor" strokeWidth={1.5} />
-              </span>
+              <PlayBadge size="lg" className="moments-video-play" />
             </button>
           )}
           <div className="moments-video-hud">

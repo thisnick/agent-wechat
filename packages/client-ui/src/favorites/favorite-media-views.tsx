@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertCircle, Download, Maximize2, Play, RotateCw, X } from "lucide-react";
+import { AlertCircle, Download, Maximize2, RotateCw, X } from "lucide-react";
 import type { FavoriteDataItem, MediaAsset } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
 import { fileSize } from "../file-size.ts";
@@ -8,6 +8,7 @@ import { MediaDownloadButton } from "../media-download-button.tsx";
 import { saveMediaToDisk, suggestMediaFilename } from "../media-download.ts";
 import { MediaFrame, ProgressiveImage } from "../media-frame.tsx";
 import { canStreamVideo } from "../media-variants.ts";
+import { PlayBadge } from "../primitives/play-badge.tsx";
 import { Spinner } from "../primitives/spinner.tsx";
 import { requestVideoFullscreen, StreamingVideo } from "../streaming-video.tsx";
 import {
@@ -403,9 +404,7 @@ function FavoriteVideoPosterStage({
         </div>
       ) : !posterLoading ? (
         <button type="button" className="fav-video-poster-overlay is-playable" aria-label={t("favorites.playVideo")} disabled={playDisabled} onClick={onPlay}>
-          <span className="fav-video-play-btn" aria-hidden="true">
-            <Play size={22} fill="currentColor" strokeWidth={1.5} />
-          </span>
+          <PlayBadge size="lg" className="fav-video-play-btn" />
         </button>
       ) : null}
     </div>

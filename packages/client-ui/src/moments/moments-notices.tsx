@@ -1,11 +1,12 @@
 import type { Moment, MomentNotice, NativeContact } from "@agent-wechat/shared";
-import { AlertCircle, Bell, CheckCheck, FileText, ImageOff, Link2, MessageSquare, Play } from "lucide-react";
+import { AlertCircle, Bell, CheckCheck, FileText, ImageOff, Link2, MessageSquare } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { HubAvatar } from "../avatars.tsx";
 import type { Connection } from "../connection.ts";
 import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
 import { InfiniteScrollSentinel } from "../infinite-scroll.tsx";
+import { PlayBadge } from "../primitives/play-badge.tsx";
 import { PullToRefreshIndicator, usePullToRefresh } from "../pull-to-refresh.tsx";
 import type { Account } from "../session.ts";
 import { useVisible } from "../visible.tsx";
@@ -348,11 +349,7 @@ function NoticeThumbnail({ connection, accountId, post }: { connection: Connecti
     return (
       <span ref={element} className={`moments-notice-thumb${media.url ? "" : " media-placeholder"}`} aria-hidden="true">
         {media.url && <img src={media.url} alt="" className="moments-notice-thumb-img" />}
-        {media.url && cover.kind === "video" && (
-          <span className="moments-notice-thumb-play">
-            <Play size={10} fill="currentColor" strokeWidth={1.6} />
-          </span>
-        )}
+        {media.url && cover.kind === "video" && <PlayBadge size="xs" className="moments-notice-thumb-play" />}
       </span>
     );
   }

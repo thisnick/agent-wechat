@@ -55,18 +55,10 @@ button.channels-video-card {
 .shared-link-play {
   position: relative;
   z-index: 2;
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  background: rgb(0 0 0 / 55%);
-  color: #fff;
 }
-.shared-link-art .shared-link-play svg {
-  width: 16px;
-  height: 16px;
-  margin-left: 2px;
+button.channels-video-card:hover:not(:disabled) .shared-link-play {
+  transform: scale(var(--ui-play-badge-hover-scale));
+  background-color: var(--ui-play-badge-hover-bg);
 }
 .compact-link-card {
   display: grid;
@@ -134,7 +126,7 @@ button.channels-video-card {
 .shared-link-retry:hover {
   border-color: var(--muted);
 }
-.shared-link-art svg {
+.shared-link-art > svg {
   width: 28px;
   height: 28px;
 }
