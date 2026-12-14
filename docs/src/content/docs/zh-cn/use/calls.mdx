@@ -1,7 +1,7 @@
 ---
 title: 拨打和接听通话
 description: 检查通话可用性，拨打和接听单人或会议通话，并使用通话中的控制功能。
-sourceHash: "00c240575928"
+sourceHash: "8095f78f498e"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -95,7 +95,7 @@ wx calls conference join GROUP_ID
 
 ## 通话中控制 \{#in-call-controls}
 
-拨号前，使用 `--input-device` 和 `--output-device` 选择设备，ID 来自 `wx calls devices`。未指定时，使用系统默认设备。
+在桌面应用或网页应用中，可在 [设置 → 通用](/use/settings/#calls) 下设置默认的 **麦克风**、**扬声器** 和 **摄像头**，并开启或关闭 **视频通话前预览摄像头**。在 CLI 中，拨号前使用 `--input-device` 和 `--output-device` 选择设备，ID 来自 `wx calls devices`。未指定时，使用系统默认设备。
 
 交互式通话会显示以下按键。每个按键后都需要按 Enter：
 
