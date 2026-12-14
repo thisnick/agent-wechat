@@ -131,7 +131,19 @@ impl Core {
                     })
                     && u32::try_from(message.create_time).is_ok_and(|time| time != 0)
             };
-            let latest = page.items.iter().find(eligible);
+            // A media group pushed past a newer message within two seconds sits
+            // newest by `sort_seq` while keeping its older `create_time`. Pick
+            // the newest eligible message by `create_time` (tie-breaking by
+            // profile page order) so `SessionReadNotification` keeps a matching
+            // server ID and timestamp from one row while covering that newer
+            // message locally and on the phone.
+            let latest = page.items.iter().filter(eligible).fold(
+                None::<&wechat_profile::Message>,
+                |best, message| match best {
+                    Some(current) if current.create_time >= message.create_time => Some(current),
+                    _ => Some(message),
+                },
+            );
             // Without a message to mark read through, the chat is not found when
             // the profile has no session row for it either, as for the other
             // thread routes. Messages decide first, so a chat whose session row
@@ -143,24 +155,13 @@ impl Core {
                 bail!(codes::NOT_FOUND);
             };
             let through = crate::message_id(&latest.id)?;
-            // A media group pushed past a newer message within two seconds sits
-            // newest by `sort_seq` while keeping its older `create_time`. Cover
-            // the highest `create_time` in the page so unread clearing and the
-            // phone read notification do not stop before that newer message.
-            let through_time = page
-                .items
-                .iter()
-                .filter(eligible)
-                .map(|message| message.create_time)
-                .max()
-                .unwrap_or(latest.create_time);
             let mut notification = SessionReadNotification {
                 peer_username: thread.clone(),
                 last_message_server_id: latest
                     .server_message_id
                     .clone()
                     .context(codes::READ_NOTIFICATION_BOUNDARY_UNAVAILABLE)?,
-                last_message_create_time: u32::try_from(through_time)?,
+                last_message_create_time: u32::try_from(latest.create_time)?,
                 client_message_id: String::new(),
             };
             notification.client_message_id = notification_key(&account, &notification)?;

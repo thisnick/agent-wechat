@@ -464,17 +464,26 @@ fn later_group_member_after_mark_read_counts_unread_and_clears() {
     let second_read = mark_peer_read(&core, "peer");
     assert_eq!(second_read["projection"]["unreadCountAfter"], 0);
     assert_eq!(second_read["projection"]["removedUnreadRows"], 1);
+    assert_eq!(
+        second_read["phoneNotification"]["lastMessageServerId"],
+        "802"
+    );
+    assert_eq!(
+        second_read["phoneNotification"]["lastMessageCreateTime"],
+        1_000
+    );
     assert_eq!(thread_row(&core, "peer")["unreadCount"], 0);
 }
 
 /// When `first_member_second` places a group (create_time T) after a newer text
-/// (create_time T+1), `mark_thread_read` covers T+1 so the text does not stay
-/// unread and the read notification reports T+1; and if the T+1 text was
-/// already marked read before the group arrived, the group still counts unread.
+/// (create_time T+1), `mark_thread_read` covers T+1 with the T+1 row's own
+/// server ID and timestamp so the text does not stay unread and the read
+/// notification stays self-consistent; and if the T+1 text was already marked
+/// read before the group arrived, the group still counts unread.
 #[test]
 fn sort_fixed_group_after_newer_text_tracks_read_and_unread_cleanly() {
     // Case A: both text (1001) and sort-fixed group (1000 -> sort_seq 1_002_000)
-    // are unread, then mark_thread_read clears both and reports 1001.
+    // are unread, then mark_thread_read clears both and reports (901, 1001).
     let (_temporary, core) = fixture();
     receive(&core, &[(901, 1_001, None), (902, 1_000, Some(1))], 2);
     assert_eq!(server_ids(&page(&core, 10, None)), ["902", "901"]);
@@ -483,6 +492,7 @@ fn sort_fixed_group_after_newer_text_tracks_read_and_unread_cleanly() {
     assert_eq!(read["projection"]["removedUnreadRows"], 2);
     assert_eq!(read["projection"]["unreadCountAfter"], 0);
     assert_eq!(read["projection"]["lastClearUnreadTimestamp"], 1_001);
+    assert_eq!(read["phoneNotification"]["lastMessageServerId"], "901");
     assert_eq!(read["phoneNotification"]["lastMessageCreateTime"], 1_001);
     assert_eq!(thread_row(&core, "peer")["unreadCount"], 0);
 
