@@ -1,5 +1,5 @@
 import type { ComponentPropsWithoutRef, ReactNode, Ref } from "react";
-import { Icon } from "../ui.tsx";
+import { Icon, type IconName } from "../ui.tsx";
 import "./icon-button.css";
 
 export type IconButtonSize = "2xs" | "xs" | "sm" | "md" | "lg";
@@ -8,7 +8,7 @@ export type IconButtonVariant = "ghost" | "overlay" | "surface";
 
 export type IconButtonProps = Omit<ComponentPropsWithoutRef<"button">, "children" | "title"> & {
   /** Named icon from `Icon` (e.g. `"close"`). Omit when passing a custom `<svg>` via `children`. */
-  icon?: string;
+  icon?: IconName;
   children?: ReactNode;
   /** Accessible name (`aria-label`). Also used for `title` unless `title` is `false` or overridden. */
   label: string;

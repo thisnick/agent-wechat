@@ -1,40 +1,69 @@
 import {
-  Settings,
-  ImageOff,
-  MessageSquareX,
-  ZoomIn,
-  ZoomOut,
-  Focus,
-  CloudDownload,
-  BellOff,
-  PinOff,
-  Pin,
+  ArrowUpRight,
   AtSign,
-  Info,
+  Bell,
+  BellOff,
+  Bookmark,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   CircleAlert,
-  Phone,
-  PhoneOff,
-  PhoneIncoming,
-  Video,
-  VideoOff,
-  Mic,
-  MicOff,
-  Volume2,
-  VolumeX,
-  Maximize2,
-  Minimize2,
-  PictureInPicture2,
-  UserPlus,
-  SlidersHorizontal,
-  MessageSquare,
-  Eye,
-  Forward,
-  ListOrdered,
-  QrCode,
+  CircleQuestionMark,
+  CloudDownload,
   Copy,
+  Download,
+  Ellipsis,
+  Eye,
+  FileText,
+  Focus,
   Folder,
   FolderOutput,
-  Bookmark,
+  Forward,
+  Image,
+  ImageOff,
+  Info,
+  Leaf,
+  ListOrdered,
+  LogOut,
+  type LucideIcon,
+  Maximize2,
+  MessageCircleMore,
+  MessageSquare,
+  MessageSquareX,
+  Mic,
+  MicOff,
+  Minimize2,
+  PanelRight,
+  Paperclip,
+  Pause,
+  Phone,
+  PhoneIncoming,
+  PhoneOff,
+  PictureInPicture2,
+  Pin,
+  PinOff,
+  Play,
+  Plus,
+  QrCode,
+  RefreshCw,
+  Reply,
+  Search,
+  Send,
+  Server,
+  Settings,
+  SlidersHorizontal,
+  Smile,
+  Sun,
+  UserPlus,
+  Users,
+  Video,
+  VideoOff,
+  Volume2,
+  VolumeX,
+  X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { languages, t, useLanguage, type LanguagePreference } from "./i18n.ts";
@@ -42,88 +71,99 @@ import { CloseButton, IconButton } from "./primitives/icon-button.tsx";
 import { ProgressRing } from "./primitives/progress-ring.tsx";
 
 export { CloseButton, IconButton, ProgressRing };
-const icons: Record<string, string> = {
-  chat: "M21 11.5a8.4 8.4 0 0 1-9 8.5 10 10 0 0 1-4-.8L3 21l1.6-4.5A8.3 8.3 0 0 1 3 11.5 8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5ZM8 11h.01M12 11h.01M16 11h.01",
-  people: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 4a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-3.87M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
-  moments:
-    "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM14.08 8.4l5.17 8.95M9.92 8.4h10.33M7.84 12l5.17-8.95M9.92 15.6l-5.17-8.95M14.08 15.6H3.75M16.16 12l-5.17 8.95",
-  search: "m21 21-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z",
-  plus: "M12 5v14M5 12h14",
-  more: "M5 12h.01M12 12h.01M19 12h.01",
-  panel: "M3 4h18v16H3zM15 4v16",
-  bell: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4",
-  check: "m5 12 4 4L19 6",
-  chevron: "m9 5 7 7-7 7",
-  down: "m6 9 6 6 6-6",
-  back: "m14 6-6 6 6 6",
-  close: "m6 6 12 12M6 18 18 6",
-  attach: "m8 12 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l9-9",
-  smile: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM8 9h.01M16 9h.01M8 14c2 3 6 3 8 0",
-  image: "M3 3h18v18H3zM3 16l5-5 5 5 3-3 5 5M15 7h.01",
-  send: "m22 2-7 20-4-9-9-4 20-7ZM11 13 22 2",
-  file: "M14 2H4v20h16V8l-6-6ZM14 2v6h6M8 13h8M8 17h5",
-  download: "M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4",
-  reply: "m9 5-6 6 6 6M3 11h10a8 8 0 0 1 8 8",
-  play: "m8 4 12 8-12 8V4Z",
-  pause: "M8 4v16M16 4v16",
-  logout: "M9 4H4v16h5M9 12h12m-5-5 5 5-5 5",
-  leaf: "M20 3C7 1 2 8 6 15c7 5 15-1 14-12ZM4 21 15 9",
-  refresh: "M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.55-2.6L20 7M4 17l2.35 2.6A7 7 0 0 0 17.9 17",
-  sun: "M12 3V1M12 23v-2M3 12H1M23 12h-2M5 5 3 3M21 21l-2-2M3 21l2-2M19 5l2-2M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0Z",
-  server: "M3 3h18v7H3zM3 14h18v7H3zM7 6h.01M7 17h.01",
-  help: "M12 17h.01M9 9a3 3 0 1 1 4 3v2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
-};
 
-export function Icon({ name }: { name: string }) {
-  const component = (
-    {
-      recall: MessageSquareX,
-      "zoom-in": ZoomIn,
-      "zoom-out": ZoomOut,
-      "reset-zoom": Focus,
-      "cloud-download": CloudDownload,
-      "bell-off": BellOff,
-      unpin: PinOff,
-      pin: Pin,
-      mention: AtSign,
-      info: Info,
-      alert: CircleAlert,
-      phone: Phone,
-      "phone-off": PhoneOff,
-      "phone-incoming": PhoneIncoming,
-      video: Video,
-      "video-off": VideoOff,
-      mic: Mic,
-      "mic-off": MicOff,
-      volume: Volume2,
-      "volume-off": VolumeX,
-      maximize: Maximize2,
-      minimize: Minimize2,
-      pip: PictureInPicture2,
-      "user-plus": UserPlus,
-      sliders: SlidersHorizontal,
-      "message-square": MessageSquare,
-      eye: Eye,
-      forward: Forward,
-      "list-ordered": ListOrdered,
-      "qr-code": QrCode,
-      copy: Copy,
-      folder: Folder,
-      "folder-output": FolderOutput,
-      bookmark: Bookmark,
-    } as Record<string, typeof MessageSquareX>
-  )[name];
-  if (component) {
-    const Component = component;
-    return <Component className="icon" aria-hidden="true" strokeWidth={1.7} />;
+/** Custom WeChat Moments camera-aperture mark kept outside Lucide so the Moments nav icon stays recognizable. */
+const MOMENTS_ICON_PATH =
+  "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM14.08 8.4l5.17 8.95M9.92 8.4h10.33M7.84 12l5.17-8.95M9.92 15.6l-5.17-8.95M14.08 15.6H3.75M16.16 12l-5.17 8.95";
+
+export const LUCIDE_ICONS = {
+  chat: MessageCircleMore,
+  people: Users,
+  search: Search,
+  plus: Plus,
+  more: Ellipsis,
+  panel: PanelRight,
+  bell: Bell,
+  check: Check,
+  chevron: ChevronRight,
+  down: ChevronDown,
+  back: ChevronLeft,
+  close: X,
+  attach: Paperclip,
+  smile: Smile,
+  image: Image,
+  "image-off": ImageOff,
+  send: Send,
+  file: FileText,
+  download: Download,
+  reply: Reply,
+  play: Play,
+  pause: Pause,
+  logout: LogOut,
+  leaf: Leaf,
+  refresh: RefreshCw,
+  sun: Sun,
+  server: Server,
+  help: CircleQuestionMark,
+  settings: Settings,
+  recall: MessageSquareX,
+  "zoom-in": ZoomIn,
+  "zoom-out": ZoomOut,
+  "reset-zoom": Focus,
+  "cloud-download": CloudDownload,
+  "bell-off": BellOff,
+  unpin: PinOff,
+  pin: Pin,
+  mention: AtSign,
+  info: Info,
+  alert: CircleAlert,
+  phone: Phone,
+  "phone-off": PhoneOff,
+  "phone-incoming": PhoneIncoming,
+  video: Video,
+  "video-off": VideoOff,
+  mic: Mic,
+  "mic-off": MicOff,
+  volume: Volume2,
+  "volume-off": VolumeX,
+  maximize: Maximize2,
+  minimize: Minimize2,
+  pip: PictureInPicture2,
+  "user-plus": UserPlus,
+  sliders: SlidersHorizontal,
+  "message-square": MessageSquare,
+  eye: Eye,
+  forward: Forward,
+  "list-ordered": ListOrdered,
+  "qr-code": QrCode,
+  copy: Copy,
+  folder: Folder,
+  "folder-output": FolderOutput,
+  bookmark: Bookmark,
+} as const satisfies Record<string, LucideIcon>;
+
+export type IconName = keyof typeof LUCIDE_ICONS | "moments";
+
+export function Icon({ name, className }: { name: IconName; className?: string }) {
+  const iconClass = className ? `icon ${className}` : "icon";
+  if (name === "moments") {
+    return (
+      <svg
+        className={iconClass}
+        aria-hidden="true"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.7}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d={MOMENTS_ICON_PATH} />
+      </svg>
+    );
   }
-  if (name === "image-off") return <ImageOff className="icon" aria-hidden="true" strokeWidth={1.7} />;
-  if (name === "settings") return <Settings className="icon" aria-hidden="true" strokeWidth={1.7} />;
-  return (
-    <svg className="icon" aria-hidden="true" viewBox="0 0 24 24">
-      <path d={icons[name] ?? icons.chat} />
-    </svg>
-  );
+  const Component = Object.hasOwn(LUCIDE_ICONS, name) ? LUCIDE_ICONS[name] : LUCIDE_ICONS.chat;
+  return <Component className={iconClass} aria-hidden="true" strokeWidth={1.7} />;
 }
 /**
  * A notice that can carry the action that resolves it. Its parts follow
@@ -196,7 +236,7 @@ export function Button({
   disabled = false,
   title = label,
 }: {
-  icon: string;
+  icon: IconName;
   label: string;
   onClick: () => void;
   className?: string;
@@ -301,9 +341,7 @@ export function Story() {
         ].map(([label, url]) => (
           <a key={url} href={url} target="_blank" rel="noreferrer">
             {label}
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M5 11 11 5M5 5h6v6" />
-            </svg>
+            <ArrowUpRight aria-hidden="true" strokeWidth={2} />
           </a>
         ))}
       </nav>

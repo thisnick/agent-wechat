@@ -887,18 +887,20 @@ export function StickerPicker({ connection, account, enabled, stage }: Props) {
                     />
                     <div className="sticker-keyboard-move">
                       <button
+                        type="button"
                         disabled={busy || index === 0}
                         aria-label={t("stickers.moveEarlier", { index: index + 1 })}
                         onClick={() => void move(item.id, index > 1 ? saved.items[index - 2].id : null)}
                       >
-                        ←
+                        <Icon name="back" />
                       </button>
                       <button
+                        type="button"
                         disabled={busy || index === saved.items.length - 1}
                         aria-label={t("stickers.moveLater", { index: index + 1 })}
                         onClick={() => void move(item.id, saved.items[index + 1].id)}
                       >
-                        →
+                        <Icon name="chevron" />
                       </button>
                     </div>
                   </>
