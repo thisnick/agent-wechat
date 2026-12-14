@@ -123,14 +123,27 @@ impl Core {
             })?;
             // Profile order is authoritative. Server IDs are opaque identities,
             // never an ordering key or a substitute for a message timestamp.
-            let latest = page.items.iter().find(|message| {
+            let eligible = |message: &&wechat_profile::Message| {
                 message.peer.as_deref() == Some(thread.as_str())
                     && message.server_message_id.as_deref().is_some_and(|id| {
                         id.parse::<u64>()
                             .is_ok_and(|n| n != 0 && n.to_string() == id)
                     })
                     && u32::try_from(message.create_time).is_ok_and(|time| time != 0)
-            });
+            };
+            // A media group pushed past a newer message within two seconds sits
+            // newest by `sort_seq` while keeping its older `create_time`. Pick
+            // the newest eligible message by `create_time` (tie-breaking by
+            // profile page order) so `SessionReadNotification` keeps a matching
+            // server ID and timestamp from one row while covering that newer
+            // message locally and on the phone.
+            let latest = page.items.iter().filter(eligible).fold(
+                None::<&wechat_profile::Message>,
+                |best, message| match best {
+                    Some(current) if current.create_time >= message.create_time => Some(current),
+                    _ => Some(message),
+                },
+            );
             // Without a message to mark read through, the chat is not found when
             // the profile has no session row for it either, as for the other
             // thread routes. Messages decide first, so a chat whose session row

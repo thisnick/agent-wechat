@@ -1278,7 +1278,10 @@ fn selected_message_ids_keep_shard_namespaces_and_skip_only_missing_rows() {
         );
     }
     assert!(matches!(
-        r.messages_by_ids(&vec![selected[0].clone(); 201], None),
+        r.messages_by_ids(
+            &vec![selected[0].clone(); 200 + wechat_profile::MAX_MEDIA_GROUP_TAIL + 1],
+            None
+        ),
         Err(ProfileError::InvalidQuery)
     ));
 }

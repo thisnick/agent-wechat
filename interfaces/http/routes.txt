@@ -1622,6 +1622,10 @@ response NativeMessage.location.name | string, required, nullable | Place name s
 response NativeMessage.location.poiId | string, required, nullable | Place identifier supplied with the pin, as sent. Null when there is none.
 response NativeMessage.location.scale | integer, required, nullable, format int32 | Map scale value supplied with the pin, as sent. Null when there is none.
 response NativeMessage.media | array of any, required | Always an empty list today. Use the message's media routes to list its attachments.
+response NativeMessage.mediaGroup | object, nullable | The group of photos and videos this photo or video was sent in, which WeChat shows together as one collage. Kept when the message is recalled. Omitted for other messages.
+response NativeMessage.mediaGroup.count | integer, required, min 0, format uint32 | How many photos and videos the sender put in the group, or 0 when the message does not say. Some of them may not have arrived, or may have been recalled.
+response NativeMessage.mediaGroup.id | string, required | The ID every message of the group shares, as WeChat sent it.
+response NativeMessage.mediaGroup.type | integer, required, min 0, format uint32 | WeChat's type for the group: 1 for photos and videos sent together, or 0 when the message does not say.
 response NativeMessage.mentions | object, required | Which members the message mentions.
 response NativeMessage.mentions.all | boolean, required, nullable | True when the message mentions everyone, false when it does not, and null when the mentions are unknown.
 response NativeMessage.mentions.self | boolean, required, nullable | True when this account is among the mentioned members, false when it is not, and null when the mentions are unknown.
@@ -1856,6 +1860,10 @@ response NativeMessagePage.items[]<NativeMessage>.location.name | string, requir
 response NativeMessagePage.items[]<NativeMessage>.location.poiId | string, required, nullable | Place identifier supplied with the pin, as sent. Null when there is none.
 response NativeMessagePage.items[]<NativeMessage>.location.scale | integer, required, nullable, format int32 | Map scale value supplied with the pin, as sent. Null when there is none.
 response NativeMessagePage.items[]<NativeMessage>.media | array of any, required | Always an empty list today. Use the message's media routes to list its attachments.
+response NativeMessagePage.items[]<NativeMessage>.mediaGroup | object, nullable | The group of photos and videos this photo or video was sent in, which WeChat shows together as one collage. Kept when the message is recalled. Omitted for other messages.
+response NativeMessagePage.items[]<NativeMessage>.mediaGroup.count | integer, required, min 0, format uint32 | How many photos and videos the sender put in the group, or 0 when the message does not say. Some of them may not have arrived, or may have been recalled.
+response NativeMessagePage.items[]<NativeMessage>.mediaGroup.id | string, required | The ID every message of the group shares, as WeChat sent it.
+response NativeMessagePage.items[]<NativeMessage>.mediaGroup.type | integer, required, min 0, format uint32 | WeChat's type for the group: 1 for photos and videos sent together, or 0 when the message does not say.
 response NativeMessagePage.items[]<NativeMessage>.mentions | object, required | Which members the message mentions.
 response NativeMessagePage.items[]<NativeMessage>.mentions.all | boolean, required, nullable | True when the message mentions everyone, false when it does not, and null when the mentions are unknown.
 response NativeMessagePage.items[]<NativeMessage>.mentions.self | boolean, required, nullable | True when this account is among the mentioned members, false when it is not, and null when the mentions are unknown.
@@ -2366,6 +2374,10 @@ response NativeTransferPage.items[].message.location.name | string, required, nu
 response NativeTransferPage.items[].message.location.poiId | string, required, nullable | Place identifier supplied with the pin, as sent. Null when there is none.
 response NativeTransferPage.items[].message.location.scale | integer, required, nullable, format int32 | Map scale value supplied with the pin, as sent. Null when there is none.
 response NativeTransferPage.items[].message.media | array of any, required | Always an empty list today. Use the message's media routes to list its attachments.
+response NativeTransferPage.items[].message.mediaGroup | object, nullable | The group of photos and videos this photo or video was sent in, which WeChat shows together as one collage. Kept when the message is recalled. Omitted for other messages.
+response NativeTransferPage.items[].message.mediaGroup.count | integer, required, min 0, format uint32 | How many photos and videos the sender put in the group, or 0 when the message does not say. Some of them may not have arrived, or may have been recalled.
+response NativeTransferPage.items[].message.mediaGroup.id | string, required | The ID every message of the group shares, as WeChat sent it.
+response NativeTransferPage.items[].message.mediaGroup.type | integer, required, min 0, format uint32 | WeChat's type for the group: 1 for photos and videos sent together, or 0 when the message does not say.
 response NativeTransferPage.items[].message.mentions | object, required | Which members the message mentions.
 response NativeTransferPage.items[].message.mentions.all | boolean, required, nullable | True when the message mentions everyone, false when it does not, and null when the mentions are unknown.
 response NativeTransferPage.items[].message.mentions.self | boolean, required, nullable | True when this account is among the mentioned members, false when it is not, and null when the mentions are unknown.
@@ -3022,7 +3034,7 @@ route GET /v1/accounts/{a}/sticker-preparations/{id} | scope media, response Med
 route GET /v1/accounts/{a}/storage | scope read, response StorageUsage, sdk response StorageUsage | Report the size of the account's control database and counts of pending, blocked or needs-review work.
 route GET /v1/accounts/{a}/threads | scope read, query PageQuery, response NativeThreadPage, sdk response NativePage<NativeThread> | List the chats, newest activity first.
 route GET /v1/accounts/{a}/threads/{id} | scope read, response NativeThread, sdk response NativeThread | Show one chat.
-route GET /v1/accounts/{a}/threads/{thread}/messages | scope read, query PageQuery, response NativeMessagePage, sdk response NativePage<NativeMessage> | List the saved messages of one chat, newest first.
+route GET /v1/accounts/{a}/threads/{thread}/messages | scope read, query PageQuery, response NativeMessagePage, sdk response NativePage<NativeMessage> | List the saved messages of one chat, newest first. A page ending inside a media group may include up to 100 extra items to finish the group.
 route GET /v1/accounts/{a}/transfers | scope read, query NativeTransferQuery, response NativeTransferPage, sdk response NativeTransferPage | List transfers still waiting for their receiver, sent or received, from the saved profile. Each item carries its request message; accept or refuse through that message.
 route GET /v1/status | scope read, response NativeStatus, sdk response NativeStatus | Show the daemon identity, version, data directory and state.
 route GET /v1/tokens | scope owner token, response untyped | List the API tokens that have been issued, without their secret values.
