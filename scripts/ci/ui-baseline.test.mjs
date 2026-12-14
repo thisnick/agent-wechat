@@ -78,6 +78,7 @@ test("a pull request finds and extracts the baseline of the nearest unchanged an
   const first = await repo.commit({ "packages/client-ui/src/main.tsx": "v1" });
   repo.store(first, { "chat-list@desktop.png": "png v1", "README.md": "gallery" });
   await repo.commit({ "docs/index.md": "docs only" });
+  await repo.commit({ "packages/client-ui/DESIGN.md": "client-ui docs only", "packages/client-ui/src/notes.md": "nested md" });
   const base = await repo.commit({ "packages/native-client-rust/crates/wx/src/main.rs": "not a trigger path" });
 
   const out = join(repo.work, "..", "out");
@@ -94,14 +95,43 @@ test("a pull request finds and extracts the baseline of the nearest unchanged an
   const out3 = join(repo.work, "..", "out3");
   assert.equal(await findBaseline("HEAD", out3, { cwd: repo.work }), changed);
   assert.equal(await readFile(join(out3, "chat-list@desktop.png"), "utf8"), "png v2");
+
+  // Moving a watched file out to an excluded or unwatched path invalidates the baseline.
+  const git = (...args) =>
+    execFileSync("git", ["-c", "push.negotiate=false", ...args], {
+      cwd: repo.work,
+      env: { ...process.env, GIT_AUTHOR_NAME: "a", GIT_AUTHOR_EMAIL: "a@example.com", GIT_COMMITTER_NAME: "a", GIT_COMMITTER_EMAIL: "a@example.com" },
+      encoding: "utf8",
+      stdio: ["pipe", "pipe", "pipe"],
+    }).trim();
+  git("mv", "packages/client-ui/src/main.tsx", "packages/client-ui/src/moved.md");
+  git("commit", "--quiet", "-m", "move watched file to excluded md");
+  assert.equal(await findBaseline("HEAD", join(repo.work, "..", "out4"), { cwd: repo.work }), null);
 });
 
-test("trigger paths are exact files or whole folders, and match like the workflow", () => {
-  for (const path of TRIGGER_PATHS) assert.ok(!path.includes("*") || (path.endsWith("/**") && !path.slice(0, -3).includes("*")), path);
+test("trigger paths are supported globs or exact files, and match like the workflow", () => {
+  const supported = (pattern) => {
+    const body = pattern.startsWith("!") ? pattern.slice(1) : pattern;
+    if (!body.includes("*")) return true;
+    if (body.endsWith("/**") && !body.slice(0, -3).includes("*")) return true;
+    return /^[^*]+\/\*\*\/\*\.[^/*]+$/.test(body);
+  };
+  for (const path of TRIGGER_PATHS) assert.ok(supported(path), path);
   assert.ok(matchesPaths("packages/client-ui/src/main.tsx"));
+  assert.ok(!matchesPaths("packages/client-ui/AGENTS.md"));
+  assert.ok(!matchesPaths("packages/client-ui/DESIGN.md"));
+  assert.ok(!matchesPaths("packages/client-ui/sub/README.md"));
+  assert.ok(!matchesPaths("packages/client-ui/.md"));
+  assert.ok(!matchesPaths("packages/client-ui/sub/.md"));
+  assert.ok(matchesPaths("packages/client-ui/dir.md/index.tsx"));
+  assert.ok(matchesPaths("packages/client-ui/README.mdx"));
   assert.ok(matchesPaths("packages/desktop/media-assets.json"));
   assert.ok(!matchesPaths("packages/desktop/src/main.rs"));
   assert.ok(!matchesPaths("packages/client-uix/file"));
+  assert.ok(!matchesPaths("packages/client-uix/a.md"));
+  // Patterns apply sequentially like GitHub Actions `paths:`.
+  assert.ok(matchesPaths("a/keep.md", ["a/**", "!a/**/*.md", "a/keep.md"]));
+  assert.ok(!matchesPaths("a/skip.md", ["!a/**/*.md"]));
 });
 
 test("local crate dependencies are read from dependency tables only", () => {

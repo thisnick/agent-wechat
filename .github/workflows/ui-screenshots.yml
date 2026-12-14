@@ -36,6 +36,7 @@ on:
   pull_request:
     paths:
       - 'packages/client-ui/**'
+      - '!packages/client-ui/**/*.md'
       - 'packages/desktop/media-assets.json'
       - 'packages/shared/**'
       - 'packages/native-client-rust/crates/wechat-simulator/**'
@@ -50,6 +51,7 @@ on:
     branches: [main]
     paths:
       - 'packages/client-ui/**'
+      - '!packages/client-ui/**/*.md'
       - 'packages/desktop/media-assets.json'
       - 'packages/shared/**'
       - 'packages/native-client-rust/crates/wechat-simulator/**'

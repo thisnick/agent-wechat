@@ -58,6 +58,7 @@ export const redPacketScenes = [
       await expect(dialog.getByText("¥8.88").first()).toBeVisible();
       await expect(dialog.getByText("Deposited to Balance")).toBeVisible();
       await expect(dialog.getByText("1/1 opened, ¥8.88 total")).toBeVisible();
+      await expect(page.locator(".summary-redpacket.is-settled")).toHaveCount(1);
     },
   },
   {
@@ -77,6 +78,7 @@ export const redPacketScenes = [
       await expect(dialog.getByText("¥6.66").first()).toBeVisible();
       await expect(dialog.getByText("Luckiest draw")).toBeVisible();
       await expect(dialog.getByText("Daniel Park")).toBeVisible();
+      await expect(page.locator(".summary-redpacket.is-settled")).toHaveCount(1);
     },
   },
   {

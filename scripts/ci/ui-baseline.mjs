@@ -21,6 +21,7 @@ import { pathToFileURL } from "node:url";
 /** The paths .github/workflows/ui-screenshots.yml triggers on; ui-baseline.test.mjs keeps them equal. */
 export const TRIGGER_PATHS = [
   "packages/client-ui/**",
+  "!packages/client-ui/**/*.md",
   "packages/desktop/media-assets.json",
   "packages/shared/**",
   "packages/native-client-rust/crates/wechat-simulator/**",
@@ -54,9 +55,28 @@ export function chooseBaseline({ ancestors, stored, touchedSince }) {
   return null;
 }
 
-/** Whether `file` matches one of `patterns` (exact paths or `dir/**`). */
+/** Whether `file` matches a single trigger glob (`exact`, `dir/**`, or `dir/**\/*.ext`). */
+function matchGlob(file, pattern) {
+  if (pattern.endsWith("/**")) return file.startsWith(pattern.slice(0, -2));
+  const wildcardExt = pattern.match(/^([^*]+\/)\*\*\/\*(\.[^/*]+)$/);
+  if (wildcardExt) return file.startsWith(wildcardExt[1]) && file.endsWith(wildcardExt[2]);
+  return file === pattern;
+}
+
+/**
+ * Whether `file` matches `patterns` in order (GitHub Actions `paths:` semantics:
+ * positive patterns include, `!` patterns exclude previously included files).
+ */
 export function matchesPaths(file, patterns = TRIGGER_PATHS) {
-  return patterns.some((pattern) => (pattern.endsWith("/**") ? file.startsWith(pattern.slice(0, -2)) : file === pattern));
+  let matched = false;
+  for (const raw of patterns) {
+    if (raw.startsWith("!")) {
+      if (matched && matchGlob(file, raw.slice(1))) matched = false;
+    } else if (!matched && matchGlob(file, raw)) {
+      matched = true;
+    }
+  }
+  return matched;
 }
 
 /**
@@ -159,9 +179,12 @@ export async function findBaseline(base, outDir, { cwd = process.cwd() } = {}) {
       return null;
     }
   };
-  const inputs = [...TRIGGER_PATHS, ...RUST_INPUTS, ...simulatorCrates(read).map((dir) => `${dir}/**`)];
-  const pathspecs = inputs.map((path) => `:(glob)${path}`);
-  const touchedSince = (sha) => run(["diff", "--name-only", sha, head, "--", ...pathspecs]).trim() !== "";
+  const inputs = [...RUST_INPUTS, ...simulatorCrates(read).map((dir) => `${dir}/**`), ...TRIGGER_PATHS];
+  const touchedSince = (sha) =>
+    run(["diff", "--no-renames", "--name-only", "-z", sha, head])
+      .split("\0")
+      .filter(Boolean)
+      .some((file) => matchesPaths(file, inputs));
   const sha = chooseBaseline({ ancestors, stored, touchedSince });
   if (!sha) return null;
   // A baseline commit has no parents, so this fetches only its files.
