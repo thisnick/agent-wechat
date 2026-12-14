@@ -16,6 +16,7 @@ import { prefillFromMessage } from "./moments/moment-composer-state.ts";
 import { messageSummary } from "./thread-preview.ts";
 import { emojiText } from "./emoji-text.ts";
 import { Button, Icon } from "./ui.tsx";
+import { ModalHeader } from "./primitives/modal-header.tsx";
 import { useDismissableLayer } from "./use-dismissable-layer.ts";
 import { waitStickerJob } from "./stickers.tsx";
 
@@ -280,7 +281,7 @@ function RecallConfirmation({ message, close, confirm }: { message: NativeMessag
         close();
       }}
     >
-      <h2 id={heading}>{t("messageActions.recallMessage")}</h2>
+      <ModalHeader title={t("messageActions.recallMessage")} titleId={heading} />
       <p id={description}>{t("messageActions.canTUndone")}</p>
       <blockquote className="recall-preview">{emojiText(messageSummary(message, t("messageActions.you")).text).slice(0, 240)}</blockquote>
       <div className="recall-confirm-actions">

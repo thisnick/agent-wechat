@@ -1123,20 +1123,6 @@ h1 {
   border-radius: 17px;
   box-shadow: 0 24px 90px #16102633;
 }
-.modal-head {
-  padding: 24px 28px 20px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--line);
-}
-.modal-head h2 {
-  font:
-    750 20px "Manrope",
-    var(--font);
-  margin: 0;
-  letter-spacing: -0.7px;
-}
 .modal-body {
   padding: 24px 28px;
 }

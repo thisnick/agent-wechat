@@ -15,6 +15,7 @@ import type { Connection } from "./connection.ts";
 import { readableError } from "./session.ts";
 import { t } from "./i18n.ts";
 import { Button, Icon } from "./ui.tsx";
+import { ModalHeader } from "./primitives/modal-header.tsx";
 import { StickerJobError, waitStickerJob } from "./sticker-jobs.ts";
 import { loadStickerPreview, loadStickerTileAsset } from "./sticker-tile-media.ts";
 import {
@@ -985,20 +986,15 @@ export function StickerPicker({ connection, account, enabled, stage }: Props) {
             setDetail(null);
           }}
         >
-          <header>
-            <div>
-              <h2>{detail?.name || t("stickers.browsePacks")}</h2>
-              {detail && <p>{detail.description}</p>}
-            </div>
-            <Button
-              icon="close"
-              label={t("stickers.close")}
-              onClick={() => {
-                setBrowser(null);
-                setDetail(null);
-              }}
-            />
-          </header>
+          <ModalHeader
+            title={detail?.name || t("stickers.browsePacks")}
+            subtitle={detail?.description || undefined}
+            onClose={() => {
+              setBrowser(null);
+              setDetail(null);
+            }}
+            closeLabel={t("stickers.close")}
+          />
           {detail ? (
             <>
               <div className="sticker-detail-cover">
@@ -1099,13 +1095,13 @@ export function StickerPicker({ connection, account, enabled, stage }: Props) {
           }}
           onDrop={drop}
         >
-          <header>
-            <div>
-              <h2>{t("stickers.addToSaved")}</h2>
-              <p>{t("stickers.importHint")}</p>
-            </div>
-            <Button icon="close" label={t("stickers.close")} disabled={busy} onClick={() => closeImports()} />
-          </header>
+          <ModalHeader
+            title={t("stickers.addToSaved")}
+            subtitle={t("stickers.importHint")}
+            onClose={() => closeImports()}
+            closeLabel={t("stickers.close")}
+            closeDisabled={busy}
+          />
           <div className="sticker-import-list">
             {imports.map((item) => (
               <StickerImportRow

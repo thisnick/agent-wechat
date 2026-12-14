@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Check, Plus, Tag } from "lucide-react";
 import type { Favorite, FavoriteSummary, FavoriteTag, FavoriteTagName } from "@agent-wechat/shared";
 import { t } from "../i18n.ts";
+import { ModalHeader } from "../primitives/modal-header.tsx";
 import { readableError } from "../session.ts";
 import { useDismissableLayer } from "../use-dismissable-layer.ts";
 import { TAG_MAX_CHARS, favoriteDisplayTitle, validateFavoriteTagName } from "./favorites-helpers.ts";
@@ -206,7 +207,7 @@ export function CreateTagDialog({
         if (!busy) onClose();
       }}
     >
-      <h2 id={headingId}>{t("favorites.newTagTitle")}</h2>
+      <ModalHeader title={t("favorites.newTagTitle")} titleId={headingId} />
       <p className="fav-modal-copy">{t("favorites.newTagDescription")}</p>
       <form onSubmit={(event) => void handleSubmit(event)}>
         <label className="field">
@@ -313,7 +314,7 @@ export function RenameTagDialog({
         if (!busy) onClose();
       }}
     >
-      <h2 id={headingId}>{t("favorites.renameTagTitle")}</h2>
+      <ModalHeader title={t("favorites.renameTagTitle")} titleId={headingId} />
       <form onSubmit={(event) => void handleSubmit(event)}>
         <label className="field">
           {t("favorites.tagNameLabel")}
@@ -416,7 +417,7 @@ export function ConfirmFavoriteActionDialog({
         if (!busy) onClose();
       }}
     >
-      <h2 id={headingId}>{title}</h2>
+      <ModalHeader title={title} titleId={headingId} />
       <p id={descriptionId} className="fav-modal-copy">
         {description}
       </p>

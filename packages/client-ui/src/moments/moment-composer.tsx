@@ -1,10 +1,11 @@
 import { NATIVE_MAX_SOURCE_BYTES, type NativeContact, type NativeContactLabel } from "@agent-wechat/shared";
-import { AlertCircle, Film, Image, Link2, Newspaper, Type, X } from "lucide-react";
+import { AlertCircle, Film, Image, Link2, Newspaper, Type } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import type { Connection } from "../connection.ts";
 import { isSavedGroupContact } from "../group-creation.ts";
 import { t } from "../i18n.ts";
+import { ModalHeader } from "../primitives/modal-header.tsx";
 import { Spinner } from "../primitives/spinner.tsx";
 import type { Account } from "../session.ts";
 import { MomentAdvancedDisclosure, MomentPhotoStrip, MomentShareFields, MomentVideoPicker } from "./moment-composer-fields.tsx";
@@ -389,12 +390,14 @@ export function MomentComposerDialog({
         requestClose();
       }}
     >
-      <header className="moments-composer-head">
-        <h2 id={headingId}>{draft.fromShare ? t("moments.composerShareTitle") : t("moments.composerTitle")}</h2>
-        <button type="button" className="moments-icon-btn" aria-label={t("moments.composerClose")} disabled={postState.busy} onClick={requestClose}>
-          <X size={18} strokeWidth={1.8} />
-        </button>
-      </header>
+      <ModalHeader
+        className="moments-composer-head"
+        title={draft.fromShare ? t("moments.composerShareTitle") : t("moments.composerTitle")}
+        titleId={headingId}
+        onClose={requestClose}
+        closeLabel={t("moments.composerClose")}
+        closeDisabled={postState.busy}
+      />
 
       <form className="moments-composer-form" onSubmit={(event) => void handleSubmit(event)}>
         <div className="moments-composer-body">

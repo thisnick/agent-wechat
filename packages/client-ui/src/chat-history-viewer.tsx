@@ -25,6 +25,7 @@ import { AssetContent, MediaDownload } from "./media.tsx";
 import { Spinner } from "./primitives/spinner.tsx";
 import { sharedLinkTarget } from "./shared-link-target.ts";
 import { Icon } from "./ui.tsx";
+import { ModalHeader } from "./primitives/modal-header.tsx";
 import { useVisible } from "./visible.tsx";
 import "./chat-history.css";
 
@@ -153,17 +154,19 @@ export function ChatHistoryViewer({
       onTouchMove={(event) => event.stopPropagation()}
       onTouchEnd={(event) => event.stopPropagation()}
     >
-      <div className="contact-request-heading chat-history-heading">
-        {levels.length > 1 && (
-          <button type="button" aria-label={t("chatHistory.back")} onClick={back}>
-            <Icon name="back" />
-          </button>
-        )}
-        <h2>{emojiText(levelTitle(level))}</h2>
-        <button type="button" aria-label={t("contactsUi.close")} onClick={close}>
-          <Icon name="close" />
-        </button>
-      </div>
+      <ModalHeader
+        className="chat-history-heading"
+        leading={
+          levels.length > 1 ? (
+            <button type="button" className="icon-btn" aria-label={t("chatHistory.back")} onClick={back}>
+              <Icon name="back" />
+            </button>
+          ) : undefined
+        }
+        title={emojiText(levelTitle(level))}
+        onClose={close}
+        closeLabel={t("contactsUi.close")}
+      />
       {level.kind === "history" ? (
         <HistoryItems key={levels.length} list={list} items={level.items} truncated={level.truncated} media={media} connection={connection} open={push} />
       ) : (

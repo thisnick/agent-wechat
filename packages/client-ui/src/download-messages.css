@@ -5,7 +5,7 @@
   width: min(460px, calc(100vw - 24px));
 }
 
-.download-dialog .contact-request-heading {
+.download-dialog > .modal-header {
   margin-bottom: 2px;
 }
 

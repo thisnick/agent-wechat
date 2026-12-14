@@ -161,8 +161,9 @@
   border: 1px solid var(--line);
   border-radius: 5px;
 }
-.settings-modal .modal-head {
+.settings-modal .modal-header {
   padding: 20px 24px;
+  border-bottom: 1px solid var(--line);
 }
 .settings-modal .modal-body {
   padding: 0 24px 24px;
@@ -767,16 +768,11 @@ input:focus-visible {
   border: 1px solid var(--line);
   max-height: calc(100dvh - 32px);
 }
-.new-chat .modal-head,
-.group-edit .modal-head {
-  padding: 0 0 20px;
-  border: 0;
+.new-chat > .modal-header,
+.group-edit > .modal-header {
+  margin: 0 0 20px;
+  padding: 0;
   gap: 16px;
-}
-.new-chat .modal-head h2,
-.group-edit .modal-head h2 {
-  font-weight: 650;
-  letter-spacing: -0.4px;
 }
 .modal.new-chat .search,
 .modal.group-edit .search {
