@@ -74,6 +74,7 @@
 }
 
 .moments-more-btn {
+  padding: 0;
   width: 36px;
   height: 36px;
   border-radius: 10px;
@@ -478,6 +479,7 @@
 
 .moments-video-expand {
   pointer-events: auto;
+  padding: 0;
   width: 34px;
   height: 34px;
   border-radius: 50%;

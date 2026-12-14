@@ -1,0 +1,84 @@
+.icon-btn {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.icon-btn > svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.icon-btn.icon-btn-2xs {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+
+.icon-btn.icon-btn-2xs > svg,
+.icon-btn.icon-btn-2xs > svg.icon {
+  width: 12px;
+  height: 12px;
+}
+
+.icon-btn.icon-btn-xs {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+
+.icon-btn.icon-btn-xs > svg,
+.icon-btn.icon-btn-xs > svg.icon {
+  width: 12px;
+  height: 12px;
+}
+
+.icon-btn.icon-btn-sm {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+
+.icon-btn.icon-btn-sm > svg,
+.icon-btn.icon-btn-sm > svg.icon {
+  width: 14px;
+  height: 14px;
+}
+
+.icon-btn.icon-btn-lg {
+  width: 40px;
+  height: 40px;
+  border-radius: 7px;
+}
+
+.icon-btn.icon-btn-lg > svg,
+.icon-btn.icon-btn-lg > svg.icon {
+  width: 21px;
+  height: 21px;
+}
+
+.icon-btn.icon-btn-circle {
+  border-radius: 50%;
+}
+
+.icon-btn.icon-btn-overlay {
+  background: rgba(14, 15, 14, 0.66);
+  color: #f4f4f1;
+}
+
+.icon-btn.icon-btn-overlay:hover:not(:disabled),
+.dark .icon-btn.icon-btn-overlay:hover:not(:disabled) {
+  background: rgba(14, 15, 14, 0.86);
+  color: #ffffff;
+}
+
+.icon-btn.icon-btn-surface {
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--line, #eaeaea);
+}
+
+.icon-btn.icon-btn-surface:hover:not(:disabled),
+.dark .icon-btn.icon-btn-surface:hover:not(:disabled) {
+  background: var(--canvas, #f5f5f5);
+}

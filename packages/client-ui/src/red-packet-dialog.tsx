@@ -8,7 +8,7 @@ import { emojiText } from "./emoji-text.ts";
 import { t } from "./i18n.ts";
 import { Spinner } from "./primitives/spinner.tsx";
 import { canRetryRedPacket, formatClaimTime, formatFen, type RedPacketProblem, RedPacketViewer } from "./red-packet.ts";
-import { Avatar, Icon } from "./ui.tsx";
+import { Avatar, CloseButton } from "./ui.tsx";
 import "./red-packet-dialog.css";
 
 function problemText(problem: RedPacketProblem): string {
@@ -95,9 +95,7 @@ function RedPacketCover({
   const greeting = view.wishing?.trim() || fallbackGreeting;
   return (
     <div className="red-packet-cover">
-      <button type="button" className="red-packet-close" aria-label={t("contactsUi.close")} onClick={close}>
-        <Icon name="close" />
-      </button>
+      <CloseButton shape="circle" className="red-packet-close" label={t("contactsUi.close")} title={false} onClick={close} />
       <div className="red-packet-cover-top">
         <SenderHeader connection={connection} account={account} senderName={senderName} senderUsername={view.senderUsername} />
         <p className="red-packet-wishing">{emojiText(greeting)}</p>
@@ -192,9 +190,7 @@ function RedPacketDetailView({
   return (
     <div className="red-packet-detail">
       <div className="red-packet-detail-hero">
-        <button type="button" className="red-packet-close" aria-label={t("contactsUi.close")} onClick={close}>
-          <Icon name="close" />
-        </button>
+        <CloseButton shape="circle" className="red-packet-close" label={t("contactsUi.close")} title={false} onClick={close} />
         <SenderHeader connection={connection} account={account} senderName={senderName} senderUsername={view.senderUsername} />
         <p className="red-packet-detail-wishing">{emojiText(greeting)}</p>
         {view.canOpen && (
@@ -354,9 +350,7 @@ export function RedPacketDialog({
         />
       ) : state.status === "failed" ? (
         <div className="red-packet-status" role="alert">
-          <button type="button" className="red-packet-close is-dark" aria-label={t("contactsUi.close")} onClick={close}>
-            <Icon name="close" />
-          </button>
+          <CloseButton shape="circle" className="red-packet-close is-dark" label={t("contactsUi.close")} title={false} onClick={close} />
           <span className="red-packet-status-icon" aria-hidden="true">
             <Gift size={24} />
           </span>
@@ -370,9 +364,7 @@ export function RedPacketDialog({
         </div>
       ) : (
         <div className="red-packet-status" role="status">
-          <button type="button" className="red-packet-close is-dark" aria-label={t("contactsUi.close")} onClick={close}>
-            <Icon name="close" />
-          </button>
+          <CloseButton shape="circle" className="red-packet-close is-dark" label={t("contactsUi.close")} title={false} onClick={close} />
           <Spinner size="md" />
           <strong>{emojiText(greeting)}</strong>
           <p>{t("redPacket.loading")}</p>

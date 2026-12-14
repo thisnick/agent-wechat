@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Copy, Pencil, Share2, Trash2, X } from "lucide-react";
+import { Check, Copy, Pencil, Share2, Trash2 } from "lucide-react";
 import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
 import { InfoPopover } from "../info-popover.tsx";
@@ -7,7 +7,7 @@ import { useMomentComposer } from "../moments/moment-composer-context.tsx";
 import { prefillFromFavorite } from "../moments/moment-composer-state.ts";
 import { router } from "../router.ts";
 import { readableError } from "../session.ts";
-import { Icon, Notice, NoticeAction, NoticeDescription, NoticeTitle } from "../ui.tsx";
+import { CloseButton, Icon, Notice, NoticeAction, NoticeDescription, NoticeTitle } from "../ui.tsx";
 import { FavoriteDetailBody } from "./favorite-detail-body.tsx";
 import { FavoriteNoteEditor } from "./favorite-note-editor.tsx";
 import { FavoriteActionError, favoriteCopyText, favoriteDisplayTitle, favoriteTypeLabel, formatFavoriteFullDate, isEditableNote } from "./favorites-helpers.ts";
@@ -199,15 +199,15 @@ export function FavoriteDetail({
               {detail.tags.map((tag) => (
                 <span key={tag.id} className="fav-tag-chip">
                   <span>{tag.name ?? `#${tag.id}`}</span>
-                  <button
-                    type="button"
+                  <CloseButton
+                    size="2xs"
+                    shape="circle"
                     className="fav-tag-chip-remove"
-                    aria-label={t("favorites.removeTagFromItem", { name: tag.name ?? `#${tag.id}` })}
+                    label={t("favorites.removeTagFromItem", { name: tag.name ?? `#${tag.id}` })}
+                    title={false}
                     disabled={tagBusy}
                     onClick={() => void removeTag(tag.id)}
-                  >
-                    <X size={11} aria-hidden="true" />
-                  </button>
+                  />
                 </span>
               ))}
               <AddTagPopover

@@ -177,18 +177,11 @@
   min-width: 0;
 }
 
-.dismissible-tip-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
+.dismissible-tip-close.icon-btn {
   color: #6b6a6f;
-  flex-shrink: 0;
 }
 
-.dismissible-tip-close:hover {
+.dismissible-tip-close.icon-btn:hover:not(:disabled) {
   background: #ececed;
   color: var(--ink);
 }
@@ -201,11 +194,11 @@
 }
 
 .dark .dismissible-tip-icon,
-.dark .dismissible-tip-close {
+.dark .dismissible-tip-close.icon-btn {
   color: #a3a2a7;
 }
 
-.dark .dismissible-tip-close:hover {
+.dark .dismissible-tip-close.icon-btn:hover:not(:disabled) {
   background: #3a3a3d;
   color: #f0f0f2;
 }

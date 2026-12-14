@@ -109,7 +109,14 @@ export function mentionNode(token: MentionToken, remove: (node: HTMLElement) => 
   button.type = "button";
   button.className = "inline-mention-remove";
   button.setAttribute("aria-label", t("mentionEditorDom.removeMention", { label: token.label }));
-  button.textContent = "×";
+  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  icon.setAttribute("class", "icon");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "m6 6 12 12M6 18 18 6");
+  icon.append(path);
+  button.append(icon);
   button.onpointerdown = (event) => event.preventDefault();
   button.onclick = (event) => {
     event.preventDefault();

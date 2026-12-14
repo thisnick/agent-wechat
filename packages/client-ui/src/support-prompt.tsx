@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowUpRight, Check, CircleAlert, MessageSquare, Star, X } from "lucide-react";
+import { ArrowUpRight, Check, CircleAlert, MessageSquare, Star } from "lucide-react";
 import type { NativeIdentity } from "@agent-wechat/shared";
 import { desktop, desktopInvoke } from "./desktop.ts";
 import { t } from "./i18n.ts";
 import { buildIssueUrl, GITHUB_REPO_URL, SupportPromptController, type SupportPromptStep } from "./support-prompt.ts";
+import { CloseButton } from "./ui.tsx";
 import "./support-prompt.css";
 
 let cachedDesktopVersion: string | null | undefined;
@@ -164,9 +165,7 @@ export function SupportPrompt({
           <p className="support-prompt-title">{title}</p>
           <p className="support-prompt-description">{description}</p>
         </div>
-        <button ref={closeButtonRef} type="button" className="support-prompt-close" aria-label={t("supportPrompt.dismiss")} onClick={onDismiss}>
-          <X className="icon" aria-hidden="true" strokeWidth={1.8} />
-        </button>
+        <CloseButton ref={closeButtonRef} size="sm" className="support-prompt-close" label={t("supportPrompt.dismiss")} title={false} onClick={onDismiss} />
       </div>
       {!isThanks && (
         <div className="support-prompt-actions">

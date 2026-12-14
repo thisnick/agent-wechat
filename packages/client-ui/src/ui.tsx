@@ -67,6 +67,10 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { languages, t, useLanguage, type LanguagePreference } from "./i18n.ts";
+import { CloseButton, IconButton } from "./primitives/icon-button.tsx";
+import { ProgressRing } from "./primitives/progress-ring.tsx";
+
+export { CloseButton, IconButton, ProgressRing };
 
 /** Custom WeChat Moments camera-aperture mark kept outside Lucide so the Moments nav icon stays recognizable. */
 const MOMENTS_ICON_PATH =
@@ -239,11 +243,7 @@ export function Button({
   disabled?: boolean;
   title?: string;
 }) {
-  return (
-    <button type="button" className={`icon-btn ${className}`} aria-label={label} title={title} onClick={onClick} disabled={disabled}>
-      <Icon name={icon} />
-    </button>
-  );
+  return <IconButton icon={icon} label={label} title={title} onClick={onClick} className={className} disabled={disabled} />;
 }
 function AppIllustration() {
   return (

@@ -7,6 +7,7 @@ import { emojiText } from "../emoji-text.ts";
 import { matchesContactQuery } from "../group-creation.ts";
 import { t } from "../i18n.ts";
 import { InfoPopover } from "../info-popover.tsx";
+import { CloseButton } from "../ui.tsx";
 import { MAX_MOMENT_MENTIONS, type MomentVisibilityKind } from "./moment-composer-state.ts";
 import type { MomentPostReceipt } from "./moment-post-store.ts";
 import "./moment-composer-pickers.css";
@@ -423,9 +424,7 @@ export function MomentPostRecoveryBanner({
         <button type="button" className="moments-btn-primary" disabled={busy} onClick={onCheckStatus}>
           {busy ? t("moments.checkingStatus") : t("moments.checkStatus")}
         </button>
-        <button type="button" className="moments-inline-error-close" aria-label={t("moments.dismiss")} disabled={busy} onClick={onDismiss}>
-          <X size={14} aria-hidden="true" />
-        </button>
+        <CloseButton size="sm" className="moments-inline-error-close" label={t("moments.dismiss")} title={false} disabled={busy} onClick={onDismiss} />
       </div>
     </div>
   );

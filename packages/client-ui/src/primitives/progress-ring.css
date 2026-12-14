@@ -1,0 +1,58 @@
+.progress-ring {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.progress-ring-svg,
+.progress-ring-center {
+  grid-area: 1 / 1;
+}
+
+.progress-ring-svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+  overflow: visible;
+}
+
+.progress-ring-track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--muted) 35%, transparent);
+}
+
+.progress-ring-arc {
+  fill: none;
+  stroke: var(--accent);
+  stroke-linecap: butt;
+  transform: rotate(-90deg);
+  transform-origin: 12px 12px;
+}
+
+.progress-ring.is-indeterminate .progress-ring-svg {
+  animation: ui-spinner-rotate 1s linear infinite;
+}
+
+.progress-ring-center {
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+}
+
+.progress-ring-center > svg,
+.progress-ring-center > svg.icon {
+  display: block;
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-ring.is-indeterminate .progress-ring-svg {
+    animation: none;
+  }
+}

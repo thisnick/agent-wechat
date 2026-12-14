@@ -24,6 +24,7 @@ if (!supplied)
   });
 const binary = supplied ?? join(repository, "packages/native-client-rust/target/debug", process.platform === "win32" ? "wx-dev.exe" : "wx-dev");
 const dataArg = process.argv.indexOf("--data-dir");
+const seed = process.argv.includes("--seed");
 const data = dataArg >= 0 ? resolve(process.argv[dataArg + 1]) : await mkdtemp(join(tmpdir(), "agentwechat-ui-"));
 const temporary = dataArg < 0;
 const children = [];
@@ -135,6 +136,36 @@ try {
     })
   ).json();
   if (status.version?.backend !== "simulator") throw new Error("Development UI requires a simulator hub");
+  if (seed) {
+    const [{ seeder }, { standardWorld }] = await Promise.all([import("../scenes/seed.mjs"), import("../scenes/shared.mjs")]);
+    const existingResponse = await fetch(`${hub.endpoint}/v1/accounts`, {
+      headers: { Authorization: `Bearer ${hubToken}` },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!existingResponse.ok) throw new Error(`Failed to inspect simulator accounts (${existingResponse.status})`);
+    const existing = await existingResponse.json();
+    if (!existing.items?.length) {
+      const sim = seeder({
+        hub: { endpoint: hub.endpoint, token: hubToken, serverId: status.serverId },
+        dataDir: data,
+        async control(body) {
+          const response = await post(`http://${upstream.upstream}/control`, controlToken, body);
+          if (!response.ok) throw new Error(`Simulator seed control failed (${response.status})`);
+          return response.json().catch(() => ({}));
+        },
+      });
+      await standardWorld(sim);
+      await sim.advance(30);
+      await sim.media("sim_mei", "video");
+      await sim.settled("sim_mei", 6);
+      await sim.seedFavorites({ includeMedia: true });
+      await sim.momentPost({
+        text: "Early coffee before heading out to the studio.",
+        location: { name: "Ferry Building", city: "San Francisco" },
+        media: [{ kind: "image", art: "coffee", width: 960, height: 640 }],
+      });
+    }
+  }
   const previewSecretFile = join(data, "ui-preview-secret");
   try {
     secret = (await readFile(previewSecretFile, "utf8")).trim();
@@ -184,7 +215,8 @@ try {
         name: "isolated-simulator",
         configureServer(server) {
           server.middlewares.use(async (req, res, next) => {
-            if (!req.url?.startsWith("/__dev/")) return next();
+            const path = req.url?.split("?")[0] ?? "";
+            if (!path.startsWith("/__dev/")) return next();
             res.setHeader("Cache-Control", "no-store");
             res.setHeader("Content-Type", "application/json");
             res.setHeader("X-Content-Type-Options", "nosniff");
@@ -202,7 +234,7 @@ try {
               res.statusCode = 403;
               return res.end("{}");
             }
-            if (req.url === "/__dev/session" && req.method === "GET") {
+            if (path === "/__dev/session" && req.method === "GET") {
               res.setHeader("Set-Cookie", `agentwechat-dev=${secret}; HttpOnly; SameSite=Strict; Path=/__dev/${external ? "; Secure" : ""}`);
               return res.end(
                 JSON.stringify({
@@ -212,7 +244,7 @@ try {
                 }),
               );
             }
-            if (req.url === "/__dev/state" && req.method === "GET") {
+            if (path === "/__dev/state" && req.method === "GET") {
               try {
                 const response = await fetch(`http://${upstream.upstream}/state`, {
                   headers: { Authorization: `Bearer ${controlToken}` },
@@ -227,7 +259,7 @@ try {
                 return res.end("{}");
               }
             }
-            if (req.url === "/__dev/control" && req.method === "POST") {
+            if (path === "/__dev/control" && req.method === "POST") {
               try {
                 let body = "";
                 for await (const chunk of req) {

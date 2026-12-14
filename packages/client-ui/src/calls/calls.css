@@ -578,6 +578,7 @@ dialog.call-picker-dialog::backdrop {
 .call-strip-hangup {
   display: grid;
   place-items: center;
+  padding: 0;
   width: 34px;
   height: 34px;
   border-radius: 10px;
@@ -800,6 +801,7 @@ dialog.call-picker-dialog::backdrop {
 }
 
 .call-pip-btn {
+  padding: 0;
   width: 30px;
   height: 30px;
   border-radius: 50%;
@@ -1381,6 +1383,11 @@ dialog.call-picker-dialog::backdrop {
   height: 28px;
 }
 
+.call-popover-head .icon-btn svg.icon {
+  width: 16px;
+  height: 16px;
+}
+
 .call-roster-list {
   list-style: none;
   margin: 0;
@@ -1556,30 +1563,14 @@ dialog.call-picker-dialog::backdrop {
   position: absolute;
   top: 6px;
   right: 6px;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: #0e0f0ea3;
-  color: #f4f4f1;
-  display: grid;
-  place-items: center;
   opacity: 0;
   z-index: 2;
   transition: opacity 140ms ease, background 140ms ease;
 }
 
-.call-self-hide svg.icon {
-  width: 13px;
-  height: 13px;
-}
-
 .call-self-view:hover .call-self-hide,
 .call-self-view:focus-within .call-self-hide {
   opacity: 1;
-}
-
-.call-self-hide:hover {
-  background: #0e0f0ee0;
 }
 
 .call-self-label {
@@ -1666,6 +1657,7 @@ dialog.call-picker-dialog::backdrop {
 }
 
 .call-dock-btn {
+  padding: 0;
   width: 42px;
   height: 42px;
   border-radius: 50%;
@@ -1710,6 +1702,7 @@ dialog.call-picker-dialog::backdrop {
 }
 
 .call-dock-hangup {
+  padding: 0;
   width: 56px;
   height: 42px;
   border-radius: 999px;
@@ -1838,6 +1831,11 @@ dialog.call-picker-dialog::backdrop {
   .chat-header:has(.call-return-chip) .icon-btn {
     width: 30px;
     height: 30px;
+  }
+
+  .chat-header:has(.call-return-chip) .icon-btn svg.icon {
+    width: 18px;
+    height: 18px;
   }
 
   .chat-header:has(.call-return-chip) > .conversation-avatar,

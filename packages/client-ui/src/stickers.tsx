@@ -14,7 +14,7 @@ import { NativeApiError } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { readableError } from "./session.ts";
 import { t } from "./i18n.ts";
-import { Button, Icon } from "./ui.tsx";
+import { Button, CloseButton, Icon } from "./ui.tsx";
 import { ModalHeader } from "./primitives/modal-header.tsx";
 import { StickerJobError, waitStickerJob } from "./sticker-jobs.ts";
 import { loadStickerPreview, loadStickerTileAsset } from "./sticker-tile-media.ts";
@@ -875,14 +875,16 @@ export function StickerPicker({ connection, account, enabled, stage }: Props) {
                 </button>
                 {edit && (
                   <>
-                    <button
+                    <CloseButton
+                      size="xs"
+                      shape="circle"
+                      variant="surface"
                       className="sticker-remove"
-                      aria-label={t("stickers.removeItem", { index: index + 1 })}
+                      label={t("stickers.removeItem", { index: index + 1 })}
+                      title={false}
                       disabled={busy}
                       onClick={() => void remove(item.id)}
-                    >
-                      ×
-                    </button>
+                    />
                     <div className="sticker-keyboard-move">
                       <button
                         type="button"

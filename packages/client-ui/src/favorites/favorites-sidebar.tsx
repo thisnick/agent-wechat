@@ -30,7 +30,7 @@ import { InfiniteScrollSentinel } from "../infinite-scroll.tsx";
 import { PullToRefreshIndicator, usePullToRefresh } from "../pull-to-refresh.tsx";
 import { router } from "../router.ts";
 import type { Account, SessionState } from "../session.ts";
-import { Icon } from "../ui.tsx";
+import { CloseButton, Icon } from "../ui.tsx";
 import {
   FAVORITE_FILTER_PILLS,
   FavoriteActionError,
@@ -235,9 +235,14 @@ export function FavoritesSidebar({
             onChange={(event) => favorites.setSearchQuery(event.target.value)}
           />
           {favorites.searchQuery && (
-            <button type="button" className="fav-search-clear" aria-label={t("favorites.clearFilter")} onClick={() => favorites.setSearchQuery("")}>
-              <X size={13} aria-hidden="true" />
-            </button>
+            <CloseButton
+              size="xs"
+              shape="circle"
+              className="fav-search-clear"
+              label={t("favorites.clearFilter")}
+              title={false}
+              onClick={() => favorites.setSearchQuery("")}
+            />
           )}
         </div>
         <FavoritesFilterStrip selected={favorites.filter} onChange={favorites.setFilter} />

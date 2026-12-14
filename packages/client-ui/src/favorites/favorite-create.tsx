@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { NativeApiError } from "@agent-wechat/shared";
-import { Plus, Tag, X } from "lucide-react";
+import { Plus, Tag } from "lucide-react";
 import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
 import { router } from "../router.ts";
 import { readableError } from "../session.ts";
-import { Icon, Notice, NoticeAction, NoticeDescription, NoticeTitle } from "../ui.tsx";
+import { CloseButton, Icon, Notice, NoticeAction, NoticeDescription, NoticeTitle } from "../ui.tsx";
 import { FavoriteNoteAttachments, useNoteDraftAttachments } from "./favorite-note-attachments.tsx";
 import { buildFavoriteNoteInput, classifyNoteEditError, noteLimitWarning, uploadNoteDraftAttachments, validateRichNoteDraft } from "./favorite-note-helpers.ts";
 import { ConfirmFavoriteActionDialog } from "./favorite-tags-popover.tsx";
@@ -231,15 +231,15 @@ export function FavoriteCreate({
             {selectedTags.map((name) => (
               <span key={name} className="fav-tag-chip">
                 <span>{name}</span>
-                <button
-                  type="button"
+                <CloseButton
+                  size="2xs"
+                  shape="circle"
                   className="fav-tag-chip-remove"
-                  aria-label={t("favorites.removeTagFromItem", { name })}
+                  label={t("favorites.removeTagFromItem", { name })}
+                  title={false}
                   disabled={busy}
                   onClick={() => toggleTag(name)}
-                >
-                  <X size={11} aria-hidden="true" />
-                </button>
+                />
               </span>
             ))}
             {favorites.tags

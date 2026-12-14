@@ -257,15 +257,11 @@
   gap: 2px;
 }
 
-.fav-note-att-remove {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.fav-note-att-remove.icon-btn.icon-btn-sm {
   width: 26px;
   height: 26px;
   border-radius: 7px;
   color: #6b6a70;
-  flex-shrink: 0;
 }
 
 .fav-note-att-remove:hover:not(:disabled) {

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Info, X } from "lucide-react";
+import { Info } from "lucide-react";
 import type { BrowserCache } from "./browser-cache.ts";
 import { t } from "./i18n.ts";
+import { CloseButton } from "./ui.tsx";
 import "./info-popover.css";
 
 /**
@@ -29,17 +30,16 @@ export function DismissibleTip({
     <div className={`dismissible-tip ${className}`.trim()} role="note">
       <Info size={14} strokeWidth={1.8} className="dismissible-tip-icon" aria-hidden="true" />
       <span className="dismissible-tip-text">{text}</span>
-      <button
-        type="button"
+      <CloseButton
+        size="sm"
         className="dismissible-tip-close"
-        aria-label={dismissLabel ?? t("main.dismiss")}
+        label={dismissLabel ?? t("main.dismiss")}
+        title={false}
         onClick={() => {
           cache.dismissTip(tipId);
           setDismissed(true);
         }}
-      >
-        <X size={14} strokeWidth={1.8} aria-hidden="true" />
-      </button>
+      />
     </div>
   );
 }

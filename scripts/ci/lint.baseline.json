@@ -11,14 +11,14 @@
     "correctness/noUnusedVariables": 2
   },
   "packages/client-ui": {
-    "a11y/noAutofocus": 5,
+    "a11y/noAutofocus": 4,
     "a11y/noLabelWithoutControl": 1,
     "a11y/noRedundantRoles": 1,
     "a11y/noStaticElementInteractions": 10,
     "a11y/useAriaActivedescendantWithTabindex": 1,
     "a11y/useAriaPropsForRole": 1,
     "a11y/useAriaPropsSupportedByRole": 11,
-    "a11y/useButtonType": 123,
+    "a11y/useButtonType": 121,
     "a11y/useFocusableInteractive": 1,
     "a11y/useKeyWithClickEvents": 8,
     "a11y/useMediaCaption": 1,
