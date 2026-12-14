@@ -367,6 +367,51 @@ pub(super) fn cancel_media_batch(
     Ok(row)
 }
 
+/// Clear `retryable` on ended `send_batch` rows (and their items) when the account logs out,
+/// so the reported `retryable` flag and upload pinning agree with the logout-epoch fence.
+pub(super) fn clear_retryable_batches_for_logout(
+    tx: &Connection,
+    account: &str,
+    now: &str,
+) -> Result<()> {
+    let mut ids = {
+        let mut query = tx.prepare(
+            "SELECT id FROM media_jobs \
+             WHERE state IN ('partial','failed','cancelled','needs_review') \
+               AND kind=?1 AND retryable=1",
+        )?;
+        let rows = query.query_map([SEND_BATCH], |r| r.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    if ids.is_empty() {
+        return Ok(());
+    }
+    ids.sort();
+    for id in &ids {
+        let old = read_job(tx, id)?;
+        let data_value =
+            if let Ok(mut data) = serde_json::from_value::<BatchJobData>(old.data.clone()) {
+                if let Some(ref mut result) = data.result {
+                    for item in &mut result.items {
+                        item.retryable = false;
+                    }
+                }
+                serde_json::to_value(&data)?
+            } else {
+                old.data.clone()
+            };
+        tx.execute(
+            "UPDATE media_jobs SET retryable=0,data_json=?2,updated_at=?3 WHERE id=?1",
+            params![id, serde_json::to_string(&data_value)?, now],
+        )?;
+        let row = read_job(tx, id)?;
+        if job_changed(&old, &row) {
+            job_event(tx, account, &row)?;
+        }
+    }
+    Ok(())
+}
+
 /// After `recover_media_jobs` transitions interrupted `running` jobs, ensure any `send_batch`
 /// that ended `cancelled` also cancels its recovered `queued` children and syncs its items.
 pub(super) fn cancel_recovered_batch_children(
@@ -558,6 +603,17 @@ mod tests {
         assert!(store.claim_media_job("a", "job_batch").unwrap());
         store.cancel_media_job("a", "job_batch").unwrap();
         store.recover_media_jobs("a").unwrap();
+        let stamp = chrono::Utc::now().to_rfc3339();
+        store
+            .control("a", |db| {
+                let tx = db.transaction()?;
+                clear_retryable_batches_for_logout(&tx, "a", &stamp)?;
+                tx.commit()?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(!store.media_job("a", "job_batch").unwrap().retryable);
+        assert!(store.open_media_batches("a").unwrap().is_empty());
         let queries: Vec<_> = store
             .executed_sql()
             .iter()

@@ -245,10 +245,12 @@ pub(crate) fn cancel_queued_media_for_logout(tx: &Connection, account: &str) -> 
         let rows = q.query_map([], |r| r.get::<_, String>(0))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
-    tx.execute("UPDATE media_jobs SET state='cancelled',error_code='logout_before_submission',retryable=0,cancel_requested=1,updated_at=?1 WHERE state='queued'",[chrono::Utc::now().to_rfc3339()])?;
+    let now = chrono::Utc::now().to_rfc3339();
+    tx.execute("UPDATE media_jobs SET state='cancelled',error_code='logout_before_submission',retryable=0,cancel_requested=1,updated_at=?1 WHERE state='queued'",[&now])?;
     for id in &ids {
         job_event(tx, account, &read_job(tx, id)?)?;
     }
+    batch::clear_retryable_batches_for_logout(tx, account, &now)?;
     Ok(ids.len())
 }
 impl Store {

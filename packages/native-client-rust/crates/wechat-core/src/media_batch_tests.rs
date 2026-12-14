@@ -434,9 +434,9 @@ async fn a_cancelled_batch_cannot_be_retried_after_logout_and_login() {
     core.store
         .put_runtime("one", "desired", b"disconnected")
         .unwrap();
-    let items = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
+    let items: Vec<_> = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
     let job = core
-        .send_media_batch("one", "cancel-then-logout", batch(items, true))
+        .send_media_batch("one", "cancel-then-logout", batch(items.clone(), true))
         .unwrap();
     let cancelled = core.cancel_media_job("one", &job.id).unwrap();
     assert_eq!(cancelled.state, "cancelled");
@@ -444,6 +444,14 @@ async fn a_cancelled_batch_cannot_be_retried_after_logout_and_login() {
     core.store
         .begin_logout(&logout_operation("logout-after-cancel"), b"epoch-new")
         .unwrap();
+    let after_logout = core.media_job("one", &job.id).unwrap();
+    assert!(!after_logout.retryable);
+    assert!(result(&after_logout)
+        .items
+        .iter()
+        .all(|item| !item.retryable));
+    // Clearing retryable at logout also releases the batch's staged uploads.
+    assert!(core.release_upload("one", &items[0].source_id).unwrap());
     simulate_relogin(&core);
     let error = core.retry_media_job("one", &job.id).unwrap_err();
     assert!(codes::MEDIA_JOB_NOT_RETRYABLE.is(&error), "{error:#}");
