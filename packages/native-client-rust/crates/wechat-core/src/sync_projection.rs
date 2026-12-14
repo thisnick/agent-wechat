@@ -202,6 +202,8 @@ fn message_blocker(message: &AddMessage) -> ProjectionBlocked {
                     Some("ClientCheckGetExtInfo") => Some("ClientCheckGetExtInfo"),
                     Some("revokemsg") => Some("revokemsg"),
                     Some("paymsg") => Some("paymsg"),
+                    Some("ilinkvoip") => Some("ilinkvoip"),
+                    Some("voipmt") => Some("voipmt"),
                     _ => Some("unknown"),
                 }
             } else if root.tag_name().name() == "appmsg" && root.tag_name().namespace().is_none() {
@@ -861,6 +863,8 @@ mod tests {
                 "functionmsg",
             ),
             ("<sysmsg type=\"revokemsg\"/>", "revokemsg"),
+            ("<sysmsg type=\"ilinkvoip\"/>", "ilinkvoip"),
+            ("<sysmsg type=\"voipmt\"/>", "voipmt"),
             ("<sysmsg type=\"private-secret\"/>", "unknown"),
         ] {
             // An incoming group system message carries its sender envelope.

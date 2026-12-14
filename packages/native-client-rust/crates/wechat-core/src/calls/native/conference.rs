@@ -119,20 +119,41 @@ impl Pending {
 }
 
 pub(super) fn observe(inner: &Inner, note: Arc<IncomingNotification>, ttl: Duration) {
-    if !inner.config.conference_join_profile || ttl.is_zero() || !note.lease.current() {
-        return;
-    }
     let Some(core) = inner.core.upgrade() else {
         return;
     };
+    let family = super::super::notifications::call_family_name(note.control.family);
+    if !inner.config.conference_join_profile {
+        if matches!(note.control.payload, NotificationPayload::Invite(_)) {
+            core.count_sync(crate::SyncWork::CallNotificationDropped {
+                family,
+                reason: "conference_disabled",
+            });
+        }
+        return;
+    }
+    if ttl.is_zero() || !note.lease.current() {
+        core.count_sync(crate::SyncWork::CallNotificationDropped {
+            family,
+            reason: "expired_or_stale",
+        });
+        return;
+    }
     if !note
         .core
         .upgrade()
         .is_some_and(|source| Arc::ptr_eq(&source, &core))
-        || !note.header_from.ends_with("@chatroom")
-        || note.control.source_sender.as_deref() != Some(note.caller_username.as_str())
     {
         return;
+    }
+    if let Some(source_sender) = note.control.source_sender.as_deref() {
+        if source_sender != note.caller_username.as_str() {
+            core.count_sync(crate::SyncWork::CallNotificationDropped {
+                family,
+                reason: "source_sender_mismatch",
+            });
+            return;
+        }
     }
     let Ok(mut pending) = inner.conferences.lock() else {
         return;
@@ -144,12 +165,22 @@ pub(super) fn observe(inner: &Inner, note: Arc<IncomingNotification>, ttl: Durat
     match &note.control.payload {
         NotificationPayload::Invite(_) => {
             let Ok(context) = note.control.carrier.conference_join_context() else {
+                core.count_sync(crate::SyncWork::CallNotificationDropped {
+                    family,
+                    reason: "invalid_join_context",
+                });
                 return;
             };
-            if context.group_id != note.header_from
+            let group_header_mismatch =
+                note.header_from.ends_with("@chatroom") && context.group_id != note.header_from;
+            if group_header_mismatch
                 || context.caller_username != note.caller_username
                 || context.callee_username != note.own_username
             {
+                core.count_sync(crate::SyncWork::CallNotificationDropped {
+                    family,
+                    reason: "context_mismatch",
+                });
                 return;
             }
             let key = (
@@ -163,6 +194,10 @@ pub(super) fn observe(inner: &Inner, note: Arc<IncomingNotification>, ttl: Durat
                     .count()
                     >= 16
             {
+                core.count_sync(crate::SyncWork::CallNotificationDropped {
+                    family,
+                    reason: "capacity_exceeded",
+                });
                 return;
             }
             let item = Arc::new(Pending {
@@ -188,11 +223,20 @@ pub(super) fn observe(inner: &Inner, note: Arc<IncomingNotification>, ttl: Durat
             pending.insert(key, item);
         }
         NotificationPayload::Cancel(cancel) => {
-            let key = (
-                note.lease.authority().account_id.clone(),
-                note.header_from.clone(),
-            );
-            if let Some(prior) = pending.get(&key) {
+            let account = note.lease.authority().account_id.as_str();
+            let header_group = note
+                .header_from
+                .ends_with("@chatroom")
+                .then_some(note.header_from.as_str());
+            for ((entry_account, entry_group), prior) in pending.iter() {
+                if entry_account != account {
+                    continue;
+                }
+                if let Some(group) = header_group {
+                    if entry_group != group {
+                        continue;
+                    }
+                }
                 if cancel.room_id == Some(prior.context.room_id)
                     && cancel.room_key == Some(prior.context.room_key)
                 {
@@ -538,6 +582,9 @@ fn claim_current(inner: &Inner, group: &str, authority: &AccountAuthority) -> Op
         .find(|entry| entry.group_id == group)?;
     claim(inner, group, authority, &expected)
 }
+
+#[cfg(test)]
+mod invite_tests;
 
 #[cfg(test)]
 mod tests {
