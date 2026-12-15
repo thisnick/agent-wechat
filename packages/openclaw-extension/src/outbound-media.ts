@@ -159,7 +159,7 @@ export async function sendWeChatMediaBatch(
   );
 }
 
-/** Validate and deliver one buffered monitor reply payload (text, single media, or photo/video batch). */
+/** Validate and deliver one buffered monitor reply payload (text, media, or quoted photo/video batch). */
 export async function deliverNativeReplyPayload(params: {
   client: NativeWeChatClient;
   account: ResolvedWeChatAccount;

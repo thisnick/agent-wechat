@@ -1,5 +1,5 @@
 import type { NativeMessage, NativeWeChatClient, QuoteSendReference } from "@agent-wechat/shared";
-import { canDirectQuoteMediaKind, classifyLocalReplyMediaKind, FILE_VOICE_REPLY_REQUIRES_TEXT_ERROR } from "./native-media-send.ts";
+import { canDirectQuoteMediaKind, classifyLocalReplyMediaKind, FILE_REPLY_REQUIRES_TEXT_ERROR } from "./native-media-send.ts";
 import { nativeSourceMessageSid } from "./native-prepared-boundary.ts";
 
 export function parseWeChatReplyTo(value: unknown): string | undefined {
@@ -41,15 +41,16 @@ export function validateWeChatReplySend(
     if (!hasText) throw Error("WeChat quoted replies require message text");
     return;
   }
-  if (input.forceDocument || input.audioAsVoice) {
-    if (!hasText) throw Error(FILE_VOICE_REPLY_REQUIRES_TEXT_ERROR);
+  if (input.forceDocument) {
+    if (!hasText) throw Error(FILE_REPLY_REQUIRES_TEXT_ERROR);
     return;
   }
+  if (input.audioAsVoice) return;
   const hasNonDirectLocal = urls.some((url) => {
-    const localKind = classifyLocalReplyMediaKind(url, false, false);
+    const localKind = classifyLocalReplyMediaKind(url);
     return localKind !== undefined && !canDirectQuoteMediaKind(localKind);
   });
-  if (hasNonDirectLocal && !hasText) throw Error(FILE_VOICE_REPLY_REQUIRES_TEXT_ERROR);
+  if (hasNonDirectLocal && !hasText) throw Error(FILE_REPLY_REQUIRES_TEXT_ERROR);
 }
 
 /** Resolve the exact server ID from the authenticated hub, never from model-supplied quote content. */

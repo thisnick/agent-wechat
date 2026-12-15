@@ -55,12 +55,14 @@ export function nativePayloadMediaOptions(payload: MediaPayload): WeChatOutbound
 }
 
 function replyToSchemaProperty(includeSticker: boolean) {
-  const supported = includeSticker ? "text, photo, video, photo/video batch and Saved sticker sends" : "text, photo, video and photo/video batch sends";
+  const supported = includeSticker
+    ? "text, photo, video, voice note, photo/video batch and Saved sticker sends"
+    : "text, photo, video, voice note and photo/video batch sends";
   return {
     type: "string",
     minLength: 1,
     maxLength: 4096,
-    description: `Reply to a stored WeChat message in this same chat. Use its exact id from wechat_history, wechat_search or wechat_message, or the current inbound message ID; not a server ID or send/job ID. Works on ${supported}; group text replies may include mentions. For file or voice attachments, include text to carry the quote. The hub validates the original message.`,
+    description: `Reply to a stored WeChat message in this same chat. Use its exact id from wechat_history, wechat_search or wechat_message, or the current inbound message ID; not a server ID or send/job ID. Works on ${supported}; group text replies may include mentions. For file attachments, include text to carry the quote. The hub validates the original message.`,
   };
 }
 
@@ -215,7 +217,7 @@ export function createWeChatMediaHandlers(send: typeof sendWeChatMedia = sendWeC
     ];
     if (urls.length > 16 || (options.videoQuality != null && urls.length !== 1)) throw Error("WeChat video quality requires one attachment per send");
     const mediaAccess = { ...ctx.mediaAccess, readFile: ctx.mediaAccess?.readFile ?? ctx.mediaReadFile };
-    if (batchSend && urls.length >= 2) {
+    if (replyToId && batchSend && urls.length >= 2) {
       const queueId = ctx.deliveryQueueId;
       const partIndex = ctx.deliveryPartIndex ?? 0;
       const fallbackKeys = new Map<number, string>();

@@ -13,16 +13,6 @@ import { formatNativeSummary } from "./native-summary.ts";
 import { kind, prepareImageRepresentation, select } from "./native-media-select.ts";
 import { waitNativeMediaStatus } from "./native-media-send.ts";
 
-export {
-  NativeMediaJobInspectionError,
-  sendNativeAttachment,
-  validateNativeMediaSendOptions,
-  waitNativeMediaJob,
-  waitNativeMediaSendReceipts,
-  type NativeAttachmentSendOptions,
-  type NativeMediaSendOptions,
-} from "./native-media-send.ts";
-
 const terminalIdentityErrors = new Set(["media_identity_unavailable", "media_source_changed"]);
 async function incomingMediaJobStatus(
   client: NativeWeChatClient,

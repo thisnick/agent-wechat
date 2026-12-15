@@ -223,6 +223,8 @@ test("sticker action sends quoted Saved stickers, keeps stable keys, refuses uns
   const nonOwnerReplyDesc = String((nonOwnerDiscovery.schema.properties.replyTo as { description?: string }).description);
   assert.ok(!nonOwnerReplyDesc.includes("Text replies only"));
   assert.ok(!nonOwnerReplyDesc.includes("Saved sticker"));
+  assert.ok(nonOwnerReplyDesc.includes("voice note"));
+  assert.ok(nonOwnerReplyDesc.includes("For file attachments, include text to carry the quote."));
 
   const ownerDiscovery = wechatMediaActions.describeMessageTool({ cfg: base.ctx.cfg, senderIsOwner: true } as Parameters<
     typeof wechatMediaActions.describeMessageTool
@@ -232,5 +234,5 @@ test("sticker action sends quoted Saved stickers, keeps stable keys, refuses uns
   assert.equal(replyEntries.length, 1, "replyTo must appear once so OpenClaw schema merging cannot overwrite it");
   assert.deepEqual(replyEntries[0].actions, ["send", "sticker"]);
   const ownerReplyDesc = String((replyEntries[0].properties.replyTo as { description?: string }).description);
-  assert.ok(ownerReplyDesc.includes("photo, video, photo/video batch and Saved sticker"));
+  assert.ok(ownerReplyDesc.includes("photo, video, voice note, photo/video batch and Saved sticker"));
 });

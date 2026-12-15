@@ -41,7 +41,7 @@ const calls = [],
 let preparations = 0;
 const handlers = createWeChatMediaHandlers(async (...args) => {
   calls.push(args[6]);
-  handoffs.push({ to: args[1], text: args[2], key: args[5], options: args[6] });
+  handoffs.push({ to: args[1], text: args[2], audioAsVoice: args[4], key: args[5], options: args[6] });
   await args[7]?.();
   return { messageId: "synthetic-message", meta: { outcome: "sent" } };
 });
@@ -67,6 +67,8 @@ registry.channels.push({ plugin, pluginId: "agent-wechat", source: "synthetic-op
 setActiveRegistry(registry, "synthetic-option-check", "default", join(root, "workspace"));
 const fixture = join(root, "workspace/source.mp4");
 await writeFile(fixture, Buffer.from("000000186674797069736f6d0000000069736f6d6d703432", "hex"), { mode: 0o600 });
+const voiceFixture = join(root, "workspace/note.opus");
+await writeFile(voiceFixture, Buffer.from("OggSsynthetic"), { mode: 0o600 });
 const cfg = {
   channels: {
     "agent-wechat": {
@@ -107,7 +109,7 @@ assert.ok(!schema.replyTo.description.includes("Saved sticker"), "non-owner repl
 const ownerSchema = resolveSchema({ cfg, channel: "agent-wechat", senderIsOwner: true });
 assert.match(
   ownerSchema.replyTo.description,
-  /photo, video, photo\/video batch and Saved sticker/,
+  /photo, video, voice note, photo\/video batch and Saved sticker/,
   "owner merged message schema must keep full send+sticker replyTo guidance",
 );
 assert.ok(ownerSchema.stickerId, "owner merged message schema must expose stickerId alongside replyTo");
@@ -247,6 +249,7 @@ for (const [name, forceCoreDelivery, requireQueuePersistence, to] of [
 for (const [name, forceCoreDelivery, requireQueuePersistence, extra, expectedOptions] of [
   ["prepared-video-reply", false, false, { message: "Reply", media: fixture }, { forceDocument: false, replyToId: "msg_source" }],
   ["queued-video-reply-no-text", true, true, { media: fixture }, { forceDocument: false, replyToId: "msg_source" }],
+  ["queued-voice-reply-no-text", true, true, { media: voiceFixture, asVoice: true }, { forceDocument: false, replyToId: "msg_source" }],
   [
     "queued-document-reply-with-text",
     true,
@@ -268,6 +271,7 @@ for (const [name, forceCoreDelivery, requireQueuePersistence, extra, expectedOpt
   });
   assert.equal(calls.length, before + 1);
   assert.deepEqual(calls.at(-1), expectedOptions);
+  if (extra.asVoice) assert.equal(handoffs.at(-1).audioAsVoice, true);
   replyChecks.push(name);
 }
 for (const forceCoreDelivery of [false, true]) {
@@ -283,7 +287,7 @@ for (const forceCoreDelivery of [false, true]) {
       params: { channel: "agent-wechat", to: "g@chatroom", replyTo: "msg_source", media: fixture, asDocument: true },
       mediaAccess: { localRoots: [join(root, "workspace")] },
     }),
-    /file and voice replies require message text/,
+    /WeChat file replies require message text/,
   );
   assert.equal(calls.length, before);
 }

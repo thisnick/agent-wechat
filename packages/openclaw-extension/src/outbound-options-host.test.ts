@@ -56,6 +56,7 @@ test("pinned host tools list exposes message mentions and required queues retain
     "queued-reply",
     "prepared-video-reply",
     "queued-video-reply-no-text",
+    "queued-voice-reply-no-text",
     "queued-document-reply-with-text",
   ]);
   assert.equal(result.networkCalls, 0);

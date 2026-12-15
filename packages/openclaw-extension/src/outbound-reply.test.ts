@@ -91,7 +91,6 @@ test("invalid and non-quotable attachment replies fail at every adapter boundary
     { text: "", mediaUrl: "/fixture/file.pdf" },
     { text: " ", mediaUrls: ["/fixture/file.pdf"] },
     { text: "", mediaUrl: "/fixture/photo.jpg", forceDocument: true },
-    { text: "", mediaUrl: "/fixture/speech.opus", audioAsVoice: true },
     { text: "", mediaUrl: "/fixture/audio.wav" },
     { text: "", mediaUrls: ["/fixture/photo.jpg", "/fixture/file.pdf"] },
   ]) {
@@ -99,11 +98,20 @@ test("invalid and non-quotable attachment replies fail at every adapter boundary
     const ctx = { cfg: {}, to: "g@chatroom", text: payload.text, ...extra, payload };
     assert.throws(
       () => wechatMediaActions.prepareSendPayload!({ ctx: { params: extra } as any, to: ctx.to, payload }),
-      /WeChat (quoted|file and voice) replies|WeChat media options|exact stored/,
+      /WeChat (quoted|file) replies|WeChat media options|exact stored/,
     );
-    await assert.rejects(handlers.sendText(ctx), /WeChat (quoted|file and voice) replies|WeChat media options|exact stored/);
-    await assert.rejects(handlers.sendPayload(ctx), /WeChat (quoted|file and voice) replies|WeChat media options|exact stored/);
-    await assert.rejects(handlers.sendMedia(ctx), /WeChat (quoted|file and voice) replies|WeChat media options|exact stored/);
+    await assert.rejects(handlers.sendText(ctx), /WeChat (quoted|file) replies|WeChat media options|exact stored/);
+    await assert.rejects(handlers.sendPayload(ctx), /WeChat (quoted|file) replies|WeChat media options|exact stored/);
+    await assert.rejects(handlers.sendMedia(ctx), /WeChat (quoted|file) replies|WeChat media options|exact stored/);
+  }
+  const prepareSendPayload = wechatMediaActions.prepareSendPayload;
+  assert.ok(prepareSendPayload);
+  for (const voicePayload of [
+    { text: "", mediaUrl: "/fixture/speech.opus", audioAsVoice: true, replyToId: original.id },
+    { text: "", mediaUrls: ["/fixture/a.opus", "/fixture/b.opus"], audioAsVoice: true, replyToId: original.id },
+  ]) {
+    const args = { ctx: { params: {} }, to: "g@chatroom", payload: voicePayload } as Parameters<typeof prepareSendPayload>[0];
+    assert.equal(prepareSendPayload(args), voicePayload);
   }
   assert.equal(sends, 0);
 });
@@ -228,6 +236,11 @@ type PostedSendRecord = {
   key: string | null;
   body: MediaSendRequest | MediaBatchSendRequest | { kind?: "text"; threadId: string; text: string; quote?: QuoteSendReference };
 };
+
+function mediaBody(entry: PostedSendRecord): MediaSendRequest {
+  assert.ok("sourceId" in entry.body, "expected a media send request");
+  return entry.body;
+}
 
 function makeMediaJob(overrides: Partial<MediaJob>): MediaJob {
   return {
@@ -469,7 +482,8 @@ test("photo, video and photo/video batch replies put quote on media send and lea
   assert.equal(submissions.length, 1);
   assert.equal(submissions[0].key, batchKey);
 
-  // 5. Partial batch throws inspection error without sending caption text; missing receipt stays uncertain and suppresses caption text.
+  // 5. Partial batch throws inspection error without sending caption text; accepted batch with missing receipt
+  //    still sends follow-up text while reporting the media delivery as uncertain.
   submissions.length = 0;
   cachedBatchJob = undefined;
   batchState = "partial";
@@ -482,17 +496,48 @@ test("photo, video and photo/video batch replies put quote on media send and lea
   submissions.length = 0;
   batchState = "accepted";
   batchMissingReceipt = true;
-  const uncertainBatch = await sendWeChatMediaBatch(cfg, "wxid_peer", "Never sent on uncertain batch", [photo, photo2], "uncertain-batch-key", {
+  const uncertainBatch = await sendWeChatMediaBatch(cfg, "wxid_peer", "Caption after uncertain batch", [photo, photo2], "uncertain-batch-key", {
     replyToId: dmOriginal.id,
   });
   assert.equal(uncertainBatch.messageId, "");
   assert.equal(uncertainBatch.meta.outcome, "unknown");
   assert.equal(uncertainBatch.meta.receiptState, "needs_review");
   assert.equal(uncertainBatch.meta.retryable, false);
-  assert.equal(submissions.length, 1, "uncertain batch must not send follow-up text");
+  assert.equal(submissions.length, 2, "accepted batch with unconfirmed receipt must still send follow-up text");
+  assert.equal(submissions[1].key, createHash("sha256").update("uncertain-batch-key\0caption").digest("hex"));
+  assert.deepEqual(submissions[1].body, { threadId: "wxid_peer", text: "Caption after uncertain batch" });
   batchMissingReceipt = false;
 
-  // 6. Recalled target refuses photo, video and batch replies before upload, typing, or dispatch.
+  // 6. Ordinary sends without replyTo keep base sequential delivery (no media_batch, text right after item 0).
+  submissions.length = 0;
+  const plainPersisted: string[] = [];
+  await handlers.sendPayload({
+    cfg,
+    to: "wxid_peer",
+    text: "Ordinary caption",
+    deliveryQueueId: "plain-multi-queue",
+    payload: { text: "Ordinary caption", mediaUrls: [photo, photo2] },
+    onDeliveryResult: (delivery) => {
+      plainPersisted.push(delivery.messageId);
+    },
+  });
+  assert.deepEqual(plainPersisted, ["msg_media_1", "msg_media_1"]);
+  assert.equal(submissions.length, 3);
+  assert.equal((submissions[0].body as MediaSendRequest).kind, "image");
+  assert.equal((submissions[0].body as MediaSendRequest).quote, undefined);
+  assert.equal(submissions[0].key, nativeOutboundKey("plain-multi-queue", 0, 0));
+  assert.deepEqual(submissions[1].body, { threadId: "wxid_peer", text: "Ordinary caption" });
+  assert.equal(
+    submissions[1].key,
+    createHash("sha256")
+      .update(`${nativeOutboundKey("plain-multi-queue", 0, 0)}\0caption`)
+      .digest("hex"),
+  );
+  assert.equal((submissions[2].body as MediaSendRequest).kind, "image");
+  assert.equal((submissions[2].body as MediaSendRequest).quote, undefined);
+  assert.equal(submissions[2].key, nativeOutboundKey("plain-multi-queue", 0, 1));
+
+  // 7. Recalled target refuses photo, video and batch replies before upload, typing, or dispatch.
   submissions.length = 0;
   typingCalls.length = 0;
   const uploadsBeforeRecall = uploadSeq;
@@ -516,7 +561,7 @@ test("photo, video and photo/video batch replies put quote on media send and lea
   assert.equal(dispatches, 0);
 });
 
-test("file and voice replies quote accompanying text and refuse without text", async (t) => {
+test("voice replies quote directly and file replies quote accompanying text", async (t) => {
   await stopNativeHost();
   t.after(stopNativeHost);
   const dir = await mkdtemp(join(tmpdir(), "wechat-file-voice-reply-"));
@@ -524,14 +569,17 @@ test("file and voice replies quote accompanying text and refuse without text", a
   const pdf = join(dir, "report.pdf");
   const photo = join(dir, "photo.jpg");
   const voice = join(dir, "note.opus");
+  const voice2 = join(dir, "part2.opus");
   await writeFile(pdf, Buffer.from("%PDF-1.4 synthetic"));
   await writeFile(photo, Buffer.from("synthetic-jpeg"));
   await writeFile(voice, Buffer.from("OggS synthetic"));
+  await writeFile(voice2, Buffer.from("OggS synthetic 2"));
 
   const dmOriginal: NativeMessage = { ...original, threadId: "wxid_peer" };
   let sourceMessage: NativeMessage = dmOriginal;
   let uploadSeq = 0;
   let partialVoice = false;
+  let dropFirstFileReceipt = false;
   const submissions: PostedSendRecord[] = [];
   const typingCalls: Array<{ active: boolean; mode?: string }> = [];
 
@@ -572,6 +620,10 @@ test("file and voice replies quote accompanying text and refuse without text", a
       const body = JSON.parse(String(init.body)) as PostedSendRecord["body"];
       submissions.push({ key, body });
       if ("sourceId" in body) {
+        if (dropFirstFileReceipt && body.kind === "file") {
+          dropFirstFileReceipt = false;
+          return Response.json(makeMediaJob({ sourceId: body.sourceId, result: { profileProjection: "unknown" } }), { status: 202 });
+        }
         return Response.json(
           makeMediaJob({
             sourceId: body.sourceId,
@@ -606,8 +658,64 @@ test("file and voice replies quote accompanying text and refuse without text", a
 
   const cfg = makeNativeCfg();
   const expectedQuote: QuoteSendReference = { messageId: dmOriginal.id, serverId: dmOriginal.serverId ?? "" };
+  const handlers = createWeChatMediaHandlers();
 
-  // 1. File + text: file is unquoted, text carries quote.
+  // 1. Voice without text: voice carries quote directly with recording indicator, no text sent.
+  typingCalls.length = 0;
+  await sendWeChatMedia(cfg, "wxid_peer", "", voice, true, "voice-only-key", { replyToId: dmOriginal.id });
+  assert.equal(submissions.length, 1);
+  assert.equal((submissions[0].body as MediaSendRequest).kind, "voice");
+  assert.deepEqual((submissions[0].body as MediaSendRequest).quote, expectedQuote);
+  assert.deepEqual(typingCalls, [
+    { active: true, mode: "recording" },
+    { active: false, mode: "recording" },
+  ]);
+
+  // 2. Voice + text: voice carries quote directly, follow-up text is unquoted.
+  submissions.length = 0;
+  await sendWeChatMedia(cfg, "wxid_peer", "Voice summary", voice, true, "voice-text-key", { replyToId: dmOriginal.id });
+  assert.equal(submissions.length, 2);
+  assert.equal((submissions[0].body as MediaSendRequest).kind, "voice");
+  assert.deepEqual((submissions[0].body as MediaSendRequest).quote, expectedQuote);
+  assert.deepEqual(submissions[1].body, { threadId: "wxid_peer", text: "Voice summary" });
+
+  // 3. Multi-voice reply (with and without text): sent sequentially, only the first voice carries quote, text unquoted.
+  submissions.length = 0;
+  const voicePersisted: string[] = [];
+  await handlers.sendPayload({
+    cfg,
+    to: "wxid_peer",
+    text: "Voice notes",
+    deliveryQueueId: "multi-voice-queue",
+    payload: { text: "Voice notes", mediaUrls: [voice, voice2], audioAsVoice: true, replyToId: dmOriginal.id },
+    onDeliveryResult: (delivery) => {
+      voicePersisted.push(delivery.messageId);
+    },
+  });
+  assert.deepEqual(voicePersisted, ["msg_media_1", "msg_media_1"]);
+  assert.equal(submissions.length, 3);
+  assert.equal(mediaBody(submissions[0]).kind, "voice");
+  assert.deepEqual(mediaBody(submissions[0]).quote, expectedQuote);
+  assert.equal(submissions[0].key, nativeOutboundKey("multi-voice-queue", 0, 0));
+  assert.equal(mediaBody(submissions[1]).kind, "voice");
+  assert.equal(mediaBody(submissions[1]).quote, undefined);
+  assert.equal(submissions[1].key, nativeOutboundKey("multi-voice-queue", 0, 1));
+  assert.deepEqual(submissions[2].body, { threadId: "wxid_peer", text: "Voice notes" });
+
+  submissions.length = 0;
+  await handlers.sendPayload({
+    cfg,
+    to: "wxid_peer",
+    text: "",
+    deliveryQueueId: "multi-voice-no-text",
+    payload: { text: "", mediaUrls: [voice, voice2], audioAsVoice: true, replyToId: dmOriginal.id },
+  });
+  assert.equal(submissions.length, 2);
+  assert.deepEqual(mediaBody(submissions[0]).quote, expectedQuote);
+  assert.equal(mediaBody(submissions[1]).quote, undefined);
+
+  // 4. File + text: file is unquoted, text carries quote.
+  submissions.length = 0;
   await sendWeChatMedia(cfg, "wxid_peer", "Here is the report", pdf, false, "file-text-key", { replyToId: dmOriginal.id });
   assert.equal(submissions.length, 2);
   assert.equal((submissions[0].body as MediaSendRequest).kind, "file");
@@ -616,31 +724,19 @@ test("file and voice replies quote accompanying text and refuse without text", a
   assert.equal(submissions[1].key, createHash("sha256").update("file-text-key\0caption").digest("hex"));
   assert.deepEqual(submissions[1].body, { kind: "text", threadId: "wxid_peer", text: "Here is the report", quote: expectedQuote });
 
-  // 2. Photo with forceDocument + text: sent as file unquoted, text carries quote.
+  // 5. Photo with forceDocument + text: sent as file unquoted, text carries quote.
   submissions.length = 0;
   await sendWeChatMedia(cfg, "wxid_peer", "Full file copy", photo, false, "doc-text-key", { replyToId: dmOriginal.id, forceDocument: true });
   assert.equal((submissions[0].body as MediaSendRequest).kind, "file");
   assert.equal((submissions[0].body as MediaSendRequest).quote, undefined);
   assert.deepEqual(submissions[1].body, { kind: "text", threadId: "wxid_peer", text: "Full file copy", quote: expectedQuote });
 
-  // 3. Voice + text: voice is unquoted (with recording indicator), text carries quote.
-  submissions.length = 0;
-  typingCalls.length = 0;
-  await sendWeChatMedia(cfg, "wxid_peer", "Voice summary", voice, true, "voice-text-key", { replyToId: dmOriginal.id });
-  assert.equal((submissions[0].body as MediaSendRequest).kind, "voice");
-  assert.equal((submissions[0].body as MediaSendRequest).quote, undefined);
-  assert.deepEqual(submissions[1].body, { kind: "text", threadId: "wxid_peer", text: "Voice summary", quote: expectedQuote });
-  assert.deepEqual(typingCalls, [
-    { active: true, mode: "recording" },
-    { active: false, mode: "recording" },
-  ]);
-
-  // 4. Remote PDF without text fails before upload/send; remote PDF with text quotes text.
+  // 6. Remote PDF without text fails before upload/send; remote PDF with text quotes text.
   submissions.length = 0;
   const uploadsBeforeRemote = uploadSeq;
   await assert.rejects(
     sendWeChatMedia(cfg, "wxid_peer", "", "https://example.invalid/asset", false, "remote-pdf-no-text", { replyToId: dmOriginal.id }),
-    /file and voice replies require message text/,
+    /WeChat file replies require message text/,
   );
   assert.equal(uploadSeq, uploadsBeforeRemote);
   assert.equal(submissions.length, 0);
@@ -650,27 +746,29 @@ test("file and voice replies quote accompanying text and refuse without text", a
   assert.equal((submissions[0].body as MediaSendRequest).quote, undefined);
   assert.deepEqual(submissions[1].body, { kind: "text", threadId: "wxid_peer", text: "Remote doc", quote: expectedQuote });
 
-  // 5. Partial/uncertain single voice attachment suppresses follow-up quoted text.
+  // 7. Accepted voice with unconfirmed chunks still sends follow-up text while reporting media delivery as uncertain.
   submissions.length = 0;
   partialVoice = true;
-  const uncertainVoice = await sendWeChatMedia(cfg, "wxid_peer", "Must not send after uncertain voice", voice, true, "voice-partial-key", {
+  const uncertainVoice = await sendWeChatMedia(cfg, "wxid_peer", "Caption after accepted voice", voice, true, "voice-partial-key", {
     replyToId: dmOriginal.id,
   });
   assert.equal(uncertainVoice.messageId, "");
   assert.equal(uncertainVoice.meta.outcome, "unknown");
   assert.equal(uncertainVoice.meta.receiptState, "needs_review");
-  assert.equal(submissions.length, 1, "uncertain voice must not send follow-up quoted text");
+  assert.equal(submissions.length, 2, "accepted voice with unconfirmed receipt must still send follow-up text");
+  assert.deepEqual((submissions[0].body as MediaSendRequest).quote, expectedQuote);
+  assert.deepEqual(submissions[1].body, { threadId: "wxid_peer", text: "Caption after accepted voice" });
   partialVoice = false;
 
-  // 6. Multi-file, mixed photo+file, and remote PDF payloads via handlers.sendPayload send all attachments unquoted,
-  //    preserve per-item queue keys and onDeliveryResult persistence, and quote the text once at the end.
+  // 8. Multi-file, uncertain-first-file, mixed photo+file, and remote PDF payloads via handlers.sendPayload send all
+  //    attachments unquoted, preserve per-item queue keys and onDeliveryResult persistence, and quote text at the end.
   const pdf2 = join(dir, "appendix.pdf");
   await writeFile(pdf2, Buffer.from("%PDF-1.4 appendix"));
-  const handlers = createWeChatMediaHandlers();
 
   submissions.length = 0;
   const persisted: string[] = [];
-  await handlers.sendPayload({
+  dropFirstFileReceipt = true;
+  const uncertainMultiDoc = await handlers.sendPayload({
     cfg,
     to: "wxid_peer",
     text: "Both reports",
@@ -680,12 +778,15 @@ test("file and voice replies quote accompanying text and refuse without text", a
       persisted.push(delivery.messageId);
     },
   });
-  assert.deepEqual(persisted, ["msg_media_1", "msg_media_1"]);
-  assert.equal(submissions.length, 3);
+  assert.equal(uncertainMultiDoc.meta.outcome, "unknown");
+  assert.equal(uncertainMultiDoc.meta.receiptState, "needs_review");
+  assert.equal(uncertainMultiDoc.meta.retryable, false);
+  assert.deepEqual(persisted, ["", "msg_media_1"]);
+  assert.equal(submissions.length, 3, "unconfirmed first file receipt must not drop remaining files or quoted text");
   assert.equal(submissions[0].key, nativeOutboundKey("multi-doc-queue", 0, 0));
   assert.equal(submissions[1].key, nativeOutboundKey("multi-doc-queue", 0, 1));
-  assert.equal((submissions[0].body as MediaSendRequest).quote, undefined);
-  assert.equal((submissions[1].body as MediaSendRequest).quote, undefined);
+  assert.equal(mediaBody(submissions[0]).quote, undefined);
+  assert.equal(mediaBody(submissions[1]).quote, undefined);
   assert.deepEqual(submissions[2].body, { kind: "text", threadId: "wxid_peer", text: "Both reports", quote: expectedQuote });
 
   submissions.length = 0;
@@ -697,10 +798,10 @@ test("file and voice replies quote accompanying text and refuse without text", a
     payload: { text: "Photo and report", mediaUrls: [photo, pdf], replyToId: dmOriginal.id },
   });
   assert.equal(submissions.length, 3);
-  assert.equal((submissions[0].body as MediaSendRequest).kind, "image");
-  assert.equal((submissions[0].body as MediaSendRequest).quote, undefined);
-  assert.equal((submissions[1].body as MediaSendRequest).kind, "file");
-  assert.equal((submissions[1].body as MediaSendRequest).quote, undefined);
+  assert.equal(mediaBody(submissions[0]).kind, "image");
+  assert.equal(mediaBody(submissions[0]).quote, undefined);
+  assert.equal(mediaBody(submissions[1]).kind, "file");
+  assert.equal(mediaBody(submissions[1]).quote, undefined);
   assert.deepEqual(submissions[2].body, { kind: "text", threadId: "wxid_peer", text: "Photo and report", quote: expectedQuote });
 
   submissions.length = 0;
@@ -721,11 +822,12 @@ test("file and voice replies quote accompanying text and refuse without text", a
   assert.equal(submissions[1].key, nativeOutboundKey("remote-docs-queue", 0, 1));
   assert.deepEqual(submissions[2].body, { kind: "text", threadId: "wxid_peer", text: "Remote reports", quote: expectedQuote });
 
-  // 7. Recalled target refuses file+text before uploading or sending the file.
+  // 9. Recalled target refuses file+text and voice replies before uploading or sending.
   submissions.length = 0;
   const uploadsBeforeRecall = uploadSeq;
   sourceMessage = { ...dmOriginal, recall: { observedAt: "2026-12-15T00:01:00Z", replacementText: "Recalled" } };
   await assert.rejects(sendWeChatMedia(cfg, "wxid_peer", "Here is the report", pdf, false, "recalled-file-text", { replyToId: dmOriginal.id }), /recalled/);
+  await assert.rejects(sendWeChatMedia(cfg, "wxid_peer", "", voice, true, "recalled-voice", { replyToId: dmOriginal.id }), /recalled/);
   assert.equal(uploadSeq, uploadsBeforeRecall);
   assert.equal(submissions.length, 0);
 });

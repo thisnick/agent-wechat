@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { openAsBlob } from "node:fs";
 import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -22,14 +21,13 @@ import type { ResolvedWeChatAccount } from "./types.ts";
 const terminalJobs = new Set(["accepted", "completed", "succeeded", "available", "failed", "partial", "cancelled", "expired", "needs_review"]);
 const successfulSendJobs = new Set(["accepted", "completed", "succeeded"]);
 
-export const FILE_VOICE_REPLY_REQUIRES_TEXT_ERROR =
-  "WeChat file and voice replies require message text; send a photo, video, sticker or text to quote directly";
+export const FILE_REPLY_REQUIRES_TEXT_ERROR = "WeChat file replies require message text; send a photo, video, voice note, sticker or text to quote directly";
 
 export type NativeMediaSendOptions = { forceDocument?: boolean; videoQuality?: "normal" | "original" };
-export type NativeAttachmentSendOptions = NativeMediaSendOptions & { quote?: QuoteSendReference };
+type NativeAttachmentSendOptions = NativeMediaSendOptions & { quote?: QuoteSendReference };
 export type OutboundMediaAccess = { readFile?: (path: string) => Promise<Buffer> };
 
-export type StagedOutboundSource = {
+type StagedOutboundSource = {
   kind: MediaSendRequest["kind"];
   sourceId: string;
   sourceBytes: number;
@@ -197,6 +195,10 @@ export function validateNativeMediaSendOptions(options: NativeMediaSendOptions, 
 }
 
 export function canDirectQuoteMediaKind(selectedKind: MediaSendRequest["kind"]): boolean {
+  return selectedKind === "image" || selectedKind === "video" || selectedKind === "voice";
+}
+
+function canBatchMediaKind(selectedKind: MediaSendRequest["kind"]): boolean {
   return selectedKind === "image" || selectedKind === "video";
 }
 
@@ -239,10 +241,8 @@ function localOutboundSource(mediaUrl: string, audioAsVoice: boolean, options: N
   return { path, filename, mime, kind: outboundMediaKind(mime, audioAsVoice, options) };
 }
 
-/** Classify a known local URL for reply validation without enforcing unrelated media option errors. */
-export function classifyLocalReplyMediaKind(mediaUrl: string, audioAsVoice = false, forceDocument = false): MediaSendRequest["kind"] | undefined {
-  if (forceDocument) return "file";
-  if (audioAsVoice) return "voice";
+/** Classify a known local URL for reply/batch checks without enforcing unrelated media option errors. */
+export function classifyLocalReplyMediaKind(mediaUrl: string): MediaSendRequest["kind"] | undefined {
   if (/^https?:/.test(mediaUrl)) return undefined;
   const path = mediaUrl.startsWith("file:") ? new URL(mediaUrl) : mediaUrl;
   const filename = basename(path instanceof URL ? path.pathname : path);
@@ -251,11 +251,11 @@ export function classifyLocalReplyMediaKind(mediaUrl: string, audioAsVoice = fal
 }
 
 /** True when 2+ attachments can be staged and submitted as one photo/video media_batch. */
-export function canBatchOutboundUrls(urls: readonly string[], audioAsVoice = false, options: NativeMediaSendOptions = {}): boolean {
+function canBatchOutboundUrls(urls: readonly string[], audioAsVoice = false, options: NativeMediaSendOptions = {}): boolean {
   if (urls.length < 2 || options.forceDocument || audioAsVoice || options.videoQuality != null) return false;
   return urls.every((url) => {
-    const localKind = classifyLocalReplyMediaKind(url, false, false);
-    return localKind === undefined || canDirectQuoteMediaKind(localKind);
+    const localKind = classifyLocalReplyMediaKind(url);
+    return localKind === undefined || canBatchMediaKind(localKind);
   });
 }
 
@@ -377,7 +377,7 @@ async function submitStagedNativeAttachment(
   beforeSend?: () => Promise<void>,
   options: NativeAttachmentSendOptions = {},
 ): Promise<NativeOutboundDelivery> {
-  if (options.quote && !canDirectQuoteMediaKind(staged.kind)) throw new Error(FILE_VOICE_REPLY_REQUIRES_TEXT_ERROR);
+  if (options.quote && !canDirectQuoteMediaKind(staged.kind)) throw new Error(FILE_REPLY_REQUIRES_TEXT_ERROR);
   const input: MediaSendRequest = {
     threadId,
     kind: staged.kind,
@@ -459,7 +459,7 @@ async function submitStagedNativeMediaBatch(
   beforeSend?: () => Promise<void>,
   quote?: QuoteSendReference,
 ): Promise<NativeOutboundDelivery> {
-  if (staged.length < 2 || staged.some((item) => !canDirectQuoteMediaKind(item.kind))) {
+  if (staged.length < 2 || staged.some((item) => !canBatchMediaKind(item.kind))) {
     throw new Error("WeChat media batches require at least two photos or videos");
   }
   const items: MediaBatchItem[] = staged.map((item) => ({
@@ -493,43 +493,7 @@ async function submitStagedNativeMediaBatch(
   });
 }
 
-export async function sendNativeAttachment(
-  client: NativeWeChatClient,
-  account: ResolvedWeChatAccount,
-  threadId: string,
-  mediaUrl: string,
-  audioAsVoice = false,
-  key: string = randomUUID(),
-  beforeSend?: () => Promise<void>,
-  options: NativeAttachmentSendOptions = {},
-  mediaAccess?: OutboundMediaAccess,
-): Promise<NativeOutboundDelivery> {
-  validateNativeMediaSendOptions(options, audioAsVoice);
-  const nativeAccount = account.native;
-  if (!nativeAccount) throw new Error("No native daemon configured");
-  const staged = await stageNativeOutboundSource(
-    client,
-    account,
-    mediaUrl,
-    audioAsVoice,
-    options,
-    beforeSend,
-    mediaAccess,
-    options.quote
-      ? (selectedKind) => {
-          if (!canDirectQuoteMediaKind(selectedKind)) throw new Error(FILE_VOICE_REPLY_REQUIRES_TEXT_ERROR);
-        }
-      : undefined,
-  );
-  return submitStagedNativeAttachment(client, nativeAccount.accountId, threadId, staged, audioAsVoice, key, beforeSend, options);
-}
-
-/**
- * Stage and submit one or more attachments plus optional caption text, placing a resolved quote on
- * photo/video media (or on the first item of a photo/video media_batch) and falling back to quoting
- * the follow-up text for file or voice attachments.
- */
-export async function deliverNativeMediaPayload(params: {
+type DeliverNativeMediaPayloadParams = {
   client: NativeWeChatClient;
   account: ResolvedWeChatAccount;
   threadId: string;
@@ -544,7 +508,14 @@ export async function deliverNativeMediaPayload(params: {
   beforeTextSend?: () => Promise<void>;
   onPartDelivered?: (delivery: NativeOutboundDelivery) => Promise<void> | void;
   mediaAccess?: OutboundMediaAccess;
-}): Promise<NativeOutboundDelivery> {
+};
+
+/**
+ * Stage and submit one or more attachments plus optional caption text.
+ * Replies place the quote directly on photo, video or voice sends (on the first item of a
+ * photo/video media_batch or multi-voice reply) and fall back to quoting follow-up text for files.
+ */
+export async function deliverNativeMediaPayload(params: DeliverNativeMediaPayloadParams): Promise<NativeOutboundDelivery> {
   const nativeAccount = params.account.native;
   if (!nativeAccount) throw new Error("No native daemon configured");
   const accountId = nativeAccount.accountId;
@@ -557,7 +528,7 @@ export async function deliverNativeMediaPayload(params: {
   const rejectNonDirectQuote =
     params.quote && !hasText
       ? (selectedKind: MediaSendRequest["kind"]) => {
-          if (!canDirectQuoteMediaKind(selectedKind)) throw new Error(FILE_VOICE_REPLY_REQUIRES_TEXT_ERROR);
+          if (!canDirectQuoteMediaKind(selectedKind)) throw new Error(FILE_REPLY_REQUIRES_TEXT_ERROR);
         }
       : undefined;
 
@@ -588,7 +559,7 @@ export async function deliverNativeMediaPayload(params: {
       params.beforeAttachmentSend,
       quoteMedia ? { ...options, quote: params.quote } : options,
     );
-    if (hasText && result.meta.outcome !== "unknown") {
+    if (hasText) {
       await params.beforeTextSend?.();
       await submitNativeText(
         params.client,
@@ -602,7 +573,7 @@ export async function deliverNativeMediaPayload(params: {
     return result;
   }
 
-  if (canBatchOutboundUrls(urls, audioAsVoice, options)) {
+  if (params.quote && canBatchOutboundUrls(urls, audioAsVoice, options)) {
     const staged: StagedOutboundSource[] = [];
     for (const url of urls) {
       staged.push(
@@ -618,7 +589,7 @@ export async function deliverNativeMediaPayload(params: {
         ),
       );
     }
-    if (staged.every((item) => canDirectQuoteMediaKind(item.kind))) {
+    if (staged.every((item) => canBatchMediaKind(item.kind))) {
       const result = await submitStagedNativeMediaBatch(
         params.client,
         accountId,
@@ -628,30 +599,60 @@ export async function deliverNativeMediaPayload(params: {
         params.beforeAttachmentSend,
         params.quote,
       );
-      if (hasText && result.meta.outcome !== "unknown") {
+      if (hasText) {
         await params.beforeTextSend?.();
         await submitNativeText(params.client, accountId, params.threadId, params.text, params.textKey());
       }
       return result;
     }
-    if (params.quote && !hasText) throw new Error(FILE_VOICE_REPLY_REQUIRES_TEXT_ERROR);
-    return submitSequentialStagedAttachments(params, accountId, staged, audioAsVoice, options, hasText);
+    if (!hasText) throw new Error(FILE_REPLY_REQUIRES_TEXT_ERROR);
+    return submitSequentialAttachments({
+      params,
+      accountId,
+      count: staged.length,
+      stage: async (index) => staged[index],
+      audioAsVoice,
+      options,
+      quoteFirst: false,
+      quoteText: true,
+      hasText,
+    });
   }
 
-  if (params.quote && !hasText) throw new Error(FILE_VOICE_REPLY_REQUIRES_TEXT_ERROR);
+  const quoteVoiceFirst = Boolean(params.quote && audioAsVoice);
+  if (params.quote && !quoteVoiceFirst && !hasText) throw new Error(FILE_REPLY_REQUIRES_TEXT_ERROR);
+  return submitSequentialAttachments({
+    params,
+    accountId,
+    count: urls.length,
+    stage: (index) =>
+      stageNativeOutboundSource(params.client, params.account, urls[index], audioAsVoice, options, params.beforeAttachmentSend, params.mediaAccess),
+    audioAsVoice,
+    options,
+    quoteFirst: quoteVoiceFirst,
+    quoteText: Boolean(params.quote && !quoteVoiceFirst),
+    hasText,
+  });
+}
+
+async function submitSequentialAttachments(input: {
+  params: DeliverNativeMediaPayloadParams;
+  accountId: string;
+  count: number;
+  stage: (index: number) => Promise<StagedOutboundSource>;
+  audioAsVoice: boolean;
+  options: NativeMediaSendOptions;
+  quoteFirst: boolean;
+  quoteText: boolean;
+  hasText: boolean;
+}): Promise<NativeOutboundDelivery> {
+  const { params, accountId, count, stage, audioAsVoice, options, quoteFirst, quoteText, hasText } = input;
   const deliveries: NativeOutboundDelivery[] = [];
-  for (const [index, url] of urls.entries()) {
+  for (let index = 0; index < count; index++) {
     let delivered: NativeOutboundDelivery;
     try {
-      const staged = await stageNativeOutboundSource(
-        params.client,
-        params.account,
-        url,
-        audioAsVoice,
-        options,
-        params.beforeAttachmentSend,
-        params.mediaAccess,
-      );
+      const staged = await stage(index);
+      const itemOptions = quoteFirst && index === 0 && params.quote ? { ...options, quote: params.quote } : options;
       delivered = await submitStagedNativeAttachment(
         params.client,
         accountId,
@@ -660,7 +661,7 @@ export async function deliverNativeMediaPayload(params: {
         audioAsVoice,
         params.mediaKey(index),
         params.beforeAttachmentSend,
-        options,
+        itemOptions,
       );
     } catch (error) {
       if (!deliveries.length) throw error;
@@ -679,66 +680,19 @@ export async function deliverNativeMediaPayload(params: {
         throw new NativeMediaPayloadInspectionError(deliveries);
       }
     }
-    if (delivered.meta.outcome === "unknown") break;
   }
-  return finishSequentialDeliveries(params, accountId, deliveries, hasText);
-}
-
-async function submitSequentialStagedAttachments(
-  params: Parameters<typeof deliverNativeMediaPayload>[0],
-  accountId: string,
-  staged: readonly StagedOutboundSource[],
-  audioAsVoice: boolean,
-  options: NativeMediaSendOptions,
-  hasText: boolean,
-): Promise<NativeOutboundDelivery> {
-  const deliveries: NativeOutboundDelivery[] = [];
-  for (const [index, item] of staged.entries()) {
-    let delivered: NativeOutboundDelivery;
-    try {
-      delivered = await submitStagedNativeAttachment(
-        params.client,
-        accountId,
-        params.threadId,
-        item,
-        audioAsVoice,
-        params.mediaKey(index),
-        params.beforeAttachmentSend,
-        options,
-      );
-    } catch (error) {
-      if (!deliveries.length) throw error;
-      throw new NativeMediaPayloadInspectionError(
-        deliveries,
-        error instanceof NativeMediaJobInspectionError
-          ? { jobId: error.jobId, accountId: error.accountId, threadId: error.threadId, idempotencyKey: error.idempotencyKey }
-          : undefined,
-      );
-    }
-    deliveries.push(delivered);
-    if (params.onPartDelivered) {
-      try {
-        await params.onPartDelivered(delivered);
-      } catch {
-        throw new NativeMediaPayloadInspectionError(deliveries);
-      }
-    }
-    if (delivered.meta.outcome === "unknown") break;
-  }
-  return finishSequentialDeliveries(params, accountId, deliveries, hasText);
-}
-
-async function finishSequentialDeliveries(
-  params: Parameters<typeof deliverNativeMediaPayload>[0],
-  accountId: string,
-  deliveries: readonly NativeOutboundDelivery[],
-  hasText: boolean,
-): Promise<NativeOutboundDelivery> {
   const first = deliveries[0];
   const anyUnknown = deliveries.some((part) => part.meta.outcome === "unknown");
-  if (hasText && !anyUnknown) {
+  if (hasText) {
     await params.beforeTextSend?.();
-    await submitNativeText(params.client, accountId, params.threadId, params.text, params.textKey(), params.quote ? { quote: params.quote } : undefined);
+    await submitNativeText(
+      params.client,
+      accountId,
+      params.threadId,
+      params.text,
+      params.textKey(),
+      quoteText && params.quote ? { quote: params.quote } : undefined,
+    );
   }
   return {
     ...first,
