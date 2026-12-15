@@ -205,6 +205,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     singleton("desired", "Whether the account should be connected."),
     singleton("device", "Sealed device identity."),
     singleton("history-caught-up", "Catch-up after sign-in has finished."),
+    singleton("last-session-renew-at", "Time used to schedule the next automatic session renewal."),
     singleton("logged-out", "The account was signed out."),
     singleton("logout-epoch", "Generation fence for sign-outs."),
     singleton("logout-pending", "A sign-out is still being submitted."),

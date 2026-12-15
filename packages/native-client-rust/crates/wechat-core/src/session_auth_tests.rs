@@ -484,8 +484,8 @@ async fn duplicate_failures_and_restart_keep_one_logout_fence_and_retained_data(
         -13,
     ));
     let (one, two) = tokio::join!(
-        core.logout_rejected_session("one", &fence, &error, "polling"),
-        core.logout_rejected_session("one", &fence, &error, "push")
+        core.recover_or_logout_rejected_session("one", &fence, &error, "polling"),
+        core.recover_or_logout_rejected_session("one", &fence, &error, "push")
     );
     assert_eq!(usize::from(one.unwrap()) + usize::from(two.unwrap()), 1);
     let epoch = core.store.runtime("one", "logout-epoch").unwrap();
@@ -506,4 +506,58 @@ async fn duplicate_failures_and_restart_keep_one_logout_fence_and_retained_data(
     );
     assert!(reopened.state_unfenced("one").is_ok());
     assert_eq!(reopened.store.accounts().unwrap().len(), 2);
+}
+
+fn renewable(reply: Reply) -> (tempfile::TempDir, Arc<Core>, Arc<Renewals>) {
+    let fixture = core_renewing(reply);
+    let mut state = fixture.1.account_state("one").unwrap();
+    state.auto_auth_key = vec![4; 16];
+    fixture.1.save_state("one", &state).unwrap();
+    fixture
+}
+
+#[tokio::test]
+async fn proactive_renewal_starts_once_and_rechecks_the_interval_under_lock() {
+    let (_directory, core, upstream) = renewable(Reply::NewSession);
+    let before = core.session_fence("one").unwrap();
+    assert!(!core.renew_if_due("one", 100, 60).await.unwrap());
+    assert!(!core.renew_if_due("one", 159, 60).await.unwrap());
+    let (a, b) = tokio::join!(
+        core.renew_if_due("one", 160, 60),
+        core.renew_if_due("one", 160, 60)
+    );
+    assert_ne!(a.unwrap(), b.unwrap());
+    assert_eq!(upstream.calls.load(Ordering::SeqCst), 1);
+    assert!(before != core.session_fence("one").unwrap());
+    assert_eq!(last_connection_event(&core)["state"], "renewed");
+    assert!(!core.renew_if_due("one", 220, 0).await.unwrap());
+    core.disconnect("one").unwrap();
+    assert!(!core.renew_if_due("one", 220, 60).await.unwrap());
+    assert_eq!(upstream.calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn proactive_renewal_backs_off_without_signing_out() {
+    let (_directory, core, upstream) = renewable(Reply::NotSent);
+    core.record_session_renewed_at("one", 0).unwrap();
+    assert!(core.renew_if_due("one", 60, 60).await.is_err());
+    assert!(!core.renew_if_due("one", 659, 60).await.unwrap());
+    assert!(core.renew_if_due("one", 660, 60).await.is_err());
+    assert_eq!(upstream.calls.load(Ordering::SeqCst), 2);
+    assert!(core.account_state("one").is_ok());
+}
+
+#[tokio::test]
+async fn proactive_rejection_signs_out_only_the_current_session() {
+    let (_directory, core, _) = renewable(Reply::Code(-100));
+    core.record_session_renewed_at("one", 0).unwrap();
+    let error = core.renew_if_due("one", 60, 60).await.unwrap_err();
+    assert!(authentication_required(&error));
+    assert_eq!(last_connection_event(&core)["renewal"]["serviceCode"], -100);
+    assert!(core.store.runtime("one", "logged-out").unwrap().is_some());
+
+    let (_directory, core, _) = renewable(Reply::DisconnectedMeanwhile);
+    core.record_session_renewed_at("one", 0).unwrap();
+    assert!(!core.renew_if_due("one", 60, 60).await.unwrap());
+    assert!(core.store.runtime("one", "logged-out").unwrap().is_none());
 }

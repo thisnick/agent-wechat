@@ -131,7 +131,7 @@ impl Core {
         match request(fence.clone()).await {
             Err(error) if authentication_required(&error) => {
                 let logged_out = self
-                    .logout_rejected_session(account, &fence, &error, source)
+                    .recover_or_logout_rejected_session(account, &fence, &error, source)
                     .await?;
                 if logged_out || self.store.runtime(account, "logged-out")?.is_some() {
                     Err(error.context(codes::AUTH_REQUIRED))
@@ -168,6 +168,91 @@ impl Core {
         }
     }
 
+    pub(super) fn record_session_renewed_at(&self, account: &str, at: i64) -> Result<()> {
+        self.store
+            .put_runtime(account, "last-session-renew-at", at.to_string().as_bytes())
+    }
+
+    fn last_session_renew_at(&self, account: &str) -> Result<Option<i64>> {
+        self.store
+            .runtime(account, "last-session-renew-at")?
+            .map(|bytes| Ok(std::str::from_utf8(&bytes)?.parse()?))
+            .transpose()
+    }
+
+    pub(super) async fn maybe_proactive_renew_session(&self, account: &str) -> Result<bool> {
+        let interval = std::env::var("AGENT_WECHAT_PROACTIVE_RENEW_SECS")
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(24 * 60 * 60);
+        self.renew_if_due(account, wechat_store::unix_seconds(), interval)
+            .await
+    }
+
+    async fn renew_if_due(&self, account: &str, now: i64, interval: i64) -> Result<bool> {
+        if interval <= 0 {
+            return Ok(false);
+        }
+        if let Some(last) = self.last_session_renew_at(account)? {
+            if now.saturating_sub(last) < interval {
+                return Ok(false);
+            }
+        }
+        let _guard = self.lock_account(account).await?;
+        if self.store.runtime(account, "desired")?.as_deref() != Some(b"connected")
+            || self.store.runtime(account, "logged-out")?.is_some()
+        {
+            return Ok(false);
+        }
+        // Start the clock on first observation of an existing login.
+        let Some(last) = self.last_session_renew_at(account)? else {
+            self.record_session_renewed_at(account, now)?;
+            return Ok(false);
+        };
+        if now.saturating_sub(last) < interval {
+            return Ok(false);
+        }
+        let fence = self.session_fence(account)?;
+        if self
+            .session_state(account, &fence)?
+            .auto_auth_key
+            .is_empty()
+        {
+            self.record_session_renewed_at(account, now)?;
+            return Ok(false);
+        }
+        let renewal = self.renew_session_once(account, &fence, None).await;
+        if renewal.outcome == RenewalOutcome::Accepted {
+            self.record_session_renewed_at(account, now)?;
+            return Ok(true);
+        }
+        if self.store.runtime(account, "desired")?.as_deref() != Some(b"connected")
+            || self.session_fence(account)? != fence
+        {
+            return Ok(false);
+        }
+        if renewal.outcome == RenewalOutcome::Rejected {
+            self.logout_local(account)?;
+            self.store.append_event(
+                account,
+                &AccountConnectionEvent {
+                    authentication: Some("logged_out".into()),
+                    renewal: Some(RenewalReport {
+                        outcome: renewal.outcome,
+                        service_code: renewal.service_code,
+                    }),
+                    service_code: Some(renewal.service_code),
+                    source: Some("proactive".into()),
+                    state: ConnectionState::AuthRequired,
+                },
+            )?;
+            bail!(codes::AUTH_REQUIRED);
+        }
+        // A transport failure does not invalidate a working session.
+        self.record_session_renewed_at(account, now.saturating_sub(interval).saturating_add(600))?;
+        bail!("proactive session renewal failed: {:?}", renewal.outcome)
+    }
+
     /// Ask WeChat once for a new session with the saved credentials. WeChat
     /// answers `-13` both when a session lapsed and when another device took
     /// the account over; it accepts the renewal only in the first case, and
@@ -177,15 +262,16 @@ impl Core {
     /// that was rejected until that kind has been accepted, so a session or a
     /// service WeChat keeps rejecting ends in a sign-out, not in repeated
     /// renewals. Other kinds of request may still renew it when it lapses.
-    async fn renew_rejected_session(
+    async fn renew_session_once(
         &self,
         account: &str,
         fence: &SessionFence,
-        source: &str,
+        source: Option<&str>,
     ) -> Renewal {
         let unproven = self.renewed_sessions.lock().is_ok_and(|renewed| {
             renewed.get(account).is_some_and(|session| {
-                session.authorization == fence.authorization && session.unproven.contains(source)
+                session.authorization == fence.authorization
+                    && source.is_some_and(|s| session.unproven.contains(s))
             })
         });
         if unproven {
@@ -193,12 +279,20 @@ impl Core {
         }
         let renewed = async {
             let state = self.session_state(account, fence)?;
+            let expected = self
+                .store
+                .runtime(account, "account-state")?
+                .context(codes::AUTH_REQUIRED)?;
             let upstream = self.account_upstream(account)?;
             let state = blocking(move || upstream.renew_session(&state, "agent-wechat")).await?;
             let renewed = authorization(&state)?;
             // A reply that changes no key leaves the rejected session in place.
             anyhow::ensure!(renewed != fence.authorization, "renewal changed nothing");
-            self.save_state(account, &state)?;
+            if self.upstream.uses_account_owner() {
+                self.save_state(account, &state)?;
+            } else {
+                self.save_network_state(account, &state, &expected, fence, Some(b"connected"))?;
+            }
             Ok(renewed)
         }
         .await;
@@ -212,7 +306,9 @@ impl Core {
                         })
                         .map(|session| session.unproven)
                         .unwrap_or_default();
-                    unproven.insert(source.to_owned());
+                    if let Some(source) = source {
+                        unproven.insert(source.to_owned());
+                    }
                     let session = RenewedSession {
                         authorization,
                         unproven,
@@ -225,8 +321,8 @@ impl Core {
                     &AccountConnectionEvent {
                         authentication: None,
                         renewal: None,
-                        service_code: Some(Some(-13)),
-                        source: Some(source.to_owned()),
+                        service_code: source.map(|_| Some(-13)),
+                        source: source.map(str::to_owned),
                         state: ConnectionState::Renewed,
                     },
                 );
@@ -269,7 +365,7 @@ impl Core {
         self.store.finish_logout(&op)
     }
 
-    async fn logout_rejected_session(
+    async fn recover_or_logout_rejected_session(
         &self,
         account: &str,
         fence: &SessionFence,
@@ -290,7 +386,10 @@ impl Core {
         // Only a rejection from WeChat is renewed. A local `auth_required`
         // means no usable session was there to renew.
         let renewal = if auth_rejected(error) {
-            let renewal = self.renew_rejected_session(account, fence, source).await;
+            let renewal = self.renew_session_once(account, fence, Some(source)).await;
+            if renewal.outcome == RenewalOutcome::Accepted {
+                self.record_session_renewed_at(account, wechat_store::unix_seconds())?;
+            }
             // The lock was held, but disconnect, logout and login do not take
             // it: after the renewal's round trip, sign out only if this is
             // still the connected, current session. A renewal that was never

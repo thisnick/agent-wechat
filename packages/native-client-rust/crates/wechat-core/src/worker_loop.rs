@@ -120,9 +120,12 @@ impl Core {
         }
         let _ = self.recover_read_projections(account).await;
         let allow_poll_heartbeat = poll_heartbeat_due(schedule.next_poll_heartbeat, now());
-        match self
-            .tick_with_poll_heartbeat(account, allow_poll_heartbeat)
-            .await
+        match async {
+            self.maybe_proactive_renew_session(account).await?;
+            self.tick_with_poll_heartbeat(account, allow_poll_heartbeat)
+                .await
+        }
+        .await
         {
             Ok(outcome) => {
                 let (delay, deadline) =
