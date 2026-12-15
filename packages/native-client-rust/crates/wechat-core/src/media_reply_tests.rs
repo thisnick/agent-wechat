@@ -1,10 +1,15 @@
-//! Hand-built envelopes based on the field shapes of sticker, photo and video replies.
+//! Photo, video and sticker replies that carry only `extcommoninfo/refermsg`. The envelopes are
+//! shaped like replies a WeChat phone client sent to our lab accounts: a group sticker carries a
+//! `signature`, the direct-chat sticker, photo and video don't, photo and video start with an XML
+//! declaration, and the sticker's attributes have spaces around `=`. IDs, times, hashes and CDN
+//! fields are synthetic.
 use super::{add, fixture};
 use crate::downloads::{MSG_TYPE_IMAGE, MSG_TYPE_STICKER, MSG_TYPE_TEXT, MSG_TYPE_VIDEO};
 use crate::{CatalogQuery, Core};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 const ROOM: &str = "room@chatroom";
+const PEER: &str = "synthetic_peer";
 const ME: &str = "synthetic_self";
 const TIME: u32 = 1_700_000_000;
 
@@ -21,20 +26,55 @@ fn receive(core: &Core, kind: i64, from: &str, to: &str, body: &str, sid: u64, t
         .unwrap();
 }
 
-fn envelope(payload: &str, id: &str) -> String {
+fn refer(id: &str, time: u32, signature: bool) -> String {
+    let signature = if signature {
+        "\t\t<signature>V1_synthetic0|v1_synthetic0</signature>\n"
+    } else {
+        ""
+    };
     format!(
-        "member:\n<msg><{payload}/><extcommoninfo><refermsg><svrid>{id}</svrid>\
-        <signature>synthetic</signature><createtime>{TIME}</createtime>\
-        </refermsg></extcommoninfo></msg>"
+        "<extcommoninfo>\n\t<refermsg>\n\t\t<svrid>{id}</svrid>\n{signature}\
+         \t\t<createtime>{time}</createtime>\n\t</refermsg>\n\
+         \t<media_expire_at>{}</media_expire_at>\n</extcommoninfo>",
+        time + 432_000
     )
 }
 
-fn latest(core: &Core) -> Value {
+fn sticker(to: &str, id: &str, time: u32, signature: bool) -> String {
+    format!(
+        "<msg><emoji fromusername = \"{PEER}\" tousername = \"{to}\" type=\"2\" \
+         idbuffer=\"media:0_0\" md5=\"00000000000000000000000000000000\" len = \"4854\" \
+         cdnurl = \"https://example.invalid/sticker\" aeskey= \"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\" \
+         width= \"240\" height= \"240\" ></emoji>  {}\n</msg>",
+        refer(id, time, signature)
+    )
+}
+
+fn photo(id: &str, time: u32) -> String {
+    format!(
+        "<?xml version=\"1.0\"?>\n<msg>\n\t<img aeskey=\"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\" \
+         encryver=\"1\" cdnthumblength=\"7027\" cdnmidimgurl=\"mid\" length=\"29482\" \
+         md5=\"00000000000000000000000000000000\"></img>\n\t<platform_signature />\n\
+         \t<imgdatahash />\n\t{}\n</msg>\n",
+        refer(id, time, false)
+    )
+}
+
+fn video(id: &str, time: u32) -> String {
+    format!(
+        "<?xml version=\"1.0\"?>\n<msg>\n\t<videomsg aeskey=\"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\" \
+         cdnvideourl=\"video\" length=\"9399677\" playlength=\"121\" fromusername=\"{PEER}\" \
+         md5=\"00000000000000000000000000000000\" isplaceholder=\"0\" />\n{}\n</msg>\n",
+        refer(id, time, false)
+    )
+}
+
+fn latest(core: &Core, chat: &str) -> Value {
     let page = core
         .catalog_page(
             "one",
             "messages",
-            Some(ROOM),
+            Some(chat),
             &CatalogQuery {
                 limit: Some(1),
                 ..Default::default()
@@ -48,34 +88,21 @@ fn latest(core: &Core) -> Value {
 }
 
 #[test]
-fn sticker_resolves_outgoing_target_outside_page_until_recalled() {
+fn group_sticker_resolves_own_original_until_recalled() {
     let (_tmp, core) = fixture();
-    receive(
-        &core,
-        MSG_TYPE_TEXT,
-        ME,
-        ROOM,
-        "private original",
-        501,
-        TIME,
-    );
-    receive(
-        &core,
-        MSG_TYPE_STICKER,
-        ROOM,
-        ME,
-        &envelope("emoji", "501"),
-        502,
-        TIME + 1,
-    );
-    let row = latest(&core);
+    receive(&core, MSG_TYPE_TEXT, ME, ROOM, "private original", 501, TIME);
+    // The reference carries the server's time, a second after our own stored send time.
+    let reply = format!("member:\n{}", sticker(ROOM, "501", TIME + 1, true));
+    receive(&core, MSG_TYPE_STICKER, ROOM, ME, &reply, 502, TIME + 60);
+    let row = latest(&core, ROOM);
     assert_eq!(
         row["quote"],
-        serde_json::json!({
+        json!({
             "senderId": ME, "direction": "outgoing", "serverId": "501",
             "type": MSG_TYPE_TEXT, "state": "missing"
         })
     );
+    assert!(!row.to_string().contains("private original"));
     core.store
         .record_recall(
             "one",
@@ -88,92 +115,75 @@ fn sticker_resolves_outgoing_target_outside_page_until_recalled() {
         )
         .unwrap();
     assert_eq!(
-        latest(&core)["quote"],
-        serde_json::json!({"serverId":"501","type":MSG_TYPE_TEXT,"state":"recalled"})
+        latest(&core, ROOM)["quote"],
+        json!({"serverId":"501","type":MSG_TYPE_TEXT,"state":"recalled"})
     );
 }
 
 #[test]
-fn photo_and_video_resolve_incoming_author_with_three_seconds_of_skew() {
+fn direct_chat_photo_video_and_sticker_resolve_the_incoming_original() {
     let (_tmp, core) = fixture();
-    receive(
-        &core,
-        MSG_TYPE_IMAGE,
-        ROOM,
-        ME,
-        "author:\n<msg><img/></msg>",
-        501,
-        TIME,
-    );
-    for (kind, tag, sid) in [
-        (MSG_TYPE_IMAGE, "img", 502),
-        (MSG_TYPE_VIDEO, "videomsg", 503),
+    receive(&core, MSG_TYPE_TEXT, PEER, ME, "original", 501, TIME);
+    for (kind, body, sid) in [
+        (MSG_TYPE_STICKER, sticker(ME, "501", TIME, false), 502),
+        (MSG_TYPE_IMAGE, photo("501", TIME), 503),
+        (MSG_TYPE_VIDEO, video("501", TIME), 504),
     ] {
-        receive(
-            &core,
-            kind,
-            ROOM,
-            ME,
-            &format!(
-                "member:\n<msg><{tag}/><extcommoninfo><refermsg>\
-                <createtime>{}</createtime><svrid>501</svrid></refermsg>\
-                <media_expire_at>1800000000</media_expire_at></extcommoninfo></msg>",
-                TIME + 3
-            ),
-            sid,
-            TIME + sid as u32,
+        receive(&core, kind, PEER, ME, &body, sid, TIME + sid as u32);
+        assert_eq!(
+            latest(&core, PEER)["quote"],
+            json!({
+                "senderId": PEER, "direction": "incoming", "serverId": "501",
+                "type": MSG_TYPE_TEXT, "state": "missing"
+            })
         );
-        let row = latest(&core);
-        assert_eq!(row["quote"]["type"], MSG_TYPE_IMAGE);
-        assert_eq!(row["quote"]["senderId"], "author");
-        assert_eq!(row["quote"]["direction"], "incoming");
     }
 }
 
 #[test]
 fn rejects_other_chats_wrong_times_and_ambiguous_xml() {
     let (_tmp, core) = fixture();
-    receive(
-        &core,
-        MSG_TYPE_TEXT,
-        ME,
-        "other@chatroom",
-        "original",
-        501,
-        TIME,
-    );
+    receive(&core, MSG_TYPE_TEXT, ME, "other@chatroom", "original", 501, TIME);
     receive(&core, MSG_TYPE_TEXT, ME, ROOM, "original", 502, TIME - 4);
     receive(&core, MSG_TYPE_TEXT, ME, ROOM, "original", 503, TIME);
+    let group = |body: String| format!("member:\n{body}");
     receive(
         &core,
         MSG_TYPE_STICKER,
         ROOM,
         ME,
-        &envelope("emoji", "503"),
+        &group(sticker(ROOM, "503", TIME, true)),
         509,
         TIME + 9,
     );
-    assert_eq!(latest(&core)["quote"]["serverId"], "503");
-    for (i, xml) in [
-        envelope("emoji", "501"),
-        envelope("emoji", "502"),
-        envelope("emoji", "503</svrid><svrid>503"),
-        envelope("emoji", "503").replace("extcommoninfo", "nested"),
-        envelope("img", "503"),
-        envelope("emoji", "0"),
+    assert_eq!(latest(&core, ROOM)["quote"]["serverId"], "503");
+    for (i, (kind, xml)) in [
+        (MSG_TYPE_STICKER, sticker(ROOM, "501", TIME, true)),
+        (MSG_TYPE_STICKER, sticker(ROOM, "502", TIME, true)),
+        (
+            MSG_TYPE_STICKER,
+            sticker(ROOM, "503</svrid><svrid>503", TIME, true),
+        ),
+        (
+            MSG_TYPE_STICKER,
+            sticker(ROOM, "503", TIME, true).replace("extcommoninfo", "nested"),
+        ),
+        (MSG_TYPE_STICKER, photo("503", TIME)),
+        (MSG_TYPE_IMAGE, sticker(ROOM, "503", TIME, true)),
+        (MSG_TYPE_STICKER, sticker(ROOM, "0", TIME, true)),
     ]
-    .iter()
+    .into_iter()
     .enumerate()
     {
         receive(
             &core,
-            MSG_TYPE_STICKER,
+            kind,
             ROOM,
             ME,
-            xml,
+            &group(xml),
             510 + i as u64,
             TIME + 10 + i as u32,
         );
-        assert!(latest(&core)["quote"].is_null());
+        assert!(latest(&core, ROOM)["quote"].is_null(), "case {i}");
     }
 }
