@@ -89,28 +89,43 @@ pub(crate) enum LongLinkTypingOutcome {
 /// Pieces waiting for one account's push session.
 #[derive(Default)]
 pub(crate) struct LongLinkMailbox {
+    // Keep the submitting connection's limit even if another connection replaces it.
+    pub(crate) sticker_chunk_size: wechat_protocol::sticker_send::StickerChunkSize,
     queue: Mutex<VecDeque<Request>>,
     typing_queue: Mutex<VecDeque<TypingRequest>>,
     closed: AtomicBool,
 }
 impl LongLinkMailbox {
     /// Run every queued piece with `send`. Only the owning push session calls
-    /// this, on its own connection, between polls.
-    pub(crate) fn run(&self, mut send: impl FnMut(&LongLinkStickerChunk) -> Result<Vec<u8>>) {
+    /// this, on its own connection, between polls. A piece that failed after
+    /// it was submitted may have left part of its packet on the stream, so
+    /// that failure also ends the session, as for typing frames.
+    pub(crate) fn run(
+        &self,
+        mut send: impl FnMut(&LongLinkStickerChunk) -> Result<Vec<u8>>,
+    ) -> Result<()> {
         loop {
             // Marked taken under the queue lock, so a waiting caller can never
             // withdraw a piece that is about to be submitted.
             let request = {
                 let Ok(mut queue) = self.queue.lock() else {
-                    return;
+                    return Ok(());
                 };
                 let Some(request) = queue.pop_front() else {
-                    return;
+                    return Ok(());
                 };
                 request.taken.store(true, Ordering::Release);
                 request
             };
-            let _ = request.reply.send(send(&request.chunk));
+            let reply = send(&request.chunk);
+            let disconnect = reply.as_ref().err().and_then(|error| {
+                (!error.is::<wechat_protocol::NativeRequestNotSubmitted>())
+                    .then(|| anyhow::anyhow!("Native longlink sticker request failed: {error}"))
+            });
+            let _ = request.reply.send(reply);
+            if let Some(disconnect) = disconnect {
+                return Err(disconnect);
+            }
         }
     }
     /// Whether any piece or typing frame is waiting.
@@ -290,8 +305,19 @@ impl crate::Core {
         self.long_links.lock().ok()?.get(account).cloned()
     }
     /// Publish a push session's mailbox until the returned registration drops.
-    pub(crate) fn open_long_link(self: &Arc<Self>, account: &str) -> Option<LongLinkRegistration> {
-        let mailbox = Arc::new(LongLinkMailbox::default());
+    pub(crate) fn open_long_link(
+        self: &Arc<Self>,
+        account: &str,
+        connection: &dyn crate::upstream::PushConnection,
+    ) -> Option<LongLinkRegistration> {
+        if !connection.sends_sticker_chunks() {
+            return None;
+        }
+        let sticker_chunk_size = connection.sticker_chunk_size();
+        let mailbox = Arc::new(LongLinkMailbox {
+            sticker_chunk_size,
+            ..Default::default()
+        });
         let mut links = self.long_links.lock().ok()?;
         if let Some(previous) = links.insert(account.to_owned(), mailbox.clone()) {
             previous.close();
@@ -358,7 +384,9 @@ mod tests {
             while !session.pending() {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            session.run(|chunk| Ok(format!("ack {}", chunk.offset).into_bytes()));
+            session
+                .run(|chunk| Ok(format!("ack {}", chunk.offset).into_bytes()))
+                .unwrap();
         });
         let reply =
             mailbox.submit_within(chunk(8192), Duration::from_secs(5), Duration::from_secs(5));
@@ -393,14 +421,17 @@ mod tests {
         worker.join().unwrap();
         assert!(sent(reply).is_none());
 
-        // A started piece whose session fails reports that failure, never "not sent".
+        // A started piece whose session fails reports that failure, never
+        // "not sent", and the failure ends the session.
         let mailbox = Arc::new(LongLinkMailbox::default());
         let session = mailbox.clone();
         let worker = std::thread::spawn(move || {
             while !session.pending() {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            session.run(|_| Err(anyhow::anyhow!("Native longlink response timed out")));
+            assert!(session
+                .run(|_| Err(anyhow::anyhow!("Native longlink response timed out")))
+                .is_err());
         });
         let reply = mailbox.submit_within(chunk(0), Duration::from_secs(5), Duration::from_secs(5));
         worker.join().unwrap();
@@ -408,6 +439,23 @@ mod tests {
             sent(reply).as_deref(),
             Some("Native longlink response timed out")
         );
+
+        // A piece refused before submission keeps the session.
+        let session = mailbox.clone();
+        let worker = std::thread::spawn(move || {
+            while !session.pending() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            session
+                .run(|_| {
+                    Err(anyhow::anyhow!("credential generation changed")
+                        .context(wechat_protocol::NativeRequestNotSubmitted))
+                })
+                .expect("a piece that was never submitted must keep the connection");
+        });
+        let reply = mailbox.submit_within(chunk(0), Duration::from_secs(5), Duration::from_secs(5));
+        worker.join().unwrap();
+        assert!(sent(reply).is_some());
     }
 
     #[test]

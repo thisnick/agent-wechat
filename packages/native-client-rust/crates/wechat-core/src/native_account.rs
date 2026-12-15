@@ -878,11 +878,18 @@ impl crate::upstream::PushConnection for BoundPush {
     fn sends_sticker_chunks(&self) -> bool {
         true
     }
+    fn sticker_chunk_size(&self) -> wechat_protocol::sticker_send::StickerChunkSize {
+        wechat_protocol::sticker_send::StickerChunkSize::LongLink
+    }
     fn send_sticker_chunk(
         &mut self,
         chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>,
+        size: wechat_protocol::sticker_send::StickerChunkSize,
     ) -> Result<Vec<u8>> {
-        let reply = block_on(self.connection.send_sticker_chunk_raw(chunk));
+        let reply = block_on(
+            self.connection
+                .send_sticker_chunk_raw_with_size(chunk, size),
+        );
         if reply
             .as_ref()
             .is_err_and(|error| error.is::<wechat_protocol::AccountPersistenceFailed>())

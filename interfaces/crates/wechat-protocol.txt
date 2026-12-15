@@ -153,7 +153,7 @@ const wechat_protocol::silk::MAX_NOTE_MS | u32 | Longest single voice note: the 
 const wechat_protocol::silk::MAX_SAMPLES | usize | MISSING DOC
 const wechat_protocol::silk::MAX_STREAM_BYTES | usize | Largest encoded stream buffer produced by [`encode`] for outgoing notes.
 const wechat_protocol::silk::SAMPLE_RATE | u32 | MISSING DOC
-const wechat_protocol::sticker_send::STICKER_SEND_CHUNK | usize | Maximum native byte continuation; the initial probe has a present empty buffer.
+const wechat_protocol::sticker_send::STICKER_SEND_CHUNK | usize | Default continuation size for short links and the original push API. Probes carry an empty buffer.
 const wechat_protocol::sticker_upload::STICKER_UPLOAD_CHUNK_BYTES | usize | Maximum plaintext bytes carried by one direct sticker upload request.
 const wechat_protocol::typing::FUNC_ID | u32 | Four-byte big-endian function identifier prefix on typing envelopes.
 const wechat_protocol::typing::RECEIVE_COMMAND | u32 | Persistent long-link command ID for inbound typing push frames.
@@ -233,6 +233,7 @@ enum wechat_protocol::payments::TransferAction | enum | What to do with a receiv
 enum wechat_protocol::payments::TransferState | enum | A transfer's status in a query reply's `trans_status`.
 enum wechat_protocol::protobuf::Value | enum | MISSING DOC
 enum wechat_protocol::sticker_packs::StickerPackFeed | enum | Feed selected by the supported Linux pack-list producer.
+enum wechat_protocol::sticker_send::StickerChunkSize | #[non_exhaustive] enum | Per-request limit shared by sticker encoding and acknowledgement validation.
 enum wechat_protocol::transport::DestinationPolicy | #[non_exhaustive] enum | Which network addresses a [`NativeHttpTransport`] may connect to.
 enum wechat_protocol::transport::HttpMethod | enum | HTTP request method supported by protocol and media exchanges.
 enum wechat_protocol::transport::ReadOutcome | enum | Result of a bounded [`AsyncByteStream::read`] call.
@@ -2105,6 +2106,7 @@ fn wechat_protocol::AsyncPushConnection::close | async fn(self) -> anyhow::Resul
 fn wechat_protocol::AsyncPushConnection::heartbeat | async fn(&mut self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::Heartbeat> | Send a long-link heartbeat (CGI 518 / command 238) and associate the authenticated account with this persistent connection.
 fn wechat_protocol::AsyncPushConnection::poll | async fn(&mut self, timeout: core::time::Duration) -> anyhow::Result<core::option::Option<wechat_protocol::push::Notification>> | Wait up to `timeout` (at most 300s) for the next push notification while observing account shutdown and credential renewals promptly.
 fn wechat_protocol::AsyncPushConnection::send_sticker_chunk_raw | async fn(&mut self, chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled sticker probe or byte continuation on this long link, returning raw bytes for durable retention before validating.
+fn wechat_protocol::AsyncPushConnection::send_sticker_chunk_raw_with_size | async fn(&mut self, chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>, size: wechat_protocol::sticker_send::StickerChunkSize) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled sticker probe or byte continuation on this long link, encoded with `size`. Retain the raw reply before validating it with the same size's `decode_acknowledgement`.
 fn wechat_protocol::AsyncPushConnection::send_typing | async fn(&mut self, status: wechat_protocol::typing::TypingStatus, receiver: &str, ticket: &[u8]) -> anyhow::Result<u32> | Send a one-way typing or voice-recording indicator frame (`cmdId = 636`) on this long link without awaiting a reply.
 fn wechat_protocol::AsyncPushConnection::sync | async fn(&mut self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one NewSync page over this long-link connection (CGI 138 / command 121).
 fn wechat_protocol::CdnHttpStatus::find | fn(error: &anyhow::Error) -> core::option::Option<&Self> | Find this error anywhere in an error and its causes.
@@ -2932,6 +2934,7 @@ fn wechat_protocol::sticker_packs::sticker_pack_captions_request | fn(state: &we
 fn wechat_protocol::sticker_packs::sticker_pack_detail_request | fn(state: &wechat_protocol::client::AccountState, id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode detail read; field4 is signed int32 minus one, not uint32 max.
 fn wechat_protocol::sticker_packs::sticker_pack_list_request | fn(state: &wechat_protocol::client::AccountState, feed: wechat_protocol::sticker_packs::StickerPackFeed, cursor: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an initial or continuation feed read with native mode/context pairs.
 fn wechat_protocol::sticker_packs::sticker_pack_membership_request | fn(state: &wechat_protocol::client::AccountState, id: &str, added: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode free-pack membership. This is neither a purchase nor content download.
+fn wechat_protocol::sticker_send::StickerChunkSize::decode_acknowledgement | fn(self, raw: &[u8], chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>) -> anyhow::Result<wechat_protocol::sticker_send::StickerSendAcknowledgement> | Validate a retained reply using the same limit used to submit this piece.
 fn wechat_protocol::sticker_send::decode_sticker_send_acknowledgement | fn(raw: &[u8], chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>) -> anyhow::Result<wechat_protocol::sticker_send::StickerSendAcknowledgement> | Validate cardinality, returns, identity, total and source range correlation. Retain raw bytes before calling. A decoding failure leaves submission uncertain.
 fn wechat_protocol::sticker_send::sticker_send_request | fn(state: &wechat_protocol::client::AccountState, chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a sticker send chunk after the caller validates the complete sticker and identity, using [`sticker_wire_type`] for field 5 (`1` PNG, `5` JPEG, `2` GIF/WXGF). Field4 is a nested buffer, not raw bytes; no source rehash occurs per chunk.
 fn wechat_protocol::sticker_send::sticker_wire_type | fn(bytes: &[u8]) -> i32 | Official CGI 175 (`sendemoji`) and `<emoji type="...">` format code derived from verified sticker bytes: PNG is `1`, JPEG is `5`, and GIF, WXGF or any other fallback is `2`.
@@ -3335,6 +3338,7 @@ impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackFeed | im
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackItem | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackPage | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackSummary | impl | -
+impl core::clone::Clone for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_upload::StickerUploadAcknowledgement | impl | -
 impl core::clone::Clone for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::clone::Clone for wechat_protocol::transport::DestinationPolicy | impl | -
@@ -3588,6 +3592,7 @@ impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketOpenRequest | impl
 impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
 impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketRef | impl | -
+impl core::cmp::Eq for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::HttpMethod | impl | -
@@ -3828,6 +3833,7 @@ impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketOpenRequest
 impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
 impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketRef | impl | -
+impl core::cmp::PartialEq for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::HttpMethod | impl | -
@@ -3917,6 +3923,7 @@ impl core::default::Default for wechat_protocol::red_packets::RedPacketJumpRemin
 impl core::default::Default for wechat_protocol::red_packets::RedPacketOpenReply | impl | -
 impl core::default::Default for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
 impl core::default::Default for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
+impl core::default::Default for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::default::Default for wechat_protocol::transport::SystemClock | impl | -
 impl core::default::Default for wechat_protocol::transport::TokioStreamTransport | impl | -
 impl core::error::Error for wechat_protocol::AccountInterrupted | impl | -
@@ -4179,6 +4186,7 @@ impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketRealNameInfo | 
 impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketRef | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_packs::StickerPackFeed | impl | -
+impl core::fmt::Debug for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_upload::StickerUploadAcknowledgement | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::DestinationPolicy | impl | -
@@ -4316,6 +4324,7 @@ impl core::marker::Copy for wechat_protocol::payments::TransferAction | impl | -
 impl core::marker::Copy for wechat_protocol::payments::TransferState | impl | -
 impl core::marker::Copy for wechat_protocol::push::Notification | impl | -
 impl core::marker::Copy for wechat_protocol::sticker_packs::StickerPackFeed | impl | -
+impl core::marker::Copy for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::marker::Copy for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::marker::Copy for wechat_protocol::transport::HttpMethod | impl | -
 impl core::marker::Copy for wechat_protocol::transport::ReadOutcome | impl | -
@@ -4545,6 +4554,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPack
 impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketRef | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::HttpMethod | impl | -
@@ -5650,6 +5660,8 @@ variant wechat_protocol::protobuf::Value::Fixed64 | ([u8; 8]) | MISSING DOC
 variant wechat_protocol::protobuf::Value::Varint | (u64) | MISSING DOC
 variant wechat_protocol::sticker_packs::StickerPackFeed::Added | - | Complete account membership, including packs absent from the public feed.
 variant wechat_protocol::sticker_packs::StickerPackFeed::Catalog | - | Available public feed; reaching its end does not imply a global inventory.
+variant wechat_protocol::sticker_send::StickerChunkSize::LongLink | - | 128 KiB on a persistent connection, split across MMTLS records as needed.
+variant wechat_protocol::sticker_send::StickerChunkSize::Standard | - | 8 KiB, used by short links and the default push method.
 variant wechat_protocol::transport::DestinationPolicy::PublicOnly | - | Require every address a host resolves to, and any IP address written in the URL, to be a public unicast address, and connect only to those checked addresses. A refused destination fails with [`TransportError::DestinationNotAllowed`] before any connection is made. Use this for media URLs carried in messages: avatars, stickers, link thumbnails, Enterprise WeChat media and Channels videos.
 variant wechat_protocol::transport::DestinationPolicy::System | - | Connect to whatever the system resolver returns. Use this for WeChat service endpoints that `wechat-protocol` validates itself: MMTLS short links on allowlisted hosts and CDN addresses from a server-signed configuration.
 variant wechat_protocol::transport::HttpMethod::Get | - | HTTP `GET`.

@@ -233,6 +233,23 @@ impl Core {
         id: &str,
         permit: &mut MediaAccountPermit,
     ) -> Result<()> {
+        self.perform_sticker_send_with(account, id, permit, |state, chunk| {
+            self.native_request(account, state, async |ctx| {
+                ctx.send_sticker_chunk_raw(chunk).await
+            })
+        })
+    }
+
+    fn perform_sticker_send_with(
+        &self,
+        account: &str,
+        id: &str,
+        permit: &mut MediaAccountPermit,
+        mut short_link: impl FnMut(
+            &mut wechat_protocol::AccountState,
+            &wire::StickerSendChunk<'_>,
+        ) -> Result<Vec<u8>>,
+    ) -> Result<()> {
         let mut plan = self.sticker_send_plan(account, id)?;
         if plan.server_id.is_some() {
             return self.finish_sticker_send(account, id, &plan);
@@ -284,8 +301,8 @@ impl Core {
                 probe: plan.probe,
             };
             let mut state = self.resume_media_state(account, id, &plan.fence)?;
-            let raw = permit.transfer(self, account, || {
-                self.submit_sticker_chunk(account, &mut state, &chunk, &shared)
+            let (raw, size) = permit.transfer(self, account, || {
+                self.submit_sticker_chunk(account, &mut state, &chunk, &shared, &mut short_link)
             })?;
             ensure!(
                 raw.len() <= 65536 && plan.replies.len() < 2050,
@@ -310,7 +327,7 @@ impl Core {
                 })
                 .context(codes::STICKER_SEND_REJECTED));
             }
-            let ack = wire::decode_sticker_send_acknowledgement(&raw, &chunk)?;
+            let ack = size.decode_acknowledgement(&raw, &chunk)?;
             self.resume_media_state(account, id, &plan.fence)?;
             plan.offset = ack.next_offset;
             plan.probe = false;
@@ -333,7 +350,11 @@ impl Core {
         state: &mut wechat_protocol::AccountState,
         chunk: &wire::StickerSendChunk<'_>,
         source: &Arc<[u8]>,
-    ) -> Result<Vec<u8>> {
+        short_link: impl FnOnce(
+            &mut wechat_protocol::AccountState,
+            &wire::StickerSendChunk<'_>,
+        ) -> Result<Vec<u8>>,
+    ) -> Result<(Vec<u8>, wire::StickerChunkSize)> {
         if let Some(mailbox) = self.long_link(account) {
             let piece = crate::long_link::LongLinkStickerChunk {
                 id: chunk.id.to_owned(),
@@ -350,12 +371,10 @@ impl Core {
                         *state = accepted;
                     }
                 }
-                return result;
+                return result.map(|raw| (raw, mailbox.sticker_chunk_size));
             }
         }
-        self.native_request(account, state, async |ctx| {
-            ctx.send_sticker_chunk_raw(chunk).await
-        })
+        short_link(state, chunk).map(|raw| (raw, wire::StickerChunkSize::Standard))
     }
     fn finish_sticker_send(&self, account: &str, id: &str, plan: &StickerSendPlan) -> Result<()> {
         let (bytes, sticker) = self.sticker_send_bytes(account, plan)?;
@@ -626,6 +645,188 @@ mod tests {
     const JPEG: &[u8] = include_bytes!("../../wechat-media/tests/fixtures/progressive.jpg");
     const WXGF: &[u8] = include_bytes!("../../wechat-media/tests/fixtures/static.wxgf");
 
+    fn cache_saved(core: &Core, sticker_id: &str, bytes: &[u8]) {
+        let content_id = format!("{:x}", Md5::digest(bytes));
+        let (location, keys) = core.profile_location_keys("one").unwrap();
+        let identity = core.profile_identity("one").unwrap();
+        let options = core.write_options("one", "sticker-send-fixture").unwrap();
+        let cache_root = location.root().join("business/emoticon/Persist");
+
+        wechat_profile::apply_saved_sticker_cache(
+            &location,
+            identity.uin,
+            &identity.username,
+            &content_id,
+            bytes,
+            &options,
+        )
+        .unwrap();
+        if sticker_id != content_id {
+            let dir = cache_root.join(&sticker_id[..2]);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::copy(
+                cache_root.join(&content_id[..2]).join(&content_id),
+                dir.join(sticker_id),
+            )
+            .unwrap();
+        }
+        wechat_profile::apply_saved_stickers(
+            &location,
+            &keys,
+            &wechat_profile::SavedStickerProjection {
+                order: vec![sticker_id.to_owned()],
+                removed_metadata: vec![],
+                records: vec![wechat_profile::SavedStickerRecord {
+                    id: sticker_id.to_owned(),
+                    extern_md5: if sticker_id != content_id {
+                        content_id.clone()
+                    } else {
+                        String::new()
+                    },
+                    ..Default::default()
+                }],
+            },
+            &options,
+        )
+        .unwrap();
+    }
+
+    mod route {
+        use super::*;
+        use crate::upstream::PushConnection;
+        use wechat_protocol::{
+            protobuf as pb,
+            wire::{Heartbeat, SyncBatch},
+            AccountState,
+        };
+
+        struct LargePush;
+        impl PushConnection for LargePush {
+            fn heartbeat(&mut self, _: &mut AccountState, _: &[u8]) -> Result<Heartbeat> {
+                unreachable!()
+            }
+            fn sync(&mut self, _: &mut AccountState, _: &[u8], _: u32) -> Result<SyncBatch> {
+                unreachable!()
+            }
+            fn poll(
+                &mut self,
+                _: std::time::Duration,
+            ) -> Result<Option<wechat_protocol::push::Notification>> {
+                unreachable!()
+            }
+            fn sends_sticker_chunks(&self) -> bool {
+                true
+            }
+            fn sticker_chunk_size(&self) -> wire::StickerChunkSize {
+                wire::StickerChunkSize::LongLink
+            }
+            fn send_sticker_chunk(
+                &mut self,
+                chunk: &wire::StickerSendChunk<'_>,
+                size: wire::StickerChunkSize,
+            ) -> Result<Vec<u8>> {
+                assert_eq!(size, wire::StickerChunkSize::LongLink);
+                assert_eq!(chunk.offset, 0);
+                sticker_reply(chunk, if chunk.probe { 0 } else { 128 * 1024 })
+            }
+        }
+
+        fn sticker_reply(chunk: &wire::StickerSendChunk<'_>, next: usize) -> Result<Vec<u8>> {
+            let total = chunk.source.len();
+            let item = pb::message(&[
+                pb::int32(1, 0),
+                pb::uint(2, next as u64),
+                pb::uint(3, total as u64),
+                pb::bytes(4, chunk.id.as_bytes()),
+                pb::uint(5, 1),
+                pb::uint(
+                    6,
+                    if next == total {
+                        9000000000000000001
+                    } else {
+                        0
+                    },
+                ),
+            ])?;
+            pb::message(&[
+                pb::bytes(1, &pb::int32(1, 0)),
+                pb::int32(2, 1),
+                pb::bytes(3, &item),
+            ])
+        }
+
+        #[tokio::test]
+        async fn long_link_ack_then_short_link_continues_at_confirmed_offset() {
+            let (_dir, core) = crate::media::storage_tests::profile_core();
+            // A valid GIF comment makes the fixture just over 128 KiB.
+            let mut bytes = GIF[..GIF.len() - 1].to_vec();
+            bytes.extend([0x21, 0xfe]);
+            for _ in 0..500 {
+                bytes.push(255);
+                bytes.extend([b'a'; 255]);
+            }
+            bytes.extend([0, 0x3b]);
+            let sticker_id = format!("{:x}", Md5::digest(&bytes));
+            cache_saved(&core, &sticker_id, &bytes);
+            let _worker = core.lock_media_job("one").await.unwrap();
+            let guard = core.lock_account("one").await.unwrap();
+            let job = core
+                .send_sticker(
+                    "one",
+                    "route-switch",
+                    StickerSendRequest {
+                        kind: crate::StickerSendKind::Sticker,
+                        thread_id: "filehelper".into(),
+                        source: StickerSendSource::Saved { sticker_id },
+                    },
+                )
+                .unwrap();
+            let mut push = LargePush;
+            let registration = core.open_long_link("one", &push).unwrap();
+            tokio::task::spawn_blocking(move || {
+                let mut permit = MediaAccountPermit {
+                    guard: Some(guard),
+                    runtime: tokio::runtime::Handle::current(),
+                };
+                assert!(core.store.claim_media_job("one", &job.id).unwrap());
+                let owner = std::thread::spawn(move || {
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                    let mut done = false;
+                    while !done {
+                        assert!(std::time::Instant::now() < deadline);
+                        registration
+                            .mailbox
+                            .run(|piece| {
+                                if !piece.probe {
+                                    registration.mailbox.close();
+                                    done = true;
+                                }
+                                push.send_sticker_chunk(
+                                    &piece.borrowed(),
+                                    registration.mailbox.sticker_chunk_size,
+                                )
+                            })
+                            .unwrap();
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                });
+                let mut offsets = vec![];
+                core.perform_sticker_send_with("one", &job.id, &mut permit, |_, chunk| {
+                    offsets.push(chunk.offset);
+                    assert!(!chunk.probe);
+                    assert!(chunk.source.len() - chunk.offset as usize <= 8192);
+                    sticker_reply(chunk, chunk.source.len())
+                })
+                .unwrap();
+                owner.join().unwrap();
+                assert_eq!(offsets, [131072]);
+                assert_eq!(core.media_job("one", &job.id).unwrap().state, "available");
+            })
+            .await
+            .unwrap();
+        }
+    }
+
     fn has_ffmpeg() -> bool {
         std::process::Command::new("ffmpeg")
             .arg("-version")
@@ -638,12 +839,7 @@ mod tests {
     #[tokio::test]
     async fn saved_sticker_send_preserves_each_source_through_staging_and_profile_readback() {
         let (_dir, core) = crate::media::storage_tests::profile_core();
-        let (location, keys) = core.profile_location_keys("one").unwrap();
-        let identity = core.profile_identity("one").unwrap();
-        let options = core.write_options("one", "sticker-send-fixture").unwrap();
         let png = wechat_media::sticker_preview(GIF).unwrap().still.bytes;
-        let cache_root = location.root().join("business/emoticon/Persist");
-
         for (index, (bytes, mime, extension, expected_wire_type)) in [
             (GIF, "image/gif", "gif", 2),
             (png.as_slice(), "image/png", "png", 1),
@@ -659,44 +855,7 @@ mod tests {
             } else {
                 content_id.clone()
             };
-            wechat_profile::apply_saved_sticker_cache(
-                &location,
-                identity.uin,
-                &identity.username,
-                &content_id,
-                bytes,
-                &options,
-            )
-            .unwrap();
-            if sticker_id != content_id {
-                let dir = cache_root.join(&sticker_id[..2]);
-                std::fs::create_dir_all(&dir).unwrap();
-                std::fs::copy(
-                    cache_root.join(&content_id[..2]).join(&content_id),
-                    dir.join(&sticker_id),
-                )
-                .unwrap();
-            }
-            wechat_profile::apply_saved_stickers(
-                &location,
-                &keys,
-                &wechat_profile::SavedStickerProjection {
-                    order: vec![sticker_id.clone()],
-                    removed_metadata: vec![],
-                    records: vec![wechat_profile::SavedStickerRecord {
-                        id: sticker_id.clone(),
-                        extern_md5: if sticker_id != content_id {
-                            content_id.clone()
-                        } else {
-                            String::new()
-                        },
-                        ..Default::default()
-                    }],
-                },
-                &options,
-            )
-            .unwrap();
-
+            cache_saved(&core, &sticker_id, bytes);
             // This test does not yield to the spawned worker or use the network.
             let job = core
                 .send_sticker(

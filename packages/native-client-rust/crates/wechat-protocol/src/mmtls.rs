@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use std::{sync::Arc, time::Duration};
 use zeroize::Zeroize;
 
+mod application;
+
 pub const VERSION: u16 = 0xf104;
 const MAX_RECORD_PLAINTEXT: usize = u16::MAX as usize - 16;
 pub struct Cursor<'a> {
@@ -282,21 +284,6 @@ struct SessionCore {
 }
 
 impl SessionCore {
-    fn seal_application(&mut self, command: u32, sequence: u32, payload: &[u8]) -> Result<Vec<u8>> {
-        let bytes = seal(
-            0x17,
-            &pack_longlink(command, sequence, payload)?,
-            &self.traffic.client_key,
-            &self.traffic.client_iv,
-            self.outgoing,
-        )?;
-        self.outgoing = self
-            .outgoing
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("Sequence exhausted"))?;
-        Ok(bytes)
-    }
-
     fn drain_pending_packet(&mut self) -> Result<Option<Longlink>> {
         loop {
             if let Some(packet) = self.application_pending.next_packet()? {
@@ -993,7 +980,17 @@ impl LonglinkDecoder {
     }
 }
 pub fn pack_longlink(command: u32, sequence: u32, payload: &[u8]) -> Result<Vec<u8>> {
-    ensure!(payload.len() <= 65503, "Longlink body too large");
+    ensure!(
+        payload.len() <= MAX_RECORD_PLAINTEXT - 16,
+        "Longlink body too large"
+    );
+    longlink_envelope(command, sequence, payload)
+}
+fn longlink_envelope(command: u32, sequence: u32, payload: &[u8]) -> Result<Vec<u8>> {
+    ensure!(
+        payload.len() <= crate::MAX_MESSAGE_BYTES,
+        "Longlink body too large"
+    );
     Ok([
         ((16 + payload.len()) as u32).to_be_bytes().to_vec(),
         0x10u16.to_be_bytes().to_vec(),
@@ -1240,6 +1237,7 @@ fn decode_short_reply(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod application_tests;
     #[test]
     fn call_requests_reuse_only_tickets_younger_than_15_minutes_on_both_clocks() {
         use super::*;
