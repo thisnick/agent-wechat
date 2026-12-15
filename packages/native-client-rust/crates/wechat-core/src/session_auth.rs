@@ -124,9 +124,45 @@ impl Core {
         F: FnOnce(SessionFence) -> Fut,
         Fut: Future<Output = Result<T>>,
     {
-        let fence = {
+        self.fenced_request(account, source, true, request).await
+    }
+
+    /// [`Core::session_request`] for the push session. It lasts as long as
+    /// its connection, and new keys only make it reconnect, so a scheduled
+    /// renewal doesn't wait for it.
+    pub(crate) async fn push_session_request<T, F, Fut>(
+        self: &Arc<Self>,
+        account: &str,
+        request: F,
+    ) -> Result<T>
+    where
+        F: FnOnce(SessionFence) -> Fut,
+        Fut: Future<Output = Result<T>>,
+    {
+        self.fenced_request(account, "push", false, request).await
+    }
+
+    /// Run `request` on the current session. A request `counted` holds a
+    /// scheduled renewal off until this future ends, so blocking work it
+    /// leaves running after its caller drops it is no longer counted.
+    async fn fenced_request<T, F, Fut>(
+        self: &Arc<Self>,
+        account: &str,
+        source: &str,
+        counted: bool,
+        request: F,
+    ) -> Result<T>
+    where
+        F: FnOnce(SessionFence) -> Fut,
+        Fut: Future<Output = Result<T>>,
+    {
+        let (fence, _under_way) = {
             let _guard = self.lock_account(account).await?;
-            self.session_fence(account)?
+            let fence = self.session_fence(account)?;
+            (
+                fence,
+                counted.then(|| self.session_renewal.request_started(account)),
+            )
         };
         match request(fence.clone()).await {
             Err(error) if authentication_required(&error) => {
@@ -177,15 +213,18 @@ impl Core {
     /// that was rejected until that kind has been accepted, so a session or a
     /// service WeChat keeps rejecting ends in a sign-out, not in repeated
     /// renewals. Other kinds of request may still renew it when it lapses.
-    async fn renew_rejected_session(
+    /// `source` is the kind of request WeChat rejected, or `None` for a
+    /// scheduled renewal of a session nothing has rejected.
+    async fn renew_session_once(
         &self,
         account: &str,
         fence: &SessionFence,
-        source: &str,
+        source: Option<&str>,
     ) -> Renewal {
         let unproven = self.renewed_sessions.lock().is_ok_and(|renewed| {
             renewed.get(account).is_some_and(|session| {
-                session.authorization == fence.authorization && session.unproven.contains(source)
+                session.authorization == fence.authorization
+                    && source.is_some_and(|source| session.unproven.contains(source))
             })
         });
         if unproven {
@@ -212,7 +251,7 @@ impl Core {
                         })
                         .map(|session| session.unproven)
                         .unwrap_or_default();
-                    unproven.insert(source.to_owned());
+                    unproven.extend(source.map(str::to_owned));
                     let session = RenewedSession {
                         authorization,
                         unproven,
@@ -225,11 +264,13 @@ impl Core {
                     &AccountConnectionEvent {
                         authentication: None,
                         renewal: None,
-                        service_code: Some(Some(-13)),
-                        source: Some(source.to_owned()),
+                        service_code: source.map(|_| Some(-13)),
+                        source: source.map(str::to_owned),
                         state: ConnectionState::Renewed,
                     },
                 );
+                // The next scheduled renewal counts from this new session.
+                let _ = self.note_session_issued(account);
                 Renewal::ended(RenewalOutcome::Accepted)
             }
             Err(error) => match wechat_protocol::ServiceRejected::find(&error) {
@@ -290,7 +331,7 @@ impl Core {
         // Only a rejection from WeChat is renewed. A local `auth_required`
         // means no usable session was there to renew.
         let renewal = if auth_rejected(error) {
-            let renewal = self.renew_rejected_session(account, fence, source).await;
+            let renewal = self.renew_session_once(account, fence, Some(source)).await;
             // The lock was held, but disconnect, logout and login do not take
             // it: after the renewal's round trip, sign out only if this is
             // still the connected, current session. A renewal that was never
@@ -322,6 +363,10 @@ impl Core {
         Ok(true)
     }
 }
+
+#[path = "session_renewal.rs"]
+mod session_renewal;
+pub(crate) use session_renewal::{SessionRenewal, WorkerRenewal};
 
 #[cfg(test)]
 #[path = "session_auth_tests.rs"]

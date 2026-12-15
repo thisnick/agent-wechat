@@ -242,6 +242,7 @@ async fn rejects_bad_settings_before_opening_the_data_folder() {
                 certificate.clone(),
                 certificate,
             ),
+        Options::new(&folder).session_renewal(Some(Duration::from_secs(299))),
     ];
     for (index, options) in bad.into_iter().enumerate() {
         assert!(

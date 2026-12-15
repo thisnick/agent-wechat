@@ -48,13 +48,17 @@ pub(super) struct WorkerSchedule {
     /// Seconds to wait before the next pass, unless the account is woken.
     pub(super) delay: u64,
     next_poll_heartbeat: Option<Instant>,
+    /// When to look at the account's session renewal schedule next.
+    renewal: session_auth::WorkerRenewal,
 }
 
-impl Default for WorkerSchedule {
-    fn default() -> Self {
+impl WorkerSchedule {
+    /// A starting worker's schedule: its first pass comes a second later.
+    pub(super) fn new(core: &Core, account: &str) -> Self {
         Self {
             delay: 1,
             next_poll_heartbeat: None,
+            renewal: session_auth::WorkerRenewal::new(core, account),
         }
     }
 }
@@ -69,7 +73,7 @@ impl Core {
         let waker = self.account_waker(&account);
         tokio::spawn(async move {
             let _running = core.loop_running(crate::LoopKind::Worker);
-            let mut schedule = WorkerSchedule::default();
+            let mut schedule = WorkerSchedule::new(&core, &account);
             loop {
                 tokio::select! {
                     _ = tokio::time::sleep(Duration::from_secs(schedule.delay)) => {}
@@ -119,6 +123,8 @@ impl Core {
             return true;
         }
         let _ = self.recover_read_projections(account).await;
+        self.run_session_renewal(account, &mut schedule.renewal)
+            .await;
         let allow_poll_heartbeat = poll_heartbeat_due(schedule.next_poll_heartbeat, now());
         match self
             .tick_with_poll_heartbeat(account, allow_poll_heartbeat)

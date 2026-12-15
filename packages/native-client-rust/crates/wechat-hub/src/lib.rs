@@ -59,6 +59,7 @@ pub struct Options {
     storage_key_file: Option<PathBuf>,
     profile_format_key: Option<Zeroizing<[u8; 16]>>,
     network: Option<NetworkListener>,
+    session_renewal: Option<Duration>,
 }
 
 #[derive(Clone)]
@@ -79,6 +80,7 @@ impl Options {
             storage_key_file: None,
             profile_format_key: None,
             network: None,
+            session_renewal: Some(Core::DEFAULT_SESSION_RENEWAL),
         }
     }
 
@@ -126,6 +128,18 @@ impl Options {
             certificate_pem,
             key_pem: Zeroizing::new(key_pem),
         });
+        self
+    }
+
+    /// Ask WeChat for a new session for each signed-in account every `interval`, with
+    /// its saved login, the way the backend also does when WeChat rejects a session.
+    /// `None` turns this off. The default is 24 hours; the interval must be at least 5
+    /// minutes. A renewal waits while the account has a call, a send, another change or
+    /// another request to WeChat under way. When WeChat doesn't accept one, the account
+    /// stays signed in and the backend tries again after 10 minutes, then twice as long
+    /// each time, up to 6 hours.
+    pub fn session_renewal(mut self, interval: Option<Duration>) -> Self {
+        self.session_renewal = interval;
         self
     }
 }
@@ -183,8 +197,9 @@ impl Hub {
 /// Start the backend: open the data folder, start the account workers and serve the
 /// HTTP API.
 ///
-/// It fails if another backend is using the data folder, a listener can't be bound or
-/// a key can't be used. When it fails, the data folder has already been released.
+/// It fails if a setting is invalid, another backend is using the data folder, a listener
+/// can't be bound or a key can't be used. When it fails, the data folder has already been
+/// released.
 pub async fn start(options: Options) -> Result<Hub> {
     let token = checked_token(&options)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -231,6 +246,7 @@ fn checked_token(options: &Options) -> Result<String> {
             "the network listener needs its own nonzero port"
         );
     }
+    Core::check_session_renewal(options.session_renewal)?;
     match &options.token {
         Some(token) => {
             ensure!(
@@ -315,6 +331,7 @@ async fn open(options: &Options, token: &str) -> Result<Opened> {
         if let Some(key) = &options.profile_format_key {
             core.configure_profile_format_key(&key[..])?;
         }
+        core.configure_session_renewal(options.session_renewal)?;
         let listener = TcpListener::bind(options.listen).await?;
         let address = listener.local_addr()?;
         let network = match &options.network {

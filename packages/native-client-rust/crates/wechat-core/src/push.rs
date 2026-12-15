@@ -108,7 +108,7 @@ impl Core {
         Ok(())
     }
     async fn push_session(self: &Arc<Self>, account: &str, ready: &AtomicBool) -> Result<()> {
-        self.session_request(account, "push", |fence| {
+        self.push_session_request(account, |fence| {
             self.push_session_active(account, ready, fence)
         })
         .await

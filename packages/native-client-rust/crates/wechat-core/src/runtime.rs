@@ -119,6 +119,7 @@ use worker_loop::TickOutcome;
 
 // Limit how many commands the writer can apply without releasing the account lock.
 const SYNC_REPLAY_CHUNK_SIZE: usize = 8;
+const ACCOUNT_DOWNLOADS: u32 = 2; // Media downloads one account may run at once.
 
 fn contact_lookup_item(contact: &wechat_protocol::wire::ContactRecord) -> Value {
     let display_name = [contact.remark.as_deref(), contact.nickname.as_deref()]
@@ -228,6 +229,8 @@ pub struct CoreShared {
     pub(crate) account_wakers: Mutex<BTreeMap<String, Arc<tokio::sync::Notify>>>,
     /// Sessions a renewal produced that no request has been accepted on yet.
     pub(crate) renewed_sessions: Mutex<BTreeMap<String, session_auth::RenewedSession>>,
+    /// Scheduled session renewal's interval and the requests it waits for.
+    session_renewal: session_auth::SessionRenewal,
     pub(crate) official_profiles: AsyncMutex<()>,
     pub stopping: AtomicBool,
     pub(crate) read_pools: Mutex<BTreeMap<String, Arc<crate::read_view::ReadPool>>>,
@@ -488,6 +491,7 @@ impl Core {
                 typing_caches: Mutex::new(BTreeMap::new()),
                 account_wakers: Mutex::new(BTreeMap::new()),
                 renewed_sessions: Mutex::new(BTreeMap::new()),
+                session_renewal: session_auth::SessionRenewal::new(),
                 call_epochs: Mutex::new(BTreeMap::new()),
                 upstream,
                 leases: Mutex::new(leases),
@@ -595,13 +599,7 @@ impl Core {
         let _text_send = text_send_gate
             .try_lock()
             .map_err(|_| anyhow::anyhow!(codes::OPERATION_IN_PROGRESS))?;
-        let media_gate = self
-            .media_gates
-            .lock()
-            .map_err(|_| anyhow::anyhow!("media manager unavailable"))?
-            .entry(account.into())
-            .or_insert_with(|| Arc::new(AsyncMutex::new(())))
-            .clone();
+        let media_gate = self.media_gate(account)?;
         let _media = media_gate
             .try_lock()
             .map_err(|_| anyhow::anyhow!(codes::OPERATION_IN_PROGRESS))?;
@@ -613,7 +611,7 @@ impl Core {
             .cloned();
         if downloads
             .as_ref()
-            .is_some_and(|limit| limit.available_permits() != 2)
+            .is_some_and(|limit| limit.available_permits() != ACCOUNT_DOWNLOADS as usize)
         {
             bail!(codes::OPERATION_IN_PROGRESS);
         }
@@ -714,7 +712,7 @@ impl Core {
             .lock()
             .map_err(|_| anyhow::anyhow!("media manager unavailable"))?
             .entry(account.into())
-            .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(2)))
+            .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(ACCOUNT_DOWNLOADS as usize)))
             .clone();
         let account = semaphore.acquire_owned().await?;
         let global = self.media_download_limit.clone().acquire_owned().await?;
@@ -728,14 +726,17 @@ impl Core {
         account: &str,
     ) -> Result<tokio::sync::OwnedMutexGuard<()>> {
         self.store.account(account)?;
-        let gate = self
+        Ok(self.media_gate(account)?.lock_owned().await)
+    }
+    /// The gate an outgoing media job holds while it runs.
+    fn media_gate(&self, account: &str) -> Result<Arc<AsyncMutex<()>>> {
+        Ok(self
             .media_gates
             .lock()
             .map_err(|_| anyhow::anyhow!("media manager unavailable"))?
             .entry(account.into())
             .or_insert_with(|| Arc::new(AsyncMutex::new(())))
-            .clone();
-        Ok(gate.lock_owned().await)
+            .clone())
     }
     pub(crate) fn save_state(&self, account: &str, state: &AccountState) -> Result<()> {
         self.persist_state(account, state, true)
@@ -814,6 +815,7 @@ impl Core {
 
         self.accept_call_authorization(account, state)?;
         let _ = self.project_saved_login(account, state);
+        let _ = self.note_session_issued(account);
         Ok(())
     }
     pub fn restore_credentials(&self, account: &str, input: &[u8]) -> Result<()> {
@@ -824,7 +826,7 @@ impl Core {
             Err(_) => AccountState::from_baseline_json(input)?,
         };
         self.persist_state(account, &state, false)?;
-
+        let _ = self.note_session_issued(account);
         self.fence_call_authority(account);
         self.clear_ephemeral_account_caches(account);
         self.store.clear_runtime(account, "validated-generation")?;

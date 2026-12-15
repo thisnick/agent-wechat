@@ -69,6 +69,7 @@ struct FileConfig {
     tls_key_file: Option<PathBuf>,
     storage_key_file: Option<PathBuf>,
     profile_format_key_file: Option<PathBuf>,
+    session_renewal_seconds: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -86,6 +87,9 @@ pub struct ServerConfig {
     pub network_listen: Option<SocketAddr>,
     pub tls_cert_file: Option<PathBuf>,
     pub tls_key_file: Option<PathBuf>,
+    /// Seconds between scheduled session renewals; `0` turns them off and `None`
+    /// keeps the backend's default.
+    pub session_renewal_seconds: Option<u64>,
 }
 
 fn absolute(path: &Path, base: &Path) -> Result<PathBuf> {
@@ -255,6 +259,7 @@ pub fn resolve_with_source(
             network_listen,
             tls_cert_file,
             tls_key_file,
+            session_renewal_seconds: file.session_renewal_seconds,
         },
         source,
     ))
@@ -303,6 +308,24 @@ mod tests {
             resolve(&flags, &env, t.path()).unwrap().data_dir,
             t.path().join("flag-data")
         );
+    }
+    #[test]
+    fn session_renewal_seconds_comes_from_the_file() {
+        let t = tempfile::tempdir().unwrap();
+        let config = t.path().join("server.toml");
+        let env = Environment {
+            home: Some(t.path().to_owned()),
+            server_config: Some(config.clone()),
+            ..Default::default()
+        };
+        std::fs::write(&config, "schemaVersion=1\n").unwrap();
+        let unset = resolve(&Overrides::default(), &env, t.path()).unwrap();
+        assert_eq!(unset.session_renewal_seconds, None);
+        std::fs::write(&config, "schemaVersion=1\nsessionRenewalSeconds=0\n").unwrap();
+        let off = resolve(&Overrides::default(), &env, t.path()).unwrap();
+        assert_eq!(off.session_renewal_seconds, Some(0));
+        std::fs::write(&config, "schemaVersion=1\nsessionRenewalSeconds=-1\n").unwrap();
+        assert!(resolve(&Overrides::default(), &env, t.path()).is_err());
     }
     #[test]
     fn explicit_missing_unknown_and_newer_configs_fail_before_mutation() {

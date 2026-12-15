@@ -34,6 +34,18 @@ impl CallService {
             .filter_map(|entry| entry.view(account))
             .min_by_key(|offer| s.incoming.entries[&offer.call_id].note.received_at_unix_ms)
     }
+    /// Whether the account has a call, one whose outcome is unknown, a call
+    /// ringing or a group call invitation. Unlike [`CallService::current`], it
+    /// runs no call maintenance and doesn't wait.
+    pub(crate) fn engaged(&self, account: &str) -> bool {
+        let busy = self.lock().map_or(true, |s| {
+            s.call.is_some()
+                || !s.recovered_unknown.is_empty()
+                || self.pending_incoming(&s, account).is_some()
+        });
+        let authority = self.authority(account);
+        busy || !self.backend.conference_invitations(&authority).is_empty()
+    }
     pub(super) fn validate_ready_scope(
         &self,
         s: &State,
