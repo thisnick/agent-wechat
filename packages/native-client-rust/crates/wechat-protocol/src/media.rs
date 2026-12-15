@@ -48,7 +48,6 @@ mod image_upload;
 mod large_cdn_config;
 #[path = "large_file.rs"]
 mod large_file;
-pub use image_upload::*;
 pub use large_cdn_config::{decode_large_cdn_config, LargeCdnRoute};
 #[path = "avatar.rs"]
 mod avatar;
@@ -2503,6 +2502,40 @@ fn validate_upload_reply(
     Ok(())
 }
 
+/// One copy of an image carried inside the upload of another: a standard copy or thumbnail.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PreparedVariant {
+    pub encrypted: Vec<u8>,
+    pub plaintext_bytes: u32,
+    pub width: u32,
+    pub height: u32,
+    pub md5: String,
+    pub sha256: String,
+    pub checksum: u32,
+    pub encrypted_checksum: u32,
+}
+/// An image to send with an original: the original, its standard copy and its thumbnail.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PreparedImageUpload {
+    pub original: PreparedUpload,
+    pub standard: PreparedVariant,
+    pub thumbnail: PreparedVariant,
+    pub width: u32,
+    pub height: u32,
+}
+/// An image to send without an original: its standard copy, which the upload carries as
+/// `filetype` 2, and its thumbnail.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PreparedStandardImageUpload {
+    /// The standard copy, a JPEG or PNG.
+    pub standard: PreparedUpload,
+    /// The thumbnail, a JPEG encrypted with the standard copy's key.
+    pub thumbnail: PreparedVariant,
+    /// Width of the standard copy in pixels.
+    pub width: u32,
+    /// Height of the standard copy in pixels.
+    pub height: u32,
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PreparedVideoUpload {
     pub video: PreparedUpload,

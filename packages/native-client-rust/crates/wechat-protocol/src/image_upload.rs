@@ -14,41 +14,6 @@
 use super::*;
 use std::io::Cursor;
 
-/// One copy of an image carried inside the upload of another: a standard copy or thumbnail.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct PreparedVariant {
-    pub encrypted: Vec<u8>,
-    pub plaintext_bytes: u32,
-    pub width: u32,
-    pub height: u32,
-    pub md5: String,
-    pub sha256: String,
-    pub checksum: u32,
-    pub encrypted_checksum: u32,
-}
-/// An image to send with an original: the original, its standard copy and its thumbnail.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct PreparedImageUpload {
-    pub original: PreparedUpload,
-    pub standard: PreparedVariant,
-    pub thumbnail: PreparedVariant,
-    pub width: u32,
-    pub height: u32,
-}
-/// An image to send without an original: its standard copy, which the upload carries as
-/// `filetype` 2, and its thumbnail.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct PreparedStandardImageUpload {
-    /// The standard copy, a JPEG or PNG.
-    pub standard: PreparedUpload,
-    /// The thumbnail, a JPEG encrypted with the standard copy's key.
-    pub thumbnail: PreparedVariant,
-    /// Width of the standard copy in pixels.
-    pub width: u32,
-    /// Height of the standard copy in pixels.
-    pub height: u32,
-}
-
 /// Dimensions of an original or standard copy: a JPEG, which is inspected, or a PNG, read from
 /// its header. The caller has already decoded the image it made the copy from.
 fn copy_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
