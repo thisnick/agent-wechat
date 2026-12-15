@@ -101,7 +101,15 @@ fn latest(core: &Core, chat: &str) -> Value {
 #[test]
 fn group_sticker_resolves_own_original_until_recalled() {
     let (_tmp, core) = fixture();
-    receive(&core, MSG_TYPE_TEXT, ME, ROOM, "private original", 501, TIME);
+    receive(
+        &core,
+        MSG_TYPE_TEXT,
+        ME,
+        ROOM,
+        "private original",
+        501,
+        TIME,
+    );
     // The reference carries the server's time, a second after our own stored send time.
     let reply = format!("member:\n{}", sticker(ROOM, "501", TIME + 1, true));
     receive(&core, MSG_TYPE_STICKER, ROOM, ME, &reply, 502, TIME + 60);
@@ -156,7 +164,15 @@ fn direct_chat_photo_voice_video_and_sticker_resolve_the_incoming_original() {
 #[test]
 fn rejects_other_chats_wrong_payloads_and_ambiguous_xml() {
     let (_tmp, core) = fixture();
-    receive(&core, MSG_TYPE_TEXT, ME, "other@chatroom", "original", 501, TIME);
+    receive(
+        &core,
+        MSG_TYPE_TEXT,
+        ME,
+        "other@chatroom",
+        "original",
+        501,
+        TIME,
+    );
     receive(&core, MSG_TYPE_TEXT, ME, ROOM, "original", 503, TIME);
     let group = |body: String| format!("member:\n{body}");
     receive(
