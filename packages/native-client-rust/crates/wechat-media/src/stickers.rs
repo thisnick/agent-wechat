@@ -175,6 +175,10 @@ pub(crate) fn prepare_image(
     let is_gif = source.content_type == "image/gif";
     // Animated WebP needs its own timing-preserving decoder; never flatten it.
     ensure!(source.frames <= 1 || is_gif, "sticker_input_unsupported");
+    // Sorted first so that an animated PNG is refused before any size advice.
+    let png_source = (allow_png && source.content_type == "image/png")
+        .then(|| crate::sticker_png::classify(bytes))
+        .transpose()?;
     ensure!(options.trim.is_none() || is_gif, "sticker_trim_invalid");
     let resize = match options.resize_edge()? {
         Some(edge) => source.width.max(source.height) > edge,
@@ -187,8 +191,9 @@ pub(crate) fn prepare_image(
         }
     };
     let edge = options.resize_edge()?.unwrap_or(MAX_STICKER_EDGE);
-    if allow_png && source.content_type == "image/png" {
-        if let Some(prepared) = crate::sticker_png::prepare(bytes, resize.then_some(edge))? {
+    if let Some(png_source) = png_source {
+        let resize = resize.then_some(edge);
+        if let Some(prepared) = crate::sticker_png::prepare(bytes, png_source, resize)? {
             return Ok(prepared);
         }
     }

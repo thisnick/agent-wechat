@@ -8,62 +8,89 @@ use anyhow::{bail, Result};
 const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// How much of a PNG's own encoding can be sent unchanged.
-enum Source {
+pub(crate) enum Source {
     /// Only pixel, palette and transparency chunks plus fixed-size color and
-    /// density hints (`pHYs`, `sRGB`, `gAMA`, `cHRM`).
+    /// density hints (`pHYs`, `sRGB`, `gAMA`, `cHRM`), in the specified order.
     Keep,
     /// The input without its other ancillary chunks, such as text, EXIF, ICC
     /// profiles and timestamps. Pixel data and every kept chunk are unchanged.
     Strip(Vec<u8>),
-    /// An unknown critical chunk or bytes after `IEND`. The pixels are decoded
-    /// and encoded again, which leaves both behind.
+    /// An unknown critical chunk, a chunk out of order, image data split by
+    /// another chunk or bytes after `IEND`. The pixels are decoded and encoded
+    /// again, which leaves all of these behind.
     Reencode,
 }
 
-/// Sort the input's chunks. An animation control (`acTL`) refuses the input
-/// instead of flattening an animated PNG to its default image.
-fn classify(bytes: &[u8]) -> Result<Source> {
+/// Sort the input's chunks. The decoder stops reading once the pixels are
+/// complete, so a kept chunk must also be where the PNG specification allows:
+/// `IHDR` first, each other kind at most once before one unbroken run of
+/// `IDAT`, the color hints before `PLTE` and `PLTE` before `tRNS`. Bytes
+/// inside that run after the compressed data ends are not inspected. An
+/// animation control (`acTL`) refuses the input instead of flattening an
+/// animated PNG to its default image.
+pub(crate) fn classify(bytes: &[u8]) -> Result<Source> {
     let Some(mut rest) = bytes.strip_prefix(SIGNATURE) else {
         return Ok(Source::Reencode);
     };
     let mut kept = SIGNATURE.to_vec();
-    let mut stripped = false;
-    while let Some(header) = rest.get(..8) {
-        let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+    // Kept chunk kinds before the image data.
+    let mut header: Vec<&[u8]> = Vec::new();
+    let (mut data, mut data_ended, mut stripped) = (false, false, false);
+    while let Some(prefix) = rest.get(..8) {
+        let length = u32::from_be_bytes([prefix[0], prefix[1], prefix[2], prefix[3]]) as usize;
         let Some(chunk) = length.checked_add(12).and_then(|end| rest.get(..end)) else {
             return Ok(Source::Reencode);
         };
-        let kind = &header[4..8];
+        let kind = &prefix[4..8];
         rest = &rest[chunk.len()..];
-        match (kind, length) {
+        let has = |other: &[u8]| header.contains(&other);
+        let in_order = match (kind, length) {
             (b"acTL", _) => bail!("sticker_input_unsupported"),
-            (b"IEND", 0) if rest.is_empty() => {
+            (b"IEND", 0) if data && rest.is_empty() => {
                 if !stripped {
                     return Ok(Source::Keep);
                 }
                 kept.extend_from_slice(chunk);
                 return Ok(Source::Strip(kept));
             }
-            (b"IEND", _) => return Ok(Source::Reencode),
-            (b"IHDR" | b"PLTE" | b"tRNS" | b"IDAT", _)
-            | (b"pHYs", 9)
-            | (b"sRGB", 1)
-            | (b"gAMA", 4)
-            | (b"cHRM", 32) => kept.extend_from_slice(chunk),
+            (b"IHDR", 13) => header.is_empty(),
+            (b"IDAT", _) => has(b"IHDR") && !data_ended,
+            (b"PLTE", _) => !data && has(b"IHDR") && !has(b"PLTE") && !has(b"tRNS"),
+            (b"tRNS", _) | (b"pHYs", 9) => !data && has(b"IHDR") && !has(kind),
+            (b"sRGB", 1) | (b"gAMA", 4) | (b"cHRM", 32) => {
+                !data && has(b"IHDR") && !has(kind) && !has(b"PLTE")
+            }
             // A lowercase first letter marks an ancillary chunk, which decoders
             // may ignore, so leaving it out cannot change the pixels.
-            _ if kind[0].is_ascii_lowercase() => stripped = true,
-            _ => return Ok(Source::Reencode),
+            _ if kind[0].is_ascii_lowercase() => {
+                stripped = true;
+                data_ended |= data;
+                continue;
+            }
+            _ => false,
+        };
+        if !in_order {
+            return Ok(Source::Reencode);
         }
+        if kind == b"IDAT" {
+            data = true;
+        } else {
+            header.push(kind);
+        }
+        kept.extend_from_slice(chunk);
     }
     Ok(Source::Reencode)
 }
 
-/// Prepare a static PNG, shrunk to fit `resize` when given, as a PNG. Returns
-/// `None` when even a new encoding is over [`MAX_STICKER_BYTES`]; the caller
-/// then encodes a GIF, as it does for other still images.
-pub(crate) fn prepare(bytes: &[u8], resize: Option<u32>) -> Result<Option<PreparedStickerImage>> {
-    let source = classify(bytes)?;
+/// Prepare a static PNG that [`classify`] sorted into `source`, shrunk to fit
+/// `resize` when given, as a PNG. Returns `None` when even a new encoding is
+/// over [`MAX_STICKER_BYTES`]; the caller then encodes a GIF, as it does for
+/// other still images.
+pub(crate) fn prepare(
+    bytes: &[u8],
+    source: Source,
+    resize: Option<u32>,
+) -> Result<Option<PreparedStickerImage>> {
     let decoded = image::load_from_memory(bytes)?.into_rgba8();
     let pixels = match resize {
         Some(edge) => contain(&decoded, edge),
@@ -159,6 +186,34 @@ mod tests {
         let result = prepare(&bytes, &Default::default());
         assert_eq!(result.bytes, png(translucent()).unwrap());
         assert_eq!(result.transformations, ["strip_metadata"]);
+    }
+
+    #[test]
+    fn chunks_out_of_place_are_encoded_again() {
+        let plain = png(translucent()).unwrap();
+        let end = plain.len() - 12;
+        // A density hint after the image data, and a second IDAT run after a
+        // text chunk. The decoder stops before both.
+        let late_hint = [
+            &plain[..end],
+            b"\x00\x00\x00\x09pHYs\x00\x00\x0e\xc4\x00\x00\x0e\xc4\x01\x95\x2b\x0e\x1b",
+            &plain[end..],
+        ]
+        .concat();
+        let split_data = [
+            &plain[..end],
+            b"\x00\x00\x00\x0etEXtAuthor\x00private\x3c\xbcSx",
+            b"\x00\x00\x00\x06IDAThidden\x09iQ\xde",
+            &plain[end..],
+        ]
+        .concat();
+        for bytes in [late_hint, split_data] {
+            let result = prepare(&bytes, &Default::default());
+            assert_eq!(result.transformations, ["encode_png"]);
+            assert!(!result.bytes.windows(6).any(|window| window == b"hidden"));
+            let decoded = image::load_from_memory(&result.bytes).unwrap().into_rgba8();
+            assert_eq!(decoded, translucent());
+        }
     }
 
     #[test]
