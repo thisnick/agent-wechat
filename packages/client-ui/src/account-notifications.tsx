@@ -43,7 +43,7 @@ export function AccountNotifications({ connection, account, onOpenGeneral }: { c
     <div className="account-notifications-row">
       <div className="setting">
         <label htmlFor={id}>
-          {t("accountNotifications.messageNotifications")}
+          <strong>{t("accountNotifications.messageNotifications")}</strong>
           <small>{t("accountNotifications.accountDevice")}</small>
         </label>
         <Switch

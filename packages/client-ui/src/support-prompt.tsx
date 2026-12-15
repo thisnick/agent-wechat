@@ -3,7 +3,7 @@ import { ArrowUpRight, Check, CircleAlert, MessageSquare, Star } from "lucide-re
 import type { NativeIdentity } from "@agent-wechat/shared";
 import { desktop, desktopInvoke } from "./desktop.ts";
 import { t } from "./i18n.ts";
-import { buildIssueUrl, GITHUB_REPO_URL, SupportPromptController, type SupportPromptStep } from "./support-prompt.ts";
+import { buildIssueUrl, DOCS_URL, GITHUB_REPO_URL, SupportPromptController, type SupportPromptStep } from "./support-prompt.ts";
 import { CloseButton } from "./ui.tsx";
 import "./support-prompt.css";
 
@@ -249,14 +249,11 @@ export function SupportPrompt({
   );
 }
 
-const DOCS_URL = "https://thisnick.github.io/agent-wechat/";
-
 export function SupportSettingsLinks({ issueUrl, showDocs = false }: { issueUrl: string; showDocs?: boolean }) {
   return (
     <div className="setting support-settings">
       <span>
         <strong>{t("supportPrompt.settingsTitle")}</strong>
-        <small>{t("supportPrompt.settingsDescription")}</small>
       </span>
       <div className="support-settings-links">
         {showDocs && (

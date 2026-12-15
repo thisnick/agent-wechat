@@ -77,15 +77,17 @@ export function DesktopUpdates({ notice = false }: { notice?: boolean }) {
     <section className="desktop-update-settings" aria-label={t("desktopUpdates.appUpdates")}>
       <div className="setting">
         <span>
-          {t("desktopUpdates.appUpdates")}
+          <strong>{t("desktopUpdates.appUpdates")}</strong>
           <small>{description}</small>
         </span>
-        <button className="secondary" disabled={busy} onClick={() => void action("updates_check")}>
+        <button type="button" className="secondary" disabled={busy} onClick={() => void action("updates_check")}>
           {t("desktopUpdates.checkUpdates")}
         </button>
       </div>
       <div className="setting">
-        <label htmlFor="automatic-updates">{t("desktopUpdates.checkAutomatically")}</label>
+        <label htmlFor="automatic-updates">
+          <strong>{t("desktopUpdates.checkAutomatically")}</strong>
+        </label>
         <Switch
           id="automatic-updates"
           checked={settings.automatic}
@@ -101,7 +103,9 @@ export function DesktopUpdates({ notice = false }: { notice?: boolean }) {
         />
       </div>
       <div className="setting">
-        <label htmlFor="prerelease-updates">{t("desktopUpdates.includePrereleases")}</label>
+        <label htmlFor="prerelease-updates">
+          <strong>{t("desktopUpdates.includePrereleases")}</strong>
+        </label>
         <Switch
           id="prerelease-updates"
           checked={settings.prereleases}
