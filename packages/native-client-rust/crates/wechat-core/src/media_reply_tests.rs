@@ -1,10 +1,13 @@
-//! Photo, video and sticker replies that carry only `extcommoninfo/refermsg`. The envelopes are
-//! shaped like replies a WeChat phone client sent to our lab accounts: a group sticker carries a
-//! `signature`, the direct-chat sticker, photo and video don't, photo and video start with an XML
-//! declaration, and the sticker's attributes have spaces around `=`. IDs, times, hashes and CDN
-//! fields are synthetic.
+//! Photo, voice, video and sticker replies that carry only `extcommoninfo/refermsg`. The sticker,
+//! photo and video envelopes are shaped like replies a WeChat phone client sent to our lab
+//! accounts: a group sticker carries a `signature`, the direct-chat sticker, photo and video don't,
+//! photo and video start with an XML declaration, and the sticker's attributes have spaces around
+//! `=`. The voice envelope follows the same `refermsg` without its optional `createtime`. IDs,
+//! times, hashes and CDN fields are synthetic.
 use super::{add, fixture};
-use crate::downloads::{MSG_TYPE_IMAGE, MSG_TYPE_STICKER, MSG_TYPE_TEXT, MSG_TYPE_VIDEO};
+use crate::downloads::{
+    MSG_TYPE_IMAGE, MSG_TYPE_STICKER, MSG_TYPE_TEXT, MSG_TYPE_VIDEO, MSG_TYPE_VOICE,
+};
 use crate::{CatalogQuery, Core};
 use serde_json::{json, Value};
 
@@ -57,6 +60,14 @@ fn photo(id: &str, time: u32) -> String {
          md5=\"00000000000000000000000000000000\"></img>\n\t<platform_signature />\n\
          \t<imgdatahash />\n\t{}\n</msg>\n",
         refer(id, time, false)
+    )
+}
+
+fn voice(id: &str) -> String {
+    format!(
+        "<msg><voicemsg endflag=\"1\" cancelflag=\"0\" forwardflag=\"0\" voiceformat=\"4\" \
+         voicelength=\"2000\" length=\"3000\" bufid=\"0\" fromusername=\"{PEER}\" />\
+         <extcommoninfo><refermsg><svrid>{id}</svrid></refermsg></extcommoninfo></msg>"
     )
 }
 
@@ -121,13 +132,15 @@ fn group_sticker_resolves_own_original_until_recalled() {
 }
 
 #[test]
-fn direct_chat_photo_video_and_sticker_resolve_the_incoming_original() {
+fn direct_chat_photo_voice_video_and_sticker_resolve_the_incoming_original() {
     let (_tmp, core) = fixture();
     receive(&core, MSG_TYPE_TEXT, PEER, ME, "original", 501, TIME);
+    // Like the official client, the reference's time and signature are not compared.
     for (kind, body, sid) in [
         (MSG_TYPE_STICKER, sticker(ME, "501", TIME, false), 502),
         (MSG_TYPE_IMAGE, photo("501", TIME), 503),
-        (MSG_TYPE_VIDEO, video("501", TIME), 504),
+        (MSG_TYPE_VIDEO, video("501", TIME - 3_600), 504),
+        (MSG_TYPE_VOICE, voice("501"), 505),
     ] {
         receive(&core, kind, PEER, ME, &body, sid, TIME + sid as u32);
         assert_eq!(
@@ -141,10 +154,9 @@ fn direct_chat_photo_video_and_sticker_resolve_the_incoming_original() {
 }
 
 #[test]
-fn rejects_other_chats_wrong_times_and_ambiguous_xml() {
+fn rejects_other_chats_wrong_payloads_and_ambiguous_xml() {
     let (_tmp, core) = fixture();
     receive(&core, MSG_TYPE_TEXT, ME, "other@chatroom", "original", 501, TIME);
-    receive(&core, MSG_TYPE_TEXT, ME, ROOM, "original", 502, TIME - 4);
     receive(&core, MSG_TYPE_TEXT, ME, ROOM, "original", 503, TIME);
     let group = |body: String| format!("member:\n{body}");
     receive(
@@ -159,7 +171,6 @@ fn rejects_other_chats_wrong_times_and_ambiguous_xml() {
     assert_eq!(latest(&core, ROOM)["quote"]["serverId"], "503");
     for (i, (kind, xml)) in [
         (MSG_TYPE_STICKER, sticker(ROOM, "501", TIME, true)),
-        (MSG_TYPE_STICKER, sticker(ROOM, "502", TIME, true)),
         (
             MSG_TYPE_STICKER,
             sticker(ROOM, "503</svrid><svrid>503", TIME, true),
@@ -170,6 +181,7 @@ fn rejects_other_chats_wrong_times_and_ambiguous_xml() {
         ),
         (MSG_TYPE_STICKER, photo("503", TIME)),
         (MSG_TYPE_IMAGE, sticker(ROOM, "503", TIME, true)),
+        (MSG_TYPE_VOICE, video("503", TIME)),
         (MSG_TYPE_STICKER, sticker(ROOM, "0", TIME, true)),
     ]
     .into_iter()

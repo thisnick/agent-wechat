@@ -322,7 +322,7 @@ export function createNativeForwardTools(
             ) {
               throw Error("Message is outside the permitted conversation or sender policy");
             }
-            // A photo, video or sticker reply carries none of the quoted message's content.
+            // A photo, voice, video or sticker reply carries none of the quoted message's content.
             if (
               msg.quote &&
               !isMediaReplyReference(msg) &&

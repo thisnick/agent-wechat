@@ -2,11 +2,16 @@ import { type NativeMessage, WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE } from "@ag
 import { formatNativeSummary, summaryQuoteLabel } from "./native-summary.ts";
 
 type Quote = NonNullable<NativeMessage["quote"]>;
-const MEDIA_REPLY_TYPES: ReadonlySet<number> = new Set([WECHAT_MESSAGE_TYPE.IMAGE, WECHAT_MESSAGE_TYPE.VIDEO, WECHAT_MESSAGE_TYPE.STICKER]);
+const MEDIA_REPLY_TYPES: ReadonlySet<number> = new Set([
+  WECHAT_MESSAGE_TYPE.IMAGE,
+  WECHAT_MESSAGE_TYPE.VOICE,
+  WECHAT_MESSAGE_TYPE.VIDEO,
+  WECHAT_MESSAGE_TYPE.STICKER,
+]);
 const MEDIA_REPLY_FIELDS: ReadonlySet<string> = new Set(["serverId", "type", "state", "senderId", "direction"]);
 
 /**
- * A photo, video or sticker sent as a reply. WeChat carries only the original's server ID and
+ * A photo, voice note, video or sticker sent as a reply. WeChat carries only the original's server ID and
  * time; the daemon adds the original's type and author when it finds that message in the same
  * chat. Nothing of the original's content is included, so the quote is attribution only and is
  * not part of what the reply itself shows or forwards.
@@ -30,7 +35,7 @@ export function lostMediaReplyAttribution(stored: NativeMessage, current: Native
   return current.type === stored.type && current.quote == null && stored.quote?.state === "missing" && isMediaReplyReference(stored);
 }
 
-/** The line that tells the model which message a photo, video or sticker replies to. */
+/** The line that tells the model which message a photo, voice note, video or sticker replies to. */
 export function renderMediaReplyAttribution(message: NativeMessage, permitted: boolean): string | undefined {
   const quote = message.quote;
   if (!quote || !isMediaReplyReference(message)) return undefined;
@@ -41,7 +46,7 @@ export function renderMediaReplyAttribution(message: NativeMessage, permitted: b
   return `[Reply to ${label} from ${author}]`;
 }
 
-/** Add the reply line to a prepared photo, video or sticker, after checking the quoted author. */
+/** Add the reply line to a prepared photo, voice note, video or sticker, after checking the quoted author. */
 export async function withMediaReplyAttribution<T extends { body: string; reason?: string }>(
   params: {
     message: NativeMessage;

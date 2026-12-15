@@ -255,7 +255,7 @@ function createLookupTools(context: OpenClawPluginToolContext, dependencies: Dep
             if (latest.id !== message.id || latest.accountId !== accountId || latest.threadId !== message.threadId || latest.serverId !== message.serverId)
               throw Error("Native media message identity changed");
             if (nativeRecallInfo(latest)) throw new NativeApiError(410, "message_recalled", false);
-            // A photo, video or sticker reply's quote is attribution only, not part of its media.
+            // A photo, voice, video or sticker reply's quote is attribution only, not part of its media.
             if (message.quote && !isMediaReplyReference(message)) {
               if (latest.quote?.state === "recalled") throw new NativeApiError(410, "message_recalled", false);
               if (!latest.quote || JSON.stringify(latest.quote) !== JSON.stringify(message.quote)) throw new NativeApiError(409, "media_source_changed", false);

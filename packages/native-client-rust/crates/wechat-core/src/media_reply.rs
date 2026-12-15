@@ -1,26 +1,23 @@
-//! Some replies carry a media payload and just an ID and timestamp for the
-//! target. Never infer a sender from the XML or copy the target's content.
-use crate::downloads::{MSG_TYPE_IMAGE, MSG_TYPE_STICKER, MSG_TYPE_SYSTEM_MIN, MSG_TYPE_VIDEO};
+//! A photo, voice note, video or sticker sent as a reply carries only the original's server ID
+//! (and its time) in `extcommoninfo/refermsg`. The official client looks that ID up among the
+//! saved messages of the same chat, ignoring the time and `signature`, and shows the original's
+//! sender. Do the same: never infer a sender from the XML or copy the original's content.
+use crate::downloads::{
+    MSG_TYPE_IMAGE, MSG_TYPE_STICKER, MSG_TYPE_SYSTEM_MIN, MSG_TYPE_VIDEO, MSG_TYPE_VOICE,
+};
 use crate::quotes::{child, leaf};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use wechat_profile::Message;
 
-// Photo and video replies have been observed with a reference time three
-// seconds later than the matching local row. Never match by time alone.
-const MAX_SKEW_SECONDS: u64 = 3;
-
 type Key = (String, String);
 
-struct Reference {
-    target: Key,
-    created: i64,
-}
-
-fn reference(msg: &Message) -> Option<Reference> {
+/// The chat and server ID this message replies to, when it is a reply of a supported kind.
+fn reference(msg: &Message) -> Option<Key> {
     let payload = match msg.message_type {
         MSG_TYPE_STICKER => "emoji",
         MSG_TYPE_IMAGE => "img",
+        MSG_TYPE_VOICE => "voicemsg",
         MSG_TYPE_VIDEO => "videomsg",
         _ => return None,
     };
@@ -50,20 +47,10 @@ fn reference(msg: &Message) -> Option<Reference> {
     child(root, payload)?;
     let node = child(child(root, "extcommoninfo")?, "refermsg")?;
     let server = super::exact_server(leaf(child(node, "svrid")?)?.trim())?;
-    let created = leaf(child(node, "createtime")?)?
-        .trim()
-        .parse::<i64>()
-        .ok()?;
-    if created <= 0
-        || created > msg.create_time.saturating_add(MAX_SKEW_SECONDS as i64)
-        || msg.server_message_id.as_ref() == Some(&server)
-    {
+    if msg.server_message_id.as_ref() == Some(&server) {
         return None;
     }
-    Some(Reference {
-        target: (thread.to_owned(), server),
-        created,
-    })
+    Some((thread.to_owned(), server))
 }
 
 pub(super) fn attach(mut row: Value, quote: Option<Value>) -> Value {
@@ -91,7 +78,7 @@ pub(super) fn resolve(
         .collect();
     let targets: Vec<_> = refs
         .iter()
-        .map(|(_, r)| r.target.clone())
+        .map(|(_, target)| target.clone())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -110,9 +97,9 @@ pub(super) fn resolve(
                 && matches!(original.raw_fields.get("status"), Some(wechat_profile::SqlValue::Integer(n)) if n == "7");
             let cleared = recalled.contains(&key) || super::official_recall(&original).is_some()
                 || (pending && core.observe_profile_recall(account, &original)?.is_some());
-            // A second observation makes the ID ambiguous, even if only one time matches.
+            // A second row with the same ID makes the reference ambiguous.
             batch.entry(key).and_modify(|entry| *entry = None)
-                .or_insert_with(|| Some((original.create_time, quote(&original, server, cleared)?)));
+                .or_insert_with(|| quote(&original, server, cleared));
             Ok(())
         });
         if result.is_ok() {
@@ -120,10 +107,7 @@ pub(super) fn resolve(
         }
     }
     refs.into_iter()
-        .filter_map(|(i, r)| {
-            let (created, quote) = matches.get(&r.target)?.as_ref()?;
-            (created.abs_diff(r.created) <= MAX_SKEW_SECONDS).then(|| (i, quote.clone()))
-        })
+        .filter_map(|(i, target)| Some((i, matches.get(&target)?.clone()?)))
         .collect()
 }
 

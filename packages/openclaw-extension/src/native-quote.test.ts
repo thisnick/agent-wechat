@@ -107,9 +107,9 @@ function mediaReply(type: number, quote: NativeMessage["quote"]): NativeMessage 
   return { id: "reply", accountId: "a", threadId: "room@chatroom", senderId: "u1", direction: "incoming", type, quote } as NativeMessage;
 }
 
-test("only an attribution-only quote on a photo, video or sticker is a media reply reference", () => {
+test("only an attribution-only quote on a photo, voice note, video or sticker is a media reply reference", () => {
   const quote = { serverId: "42", type: 1, state: "missing", senderId: "u2", direction: "incoming" };
-  for (const type of [3, 43, 47]) {
+  for (const type of [3, 34, 43, 47]) {
     assert.equal(isMediaReplyReference(mediaReply(type, quote)), true);
     assert.equal(isMediaReplyReference(mediaReply(type, { serverId: "42", type: 1, state: "recalled" })), true);
   }
