@@ -6,6 +6,7 @@ use anyhow::{ensure, Context, Result};
 pub const STICKER_SEND_CHUNK: usize = 8192;
 /// Per-request limit shared by sticker encoding and acknowledgement validation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StickerChunkSize {
     /// 8 KiB, used by short links and the default push method.
     #[default]

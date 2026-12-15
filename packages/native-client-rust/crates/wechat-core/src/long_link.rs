@@ -295,8 +295,12 @@ impl crate::Core {
     pub(crate) fn open_long_link(
         self: &Arc<Self>,
         account: &str,
-        sticker_chunk_size: wechat_protocol::sticker_send::StickerChunkSize,
+        connection: &dyn crate::upstream::PushConnection,
     ) -> Option<LongLinkRegistration> {
+        if !connection.sends_sticker_chunks() {
+            return None;
+        }
+        let sticker_chunk_size = connection.sticker_chunk_size();
         let mailbox = Arc::new(LongLinkMailbox {
             sticker_chunk_size,
             ..Default::default()

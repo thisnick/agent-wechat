@@ -175,10 +175,7 @@ impl Core {
         self.wake_account(account);
         // The official client sends sticker pieces on the long link while it is
         // connected. This session runs them between polls until it ends.
-        let long_link = connection
-            .sends_sticker_chunks()
-            .then(|| self.open_long_link(account, connection.sticker_chunk_size()))
-            .flatten();
+        let long_link = self.open_long_link(account, connection.as_ref());
         let mailbox = long_link
             .as_ref()
             .map(|registration| registration.mailbox.clone());
