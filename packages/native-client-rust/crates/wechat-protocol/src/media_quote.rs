@@ -1,18 +1,18 @@
-//! Compact reply references (`<extcommoninfo><refermsg>`) carried by photo, video and sticker
-//! replies.
+//! Compact reply references (`<extcommoninfo><refermsg>`) carried by photo, video, voice and
+//! sticker replies.
 //!
 //! Official WeChat Linux 4.1.13.26 and Android 8.0.80 carry `<extcommoninfo>` as a string field on
-//! `uploadmsgimg` (CGI 110 field 56), `uploadvideo` (CGI 149 field 58) and `sendemoji`
-//! (`EmojiUploadInfoReq` field 16 inside CGI 175). When a photo or video reply is also the first
-//! item of a media set, `<refermsg>` precedes `<groupinfo>` and `<media_expire_at>` inside the
-//! same `<extcommoninfo>` element.
+//! `uploadmsgimg` (CGI 110 field 56), `uploadvideo` (CGI 149 field 58), `sendemoji`
+//! (`EmojiUploadInfoReq` field 16 inside CGI 175) and `uploadvoice` (CGI 127 field 24 on Android
+//! 8.0.80). When a photo or video reply is also the first item of a media set, `<refermsg>`
+//! precedes `<groupinfo>` and `<media_expire_at>` inside the same `<extcommoninfo>` element.
 use super::MediaGroup;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// Compact reply reference to an earlier saved message, carried in `<extcommoninfo><refermsg>` by
-/// a photo, video or sticker reply.
+/// a photo, video, voice or sticker reply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "MediaQuoteFields", into = "MediaQuoteFields")]
 pub struct MediaQuote {
@@ -57,7 +57,8 @@ impl MediaQuote {
         )
     }
 
-    /// The request field carrying the reply reference (`field` 16 on `EmojiUploadInfoReq`).
+    /// The request field carrying the reply reference (`field` 16 on `EmojiUploadInfoReq`,
+    /// `field` 24 on `UploadVoiceRequest`).
     pub(crate) fn request_field(&self, field: u32) -> Vec<u8> {
         crate::protobuf::bytes(field, self.to_string().as_bytes())
     }
@@ -172,8 +173,11 @@ mod tests {
     use super::*;
     use crate::{
         media::{MediaDescriptor, MediaQuality, UploadedImage, UploadedMedia, UploadedVideo},
-        media_send::{image_request, image_send_request, video_request, video_send_request},
-        AccountState, DeviceProfile,
+        media_send::{
+            image_request, image_send_request, video_request, video_send_request, VoiceUpload,
+            VOICE_UPLOAD_CHUNK_BYTES,
+        },
+        protobuf as p, AccountState, DeviceProfile,
     };
 
     const GROUP_ID: &str = "0f8e5d2a-6b1c-4d3e-9f40-1a2b3c4d5e6f";
@@ -397,5 +401,111 @@ mod tests {
             grouped_quoted_video,
             [&plain_video[..], &[0xd2, 0x03, 0x88, 0x02], combined_xml].concat()
         );
+    }
+
+    #[test]
+    fn voice_upload_appends_independently_derived_extcommoninfo_on_every_piece() {
+        // Expected protobuf field tag and varint length are derived by hand from the
+        // official Android 8.0.80 UploadVoiceRequest wire layout (CGI 127):
+        // - field 24 (0x18), wire type 2 (string): (24 << 3) | 2 = 194 = C2 01
+        // - Quote-only <extcommoninfo> is 121 bytes (varint 79).
+        // - Android 8.0.80 attaches field 24 on every upload piece (first, continuation, final).
+        let state = synthetic_state();
+        let quote_xml = b"<extcommoninfo><refermsg><svrid>1234567890123456789</svrid>\
+            <createtime>1765785600</createtime></refermsg></extcommoninfo>";
+        assert_eq!(quote_xml.len(), 121);
+        let expected_field_24 = [&[0xc2, 0x01, 0x79][..], quote_xml].concat();
+
+        let make_silk = |len: usize| {
+            let mut bytes = vec![0x55; len];
+            bytes[0] = 2;
+            bytes[1..10].copy_from_slice(b"#!SILK_V3");
+            bytes
+        };
+
+        // Single-piece voice note (offset = 0, end_flag = 1).
+        let short_note = make_silk(64);
+        let plain_short = VoiceUpload::new(
+            "filehelper",
+            "synthetic_voice_short_1",
+            1_765_785_601,
+            2_000,
+            &short_note,
+        )
+        .unwrap();
+        let quoted_short = VoiceUpload::new(
+            "filehelper",
+            "synthetic_voice_short_1",
+            1_765_785_601,
+            2_000,
+            &short_note,
+        )
+        .unwrap()
+        .with_quote(sample_quote());
+        assert_eq!(plain_short.quote(), None);
+        assert_eq!(quoted_short.quote(), Some(sample_quote()));
+        assert_eq!(quoted_short.request_count(), 1);
+        let plain_req = plain_short.request(&state).unwrap();
+        let quoted_req = quoted_short.request(&state).unwrap();
+        assert_eq!(
+            quoted_req,
+            [&plain_req[..], &expected_field_24[..]].concat()
+        );
+
+        // Three-piece voice note (first, continuation, final): field 24 on all three pieces.
+        let long_note = make_silk(2 * VOICE_UPLOAD_CHUNK_BYTES + 100);
+        let mut plain = VoiceUpload::new(
+            "27888116959@chatroom",
+            "synthetic_voice_long_1",
+            1_765_785_602,
+            45_000,
+            &long_note,
+        )
+        .unwrap();
+        let mut quoted = VoiceUpload::new(
+            "27888116959@chatroom",
+            "synthetic_voice_long_1",
+            1_765_785_602,
+            45_000,
+            &long_note,
+        )
+        .unwrap()
+        .with_quote(sample_quote());
+        assert_eq!(quoted.request_count(), 3);
+
+        let intermediate_reply = p::message(&[
+            p::bytes(10, &p::uint(1, 0)),
+            p::uint(7, 77),
+            p::uint(9, 0),
+            p::uint(12, 888),
+        ])
+        .unwrap();
+
+        for (piece, (expected_offset, expected_end_flag, expect_msg_id, expect_field_18)) in [
+            (0u64, 0u64, false, true),
+            (VOICE_UPLOAD_CHUNK_BYTES as u64, 0u64, true, false),
+            ((2 * VOICE_UPLOAD_CHUNK_BYTES) as u64, 1u64, true, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let p_req = plain.request(&state).unwrap();
+            let q_req = quoted.request(&state).unwrap();
+            assert_eq!(
+                q_req,
+                [&p_req[..], &expected_field_24[..]].concat(),
+                "piece {piece}"
+            );
+            let fields = p::decode(&q_req).unwrap();
+            assert_eq!(p::scalar(&fields, 3).unwrap(), expected_offset);
+            assert_eq!(p::scalar(&fields, 9).unwrap(), expected_end_flag);
+            assert_eq!(p::optional(&fields, 6).unwrap().is_some(), expect_msg_id);
+            assert_eq!(p::optional(&fields, 18).unwrap().is_some(), expect_field_18);
+            assert_eq!(p::data(&fields, 24).unwrap(), quote_xml);
+            if piece < 2 {
+                assert!(plain.accept_reply(&intermediate_reply).unwrap().is_none());
+                assert!(quoted.accept_reply(&intermediate_reply).unwrap().is_none());
+            }
+        }
     }
 }

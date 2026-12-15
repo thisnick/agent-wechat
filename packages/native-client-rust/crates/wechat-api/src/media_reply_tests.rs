@@ -1,6 +1,6 @@
-//! HTTP API tests for quoted photo, video, media-batch and sticker sends:
+//! HTTP API tests for quoted photo, video, voice, media-batch and sticker sends:
 //! scope checks (`send` + `read` when `quote` is set) and `unsupported_quote_send_kind`
-//! refusals on file, voice and other non-quotable send kinds.
+//! refusals on file and other non-quotable send kinds.
 use super::*;
 use axum::body::Body;
 use axum::http::Request;
@@ -117,6 +117,28 @@ async fn quoted_media_batch_and_sticker_sends_require_read_and_send_scopes() {
             }),
         ),
         (
+            "voice",
+            json!({
+                "kind": "voice",
+                "threadId": "peer",
+                "sourceId": "src_1",
+                "standardSourceId": null,
+                "thumbnailSourceId": null,
+                "playSeconds": null,
+                "durationMs": null,
+                "quote": quote,
+            }),
+            json!({
+                "kind": "voice",
+                "threadId": "peer",
+                "sourceId": "src_1",
+                "standardSourceId": null,
+                "thumbnailSourceId": null,
+                "playSeconds": null,
+                "durationMs": null,
+            }),
+        ),
+        (
             "media_batch",
             json!({
                 "kind": "media_batch",
@@ -188,7 +210,6 @@ async fn quote_on_unsupported_send_kinds_returns_declared_error_code() {
 
     for kind in [
         "file",
-        "voice",
         "share",
         "music",
         "contact_card",

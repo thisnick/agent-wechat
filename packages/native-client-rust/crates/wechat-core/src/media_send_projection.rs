@@ -109,8 +109,16 @@ impl Core {
                 .server_id
                 .as_deref()
                 .context(codes::ACCEPTED_VOICE_IDENTITY_MISSING)?;
-            let content =
-                wechat_protocol::media_send::local_voice_xml(part.encoded.len(), part.duration_ms)?;
+            let mut voice_options = wechat_protocol::media_send::MediaSendOptions::new();
+            if index == 0 {
+                if let Some(quote) = plan.media_quote {
+                    voice_options = voice_options.with_quote(quote);
+                }
+            }
+            let content = with_ext_common_info(
+                wechat_protocol::media_send::local_voice_xml(part.encoded.len(), part.duration_ms)?,
+                &voice_options,
+            )?;
             let receipt = format!("media-projection:{id}:{index}");
             let source = self.project_accepted_media(
                 account,

@@ -715,8 +715,8 @@ pub async fn send_with_replay_status(
         None
     };
     let quote = parse_quote_reference(quote_message_id, quote_server_id)?;
-    if quote.is_some() && text.is_none() && image.is_none() && video.is_none() {
-        bail!("quote requires --text, --image or --video");
+    if quote.is_some() && text.is_none() && image.is_none() && video.is_none() && voice.is_none() {
+        bail!("quote requires --text, --image, --video or --voice");
     }
     let inputs = [
         image.map(|p| ("image", p)),

@@ -142,7 +142,7 @@ pub struct MediaSendRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub image_quality: Option<ImageSendQuality>,
-    /// Reply to an earlier saved message in the same chat. Only valid for image and video sends.
+    /// Reply to an earlier saved message in the same chat. Valid for image, video and voice sends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub quote: Option<crate::QuoteSendReference>,

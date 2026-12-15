@@ -256,13 +256,17 @@ pub(super) fn submit(
             encoded,
             duration_ms,
         } => {
-            wechat_protocol::media_send::VoiceUpload::new(
+            let mut upload = wechat_protocol::media_send::VoiceUpload::new(
                 input.destination,
                 input.client_id,
                 input.created_at,
                 duration_ms,
                 encoded,
             )?;
+            if let Some(quote) = input.quote {
+                upload = upload.with_quote(quote);
+            }
+            let _ = upload;
             (
                 34,
                 wechat_protocol::media_send::local_voice_xml(encoded.len(), duration_ms)?,
@@ -279,7 +283,8 @@ pub(super) fn submit(
     }
     if let Some(ext) = options.ext_common_info_xml() {
         ensure!(
-            matches!(input.body, MediaBody::Image(_) | MediaBody::Video { .. }),
+            matches!(input.body, MediaBody::Image(_) | MediaBody::Video { .. })
+                || (matches!(input.body, MediaBody::Voice { .. }) && input.group.is_none()),
             "unsupported_simulator_operation"
         );
         // WeChat stores `<extcommoninfo>` inside `<msg>`, after the media element.

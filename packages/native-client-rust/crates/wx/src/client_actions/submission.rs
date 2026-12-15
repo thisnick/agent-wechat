@@ -131,7 +131,9 @@ pub(super) async fn submit_payload(
     // `original` is recorded and sent. Receipts written before the option
     // existed then still match.
     let image_quality = image_quality.filter(|quality| kind == "image" && quality == "original");
-    let media_quote = matches!(kind, "image" | "video").then_some(quote).flatten();
+    let media_quote = matches!(kind, "image" | "video" | "voice")
+        .then_some(quote)
+        .flatten();
     let (path, mut receipt) = media_receipt(
         config,
         r,
@@ -289,6 +291,22 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("idempotency_conflict"));
+
+        let (_, voice_quoted) = media_receipt(
+            &config,
+            &remote,
+            "filehelper",
+            "voice",
+            "source-sha",
+            "voice-quoted-key",
+            None,
+            None,
+            None,
+            Some(&quote_a),
+        )
+        .unwrap();
+        assert_eq!(voice_quoted["kind"], "voice");
+        assert_eq!(voice_quoted["quote"]["serverId"], "101");
     }
 
     #[test]
@@ -305,5 +323,110 @@ mod tests {
             .unwrap();
         assert_eq!(parsed.message_id, "msg_1");
         assert_eq!(parsed.server_id, "42");
+    }
+
+    #[tokio::test]
+    async fn voice_send_forwards_quote_to_daemon_and_receipt() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut captured_send_body = None;
+            for step in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 4096];
+                let header_end = loop {
+                    let n = socket.read(&mut buf).await.unwrap();
+                    assert!(n > 0);
+                    raw.extend_from_slice(&buf[..n]);
+                    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break pos + 4;
+                    }
+                };
+                let headers = std::str::from_utf8(&raw[..header_end]).unwrap();
+                let content_len = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        k.eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap_or(0);
+                while raw.len() < header_end + content_len {
+                    let n = socket.read(&mut buf).await.unwrap();
+                    assert!(n > 0);
+                    raw.extend_from_slice(&buf[..n]);
+                }
+                let body = &raw[header_end..header_end + content_len];
+                let reply = if step == 0 {
+                    r#"{"id":"src_voice_1"}"#
+                } else {
+                    captured_send_body = Some(serde_json::from_slice::<Value>(body).unwrap());
+                    r#"{"id":"job_voice_1","kind":"send","state":"queued"}"#
+                };
+                let resp = format!(
+                    "HTTP/1.1 202 Accepted\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+                socket.write_all(resp.as_bytes()).await.unwrap();
+            }
+            captured_send_body.unwrap()
+        });
+
+        let temp = tempfile::tempdir().unwrap();
+        let voice_path = temp.path().join("note.wav");
+        std::fs::write(&voice_path, b"synthetic-voice-bytes").unwrap();
+        let remote = Remote::from_parts(
+            reqwest::Client::new(),
+            reqwest::Url::parse(&format!("http://{addr}/")).unwrap(),
+            "synthetic-token",
+            Some("synthetic".into()),
+        );
+        let config = settings::File {
+            path: temp.path().join("client.toml"),
+            settings: Default::default(),
+        };
+        let result = send(
+            &remote,
+            &config,
+            "filehelper".into(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("msg_quoted".into()),
+            Some("9000000000000000101".into()),
+            vec![],
+            false,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(voice_path),
+            Some("voice-quote-cli-key".into()),
+            true,
+            0,
+        )
+        .await
+        .unwrap();
+        let sent_body = server.await.unwrap();
+        assert_eq!(result["id"], "job_voice_1");
+        assert_eq!(
+            sent_body,
+            json!({
+                "threadId": "filehelper",
+                "kind": "voice",
+                "sourceId": "src_voice_1",
+                "quote": {
+                    "messageId": "msg_quoted",
+                    "serverId": "9000000000000000101",
+                }
+            })
+        );
     }
 }

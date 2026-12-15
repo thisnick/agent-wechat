@@ -1044,28 +1044,26 @@ async fn media_reply_refuses_unsupported_kinds_and_invalid_or_recalled_targets()
         .upload_source("one", "photo.png", "image/png", &png(32))
         .unwrap();
 
-    // File and voice sends refuse quotes with UNSUPPORTED_QUOTE_SEND_KIND.
-    for (idx, kind) in [MediaKind::File, MediaKind::Voice].into_iter().enumerate() {
-        let err = core
-            .send_media(
-                "one",
-                &format!("refuse-kind-{idx}"),
-                MediaSendRequest {
-                    thread_id: PEER.into(),
-                    kind,
-                    source_id: file_src.id.clone(),
-                    standard_source_id: None,
-                    thumbnail_source_id: None,
-                    play_seconds: None,
-                    duration_ms: None,
-                    video_quality: None,
-                    image_quality: None,
-                    quote: Some(target.clone()),
-                },
-            )
-            .unwrap_err();
-        assert!(codes::UNSUPPORTED_QUOTE_SEND_KIND.is_in(&err), "{err:#}");
-    }
+    // File sends refuse quotes with UNSUPPORTED_QUOTE_SEND_KIND.
+    let err = core
+        .send_media(
+            "one",
+            "refuse-kind-file",
+            MediaSendRequest {
+                thread_id: PEER.into(),
+                kind: MediaKind::File,
+                source_id: file_src.id.clone(),
+                standard_source_id: None,
+                thumbnail_source_id: None,
+                play_seconds: None,
+                duration_ms: None,
+                video_quality: None,
+                image_quality: None,
+                quote: Some(target.clone()),
+            },
+        )
+        .unwrap_err();
+    assert!(codes::UNSUPPORTED_QUOTE_SEND_KIND.is_in(&err), "{err:#}");
 
     let send_photo_with = |key: &str, quote: QuoteSendReference| {
         core.send_media(
@@ -1466,3 +1464,6 @@ async fn media_reply_refuses_announcement_and_invalid_create_time() {
     let err = send_with("refuse-overflow-time", overflow_time);
     assert!(codes::QUOTE_CONTENT_UNAVAILABLE.is_in(&err), "{err:#}");
 }
+
+#[path = "media_voice_reply_tests.rs"]
+mod voice_reply_tests;

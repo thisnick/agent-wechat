@@ -26,7 +26,7 @@ test("media batches post one media_batch send with the caller's key", async () =
   assert.throws(() => client.sendMediaBatch("a", { threadId: "peer", items }, ""), /idempotency key/);
 });
 
-test("photo, video, media batch and sticker sends forward optional quote references", async () => {
+test("photo, video, voice, media batch and sticker sends forward optional quote references", async () => {
   const sent = [];
   const client = new NativeWeChatClient({
     ...options,
@@ -50,6 +50,20 @@ test("photo, video, media batch and sticker sends forward optional quote referen
       quote,
     },
     "img-q",
+  );
+  await client.sendMedia(
+    "a",
+    {
+      threadId: "peer",
+      kind: "voice",
+      sourceId: "src-voice",
+      standardSourceId: null,
+      thumbnailSourceId: null,
+      playSeconds: null,
+      durationMs: null,
+      quote,
+    },
+    "voice-q",
   );
   await client.sendMediaBatch(
     "a",
@@ -79,6 +93,7 @@ test("photo, video, media batch and sticker sends forward optional quote referen
     sent.map((entry) => ({ key: entry.key, kind: entry.body.kind, quote: entry.body.quote })),
     [
       { key: "img-q", kind: "image", quote },
+      { key: "voice-q", kind: "voice", quote },
       { key: "batch-q", kind: "media_batch", quote },
       { key: "sticker-q", kind: "sticker", quote },
     ],
