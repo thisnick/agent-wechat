@@ -15,7 +15,7 @@ This thread is the **monitor**: you spin up one thread per PR immediately, colle
 
 Do a lightweight metadata pass only (`gh pr view` / `gh pr list`: number, title, author, head/base branch, `maintainerCanModify`, changed files, whether a Claude review exists, and obvious file overlaps or stacking between PRs). **Do not read full diffs or write a batch code review in this thread.**
 
-Confirm PR-thread model availability via `orchestrator_capabilities` first. Launch one top-level thread per PR on Claude Opus (`claudeAgent` / `claude-opus-5-5`, effort `xhigh`) unless the maintainer names another model; if unavailable, say so and don't substitute unasked. (Gemini 4 Neon for static analysis/RE is checked only when a PR thread actually delegates it.)
+Launch one top-level thread per PR inheriting this thread's model and settings (omit `modelSelection` in `t3_thread_launch`). If the maintainer explicitly names a different model, confirm availability via `orchestrator_capabilities` first and don't substitute unasked. (Gemini 4 Neon for static analysis/RE is checked only when a PR thread actually delegates it.)
 
 Fetch fresh base refs first (`git fetch origin main`, plus any non-`main` base branches used by stacked PRs in the batch), then for each PR:
 
