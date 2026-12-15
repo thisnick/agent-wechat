@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createNativeStickerTools } from "./native-sticker-tool.ts";
-function fixture(extra: Record<string, unknown> = {}) {
+function fixture(extra: Record<string, unknown> = {}, prepared = { bytes: Buffer.from("GIF89a synthetic"), mime: "image/gif" }) {
   const cfg: any = {
     channels: {
       "agent-wechat": {
@@ -11,8 +11,7 @@ function fixture(extra: Record<string, unknown> = {}) {
     },
   };
   const context: any = { senderIsOwner: true, getRuntimeConfig: () => cfg, assertInvocationCurrent: () => {}, ...extra };
-  const png = Buffer.from("89504e470d0a1a0a", "hex"),
-    gif = Buffer.from("GIF89a synthetic");
+  const png = Buffer.from("89504e470d0a1a0a", "hex");
   const asset = (id: string, bytes: Buffer, mime: string) => ({
     id,
     accountId: "a",
@@ -22,7 +21,7 @@ function fixture(extra: Record<string, unknown> = {}) {
     byteLength: bytes.length,
     contentType: mime,
   });
-  const original = asset("original", gif, "image/gif"),
+  const original = asset("original", prepared.bytes, prepared.mime),
     sheet = asset("sheet", png, "image/png");
   const client: any = {
     customStickers: async () => ({ items: [], revision: "revision", freshness: "profile" }),
@@ -34,8 +33,8 @@ function fixture(extra: Record<string, unknown> = {}) {
       result: { id: "prep", original, contactSheet: sheet, width: 2, height: 2, durationMs: 100, transformations: [] },
     }),
     mediaContent: async (_account: string, id: string) => ({
-      bytes: id === "original" ? gif : png,
-      contentType: id === "original" ? "image/gif" : "image/png",
+      bytes: id === "original" ? prepared.bytes : png,
+      contentType: id === "original" ? prepared.mime : "image/png",
     }),
   };
   const writes: unknown[] = [];
@@ -62,6 +61,28 @@ test("original export publishes verified GIF bytes to execution workspace, not a
   assert.equal(result.details.contentType, "image/gif");
   assert.equal((f.writes[0] as any).bytes.toString(), "GIF89a synthetic");
   await assert.rejects(f.run({ action: "download", preparationId: "prep", output: "wrong.png" }));
+});
+test("prepared PNG downloads keep the original bytes and require a matching extension, MIME and signature", async () => {
+  const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  const f = fixture({}, { bytes, mime: "image/png" });
+  const request = { action: "download", preparationId: "prep", output: "stickers/chosen.png" };
+  const result = await f.run(request);
+  assert.deepEqual(f.writes, [{ path: request.output, bytes }]);
+  assert.deepEqual(result.details, {
+    state: "available",
+    path: request.output,
+    contentType: "image/png",
+    byteLength: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    preparationId: "prep",
+  });
+  await assert.rejects(f.run({ ...request, output: "wrong.gif" }), /extension/);
+  f.client.mediaContent = async () => ({ bytes, contentType: "image/gif" });
+  await assert.rejects(f.run(request), /integrity/);
+  assert.equal(f.writes.length, 1);
+  const invalid = fixture({}, { bytes: Buffer.from("GIF89a synthetic"), mime: "image/png" });
+  await assert.rejects(invalid.run(request), /format/);
+  assert.equal(invalid.writes.length, 0);
 });
 test("hash failures and stale ownership never deliver a preview or export", async () => {
   const f = fixture();

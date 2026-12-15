@@ -78,7 +78,7 @@ pub struct StickerTrim {
 }
 /// Validated GIF or PNG plus PNG images suitable for visual model input.
 pub struct PreparedStickerImage {
-    /// Original GIF or static PNG when already compliant, otherwise the encoded GIF output.
+    /// Original bytes for compliant GIFs and static PNGs, otherwise re-encoded PNG or GIF bytes.
     pub bytes: Vec<u8>,
     /// PNG containing the first displayed frame, at most 240 pixels on its longest edge.
     pub preview: Vec<u8>,
@@ -145,6 +145,42 @@ fn trim_timeline(delays: &[u64], trim: &StickerTrim) -> Result<Vec<(usize, u64)>
     Ok(retained)
 }
 
+fn prepare_static_png(
+    bytes: &[u8],
+    source: crate::ImageInspection,
+    edge: u32,
+    resize: bool,
+) -> Result<PreparedStickerImage> {
+    let mut pixels = image::load_from_memory(bytes)?.into_rgba8();
+    let mut transformations = Vec::new();
+    if resize {
+        pixels = contain(&pixels, edge);
+        transformations.push("resize_contain".into());
+    }
+    let preview = png(contain(&pixels, PREVIEW_EDGE))?;
+    let (bytes, inspection) = if resize || bytes.len() > MAX_STICKER_BYTES {
+        let encoded = png(pixels)?;
+        // Refuse oversized output instead of reducing alpha to GIF transparency.
+        ensure!(
+            encoded.len() <= MAX_STICKER_BYTES,
+            "sticker_output_size_limit"
+        );
+        transformations.push("encode_png".into());
+        let inspection = crate::inspect_image(&encoded)?;
+        (encoded, inspection)
+    } else {
+        (bytes.to_vec(), source)
+    };
+    Ok(PreparedStickerImage {
+        bytes,
+        preview: preview.clone(),
+        contact_sheet: preview,
+        inspection,
+        duration_ms: 0,
+        transformations,
+    })
+}
+
 /// Convert a bounded still image or GIF into a validated sticker. Inputs within
 /// [`MAX_STICKER_EDGE`] keep their size; larger ones need `fit` or `max_edge`.
 /// A trim is applied before the frame and duration limits, which fail rather
@@ -193,6 +229,9 @@ pub(crate) fn prepare_inspected_sticker(
         }
     };
     let edge = options.resize_edge()?.unwrap_or(MAX_STICKER_EDGE);
+    if allow_png && is_png {
+        return prepare_static_png(bytes, source, edge, resize);
+    }
     let (delays, repeat) = if is_gif {
         gif_timeline(bytes)?
     } else {
@@ -218,10 +257,8 @@ pub(crate) fn prepare_inspected_sticker(
     if resize {
         transformations.push("resize_contain".into());
     }
-    let preserve = (is_gif || (allow_png && is_png && bytes.len() <= MAX_STICKER_BYTES))
-        && !resize
-        && options.trim.is_none();
-    if !is_gif && !preserve {
+    let preserve = is_gif && !resize && options.trim.is_none();
+    if !is_gif {
         transformations.push("encode_gif".into());
     }
     let samples = retained.len().min(6);
@@ -572,22 +609,49 @@ mod tests {
 
     #[test]
     fn large_png_requires_fit_and_reencodes_after_resize() {
-        let bytes = png(RgbaImage::new(1100, 550)).unwrap();
+        let alpha = [0, 1, 64, 127, 128, 255];
+        let pixels = RgbaImage::from_fn(1200, 600, |x, _| {
+            image::Rgba([64, 128, 192, alpha[(x / 200) as usize]])
+        });
+        let bytes = png(pixels).unwrap();
         let error = prepare_sticker_image(&bytes, &Default::default())
             .err()
             .unwrap();
         assert_eq!(error.to_string(), "sticker_adjustment_required");
-        let options = StickerImageOptions {
-            fit: true,
-            ..Default::default()
-        };
-        let result = prepare_sticker_image(&bytes, &options).unwrap();
-        assert_eq!(
-            (result.inspection.width, result.inspection.height),
-            (1024, 512)
-        );
-        assert_eq!(result.inspection.content_type, "image/gif");
-        assert_eq!(result.transformations, ["resize_contain", "encode_gif"]);
+        for (fit, max_edge, width) in [(true, None, 1024), (false, Some(300), 300)] {
+            let options = StickerImageOptions {
+                fit,
+                max_edge,
+                ..Default::default()
+            };
+            let result = prepare_sticker_image(&bytes, &options).unwrap();
+            assert_eq!(result.inspection.content_type, "image/png");
+            assert_eq!(result.transformations, ["resize_contain", "encode_png"]);
+            let decoded = image::load_from_memory(&result.bytes).unwrap().to_rgba8();
+            assert_eq!(decoded.dimensions(), (width, width / 2));
+            // Sample inside each band, away from the resampling filter's edges.
+            for (band, expected) in alpha.into_iter().enumerate() {
+                let x = (2 * band as u32 + 1) * width / 12;
+                assert_eq!(decoded.get_pixel(x, width / 4)[3], expected);
+            }
+        }
+    }
+
+    #[test]
+    fn oversized_png_output_is_refused_without_quantizing_alpha() {
+        let mut seed = 42u32;
+        let pixels = RgbaImage::from_fn(600, 600, |_, _| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            image::Rgba(seed.to_le_bytes())
+        });
+        let bytes = png(pixels).unwrap();
+        assert!(bytes.len() > MAX_STICKER_BYTES);
+        let error = prepare_sticker_image(&bytes, &Default::default())
+            .err()
+            .unwrap();
+        assert_eq!(error.to_string(), "sticker_output_size_limit");
     }
 
     #[test]

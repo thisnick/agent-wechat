@@ -19,7 +19,7 @@ field wechat_media::ImageInspection::content_type | alloc::string::String | MISS
 field wechat_media::ImageInspection::frames | u32 | MISSING DOC
 field wechat_media::ImageInspection::height | u32 | MISSING DOC
 field wechat_media::ImageInspection::width | u32 | MISSING DOC
-field wechat_media::PreparedStickerImage::bytes | alloc::vec::Vec<u8> | Original GIF or static PNG when already compliant, otherwise the encoded GIF output.
+field wechat_media::PreparedStickerImage::bytes | alloc::vec::Vec<u8> | Original bytes for compliant GIFs and static PNGs, otherwise re-encoded PNG or GIF bytes.
 field wechat_media::PreparedStickerImage::contact_sheet | alloc::vec::Vec<u8> | PNG contact sheet sampling up to six displayed frames, each at most 240 pixels.
 field wechat_media::PreparedStickerImage::duration_ms | u64 | Sum of retained frame delays, in milliseconds.
 field wechat_media::PreparedStickerImage::inspection | wechat_media::image::ImageInspection | Validated output dimensions and animation information.
