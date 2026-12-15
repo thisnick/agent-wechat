@@ -23,6 +23,8 @@ pub(crate) struct RenewedSession {
     accepted: bool,
 }
 
+const RETRY_SECS: i64 = 10 * 60;
+
 struct Renewal {
     outcome: RenewalOutcome,
     /// The code WeChat answered the renewal with, when it rejected it.
@@ -174,30 +176,27 @@ impl Core {
     }
 
     pub(super) fn last_session_renew_at(&self, account: &str) -> Result<Option<i64>> {
-        self.store
-            .runtime(account, "last-session-renew-at")?
-            .map(|bytes| Ok(std::str::from_utf8(&bytes)?.parse()?))
-            .transpose()
+        let value = self.store.runtime(account, "last-session-renew-at")?;
+        Ok(value.and_then(|bytes| std::str::from_utf8(&bytes).ok()?.parse().ok()))
     }
 
     pub(super) async fn maybe_proactive_renew_session(
         &self,
         account: &str,
         last_renewal: &mut Option<i64>,
+        interval: i64,
     ) -> Result<()> {
-        let interval = std::env::var("AGENT_WECHAT_PROACTIVE_RENEW_SECS")
-            .ok()
-            .and_then(|s| s.trim().parse().ok())
-            .unwrap_or(24 * 60 * 60);
         // Idle worker passes use the cached timestamp. At the deadline, recheck
         // under the account lock in case a login or a rejection renewed it.
         let now = wechat_store::unix_seconds();
         if interval <= 0 || last_renewal.is_some_and(|last| now.saturating_sub(last) < interval) {
             return Ok(());
         }
-        let outcome = self.renew_if_due(account, now, interval).await;
+        // Even a store failure must not make every subsequent tick try again.
+        *last_renewal = Some(now.saturating_sub(interval).saturating_add(RETRY_SECS));
+        self.renew_if_due(account, now, interval).await?;
         *last_renewal = self.last_session_renew_at(account)?;
-        outcome.map(|_| ())
+        Ok(())
     }
 
     async fn renew_if_due(&self, account: &str, now: i64, interval: i64) -> Result<bool> {
@@ -237,26 +236,17 @@ impl Core {
         {
             return Ok(false);
         }
-        if renewal.outcome == RenewalOutcome::Rejected {
-            self.logout_local(account)?;
-            self.store.append_event(
-                account,
-                &AccountConnectionEvent {
-                    authentication: Some("logged_out".into()),
-                    renewal: Some(RenewalReport {
-                        outcome: renewal.outcome,
-                        service_code: renewal.service_code,
-                    }),
-                    service_code: Some(renewal.service_code),
-                    source: Some("proactive".into()),
-                    state: ConnectionState::AuthRequired,
-                },
-            )?;
-            bail!(codes::AUTH_REQUIRED);
-        }
-        // A transport failure does not invalidate a working session.
-        self.record_session_renewed_at(account, now.saturating_sub(interval).saturating_add(600))?;
-        bail!("proactive session renewal failed: {:?}", renewal.outcome)
+        // Only a rejected business request can establish that the active session
+        // has lapsed. A refused scheduled renewal leaves it usable.
+        self.record_session_renewed_at(
+            account,
+            now.saturating_sub(interval).saturating_add(RETRY_SECS),
+        )?;
+        bail!(
+            "scheduled renewal failed: {:?}, service code {:?}",
+            renewal.outcome,
+            renewal.service_code
+        )
     }
 
     /// Ask WeChat once for a new session with the saved credentials. WeChat

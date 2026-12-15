@@ -27,6 +27,16 @@ impl crate::upstream::Upstream for Renewals {
     fn kind(&self) -> crate::upstream::UpstreamKind {
         crate::upstream::UpstreamKind::Native
     }
+    fn heartbeat(
+        &self,
+        _: &mut AccountState,
+        _: &[u8],
+    ) -> Result<wechat_protocol::wire::Heartbeat> {
+        Ok(wechat_protocol::wire::Heartbeat {
+            next_interval: 30,
+            selector: 0,
+        })
+    }
     fn renew_session(&self, state: &AccountState, _: &str) -> Result<AccountState> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
         match self.reply {
@@ -548,16 +558,63 @@ async fn proactive_renewal_backs_off_without_signing_out() {
 }
 
 #[tokio::test]
-async fn proactive_rejection_signs_out_only_the_current_session() {
-    let (_directory, core, _) = renewable(Reply::Code(-100));
+async fn proactive_rejection_keeps_the_session_and_backs_off() {
+    let (_directory, core, upstream) = renewable(Reply::Code(-100));
+    let before = core.session_fence("one").unwrap();
     core.record_session_renewed_at("one", 0).unwrap();
     let error = core.renew_if_due("one", 60, 60).await.unwrap_err();
+    assert!(!authentication_required(&error));
+    assert!(!core.renew_if_due("one", 659, 60).await.unwrap());
+    assert!(core.renew_if_due("one", 660, 60).await.is_err());
+    assert_eq!(upstream.calls.load(Ordering::SeqCst), 2);
+    assert!(before == core.session_fence("one").unwrap());
+    assert!(core.store.runtime("one", "logged-out").unwrap().is_none());
+    let error = reject(&core, "polling", wechat_protocol::Service::Heartbeat).await;
     assert!(authentication_required(&error));
-    assert_eq!(last_connection_event(&core)["renewal"]["serviceCode"], -100);
     assert!(core.store.runtime("one", "logged-out").unwrap().is_some());
+}
 
+#[tokio::test]
+async fn proactive_failure_preserves_disconnect() {
     let (_directory, core, _) = renewable(Reply::DisconnectedMeanwhile);
     core.record_session_renewed_at("one", 0).unwrap();
     assert!(!core.renew_if_due("one", 60, 60).await.unwrap());
     assert!(core.store.runtime("one", "logged-out").unwrap().is_none());
+}
+
+#[tokio::test]
+async fn proactive_failure_still_polls_without_reporting_a_connection_failure() {
+    let (_directory, core, upstream) = renewable(Reply::Code(-100));
+    let state = core.account_state("one").unwrap();
+    core.test_managed_profile("one", &state).unwrap();
+    core.store
+        .put_runtime("one", "history-caught-up", b"1")
+        .unwrap();
+    core.record_session_renewed_at("one", 0).unwrap();
+    let mut schedule = super::super::worker_loop::WorkerSchedule::new(&core, "one").unwrap();
+    schedule.renewal_interval = 60;
+    assert!(core.worker_pass("one", &mut schedule, &Instant::now).await);
+    assert_eq!(schedule.delay, 30);
+    assert_eq!(upstream.calls.load(Ordering::SeqCst), 1);
+    assert!(!core
+        .store
+        .events("one", 0, 200)
+        .unwrap()
+        .iter()
+        .any(|event| event.kind == "account.connection"
+            && event.data["state"] == "connection_unavailable"));
+}
+
+#[tokio::test]
+async fn malformed_renewal_time_restarts_the_interval() {
+    let (_directory, core, upstream) = renewable(Reply::NewSession);
+    for value in [b"invalid".as_slice(), &[0xff]] {
+        core.store
+            .put_runtime("one", "last-session-renew-at", value)
+            .unwrap();
+        super::super::worker_loop::WorkerSchedule::new(&core, "one").unwrap();
+        assert!(!core.renew_if_due("one", 100, 60).await.unwrap());
+        assert_eq!(core.last_session_renew_at("one").unwrap(), Some(100));
+    }
+    assert_eq!(upstream.calls.load(Ordering::SeqCst), 0);
 }

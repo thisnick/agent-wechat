@@ -49,6 +49,7 @@ pub(super) struct WorkerSchedule {
     pub(super) delay: u64,
     next_poll_heartbeat: Option<Instant>,
     last_renewal: Option<i64>,
+    pub(super) renewal_interval: i64,
 }
 
 impl WorkerSchedule {
@@ -57,6 +58,10 @@ impl WorkerSchedule {
             delay: 1,
             next_poll_heartbeat: None,
             last_renewal: core.last_session_renew_at(account)?,
+            renewal_interval: std::env::var("AGENT_WECHAT_PROACTIVE_RENEW_SECS")
+                .ok()
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(24 * 60 * 60),
         })
     }
 }
@@ -122,14 +127,20 @@ impl Core {
             return true;
         }
         let _ = self.recover_read_projections(account).await;
-        let allow_poll_heartbeat = poll_heartbeat_due(schedule.next_poll_heartbeat, now());
-        match async {
-            self.maybe_proactive_renew_session(account, &mut schedule.last_renewal)
-                .await?;
-            self.tick_with_poll_heartbeat(account, allow_poll_heartbeat)
-                .await
+        if let Err(error) = self
+            .maybe_proactive_renew_session(
+                account,
+                &mut schedule.last_renewal,
+                schedule.renewal_interval,
+            )
+            .await
+        {
+            eprintln!("Scheduled session renewal deferred: {error}");
         }
-        .await
+        let allow_poll_heartbeat = poll_heartbeat_due(schedule.next_poll_heartbeat, now());
+        match self
+            .tick_with_poll_heartbeat(account, allow_poll_heartbeat)
+            .await
         {
             Ok(outcome) => {
                 let (delay, deadline) =

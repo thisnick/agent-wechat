@@ -80,11 +80,12 @@ State: removed
 
 Removing the selected entry clears the active server selection. Token files and registered local profiles are retained.
 
-## Installer
+## Installer and daemon environment
 
 | Environment variable | Effect |
 | --- | --- |
 | `AGENT_WECHAT_NATIVE_BINARY` | Use this `wx` binary instead of downloading one |
 | `AGENT_WECHAT_NATIVE_ARTIFACT_DIR` | Install from local release files (offline) |
 | `AGENT_WECHAT_SKIP_NATIVE_INSTALL=1` | Skip the download during `npm install` |
+| `AGENT_WECHAT_PROACTIVE_RENEW_SECS` | Seconds between automatic session renewals (default `86400`). Set to `0` to disable scheduled renewal. If renewal fails or is refused, the daemon keeps the account signed in and retries after 10 minutes. |
 | `TMPDIR` | Where the daemon puts temporary database snapshots |
