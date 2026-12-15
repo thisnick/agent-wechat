@@ -24,7 +24,7 @@ async fn sticker_records_keep_one_header_and_the_next_command_in_sync() {
     ] {
         let (mut session, written) = fixture();
         let payload: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
-        session.send_sticker_records(9, &payload).await.unwrap();
+        session.send_sticker_records(68, 9, &payload).await.unwrap();
         session.send_application(6, 10, &[]).await.unwrap();
         let bytes = written.lock().unwrap();
         let mut cursor = Cursor::new(&bytes);
@@ -70,13 +70,13 @@ async fn oversized_or_exhausted_send_writes_nothing() {
         .await
         .is_err());
     assert!(session
-        .send_sticker_records(9, &vec![1; 144 * 1024 + 1])
+        .send_sticker_records(68, 9, &vec![1; 144 * 1024 + 1])
         .await
         .is_err());
     assert_eq!(session.core.outgoing, 3);
     session.core.outgoing = u64::MAX - 1;
     assert!(session
-        .send_sticker_records(9, &vec![1; 65504])
+        .send_sticker_records(68, 9, &vec![1; 65504])
         .await
         .is_err());
     assert_eq!(session.core.outgoing, u64::MAX - 1);

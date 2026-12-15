@@ -15,6 +15,15 @@ const NOOP_SEQUENCE: u32 = u32::MAX;
 const KEEPALIVE_INTERVAL_MS: u64 = 30_000;
 const KEEPALIVE_TIMEOUT_MS: u64 = 15_000;
 
+/// How `rpc` writes its request packet.
+#[derive(Clone, Copy)]
+enum Framing {
+    /// One MMTLS record. A larger packet is refused before anything is written.
+    OneRecord,
+    /// A sticker piece, which may span consecutive records.
+    StickerRecords,
+}
+
 /// Push command announcing a Favorites change. The official client syncs
 /// tags, then items, then details after every one, so every notice is kept
 /// whatever its payload holds. A four-byte payload is read as the notice's
@@ -300,20 +309,24 @@ impl AsyncConnection {
         cgi: u16,
         command: u32,
         plain: &[u8],
+        framing: Framing,
         before_submit: impl FnOnce() -> Result<()>,
     ) -> Result<Vec<u8>> {
         self.keepalive().await?;
         let sequence = next_sequence(&mut self.sequence)?;
         let packet = AuthenticatedPacket::prepare(state, cgi, plain)?;
         before_submit()?;
-        if (cgi, command) == (175, 68) {
-            self.session
-                .send_sticker_records(sequence, &packet.packet)
-                .await?;
-        } else {
-            self.session
-                .send_application(command, sequence, &packet.packet)
-                .await?;
+        match framing {
+            Framing::OneRecord => {
+                self.session
+                    .send_application(command, sequence, &packet.packet)
+                    .await?;
+            }
+            Framing::StickerRecords => {
+                self.session
+                    .send_sticker_records(command, sequence, &packet.packet)
+                    .await?;
+            }
         }
         let timeout_ms = u64::try_from(self.timeout.as_millis())
             .unwrap_or(u64::MAX)
@@ -353,7 +366,11 @@ impl AsyncConnection {
     ) -> Result<wire::Heartbeat> {
         let now_secs = self.clock.unix_time_secs()?;
         let request = wire::heartbeat_request_at(state, cursor, now_secs)?;
-        wire::decode_heartbeat(&self.rpc(state, 518, 238, &request, before_submit).await?)
+        wire::decode_heartbeat(
+            &self
+                .rpc(state, 518, 238, &request, Framing::OneRecord, before_submit)
+                .await?,
+        )
     }
 
     pub(crate) async fn sticker_chunk_guarded(
@@ -364,7 +381,15 @@ impl AsyncConnection {
         before_submit: impl FnOnce() -> Result<()>,
     ) -> Result<Vec<u8>> {
         let request = crate::sticker_send::sized_request(state, chunk, size)?;
-        self.rpc(state, 175, 68, &request, before_submit).await
+        self.rpc(
+            state,
+            175,
+            68,
+            &request,
+            Framing::StickerRecords,
+            before_submit,
+        )
+        .await
     }
 
     pub(crate) async fn send_one_way_guarded(
@@ -393,7 +418,9 @@ impl AsyncConnection {
         let sent = if cursor.is_empty() { &[0][..] } else { cursor };
         let request = wire::sync_request(sent, &state.device.device_type, scene)?;
         wire::decode_sync(
-            &self.rpc(state, 138, 121, &request, before_submit).await?,
+            &self
+                .rpc(state, 138, 121, &request, Framing::OneRecord, before_submit)
+                .await?,
             cursor,
         )
     }

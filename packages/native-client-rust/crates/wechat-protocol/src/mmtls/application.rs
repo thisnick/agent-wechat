@@ -23,13 +23,18 @@ impl SessionCore {
 
     // One command and application sequence, with a distinct nonce for every record.
     // Reserve the entire counter range before the first byte reaches the stream.
-    fn seal_sticker_records(&mut self, sequence: u32, payload: &[u8]) -> Result<Vec<u8>> {
+    fn seal_sticker_records(
+        &mut self,
+        command: u32,
+        sequence: u32,
+        payload: &[u8],
+    ) -> Result<Vec<u8>> {
         // Bound the authenticated packet including the business header and encryption overhead.
         ensure!(
             payload.len() <= crate::sticker_send::StickerChunkSize::LongLink.bytes() + 16 * 1024,
             "Sticker packet too large"
         );
-        let envelope = longlink_envelope(68, sequence, payload)?;
+        let envelope = longlink_envelope(command, sequence, payload)?;
         let records = envelope.chunks(MAX_RECORD_PLAINTEXT);
         let next = self
             .outgoing
@@ -53,13 +58,14 @@ impl SessionCore {
 impl AsyncSession {
     pub(crate) async fn send_sticker_records(
         &mut self,
+        command: u32,
         sequence: u32,
         payload: &[u8],
     ) -> Result<()> {
         if payload.len() <= MAX_RECORD_PLAINTEXT - 16 {
-            return self.send_application(68, sequence, payload).await;
+            return self.send_application(command, sequence, payload).await;
         }
-        let bytes = self.core.seal_sticker_records(sequence, payload)?;
+        let bytes = self.core.seal_sticker_records(command, sequence, payload)?;
         self.stream.write_all(&bytes, self.timeout).await
     }
 }

@@ -723,7 +723,9 @@ mod tests {
             fn send_sticker_chunk(
                 &mut self,
                 chunk: &wire::StickerSendChunk<'_>,
+                size: wire::StickerChunkSize,
             ) -> Result<Vec<u8>> {
+                assert_eq!(size, wire::StickerChunkSize::LongLink);
                 assert_eq!(chunk.offset, 0);
                 sticker_reply(chunk, if chunk.probe { 0 } else { 128 * 1024 })
             }
@@ -797,7 +799,10 @@ mod tests {
                                 registration.mailbox.close();
                                 done = true;
                             }
-                            push.send_sticker_chunk(&piece.borrowed())
+                            push.send_sticker_chunk(
+                                &piece.borrowed(),
+                                registration.mailbox.sticker_chunk_size,
+                            )
                         });
                         std::thread::sleep(std::time::Duration::from_millis(1));
                     }

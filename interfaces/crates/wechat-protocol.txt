@@ -233,7 +233,7 @@ enum wechat_protocol::payments::TransferAction | enum | What to do with a receiv
 enum wechat_protocol::payments::TransferState | enum | A transfer's status in a query reply's `trans_status`.
 enum wechat_protocol::protobuf::Value | enum | MISSING DOC
 enum wechat_protocol::sticker_packs::StickerPackFeed | enum | Feed selected by the supported Linux pack-list producer.
-enum wechat_protocol::sticker_send::StickerChunkSize | enum | Per-request limit shared by sticker encoding and acknowledgement validation.
+enum wechat_protocol::sticker_send::StickerChunkSize | #[non_exhaustive] enum | Per-request limit shared by sticker encoding and acknowledgement validation.
 enum wechat_protocol::transport::DestinationPolicy | #[non_exhaustive] enum | Which network addresses a [`NativeHttpTransport`] may connect to.
 enum wechat_protocol::transport::HttpMethod | enum | HTTP request method supported by protocol and media exchanges.
 enum wechat_protocol::transport::ReadOutcome | enum | Result of a bounded [`AsyncByteStream::read`] call.

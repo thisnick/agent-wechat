@@ -460,7 +460,8 @@ fn poll_with_long_link(
     };
     let deadline = Instant::now() + timeout;
     loop {
-        mailbox.run(|chunk| connection.send_sticker_chunk(&chunk.borrowed()));
+        let size = mailbox.sticker_chunk_size;
+        mailbox.run(|chunk| connection.send_sticker_chunk(&chunk.borrowed(), size));
         mailbox.run_typing(|frame| {
             connection.send_typing(frame.status, &frame.receiver, &frame.ticket)
         })?;

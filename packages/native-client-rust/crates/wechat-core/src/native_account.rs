@@ -884,8 +884,8 @@ impl crate::upstream::PushConnection for BoundPush {
     fn send_sticker_chunk(
         &mut self,
         chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>,
+        size: wechat_protocol::sticker_send::StickerChunkSize,
     ) -> Result<Vec<u8>> {
-        let size = self.sticker_chunk_size();
         let reply = block_on(
             self.connection
                 .send_sticker_chunk_raw_with_size(chunk, size),
