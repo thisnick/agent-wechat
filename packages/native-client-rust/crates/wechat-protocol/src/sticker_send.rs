@@ -290,7 +290,8 @@ mod tests {
                 offset: 0,
                 probe: true,
             };
-            let encoded = sticker_send_body(&base, &chunk, StickerChunkSize::Standard, None).unwrap();
+            let encoded =
+                sticker_send_body(&base, &chunk, StickerChunkSize::Standard, None).unwrap();
             let outer = p::decode(&encoded).unwrap();
             let item = p::decode(p::data(&outer, 3).unwrap()).unwrap();
             assert_eq!(p::scalar(&item, 5).unwrap(), expected_type as u64);

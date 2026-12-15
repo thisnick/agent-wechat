@@ -693,6 +693,34 @@ async fn media_batch_attaches_quote_only_to_first_item_and_combines_with_media_g
     assert_eq!(submissions[4].quote, None);
 }
 
+/// A push session whose long link carries sticker pieces at the standard size.
+/// The test thread answers each piece from the mailbox itself, so nothing else
+/// on it is called.
+struct MailboxPush;
+impl crate::upstream::PushConnection for MailboxPush {
+    fn heartbeat(
+        &mut self,
+        _: &mut wechat_protocol::AccountState,
+        _: &[u8],
+    ) -> anyhow::Result<wechat_protocol::wire::Heartbeat> {
+        unreachable!()
+    }
+    fn sync(
+        &mut self,
+        _: &mut wechat_protocol::AccountState,
+        _: &[u8],
+        _: u32,
+    ) -> anyhow::Result<wechat_protocol::wire::SyncBatch> {
+        unreachable!()
+    }
+    fn poll(&mut self, _: Duration) -> anyhow::Result<Option<wechat_protocol::push::Notification>> {
+        unreachable!()
+    }
+    fn sends_sticker_chunks(&self) -> bool {
+        true
+    }
+}
+
 #[tokio::test]
 async fn sticker_reply_carries_quote_on_every_longlink_chunk_and_in_projected_xml() {
     let (_dir, core, _upstream) = managed_reply_core();
@@ -738,7 +766,7 @@ async fn sticker_reply_carries_quote_on_every_longlink_chunk_and_in_projected_xm
     .unwrap();
 
     // Register a long-link mailbox so perform_sticker_send sends probe + continuation through it.
-    let registration = core.open_long_link("one").unwrap();
+    let registration = core.open_long_link("one", &MailboxPush).unwrap();
     let mailbox = registration.mailbox.clone();
     type RecordedChunk = (bool, u32, Option<MediaQuote>);
     let recorded_chunks: Arc<Mutex<Vec<RecordedChunk>>> = Arc::new(Mutex::new(vec![]));
@@ -749,34 +777,36 @@ async fn sticker_reply_carries_quote_on_every_longlink_chunk_and_in_projected_xm
         let mut handled = 0usize;
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while handled < 2 && std::time::Instant::now() < deadline {
-            mailbox.run(|chunk| {
-                handled += 1;
-                recorded_for_thread
-                    .lock()
-                    .unwrap()
-                    .push((chunk.probe, chunk.offset, chunk.quote));
-                let next_offset = if chunk.probe { 0 } else { gif_len };
-                let server_id = if chunk.probe {
-                    0
-                } else {
-                    9_000_000_000_000_000_555u64
-                };
-                let item = p::message(&[
-                    p::int32(1, 0),
-                    p::uint(2, next_offset),
-                    p::uint(3, gif_len),
-                    p::bytes(4, sticker_id_for_thread.as_bytes()),
-                    p::uint(5, 1),
-                    p::uint(6, server_id),
-                ])
+            mailbox
+                .run(|chunk| {
+                    handled += 1;
+                    recorded_for_thread.lock().unwrap().push((
+                        chunk.probe,
+                        chunk.offset,
+                        chunk.quote,
+                    ));
+                    let next_offset = if chunk.probe { 0 } else { gif_len };
+                    let server_id = if chunk.probe {
+                        0
+                    } else {
+                        9_000_000_000_000_000_555u64
+                    };
+                    let item = p::message(&[
+                        p::int32(1, 0),
+                        p::uint(2, next_offset),
+                        p::uint(3, gif_len),
+                        p::bytes(4, sticker_id_for_thread.as_bytes()),
+                        p::uint(5, 1),
+                        p::uint(6, server_id),
+                    ])
+                    .unwrap();
+                    p::message(&[
+                        p::bytes(1, &p::int32(1, 0)),
+                        p::int32(2, 1),
+                        p::bytes(3, &item),
+                    ])
+                })
                 .unwrap();
-                p::message(&[
-                    p::bytes(1, &p::int32(1, 0)),
-                    p::int32(2, 1),
-                    p::bytes(3, &item),
-                ])
-            })
-            .unwrap();
             std::thread::sleep(Duration::from_millis(10));
         }
     });
@@ -1236,7 +1266,7 @@ async fn uncached_saved_sticker_reply_downloads_stages_quote_and_projects_xml() 
     )
     .unwrap();
 
-    let registration = core.open_long_link("one").unwrap();
+    let registration = core.open_long_link("one", &MailboxPush).unwrap();
     let mailbox = registration.mailbox.clone();
     let recorded: Arc<Mutex<Vec<Option<MediaQuote>>>> = Arc::new(Mutex::new(vec![]));
     let recorded_for_thread = recorded.clone();
@@ -1246,31 +1276,32 @@ async fn uncached_saved_sticker_reply_downloads_stages_quote_and_projects_xml() 
         let mut handled = 0usize;
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while handled < 2 && std::time::Instant::now() < deadline {
-            mailbox.run(|chunk| {
-                handled += 1;
-                recorded_for_thread.lock().unwrap().push(chunk.quote);
-                let next_offset = if chunk.probe { 0 } else { gif_len };
-                let server_id = if chunk.probe {
-                    0
-                } else {
-                    9_000_000_000_000_000_777u64
-                };
-                let item = p::message(&[
-                    p::int32(1, 0),
-                    p::uint(2, next_offset),
-                    p::uint(3, gif_len),
-                    p::bytes(4, sticker_id_for_thread.as_bytes()),
-                    p::uint(5, 1),
-                    p::uint(6, server_id),
-                ])
+            mailbox
+                .run(|chunk| {
+                    handled += 1;
+                    recorded_for_thread.lock().unwrap().push(chunk.quote);
+                    let next_offset = if chunk.probe { 0 } else { gif_len };
+                    let server_id = if chunk.probe {
+                        0
+                    } else {
+                        9_000_000_000_000_000_777u64
+                    };
+                    let item = p::message(&[
+                        p::int32(1, 0),
+                        p::uint(2, next_offset),
+                        p::uint(3, gif_len),
+                        p::bytes(4, sticker_id_for_thread.as_bytes()),
+                        p::uint(5, 1),
+                        p::uint(6, server_id),
+                    ])
+                    .unwrap();
+                    p::message(&[
+                        p::bytes(1, &p::int32(1, 0)),
+                        p::int32(2, 1),
+                        p::bytes(3, &item),
+                    ])
+                })
                 .unwrap();
-                p::message(&[
-                    p::bytes(1, &p::int32(1, 0)),
-                    p::int32(2, 1),
-                    p::bytes(3, &item),
-                ])
-            })
-            .unwrap();
             std::thread::sleep(Duration::from_millis(10));
         }
     });

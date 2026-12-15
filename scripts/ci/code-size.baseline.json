@@ -144,7 +144,7 @@
     "longLines": 2
   },
   "packages/native-client-rust/crates/wechat-protocol/src/account_operations.rs": {
-    "lines": 2279,
+    "lines": 2284,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-protocol/src/account_scoped.rs": {
@@ -252,7 +252,7 @@
     "longLines": 1
   },
   "packages/native-client-rust/crates/wx/src/main.rs": {
-    "lines": 1945,
+    "lines": 1949,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wx/src/profile_cli.rs": {

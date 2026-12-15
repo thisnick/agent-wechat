@@ -327,7 +327,14 @@ impl Core {
             };
             let mut state = self.resume_media_state(account, id, &plan.fence)?;
             let (raw, size) = permit.transfer(self, account, || {
-                self.submit_sticker_chunk(account, &mut state, &chunk, &shared, plan.media_quote, &mut short_link)
+                self.submit_sticker_chunk(
+                    account,
+                    &mut state,
+                    &chunk,
+                    &shared,
+                    plan.media_quote,
+                    &mut short_link,
+                )
             })?;
             ensure!(
                 raw.len() <= 65536 && plan.replies.len() < 2050,
@@ -811,6 +818,7 @@ mod tests {
                         kind: crate::StickerSendKind::Sticker,
                         thread_id: "filehelper".into(),
                         source: StickerSendSource::Saved { sticker_id },
+                        quote: None,
                     },
                 )
                 .unwrap();
