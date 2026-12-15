@@ -979,6 +979,32 @@ test("inline quoted recall during image retrieval prevents saving or exposing st
   );
 });
 
+test("a photo, video or sticker reply stays retrievable when its quoted original is recalled or loses attribution", async (t) => {
+  const attributed = { serverId: "42", type: 1, state: "missing", senderId: "u1", direction: "incoming" };
+  const recalled = { serverId: "42", type: 1, state: "recalled" };
+  for (const [stored, latest, line] of [
+    [attributed, recalled, "[Reply to text from u1]"],
+    [attributed, undefined, "[Reply to text from u1]"],
+    [recalled, recalled, "[Reply to a recalled message]"],
+  ] as const) {
+    const value = await mediaFixture(t);
+    const reply = { id: "media-message", accountId: "a", threadId: "room@chatroom", senderId: "u1", direction: "incoming", type: 3, quote: stored };
+    value.setMessages([reply]);
+    // The quote changes while the bytes are being read, before the final recall check.
+    for (const method of ["mediaContent", "mediaContentStream"] as const) {
+      const read = value.client[method];
+      value.client[method] = async (...args: any[]) => {
+        value.setMessages([{ ...reply, quote: latest }]);
+        return read(...args);
+      };
+    }
+    const result: any = await value.run("wechat_media", { messageId: "media-message" });
+    assert.equal(result.details.status, "ready");
+    assert.deepEqual(await readFile(result.details.attachment.path), value.bytes);
+    assert.ok(result.details.body.startsWith(`${line}\n`));
+  }
+});
+
 test("recalled history and cached attachments expose a terminal placeholder without paths or bytes", async (t) => {
   for (const archive of [false, true]) {
     const value = await mediaFixture(t, 3, {}, archive);

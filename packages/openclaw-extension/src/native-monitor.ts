@@ -21,7 +21,7 @@ import { createNativeReplyTyping, isOpenClawTypingDisabled } from "./native-typi
 import { nativePayloadMediaOptions } from "./outbound-options.ts";
 import { validateWeChatMentionSend } from "./outbound-mentions.ts";
 import { nativeReplyMessageId, nativeReplyReference, parseWeChatReplyTo, validateWeChatReplySend } from "./outbound-reply.ts";
-import { sameEmbeddedQuote } from "./native-quote.ts";
+import { lostMediaReplyAttribution, sameEmbeddedQuote } from "./native-quote.ts";
 import { sameNativeSummary } from "./native-summary.ts";
 import { prepareNativeAttachment, sendNativeAttachment } from "./native-media.ts";
 import { buildNativeContext, nativeGroupHistoryLimit, prepareNativeHistory, transcribeNativeAttachment } from "./native-history.ts";
@@ -198,14 +198,6 @@ export async function acceptNativeEvent(
   if (replaced) invalidateNativePreparedInputs(accountId, [message.id]);
   return message;
 }
-// These replies carry no excerpt. If the original disappears during preparation,
-// only the optional local attribution is lost. Keep the original ID for recall tracking.
-function lostMediaAttribution(message: NativeMessage, current: NativeMessage): boolean {
-  const { type, quote } = message;
-  if (current.type !== type || current.quote != null || quote?.state !== "missing") return false;
-  if (type !== WECHAT_MESSAGE_TYPE.IMAGE && type !== WECHAT_MESSAGE_TYPE.VIDEO && type !== WECHAT_MESSAGE_TYPE.STICKER) return false;
-  return Object.entries(quote).every(([key, value]) => value == null || ["serverId", "type", "state", "senderId", "direction"].includes(key));
-}
 async function recheckNativeInput(client: NativeWeChatClient, state: NativeConsumerState, message: NativeMessage, available: () => boolean): Promise<void> {
   if (!available()) throw new NativeInputInvalidated();
   const current = await client.message(message.accountId, message.id);
@@ -224,7 +216,7 @@ async function recheckNativeInput(client: NativeWeChatClient, state: NativeConsu
       invalidateNativePreparedInputs(message.accountId, affected);
       throw new NativeInputInvalidated();
     }
-    if (quote ? !sameEmbeddedQuote(message.quote, quote) : !lostMediaAttribution(message, current))
+    if (quote ? !sameEmbeddedQuote(message.quote, quote) : !lostMediaReplyAttribution(message, current))
       throw Error("Native embedded quote changed; delivery held for review");
   }
   if (message.type === 48 && (current.type !== 48 || current.body !== message.body || JSON.stringify(current.location) !== JSON.stringify(message.location))) {
