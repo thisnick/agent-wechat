@@ -8,6 +8,9 @@ use wechat_profile::ProfileReader;
 use wechat_protocol::wire::AddMessage;
 use wechat_store::RecallMarker;
 
+#[path = "media_reply.rs"]
+mod media_reply;
+
 pub const RECALLED_BODY: &str = "[Message recalled]";
 pub(crate) struct IncomingRecall {
     pub thread: String,
@@ -693,9 +696,12 @@ impl Core {
         own: Option<&str>,
         reader: &wechat_profile::ProfileReader,
     ) -> Result<Value> {
-        self.normalize_recalled_with_quote_status(
+        let mut quotes =
+            media_reply::resolve(self, account, std::slice::from_ref(&msg), own, reader);
+        let value = self.normalize_recalled_with_quote_status(
             account, msg, own, reader, None, None, false, true,
-        )
+        )?;
+        Ok(media_reply::attach(value, quotes.remove(&0)))
     }
 
     pub(crate) fn normalize_recalled_batch<'a>(
@@ -786,7 +792,12 @@ impl Core {
                 Ok(())
             })?;
         }
-        Ok(messages.into_iter().map(move |message| {
+        let mut media_quotes = if enrich_quotes {
+            media_reply::resolve(self, account, &messages, own, reader)
+        } else {
+            Default::default()
+        };
+        Ok(messages.into_iter().enumerate().map(move |(index, message)| {
             let marker_absent = message.peer.as_ref().zip(message.server_message_id.as_ref())
                 .is_some_and(|(thread, server)| !current_markers.contains(&(thread.clone(), server.clone())))
                 && official_recall(&message).is_none()
@@ -797,7 +808,7 @@ impl Core {
                 .as_ref()
                 .zip(crate::quotes::message_app(&message).and_then(|app| app.reference))
                 .is_some_and(|(thread, (server, _))| recalled.contains(&(thread.clone(), server)));
-            self.normalize_recalled_with_quote_status(
+            let value = self.normalize_recalled_with_quote_status(
                 account,
                 message,
                 own,
@@ -806,7 +817,8 @@ impl Core {
                 Some(&payments),
                 marker_absent,
                 false,
-            )
+            )?;
+            Ok(media_reply::attach(value, media_quotes.remove(&index)))
         }))
     }
 

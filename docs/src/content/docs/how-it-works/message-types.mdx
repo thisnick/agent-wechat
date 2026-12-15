@@ -66,7 +66,9 @@ New voice notes are downloaded and prepared for playback in the background, with
 
 ## Quotes
 
-A quote reply carries the quoted message inside the reply itself, as WeChat delivers it. The daemon shows that copy, not the stored original. This means you see what the sender saw, even if the original isn't stored locally. Images and link thumbnails in the quote can be downloaded. Quoted voice, video and files show the comment and a summary, with an unavailable attachment status, because their files aren't pulled from the original.
+A text reply with a quote carries the quoted message inside the reply itself, as WeChat delivers it. The daemon shows that copy, not the stored original. This means you see what the sender saw, even if the original isn't stored locally. Images and link thumbnails in the quote can be downloaded. Quoted voice, video and files show the comment and a summary, with an unavailable attachment status, because their files aren't pulled from the original.
+
+A sticker reply can carry just the original message ID and time. For stickers, photos and videos with this kind of reference, the daemon looks for a single matching message in the same chat. The API can then identify the original sender without copying the message content. If the match is missing or ambiguous, the reply appears without a quote.
 
 Recalled content is still hidden in quotes when the original is recalled locally.
 
