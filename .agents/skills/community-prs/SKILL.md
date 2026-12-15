@@ -23,9 +23,9 @@ Fetch fresh base refs first (`git fetch origin main`, plus any non-`main` base b
    ```bash
    git fetch origin +pull/<N>/head:refs/remotes/pr/<N>
    ```
-2. Check whether the PR touches agent/harness config (`AGENTS.md`, `**/AGENTS.md`, `CLAUDE.md`, `**/CLAUDE.md`, `.claude/**`, `.agents/**`, `.codex/**`, `**/.mcp.json`) or adds/modifies symlinks (`git diff --raw origin/<base>...refs/remotes/pr/<N>` showing mode `120000`), without checking out the fork.
+2. Check whether the PR touches agent/harness config (`AGENTS.md`, `**/AGENTS.md`, `CLAUDE.md`, `**/CLAUDE.md`, `GEMINI.md`, `**/GEMINI.md`, `.claude/**`, `.agents/**`, `.agent/**`, `_agents/**`, `_agent/**`, `.codex/**`, `.gemini/**`, `**/.mcp.json`) or adds/modifies symlinks (`git diff --raw origin/<base>...refs/remotes/pr/<N>` showing mode `120000`), without checking out the fork.
    - **Normal PRs:** launch a top-level worktree thread with `t3_thread_launch` using `workspaceStrategy: { type: "worktree", baseRef: "refs/remotes/pr/<N>", startFromOrigin: false }`.
-   - **PRs touching agent/harness config or symlinks:** start the worktree at `origin/main` (`startFromOrigin: false`) instead so untrusted fork instructions/skills aren't auto-loaded; have the thread inspect `origin/<base>..refs/remotes/pr/<N>` via `git diff`/`git show` and flag this in the dashboard.
+   - **PRs touching agent/harness config or symlinks:** launch with `workspaceStrategy: { type: "worktree", baseRef: "origin/main", startFromOrigin: false }` (or `origin/<base>` for stacked PRs) so untrusted fork instructions/skills aren't auto-loaded; have the thread inspect `origin/<base>..refs/remotes/pr/<N>` via `git diff`/`git show` and flag this in the dashboard.
 3. Build each first prompt from [references/thread-prompt.md](references/thread-prompt.md), including PR metadata, whether a Claude review is already posted, and any overlapping/stacked sibling PRs.
 
 Without T3's thread tools, give the maintainer the finished per-PR prompts instead.
