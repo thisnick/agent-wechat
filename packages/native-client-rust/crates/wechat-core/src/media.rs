@@ -5244,8 +5244,9 @@ mod tests {
             .write_to(&mut source, image::ImageFormat::Png)
             .unwrap();
         let raw = source.into_inner();
-        let (a, b, c) =
-            image_variants(&raw, None, None, sizing, ImageSendQuality::Standard).unwrap().parts();
+        let (a, b, c) = image_variants(&raw, None, None, sizing, ImageSendQuality::Standard)
+            .unwrap()
+            .parts();
         assert!(image_variants(&a, Some(raw), None, sizing, ImageSendQuality::Standard).is_err());
         assert!(image_variants(
             &a,
@@ -5287,7 +5288,8 @@ mod tests {
             ImageVariantSizing::DownscaleOnly,
             ImageSendQuality::Standard,
         )
-        .unwrap().parts();
+        .unwrap()
+        .parts();
         let original_size = wechat_protocol::media::inspect_image(&original).unwrap();
         assert!(original_size.width <= 422 && original_size.height <= 415);
         PreparedImageUpload::with_material(
@@ -5352,7 +5354,8 @@ mod tests {
             ImageVariantSizing::DownscaleOnly,
             ImageSendQuality::Standard,
         )
-        .unwrap().parts();
+        .unwrap()
+        .parts();
         assert!(compact.len() <= 65520 && compact != source);
     }
     #[test]
@@ -5422,7 +5425,8 @@ mod tests {
             plan.image_variant_sizing,
             ImageSendQuality::Standard,
         )
-        .unwrap().parts();
+        .unwrap()
+        .parts();
         for (bytes, dimensions) in [
             (&original, (1280, 960)),
             (&standard, (640, 480)),
@@ -5451,7 +5455,8 @@ mod tests {
                 ImageVariantSizing::DownscaleOnly,
                 ImageSendQuality::Standard,
             )
-            .unwrap().parts();
+            .unwrap()
+            .parts();
             for (bytes, edge) in [(&original, 1280), (&standard, 640), (&thumbnail, 160)] {
                 let inspected = wechat_protocol::media::inspect_image(bytes).unwrap();
                 assert!(inspected.width <= edge && inspected.height <= edge);
@@ -5508,7 +5513,8 @@ mod tests {
             ImageVariantSizing::DownscaleOnly,
             ImageSendQuality::Standard,
         )
-        .unwrap().parts();
+        .unwrap()
+        .parts();
         wechat_protocol::media::inspect_image(&original).unwrap();
     }
     #[test]
@@ -5525,7 +5531,8 @@ mod tests {
             ImageVariantSizing::DownscaleOnly,
             ImageSendQuality::Standard,
         )
-        .unwrap().parts();
+        .unwrap()
+        .parts();
         assert_eq!(source, original);
         for variant in [&standard, &thumbnail] {
             let size = wechat_protocol::media::inspect_image(variant).unwrap();

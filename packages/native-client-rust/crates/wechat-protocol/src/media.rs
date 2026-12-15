@@ -42,10 +42,13 @@ mod download_routes;
 mod favorites_download;
 #[path = "favorites_upload.rs"]
 mod favorites_upload;
+#[path = "image_upload.rs"]
+mod image_upload;
 #[path = "large_cdn_config.rs"]
 mod large_cdn_config;
 #[path = "large_file.rs"]
 mod large_file;
+pub use image_upload::*;
 pub use large_cdn_config::{decode_large_cdn_config, LargeCdnRoute};
 #[path = "avatar.rs"]
 mod avatar;
@@ -480,6 +483,7 @@ impl PreparedUpload {
                     MediaQuality::File,
                     MediaQuality::LargeFile,
                     MediaQuality::Original,
+                    MediaQuality::Standard,
                     MediaQuality::Video
                 ]
                 .contains(&kind),
@@ -2500,25 +2504,6 @@ fn validate_upload_reply(
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-pub struct PreparedVariant {
-    pub encrypted: Vec<u8>,
-    pub plaintext_bytes: u32,
-    pub width: u32,
-    pub height: u32,
-    pub md5: String,
-    pub sha256: String,
-    pub checksum: u32,
-    pub encrypted_checksum: u32,
-}
-#[derive(Clone, Serialize, Deserialize)]
-pub struct PreparedImageUpload {
-    pub original: PreparedUpload,
-    pub standard: PreparedVariant,
-    pub thumbnail: PreparedVariant,
-    pub width: u32,
-    pub height: u32,
-}
-#[derive(Clone, Serialize, Deserialize)]
 pub struct PreparedVideoUpload {
     pub video: PreparedUpload,
     pub thumbnail: PreparedVariant,
@@ -2541,53 +2526,6 @@ pub struct UploadedVideo {
     #[serde(default)]
     pub original: Option<UploadedMedia>,
 }
-/// Dimensions of an image original after decoding it once. An original is not
-/// held to the 65,520-byte limit of the standard and thumbnail copies, and may
-/// be an unchanged camera JPEG larger than their 4,096-pixel edge limit.
-fn original_jpeg_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
-    ensure!(
-        !bytes.is_empty() && bytes.len() <= MAX_NATIVE_UPLOAD_BYTES,
-        "JPEG original outside upload limit"
-    );
-    let inspection = inspect_image(bytes)?;
-    ensure!(
-        inspection.content_type == "image/jpeg",
-        "Expected JPEG original"
-    );
-    Ok((inspection.width, inspection.height))
-}
-/// Dimensions from the JPEG frame header, without decoding its pixels.
-fn jpeg_header_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
-    Ok(
-        image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Jpeg)
-            .into_dimensions()?,
-    )
-}
-fn jpeg_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
-    use image::GenericImageView;
-    ensure!(
-        !bytes.is_empty() && bytes.len() <= 65520,
-        "JPEG variant outside small-object profile"
-    );
-    ensure!(
-        image::guess_format(bytes)? == image::ImageFormat::Jpeg,
-        "Expected JPEG variant"
-    );
-    let mut reader =
-        image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Jpeg);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(4096);
-    limits.max_image_height = Some(4096);
-    limits.max_alloc = Some(64 * 1024 * 1024);
-    reader.limits(limits);
-    let image = reader.decode()?;
-    let (w, h) = image.dimensions();
-    ensure!(
-        w > 0 && h > 0 && w <= 4096 && h <= 4096,
-        "JPEG dimensions outside limit"
-    );
-    Ok((w, h))
-}
 pub fn adler32_zero(bytes: &[u8]) -> u32 {
     let mut a = 0u32;
     let mut b = 0u32;
@@ -2596,117 +2534,6 @@ pub fn adler32_zero(bytes: &[u8]) -> u32 {
         b = (b + a) % 65521;
     }
     (b << 16) | a
-}
-impl PreparedVariant {
-    fn new(raw: &[u8], key: &[u8]) -> Result<Self> {
-        let (width, height) = jpeg_dimensions(raw)?;
-        let encrypted = ecb_encrypt(raw, key)?;
-        Ok(Self {
-            checksum: adler32_zero(raw),
-            encrypted_checksum: adler32_zero(&encrypted),
-            encrypted,
-            plaintext_bytes: raw.len() as u32,
-            width,
-            height,
-            md5: hex::encode(md5(raw)),
-            sha256: hex::encode(sha256(raw)),
-        })
-    }
-    fn validate(&self, key: &[u8]) -> Result<()> {
-        let raw = decrypt_cdn(&self.encrypted, key)?;
-        let (w, h) = jpeg_dimensions(&raw)?;
-        ensure!(
-            raw.len() == self.plaintext_bytes as usize
-                && w == self.width
-                && h == self.height
-                && hex::encode(md5(&raw)) == self.md5
-                && hex::encode(sha256(&raw)) == self.sha256
-                && adler32_zero(&raw) == self.checksum
-                && adler32_zero(&self.encrypted) == self.encrypted_checksum,
-            "Prepared JPEG variant mismatch"
-        );
-        Ok(())
-    }
-}
-impl PreparedImageUpload {
-    pub fn with_material(
-        original: &[u8],
-        standard: &[u8],
-        thumbnail: &[u8],
-        file_name: &str,
-        destination: &str,
-        key: &[u8],
-        file_key: &str,
-    ) -> Result<Self> {
-        let (width, height) = original_jpeg_dimensions(original)?;
-        let original = PreparedUpload::with_material(
-            original,
-            MediaQuality::Original,
-            file_name,
-            destination,
-            key,
-            file_key,
-        )?;
-        let standard = PreparedVariant::new(standard, key)?;
-        let thumbnail = PreparedVariant::new(thumbnail, key)?;
-        let p = Self {
-            original,
-            standard,
-            thumbnail,
-            width,
-            height,
-        };
-        p.validate()?;
-        Ok(p)
-    }
-    /// Supplied variants must be independent real JPEGs. This function decodes
-    /// them fully but does not resize or invent an unsupplied representation.
-    pub fn prepare(
-        original: &[u8],
-        standard: &[u8],
-        thumbnail: &[u8],
-        file_name: &str,
-        destination: &str,
-    ) -> Result<Self> {
-        let (width, height) = original_jpeg_dimensions(original)?;
-        let original =
-            PreparedUpload::prepare(original, MediaQuality::Original, file_name, destination)?;
-        let standard = PreparedVariant::new(standard, &original.aes_key)?;
-        let thumbnail = PreparedVariant::new(thumbnail, &original.aes_key)?;
-        let p = Self {
-            original,
-            standard,
-            thumbnail,
-            width,
-            height,
-        };
-        p.validate()?;
-        Ok(p)
-    }
-    fn validate(&self) -> Result<()> {
-        self.original.validate()?;
-        let raw = decrypt_cdn(&self.original.encrypted, &self.original.aes_key)?;
-        ensure!(
-            jpeg_header_dimensions(&raw)? == (self.width, self.height),
-            "Prepared original dimensions differ"
-        );
-        self.standard.validate(&self.original.aes_key)?;
-        self.thumbnail.validate(&self.original.aes_key)?;
-        ensure!(
-            self.original.plaintext_bytes <= MAX_NATIVE_UPLOAD_BYTES as u32
-                // A preview of a rotated camera original is drawn upright, so its
-                // edges may be the original's stored edges exchanged.
-                && ((self.standard.width <= self.width && self.standard.height <= self.height)
-                    || (self.standard.width <= self.height
-                        && self.standard.height <= self.width))
-                && self.thumbnail.width <= self.standard.width
-                && self.thumbnail.height <= self.standard.height
-                && self.thumbnail.width <= 320
-                && self.thumbnail.height <= 320,
-            "Invalid JPEG variant sizes"
-        );
-        Ok(())
-    }
 }
 impl PreparedVideoUpload {
     pub fn with_material(
@@ -2818,63 +2645,6 @@ fn uploaded_variant(
     }
 }
 impl CdnClient {
-    /// Asynchronously upload an image's prepared copies (original, standard,
-    /// and thumbnail) using a pluggable [`HttpTransport`] and [`Clock`].
-    pub async fn upload_image_async(
-        &self,
-        p: &PreparedImageUpload,
-        http: &dyn HttpTransport,
-        clock: &dyn Clock,
-    ) -> Result<UploadedImage> {
-        self.upload_image_with_progress_async(p, http, clock, |_, _| Ok(()))
-            .await
-    }
-    /// Asynchronously upload an image's original, standard, and thumbnail
-    /// copies while reporting cumulative encrypted original bytes sent.
-    pub async fn upload_image_with_progress_async(
-        &self,
-        p: &PreparedImageUpload,
-        http: &dyn HttpTransport,
-        clock: &dyn Clock,
-        mut progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-    ) -> Result<UploadedImage> {
-        p.validate()?;
-        let original = UploadRef::Memory(&p.original);
-        let total = original.encrypted_len();
-        let mut session = self.async_session(http, clock);
-        let mut file_id = None;
-        let mut chunks = original.chunks();
-        let mut sequence = 0u32;
-        while chunks.position() < total {
-            let start = chunks.position();
-            sequence += 1;
-            progress(start as u64, Some(total as u64))?;
-            let chunk = chunks.next_async(UPLOAD_CHUNK).await?;
-            let end = start + chunk.len() - 1;
-            let f = image_upload_chunk_fields(&self.config, p, original, sequence, start, &chunk)?;
-            let reply = session
-                .post("/uploadv3", &f, || {
-                    progress(start as u64, Some(total as u64))
-                })
-                .await?;
-            validate_upload_reply(&reply, sequence, start, end, &mut file_id)?;
-            if end + 1 < total {
-                progress((end + 1) as u64, Some(total as u64))?;
-            }
-        }
-        let id =
-            file_id.ok_or_else(|| anyhow::anyhow!("Image upload returned no file identifier"))?;
-        Ok(UploadedImage {
-            original: Some(uploaded_primary(
-                &p.original,
-                &id,
-                Some(p.width),
-                Some(p.height),
-            )),
-            standard: uploaded_variant(&p.original, &p.standard, &id, MediaQuality::Standard),
-            thumbnail: uploaded_variant(&p.original, &p.thumbnail, &id, MediaQuality::Thumbnail),
-        })
-    }
     /// Asynchronously upload a video's prepared playback and thumbnail copies
     /// using a pluggable [`HttpTransport`] and [`Clock`].
     pub async fn upload_video_async(
@@ -2928,35 +2698,6 @@ impl CdnClient {
             original: None,
         })
     }
-}
-
-fn image_upload_chunk_fields(
-    config: &CdnConfig,
-    p: &PreparedImageUpload,
-    original: UploadRef<'_>,
-    sequence: u32,
-    start: usize,
-    chunk: &[u8],
-) -> Result<CdnFields> {
-    let mut f = upload_fields(config, original, sequence, start, chunk)?;
-    f.insert("filedata".into(), chunk.to_vec());
-    if start == 0 {
-        add_thumbnail(&mut f, &p.thumbnail);
-        for (k, v) in [
-            ("imgheight", p.height as u64),
-            ("imgwidth", p.width as u64),
-            ("midimgrawsize", p.standard.plaintext_bytes as u64),
-            ("midimgtotalsize", p.standard.encrypted.len() as u64),
-            ("midimgchecksum", p.standard.encrypted_checksum as u64),
-            ("file_format", 0),
-            ("mid_format", 0),
-        ] {
-            put(&mut f, k, v);
-        }
-        f.insert("midimgmd5".into(), p.standard.md5.as_bytes().to_vec());
-        f.insert("midimgdata".into(), p.standard.encrypted.clone());
-    }
-    Ok(f)
 }
 
 fn validate_normal_video_upload(p: &PreparedVideoUpload) -> Result<()> {
@@ -4137,10 +3878,10 @@ mod tests {
         for copy in [uploaded_original, &uploaded.standard, &uploaded.thumbnail] {
             assert_eq!(copy.descriptor.file_id, "image-object");
         }
-        // A standard copy keeps its own limits.
+        // A standard copy may be wider than a thumbnail, but not larger than its original.
         assert!(PreparedImageUpload::prepare(
             &original,
-            &jpeg(4200, 64, false),
+            &jpeg(4300, 64, false),
             &jpeg(160, 3, false),
             "wide.jpg",
             "filehelper"

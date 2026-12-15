@@ -4,8 +4,9 @@ use wechat_core::upstream::media::{MediaBody, MediaSubmission, MediaTransport, P
 use wechat_protocol::{
     crypto,
     media::{
-        DownloadedMedia, MediaDescriptor, MediaQuality, PreparedImageUpload, PreparedUpload,
-        PreparedVariant, PreparedVideoUpload, UploadedImage, UploadedMedia, UploadedVideo,
+        DownloadedMedia, MediaDescriptor, MediaQuality, PreparedImageUpload,
+        PreparedStandardImageUpload, PreparedUpload, PreparedVariant, PreparedVideoUpload,
+        UploadedImage, UploadedMedia, UploadedVideo,
     },
     media_send::{MediaSendResult, SendStatus},
 };
@@ -176,6 +177,28 @@ impl MediaTransport for SimulatorMedia {
             )?,
             thumbnail: self.upload_object(
                 &p.original,
+                MediaQuality::Thumbnail,
+                Some(&p.thumbnail),
+                Some((p.thumbnail.width, p.thumbnail.height)),
+            )?,
+        })
+    }
+    fn upload_standard_image(
+        &self,
+        p: &PreparedStandardImageUpload,
+        progress: Progress<'_>,
+    ) -> Result<UploadedImage> {
+        progress(0, Some(p.standard.encrypted.len() as u64))?;
+        Ok(UploadedImage {
+            original: None,
+            standard: self.upload_object(
+                &p.standard,
+                MediaQuality::Standard,
+                None,
+                Some((p.width, p.height)),
+            )?,
+            thumbnail: self.upload_object(
+                &p.standard,
                 MediaQuality::Thumbnail,
                 Some(&p.thumbnail),
                 Some((p.thumbnail.width, p.thumbnail.height)),

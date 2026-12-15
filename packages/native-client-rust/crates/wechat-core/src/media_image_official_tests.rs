@@ -128,7 +128,11 @@ fn thumbnails_fit_in_180_px_and_crop_long_images_to_16_by_9() {
     assert_eq!(thumbnail_crop(500, 2000), (0, 556, 500, 888));
     assert_eq!(fit_inside(888, 500, 180), (180, 101));
     let png = encode(&photo_like(2000, 500), ImageFormat::Png);
-    let thumbnail = decode(&official_image_copies(&png, None, None, false).unwrap().thumbnail);
+    let thumbnail = decode(
+        &official_image_copies(&png, None, None, false)
+            .unwrap()
+            .thumbnail,
+    );
     assert_eq!((thumbnail.width(), thumbnail.height()), (180, 101));
 }
 

@@ -6,8 +6,8 @@ use wechat_error::codes;
 use wechat_protocol::{
     media::{
         AsyncDownloadSink, CdnClient, CdnConfig, DownloadReceipt, DownloadedMedia, MediaDescriptor,
-        PreparedAsyncUpload, PreparedImageUpload, PreparedUpload, PreparedVideoUpload,
-        UploadedImage, UploadedMedia, UploadedVideo,
+        PreparedAsyncUpload, PreparedImageUpload, PreparedStandardImageUpload, PreparedUpload,
+        PreparedVideoUpload, UploadedImage, UploadedMedia, UploadedVideo,
     },
     transport::{Clock, HttpTransport, ProtocolTransport, TransportFuture},
 };
@@ -83,6 +83,14 @@ pub trait MediaTransport {
         prepared: &PreparedImageUpload,
         progress: Progress<'_>,
     ) -> Result<UploadedImage>;
+    /// Upload an image without an original: its standard copy and thumbnail.
+    fn upload_standard_image(
+        &self,
+        _prepared: &PreparedStandardImageUpload,
+        _progress: Progress<'_>,
+    ) -> Result<UploadedImage> {
+        bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
+    }
     fn upload_video(
         &self,
         prepared: &PreparedVideoUpload,
@@ -286,6 +294,18 @@ impl MediaTransport for NativeMediaTransport {
         progress: Progress<'_>,
     ) -> Result<UploadedImage> {
         block_on(self.cdn.upload_image_with_progress_async(
+            prepared,
+            &*self.http,
+            &*self.clock,
+            progress,
+        ))
+    }
+    fn upload_standard_image(
+        &self,
+        prepared: &PreparedStandardImageUpload,
+        progress: Progress<'_>,
+    ) -> Result<UploadedImage> {
+        block_on(self.cdn.upload_standard_image_with_progress_async(
             prepared,
             &*self.http,
             &*self.clock,
