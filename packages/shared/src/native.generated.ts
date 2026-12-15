@@ -4499,7 +4499,7 @@ videoQuality?: VideoSendQuality,
  */
 imageQuality?: ImageSendQuality,
 /**
- * Reply to an earlier saved message in the same chat. Only valid for image and video sends.
+ * Reply to an earlier saved message in the same chat. Valid for image, video and voice sends.
  */
 quote?: QuoteSendReference, };
 export type MediaBatchSendKind = "media_batch";

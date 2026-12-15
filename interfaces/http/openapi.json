@@ -4424,7 +4424,7 @@
                 "type": "null"
               }
             ],
-            "description": "Reply to an earlier saved message in the same chat. Only valid for image and video sends."
+            "description": "Reply to an earlier saved message in the same chat. Valid for image, video and voice sends."
           },
           "sourceId": {
             "description": "ID of the uploaded source to send, as returned by the upload route.",

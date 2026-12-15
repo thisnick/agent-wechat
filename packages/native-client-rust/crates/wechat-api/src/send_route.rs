@@ -12,7 +12,7 @@ fn reject_unsupported_quote_kind(input: &Value) -> ApiResult<()> {
             .is_some_and(|kind| {
                 matches!(
                     kind,
-                    "file" | "voice" | "share" | "music" | "contact_card" | "group_note" | "pat"
+                    "file" | "share" | "music" | "contact_card" | "group_note" | "pat"
                 )
             })
     {

@@ -117,7 +117,7 @@ request MediaSendRequest.durationMs | integer, nullable, min 0, format uint32 | 
 request MediaSendRequest.imageQuality | string, nullable, values standard|original | `original` includes a full-resolution original; `standard`, the default, offers only compressed standard and thumbnail copies. Only valid for image sends.
 request MediaSendRequest.kind | string, required, values image|file|video|voice|sticker | What to send. Stickers cannot be sent.
 request MediaSendRequest.playSeconds | integer, nullable, min 0, format uint32 | Length of a video in seconds, from 1 to 3600. Optional, because the daemon measures the video itself.
-request MediaSendRequest.quote | object, nullable, rejects unknown fields | Reply to an earlier saved message in the same chat. Only valid for image and video sends.
+request MediaSendRequest.quote | object, nullable, rejects unknown fields | Reply to an earlier saved message in the same chat. Valid for image, video and voice sends.
 request MediaSendRequest.quote.messageId | string, required | ID of the saved message to quote, copied from `id` on the message.
 request MediaSendRequest.quote.serverId | string, required | The quoted message's `serverId`, copied as a string. The request is refused if it does not match the saved message.
 request MediaSendRequest.sourceId | string, required | ID of the uploaded source to send, as returned by the upload route.

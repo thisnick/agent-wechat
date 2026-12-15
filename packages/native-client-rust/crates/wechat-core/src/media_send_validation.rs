@@ -91,7 +91,10 @@ impl Core {
         );
         if let Some(quote) = &request.quote {
             ensure!(
-                matches!(request.kind, MediaKind::Image | MediaKind::Video),
+                matches!(
+                    request.kind,
+                    MediaKind::Image | MediaKind::Video | MediaKind::Voice
+                ),
                 codes::UNSUPPORTED_QUOTE_SEND_KIND
             );
             quote.validate()?;

@@ -820,12 +820,13 @@ impl crate::upstream::Upstream for BoundUpstream {
                 duration_ms,
             } => {
                 request
-                    .send_voice(
+                    .send_voice_with_quote(
                         input.destination,
                         input.client_id,
                         input.created_at,
                         duration_ms,
                         encoded,
+                        input.quote,
                     )
                     .await
             }

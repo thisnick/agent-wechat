@@ -544,6 +544,10 @@ impl AsyncAccountRequest {
         /// Upload and submit one encoded voice note.
         send_voice(destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8]) -> crate::media_send::MediaSendResult);
     scoped!(
+        /// Upload and submit one encoded voice note, optionally carrying a compact reply reference.
+        send_voice_with_quote(destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8],
+            quote: Option<crate::media_send::MediaQuote>) -> crate::media_send::MediaSendResult);
+    scoped!(
         /// Submit one text message.
         send_text(destination: &str, content: &str, options: TextSendOptions) -> crate::TextSendResult);
     scoped!(
