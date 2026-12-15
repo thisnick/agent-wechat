@@ -4,7 +4,7 @@ use super::*;
 use wechat_error::codes;
 
 /// An image send's original, standard and thumbnail bytes.
-type ImageVariants = (Vec<u8>, Vec<u8>, Vec<u8>);
+type ImageVariants = images::ImageCopies;
 /// The bytes one asset of an accepted send must hold (`None` stands for the
 /// source file itself), their SHA-256 and their content type.
 type ExpectedAsset = (
@@ -212,23 +212,29 @@ impl Core {
                 let variants = image_bytes.as_ref().unwrap();
                 let uploaded = &plan.uploaded_image.as_ref().unwrap().uploaded;
                 match asset.variant {
-                    MediaVariant::Original => (
-                        Some(variants.0.clone().into()),
-                        uploaded
+                    MediaVariant::Original => {
+                        let original = variants
                             .original
                             .as_ref()
-                            .context(codes::UPLOADED_IMAGE_ORIGINAL_MISSING)?
-                            .sha256
-                            .clone(),
-                        "image/jpeg",
-                    ),
+                            .context(codes::UPLOADED_IMAGE_ORIGINAL_MISSING)?;
+                        (
+                            Some(original.clone().into()),
+                            uploaded
+                                .original
+                                .as_ref()
+                                .context(codes::UPLOADED_IMAGE_ORIGINAL_MISSING)?
+                                .sha256
+                                .clone(),
+                            image_content_type(original),
+                        )
+                    }
                     MediaVariant::Standard => (
-                        Some(variants.1.clone().into()),
+                        Some(variants.standard.clone().into()),
                         uploaded.standard.sha256.clone(),
-                        "image/jpeg",
+                        image_content_type(&variants.standard),
                     ),
                     MediaVariant::Thumbnail => (
-                        Some(variants.2.clone().into()),
+                        Some(variants.thumbnail.clone().into()),
                         uploaded.thumbnail.sha256.clone(),
                         "image/jpeg",
                     ),
@@ -290,6 +296,14 @@ impl Core {
             }
             _ => return Ok(None),
         }))
+    }
+}
+
+/// The content type of an image copy: a PNG kept unchanged, otherwise a JPEG.
+fn image_content_type(bytes: &[u8]) -> &'static str {
+    match image::guess_format(bytes) {
+        Ok(image::ImageFormat::Png) => "image/png",
+        _ => "image/jpeg",
     }
 }
 

@@ -375,12 +375,16 @@ impl Core {
             let sizing = ImageVariantSizing::DownscaleOnly;
             let quality = plan.request.image_quality.unwrap_or_default();
             let bytes = source_file.read_bounded(MediaKind::Image.max_source_bytes())?;
-            let (original, standard, thumbnail) =
-                image_variants(&bytes, standard, thumb, sizing, quality)?;
+            let copies = image_variants(&bytes, standard, thumb, sizing, quality)?;
+            let (standard, thumbnail) = (&copies.standard, &copies.thumbnail);
+            let original = copies
+                .original
+                .as_ref()
+                .context(codes::UPLOADED_IMAGE_ORIGINAL_MISSING)?;
             let prepared = PreparedImageUpload::with_material(
-                &original,
-                &standard,
-                &thumbnail,
+                original,
+                standard,
+                thumbnail,
                 &source.name,
                 &plan.request.thread_id,
                 &material.key,
@@ -389,14 +393,14 @@ impl Core {
             let mut row = self.store.media_job(account, id)?;
             let (main, width, height, hash_field) = if quality == ImageSendQuality::Original {
                 (
-                    &original,
+                    original,
                     prepared.width,
                     prepared.height,
                     "sentOriginalSha256",
                 )
             } else {
                 (
-                    &standard,
+                    standard,
                     prepared.standard.width,
                     prepared.standard.height,
                     "sentStandardSha256",
