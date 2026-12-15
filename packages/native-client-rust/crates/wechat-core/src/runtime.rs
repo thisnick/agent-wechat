@@ -106,7 +106,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -228,8 +228,8 @@ pub struct CoreShared {
     pub(crate) account_wakers: Mutex<BTreeMap<String, Arc<tokio::sync::Notify>>>,
     /// Sessions a renewal produced that no request has been accepted on yet.
     pub(crate) renewed_sessions: Mutex<BTreeMap<String, session_auth::RenewedSession>>,
-    /// Seconds between scheduled session renewals; 0 when turned off.
-    session_renewal_secs: AtomicU64,
+    /// Scheduled session renewal's interval and the requests it waits for.
+    session_renewal: session_auth::SessionRenewal,
     pub(crate) official_profiles: AsyncMutex<()>,
     pub stopping: AtomicBool,
     pub(crate) read_pools: Mutex<BTreeMap<String, Arc<crate::read_view::ReadPool>>>,
@@ -490,7 +490,7 @@ impl Core {
                 typing_caches: Mutex::new(BTreeMap::new()),
                 account_wakers: Mutex::new(BTreeMap::new()),
                 renewed_sessions: Mutex::new(BTreeMap::new()),
-                session_renewal_secs: AtomicU64::new(Core::DEFAULT_SESSION_RENEWAL.as_secs()),
+                session_renewal: session_auth::SessionRenewal::new(),
                 call_epochs: Mutex::new(BTreeMap::new()),
                 upstream,
                 leases: Mutex::new(leases),
@@ -825,7 +825,7 @@ impl Core {
             Err(_) => AccountState::from_baseline_json(input)?,
         };
         self.persist_state(account, &state, false)?;
-
+        let _ = self.note_session_issued(account);
         self.fence_call_authority(account);
         self.clear_ephemeral_account_caches(account);
         self.store.clear_runtime(account, "validated-generation")?;

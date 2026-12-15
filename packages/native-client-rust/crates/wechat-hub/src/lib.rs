@@ -134,9 +134,10 @@ impl Options {
     /// Ask WeChat for a new session for each signed-in account every `interval`, with
     /// its saved login, the way the backend also does when WeChat rejects a session.
     /// `None` turns this off. The default is 24 hours; the interval must be at least 5
-    /// minutes. A renewal waits while the account has a call, a send or another change
-    /// under way. When WeChat doesn't accept one, the account stays signed in and the
-    /// backend tries again after 10 minutes, then twice as long each time, up to 6 hours.
+    /// minutes. A renewal waits while the account has a call, a send, another change or
+    /// another request to WeChat under way. When WeChat doesn't accept one, the account
+    /// stays signed in and the backend tries again after 10 minutes, then twice as long
+    /// each time, up to 6 hours.
     pub fn session_renewal(mut self, interval: Option<Duration>) -> Self {
         self.session_renewal = interval;
         self

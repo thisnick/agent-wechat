@@ -124,9 +124,41 @@ impl Core {
         F: FnOnce(SessionFence) -> Fut,
         Fut: Future<Output = Result<T>>,
     {
-        let fence = {
+        self.fenced_request(account, source, true, request).await
+    }
+
+    /// [`Core::session_request`] for the push session. It lasts as long as
+    /// its connection, and new keys only make it reconnect, so a scheduled
+    /// renewal doesn't wait for it.
+    pub(crate) async fn push_session_request<T, F, Fut>(
+        self: &Arc<Self>,
+        account: &str,
+        request: F,
+    ) -> Result<T>
+    where
+        F: FnOnce(SessionFence) -> Fut,
+        Fut: Future<Output = Result<T>>,
+    {
+        self.fenced_request(account, "push", false, request).await
+    }
+
+    /// Run `request` on the current session. A request `counted` holds a
+    /// scheduled renewal off until it ends.
+    async fn fenced_request<T, F, Fut>(
+        self: &Arc<Self>,
+        account: &str,
+        source: &str,
+        counted: bool,
+        request: F,
+    ) -> Result<T>
+    where
+        F: FnOnce(SessionFence) -> Fut,
+        Fut: Future<Output = Result<T>>,
+    {
+        let (fence, _under_way) = {
             let _guard = self.lock_account(account).await?;
-            self.session_fence(account)?
+            let fence = self.session_fence(account)?;
+            (fence, counted.then(|| self.session_renewal.request_started(account)))
         };
         match request(fence.clone()).await {
             Err(error) if authentication_required(&error) => {
@@ -330,7 +362,7 @@ impl Core {
 
 #[path = "session_renewal.rs"]
 mod session_renewal;
-pub(crate) use session_renewal::WorkerRenewal;
+pub(crate) use session_renewal::{SessionRenewal, WorkerRenewal};
 
 #[cfg(test)]
 #[path = "session_auth_tests.rs"]

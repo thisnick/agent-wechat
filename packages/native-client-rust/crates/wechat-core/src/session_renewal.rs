@@ -8,6 +8,7 @@
 //! accepted renewal starts it over. Each worker keeps the next time to look in
 //! memory, so the passes in between read nothing.
 use super::*;
+use std::sync::{atomic::AtomicU64, PoisonError};
 
 /// Interval between scheduled renewals unless configured otherwise.
 const DEFAULT_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -71,8 +72,8 @@ pub(crate) enum ScheduleCheck {
     /// Nothing to do yet: the renewal isn't due, or the account isn't
     /// connected or has no saved login to renew with.
     Wait { at: i64 },
-    /// A renewal is due, but a call, a send, a media job or another change is
-    /// under way, and new keys would cut it off.
+    /// A renewal is due, but a call, a send, a media job, another change or
+    /// a request to WeChat is under way, and new keys would cut it off.
     Busy { at: i64 },
     /// WeChat issued a new session.
     Renewed { at: i64 },
@@ -84,9 +85,62 @@ pub(crate) enum ScheduleCheck {
     },
 }
 
+/// Scheduled renewal's interval, and the session requests it waits for.
+pub(crate) struct SessionRenewal {
+    /// Seconds between scheduled renewals; 0 when turned off.
+    interval_secs: AtomicU64,
+    /// Session requests under way per account, the push session excepted.
+    requests: Arc<Mutex<BTreeMap<String, usize>>>,
+}
+
+impl SessionRenewal {
+    pub(crate) fn new() -> Self {
+        Self {
+            interval_secs: AtomicU64::new(DEFAULT_INTERVAL.as_secs()),
+            requests: Arc::default(),
+        }
+    }
+
+    /// Note a session request starting. The caller holds the account lock,
+    /// which a renewal holds throughout, so none starts during a renewal.
+    pub(crate) fn request_started(&self, account: &str) -> RequestUnderWay {
+        let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
+        *requests.entry(account.to_owned()).or_default() += 1;
+        RequestUnderWay {
+            requests: self.requests.clone(),
+            account: account.to_owned(),
+        }
+    }
+
+    fn requests_under_way(&self, account: &str) -> bool {
+        let requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
+        requests.contains_key(account)
+    }
+}
+
+/// A session request under way, until it is dropped.
+pub(crate) struct RequestUnderWay {
+    requests: Arc<Mutex<BTreeMap<String, usize>>>,
+    account: String,
+}
+
+impl Drop for RequestUnderWay {
+    fn drop(&mut self) {
+        let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = requests.get_mut(&self.account) {
+            *count -= 1;
+            if *count == 0 {
+                requests.remove(&self.account);
+            }
+        }
+    }
+}
+
 /// A worker's copy of when to look at its account's renewal schedule next.
 pub(crate) struct WorkerRenewal {
     next_check: i64,
+    /// Checks in a row that failed with an error, for backing off.
+    errors: u32,
 }
 
 impl WorkerRenewal {
@@ -102,7 +156,10 @@ impl WorkerRenewal {
                 .flatten()
                 .map_or(0, |schedule| schedule.due_at(interval)),
         };
-        Self { next_check }
+        Self {
+            next_check,
+            errors: 0,
+        }
     }
 }
 
@@ -130,12 +187,13 @@ impl Core {
     pub fn configure_session_renewal(&self, interval: Option<Duration>) -> Result<()> {
         Self::check_session_renewal(interval)?;
         let seconds = interval.map_or(0, |interval| interval.as_secs());
-        self.session_renewal_secs.store(seconds, Ordering::Release);
+        let configured = &self.session_renewal.interval_secs;
+        configured.store(seconds, Ordering::Release);
         Ok(())
     }
 
     fn renewal_interval(&self) -> Option<i64> {
-        let seconds = self.session_renewal_secs.load(Ordering::Acquire);
+        let seconds = self.session_renewal.interval_secs.load(Ordering::Acquire);
         (seconds > 0).then(|| i64::try_from(seconds).unwrap_or(i64::MAX))
     }
 
@@ -167,7 +225,13 @@ impl Core {
         if now < worker.next_check {
             return;
         }
-        worker.next_check = match self.renew_session_if_due(account).await {
+        let check = self.renew_session_if_due(account).await;
+        worker.errors = if check.is_ok() {
+            0
+        } else {
+            worker.errors.saturating_add(1)
+        };
+        worker.next_check = match check {
             Ok(ScheduleCheck::Off) => i64::MAX,
             Ok(
                 ScheduleCheck::Wait { at }
@@ -188,8 +252,15 @@ impl Core {
                 at
             }
             Err(error) => {
-                eprintln!("[wechat-session] scheduled renewal check failed: {error:#}");
-                now.saturating_add(RECHECK_SECS)
+                // Back off as after a renewal that didn't go through, so an
+                // error that persists is neither retried nor logged often.
+                let at = now.saturating_add(retry_delay(worker.errors));
+                eprintln!(
+                    "[wechat-session] scheduled renewal check failed: {error:#}; checking again \
+                     in {} minutes",
+                    at.saturating_sub(now) / 60
+                );
+                at
             }
         };
     }
@@ -203,14 +274,10 @@ impl Core {
         let Some(interval) = self.renewal_interval() else {
             return Ok(ScheduleCheck::Off);
         };
-        // Before the account lock: the call snapshot runs call maintenance,
-        // which must not wait on it.
-        let in_call = self
-            .call_service(account)?
-            .current(account, "")
-            .await?
-            .availability
-            .busy;
+        // Call maintenance clears calls and offers that have ended. It runs
+        // before the account lock, since it may wait on call work.
+        let calls = self.call_service(account)?;
+        calls.current(account, "").await?;
         let _guard = self.lock_account(account).await?;
         let now = self.now_unix();
         let recheck = now.saturating_add(RECHECK_SECS);
@@ -248,7 +315,11 @@ impl Core {
                 at: now.saturating_add(interval),
             });
         }
-        let quiet = if in_call {
+        // New keys would cut off a call (one ringing included) or a request
+        // to WeChat under way. A call that starts after this check can send
+        // nothing until the renewal releases the account lock, and then
+        // stops before reaching WeChat, as its authority was replaced.
+        let quiet = if calls.engaged(account) || self.session_renewal.requests_under_way(account) {
             None
         } else {
             self.quiet_account(account)?

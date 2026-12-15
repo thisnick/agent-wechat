@@ -303,6 +303,70 @@ async fn a_send_a_media_job_or_another_change_under_way_puts_the_renewal_off() {
 }
 
 #[tokio::test]
+async fn a_request_to_wechat_under_way_puts_the_renewal_off_but_push_does_not() {
+    let lab = lab(Reply::NewSession);
+    lab.at(LOGIN + DAY);
+    let (started, running) = tokio::sync::oneshot::channel();
+    let (finish, finished) = tokio::sync::oneshot::channel::<()>();
+    let core = lab.core.clone();
+    let comment = tokio::spawn(async move {
+        core.session_request("one", "moments", |_| async move {
+            started.send(()).unwrap();
+            finished.await.unwrap();
+            Ok(())
+        })
+        .await
+    });
+    running.await.unwrap();
+    assert_eq!(
+        lab.check().await,
+        ScheduleCheck::Busy {
+            at: LOGIN + DAY + MINUTE
+        }
+    );
+    finish.send(()).unwrap();
+    comment.await.unwrap().unwrap();
+    assert_eq!(lab.calls(), 0);
+
+    // The push session lasts as long as its connection; new keys only make
+    // it reconnect.
+    let (started, running) = tokio::sync::oneshot::channel();
+    let (finish, finished) = tokio::sync::oneshot::channel::<()>();
+    let core = lab.core.clone();
+    let push = tokio::spawn(async move {
+        core.push_session_request("one", |_| async move {
+            started.send(()).unwrap();
+            finished.await.unwrap();
+            Ok(())
+        })
+        .await
+    });
+    running.await.unwrap();
+    assert!(matches!(lab.check().await, ScheduleCheck::Renewed { .. }));
+    finish.send(()).unwrap();
+    push.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_check_that_fails_backs_off() {
+    let lab = lab(Reply::NewSession);
+    let mut worker = WorkerRenewal::new(&lab.core, "one");
+    lab.core
+        .store
+        .put_runtime("one", "account-state", b"unreadable")
+        .unwrap();
+    let mut waits = Vec::new();
+    lab.at(LOGIN + DAY);
+    for _ in 0..3 {
+        lab.core.run_session_renewal("one", &mut worker).await;
+        waits.push((worker.next_check - lab.now()) / MINUTE);
+        lab.at(worker.next_check);
+    }
+    assert_eq!(waits, [10, 20, 40]);
+    assert_eq!(lab.calls(), 0);
+}
+
+#[tokio::test]
 async fn a_call_puts_the_renewal_off() {
     let lab = lab(Reply::NewSession);
     lab.at(LOGIN + DAY);
