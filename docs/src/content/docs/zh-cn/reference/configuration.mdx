@@ -1,7 +1,7 @@
 ---
 title: 配置参考
 description: Daemon 服务端配置、OpenClaw 通道设置与环境变量全览。
-sourceHash: "b3f04d5b3eeb"
+sourceHash: "d1cd7467c2c3"
 ---
 
 ## Daemon 服务端配置 \{#daemon}
@@ -13,6 +13,7 @@ schemaVersion = 1
 listen = "127.0.0.1:6174"
 # dataDir = "/srv/agent-wechat"       # 默认：~/.local/share/agent-wechat
 # tokenFile = "/srv/secrets/api-token" # 默认：<dataDir>/api-token，首次启动时创建
+# sessionRenewalSeconds = 86400        # 默认；0 表示关闭定时会话续期
 ```
 
 | 配置键 | 启动标志 | 环境变量 |
@@ -23,6 +24,7 @@ listen = "127.0.0.1:6174"
 | `networkListen` | `--network-listen` | |
 | `tlsCertFile` | `--tls-cert-file` | |
 | `tlsKeyFile` | `--tls-key-file` | |
+| `sessionRenewalSeconds` | | |
 
 `listen` 保持在环回地址上。若要接受其他设备的 HTTPS 连接，需同时设置以下三项网络配置：
 
@@ -33,6 +35,8 @@ tlsKeyFile = "/srv/secrets/private-key.pem"
 ```
 
 建议使用独立的网络端口，并收紧两个 TLS 文件的权限，使其仅允许服务端用户读取。外部连接依然必须携带合法的 API 令牌。CLI 默认信任系统公认的 CA 根证书；传入 `--ca-cert-file` 可以在单次调用中加入证书。
+
+每隔 `sessionRenewalSeconds` 秒（默认 86400，最小 300），守护进程会为每个已连接且保存了登录信息的账号向微信申请新的登录会话，方式与微信拒绝会话时相同。若该账号正在进行通话、发送、其他变更或其他微信请求，则会等待其完成后再续期。如果微信不接受续期，账号保持登录状态，守护进程会在 10 分钟后重试，之后每次等待时间加倍，最长间隔 6 小时。`0` 表示关闭定时续期。
 
 相对路径相对于配置文件所在的文件夹进行解析。设置 `XDG_CONFIG_HOME` 和 `XDG_DATA_HOME` 可以改变默认路径。未识别的配置键会被直接拒绝。
 
