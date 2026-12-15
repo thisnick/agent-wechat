@@ -306,9 +306,15 @@ impl AsyncConnection {
         let sequence = next_sequence(&mut self.sequence)?;
         let packet = AuthenticatedPacket::prepare(state, cgi, plain)?;
         before_submit()?;
-        self.session
-            .send_application(command, sequence, &packet.packet)
-            .await?;
+        if (cgi, command) == (175, 68) {
+            self.session
+                .send_sticker_records(sequence, &packet.packet)
+                .await?;
+        } else {
+            self.session
+                .send_application(command, sequence, &packet.packet)
+                .await?;
+        }
         let timeout_ms = u64::try_from(self.timeout.as_millis())
             .unwrap_or(u64::MAX)
             .max(1);
@@ -354,9 +360,10 @@ impl AsyncConnection {
         &mut self,
         state: &mut AccountState,
         chunk: &crate::sticker_send::StickerSendChunk<'_>,
+        size: crate::sticker_send::StickerChunkSize,
         before_submit: impl FnOnce() -> Result<()>,
     ) -> Result<Vec<u8>> {
-        let request = crate::sticker_send::sticker_send_request(state, chunk)?;
+        let request = crate::sticker_send::sized_request(state, chunk, size)?;
         self.rpc(state, 175, 68, &request, before_submit).await
     }
 

@@ -177,7 +177,7 @@ impl Core {
         // connected. This session runs them between polls until it ends.
         let long_link = connection
             .sends_sticker_chunks()
-            .then(|| self.open_long_link(account))
+            .then(|| self.open_long_link(account, connection.sticker_chunk_size()))
             .flatten();
         let mailbox = long_link
             .as_ref()

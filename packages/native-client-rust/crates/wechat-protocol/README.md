@@ -217,6 +217,13 @@ membership and single-intent GIF sends. `StickerId` and `StickerPackId` validate
 caller identities. Retain raw mutation/send acknowledgements before interpreting
 acceptance; the protocol crate does not supply an application recovery journal.
 
+The daemon selects `StickerChunkSize::LongLink` for 128 KiB continuations on the
+push connection. A single request can span multiple authenticated records.
+When using `send_sticker_chunk_raw_with_size`, call `decode_acknowledgement` on
+the same size for that reply. Short links and `send_sticker_chunk_raw` retain
+8 KiB continuations. After a partial acknowledgement, resume at the returned
+offset. Never resend a piece with an uncertain outcome on another connection.
+
 The native ordinary-file implementation uses the reference client's default
 four-phase `apply`/`uploadblock`/`fin`/`complete` carrier for files of 25 MiB
 and above, and also selects it across the 16-byte PKCS#7 padding band just

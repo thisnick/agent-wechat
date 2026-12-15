@@ -89,6 +89,8 @@ pub(crate) enum LongLinkTypingOutcome {
 /// Pieces waiting for one account's push session.
 #[derive(Default)]
 pub(crate) struct LongLinkMailbox {
+    // Keep the submitting connection's limit even if another connection replaces it.
+    pub(crate) sticker_chunk_size: wechat_protocol::sticker_send::StickerChunkSize,
     queue: Mutex<VecDeque<Request>>,
     typing_queue: Mutex<VecDeque<TypingRequest>>,
     closed: AtomicBool,
@@ -290,8 +292,15 @@ impl crate::Core {
         self.long_links.lock().ok()?.get(account).cloned()
     }
     /// Publish a push session's mailbox until the returned registration drops.
-    pub(crate) fn open_long_link(self: &Arc<Self>, account: &str) -> Option<LongLinkRegistration> {
-        let mailbox = Arc::new(LongLinkMailbox::default());
+    pub(crate) fn open_long_link(
+        self: &Arc<Self>,
+        account: &str,
+        sticker_chunk_size: wechat_protocol::sticker_send::StickerChunkSize,
+    ) -> Option<LongLinkRegistration> {
+        let mailbox = Arc::new(LongLinkMailbox {
+            sticker_chunk_size,
+            ..Default::default()
+        });
         let mut links = self.long_links.lock().ok()?;
         if let Some(previous) = links.insert(account.to_owned(), mailbox.clone()) {
             previous.close();

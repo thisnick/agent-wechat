@@ -284,7 +284,7 @@ impl Core {
                 probe: plan.probe,
             };
             let mut state = self.resume_media_state(account, id, &plan.fence)?;
-            let raw = permit.transfer(self, account, || {
+            let (raw, size) = permit.transfer(self, account, || {
                 self.submit_sticker_chunk(account, &mut state, &chunk, &shared)
             })?;
             ensure!(
@@ -310,7 +310,7 @@ impl Core {
                 })
                 .context(codes::STICKER_SEND_REJECTED));
             }
-            let ack = wire::decode_sticker_send_acknowledgement(&raw, &chunk)?;
+            let ack = size.decode_acknowledgement(&raw, &chunk)?;
             self.resume_media_state(account, id, &plan.fence)?;
             plan.offset = ack.next_offset;
             plan.probe = false;
@@ -333,7 +333,7 @@ impl Core {
         state: &mut wechat_protocol::AccountState,
         chunk: &wire::StickerSendChunk<'_>,
         source: &Arc<[u8]>,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<(Vec<u8>, wire::StickerChunkSize)> {
         if let Some(mailbox) = self.long_link(account) {
             let piece = crate::long_link::LongLinkStickerChunk {
                 id: chunk.id.to_owned(),
@@ -350,12 +350,13 @@ impl Core {
                         *state = accepted;
                     }
                 }
-                return result;
+                return result.map(|raw| (raw, mailbox.sticker_chunk_size));
             }
         }
         self.native_request(account, state, async |ctx| {
             ctx.send_sticker_chunk_raw(chunk).await
         })
+        .map(|raw| (raw, wire::StickerChunkSize::Standard))
     }
     fn finish_sticker_send(&self, account: &str, id: &str, plan: &StickerSendPlan) -> Result<()> {
         let (bytes, sticker) = self.sticker_send_bytes(account, plan)?;

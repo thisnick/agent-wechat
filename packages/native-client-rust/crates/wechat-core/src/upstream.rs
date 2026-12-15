@@ -60,6 +60,10 @@ pub trait PushConnection: Send {
     fn sends_sticker_chunks(&self) -> bool {
         false
     }
+    /// Maximum continuation encoded by this connection for its lifetime.
+    fn sticker_chunk_size(&self) -> wechat_protocol::sticker_send::StickerChunkSize {
+        wechat_protocol::sticker_send::StickerChunkSize::Standard
+    }
     /// Submit one journaled sticker piece on this connection.
     fn send_sticker_chunk(
         &mut self,
