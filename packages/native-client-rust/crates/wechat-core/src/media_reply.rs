@@ -6,6 +6,10 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use wechat_profile::Message;
 
+// Photo and video replies have been observed with a reference time three
+// seconds later than the matching local row. Never match by time alone.
+const MAX_SKEW_SECONDS: u64 = 3;
+
 type Key = (String, String);
 
 struct Reference {
@@ -50,7 +54,9 @@ fn reference(msg: &Message) -> Option<Reference> {
         .trim()
         .parse::<i64>()
         .ok()?;
-    if created <= 0 || created > msg.create_time || msg.server_message_id.as_ref() == Some(&server)
+    if created <= 0
+        || created > msg.create_time.saturating_add(MAX_SKEW_SECONDS as i64)
+        || msg.server_message_id.as_ref() == Some(&server)
     {
         return None;
     }
@@ -99,14 +105,14 @@ pub(super) fn resolve(
             let (Some(thread), Some(server)) = (&original.peer, &original.server_message_id) else {
                 return Ok(());
             };
-            let key = (thread.clone(),server.clone());
+            let key = (thread.clone(), server.clone());
             let pending = original.outgoing == Some(true)
                 && matches!(original.raw_fields.get("status"), Some(wechat_profile::SqlValue::Integer(n)) if n == "7");
             let cleared = recalled.contains(&key) || super::official_recall(&original).is_some()
                 || (pending && core.observe_profile_recall(account, &original)?.is_some());
             // A second observation makes the ID ambiguous, even if only one time matches.
             batch.entry(key).and_modify(|entry| *entry = None)
-                .or_insert_with(|| Some((original.create_time, quote(&original,server,cleared)?)));
+                .or_insert_with(|| Some((original.create_time, quote(&original, server, cleared)?)));
             Ok(())
         });
         if result.is_ok() {
@@ -116,7 +122,7 @@ pub(super) fn resolve(
     refs.into_iter()
         .filter_map(|(i, r)| {
             let (created, quote) = matches.get(&r.target)?.as_ref()?;
-            (*created == r.created).then(|| (i, quote.clone()))
+            (created.abs_diff(r.created) <= MAX_SKEW_SECONDS).then(|| (i, quote.clone()))
         })
         .collect()
 }

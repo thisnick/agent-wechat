@@ -1,5 +1,4 @@
-//! Hand-built media envelopes. The compact reference was observed on a sticker.
-//! The photo and video cases exercise the same structure with synthetic payloads.
+//! Hand-built envelopes based on the field shapes of sticker, photo and video replies.
 use super::{add, fixture};
 use crate::downloads::{MSG_TYPE_IMAGE, MSG_TYPE_STICKER, MSG_TYPE_TEXT, MSG_TYPE_VIDEO};
 use crate::{CatalogQuery, Core};
@@ -95,14 +94,14 @@ fn sticker_resolves_outgoing_target_outside_page_until_recalled() {
 }
 
 #[test]
-fn same_envelope_resolves_incoming_author_for_photo_and_video() {
+fn photo_and_video_resolve_incoming_author_with_three_seconds_of_skew() {
     let (_tmp, core) = fixture();
     receive(
         &core,
-        MSG_TYPE_TEXT,
+        MSG_TYPE_IMAGE,
         ROOM,
         ME,
-        "author:\noriginal",
+        "author:\n<msg><img/></msg>",
         501,
         TIME,
     );
@@ -115,11 +114,17 @@ fn same_envelope_resolves_incoming_author_for_photo_and_video() {
             kind,
             ROOM,
             ME,
-            &envelope(tag, "501"),
+            &format!(
+                "member:\n<msg><{tag}/><extcommoninfo><refermsg>\
+                <createtime>{}</createtime><svrid>501</svrid></refermsg>\
+                <media_expire_at>1800000000</media_expire_at></extcommoninfo></msg>",
+                TIME + 3
+            ),
             sid,
             TIME + sid as u32,
         );
         let row = latest(&core);
+        assert_eq!(row["quote"]["type"], MSG_TYPE_IMAGE);
         assert_eq!(row["quote"]["senderId"], "author");
         assert_eq!(row["quote"]["direction"], "incoming");
     }
@@ -137,8 +142,18 @@ fn rejects_other_chats_wrong_times_and_ambiguous_xml() {
         501,
         TIME,
     );
-    receive(&core, MSG_TYPE_TEXT, ME, ROOM, "original", 502, TIME - 1);
+    receive(&core, MSG_TYPE_TEXT, ME, ROOM, "original", 502, TIME - 4);
     receive(&core, MSG_TYPE_TEXT, ME, ROOM, "original", 503, TIME);
+    receive(
+        &core,
+        MSG_TYPE_STICKER,
+        ROOM,
+        ME,
+        &envelope("emoji", "503"),
+        509,
+        TIME + 9,
+    );
+    assert_eq!(latest(&core)["quote"]["serverId"], "503");
     for (i, xml) in [
         envelope("emoji", "501"),
         envelope("emoji", "502"),
