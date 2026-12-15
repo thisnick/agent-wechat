@@ -21,7 +21,7 @@ import { createNativeReplyTyping, isOpenClawTypingDisabled } from "./native-typi
 import { nativePayloadMediaOptions } from "./outbound-options.ts";
 import { validateWeChatMentionSend } from "./outbound-mentions.ts";
 import { nativeReplyMessageId, nativeReplyReference, parseWeChatReplyTo, validateWeChatReplySend } from "./outbound-reply.ts";
-import { lostMediaReplyAttribution, sameEmbeddedQuote } from "./native-quote.ts";
+import { lostMediaReplyAttribution, quotedContentServerId, sameEmbeddedQuote } from "./native-quote.ts";
 import { sameNativeSummary } from "./native-summary.ts";
 import { prepareNativeAttachment, sendNativeAttachment } from "./native-media.ts";
 import { buildNativeContext, nativeGroupHistoryLimit, prepareNativeHistory, transcribeNativeAttachment } from "./native-history.ts";
@@ -453,7 +453,9 @@ async function dispatchNativeMessageInput(params: NativeDispatchParams, revision
   state.beginDispatch(message.id, dispatchManifest, {
     revision,
     boundary: contextual ? { createdAt: message.createdAt } : undefined,
-    inputServerIds: [message.quote?.serverId, ...admitted.flatMap((item) => [item.serverId, item.quote?.serverId])].filter((id): id is string => !!id),
+    inputServerIds: [quotedContentServerId(message), ...admitted.flatMap((item) => [item.serverId, quotedContentServerId(item)])].filter(
+      (id): id is string => !!id,
+    ),
   });
   const callback =
     readPolicy !== "on_inbound" &&

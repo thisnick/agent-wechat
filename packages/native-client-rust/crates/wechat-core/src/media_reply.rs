@@ -93,12 +93,14 @@ pub(super) fn resolve(
                 return Ok(());
             };
             let key = (thread.clone(), server.clone());
-            let pending = original.outgoing == Some(true)
-                && matches!(original.raw_fields.get("status"), Some(wechat_profile::SqlValue::Integer(n)) if n == "7");
-            let cleared = recalled.contains(&key) || super::official_recall(&original).is_some()
+            let pending = super::pending_own(&original);
+            let cleared = recalled.contains(&key)
+                || super::official_recall(&original).is_some()
                 || (pending && core.observe_profile_recall(account, &original)?.is_some());
             // A second row with the same ID makes the reference ambiguous.
-            batch.entry(key).and_modify(|entry| *entry = None)
+            batch
+                .entry(key)
+                .and_modify(|entry| *entry = None)
                 .or_insert_with(|| quote(&original, server, cleared));
             Ok(())
         });
@@ -114,6 +116,8 @@ pub(super) fn resolve(
 fn quote(original: &Message, server: &str, cleared: bool) -> Option<Value> {
     let kind = original.message_type;
     if cleared {
+        // The row's type, as the API lists it: the original's, or the recall notice's once the
+        // official row has been replaced and the original's type is no longer stored.
         return Some(json!({"serverId": server, "type": kind, "state": "recalled"}));
     }
     let sender = original.sender.as_deref()?;

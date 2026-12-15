@@ -124,7 +124,8 @@ test("only an attribution-only quote on a photo, voice note, video or sticker is
     assert.equal(isMediaReplyReference(message), false);
   assert.equal(lostMediaReplyAttribution(mediaReply(47, quote), mediaReply(47, undefined)), true);
   assert.equal(lostMediaReplyAttribution(mediaReply(47, quote), mediaReply(3, undefined)), false);
-  assert.equal(lostMediaReplyAttribution(mediaReply(47, { serverId: "42", type: 1, state: "recalled" }), mediaReply(47, undefined)), false);
+  assert.equal(lostMediaReplyAttribution(mediaReply(47, { serverId: "42", type: 1, state: "recalled" }), mediaReply(47, undefined)), true);
+  assert.equal(lostMediaReplyAttribution(mediaReply(47, { ...quote, embeddedText: "hi" }), mediaReply(47, undefined)), false);
 });
 
 test("a media reply tells the model whose message it answers, only when that author is permitted", async () => {

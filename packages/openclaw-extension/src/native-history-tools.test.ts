@@ -925,6 +925,7 @@ test("embedded quotes are visible in history only after quoted-author admission"
       else {
         assert.match(item.body, /not permitted/);
         assert.ok(!JSON.stringify(result).includes(body));
+        assert.equal(item.quote?.senderId, undefined);
       }
     }
   }
@@ -993,12 +994,14 @@ test("a photo, video or sticker reply stays retrievable when its quoted original
     // The quote changes while the bytes are being read, before the final recall check.
     for (const method of ["mediaContent", "mediaContentStream"] as const) {
       const read = value.client[method];
-      value.client[method] = async (...args: any[]) => {
+      value.client[method] = async (...args: unknown[]) => {
         value.setMessages([{ ...reply, quote: latest }]);
         return read(...args);
       };
     }
-    const result: any = await value.run("wechat_media", { messageId: "media-message" });
+    const result = (await value.run("wechat_media", { messageId: "media-message" })) as {
+      details: { status: string; body: string; attachment: { path: string } };
+    };
     assert.equal(result.details.status, "ready");
     assert.deepEqual(await readFile(result.details.attachment.path), value.bytes);
     assert.ok(result.details.body.startsWith(`${line}\n`));

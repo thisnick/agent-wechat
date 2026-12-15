@@ -29,10 +29,15 @@ export function isMediaReplyReference(message: Pick<NativeMessage, "type" | "quo
 /**
  * The daemon looks the attribution up when the message is read, so it can disappear later, for
  * example when the original is deleted locally. Only that loss is accepted on a re-read; a
- * changed target, a recall or a quote with content still holds the input.
+ * changed target or a quote with content still holds the input.
  */
 export function lostMediaReplyAttribution(stored: NativeMessage, current: NativeMessage): boolean {
-  return current.type === stored.type && current.quote == null && stored.quote?.state === "missing" && isMediaReplyReference(stored);
+  return current.type === stored.type && current.quote == null && isMediaReplyReference(stored);
+}
+
+/** Server ID of the quoted message whose content this message carries; none for a media reply. */
+export function quotedContentServerId(message: NativeMessage): string | undefined {
+  return message.quote && !isMediaReplyReference(message) ? message.quote.serverId : undefined;
 }
 
 /** The line that tells the model which message a photo, voice note, video or sticker replies to. */
@@ -124,7 +129,8 @@ export function renderEmbeddedQuote(message: NativeMessage, permitted = true, im
   const unavailable = (state: string) => ({
     body: `${comment}${comment ? "\n\n" : ""}[Quoted message ${state}]`,
     image: false,
-    quote: { state, type: source?.type, senderId: source?.senderId ?? undefined },
+    // A sender the policy does not admit is not named.
+    quote: { state, type: source?.type, senderId: (permitted && source?.senderId) || undefined },
   });
   if (!source) return unavailable("unavailable");
   if (!permitted) return unavailable("not permitted");

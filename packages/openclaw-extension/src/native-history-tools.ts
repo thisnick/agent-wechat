@@ -83,7 +83,7 @@ function messageResult(message: NativeMessage, retrievalTool = "wechat_media", q
     serverId: message.quote.serverId,
     type: message.quote.type,
     state: quotePermitted ? message.quote.state : "not permitted",
-    senderId: message.quote.senderId,
+    senderId: quotePermitted ? message.quote.senderId : undefined,
     appMessageType: message.quote.appMessageType,
     embeddedImage: quotePermitted ? message.quote.embeddedImage : undefined,
   };

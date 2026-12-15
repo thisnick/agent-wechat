@@ -211,7 +211,7 @@ test("wechat_forward blocks forwarding disallowed senders or quoted senders in g
       type,
       quote: { serverId: "3", type: 1, state: "missing", senderId: "u2", direction: "incoming" },
     });
-    const media: any = await f.run({ messageIds: [`msg_media_reply_${i}`], idempotencyKey: `media-reply-k-${i}` });
+    const media = (await f.run({ messageIds: [`msg_media_reply_${i}`], idempotencyKey: `media-reply-k-${i}` })) as { isError?: boolean };
     assert.equal(media.isError, false);
   }
   f.calls.length = 0;

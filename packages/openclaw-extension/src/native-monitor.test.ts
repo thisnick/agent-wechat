@@ -315,6 +315,25 @@ test("media replies still dispatch when the original disappears during preparati
     assert.match(value.runs[0].ctx.BodyForAgent, /prepared media/);
   }
 });
+test("a recall of a media reply's original during the model run does not stop the reply's turn", async (t) => {
+  const value = fixture(t);
+  const quote = { serverId: "42", type: WECHAT_MESSAGE_TYPE.TEXT, state: "missing", senderId: "author", direction: "incoming" };
+  const message = value.add("2", { ...value.message, id: "reply", type: WECHAT_MESSAGE_TYPE.STICKER, quote });
+  value.core.channel.reply.dispatchReplyWithBufferedBlockDispatcher = async (params: {
+    replyOptions: { onPreparedAgentRunStart?: (runId: string) => void };
+  }) => {
+    value.runs.push(params);
+    params.replyOptions.onPreparedAgentRunStart?.("run_1");
+    value.state.noteRecall({ threadId: message.threadId, serverId: "42", observedAt: "2026-10-21T12:00:00Z" });
+  };
+  const result = await dispatchNativeMessage({
+    ...value,
+    message,
+    prepareAttachment: async () => ({ body: "[Reply to text from author]\nprepared sticker", pending: false }),
+  });
+  assert.equal(result, "completed");
+  assert.equal(value.runs.length, 1);
+});
 test("media rechecks still hold changed targets, lost embedded content and lost app quotes", async (t) => {
   const quote = { serverId: "42", type: WECHAT_MESSAGE_TYPE.TEXT, state: "missing" };
   for (const [type, stored, current] of [
