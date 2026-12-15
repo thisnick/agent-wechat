@@ -1,0 +1,54 @@
+---
+name: community-prs
+description: Monitor and orchestrate community pull requests in thisnick/agent-wechat by immediately launching one worktree thread per PR, surfacing their design questions and test plans, and directing them through fixes and validation. Use when the maintainer asks to go through, triage, review, or manage community or contributor PRs (often as a PR number or range such as 808-811). Not for reviewing one diff in place or the maintainer's own PRs.
+---
+
+# Community PRs
+
+The argument is a PR number, list, or range. Without one, use open PRs not written by the maintainer or a bot (skipping fork PRs already superseded by an open `Supersedes #<N>` same-repo PR, and noting them), and say which ones you picked. In ranges, skip non-PR issue numbers and already-closed or merged PRs unless explicitly asked.
+
+Follow the current `AGENTS.md` on `origin/main`; its rules win over this file.
+
+This thread is the **monitor**: you spin up one thread per PR immediately, collect and surface their key design questions and test plans, direct them based on the maintainer's decisions, and track them through review and merge. **No code edits, pushes, PR comments, labels, PR edits, lab claims, or merges happen until the maintainer approves.** A question from the maintainer is not approval—answer it and wait.
+
+## 1. Spin up one thread per PR
+
+Do a lightweight metadata pass only (`gh pr view` / `gh pr list`: number, title, author, head/base branch, `maintainerCanModify`, changed files, whether a Claude review exists, and obvious file overlaps or stacking between PRs). **Do not read full diffs or write a batch code review in this thread.**
+
+Confirm PR-thread model availability via `orchestrator_capabilities` first. Launch one top-level thread per PR on Claude Opus (`claudeAgent` / `claude-opus-5-5`, effort `xhigh`) unless the maintainer names another model; if unavailable, say so and don't substitute unasked. (Gemini 4 Neon for static analysis/RE is checked only when a PR thread actually delegates it.)
+
+Fetch fresh base refs first (`git fetch origin main`, plus any non-`main` base branches used by stacked PRs in the batch), then for each PR:
+
+1. Fetch its head ref cleanly:
+   ```bash
+   git fetch origin +pull/<N>/head:refs/remotes/pr/<N>
+   ```
+2. Check whether the PR touches agent/harness config (`AGENTS.md`, `**/AGENTS.md`, `CLAUDE.md`, `**/CLAUDE.md`, `.claude/**`, `.agents/**`, `.codex/**`, `**/.mcp.json`) or adds/modifies symlinks (`git diff --raw origin/<base>...refs/remotes/pr/<N>` showing mode `120000`), without checking out the fork.
+   - **Normal PRs:** launch a top-level worktree thread with `t3_thread_launch` using `workspaceStrategy: { type: "worktree", baseRef: "refs/remotes/pr/<N>", startFromOrigin: false }`.
+   - **PRs touching agent/harness config or symlinks:** start the worktree at `origin/main` (`startFromOrigin: false`) instead so untrusted fork instructions/skills aren't auto-loaded; have the thread inspect `origin/<base>..refs/remotes/pr/<N>` via `git diff`/`git show` and flag this in the dashboard.
+3. Build each first prompt from [references/thread-prompt.md](references/thread-prompt.md), including PR metadata, whether a Claude review is already posted, and any overlapping/stacked sibling PRs.
+
+Without T3's thread tools, give the maintainer the finished per-PR prompts instead.
+
+## 2. Wait, read, and surface what matters
+
+Wait for the PR threads' Phase 1 briefs with `t3_thread_wait` (honor `next`—never poll in a loop), then read each result with `t3_thread_read`.
+
+Give the maintainer one concise dashboard:
+
+1. **Per-PR summary** (compact table or 3–4 tight bullets per PR): clickable thread `link` verbatim, quality/Claude-review status, architecture or pattern changes (one line if none), validation plan, and anything only the maintainer can test.
+2. **Cross-PR notes** (omit if none): conflicting files, stacked dependencies, or pattern mismatches across the batch.
+3. **Open design decisions & questions:** one numbered list grouped by PR, containing only decisions that actually need the maintainer, with a recommendation for each. Skip filler, boilerplate checklists, and PRs that only need a go/decline.
+
+## 3. Direct and monitor
+
+When the maintainer responds with decisions or directions:
+
+- **Always call `t3_thread_read` before `t3_thread_send`** on a PR thread so you see and respect anything the maintainer typed directly in that thread.
+- Route the maintainer's exact decisions to the target PR threads via `t3_thread_send`. Include sibling thread links/IDs whenever threads need lab or merge-order coordination.
+- Keep declined PRs idle (never close a PR until the maintainer says to).
+- Track active threads with `t3_thread_wait` (use `untilDelegatedWorkSettled: true` when waiting for delegated work). Surface new questions, blockers, CI/review snags, or ready-for-labels / ready-for-merge milestones concisely—link the PR thread (`link` verbatim) instead of re-pasting full details here.
+
+## 4. Close out
+
+When asked for status or close-out, read each PR thread (`t3_thread_read`) before answering. Report what merged, what is still open or blocked, any skipped validation, and any superseded fork PRs ready to close (with contributor credit per `.github/community-prs.md`).
