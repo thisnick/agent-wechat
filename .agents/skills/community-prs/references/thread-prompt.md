@@ -34,12 +34,17 @@ Return a tight brief covering only what applies (omit irrelevant sections):
    - **If no Claude review has been posted yet:** do a concise code quality and design review using
      the bar in `git show origin/main:.github/claude-review/instructions.md` (real bugs, risks, and
      design flaws only; skip nits and anything CI/linters enforce).
-3. **Architecture & pattern conformance**
+3. **Architecture, pattern conformance & surface coverage**
    - What architecture, layer ownership, state storage, or public contracts change?
    - How does it conform to—or diverge from—existing similar patterns in this repo (e.g., settled
      state in the official profile vs sidecar, resource-oriented HTTP routes, crate boundaries,
      UI/CLI primitives)?
-   - If there is no architectural or pattern change, say so in one line.
+   - **Corresponding surface changes (API, CLI, desktop, OpenClaw plugin):** check whether this
+     change requires matching updates in the HTTP API / shared SDK, `wx` CLI, desktop app / client
+     UI, or OpenClaw plugin (e.g. exposing a new setting or field, updating callers, or handling
+     new payload states). Name only the surfaces that need follow-up or a scope decision—if none
+     do, say so in one line.
+   - If there is no architectural, pattern, or cross-surface impact, say so in one line.
 4. **Key design decisions**
    - Only decisions that genuinely need the maintainer (product/API/architecture tradeoffs, merge
      as-is vs reshape vs decline), in one numbered list with a clear recommendation for each.
