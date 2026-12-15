@@ -261,7 +261,7 @@ impl Core {
         let id = format!("job_{}", uuid::Uuid::new_v4());
         let logout_epoch = self.store.runtime(account, "logout-epoch")?;
         let plan = BatchPlan {
-            request,
+            request: request.sealed(),
             media_group,
             media_quote,
             item_bytes,
@@ -585,13 +585,8 @@ impl Core {
         );
         let key = format!("__batch:{id}:{index}");
         let Ok(row) = self.store.media_job_by_key(account, &format!("send:{key}")) else {
-            let mut request = plan.request.items[index].send_request(&plan.request.thread_id);
-            let quote = if index == 0 {
-                request.quote = plan.request.quote.clone();
-                plan.media_quote
-            } else {
-                None
-            };
+            let request = plan.request.items[index].send_request(&plan.request.thread_id);
+            let quote = if index == 0 { plan.media_quote } else { None };
             let expires = wechat_protocol::wire::unix_time()?.saturating_add(SET_EXPIRY_SECONDS);
             let group = plan
                 .media_group

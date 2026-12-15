@@ -139,7 +139,7 @@ impl Core {
             };
         let id = format!("job_{}", uuid::Uuid::new_v4());
         let plan = StickerSendPlan {
-            request,
+            request: request.sealed(),
             media_quote,
             fence: self.media_authorization_fence(account)?,
             client_id: format!("aw_{}", uuid::Uuid::new_v4().simple()),

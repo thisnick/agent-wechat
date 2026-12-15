@@ -468,6 +468,19 @@ fn profile_message_xml(core: &Core, message_id: &str) -> (i64, String) {
     (row.message_type, row.content.text.unwrap_or_default())
 }
 
+/// The sealed request keeps no `quote`, so a daemon whose request types reject unknown fields can
+/// still read the plan after a downgrade. The plan-level `media_quote` carries the reply.
+fn assert_quote_only_in_plan(core: &Core, id: &str) {
+    let row = core.store.media_job("one", id).unwrap();
+    let sealed = core
+        .vault
+        .open_record("one", &format!("media-job:{id}"), &row.payload)
+        .unwrap();
+    let plan: serde_json::Value = serde_json::from_slice(&sealed).unwrap();
+    assert!(plan["request"].get("quote").is_none(), "{plan}");
+    assert!(!plan["media_quote"].is_null(), "{plan}");
+}
+
 fn recall_message(core: &Core, peer: &str, server_id: &str) {
     core.apply_confirmed_recall_with_notice(
         "one",
@@ -560,6 +573,7 @@ async fn photo_and_video_replies_submit_media_quote_and_project_official_xml() {
             },
         )
         .unwrap();
+    assert_quote_only_in_plan(&core, &video_job.id);
     let mut plan = tests::saved_plan(&core, &video_job.id);
     assert_eq!(plan.media_quote, Some(expected_quote));
     plan.prepared_video_source_id = Some(video_src.id);
@@ -656,6 +670,7 @@ async fn media_batch_attaches_quote_only_to_first_item_and_combines_with_media_g
             },
         )
         .unwrap();
+    assert_quote_only_in_plan(&core, &set_batch.id);
     let set_done = wait_job_done(&core, &set_batch.id).await;
     assert_eq!(set_done.state, "accepted", "{set_done:?}");
     let set_result: MediaBatchResult = serde_json::from_value(set_done.result).unwrap();
@@ -827,6 +842,7 @@ async fn sticker_reply_carries_quote_on_every_longlink_chunk_and_in_projected_xm
             },
         )
         .unwrap();
+    assert_quote_only_in_plan(&core, &job.id);
     let done = wait_job_done(&core, &job.id).await;
     longlink_thread.join().unwrap();
     drop(registration);
@@ -1318,6 +1334,7 @@ async fn uncached_saved_sticker_reply_downloads_stages_quote_and_projects_xml() 
             },
         )
         .unwrap();
+    assert_quote_only_in_plan(&core, &job.id);
     let done = wait_job_done(&core, &job.id).await;
     longlink_thread.join().unwrap();
     drop(registration);

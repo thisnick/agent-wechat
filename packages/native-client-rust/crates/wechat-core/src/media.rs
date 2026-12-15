@@ -1317,7 +1317,7 @@ impl Core {
         };
         let id = format!("job_{}", uuid::Uuid::new_v4());
         let mut plan = SendPlan {
-            request: request.clone(),
+            request: request.sealed(),
             client_id: format!("aw_{}", uuid::Uuid::new_v4().simple()),
             created_at: wechat_protocol::wire::unix_time()?,
             material: None,

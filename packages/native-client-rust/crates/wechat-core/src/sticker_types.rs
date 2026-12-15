@@ -309,3 +309,14 @@ pub struct StickerSendRequest {
     #[ts(optional)]
     pub quote: Option<crate::QuoteSendReference>,
 }
+impl StickerSendRequest {
+    /// The request as a job plan seals it. `quote` is left out because this type rejects unknown
+    /// fields, so a daemon without reply sending can still read the plan, whose `media_quote`
+    /// carries the reply.
+    pub(crate) fn sealed(self) -> Self {
+        Self {
+            quote: None,
+            ..self
+        }
+    }
+}

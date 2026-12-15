@@ -37,6 +37,17 @@ pub struct MediaBatchSendRequest {
     /// The images and videos to send, 2 to 99, in the order they are sent.
     pub items: Vec<MediaBatchItem>,
 }
+impl MediaBatchSendRequest {
+    /// The request as a job plan seals it. `quote` is left out because this type rejects unknown
+    /// fields, so a daemon without reply sending can still read the plan, whose `media_quote`
+    /// carries the reply.
+    pub(crate) fn sealed(self) -> Self {
+        Self {
+            quote: None,
+            ..self
+        }
+    }
+}
 
 /// One image or video of a batch send. Its fields mean the same as in a single media send.
 #[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
