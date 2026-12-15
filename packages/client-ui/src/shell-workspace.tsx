@@ -304,8 +304,12 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
               selectedIds: msgSelection.selectedIds,
               canSelect: msgSelection.canSelect,
               forwardOne: msgSelection.forwardOne,
+              forwardMany: msgSelection.forwardMany,
+              downloadMany: msgSelection.downloadMany,
               startSelect: msgSelection.startSelect,
+              startSelectMany: msgSelection.startSelectMany,
               toggleSelect: msgSelection.toggleSelect,
+              toggleSelectMany: msgSelection.toggleSelectMany,
             }}
           >
             <PhotoViewer

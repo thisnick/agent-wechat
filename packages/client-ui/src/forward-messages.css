@@ -23,7 +23,8 @@
   padding: 0;
   transition: background 120ms ease, border-color 120ms ease;
 }
-.message-select-check[aria-checked="true"] {
+.message-select-check[aria-checked="true"],
+.message-select-check[aria-checked="mixed"] {
   background: var(--accent, #07c160);
   border-color: var(--accent, #07c160);
 }
@@ -38,7 +39,8 @@
 .message-select-row.is-selectable {
   cursor: pointer;
 }
-.message-select-row.is-selected > .message .bubble {
+.message-select-row.is-selected > .message .bubble,
+.message-select-row.is-selected > .message .media-collage {
   outline: 2px solid color-mix(in srgb, var(--accent, #07c160) 45%, transparent);
   outline-offset: 1px;
 }

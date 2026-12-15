@@ -41,13 +41,16 @@ export function ConversationNavigation({ session, closeSearch, children }: { ses
   return <Navigation.Provider value={{ jump, jumpQuote, reveal, target }}>{children}</Navigation.Provider>;
 }
 
-export function ScrollToQuotedMessage() {
+export function ScrollToQuotedMessage({ resolveAnchorId }: { resolveAnchorId?: (id: string) => string }) {
   const navigation = useConversationNavigation();
   const { scrollToMessage } = useMessageScroller();
+  const resolveRef = useRef(resolveAnchorId);
+  resolveRef.current = resolveAnchorId;
   useEffect(() => {
     if (!navigation?.target) return;
+    const targetId = resolveRef.current ? resolveRef.current(navigation.target.id) : navigation.target.id;
     const id = requestAnimationFrame(() =>
-      scrollToMessage(navigation.target!.id, {
+      scrollToMessage(targetId, {
         align: "center",
         behavior: "smooth",
       }),

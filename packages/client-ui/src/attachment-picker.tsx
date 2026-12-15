@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { Connection } from "./connection.ts";
-import type { AttachmentDraft } from "./attachment-drafts.ts";
+import { mediaSetEligibility, type AttachmentDraft } from "./attachment-drafts.ts";
 import { t } from "./i18n.ts";
 import { Button, CloseButton, Icon } from "./ui.tsx";
 import { bindComposerAttachments, accountAttachmentLimits, type ReviewedAttachment } from "./composer-attachments.ts";
@@ -77,10 +77,21 @@ export function AttachmentPicker({
   );
 }
 
-export function AttachmentTray({ draft, remove, quality }: { draft: AttachmentDraft; remove: (id: string) => void; quality: (original: boolean) => void }) {
+export function AttachmentTray({
+  draft,
+  remove,
+  quality,
+  asSet,
+}: {
+  draft: AttachmentDraft;
+  remove: (id: string) => void;
+  quality: (original: boolean) => void;
+  asSet?: (value: boolean) => void;
+}) {
   if (!draft.files.length) return null;
   const images = draft.files.some((item) => item.kind === "image"),
     videos = draft.files.some((item) => item.kind === "video");
+  const setEligibility = mediaSetEligibility(draft.files);
   return (
     <section className="composer-attachments" aria-label={t("attachmentPicker.stagedAttachments")}>
       <div className="composer-attachments-head">
@@ -100,15 +111,34 @@ export function AttachmentTray({ draft, remove, quality }: { draft: AttachmentDr
         ))}
       </ul>
       {(images || videos) && (
-        <div className="composer-original-quality">
-          <label>
-            <input type="checkbox" checked={draft.quality === "original"} disabled={!!draft.submission} onChange={(event) => quality(event.target.checked)} />
-            {t("attachmentPicker.originalMediaQuality")}
-          </label>
-          <ComposerHelp label={t("attachmentPicker.aboutOriginalMediaQuality")}>
-            {images && <span>{t("attachmentPicker.includeFullResolutionImage")}</span>}
-            {videos && <span>{t("attachmentPicker.includeUnchangedVideoFileAlongside")}</span>}
-          </ComposerHelp>
+        <div className="composer-attachment-options">
+          <div className="composer-attachment-option composer-original-quality">
+            <label>
+              <input type="checkbox" checked={draft.quality === "original"} disabled={!!draft.submission} onChange={(event) => quality(event.target.checked)} />
+              {t("attachmentPicker.originalMediaQuality")}
+            </label>
+            <ComposerHelp label={t("attachmentPicker.aboutOriginalMediaQuality")}>
+              {images && <span>{t("attachmentPicker.includeFullResolutionImage")}</span>}
+              {videos && <span>{t("attachmentPicker.includeUnchangedVideoFileAlongside")}</span>}
+            </ComposerHelp>
+          </div>
+          {setEligibility.visible && asSet && (
+            <div className="composer-attachment-option">
+              <label className={!setEligibility.enabled || draft.submission ? "is-disabled" : undefined}>
+                <input
+                  type="checkbox"
+                  checked={draft.asSet && setEligibility.enabled}
+                  disabled={Boolean(draft.submission) || !setEligibility.enabled}
+                  onChange={(event) => asSet(event.target.checked)}
+                />
+                {t("attachmentPicker.sendAsSet")}
+              </label>
+              <ComposerHelp label={t("attachmentPicker.aboutSendAsSet")}>
+                <span>{t("attachmentPicker.sendAsSetHelp")}</span>
+                {setEligibility.hasOtherFiles && <span>{t("attachmentPicker.sendAsSetOnlyMediaHint")}</span>}
+              </ComposerHelp>
+            </div>
+          )}
         </div>
       )}
     </section>

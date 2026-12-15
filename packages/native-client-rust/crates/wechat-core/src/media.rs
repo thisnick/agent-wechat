@@ -2734,8 +2734,9 @@ impl Core {
             // Decrypted to a private file: a file or original video is written
             // to the profile and the encrypted cache from it in steps.
             let (source, source_file) = self.source_file(account, &plan.request.source_id)?;
+            let group = send_projection::projected_media_group(plan.media_group)?;
             let (kind, content, summary) =
-                send_projection::accepted_message_content(&own, &plan, &source, None)?;
+                send_projection::accepted_message_content(&own, &plan, &source, group.as_ref())?;
             let target = self.project_accepted_media(
                 account,
                 &plan.request.thread_id,

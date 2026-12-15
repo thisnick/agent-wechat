@@ -1,0 +1,327 @@
+/* Borderless adaptive media collage bubble for grouped photo/video sets and pending batch sends. */
+.media-collage {
+  position: relative;
+  width: min(308px, 100%);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.dark .media-collage {
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+.quote-target .media-collage {
+  animation: quote-highlight 2s ease-out;
+}
+
+.media-collage-grid {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  background: var(--surface);
+}
+
+.media-collage-grid.layout-2 {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 136px;
+}
+
+.media-collage-grid.layout-3 {
+  grid-template-columns: 1.55fr 1fr;
+  grid-template-rows: 102px 102px;
+}
+
+.media-collage-grid.layout-3 > :first-child {
+  grid-row: 1 / span 2;
+}
+
+.media-collage-grid.layout-4 {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 108px 108px;
+}
+
+.media-collage-grid.layout-5 {
+  grid-template-columns: repeat(6, 1fr);
+  grid-template-rows: 116px 86px;
+}
+
+.media-collage-grid.layout-5 > :nth-child(1),
+.media-collage-grid.layout-5 > :nth-child(2) {
+  grid-column: span 3;
+}
+
+.media-collage-grid.layout-5 > :nth-child(3),
+.media-collage-grid.layout-5 > :nth-child(4),
+.media-collage-grid.layout-5 > :nth-child(5) {
+  grid-column: span 2;
+}
+
+.media-collage-grid.layout-6 {
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: 96px 96px;
+}
+
+.media-collage-grid.layout-7 {
+  grid-template-columns: repeat(6, 1fr);
+  grid-template-rows: 102px 84px 102px;
+}
+
+.media-collage-grid.layout-7 > :nth-child(1),
+.media-collage-grid.layout-7 > :nth-child(2),
+.media-collage-grid.layout-7 > :nth-child(6),
+.media-collage-grid.layout-7 > :nth-child(7) {
+  grid-column: span 3;
+}
+
+.media-collage-grid.layout-7 > :nth-child(3),
+.media-collage-grid.layout-7 > :nth-child(4),
+.media-collage-grid.layout-7 > :nth-child(5) {
+  grid-column: span 2;
+}
+
+.media-collage-grid.layout-8 {
+  grid-template-columns: repeat(6, 1fr);
+  grid-template-rows: 102px 84px 84px;
+}
+
+.media-collage-grid.layout-8 > :nth-child(1),
+.media-collage-grid.layout-8 > :nth-child(2) {
+  grid-column: span 3;
+}
+
+.media-collage-grid.layout-8 > :nth-child(3),
+.media-collage-grid.layout-8 > :nth-child(4),
+.media-collage-grid.layout-8 > :nth-child(5),
+.media-collage-grid.layout-8 > :nth-child(6),
+.media-collage-grid.layout-8 > :nth-child(7),
+.media-collage-grid.layout-8 > :nth-child(8) {
+  grid-column: span 2;
+}
+
+.media-collage-grid.layout-9 {
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 86px);
+}
+
+.media-collage-tile {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--bubble) 65%, var(--canvas));
+  cursor: zoom-in;
+}
+
+.media-collage-tile.is-selecting {
+  cursor: pointer;
+}
+
+.media-collage-tile.is-static {
+  cursor: default;
+}
+
+.media-collage-tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  z-index: 2;
+}
+
+.media-collage-tile .media-frame,
+.media-collage-tile .media-collage-local-preview {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.media-collage-tile .media-frame {
+  display: grid;
+}
+
+.media-collage-tile .media-preview,
+.media-collage-tile .media-collage-local-preview {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+  object-fit: cover;
+  display: block;
+  transition: transform 180ms ease;
+}
+
+button.media-collage-tile:hover:not(:disabled) .media-preview,
+button.media-collage-tile:hover:not(:disabled) .media-collage-local-preview {
+  transform: scale(1.03);
+}
+
+.media-collage-tile .video-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+}
+
+button.media-collage-tile:hover:not(:disabled) .video-play {
+  transform: translate(-50%, -50%) scale(var(--ui-play-badge-hover-scale));
+  background-color: var(--ui-play-badge-hover-bg);
+}
+
+.media-collage-tile-placeholder {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--bubble) 65%, var(--canvas));
+}
+
+.media-collage-tile-placeholder .icon {
+  width: 22px;
+  height: 22px;
+}
+
+.media-collage-more {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  background: rgba(15, 16, 18, 0.56);
+  color: #fff;
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.media-collage-tile.is-target-tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  box-shadow: inset 0 0 0 2px var(--accent);
+  pointer-events: none;
+}
+
+.media-collage-tile-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 4;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  background: rgba(15, 16, 18, 0.38);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.media-collage-tile-check.is-selected {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.media-collage-tile-check .icon {
+  width: 12px;
+  height: 12px;
+}
+
+/* Sending / partial-failure tile overlays inside pending outbox collages. */
+.media-collage-tile-status {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  background: rgba(15, 16, 18, 0.44);
+  color: #fff;
+  pointer-events: none;
+}
+
+.media-collage-status-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(185, 45, 35, 0.92);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.media-collage-status-pill.is-uncertain {
+  background: rgba(154, 100, 8, 0.92);
+}
+
+/* Multi-select indeterminate checkbox indicator for partially selected collages. */
+.message-select-check-mixed {
+  width: 9px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+@media (max-width: 420px) {
+  .media-collage {
+    width: min(244px, 100%);
+  }
+
+  .media-collage-grid.layout-2 {
+    grid-template-rows: 112px;
+  }
+
+  .media-collage-grid.layout-3 {
+    grid-template-rows: 84px 84px;
+  }
+
+  .media-collage-grid.layout-4 {
+    grid-template-rows: 90px 90px;
+  }
+
+  .media-collage-grid.layout-5 {
+    grid-template-rows: 94px 72px;
+  }
+
+  .media-collage-grid.layout-6 {
+    grid-template-rows: 78px 78px;
+  }
+
+  .media-collage-grid.layout-7 {
+    grid-template-rows: 84px 70px 84px;
+  }
+
+  .media-collage-grid.layout-8 {
+    grid-template-rows: 84px 70px 70px;
+  }
+
+  .media-collage-grid.layout-9 {
+    grid-template-rows: repeat(3, 72px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quote-target .media-collage {
+    animation-duration: 0.01ms;
+  }
+
+  .media-collage-tile .media-preview,
+  .media-collage-tile .media-collage-local-preview {
+    transition: none;
+  }
+
+  button.media-collage-tile:hover:not(:disabled) .media-preview,
+  button.media-collage-tile:hover:not(:disabled) .media-collage-local-preview {
+    transform: none;
+  }
+}

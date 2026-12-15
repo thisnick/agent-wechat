@@ -187,6 +187,8 @@ export function readableError(error: unknown): string {
           invalid_favorite_type: t("session.invalidFavoriteType"),
           unsupported_favorite_message_type: t("session.unsupportedFavoriteMessageType"),
           unsupported_favorite_note: t("session.unsupportedFavoriteNote"),
+          invalid_media_batch: t("session.invalidMediaBatch"),
+          media_set_too_small: t("session.mediaSetTooSmall"),
         } as Record<string, string>
       )[error.code] ?? t("session.agentWechatHubRequestFailed", { code: error.code })
     );
@@ -195,8 +197,28 @@ export function readableError(error: unknown): string {
 function timestamp(value: string | null): number {
   return value && /^\d+$/.test(value) ? Number(value) : Date.parse(value ?? "") || 0;
 }
-const compareMessages = (a: NativeMessage, b: NativeMessage): number =>
-  timestamp(a.createdAt) - timestamp(b.createdAt) || a.id.localeCompare(b.id, undefined, { numeric: true });
+const NUMERIC_SERVER_ID = /^\d+$/;
+
+function compareNumericServerIds(a: string, b: string): number {
+  const left = a.replace(/^0+/, "") || "0";
+  const right = b.replace(/^0+/, "") || "0";
+  if (left.length !== right.length) return left.length - right.length;
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+const compareMessages = (a: NativeMessage, b: NativeMessage): number => {
+  const timeDiff = timestamp(a.createdAt) - timestamp(b.createdAt);
+  if (timeDiff !== 0) return timeDiff;
+  const aServer = a.serverId && NUMERIC_SERVER_ID.test(a.serverId) ? a.serverId : null;
+  const bServer = b.serverId && NUMERIC_SERVER_ID.test(b.serverId) ? b.serverId : null;
+  if (aServer && bServer) {
+    const serverDiff = compareNumericServerIds(aServer, bServer);
+    if (serverDiff !== 0) return serverDiff;
+  } else if (aServer || bServer) {
+    return aServer ? -1 : 1;
+  }
+  return a.id.localeCompare(b.id, undefined, { numeric: true });
+};
 export function mergeMessage(messages: NativeMessage[], message: NativeMessage): NativeMessage[] {
   const recalled = new Set(
     messages

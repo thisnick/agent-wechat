@@ -910,6 +910,42 @@ impl Engine {
                 kind,
                 sender,
             } => media::receive(&mut db, &account, &peer, &kind, sender.as_deref())?,
+            Control::ReceiveMediaGroup {
+                account,
+                peer,
+                items,
+                sender,
+                group_id,
+                count,
+                self_sent,
+            } => {
+                return media::receive_group(
+                    &mut db,
+                    media::ReceiveGroupParams {
+                        account: &account,
+                        peer: &peer,
+                        items: &items,
+                        sender: sender.as_deref(),
+                        group_id: group_id.as_deref(),
+                        count,
+                        self_sent,
+                    },
+                );
+            }
+            Control::RecallMessage {
+                account,
+                peer,
+                server_id,
+                replacement_text,
+                sender,
+            } => media::recall_message(
+                &mut db,
+                &account,
+                &peer,
+                &server_id,
+                replacement_text.as_deref(),
+                sender.as_deref(),
+            )?,
             Control::Login { account, status } => {
                 ensure!(
                     matches!(

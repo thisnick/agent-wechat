@@ -936,6 +936,7 @@ function Chats({
                     item.stage === "failed" ||
                     item.stage === "cancelled" ||
                     item.job?.state === "failed" ||
+                    item.job?.state === "partial" ||
                     item.job?.state === "needs_review" ||
                     item.job?.state === "cancelled"),
               );

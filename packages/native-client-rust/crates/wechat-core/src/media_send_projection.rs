@@ -13,6 +13,21 @@ type ExpectedAsset = (
     &'static str,
 );
 
+/// Converts a send plan's wire media group to its profile representation, keeping `<media_expire_at>`.
+pub(super) fn projected_media_group(
+    group: Option<wechat_protocol::media_send::MediaGroup>,
+) -> Result<Option<wechat_profile::MediaGroup>> {
+    group
+        .map(|g| {
+            let projected = wechat_profile::MediaGroup::new(g.id().to_string(), g.count(), 1)?;
+            Ok(match g.media_expire_at() {
+                Some(at) => projected.with_media_expire_at(at),
+                None => projected,
+            })
+        })
+        .transpose()
+}
+
 /// The XML message type, content and summary that record an accepted image,
 /// file or video send in the profile. A photo or video sent in `group` holds
 /// the group's `<extcommoninfo>`, as the official client stores its own.
@@ -280,8 +295,24 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
-    use super::with_group;
+    use super::{projected_media_group, with_group};
     use wechat_profile::MediaGroup;
+
+    #[test]
+    fn projected_media_group_converts_wire_group_with_expiry() {
+        assert_eq!(projected_media_group(None).unwrap(), None);
+        let id = uuid::Uuid::parse_str("0b7f3c1e-5d2a-4c8e-9f61-2a4b6c8d0e1f").unwrap();
+        let wire = wechat_protocol::media_send::MediaGroup::new(id, 3)
+            .unwrap()
+            .with_media_expire_at(1_701_209_600);
+        let projected = projected_media_group(Some(wire)).unwrap().unwrap();
+        assert_eq!(
+            projected,
+            MediaGroup::new(id.to_string(), 3, 1)
+                .unwrap()
+                .with_media_expire_at(1_701_209_600)
+        );
+    }
 
     #[test]
     fn with_group_appends_extcommoninfo_before_closing_msg_tag() {
