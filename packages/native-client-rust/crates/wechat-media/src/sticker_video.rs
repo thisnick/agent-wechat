@@ -101,7 +101,7 @@ pub fn prepare_sticker_file(
     prepare_file(path, options, cancelled, false)
 }
 
-/// Prepare a file for native sticker sending. Preserve static pixel-only PNGs
+/// Prepare a file for native sticker sending. Preserve eligible static PNGs
 /// within the output limits when no resizing is needed. Otherwise prepare a
 /// GIF as in [`prepare_sticker_file`]. Check the returned inspection for its MIME type.
 pub fn prepare_native_sticker_file(

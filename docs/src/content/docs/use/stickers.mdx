@@ -72,8 +72,10 @@ Images and GIFs keep their size up to 1024 pixels. Use `--fit` or `--max-edge` f
 larger sources. Every sticker must stay within 1 MiB, 200 frames and 10 seconds.
 
 Preparation keeps a static PNG byte for byte when it fits these limits, needs no
-resizing and contains only pixel, palette and transparency data. This preserves
-soft edges. Other PNGs follow the GIF conversion path. Pack exports still use GIF.
+resizing and contains only pixel, palette and transparency data plus optional
+color and density hints (`sRGB`, `gAMA`, `cHRM`, `pHYs`). This preserves soft edges.
+Other chunks, including text and embedded ICC profiles, trigger GIF conversion.
+Pack exports still use GIF.
 
 ## Send a sticker
 

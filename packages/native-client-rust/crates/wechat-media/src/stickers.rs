@@ -145,18 +145,22 @@ fn trim_timeline(delays: &[u64], trim: &StickerTrim) -> Result<Vec<(usize, u64)>
     Ok(retained)
 }
 
-// After image inspection, only pass through pixel data, palette and transparency.
-// Metadata, APNG controls and bytes beyond IEND must not be forwarded as a still.
-fn pixel_only_png(bytes: &[u8]) -> bool {
+// Allow fixed-size color and density hints alongside the pixels. Exclude
+// free-form metadata, APNG controls and bytes beyond IEND.
+fn can_preserve_png(bytes: &[u8]) -> bool {
     let mut chunks = &bytes[8..];
     while let Some(header) = chunks.get(..8) {
         let len = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
         let Some(rest) = chunks.get(12..).and_then(|data| data.get(len..)) else {
             return false;
         };
-        match &header[4..8] {
-            b"IEND" => return rest.is_empty(),
-            b"IHDR" | b"PLTE" | b"tRNS" | b"IDAT" => chunks = rest,
+        match (&header[4..8], len) {
+            (b"IEND", 0) => return rest.is_empty(),
+            (b"IHDR" | b"PLTE" | b"tRNS" | b"IDAT", _)
+            | (b"pHYs", 9)
+            | (b"sRGB", 1)
+            | (b"gAMA", 4)
+            | (b"cHRM", 32) => chunks = rest,
             _ => return false,
         }
     }
@@ -234,7 +238,7 @@ pub(crate) fn prepare_image(
         && !resize
         && source.content_type == "image/png"
         && bytes.len() <= MAX_STICKER_BYTES
-        && pixel_only_png(bytes);
+        && can_preserve_png(bytes);
     if !is_gif && !preserve_png {
         transformations.push("encode_gif".into());
     }
@@ -584,6 +588,34 @@ mod tests {
             "image/gif"
         );
         assert_eq!(steps, vec!["encode_gif"]);
+    }
+
+    // Insert complete chunks (length, type, data and CRC) immediately after IHDR.
+    fn png_with_chunks(chunks: &[&[u8]]) -> Vec<u8> {
+        let mut bytes = png(RgbaImage::from_pixel(24, 12, image::Rgba([4, 7, 8, 127]))).unwrap();
+        bytes.splice(33..33, chunks.concat());
+        bytes
+    }
+
+    #[test]
+    fn png_with_color_and_density_hints_keeps_original_bytes() {
+        let bytes = png_with_chunks(&[
+            b"\x00\x00\x00\x20cHRM\x00\x00z\x26\x00\x00\x80\x84\x00\x00\xfa\x00\x00\x00\x80\xe8\x00\x00u\x30\x00\x00\xea\x60\x00\x00\x3a\x98\x00\x00\x17p\x9c\xbaQ\x3c",
+            b"\x00\x00\x00\x04gAMA\x00\x00\xb1\x8f\x0b\xfca\x05",
+            b"\x00\x00\x00\x01sRGB\x00\xae\xce\x1c\xe9",
+            b"\x00\x00\x00\x09pHYs\x00\x00\x0e\xc4\x00\x00\x0e\xc4\x01\x95\x2b\x0e\x1b",
+        ]);
+        let result = prepare_image(&bytes, &Default::default(), true).unwrap();
+        assert_eq!(result.bytes, bytes);
+        assert_eq!(result.inspection.content_type, "image/png");
+    }
+
+    #[test]
+    fn png_text_is_not_forwarded() {
+        let bytes = png_with_chunks(&[b"\x00\x00\x00\x0etEXtAuthor\x00private\x3c\xbcSx"]);
+        let result = prepare_image(&bytes, &Default::default(), true).unwrap();
+        assert_eq!(result.inspection.content_type, "image/gif");
+        assert_eq!(result.transformations, vec!["encode_gif"]);
     }
 
     #[test]
