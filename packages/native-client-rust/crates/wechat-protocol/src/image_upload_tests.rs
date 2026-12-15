@@ -156,4 +156,6 @@ fn image_copies_must_be_jpeg_or_png_and_thumbnails_jpeg() {
     // A thumbnail larger than its standard copy is refused.
     assert!(prepare(&jpeg(40, 30), &jpeg(60, 45)).is_err());
     assert!(prepare(&jpeg(40, 30), &jpeg(40, 30)).is_ok());
+    // An upright thumbnail of a rotated copy has its edges exchanged.
+    assert!(prepare(&jpeg(40, 30), &jpeg(30, 40)).is_ok());
 }

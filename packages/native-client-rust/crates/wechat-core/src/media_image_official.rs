@@ -1,20 +1,23 @@
 //! Outbound image copies made the way the official clients make them
 //! (`ImageVariantSizing::Official`).
 //!
-//! - **Original:** a JPEG or PNG source unchanged. Any other format becomes a full-resolution
-//!   JPEG.
+//! - **Original:** a JPEG or PNG source unchanged, when the readback check after the upload
+//!   accepts it. Any other source becomes a full-resolution JPEG.
 //! - **Standard:** a JPEG with a short edge of at most 1,080 px and at most 10.24 MP, at
-//!   quality 60. A JPEG or PNG source is kept unchanged when that JPEG would save less than 10%
-//!   of its size.
+//!   quality 60. A PNG that needs no resizing stays a PNG when that JPEG would save less than
+//!   10% of its size; it is re-encoded without its metadata. A JPEG source is always
+//!   re-encoded, so the standard copy carries none of its camera or location details.
 //! - **Thumbnail:** a quality-70 JPEG that fits in 180 x 180 px. An image more than 2.2 times
-//!   as long as it is wide is first cropped to 16:9 around its centre.
+//!   as long as it is wide is first cropped to 16:9 around its centre. A supplied standard copy
+//!   without a thumbnail is previewed from that copy.
 //!
-//! Every JPEG fills transparent areas with white. Standard and thumbnail copies are drawn
-//! upright from the source's EXIF orientation.
+//! Every JPEG fills transparent areas with white. Copies other than an unchanged original are
+//! drawn upright from the source's EXIF orientation.
 use super::{decode_send_image, source_orientation, ImageCopies};
 use anyhow::{bail, Result};
-use image::{DynamicImage, ImageFormat, RgbImage};
+use image::{imageops, DynamicImage, ImageFormat, RgbImage};
 use wechat_error::codes;
+use wechat_protocol::media::{inspect_image, MAX_NATIVE_UPLOAD_BYTES};
 
 /// Short edge of the standard copy.
 const STANDARD_SHORT_EDGE: u32 = 1080;
@@ -22,8 +25,10 @@ const STANDARD_SHORT_EDGE: u32 = 1080;
 const STANDARD_MAX_PIXELS: u64 = 10_240_000;
 /// JPEG quality of the standard copy.
 const STANDARD_QUALITY: u8 = 60;
-/// The source is kept as the standard copy when re-encoding saves less than this percentage.
-const KEEP_SOURCE_BELOW_SAVING_PERCENT: usize = 10;
+/// A PNG stays the standard copy when its JPEG saves less than this percentage.
+const KEEP_PNG_BELOW_SAVING_PERCENT: usize = 10;
+/// Largest PNG kept as the standard copy: the Linux client's limit for that copy.
+const KEEP_PNG_MAX_BYTES: usize = 3_135_488;
 /// Box the thumbnail fits in.
 const THUMBNAIL_EDGE: u32 = 180;
 /// JPEG quality of the thumbnail.
@@ -41,40 +46,47 @@ pub(super) fn official_image_copies(
     with_original: bool,
 ) -> Result<ImageCopies> {
     let format = image::guess_format(bytes)?;
-    let decoded = decode_send_image(bytes)?;
-    let original = if !with_original {
-        None
-    } else if keeps_source(format) {
-        Some(bytes.to_vec())
-    } else {
-        Some(full_resolution_jpeg(&decoded)?)
-    };
-    let mut upright = DynamicImage::ImageRgb8(on_white(decoded));
+    let mut upright = decode_send_image(bytes)?;
     upright.apply_orientation(source_orientation(bytes));
+    let flat = on_white(&upright);
+    let original = match with_original {
+        false => None,
+        true if sendable_unchanged(bytes, format) => Some(bytes.to_vec()),
+        true => Some(full_resolution_jpeg(&flat)?),
+    };
+    let thumbnail = match (thumbnail, &standard) {
+        (Some(supplied), _) => supplied,
+        (None, Some(supplied)) => {
+            let mut preview = decode_send_image(supplied)?;
+            preview.apply_orientation(source_orientation(supplied));
+            thumbnail_copy(&on_white(&preview))?
+        }
+        (None, None) => thumbnail_copy(&flat)?,
+    };
+    let standard = match standard {
+        Some(supplied) => supplied,
+        None => standard_copy(bytes, format, upright, &flat)?,
+    };
     Ok(ImageCopies {
         original,
-        standard: match standard {
-            Some(supplied) => supplied,
-            None => standard_copy(bytes, format, &upright)?,
-        },
-        thumbnail: match thumbnail {
-            Some(supplied) => supplied,
-            None => thumbnail_copy(&upright)?,
-        },
+        standard,
+        thumbnail,
     })
 }
 
-/// Formats every recipient can show, which are sent without re-encoding where allowed.
-fn keeps_source(format: ImageFormat) -> bool {
+/// Whether `bytes` can be uploaded as it is: a JPEG or PNG that the readback check accepts.
+fn sendable_unchanged(bytes: &[u8], format: ImageFormat) -> bool {
     matches!(format, ImageFormat::Jpeg | ImageFormat::Png)
+        && bytes.len() <= MAX_NATIVE_UPLOAD_BYTES
+        && inspect_image(bytes).is_ok()
 }
 
 /// The pixels of `image` with transparent areas filled with white.
-pub(crate) fn on_white(image: DynamicImage) -> RgbImage {
+fn on_white(image: &DynamicImage) -> RgbImage {
     if !image.color().has_alpha() {
-        return image.into_rgb8();
+        return image.to_rgb8();
     }
-    let rgba = image.into_rgba8();
+    let rgba = image.to_rgba8();
     RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
         let [r, g, b, a] = rgba.get_pixel(x, y).0;
         let a = u16::from(a);
@@ -89,12 +101,11 @@ fn encode_jpeg(pixels: &RgbImage, quality: u8) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// A source with no JPEG or PNG to keep, converted once at its full resolution.
-fn full_resolution_jpeg(decoded: &DynamicImage) -> Result<Vec<u8>> {
-    let pixels = on_white(decoded.clone());
+/// A source that cannot be sent unchanged, converted once at its full resolution.
+fn full_resolution_jpeg(flat: &RgbImage) -> Result<Vec<u8>> {
     for quality in [95, 90, 85, 75] {
-        let out = encode_jpeg(&pixels, quality)?;
-        if out.len() <= wechat_protocol::media::MAX_NATIVE_UPLOAD_BYTES {
+        let out = encode_jpeg(flat, quality)?;
+        if out.len() <= MAX_NATIVE_UPLOAD_BYTES {
             return Ok(out);
         }
     }
@@ -117,19 +128,41 @@ fn standard_dimensions(width: u32, height: u32) -> (u32, u32) {
     (edge(width), edge(height))
 }
 
-fn standard_copy(source: &[u8], format: ImageFormat, upright: &DynamicImage) -> Result<Vec<u8>> {
-    let (width, height) = standard_dimensions(upright.width(), upright.height());
-    let resized = if (width, height) == (upright.width(), upright.height()) {
-        upright.to_rgb8()
-    } else {
-        upright.thumbnail_exact(width, height).into_rgb8()
-    };
-    let jpeg = encode_jpeg(&resized, STANDARD_QUALITY)?;
-    let saved = source.len().saturating_sub(jpeg.len());
-    if keeps_source(format) && saved * 100 < KEEP_SOURCE_BELOW_SAVING_PERCENT * source.len() {
-        return Ok(source.to_vec());
+fn standard_copy(
+    source: &[u8],
+    format: ImageFormat,
+    upright: DynamicImage,
+    flat: &RgbImage,
+) -> Result<Vec<u8>> {
+    let (width, height) = standard_dimensions(flat.width(), flat.height());
+    if (width, height) != flat.dimensions() {
+        return encode_jpeg(&imageops::thumbnail(flat, width, height), STANDARD_QUALITY);
     }
-    Ok(jpeg)
+    let jpeg = encode_jpeg(flat, STANDARD_QUALITY)?;
+    if format != ImageFormat::Png || source.len() > KEEP_PNG_MAX_BYTES {
+        return Ok(jpeg);
+    }
+    let png = clean_png(upright)?;
+    let saved = png.len().saturating_sub(jpeg.len());
+    let keep = saved * 100 < KEEP_PNG_BELOW_SAVING_PERCENT * png.len()
+        && png.len() <= KEEP_PNG_MAX_BYTES
+        && inspect_image(&png).is_ok();
+    Ok(if keep { png } else { jpeg })
+}
+
+/// `image` as an 8-bit PNG with no metadata.
+fn clean_png(image: DynamicImage) -> Result<Vec<u8>> {
+    let image = match image {
+        DynamicImage::ImageLuma8(_)
+        | DynamicImage::ImageLumaA8(_)
+        | DynamicImage::ImageRgb8(_)
+        | DynamicImage::ImageRgba8(_) => image,
+        other if other.color().has_alpha() => DynamicImage::ImageRgba8(other.into_rgba8()),
+        other => DynamicImage::ImageRgb8(other.into_rgb8()),
+    };
+    let mut out = std::io::Cursor::new(vec![]);
+    image.write_to(&mut out, ImageFormat::Png)?;
+    Ok(out.into_inner())
 }
 
 /// The part of a `width` x `height` image the thumbnail shows, as `(x, y, width, height)`.
@@ -156,11 +189,11 @@ fn fit_inside(width: u32, height: u32, edge: u32) -> (u32, u32) {
     (scale(width), scale(height))
 }
 
-fn thumbnail_copy(upright: &DynamicImage) -> Result<Vec<u8>> {
-    let (x, y, width, height) = thumbnail_crop(upright.width(), upright.height());
-    let cropped = upright.crop_imm(x, y, width, height);
-    let (width, height) = fit_inside(width, height, THUMBNAIL_EDGE);
-    let pixels = cropped.thumbnail_exact(width, height).into_rgb8();
+fn thumbnail_copy(flat: &RgbImage) -> Result<Vec<u8>> {
+    let (x, y, width, height) = thumbnail_crop(flat.width(), flat.height());
+    let (fit_width, fit_height) = fit_inside(width, height, THUMBNAIL_EDGE);
+    let cropped = imageops::crop_imm(flat, x, y, width, height);
+    let pixels = imageops::thumbnail(&*cropped, fit_width, fit_height);
     for quality in [THUMBNAIL_QUALITY, 55, 40] {
         let out = encode_jpeg(&pixels, quality)?;
         if out.len() <= THUMBNAIL_MAX_BYTES {

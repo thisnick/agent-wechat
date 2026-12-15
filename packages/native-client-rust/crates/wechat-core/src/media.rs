@@ -227,7 +227,7 @@ impl Drop for UploadMaterial {
 struct ImageUploadReceipt {
     #[serde(flatten)]
     uploaded: UploadedImage,
-    // The existing CDN carrier also uploads a compact original for standard sends.
+    // Standard sends uploaded before the official recipe also carried a compact original.
     // Keep that operational receipt for readback/recovery, but never advertise or
     // project it as a message asset.
     #[serde(skip_serializing_if = "Option::is_none")]

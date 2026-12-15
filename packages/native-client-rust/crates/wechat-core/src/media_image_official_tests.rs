@@ -69,17 +69,62 @@ fn standard_sends_have_no_original() {
         .is_none());
 }
 
+fn contains(bytes: &[u8], needle: &[u8]) -> bool {
+    bytes.windows(needle.len()).any(|w| w == needle)
+}
+
+/// `png` with a text chunk holding `text` before its end chunk.
+fn with_png_text(png: &[u8], text: &[u8]) -> Vec<u8> {
+    let body = [b"tEXt".as_slice(), b"Comment\0", text].concat();
+    let mut chunk = ((body.len() - 4) as u32).to_be_bytes().to_vec();
+    chunk.extend_from_slice(&body);
+    chunk.extend_from_slice(&crc32fast::hash(&body).to_be_bytes());
+    let end = png.len() - 12;
+    [&png[..end], &chunk, &png[end..]].concat()
+}
+
+/// `jpeg` with a comment segment holding `text` after its start marker.
+fn with_jpeg_comment(jpeg: &[u8], text: &[u8]) -> Vec<u8> {
+    let mut segment = vec![0xff, 0xfe];
+    segment.extend(((text.len() + 2) as u16).to_be_bytes());
+    segment.extend_from_slice(text);
+    [&jpeg[..2], &segment, &jpeg[2..]].concat()
+}
+
+/// `jpeg` with an Exif segment whose only entry is Orientation = 6 (rotate 90 degrees).
+fn rotated(mut jpeg: Vec<u8>) -> Vec<u8> {
+    let mut exif = b"Exif\0\0II*\0\x08\0\0\0\x01\0".to_vec();
+    exif.extend([0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]);
+    let mut segment = vec![0xff, 0xe1];
+    segment.extend(((exif.len() + 2) as u16).to_be_bytes());
+    segment.extend(exif);
+    jpeg.splice(2..2, segment);
+    jpeg
+}
+
+fn dimensions(bytes: &[u8]) -> (u32, u32) {
+    let image = decode(bytes);
+    (image.width(), image.height())
+}
+
 #[test]
-fn a_source_that_jpeg_cannot_shrink_by_a_tenth_is_kept_as_the_standard_copy() {
+fn a_png_that_jpeg_cannot_shrink_by_a_tenth_stays_a_png_without_its_metadata() {
     // A flat 64 px PNG is a few hundred bytes; any JPEG of it is larger.
     let flat = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
         64,
         64,
         image::Rgba([10, 120, 200, 128]),
     ));
-    let png = encode(&flat, ImageFormat::Png);
-    let copies = official_image_copies(&png, None, None, false).unwrap();
-    assert_eq!(copies.standard, png);
+    let png = with_png_text(&encode(&flat, ImageFormat::Png), b"private note");
+    assert!(contains(&png, b"private note"));
+    let copies = official_image_copies(&png, None, None, true).unwrap();
+    assert_eq!(copies.original.as_deref(), Some(png.as_slice()));
+    assert_eq!(
+        image::guess_format(&copies.standard).unwrap(),
+        ImageFormat::Png
+    );
+    assert!(!contains(&copies.standard, b"private note"));
+    assert_eq!(decode(&copies.standard).to_rgba8(), flat.to_rgba8());
     // A photo-like PNG compresses well, so it is re-encoded.
     let photo = encode(&photo_like(600, 400), ImageFormat::Png);
     let copies = official_image_copies(&photo, None, None, false).unwrap();
@@ -87,13 +132,64 @@ fn a_source_that_jpeg_cannot_shrink_by_a_tenth_is_kept_as_the_standard_copy() {
         image::guess_format(&copies.standard).unwrap(),
         ImageFormat::Jpeg
     );
-    assert_eq!(
-        (
-            decode(&copies.standard).width(),
-            decode(&copies.standard).height()
-        ),
-        (600, 400)
+    assert_eq!(dimensions(&copies.standard), (600, 400));
+    // A PNG that must be resized is always re-encoded as a JPEG.
+    let big = encode(
+        &DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            2000,
+            1500,
+            image::Rgba([10, 120, 200, 128]),
+        )),
+        ImageFormat::Png,
     );
+    let copies = official_image_copies(&big, None, None, false).unwrap();
+    assert_eq!(
+        image::guess_format(&copies.standard).unwrap(),
+        ImageFormat::Jpeg
+    );
+    assert_eq!(dimensions(&copies.standard), (1440, 1080));
+}
+
+#[test]
+fn a_jpeg_source_is_never_kept_as_the_standard_copy() {
+    let flat = DynamicImage::ImageRgb8(RgbImage::from_pixel(64, 64, image::Rgb([10, 120, 200])));
+    let jpeg = with_jpeg_comment(&encode(&flat, ImageFormat::Jpeg), b"private note");
+    let copies = official_image_copies(&jpeg, None, None, true).unwrap();
+    assert_eq!(copies.original.as_deref(), Some(jpeg.as_slice()));
+    assert_ne!(copies.standard, jpeg);
+    assert!(!contains(&copies.standard, b"private note"));
+    assert_eq!(dimensions(&copies.standard), (64, 64));
+}
+
+#[test]
+fn rotated_sources_make_upright_copies_that_the_upload_accepts() {
+    use wechat_protocol::media::{PreparedImageUpload, PreparedStandardImageUpload};
+    let source = rotated(encode(&photo_like(200, 100), ImageFormat::Jpeg));
+    let copies = official_image_copies(&source, None, None, true).unwrap();
+    let (original, standard, thumbnail) = copies.parts();
+    assert_eq!(original, source);
+    assert_eq!(dimensions(&standard), (100, 200));
+    assert_eq!(dimensions(&thumbnail), (90, 180));
+    PreparedImageUpload::prepare(&original, &standard, &thumbnail, "a.jpg", "filehelper").unwrap();
+    PreparedStandardImageUpload::prepare(&standard, &thumbnail, "a.jpg", "filehelper").unwrap();
+}
+
+#[test]
+fn a_supplied_standard_copy_without_a_thumbnail_is_previewed_from_that_copy() {
+    use wechat_protocol::media::PreparedStandardImageUpload;
+    let source = encode(&photo_like(1200, 800), ImageFormat::Png);
+    // A small rotated JPEG supplied as the standard copy.
+    let supplied = rotated(encode(&photo_like(120, 60), ImageFormat::Jpeg));
+    let copies = official_image_copies(&source, Some(supplied.clone()), None, false).unwrap();
+    assert_eq!(copies.standard, supplied);
+    assert_eq!(dimensions(&copies.thumbnail), (60, 120));
+    PreparedStandardImageUpload::prepare(
+        &copies.standard,
+        &copies.thumbnail,
+        "a.png",
+        "filehelper",
+    )
+    .unwrap();
 }
 
 #[test]
@@ -140,7 +236,7 @@ fn thumbnails_fit_in_180_px_and_crop_long_images_to_16_by_9() {
 fn on_white_blends_partial_alpha() {
     let pixel = |rgba: [u8; 4]| {
         let image = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(1, 1, image::Rgba(rgba)));
-        on_white(image).get_pixel(0, 0).0
+        on_white(&image).get_pixel(0, 0).0
     };
     assert_eq!(pixel([0, 0, 0, 0]), [255, 255, 255]);
     assert_eq!(pixel([0, 0, 0, 255]), [0, 0, 0]);

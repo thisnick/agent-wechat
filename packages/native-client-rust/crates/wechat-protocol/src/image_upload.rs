@@ -153,12 +153,11 @@ impl PreparedVariant {
     }
 }
 
-/// Whether a `thumbnail` fits the image copy of `width` x `height` it previews.
+/// Whether a `thumbnail` fits the image copy of `width` x `height` it previews. A thumbnail of
+/// a copy with an EXIF rotation is drawn upright, so its edges may be the copy's exchanged.
 fn thumbnail_fits(thumbnail: &PreparedVariant, width: u32, height: u32) -> bool {
-    thumbnail.width <= width
-        && thumbnail.height <= height
-        && thumbnail.width <= 320
-        && thumbnail.height <= 320
+    let (w, h) = (thumbnail.width, thumbnail.height);
+    ((w <= width && h <= height) || (w <= height && h <= width)) && w <= 320 && h <= 320
 }
 
 impl PreparedImageUpload {
