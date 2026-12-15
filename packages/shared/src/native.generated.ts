@@ -46,7 +46,7 @@ id: string,
  */
 sourceId: string,
 /**
- * Verified original GIF output, available through the normal media endpoint.
+ * Verified original PNG or GIF output, available through the normal media endpoint.
  */
 original: MediaAsset,
 /**
@@ -66,11 +66,11 @@ width: number,
  */
 height: number,
 /**
- * Sum of retained GIF delays in milliseconds.
+ * Sum of retained frame delays in milliseconds, zero for a static PNG.
  */
 durationMs: number,
 /**
- * Applied transformations, empty when original GIF bytes were retained.
+ * Applied transformations, empty when original PNG or GIF bytes were retained.
  */
 transformations: Array<string>,
 /**

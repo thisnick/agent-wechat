@@ -45,7 +45,10 @@ machine from the Gateway and daemon.
    {"action":"add","preparationId":"PREPARATION_ID","idempotencyKey":"clip-save-1"}
    ```
 
-   Preparing does not save or send anything.
+   Preparing does not save or send anything. A still PNG stays a PNG unless it would
+   be over 1 MiB; other images become GIFs, and animated PNGs are refused. To
+   download a prepared sticker, pass its `preparationId` and an `output` whose
+   extension matches `original.contentType`: `.png` or `.gif`.
 
 5. Save a sticker someone sent you, by its message ID:
 

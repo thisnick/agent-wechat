@@ -96,7 +96,30 @@ pub fn prepare_sticker(
 pub fn prepare_sticker_file(
     path: &Path,
     options: &StickerImageOptions,
+    cancelled: impl FnMut() -> Result<()>,
+) -> Result<PreparedStickerImage> {
+    prepare_file(path, options, cancelled, false)
+}
+
+/// The same as [`prepare_sticker_file`], except that a static PNG stays a PNG
+/// so its partial transparency survives. Its bytes are kept when they hold only
+/// pixels and fixed-size color and density hints; other metadata chunks are
+/// removed, and a resized PNG is encoded again. It becomes a GIF only when the
+/// PNG would be over [`crate::MAX_STICKER_BYTES`]. An animated PNG is refused.
+/// Read the returned inspection's content type for the format.
+pub fn prepare_sticker_file_keeping_png(
+    path: &Path,
+    options: &StickerImageOptions,
+    cancelled: impl FnMut() -> Result<()>,
+) -> Result<PreparedStickerImage> {
+    prepare_file(path, options, cancelled, true)
+}
+
+fn prepare_file(
+    path: &Path,
+    options: &StickerImageOptions,
     mut cancelled: impl FnMut() -> Result<()>,
+    allow_png: bool,
 ) -> Result<PreparedStickerImage> {
     use std::io::{Read, Seek, SeekFrom};
     cancelled()?;
@@ -113,7 +136,7 @@ pub fn prepare_sticker_file(
         file.take(MAX_STICKER_IMAGE_SOURCE_BYTES as u64 + 1)
             .read_to_end(&mut bytes)?;
         ensure!(bytes.len() as u64 == length, "sticker_source_changed");
-        let result = prepare_sticker_image(&bytes, options)?;
+        let result = crate::stickers::prepare_image(&bytes, options, allow_png)?;
         cancelled()?;
         return Ok(result);
     }

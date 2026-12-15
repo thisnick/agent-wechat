@@ -7,7 +7,7 @@ use image::{
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 
-/// Maximum accepted prepared GIF size under this application's sticker policy.
+/// Maximum accepted prepared sticker size under this application's sticker policy.
 pub const MAX_STICKER_BYTES: usize = 1024 * 1024;
 /// Largest image or GIF a sticker can be prepared from; it is decoded in memory.
 pub const MAX_STICKER_IMAGE_SOURCE_BYTES: usize = 64 * 1024 * 1024;
@@ -26,7 +26,7 @@ pub const DEFAULT_VIDEO_STICKER_FPS: u32 = 10;
 /// Highest frame rate a caller may request for a sticker made from video.
 pub const MAX_VIDEO_STICKER_FPS: u32 = 30;
 /// Longest edge of the review images made from a sticker.
-const PREVIEW_EDGE: u32 = 240;
+pub(crate) const PREVIEW_EDGE: u32 = 240;
 const MAX_FRAMES: usize = 200;
 /// Bounds decoding work before an optional trim selects the retained frames.
 const MAX_SOURCE_FRAMES: usize = 2000;
@@ -76,9 +76,9 @@ pub struct StickerTrim {
     /// Length of the retained segment, greater than zero.
     pub duration_ms: u32,
 }
-/// Validated GIF plus PNG images suitable for visual model input.
+/// Validated PNG or GIF plus PNG images suitable for visual model input.
 pub struct PreparedStickerImage {
-    /// Original GIF when already compliant, otherwise the encoded GIF output.
+    /// Original bytes when preserved, otherwise the newly encoded output.
     pub bytes: Vec<u8>,
     /// PNG containing the first displayed frame, at most 240 pixels on its longest edge.
     pub preview: Vec<u8>,
@@ -88,18 +88,18 @@ pub struct PreparedStickerImage {
     pub inspection: crate::ImageInspection,
     /// Sum of retained frame delays, in milliseconds.
     pub duration_ms: u64,
-    /// Changes applied to the input; empty means original GIF bytes were retained.
+    /// Changes applied to the input; empty means original sticker bytes were retained.
     pub transformations: Vec<String>,
 }
 
-fn png(image: RgbaImage) -> Result<Vec<u8>> {
+pub(crate) fn png(image: RgbaImage) -> Result<Vec<u8>> {
     let mut out = Cursor::new(Vec::new());
     DynamicImage::ImageRgba8(image).write_to(&mut out, ImageFormat::Png)?;
     Ok(out.into_inner())
 }
 
 /// Shrink to fit within an `edge` square, keeping the aspect ratio.
-fn contain(image: &RgbaImage, edge: u32) -> RgbaImage {
+pub(crate) fn contain(image: &RgbaImage, edge: u32) -> RgbaImage {
     if image.width() <= edge && image.height() <= edge {
         return image.clone();
     }
@@ -154,6 +154,14 @@ pub fn prepare_sticker_image(
     bytes: &[u8],
     options: &StickerImageOptions,
 ) -> Result<PreparedStickerImage> {
+    prepare_image(bytes, options, false)
+}
+
+pub(crate) fn prepare_image(
+    bytes: &[u8],
+    options: &StickerImageOptions,
+    allow_png: bool,
+) -> Result<PreparedStickerImage> {
     let source = crate::inspect_image(bytes)?;
     ensure!(
         source.content_type != "image/x-wxgf",
@@ -167,6 +175,10 @@ pub fn prepare_sticker_image(
     let is_gif = source.content_type == "image/gif";
     // Animated WebP needs its own timing-preserving decoder; never flatten it.
     ensure!(source.frames <= 1 || is_gif, "sticker_input_unsupported");
+    // Sorted first so that an animated PNG is refused before any size advice.
+    let png_source = (allow_png && source.content_type == "image/png")
+        .then(|| crate::sticker_png::classify(bytes))
+        .transpose()?;
     ensure!(options.trim.is_none() || is_gif, "sticker_trim_invalid");
     let resize = match options.resize_edge()? {
         Some(edge) => source.width.max(source.height) > edge,
@@ -179,6 +191,12 @@ pub fn prepare_sticker_image(
         }
     };
     let edge = options.resize_edge()?.unwrap_or(MAX_STICKER_EDGE);
+    if let Some(png_source) = png_source {
+        let resize = resize.then_some(edge);
+        if let Some(prepared) = crate::sticker_png::prepare(bytes, png_source, resize)? {
+            return Ok(prepared);
+        }
+    }
     let (delays, repeat) = if is_gif {
         gif_timeline(bytes)?
     } else {

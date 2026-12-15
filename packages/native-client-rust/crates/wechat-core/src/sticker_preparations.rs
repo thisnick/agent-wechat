@@ -122,7 +122,7 @@ impl Core {
             let directory = wechat_platform::private_tempdir("wechat-sticker-source-")?;
             let path = directory.path().join("source");
             self.source_to_file(account, &request.source_id, &path)?;
-            wechat_media::prepare_sticker_file(
+            wechat_media::prepare_sticker_file_keeping_png(
                 &path,
                 &wechat_media::StickerImageOptions {
                     fit: request.fit,
@@ -159,7 +159,7 @@ impl Core {
             id,
             "original",
             &output.bytes,
-            "image/gif",
+            &output.inspection.content_type,
             output.inspection.frames,
             expires_at,
         )?;
@@ -238,7 +238,8 @@ impl Core {
             sha256: Some(digest(bytes)),
             filename: Some(format!(
                 "{id}.{}",
-                if role == "original" { "gif" } else { "png" }
+                super::sticker_media::sticker_extension(mime)
+                    .context(codes::UNSUPPORTED_STICKER_SOURCE)?
             )),
             expires_at: None,
             reason: None,
@@ -311,6 +312,79 @@ mod tests {
         .await
         .unwrap()
     }
+    #[tokio::test]
+    async fn prepared_png_round_trips_and_is_admitted_for_send_and_saved() {
+        let (_dir, core) = crate::media::storage_tests::profile_core();
+        let bytes = wechat_media::sticker_preview(GIF).unwrap().still.bytes;
+        let source = core
+            .upload_source("one", "test.png", "image/png", &bytes)
+            .unwrap();
+        let job = core
+            .prepare_sticker(
+                "one",
+                "prepare-png",
+                StickerPreparationRequest {
+                    source_id: source.id,
+                    fit: false,
+                    max_edge: None,
+                    fps: None,
+                    trim: None,
+                },
+            )
+            .unwrap();
+        let result = finished(&core, &job.id).await;
+        assert_eq!(result.state, "available", "{:?}", result.reason);
+        let prepared: PreparedSticker = serde_json::from_value(result.result).unwrap();
+        assert!(prepared.transformations.is_empty());
+        let asset = prepared.original;
+        assert_eq!(asset.content_type.as_deref(), Some("image/png"));
+        assert!(asset.filename.as_deref().unwrap().ends_with(".png"));
+        assert_eq!(asset.animation_frames, Some(1));
+        assert_eq!(asset.byte_length, Some(bytes.len() as u64));
+        let original = core.media_content("one", &asset.id).unwrap();
+        assert_eq!(original.content_type, "image/png");
+        assert_eq!(original.sha256, asset.sha256.unwrap());
+        assert_eq!(original.bytes, bytes);
+
+        // Keep both workers queued. This test exercises admission and staging only.
+        let _guard = core.lock_account("one").await.unwrap();
+        let send = core
+            .send_sticker(
+                "one",
+                "send-png",
+                crate::StickerSendRequest {
+                    kind: crate::StickerSendKind::Sticker,
+                    thread_id: "filehelper".into(),
+                    source: crate::StickerSendSource::Prepared {
+                        preparation_id: job.id.clone(),
+                    },
+                },
+            )
+            .unwrap();
+        let row = core.store.media_job("one", &send.id).unwrap();
+        let (staged, owned) = core
+            .source_bytes("one", row.data["sourceId"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(staged.media_type, "image/png");
+        assert!(staged.name.ends_with(".png"));
+        assert_eq!(owned, bytes);
+        let saved = core
+            .add_custom_sticker(
+                "one",
+                "save-png",
+                crate::AddCustomStickerRequest {
+                    source: crate::CustomStickerSource::Prepared {
+                        preparation_id: job.id.clone(),
+                    },
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            core.store.media_job("one", &saved.id).unwrap().data["preparationId"],
+            job.id
+        );
+    }
+
     #[tokio::test]
     async fn preparation_without_login_is_idempotent_and_serves_verified_real_media() {
         let (_dir, core) = core();

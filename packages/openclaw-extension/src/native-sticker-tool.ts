@@ -8,6 +8,17 @@ import { nativeConfigurationKey } from "./native-secrets.ts";
 import { resolveWeChatAccount } from "./types.ts";
 import { withStickerFiles } from "./sticker-files.ts";
 const name = "wechat_stickers";
+const extensions: Record<string, string[]> = {
+  "image/gif": [".gif"],
+  "image/png": [".png"],
+  "image/jpeg": [".jpg", ".jpeg"],
+  "image/webp": [".webp"],
+  "image/x-wxgf": [".wxgf"],
+};
+const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
+function checkStickerExtension(output: string, mime: string): void {
+  if (!extensions[mime]?.includes(posix.extname(output).toLowerCase())) throw Error("Output extension must match the original sticker format");
+}
 function text(value: unknown, label: string): string {
   if (typeof value !== "string" || !value || value.length > 4096 || /[\u0000-\u001f\u007f]/.test(value)) throw Error(`Invalid ${label}`);
   return value;
@@ -71,7 +82,8 @@ export function createNativeStickerTools(
           sourceId: { type: "string", description: "Existing daemon-owned upload instead of a workspace file." },
           output: {
             type: "string",
-            description: "New workspace-relative output for download, using the original format extension; existing files are never replaced.",
+            description:
+              "New workspace-relative download path. Match the original format (.png or .gif for prepared stickers). Existing files are never replaced.",
           },
           fit: { type: "boolean", description: "Shrink a source larger than 1024 pixels to fit. Smaller sources keep their size and encoding." },
           maxEdge: {
@@ -284,14 +296,7 @@ export function createNativeStickerTools(
             };
           }
           const output = text(args.output, "output file");
-          const extensions: Record<string, string[]> = {
-            "image/gif": [".gif"],
-            "image/png": [".png"],
-            "image/jpeg": [".jpg", ".jpeg"],
-            "image/webp": [".webp"],
-            "image/x-wxgf": [".wxgf"],
-          };
-          if (!extensions[mime]?.includes(posix.extname(output).toLowerCase())) throw Error("Output extension must match the original sticker format");
+          checkStickerExtension(output, mime);
           await dependencies.files(
             context,
             guard,
@@ -317,11 +322,12 @@ export function createNativeStickerTools(
         const media = await client.mediaContent(accountId, asset.id, { maxBytes: 16 * 1024 * 1024, signal });
         guard();
         const hash = createHash("sha256").update(media.bytes).digest("hex");
-        if (hash !== asset.sha256 || media.bytes.length !== asset.byteLength) throw Error("Prepared sticker media integrity failed");
+        const mime = media.contentType.split(";")[0];
+        if (hash !== asset.sha256 || media.bytes.length !== asset.byteLength || mime !== asset.contentType)
+          throw Error("Prepared sticker media integrity failed");
         const bytes = Buffer.from(media.bytes);
         if (args.action === "preview") {
-          if (media.contentType.split(";")[0] !== "image/png" || !bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")))
-            throw Error("Sticker visual preview is unavailable");
+          if (mime !== "image/png" || !bytes.subarray(0, 8).equals(pngSignature)) throw Error("Sticker visual preview is unavailable");
           const details = {
             preparationId,
             source: "sampled_frames",
@@ -339,12 +345,10 @@ export function createNativeStickerTools(
           };
         }
         const output = text(args.output, "output file");
-        if (
-          !output.toLowerCase().endsWith(".gif") ||
-          media.contentType.split(";")[0] !== "image/gif" ||
-          !["GIF87a", "GIF89a"].includes(bytes.subarray(0, 6).toString("ascii"))
-        )
-          throw Error("Prepared original must be exported as a GIF");
+        checkStickerExtension(output, mime);
+        const validPng = mime === "image/png" && bytes.subarray(0, 8).equals(pngSignature);
+        const validGif = mime === "image/gif" && ["GIF87a", "GIF89a"].includes(bytes.subarray(0, 6).toString("latin1"));
+        if (!validPng && !validGif) throw Error("Prepared sticker bytes do not match the original format");
         await dependencies.files(
           context,
           guard,
@@ -355,7 +359,7 @@ export function createNativeStickerTools(
           signal,
         );
         guard();
-        return result({ state: "available", path: output, contentType: "image/gif", byteLength: bytes.length, sha256: hash, preparationId });
+        return result({ state: "available", path: output, contentType: mime, byteLength: bytes.length, sha256: hash, preparationId });
       },
     },
   ];
