@@ -45,6 +45,7 @@ const handlers = createWeChatMediaHandlers(async (...args) => {
   await args[7]?.();
   return { messageId: "synthetic-message", meta: { outcome: "sent" } };
 });
+const stickerActions = [];
 const plugin = {
   ...wechatPlugin,
   actions: {
@@ -52,6 +53,10 @@ const plugin = {
     prepareSendPayload: (args) => {
       preparations++;
       return wechatPlugin.actions.prepareSendPayload(args);
+    },
+    handleAction: async (ctx) => {
+      stickerActions.push({ action: ctx.action, replyTo: ctx.params.replyTo, stickerId: ctx.params.stickerId });
+      return wechatPlugin.actions.handleAction({ ...ctx, dryRun: true });
     },
   },
   outbound: { ...wechatPlugin.outbound, ...handlers },
@@ -98,6 +103,14 @@ assert.ok(JSON.stringify(messageTool.parameters).includes("mentions"), "the actu
 assert.ok(JSON.stringify(messageTool.parameters).includes("wechat_group_info"));
 assert.ok(JSON.stringify(messageTool.parameters).includes("replyTo"));
 assert.match(schema.replyTo.description, /same chat/);
+assert.ok(!schema.replyTo.description.includes("Saved sticker"), "non-owner replyTo schema must not advertise owner-only sticker sends");
+const ownerSchema = resolveSchema({ cfg, channel: "agent-wechat", senderIsOwner: true });
+assert.match(
+  ownerSchema.replyTo.description,
+  /photo, video, photo\/video batch and Saved sticker/,
+  "owner merged message schema must keep full send+sticker replyTo guidance",
+);
+assert.ok(ownerSchema.stickerId, "owner merged message schema must expose stickerId alongside replyTo");
 const manifest = JSON.parse(await readFile(join(extension, "openclaw.plugin.json"), "utf8"));
 assert.ok(manifest.contracts.tools.includes("wechat_send_share"), "plugin-owned send-share tool stays discoverable");
 assert.ok(!manifest.contracts.tools.includes("message"), "the host built-in is not declared as a duplicate plugin tool");
@@ -231,6 +244,32 @@ for (const [name, forceCoreDelivery, requireQueuePersistence, to] of [
   if (requireQueuePersistence) assert.match(handoffs.at(-1).key, /^[a-f0-9]{64}$/);
   replyChecks.push(name);
 }
+for (const [name, forceCoreDelivery, requireQueuePersistence, extra, expectedOptions] of [
+  ["prepared-video-reply", false, false, { message: "Reply", media: fixture }, { forceDocument: false, replyToId: "msg_source" }],
+  ["queued-video-reply-no-text", true, true, { media: fixture }, { forceDocument: false, replyToId: "msg_source" }],
+  [
+    "queued-document-reply-with-text",
+    true,
+    true,
+    { message: "Here is the file", media: fixture, asDocument: true },
+    { forceDocument: true, replyToId: "msg_source" },
+  ],
+]) {
+  const before = calls.length;
+  await runMessageAction({
+    cfg,
+    action: "send",
+    forceCoreDelivery,
+    requireQueuePersistence,
+    agentId: "main",
+    senderIsOwner: true,
+    params: { channel: "agent-wechat", to: "g@chatroom", replyTo: "msg_source", ...extra },
+    mediaAccess: { localRoots: [join(root, "workspace")] },
+  });
+  assert.equal(calls.length, before + 1);
+  assert.deepEqual(calls.at(-1), expectedOptions);
+  replyChecks.push(name);
+}
 for (const forceCoreDelivery of [false, true]) {
   const before = calls.length;
   await assert.rejects(
@@ -241,13 +280,24 @@ for (const forceCoreDelivery of [false, true]) {
       requireQueuePersistence: true,
       agentId: "main",
       senderIsOwner: true,
-      params: { channel: "agent-wechat", to: "g@chatroom", message: "Reply", replyTo: "msg_source", media: fixture },
+      params: { channel: "agent-wechat", to: "g@chatroom", replyTo: "msg_source", media: fixture, asDocument: true },
       mediaAccess: { localRoots: [join(root, "workspace")] },
     }),
-    /quoted replies support text only/,
+    /file and voice replies require message text/,
   );
   assert.equal(calls.length, before);
 }
+assert.equal(networkCalls, 0);
+const stickerResult = await runMessageAction({
+  cfg,
+  action: "sticker",
+  agentId: "main",
+  senderIsOwner: true,
+  params: { channel: "agent-wechat", to: "g@chatroom", stickerId: ["a".repeat(32)], replyTo: "msg_source" },
+});
+assert.equal(stickerActions.length, 1);
+assert.equal(stickerActions[0].replyTo, "msg_source");
+assert.equal(stickerResult.payload?.replyToId, "msg_source");
 assert.equal(networkCalls, 0);
 await writeFile(
   join(root, "result.json"),

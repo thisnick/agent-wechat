@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import type { ChannelMessageActionContext } from "openclaw/plugin-sdk/channel-contract";
-import { resolveWeChatAccount } from "./types.ts";
+import type { StickerSendRequest } from "@agent-wechat/shared";
 import { ensureNativeHost } from "./native-host.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
+import { nativeOutboundDelivery, type NativeOutboundDelivery } from "./native-send.ts";
 import { normalizeWeChatTarget } from "./native-target.ts";
-import { nativeOutboundDelivery } from "./native-send.ts";
+import { nativeReplyMessageId, parseWeChatReplyTo, resolveWeChatReplyQuote } from "./outbound-reply.ts";
+import { resolveWeChatAccount } from "./types.ts";
 
 /** Send exactly one Saved reference through the host's standard sticker action.
  * The daemon owns recovery; pending jobs never become fabricated chat receipts. */
@@ -13,12 +15,23 @@ export async function handleNativeStickerAction(ctx: ChannelMessageActionContext
   const ids = ctx.params.stickerId;
   if (!Array.isArray(ids) || ids.length !== 1 || typeof ids[0] !== "string" || !/^[0-9a-f]{32}$/.test(ids[0]))
     throw Error("Provide exactly one Saved sticker identity");
-  if (ctx.params.message || ctx.params.media || ctx.params.mediaUrl || ctx.params.replyTo || ctx.params.channelData)
-    throw Error("Send a Saved sticker separately from text, media and quoted replies");
+  if (
+    ctx.params.message ||
+    ctx.params.media ||
+    ctx.params.mediaUrl ||
+    (Array.isArray(ctx.params.mediaUrls) && ctx.params.mediaUrls.length) ||
+    ctx.params.asDocument ||
+    ctx.params.forceDocument ||
+    ctx.params.audioAsVoice ||
+    ctx.params.channelData
+  )
+    throw Error("Send a Saved sticker separately from text, media and send options");
+  const replyToId = parseWeChatReplyTo(ctx.params.replyTo);
   const to = typeof ctx.params.to === "string" ? normalizeWeChatTarget(ctx.params.to) : undefined;
   if (!to || to.length > 4096 || /[\u0000-\u001f\u007f]/.test(to)) throw Error("Invalid WeChat sticker destination");
   const account = resolveWeChatAccount(ctx.cfg, ctx.accountId ?? undefined);
   if (!account?.enabled || !account.native) throw Error("No native WeChat account configured");
+  if (replyToId) nativeReplyMessageId(replyToId, account.native.accountId);
   const binding = nativeConfigurationKey(account.native);
   // The host's message tool passes assertDirectAdapterHandoff on every turn but
   // onPlatformSendDispatch only on scheduled turns, as for ordinary sends.
@@ -31,7 +44,7 @@ export async function handleNativeStickerAction(ctx: ChannelMessageActionContext
       throw Error("WeChat account configuration changed");
   };
   if (ctx.dryRun) {
-    const details = { dryRun: true, accountId: account.native.accountId, to, stickerId: ids[0] };
+    const details = { dryRun: true, accountId: account.native.accountId, to, stickerId: ids[0], ...(replyToId && { replyToId }) };
     return { content: [{ type: "text" as const, text: JSON.stringify(details) }], details };
   }
   const supplied = ctx.params.idempotencyKey;
@@ -43,11 +56,19 @@ export async function handleNativeStickerAction(ctx: ChannelMessageActionContext
   await guard();
   const { client } = await dependencies.host(account.native);
   await guard();
-  const job = await client.sendSticker(account.native.accountId, { kind: "sticker", threadId: to, source: { kind: "saved", stickerId: ids[0] } }, key);
+  const quote = replyToId ? await resolveWeChatReplyQuote(client, account.native.accountId, to, replyToId) : undefined;
+  if (replyToId) await guard();
+  const request: StickerSendRequest = {
+    kind: "sticker",
+    threadId: to,
+    source: { kind: "saved", stickerId: ids[0] },
+    ...(quote && { quote }),
+  };
+  const job = await client.sendSticker(account.native.accountId, request, key);
   await guard();
   if (job.accountId !== account.native.accountId || job.threadId !== to || job.kind !== "sticker_send")
     throw Error(`Sticker job identity mismatch; retain idempotency key ${key}`);
-  let delivery;
+  let delivery: NativeOutboundDelivery | undefined;
   if (job.state === "available") {
     const result = job.result && typeof job.result === "object" && !Array.isArray(job.result) ? (job.result as Record<string, unknown>) : {};
     delivery = await nativeOutboundDelivery(client, account.native.accountId, to, [result.messageId], {

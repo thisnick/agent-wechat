@@ -77,7 +77,7 @@ Send one with the standard message tool, in a chat with you as the owner:
 {"action":"sticker","channel":"agent-wechat","target":"CONTACT_ID","stickerId":["STICKER_ID"]}
 ```
 
-This returns a daemon job, not a delivery receipt. If a result is uncertain, check it with the
+Add `"replyTo":"STORED_MESSAGE_ID"` to send the sticker as a reply to a saved message in the same chat. This returns a daemon job, not a delivery receipt. If a result is uncertain, check it with the
 same `idempotencyKey` before you send again.
 
 <Aside title="Good to know">

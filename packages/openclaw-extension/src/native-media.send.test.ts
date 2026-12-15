@@ -684,3 +684,64 @@ test("outbound host reader wins over a different gateway file and its failure ne
   );
   assert.equal(uploads, 1);
 });
+
+test("sendNativeAttachment attaches quote for image and video and refuses quote for file or voice before staging", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "native-quote-media-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const photo = join(directory, "photo.png");
+  const clip = join(directory, "clip.mp4");
+  const doc = join(directory, "doc.pdf");
+  const audio = join(directory, "note.opus");
+  for (const path of [photo, clip, doc, audio]) await writeFile(path, bytes);
+
+  const quote = { messageId: "msg_source", serverId: "18446744073709551615" };
+  const sent: Array<import("@agent-wechat/shared").MediaSendRequest> = [];
+  let uploads = 0;
+  const client = {
+    upload: async () => {
+      uploads++;
+      return { id: `upload_${uploads}` };
+    },
+    sendMedia: async (_account: string, input: import("@agent-wechat/shared").MediaSendRequest) => {
+      sent.push(input);
+      return sendJob({ sourceId: input.sourceId, result: { messageIds: ["stored"] } });
+    },
+    message: async () => ({ id: "stored", accountId: "a", threadId: "filehelper", direction: "outgoing", serverId: "18446744073709551614" }),
+  } as unknown as NativeWeChatClient;
+
+  await sendNativeAttachment(client, account, "filehelper", photo, false, "quote-img", undefined, { quote });
+  await sendNativeAttachment(client, account, "filehelper", clip, false, "quote-vid", undefined, { videoQuality: "original", quote });
+  assert.deepEqual(
+    sent.map((entry) => ({ kind: entry.kind, quote: entry.quote, imageQuality: entry.imageQuality, videoQuality: entry.videoQuality })),
+    [
+      { kind: "image", quote, imageQuality: "original", videoQuality: undefined },
+      { kind: "video", quote, imageQuality: undefined, videoQuality: "original" },
+    ],
+  );
+  assert.equal(uploads, 2);
+
+  let dispatched = 0;
+  for (const [path, voice, opts] of [
+    [doc, false, { quote }],
+    [photo, false, { forceDocument: true, quote }],
+    [audio, true, { quote }],
+  ] as const) {
+    await assert.rejects(
+      sendNativeAttachment(
+        client,
+        account,
+        "filehelper",
+        path,
+        voice,
+        "quote-refused",
+        async () => {
+          dispatched++;
+        },
+        opts,
+      ),
+      /file and voice replies require message text/,
+    );
+  }
+  assert.equal(uploads, 2);
+  assert.equal(dispatched, 0);
+});
