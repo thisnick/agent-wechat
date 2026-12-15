@@ -57,7 +57,8 @@ pub struct NativeMessage {
     #[serde(default)]
     #[ts(optional)]
     pub app_message_type: Option<i32>,
-    /// The message this one replies to, when it is a quote reply. Null otherwise.
+    /// The message this one replies to: for a quote reply, and for a photo, voice note, video or
+    /// sticker sent as a reply when the original is found in the same chat. Null otherwise.
     #[serde(default)]
     #[ts(optional)]
     pub quote: Option<NativeQuoteReference>,
@@ -140,8 +141,10 @@ pub struct NativeRecallInfo {
     #[ts(optional = nullable)]
     pub replacement_text: Option<String>,
 }
-/// The message a quote reply refers to. Its content comes only from the excerpt carried inside the
-/// reply, never from a saved copy of the original.
+/// The message a reply refers to. Any content comes only from the excerpt carried inside the reply,
+/// never from a saved copy of the original. A photo, voice note, video or sticker sent as a reply
+/// carries only the original's ID: its `type`, `senderId` and `direction` then come from the single
+/// original saved in the same chat with that ID, `state` is `missing`, and no content is given.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeQuoteReference {
@@ -156,7 +159,8 @@ pub struct NativeQuoteReference {
     #[serde(default)]
     #[ts(optional)]
     pub state: Option<String>,
-    /// ID of the quoted message's sender, when the reply says who it was.
+    /// ID of the quoted message's sender: from the reply when it says who it was, or from the saved
+    /// original for a photo, voice note, video or sticker reply.
     #[serde(default)]
     #[ts(optional)]
     pub sender_id: Option<String>,

@@ -20,7 +20,7 @@ import type { NativeSuppliedAsset } from "./native-consumer-state.ts";
 import type { ResolvedWeChatAccount } from "./types.ts";
 import { nativeOutboundDelivery, type NativeOutboundDelivery } from "./native-send.ts";
 import { nativeRecallInfo } from "./native-recall-state.ts";
-import { renderEmbeddedQuote } from "./native-quote.ts";
+import { renderEmbeddedQuote, withMediaReplyAttribution } from "./native-quote.ts";
 import { formatNativeSummary } from "./native-summary.ts";
 import { kind, prepareImageRepresentation, select } from "./native-media-select.ts";
 
@@ -326,7 +326,7 @@ async function prepareNativeQuote(params: NativePrepareMediaParams): Promise<Nat
 }
 export async function prepareNativeAttachment(params: NativePrepareMediaParams): Promise<NativePreparedMedia> {
   try {
-    return await prepareNativeAttachmentInput(params);
+    return await withMediaReplyAttribution(params, await prepareNativeAttachmentInput(params));
   } catch (error) {
     params.signal?.throwIfAborted();
     params.assertCurrent?.();

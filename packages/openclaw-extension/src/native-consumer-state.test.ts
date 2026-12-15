@@ -213,6 +213,29 @@ test("recalls cancel queued targets, re-read quoting messages and invalidate tur
   assert.equal(reopened.isRecalled(target), false);
   assert.equal(reopened.isRecalled({ ...target, recall: { observedAt: "2026-10-21T12:00:00Z" } }), true);
 });
+test("recalling the original of a photo, voice, video or sticker reply re-reads a queued reply but keeps a turn already offered", (t) => {
+  const state = fixture(t);
+  const reply = (id: string, serverId: string, type: number) =>
+    ({
+      ...message(id, "r@chatroom", serverId),
+      type,
+      quote: { serverId: "100", type: 1, state: "missing", senderId: "u1", direction: "incoming" },
+    }) as NativeMessage;
+  state.accept("1", reply("queued", "101", 47), "live");
+  state.accept("2", reply("offered", "102", 3), "live");
+  const queuedRevision = state.get("queued")?.revision;
+  assert.equal(state.get("queued")?.referenceServerId, "100");
+  assert.equal(state.get("queued")?.quoteServerId, undefined);
+  state.beginDispatch("offered", manifest(["offered"]));
+  const prepared = state.preparedCallback(["offered"], "on_model_dispatch");
+  const affected = state.acceptRecall("3", { threadId: "r@chatroom", serverId: "100", observedAt: "2026-10-21T12:00:00Z" });
+  assert.deepEqual(affected, ["queued"]);
+  assert.equal(state.get("queued")?.state, "received");
+  assert.notEqual(state.get("queued")?.revision, queuedRevision);
+  assert.equal(state.get("offered")?.invalidatedByRecall, false);
+  assert.doesNotThrow(() => prepared("run"));
+  assert.equal(reopen(state).get("queued")?.referenceServerId, "100");
+});
 test("a recall cancels the read receipt its target asked for", (t) => {
   const state = fixture(t);
   state.accept("1", message("m", "t", "7"), "live");

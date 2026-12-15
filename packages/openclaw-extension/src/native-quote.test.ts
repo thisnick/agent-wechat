@@ -1,6 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sameEmbeddedQuote, renderEmbeddedQuote } from "./native-quote.ts";
+import type { NativeMessage } from "@agent-wechat/shared";
+import {
+  isMediaReplyReference,
+  lostMediaReplyAttribution,
+  renderEmbeddedQuote,
+  renderMediaReplyAttribution,
+  sameEmbeddedQuote,
+  withMediaReplyAttribution,
+} from "./native-quote.ts";
 
 test("new quote display fields do not invalidate an older queued excerpt", () => {
   const stored = {
@@ -93,4 +101,49 @@ test("embeddedSummary is additive for queued quotes and renders passive labels",
   const rendered = renderEmbeddedQuote({ body: "Thanks", quote: current } as any);
   assert.match(rendered.body, /\[Quoted transfer from u; embedded in reply\]/);
   assert.match(rendered.body, /WeChat Transfer \(pending\): ¥0\.01 — Lunch; read-only/);
+});
+
+function mediaReply(type: number, quote: NativeMessage["quote"]): NativeMessage {
+  return { id: "reply", accountId: "a", threadId: "room@chatroom", senderId: "u1", direction: "incoming", type, quote } as NativeMessage;
+}
+
+test("only an attribution-only quote on a photo, voice note, video or sticker is a media reply reference", () => {
+  const quote = { serverId: "42", type: 1, state: "missing", senderId: "u2", direction: "incoming" };
+  for (const type of [3, 34, 43, 47]) {
+    assert.equal(isMediaReplyReference(mediaReply(type, quote)), true);
+    assert.equal(isMediaReplyReference(mediaReply(type, { serverId: "42", type: 1, state: "recalled" })), true);
+  }
+  for (const message of [
+    mediaReply(1, quote),
+    mediaReply(49, quote),
+    mediaReply(3, undefined),
+    mediaReply(3, { ...quote, state: "embedded" }),
+    mediaReply(3, { ...quote, embeddedText: "excerpt" }),
+    mediaReply(3, { ...quote, appMessageType: 5 }),
+  ])
+    assert.equal(isMediaReplyReference(message), false);
+  assert.equal(lostMediaReplyAttribution(mediaReply(47, quote), mediaReply(47, undefined)), true);
+  assert.equal(lostMediaReplyAttribution(mediaReply(47, quote), mediaReply(3, undefined)), false);
+  assert.equal(lostMediaReplyAttribution(mediaReply(47, { serverId: "42", type: 1, state: "recalled" }), mediaReply(47, undefined)), true);
+  assert.equal(lostMediaReplyAttribution(mediaReply(47, { ...quote, embeddedText: "hi" }), mediaReply(47, undefined)), false);
+});
+
+test("a media reply tells the model whose message it answers, only when that author is permitted", async () => {
+  const quote = { serverId: "42", type: 3, state: "missing", senderId: "u2", direction: "incoming" };
+  assert.equal(renderMediaReplyAttribution(mediaReply(47, quote), true), "[Reply to image from u2]");
+  assert.equal(renderMediaReplyAttribution(mediaReply(3, { ...quote, type: 47, direction: "outgoing" }), true), "[Reply to sticker from this account]");
+  assert.equal(renderMediaReplyAttribution(mediaReply(43, quote), false), "[Reply to a message; quoted sender not permitted]");
+  assert.equal(renderMediaReplyAttribution(mediaReply(3, { serverId: "42", type: 1, state: "recalled" }), true), "[Reply to a recalled message]");
+  assert.equal(renderMediaReplyAttribution(mediaReply(49, quote), true), undefined);
+
+  const authors: unknown[] = [];
+  const allowQuotedMessage = async (author: unknown) => {
+    authors.push(author);
+    return false;
+  };
+  const prepared = await withMediaReplyAttribution({ message: mediaReply(47, quote), allowQuotedMessage }, { body: "[Sticker]" });
+  assert.equal(prepared.body, "[Reply to a message; quoted sender not permitted]\n[Sticker]");
+  assert.deepEqual(authors, [{ senderId: "u2", direction: "incoming" }]);
+  const recalled = { body: "[Message recalled]", reason: "message_recalled" };
+  assert.equal(await withMediaReplyAttribution({ message: mediaReply(47, quote) }, recalled), recalled);
 });

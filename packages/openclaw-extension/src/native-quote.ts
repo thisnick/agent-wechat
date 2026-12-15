@@ -1,5 +1,112 @@
-import type { NativeMessage } from "@agent-wechat/shared";
+import { type NativeMessage, WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE } from "@agent-wechat/shared";
 import { formatNativeSummary, summaryQuoteLabel } from "./native-summary.ts";
+
+type Quote = NonNullable<NativeMessage["quote"]>;
+const MEDIA_REPLY_TYPES: ReadonlySet<number> = new Set([
+  WECHAT_MESSAGE_TYPE.IMAGE,
+  WECHAT_MESSAGE_TYPE.VOICE,
+  WECHAT_MESSAGE_TYPE.VIDEO,
+  WECHAT_MESSAGE_TYPE.STICKER,
+]);
+const MEDIA_REPLY_FIELDS: ReadonlySet<string> = new Set(["serverId", "type", "state", "senderId", "direction"]);
+
+/**
+ * A photo, voice note, video or sticker sent as a reply. WeChat carries only the original's server ID and
+ * time; the daemon adds the original's type and author when it finds that message in the same
+ * chat. Nothing of the original's content is included, so the quote is attribution only and is
+ * not part of what the reply itself shows or forwards.
+ */
+export function isMediaReplyReference(message: Pick<NativeMessage, "type" | "quote">): boolean {
+  const { quote } = message;
+  return (
+    !!quote &&
+    MEDIA_REPLY_TYPES.has(message.type) &&
+    (quote.state === "missing" || quote.state === "recalled") &&
+    Object.entries(quote).every(([key, value]) => value == null || MEDIA_REPLY_FIELDS.has(key))
+  );
+}
+
+/**
+ * The daemon looks the attribution up when the message is read, so it can disappear later, for
+ * example when the original is deleted locally. Only that loss is accepted on a re-read; a
+ * changed target or a quote with content still holds the input.
+ */
+export function lostMediaReplyAttribution(stored: NativeMessage, current: NativeMessage): boolean {
+  return current.type === stored.type && current.quote == null && isMediaReplyReference(stored);
+}
+
+/** Server ID of the quoted message whose content this message carries; none for a media reply. */
+export function quotedContentServerId(message: NativeMessage): string | undefined {
+  return message.quote && !isMediaReplyReference(message) ? message.quote.serverId : undefined;
+}
+
+/** The line that tells the model which message a photo, voice note, video or sticker replies to. */
+export function renderMediaReplyAttribution(message: NativeMessage, permitted: boolean): string | undefined {
+  const quote = message.quote;
+  if (!quote || !isMediaReplyReference(message)) return undefined;
+  if (quote.state === "recalled") return "[Reply to a recalled message]";
+  if (!permitted) return "[Reply to a message; quoted sender not permitted]";
+  const author = quote.direction === "outgoing" ? "this account" : (quote.senderId ?? "unknown sender");
+  const label = quote.type === WECHAT_MESSAGE_TYPE.STICKER ? "sticker" : quotedLabel(quote);
+  return `[Reply to ${label} from ${author}]`;
+}
+
+/** Add the reply line to a prepared photo, voice note, video or sticker, after checking the quoted author. */
+export async function withMediaReplyAttribution<T extends { body: string; reason?: string }>(
+  params: {
+    message: NativeMessage;
+    allowQuotedMessage?: (author: Pick<NativeMessage, "senderId" | "direction">) => Promise<boolean>;
+    signal?: AbortSignal;
+    assertCurrent?: () => void;
+  },
+  prepared: T,
+): Promise<T> {
+  const { message } = params;
+  const quote = message.quote;
+  if (!quote || !isMediaReplyReference(message) || prepared.reason === "message_recalled") return prepared;
+  const author = { senderId: quote.senderId ?? null, direction: quote.direction ?? null };
+  const permitted = quote.state === "recalled" || !params.allowQuotedMessage || (await params.allowQuotedMessage(author));
+  params.signal?.throwIfAborted();
+  params.assertCurrent?.();
+  const line = renderMediaReplyAttribution(message, permitted);
+  return line ? { ...prepared, body: `${line}\n${prepared.body}` } : prepared;
+}
+
+function quotedLabel(source: Quote): string {
+  if (source.embeddedSummary) return summaryQuoteLabel(source.embeddedSummary);
+  switch (source.type) {
+    case WECHAT_MESSAGE_TYPE.TEXT:
+      return "text";
+    case WECHAT_MESSAGE_TYPE.IMAGE:
+      return "image";
+    case WECHAT_MESSAGE_TYPE.VOICE:
+      return "voice";
+    case WECHAT_MESSAGE_TYPE.VIDEO:
+      return "video";
+    case WECHAT_MESSAGE_TYPE.APP:
+      break;
+    default:
+      return "message";
+  }
+  switch (source.appMessageType) {
+    case WECHAT_APP_SUBTYPE.TEXT:
+      return "text";
+    case WECHAT_APP_SUBTYPE.CHANNELS_VIDEO:
+      return "Channels card";
+    case WECHAT_APP_SUBTYPE.FILE_UPLOAD_NOTICE:
+      return "file upload notice";
+    case WECHAT_APP_SUBTYPE.GROUP_ANNOUNCEMENT:
+      return "group announcement";
+    case WECHAT_APP_SUBTYPE.MUSIC:
+    case WECHAT_APP_SUBTYPE.VIDEO_LINK:
+    case WECHAT_APP_SUBTYPE.LINK:
+      return "link";
+    case WECHAT_APP_SUBTYPE.FILE:
+      return "file";
+    default:
+      return "message";
+  }
+}
 
 export function sameEmbeddedQuote(stored: NonNullable<NativeMessage["quote"]>, current: NonNullable<NativeMessage["quote"]>): boolean {
   // An input saved while the daemon couldn't read this quote type was rendered
@@ -22,7 +129,8 @@ export function renderEmbeddedQuote(message: NativeMessage, permitted = true, im
   const unavailable = (state: string) => ({
     body: `${comment}${comment ? "\n\n" : ""}[Quoted message ${state}]`,
     image: false,
-    quote: { state, type: source?.type, senderId: source?.senderId ?? undefined },
+    // A sender the policy does not admit is not named.
+    quote: { state, type: source?.type, senderId: (permitted && source?.senderId) || undefined },
   });
   if (!source) return unavailable("unavailable");
   if (!permitted) return unavailable("not permitted");
@@ -34,27 +142,7 @@ export function renderEmbeddedQuote(message: NativeMessage, permitted = true, im
     (source.embeddedImage != null && typeof source.embeddedImage !== "boolean")
   )
     return unavailable("invalid");
-  const label = source.embeddedSummary
-    ? summaryQuoteLabel(source.embeddedSummary)
-    : source.type === 1 || (source.type === 49 && source.appMessageType === 1)
-      ? "text"
-      : source.type === 3
-        ? "image"
-        : source.type === 34
-          ? "voice"
-          : source.type === 43
-            ? "video"
-            : source.type === 49 && source.appMessageType === 51
-              ? "Channels card"
-              : source.type === 49 && source.appMessageType === 74
-                ? "file upload notice"
-                : source.type === 49 && source.appMessageType === 87
-                  ? "group announcement"
-                  : source.type === 49 && [3, 4, 5].includes(source.appMessageType ?? 0)
-                    ? "link"
-                    : source.type === 49 && source.appMessageType === 6
-                      ? "file"
-                      : "message";
+  const label = quotedLabel(source);
   const image = state === "embedded" && source.type === 3 && source.embeddedImage === true;
   if (state === "embedded" && !image && !source.embeddedText && !source.embeddedSummary) return unavailable("invalid");
   const content =

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
-import { NativeApiError, type NativeMessage } from "@agent-wechat/shared";
+import { NativeApiError, type NativeMessage, WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE } from "@agent-wechat/shared";
 import { NativeConsumerState } from "./native-consumer-state.ts";
 import { acceptNativeEvent, dispatchNativeMessage, nativeMayAnswer, nativeWasMentioned, projectNativeRead, startNativeReadPump } from "./native-monitor.ts";
 import { prepareNativeAttachment } from "./native-media.ts";
@@ -295,6 +295,63 @@ test("unsupported embedded media quotes dispatch their comment instead of requir
     assert.equal(await dispatchNativeMessage(value), "completed");
     assert.match(value.runs[0].ctx.BodyForAgent, /Explain this attachment/);
     assert.match(value.runs[0].ctx.BodyForAgent, /attachment unavailable/);
+  }
+});
+test("media replies still dispatch when the original disappears during preparation", async (t) => {
+  for (const type of [WECHAT_MESSAGE_TYPE.IMAGE, WECHAT_MESSAGE_TYPE.VIDEO, WECHAT_MESSAGE_TYPE.STICKER]) {
+    const value = fixture(t);
+    const quote = { serverId: "42", type: WECHAT_MESSAGE_TYPE.TEXT, state: "missing", senderId: "author", direction: "incoming" };
+    const message = value.add("2", { ...value.message, id: "reply", type, quote });
+    const result = await dispatchNativeMessage({
+      ...value,
+      message,
+      prepareAttachment: async () => {
+        value.store.set(message.id, { ...message, quote: undefined });
+        return { body: "prepared media", pending: false };
+      },
+    });
+    assert.equal(result, "completed");
+    assert.equal(value.runs.length, 1);
+    assert.match(value.runs[0].ctx.BodyForAgent, /prepared media/);
+  }
+});
+test("a recall of a media reply's original during the model run does not stop the reply's turn", async (t) => {
+  const value = fixture(t);
+  const quote = { serverId: "42", type: WECHAT_MESSAGE_TYPE.TEXT, state: "missing", senderId: "author", direction: "incoming" };
+  const message = value.add("2", { ...value.message, id: "reply", type: WECHAT_MESSAGE_TYPE.STICKER, quote });
+  value.core.channel.reply.dispatchReplyWithBufferedBlockDispatcher = async (params: {
+    replyOptions: { onPreparedAgentRunStart?: (runId: string) => void };
+  }) => {
+    value.runs.push(params);
+    params.replyOptions.onPreparedAgentRunStart?.("run_1");
+    value.state.noteRecall({ threadId: message.threadId, serverId: "42", observedAt: "2026-10-21T12:00:00Z" });
+  };
+  const result = await dispatchNativeMessage({
+    ...value,
+    message,
+    prepareAttachment: async () => ({ body: "[Reply to text from author]\nprepared sticker", pending: false }),
+  });
+  assert.equal(result, "completed");
+  assert.equal(value.runs.length, 1);
+});
+test("media rechecks still hold changed targets, lost embedded content and lost app quotes", async (t) => {
+  const quote = { serverId: "42", type: WECHAT_MESSAGE_TYPE.TEXT, state: "missing" };
+  for (const [type, stored, current] of [
+    [WECHAT_MESSAGE_TYPE.IMAGE, quote, { ...quote, serverId: "43" }],
+    [WECHAT_MESSAGE_TYPE.STICKER, { ...quote, embeddedText: "excerpt" }, undefined],
+    [WECHAT_MESSAGE_TYPE.APP, quote, undefined],
+  ] as const) {
+    const value = fixture(t);
+    const message = value.add("2", {
+      ...value.message,
+      id: "reply",
+      type,
+      appMessageType: type === WECHAT_MESSAGE_TYPE.APP ? WECHAT_APP_SUBTYPE.QUOTE_REPLY : undefined,
+      quote: stored,
+    });
+    value.store.set(message.id, { ...message, quote: current });
+    assert.equal(await dispatchNativeMessage({ ...value, message }), "needs_review");
+    assert.equal(value.runs.length, 0);
   }
 });
 test("inline quoted recall prevents stale embedded text from reaching the model", async (t) => {
