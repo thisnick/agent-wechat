@@ -163,6 +163,7 @@
     "applying": "Applying…",
     "back": "Back",
     "cliConnectionsHelp": "Installs the wx CLI for terminal and scripts. To connect it to a hub, export its access key as a token file in Hubs and run {{command}}.",
+    "cliConnectionsWelcomeHelp": "Installs the wx CLI for terminal and scripts. To connect it to a hub, use Export key for CLI above and run {{command}}.",
     "commandLineTool": "Command-line tool",
     "cancelStart": "Cancel",
     "connect": "Connect",

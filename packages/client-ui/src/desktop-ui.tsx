@@ -338,7 +338,7 @@ export function DesktopPreferences({
         </button>
       </div>
       <p className="desktop-help">
-        {richText("desktopUi.cliConnectionsHelp", {
+        {richText("desktopUi.cliConnectionsWelcomeHelp", {
           command: <code>wx config servers add</code>,
         })}{" "}
         <a className="settings-inline-doc-link" href={DOCS_CONNECT_WX_URL} target="_blank" rel="noopener noreferrer">
