@@ -101,10 +101,13 @@ pub fn prepare_sticker_file(
     prepare_file(path, options, cancelled, false)
 }
 
-/// Prepare a file for native sticker sending. Preserve eligible static PNGs
-/// within the output limits when no resizing is needed. Otherwise prepare a
-/// GIF as in [`prepare_sticker_file`]. Check the returned inspection for its MIME type.
-pub fn prepare_native_sticker_file(
+/// The same as [`prepare_sticker_file`], except that a static PNG stays a PNG
+/// so its partial transparency survives. Its bytes are kept when they hold only
+/// pixels and fixed-size color and density hints; other metadata chunks are
+/// removed, and a resized PNG is encoded again. It becomes a GIF only when the
+/// PNG would be over [`crate::MAX_STICKER_BYTES`]. An animated PNG is refused.
+/// Read the returned inspection's content type for the format.
+pub fn prepare_sticker_file_keeping_png(
     path: &Path,
     options: &StickerImageOptions,
     cancelled: impl FnMut() -> Result<()>,

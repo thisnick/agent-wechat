@@ -13,6 +13,7 @@ pub mod isaac64;
 mod sticker_archive;
 #[cfg(not(target_arch = "wasm32"))]
 mod sticker_export;
+mod sticker_png;
 #[cfg(not(target_arch = "wasm32"))]
 mod sticker_video;
 mod stickers;
@@ -26,7 +27,7 @@ pub use sticker_archive::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub use sticker_export::*;
 #[cfg(not(target_arch = "wasm32"))]
-pub use sticker_video::{prepare_native_sticker_file, prepare_sticker, prepare_sticker_file};
+pub use sticker_video::{prepare_sticker, prepare_sticker_file, prepare_sticker_file_keeping_png};
 pub use stickers::*;
 pub use video::{inspect_video_container, inspect_video_reader};
 #[cfg(not(target_arch = "wasm32"))]

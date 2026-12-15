@@ -26,7 +26,7 @@ pub const DEFAULT_VIDEO_STICKER_FPS: u32 = 10;
 /// Highest frame rate a caller may request for a sticker made from video.
 pub const MAX_VIDEO_STICKER_FPS: u32 = 30;
 /// Longest edge of the review images made from a sticker.
-const PREVIEW_EDGE: u32 = 240;
+pub(crate) const PREVIEW_EDGE: u32 = 240;
 const MAX_FRAMES: usize = 200;
 /// Bounds decoding work before an optional trim selects the retained frames.
 const MAX_SOURCE_FRAMES: usize = 2000;
@@ -78,7 +78,7 @@ pub struct StickerTrim {
 }
 /// Validated PNG or GIF plus PNG images suitable for visual model input.
 pub struct PreparedStickerImage {
-    /// Original bytes when preserved, otherwise the encoded GIF output.
+    /// Original bytes when preserved, otherwise the newly encoded output.
     pub bytes: Vec<u8>,
     /// PNG containing the first displayed frame, at most 240 pixels on its longest edge.
     pub preview: Vec<u8>,
@@ -92,14 +92,14 @@ pub struct PreparedStickerImage {
     pub transformations: Vec<String>,
 }
 
-fn png(image: RgbaImage) -> Result<Vec<u8>> {
+pub(crate) fn png(image: RgbaImage) -> Result<Vec<u8>> {
     let mut out = Cursor::new(Vec::new());
     DynamicImage::ImageRgba8(image).write_to(&mut out, ImageFormat::Png)?;
     Ok(out.into_inner())
 }
 
 /// Shrink to fit within an `edge` square, keeping the aspect ratio.
-fn contain(image: &RgbaImage, edge: u32) -> RgbaImage {
+pub(crate) fn contain(image: &RgbaImage, edge: u32) -> RgbaImage {
     if image.width() <= edge && image.height() <= edge {
         return image.clone();
     }
@@ -145,28 +145,6 @@ fn trim_timeline(delays: &[u64], trim: &StickerTrim) -> Result<Vec<(usize, u64)>
     Ok(retained)
 }
 
-// Allow fixed-size color and density hints alongside the pixels. Exclude
-// free-form metadata, APNG controls and bytes beyond IEND.
-fn can_preserve_png(bytes: &[u8]) -> bool {
-    let mut chunks = &bytes[8..];
-    while let Some(header) = chunks.get(..8) {
-        let len = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
-        let Some(rest) = chunks.get(12..).and_then(|data| data.get(len..)) else {
-            return false;
-        };
-        match (&header[4..8], len) {
-            (b"IEND", 0) => return rest.is_empty(),
-            (b"IHDR" | b"PLTE" | b"tRNS" | b"IDAT", _)
-            | (b"pHYs", 9)
-            | (b"sRGB", 1)
-            | (b"gAMA", 4)
-            | (b"cHRM", 32) => chunks = rest,
-            _ => return false,
-        }
-    }
-    false
-}
-
 /// Convert a bounded still image or GIF into a validated sticker. Inputs within
 /// [`MAX_STICKER_EDGE`] keep their size; larger ones need `fit` or `max_edge`.
 /// A trim is applied before the frame and duration limits, which fail rather
@@ -209,6 +187,11 @@ pub(crate) fn prepare_image(
         }
     };
     let edge = options.resize_edge()?.unwrap_or(MAX_STICKER_EDGE);
+    if allow_png && source.content_type == "image/png" {
+        if let Some(prepared) = crate::sticker_png::prepare(bytes, resize.then_some(edge))? {
+            return Ok(prepared);
+        }
+    }
     let (delays, repeat) = if is_gif {
         gif_timeline(bytes)?
     } else {
@@ -234,15 +217,10 @@ pub(crate) fn prepare_image(
     if resize {
         transformations.push("resize_contain".into());
     }
-    let preserve_png = allow_png
-        && !resize
-        && source.content_type == "image/png"
-        && bytes.len() <= MAX_STICKER_BYTES
-        && can_preserve_png(bytes);
-    if !is_gif && !preserve_png {
+    if !is_gif {
         transformations.push("encode_gif".into());
     }
-    let preserve = preserve_png || (is_gif && !resize && options.trim.is_none());
+    let preserve = is_gif && !resize && options.trim.is_none();
     let samples = retained.len().min(6);
     let sample_at = |ordinal: usize| {
         if samples == 1 {
@@ -555,74 +533,9 @@ mod tests {
         assert_eq!(error.to_string(), "sticker_option_unsupported");
     }
     #[test]
-    fn transparent_png_keeps_original_bytes_with_fit() {
-        let bytes = png(RgbaImage::from_pixel(24, 12, image::Rgba([4, 7, 8, 127]))).unwrap();
-        let result = prepare_image(
-            &bytes,
-            &StickerImageOptions {
-                fit: true,
-                ..Default::default()
-            },
-            true,
-        )
-        .unwrap();
-        assert_eq!(result.bytes, bytes);
-        assert_eq!(result.inspection.content_type, "image/png");
-        assert!(result.transformations.is_empty());
-        let options = StickerImageOptions {
-            max_edge: Some(16),
-            ..Default::default()
-        };
-        let resized = prepare_image(&bytes, &options, true).unwrap();
-        assert_eq!(resized.inspection.width, 16);
-        assert_eq!(resized.inspection.content_type, "image/gif");
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn pack_export_converts_even_a_preservable_png_to_gif() {
+    fn stills_convert_without_claiming_original_gif_identity() {
         let bytes = png(RgbaImage::new(24, 12)).unwrap();
-        let (gif, steps) = crate::sticker_export_gif(&bytes).unwrap();
-        assert_eq!(
-            crate::inspect_image(&gif).unwrap().content_type,
-            "image/gif"
-        );
-        assert_eq!(steps, vec!["encode_gif"]);
-    }
-
-    // Insert complete chunks (length, type, data and CRC) immediately after IHDR.
-    fn png_with_chunks(chunks: &[&[u8]]) -> Vec<u8> {
-        let mut bytes = png(RgbaImage::from_pixel(24, 12, image::Rgba([4, 7, 8, 127]))).unwrap();
-        bytes.splice(33..33, chunks.concat());
-        bytes
-    }
-
-    #[test]
-    fn png_with_color_and_density_hints_keeps_original_bytes() {
-        let bytes = png_with_chunks(&[
-            b"\x00\x00\x00\x20cHRM\x00\x00z\x26\x00\x00\x80\x84\x00\x00\xfa\x00\x00\x00\x80\xe8\x00\x00u\x30\x00\x00\xea\x60\x00\x00\x3a\x98\x00\x00\x17p\x9c\xbaQ\x3c",
-            b"\x00\x00\x00\x04gAMA\x00\x00\xb1\x8f\x0b\xfca\x05",
-            b"\x00\x00\x00\x01sRGB\x00\xae\xce\x1c\xe9",
-            b"\x00\x00\x00\x09pHYs\x00\x00\x0e\xc4\x00\x00\x0e\xc4\x01\x95\x2b\x0e\x1b",
-        ]);
-        let result = prepare_image(&bytes, &Default::default(), true).unwrap();
-        assert_eq!(result.bytes, bytes);
-        assert_eq!(result.inspection.content_type, "image/png");
-    }
-
-    #[test]
-    fn png_text_is_not_forwarded() {
-        let bytes = png_with_chunks(&[b"\x00\x00\x00\x0etEXtAuthor\x00private\x3c\xbcSx"]);
-        let result = prepare_image(&bytes, &Default::default(), true).unwrap();
-        assert_eq!(result.inspection.content_type, "image/gif");
-        assert_eq!(result.transformations, vec!["encode_gif"]);
-    }
-
-    #[test]
-    fn png_trailer_is_not_forwarded() {
-        let mut bytes = png(RgbaImage::new(24, 12)).unwrap();
-        bytes.extend_from_slice(b"private trailer");
-        let result = prepare_image(&bytes, &Default::default(), true).unwrap();
+        let result = prepare_sticker_image(&bytes, &Default::default()).unwrap();
         assert!(result.bytes.starts_with(b"GIF"));
         assert_eq!(result.transformations, vec!["encode_gif"]);
     }

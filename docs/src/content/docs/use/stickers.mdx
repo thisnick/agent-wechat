@@ -71,11 +71,10 @@ wx stickers move STICKER_ID --last
 Images and GIFs keep their size up to 1024 pixels. Use `--fit` or `--max-edge` for
 larger sources. Every sticker must stay within 1 MiB, 200 frames and 10 seconds.
 
-Preparation keeps a static PNG byte for byte when it fits these limits, needs no
-resizing and contains only pixel, palette and transparency data plus optional
-color and density hints (`sRGB`, `gAMA`, `cHRM`, `pHYs`). This preserves soft edges.
-Other chunks, including text and embedded ICC profiles, trigger GIF conversion.
-Pack exports still use GIF.
+A still PNG stays a PNG, so soft transparent edges survive. Preparation removes
+text, EXIF, color profiles and other metadata from it, and only converts it to GIF
+when the PNG would be over 1 MiB. Other still images become GIFs, which have no
+partial transparency. Animated PNGs are refused, and pack exports still use GIF.
 
 ## Send a sticker
 
