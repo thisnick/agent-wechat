@@ -1,6 +1,7 @@
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use wechat_core::upstream::media::{MediaBody, MediaSubmission, MediaTransport, Progress};
+use wechat_error::codes;
 use wechat_protocol::{
     crypto,
     media::{
@@ -235,7 +236,7 @@ pub(super) fn submit(
             upload,
             reservation,
         } => {
-            ensure!(reservation.is_none(), "unsupported_simulator_operation");
+            ensure!(reservation.is_none(), codes::UNSUPPORTED_SIMULATOR_OPERATION);
             (
                 49,
                 wechat_protocol::media_send::local_file_xml(&own, upload)?,
@@ -280,12 +281,12 @@ pub(super) fn submit(
     if let Some(ext) = options.ext_common_info_xml() {
         ensure!(
             matches!(input.body, MediaBody::Image(_) | MediaBody::Video { .. }),
-            "unsupported_simulator_operation"
+            codes::UNSUPPORTED_SIMULATOR_OPERATION
         );
         // WeChat stores `<extcommoninfo>` inside `<msg>`, after the media element.
         let end = content
             .rfind("</msg>")
-            .context("unsupported_simulator_operation")?;
+            .context(codes::UNSUPPORTED_SIMULATOR_OPERATION)?;
         content.insert_str(end, &ext);
     }
     let reply: SendReply = upstream.rpc(&Request::Media {
