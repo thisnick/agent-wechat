@@ -34,24 +34,30 @@ Return a tight brief covering only what applies (omit irrelevant sections):
    - **If no Claude review has been posted yet:** do a concise code quality and design review using
      the bar in `git show origin/main:.github/claude-review/instructions.md` (real bugs, risks, and
      design flaws only; skip nits and anything CI/linters enforce).
-3. **Architecture, pattern conformance & surface coverage**
-   - What architecture, layer ownership, state storage, or public contracts change?
-   - How does it conform to—or diverge from—existing similar patterns in this repo (e.g., settled
-     state in the official profile vs sidecar, resource-oriented HTTP routes, crate boundaries,
+3. **Architecture, patterns, projection & surfaces**
+   - What architecture, layer ownership, or public contracts change, and how does it conform
+     to—or diverge from—existing repo patterns (resource-oriented HTTP routes, crate boundaries,
      UI/CLI primitives)?
+   - **Projection, storage & official-client comparison:** check whether this change affects sync
+     projection or how data is saved (settled state in the official profile vs operational records
+     in the sidecar), whether stored formats/compatibility change or a new sidecar migration is
+     needed (never editing existing migrations or auto-migrating unknown official layouts), and
+     whether we need to compare against the official client's storage or behavior (calling out any
+     verification gap or behavior beyond the official client per `AGENTS.md`).
    - **Corresponding surface changes (API, CLI, desktop, OpenClaw plugin):** check whether this
      change requires matching updates in the HTTP API / shared SDK, `wx` CLI, desktop app / client
      UI, or OpenClaw plugin (e.g. exposing a new setting or field, updating callers, or handling
-     new payload states). Name only the surfaces that need follow-up or a scope decision—if none
-     do, say so in one line.
-   - If there is no architectural, pattern, or cross-surface impact, say so in one line.
+     new payload states). Name only the surfaces that need follow-up or a scope decision.
+   - If a check above has no impact, say so in one line (or one line for the whole section if none
+     apply).
 4. **Key design decisions**
    - Only decisions that genuinely need the maintainer (product/API/architecture tradeoffs, merge
      as-is vs reshape vs decline), in one numbered list with a clear recommendation for each.
    - Do not invent filler questions or generic checklists.
 5. **Validation & test plan**
    - What needs to be proven (bug reproduction on `origin/[base]`, before/after numbers for perf
-     claims, unit/smoke/Boat/Revyl/lab checks, UI scenes/journeys) and how to test it.
+     claims, official-client comparison, unit/smoke/Boat/Revyl/lab checks, UI scenes/journeys) and
+     how to test it.
    - List anything only the maintainer can verify separately (physical device, phone, payments).
 
 Stop after posting this brief and wait for direction (from the maintainer or the monitor thread).

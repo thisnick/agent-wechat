@@ -36,7 +36,7 @@ Wait for the PR threads' Phase 1 briefs with `t3_thread_wait` (honor `next`—ne
 
 Give the maintainer one concise dashboard:
 
-1. **Per-PR summary** (compact table or 3–4 tight bullets per PR): clickable thread `link` verbatim, TL;DR (what/why/how), quality/Claude-review status, architecture/pattern changes and any needed API/CLI/desktop/OpenClaw follow-ups (one line if none), validation plan, and anything only the maintainer can test.
+1. **Per-PR summary** (compact table or 3–4 tight bullets per PR): clickable thread `link` verbatim; TL;DR (what/why/how); quality/Claude-review status; architecture/pattern changes, projection/storage impacts, official-client comparison needs, and API/CLI/desktop/OpenClaw follow-ups (one line if none); validation plan; and anything only the maintainer can test.
 2. **Cross-PR notes** (omit if none): conflicting files, stacked dependencies, or pattern mismatches across the batch.
 3. **Open design decisions & questions:** one numbered list grouped by PR, containing only decisions that actually need the maintainer, with a recommendation for each. Skip filler, boilerplate checklists, and PRs that only need a go/decline.
 
