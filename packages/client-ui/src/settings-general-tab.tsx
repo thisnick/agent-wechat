@@ -14,8 +14,9 @@ import { DesktopUpdates } from "./desktop-updates.tsx";
 import { richText, t } from "./i18n.ts";
 import { Switch } from "./primitives/switch.tsx";
 import { translateNotificationStatus, type DesktopSettingsStore } from "./settings-desktop-store.ts";
+import { DOCS_CONNECT_WX_URL } from "./support-prompt.ts";
 import { SupportSettingsLinks } from "./support-prompt.tsx";
-import { LanguageSelect } from "./ui.tsx";
+import { Icon, LanguageSelect } from "./ui.tsx";
 
 export function SettingsGeneralTab({
   connection,
@@ -80,20 +81,17 @@ export function SettingsGeneralTab({
       <div className="settings-pane-head">
         <div>
           <h3>{t("settings.generalTitle")}</h3>
-          <p>{t("settings.generalDescription")}</p>
         </div>
       </div>
 
       <div className="settings-group">
         <div className="settings-group-header">
           <span className="settings-group-eyebrow">{t("settings.groupDisplay")}</span>
-          <span className="settings-group-scope">{t("settings.scopeThisApp")}</span>
         </div>
         <div className="settings-card">
           <div className="setting">
             <label htmlFor={appearanceId}>
               <strong>{t("main.appearance")}</strong>
-              <small>{t("settings.appearanceHelp")}</small>
             </label>
             <select id={appearanceId} value={theme} onChange={(e) => setTheme(e.target.value)}>
               <option value="system">{t("main.system")}</option>
@@ -104,7 +102,6 @@ export function SettingsGeneralTab({
           <div className="setting">
             <label htmlFor={languageId}>
               <strong>{t("main.language")}</strong>
-              <small>{desktop ? t("settings.languageHelpDesktop") : t("settings.languageHelpWeb")}</small>
             </label>
             <LanguageSelect id={languageId} />
           </div>
@@ -114,7 +111,6 @@ export function SettingsGeneralTab({
       <div className="settings-group">
         <div className="settings-group-header">
           <span className="settings-group-eyebrow">{t("settings.groupCalls")}</span>
-          <span className="settings-group-scope">{t("settings.scopeAudioVideo")}</span>
         </div>
         <div className="settings-card">
           <div className="setting">
@@ -201,7 +197,6 @@ export function SettingsGeneralTab({
         <div className="settings-group desktop-preferences">
           <div className="settings-group-header">
             <span className="settings-group-eyebrow">{t("settings.groupDesktop")}</span>
-            <span className="settings-group-scope">{t("settings.scopeThisComputer")}</span>
           </div>
           <div className="settings-card">
             <div className="setting">
@@ -239,8 +234,12 @@ export function SettingsGeneralTab({
                 {settings?.cliPath && <small>{settings.cliPath}</small>}
                 <small>
                   {richText("desktopUi.cliConnectionsHelp", {
-                    command: <code>wx config server add</code>,
-                  })}
+                    command: <code>wx config servers add</code>,
+                  })}{" "}
+                  <a className="settings-inline-doc-link" href={DOCS_CONNECT_WX_URL} target="_blank" rel="noopener noreferrer">
+                    {t("desktopUi.setupGuide")}
+                    <Icon name="external" />
+                  </a>
                 </small>
               </span>
               <button type="button" className="secondary" disabled={busy} onClick={desktopStore.installCli}>
@@ -264,27 +263,15 @@ export function SettingsGeneralTab({
       <div className="settings-group">
         <div className="settings-group-header">
           <span className="settings-group-eyebrow">{desktop ? t("settings.groupAboutUpdates") : t("settings.groupAbout")}</span>
-          <span className="settings-group-scope">{t("settings.scopeVersionSupport")}</span>
         </div>
         <div className="settings-card">
-          {desktop ? (
-            <DesktopUpdates />
-          ) : (
-            <div className="setting">
-              <span>
-                <strong>{t("settings.webUiVersion")}</strong>
-                <small>{hubSummary}</small>
-              </span>
-            </div>
-          )}
-          {desktop && (
-            <div className="setting">
-              <span>
-                <strong>agent-wechat hub</strong>
-                <small>{hubSummary}</small>
-              </span>
-            </div>
-          )}
+          {desktop && <DesktopUpdates />}
+          <div className="setting">
+            <span>
+              <strong>{t("settings.connectedHub")}</strong>
+              <small>{hubSummary}</small>
+            </span>
+          </div>
           <SupportSettingsLinks issueUrl={supportIssueUrl} showDocs />
         </div>
       </div>

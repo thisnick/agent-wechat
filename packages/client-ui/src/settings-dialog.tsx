@@ -11,6 +11,7 @@ import { SettingsGeneralTab } from "./settings-general-tab.tsx";
 import { SettingsHubsTab } from "./settings-hubs-tab.tsx";
 import { Icon, type IconName } from "./ui.tsx";
 import "./settings-dialog.css";
+import "./settings-sections.css";
 
 export type SettingsSection = "general" | "accounts" | "hubs";
 
@@ -203,10 +204,6 @@ export function SettingsDialog({
         <nav className="settings-rail">
           <div className="settings-rail-tabs" role="tablist" aria-label={t("settings.sectionsLabel")}>
             {renderTabs()}
-          </div>
-          <div className="settings-rail-context">
-            <strong>{hubLabel}</strong>
-            <span>{account ? t("settings.railActiveAccount", { account: account.alias || account.id }) : t("settings.railNoActiveAccount")}</span>
           </div>
         </nav>
 

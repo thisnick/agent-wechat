@@ -34,6 +34,7 @@ registerHooks({
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC_ROOT = resolve(HERE, "../src");
 const { SettingsDialog } = await import("../src/settings-dialog.tsx");
+const { HubAccessKeyCard, LocalHubTroubleshootBlock } = await import("../src/settings-local-daemon-card.tsx");
 
 function walkFiles(dir, exts, out = []) {
   for (const entry of readdirSync(dir)) {
@@ -425,7 +426,11 @@ test("SettingsDialog opens Accounts tab pre-selected to any hub account and lets
     assert.equal(accountButtons[0].getAttribute("aria-pressed"), "false");
     assert.equal(accountButtons[1].getAttribute("aria-pressed"), "true");
     assert.ok(dialog.textContent.includes("Remove profile"), "signed-out selected account must expose Remove profile");
-    assert.ok(dialog.textContent.includes("Local temporary cache"));
+    assert.ok(dialog.textContent.includes("Local cache"));
+    assert.equal(findNodes(dialog, (node) => node.getAttribute("class")?.includes("settings-group-scope")).length, 0);
+    assert.equal(findNodes(dialog, (node) => node.getAttribute("class")?.includes("settings-rail-context")).length, 0);
+    assert.ok(dialog.textContent.includes("Changes the account name used by the CLI and API"));
+    assert.ok(dialog.textContent.includes("Runs on this hub."));
 
     // Clicking the first account switches the detail view to Lin Wei (signed in).
     await act(async () => {
@@ -584,23 +589,115 @@ test("AccountSettings clears onSignOutPending when unmounted mid-sign-out", asyn
   }
 });
 
-test("Guardrail: ProfileDialog is retired, CLI tool lives in General, and settings-dialog.css covers [open], dark, narrow, coarse, and reduced motion", () => {
+test("HubAccessKeyCard renders documentation link and LocalHubTroubleshootBlock shows Status when healthy and Troubleshoot when unhealthy", async () => {
+  const harness = createSettingsHarness();
+  const baseStore = {
+    settings: { localPort: 6174 },
+    localPort: 6174,
+    localStatus: { state: "running", reason: null, leftover: false, portInUseByOther: false },
+    hasLocal: true,
+    showTroubleshootNotice: false,
+    showReport: false,
+    busy: false,
+    cancelling: false,
+    hubAction: null,
+    revealedKeyFor: () => null,
+    toggleRevealKey: () => {},
+    copyKey: () => {},
+    exportKey: () => {},
+    restartLocal: async () => {},
+    stopLocal: async () => {},
+    cancelStart: async () => {},
+    stopLeftover: async () => {},
+  };
+  try {
+    await harness.render(
+      createElement("div", null, [
+        createElement(HubAccessKeyCard, {
+          key: "key",
+          credentialId: "remote-1",
+          title: "Access key",
+          helpText: "The API token this app uses to authenticate with this hub.",
+          docsUrl: "https://thisnick.github.io/agent-wechat/api/tokens/",
+          docsLabel: "Token docs",
+          desktopStore: baseStore,
+        }),
+        createElement(LocalHubTroubleshootBlock, {
+          key: "healthy",
+          desktopStore: baseStore,
+          supportIssueUrl: "https://github.com/thisnick/agent-wechat/issues/new",
+          className: "settings-local-troubleshoot",
+        }),
+      ]),
+    );
+    const links = findNodes(harness.doc.body, (node) => node.tagName === "A");
+    assert.equal(links.length, 1);
+    assert.equal(links[0].getAttribute("href"), "https://thisnick.github.io/agent-wechat/api/tokens/");
+    assert.ok(links[0].textContent.includes("Token docs"));
+    const healthyBlock = findNodes(harness.doc.body, (node) => node.getAttribute("class")?.includes("settings-local-troubleshoot"))[0];
+    assert.ok(healthyBlock);
+    assert.ok(healthyBlock.textContent.includes("Status"));
+    assert.ok(!healthyBlock.textContent.includes("Troubleshoot"));
+
+    const crashedStore = {
+      ...baseStore,
+      localStatus: { state: "crashed", reason: "signal 9", leftover: false, portInUseByOther: false },
+      showTroubleshootNotice: true,
+      showReport: true,
+    };
+    await harness.render(
+      createElement(LocalHubTroubleshootBlock, {
+        desktopStore: crashedStore,
+        supportIssueUrl: "https://github.com/thisnick/agent-wechat/issues/new",
+        className: "settings-local-troubleshoot",
+      }),
+    );
+    const crashedBlock = findNodes(harness.doc.body, (node) => node.getAttribute("class")?.includes("settings-local-troubleshoot"))[0];
+    assert.ok(crashedBlock);
+    assert.ok(crashedBlock.textContent.includes("Troubleshoot"));
+  } finally {
+    await harness.unmount();
+  }
+});
+
+test("Guardrail: ProfileDialog is retired, CLI tool lives in General, settings alignment/copy invariants hold across stylesheets and components", () => {
   for (const file of walkFiles(SRC_ROOT, [".ts", ".tsx", ".css"])) {
     const rel = relative(SRC_ROOT, file).replaceAll("\\", "/");
     const content = readFileSync(file, "utf8");
     assert.doesNotMatch(content, /\bProfileDialog\b/, `${rel} must not reintroduce ProfileDialog`);
     assert.doesNotMatch(content, /\.profile-dialog\b/, `${rel} must not reintroduce .profile-dialog styles`);
+    assert.doesNotMatch(content, /wx config server add\b/, `${rel} must use plural "wx config servers add"`);
   }
 
   const generalSrc = readFileSync(resolve(SRC_ROOT, "settings-general-tab.tsx"), "utf8");
   const hubsSrc = readFileSync(resolve(SRC_ROOT, "settings-hubs-tab.tsx"), "utf8");
+  const accountSrc = readFileSync(resolve(SRC_ROOT, "account-settings.tsx"), "utf8");
+  const notificationsSrc = readFileSync(resolve(SRC_ROOT, "account-notifications.tsx"), "utf8");
+  const updatesSrc = readFileSync(resolve(SRC_ROOT, "desktop-updates.tsx"), "utf8");
   assert.match(generalSrc, /desktopUi\.commandLineTool/);
+  assert.match(generalSrc, /wx config servers add/);
+  assert.match(generalSrc, /DOCS_CONNECT_WX_URL/);
   assert.doesNotMatch(hubsSrc, /desktopUi\.commandLineTool/);
+  assert.match(hubsSrc, /settings-hub-actions/);
+  assert.match(hubsSrc, /settings-hub-action-spacer/);
+  assert.match(hubsSrc, /icon="trash"/);
+  assert.doesNotMatch(accountSrc, /className="danger-text"/);
+  assert.match(notificationsSrc, /<strong>\{t\("accountNotifications\.messageNotifications"\)\}<\/strong>/);
+  assert.match(updatesSrc, /<strong>\{t\("desktopUpdates\.appUpdates"\)\}<\/strong>/);
+
+  for (const src of [generalSrc, hubsSrc, accountSrc]) {
+    assert.doesNotMatch(src, /settings-group-scope/, "settings section headers must not render right-hand scope clutter");
+  }
 
   const css = readFileSync(resolve(SRC_ROOT, "settings-dialog.css"), "utf8");
+  const sectionsCss = readFileSync(resolve(SRC_ROOT, "settings-sections.css"), "utf8");
   assert.match(css, /dialog\.ui-dialog\.settings-dialog\[open\]/);
+  assert.match(css, /\.settings-dialog\s+\.settings-card\s+\.setting\s*>\s*select\s*\{[^}]*\bwidth:\s*200px;[^}]*\bmax-width:\s*100%;/);
+  assert.match(css, /\.dark\s+\.settings-inline-doc-link:hover/);
   assert.match(css, /\.dark\s+\.settings-/);
   assert.match(css, /@media \(max-width:\s*720px\)/);
   assert.match(css, /@media \(pointer:\s*coarse\)/);
   assert.match(css, /@media \(prefers-reduced-motion:\s*reduce\)/);
+  assert.match(sectionsCss, /\.settings-selectable-actions\.settings-hub-actions\s*\{[^}]*display:\s*grid;/);
+  assert.match(sectionsCss, /\.settings-dialog\s+\.settings-hub-forget-btn\.icon-btn\s*\{[^}]*padding:\s*0;/);
 });

@@ -1908,19 +1908,12 @@ button.video-poster:hover:not(:disabled) .video-play,
   display: block;
   margin-top: 8px;
 }
-.danger-text {
-  background: transparent;
-  border: 0;
-  padding: 0;
-  color: #e58c7c;
-}
 .danger {
   background: #b34132;
   color: white;
   border: 1px solid transparent;
 }
-.danger:disabled,
-.danger-text:disabled {
+.danger:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }

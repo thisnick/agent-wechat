@@ -6,7 +6,8 @@ import { readableError, type SessionState } from "./session.ts";
 import { ConnectHubForm } from "./settings-connect-hub-form.tsx";
 import type { DesktopSettingsStore } from "./settings-desktop-store.ts";
 import { HubAccessKeyCard, LocalHubDaemonSection } from "./settings-local-daemon-card.tsx";
-import { ErrorNotice, Icon } from "./ui.tsx";
+import { DOCS_TOKENS_URL } from "./support-prompt.ts";
+import { ErrorNotice, Icon, IconButton } from "./ui.tsx";
 
 function hubStatusLabel({
   simulator,
@@ -83,7 +84,6 @@ export function SettingsHubsTab({
       <div className="settings-pane-head">
         <div>
           <h3>{t("settings.hubsTitle")}</h3>
-          <p>{desktop ? t("settings.hubsDescriptionDesktop") : t("settings.hubsDescriptionWeb")}</p>
         </div>
         <button
           type="button"
@@ -115,7 +115,6 @@ export function SettingsHubsTab({
       <div className="settings-group">
         <div className="settings-group-header">
           <span className="settings-group-eyebrow">{desktop ? t("settings.groupSavedHubs") : t("settings.groupCurrentConnection")}</span>
-          <span className="settings-group-scope">{desktop ? t("settings.scopeSwitchHubs") : t("settings.scopeBrowserSession")}</span>
         </div>
 
         {desktop ? (
@@ -125,10 +124,10 @@ export function SettingsHubsTab({
               const badgeText = isActive
                 ? statusLabel
                 : item.local
-                  ? localStatus.state === "running"
-                    ? t("settings.runningInBackground")
-                    : t("desktopUi.localHubStopped")
-                  : t("settings.remoteHub");
+                  ? t("settings.localHubBadge", {
+                      status: localStatus.state === "running" ? t("settings.runningInBackground") : t("desktopUi.localHubStopped"),
+                    })
+                  : null;
               const okBadge = isActive && state.connected && (!item.local || localStatus.state === "running");
               return (
                 <div key={item.id} className={`settings-selectable-item${isActive ? " is-selected" : ""}`}>
@@ -139,23 +138,30 @@ export function SettingsHubsTab({
                     <span className="settings-selectable-meta">
                       <span className="settings-selectable-title">
                         <strong>{item.name}</strong>
-                        <span className={`settings-badge${okBadge ? " settings-badge--ok" : ""}`}>{badgeText}</span>
+                        {badgeText && <span className={`settings-badge${okBadge ? " settings-badge--ok" : ""}`}>{badgeText}</span>}
                       </span>
-                      <span className="settings-selectable-sub">
-                        {item.endpoint} · {item.local ? t("settings.bundledLocalHub") : t("settings.savedInKeyring")}
-                      </span>
+                      <span className="settings-selectable-sub">{item.endpoint}</span>
                     </span>
                   </div>
-                  <div className="settings-selectable-actions">
-                    {!isActive && (
-                      <button type="button" className="secondary" disabled={busy} onClick={() => void desktopStore.selectHub(item.id)}>
+                  <div className="settings-selectable-actions settings-hub-actions">
+                    {!isActive ? (
+                      <button type="button" className="secondary settings-hub-connect-btn" disabled={busy} onClick={() => void desktopStore.selectHub(item.id)}>
                         {t("desktopUi.connect")}
                       </button>
+                    ) : (
+                      <span aria-hidden="true" />
                     )}
-                    {!item.local && (
-                      <button type="button" className="text-button" disabled={busy} onClick={() => desktopStore.forgetHub(item.id)}>
-                        {t("desktopUi.forget")}
-                      </button>
+                    {!item.local ? (
+                      <IconButton
+                        icon="trash"
+                        label={t("desktopUi.forgetHub", { name: item.name })}
+                        title={t("desktopUi.forget")}
+                        className="settings-hub-forget-btn"
+                        disabled={busy}
+                        onClick={() => desktopStore.forgetHub(item.id)}
+                      />
+                    ) : (
+                      <span className="settings-hub-action-spacer" aria-hidden="true" />
                     )}
                   </div>
                 </div>
@@ -220,13 +226,14 @@ export function SettingsHubsTab({
         <div className="settings-group">
           <div className="settings-group-header">
             <span className="settings-group-eyebrow">{t("settings.remoteCredentialsTitle", { hub: activeConnection.name })}</span>
-            <span className="settings-group-scope">{activeConnection.endpoint}</span>
           </div>
           <div className="settings-card">
             <HubAccessKeyCard
               credentialId={activeConnection.id}
               title={t("desktopUi.accessKey")}
-              helpText={t("settings.remoteKeyHelp", { hub: activeConnection.name })}
+              helpText={t("settings.remoteKeyHelp")}
+              docsUrl={DOCS_TOKENS_URL}
+              docsLabel={t("desktopUi.tokenDocs")}
               desktopStore={desktopStore}
             />
           </div>
