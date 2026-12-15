@@ -111,8 +111,9 @@ impl AsyncPushConnection {
         .await
     }
 
-    /// Submit a sticker continuation on this long link with an explicit size.
-    /// Retain the raw reply before calling the same size's `decode_acknowledgement`.
+    /// Submit one journaled sticker probe or byte continuation on this long
+    /// link, encoded with `size`. Retain the raw reply before validating it
+    /// with the same size's `decode_acknowledgement`.
     pub async fn send_sticker_chunk_raw_with_size(
         &mut self,
         chunk: &crate::sticker_send::StickerSendChunk<'_>,

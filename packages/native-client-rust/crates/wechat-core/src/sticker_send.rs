@@ -794,16 +794,19 @@ mod tests {
                     let mut done = false;
                     while !done {
                         assert!(std::time::Instant::now() < deadline);
-                        registration.mailbox.run(|piece| {
-                            if !piece.probe {
-                                registration.mailbox.close();
-                                done = true;
-                            }
-                            push.send_sticker_chunk(
-                                &piece.borrowed(),
-                                registration.mailbox.sticker_chunk_size,
-                            )
-                        });
+                        registration
+                            .mailbox
+                            .run(|piece| {
+                                if !piece.probe {
+                                    registration.mailbox.close();
+                                    done = true;
+                                }
+                                push.send_sticker_chunk(
+                                    &piece.borrowed(),
+                                    registration.mailbox.sticker_chunk_size,
+                                )
+                            })
+                            .unwrap();
                         std::thread::sleep(std::time::Duration::from_millis(1));
                     }
                 });
