@@ -86,11 +86,9 @@ pub trait MediaTransport {
     /// Upload an image without an original: its standard copy and thumbnail.
     fn upload_standard_image(
         &self,
-        _prepared: &PreparedStandardImageUpload,
-        _progress: Progress<'_>,
-    ) -> Result<UploadedImage> {
-        bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
-    }
+        prepared: &PreparedStandardImageUpload,
+        progress: Progress<'_>,
+    ) -> Result<UploadedImage>;
     fn upload_video(
         &self,
         prepared: &PreparedVideoUpload,

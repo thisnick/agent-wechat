@@ -6514,6 +6514,13 @@ mod tests {
             ) -> Result<wechat_protocol::media::UploadedImage> {
                 bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
             }
+            fn upload_standard_image(
+                &self,
+                _prepared: &wechat_protocol::media::PreparedStandardImageUpload,
+                _progress: crate::upstream::media::Progress<'_>,
+            ) -> Result<wechat_protocol::media::UploadedImage> {
+                bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
+            }
             fn upload_video(
                 &self,
                 _prepared: &wechat_protocol::media::PreparedVideoUpload,

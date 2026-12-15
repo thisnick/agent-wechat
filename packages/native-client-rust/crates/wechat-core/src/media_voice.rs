@@ -566,6 +566,13 @@ mod tests {
         ) -> Result<UploadedImage> {
             bail!("unused")
         }
+        fn upload_standard_image(
+            &self,
+            _prepared: &wechat_protocol::media::PreparedStandardImageUpload,
+            _progress: crate::upstream::media::Progress<'_>,
+        ) -> Result<UploadedImage> {
+            bail!("unused")
+        }
         fn upload_video(
             &self,
             _prepared: &PreparedVideoUpload,
