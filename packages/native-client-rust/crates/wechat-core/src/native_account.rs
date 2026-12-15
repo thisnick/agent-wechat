@@ -777,7 +777,13 @@ impl crate::upstream::Upstream for BoundUpstream {
         input: crate::upstream::media::MediaSubmission<'_>,
     ) -> Result<wechat_protocol::media_send::MediaSendResult> {
         use crate::upstream::media::MediaBody;
-        let group = input.group;
+        let mut options = wechat_protocol::media_send::MediaSendOptions::new();
+        if let Some(group) = input.group {
+            options = options.with_group(group);
+        }
+        if let Some(quote) = input.quote {
+            options = options.with_quote(quote);
+        }
         mirror(&self.client, state, async |request| match input.body {
             MediaBody::File {
                 upload,
@@ -795,17 +801,17 @@ impl crate::upstream::Upstream for BoundUpstream {
             }
             MediaBody::Image(upload) => {
                 request
-                    .send_image_with_group(input.destination, input.client_id, upload, group)
+                    .send_image_with_options(input.destination, input.client_id, upload, options)
                     .await
             }
             MediaBody::Video { upload, seconds } => {
                 request
-                    .send_video_with_group(
+                    .send_video_with_options(
                         input.destination,
                         input.client_id,
                         upload,
                         seconds,
-                        group,
+                        options,
                     )
                     .await
             }
@@ -881,8 +887,12 @@ impl crate::upstream::PushConnection for BoundPush {
     fn send_sticker_chunk(
         &mut self,
         chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>,
+        quote: Option<wechat_protocol::media_send::MediaQuote>,
     ) -> Result<Vec<u8>> {
-        let reply = block_on(self.connection.send_sticker_chunk_raw(chunk));
+        let reply = block_on(
+            self.connection
+                .send_sticker_chunk_with_quote_raw(chunk, quote),
+        );
         if reply
             .as_ref()
             .is_err_and(|error| error.is::<wechat_protocol::AccountPersistenceFailed>())

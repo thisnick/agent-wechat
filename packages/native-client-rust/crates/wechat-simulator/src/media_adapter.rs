@@ -270,12 +270,23 @@ pub(super) fn submit(
             )
         }
     };
+    let mut options = wechat_protocol::media_send::MediaSendOptions::new();
     if let Some(group) = input.group {
-        // WeChat stores a set's `<extcommoninfo>` inside `<msg>`, after the media element.
+        options = options.with_group(group);
+    }
+    if let Some(quote) = input.quote {
+        options = options.with_quote(quote);
+    }
+    if let Some(ext) = options.ext_common_info_xml() {
+        ensure!(
+            matches!(input.body, MediaBody::Image(_) | MediaBody::Video { .. }),
+            "unsupported_simulator_operation"
+        );
+        // WeChat stores `<extcommoninfo>` inside `<msg>`, after the media element.
         let end = content
             .rfind("</msg>")
             .context("unsupported_simulator_operation")?;
-        content.insert_str(end, &group.to_string());
+        content.insert_str(end, &ext);
     }
     let reply: SendReply = upstream.rpc(&Request::Media {
         session,

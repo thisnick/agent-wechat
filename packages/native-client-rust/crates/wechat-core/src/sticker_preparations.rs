@@ -358,6 +358,7 @@ mod tests {
                     source: crate::StickerSendSource::Prepared {
                         preparation_id: job.id.clone(),
                     },
+                    quote: None,
                 },
             )
             .unwrap();

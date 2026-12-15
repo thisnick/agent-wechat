@@ -816,6 +816,7 @@ mod tests {
                         pack_id: pack.into(),
                         sticker_id: item,
                     },
+                    quote: None,
                 },
             )
             .unwrap();

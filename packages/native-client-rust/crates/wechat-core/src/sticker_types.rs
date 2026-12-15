@@ -304,4 +304,8 @@ pub struct StickerSendRequest {
     pub thread_id: String,
     /// Stable source selection, revalidated before submission.
     pub source: StickerSendSource,
+    /// Reply to an earlier saved message in the same chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub quote: Option<crate::QuoteSendReference>,
 }

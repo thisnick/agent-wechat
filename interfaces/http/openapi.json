@@ -4150,6 +4150,17 @@
             "$ref": "#/components/schemas/MediaBatchSendKind",
             "description": "Must be `media_batch`."
           },
+          "quote": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuoteSendReference"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reply to an earlier saved message in the same chat. Only the first item carries the reply\nreference, as in the official client."
+          },
           "threadId": {
             "description": "ID of the chat to send to.",
             "type": "string"
@@ -4403,6 +4414,17 @@
               "integer",
               "null"
             ]
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuoteSendReference"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reply to an earlier saved message in the same chat. Only valid for image and video sends."
           },
           "sourceId": {
             "description": "ID of the uploaded source to send, as returned by the upload route.",
@@ -10997,7 +11019,7 @@
       },
       "QuoteSendReference": {
         "additionalProperties": false,
-        "description": "Identifies the saved message that a text reply quotes. The daemon reads the original itself, so\ncallers never supply its content.",
+        "description": "Identifies the saved message that a text, image, video, media-batch or sticker reply quotes.\nThe daemon reads the original itself, so callers never supply its content.",
         "properties": {
           "messageId": {
             "description": "ID of the saved message to quote, copied from `id` on the message.",
@@ -12282,6 +12304,17 @@
           "kind": {
             "$ref": "#/components/schemas/StickerSendKind",
             "description": "Must be `sticker`."
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuoteSendReference"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reply to an earlier saved message in the same chat."
           },
           "source": {
             "$ref": "#/components/schemas/StickerSendSource",
@@ -20958,7 +20991,7 @@
     },
     "/v1/accounts/{a}/sends": {
       "post": {
-        "description": "Scope: send, plus read when a text send quotes a message or a Group Note is sent.",
+        "description": "Scope: send, plus read when a send quotes a message or a Group Note is sent.",
         "operationId": "createSend",
         "parameters": [
           {

@@ -29,6 +29,11 @@ pub struct MediaBatchSendRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub as_set: Option<bool>,
+    /// Reply to an earlier saved message in the same chat. Only the first item carries the reply
+    /// reference, as in the official client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub quote: Option<crate::QuoteSendReference>,
     /// The images and videos to send, 2 to 99, in the order they are sent.
     pub items: Vec<MediaBatchItem>,
 }
@@ -79,6 +84,7 @@ impl MediaBatchItem {
             duration_ms: None,
             video_quality: self.video_quality,
             image_quality: self.image_quality,
+            quote: None,
         }
     }
 }

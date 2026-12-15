@@ -1,4 +1,4 @@
-//! Image submission, optionally as one item of a set (`MediaGroup`).
+//! Image submission, optionally with a set (`MediaGroup`) or reply reference (`MediaQuote`).
 use super::*;
 
 /// Build a submission for the uploaded image copies, including an original when present.
@@ -8,7 +8,13 @@ pub fn image_send_request(
     client_id: &str,
     image: &UploadedImage,
 ) -> Result<Vec<u8>> {
-    image_request(state, destination, client_id, image, None)
+    image_request(
+        state,
+        destination,
+        client_id,
+        image,
+        &MediaSendOptions::new(),
+    )
 }
 
 pub(crate) fn image_request(
@@ -16,7 +22,7 @@ pub(crate) fn image_request(
     destination: &str,
     client_id: &str,
     image: &UploadedImage,
-    group: Option<&MediaGroup>,
+    options: &MediaSendOptions,
 ) -> Result<Vec<u8>> {
     clean(destination, 512)?;
     clean(client_id, 4096)?;
@@ -82,9 +88,9 @@ pub(crate) fn image_request(
         p::uint(36, 0),
         p::uint(41, 0),
     ];
-    if let Some(group) = group {
-        // CGI 110 field 56 (`0x6983b53`, serializer `0x7d0077e` in Linux 4.1.13.26).
-        fields.push(group.request_field(56));
+    if let Some(field) = options.request_field(56) {
+        // CGI 110 field 56 carries <extcommoninfo> in Linux 4.1.13.26 and Android 8.0.80.
+        fields.push(field);
     }
     p::message(&fields)
 }

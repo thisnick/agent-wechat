@@ -77,17 +77,21 @@ The token needs `send` scope, and no `Idempotency-Key` is needed. Refresh every 
    wx messages list CHAT_ID --json
    ```
 
-2. Send the reply with both quote flags:
+2. Send the reply with both quote flags (works with `--text`, `--image`, `--video` and multi-item photo/video sends):
 
    ```bash
    wx messages send CHAT_ID --text "Agreed" \
      --quote-message-id MESSAGE_ID --quote-server-id SERVER_ID --detach
+   wx messages send CHAT_ID --image ./photo.jpg \
+     --quote-message-id MESSAGE_ID --quote-server-id SERVER_ID --wait 3600
    ```
+
+   Stickers take the same flags on `wx stickers send`. When sending several photos or videos together, only the first item carries the reply.
 
 </TabItem>
 <TabItem label="HTTP API">
 
-Copy `id` and `serverId` from `GET /threads/{id}/messages`, then send them in a `quote` object:
+Copy `id` and `serverId` from `GET /threads/{id}/messages`, then send them in a `quote` object on `text`, `image`, `video`, `media_batch` or `sticker` sends:
 
 ```bash
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
@@ -97,12 +101,12 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
   "$WX/accounts/$ACCOUNT/sends"
 ```
 
-The token needs `read` and `send` scope.
+The token needs `read` and `send` scope. Files, voice notes and other send kinds cannot carry `quote` (they fail with `unsupported_quote_send_kind`). In a `media_batch`, only the first item carries the reply.
 
 </TabItem>
 </Tabs>
 
-The original has to be saved in the same chat. Missing, recalled or mismatched originals are rejected. These kinds can be quoted:
+The original has to be saved in the same chat. Missing, recalled or mismatched originals are rejected. For text replies, these original kinds can be quoted (photo, video and sticker replies can target any saved non-system message in the chat):
 
 | Original | Can be quoted |
 | --- | --- |

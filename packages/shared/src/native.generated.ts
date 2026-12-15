@@ -289,7 +289,11 @@ threadId: string,
 /**
  * Stable source selection, revalidated before submission.
  */
-source: StickerSendSource, };
+source: StickerSendSource,
+/**
+ * Reply to an earlier saved message in the same chat.
+ */
+quote?: QuoteSendReference, };
 export type GroupNoteSendRequest = { "kind": "group_note",
 /**
  * ID of the group.
@@ -4491,7 +4495,11 @@ videoQuality?: VideoSendQuality,
  * `original` includes a full-resolution original; `standard`, the default, offers only
  * compressed standard and thumbnail copies. Only valid for image sends.
  */
-imageQuality?: ImageSendQuality, };
+imageQuality?: ImageSendQuality,
+/**
+ * Reply to an earlier saved message in the same chat. Only valid for image and video sends.
+ */
+quote?: QuoteSendReference, };
 export type MediaBatchSendKind = "media_batch";
 export type MediaBatchSendRequest = {
 /**
@@ -4507,6 +4515,11 @@ threadId: string,
  * sending does. Needs at least 3 items. False when omitted.
  */
 asSet?: boolean,
+/**
+ * Reply to an earlier saved message in the same chat. Only the first item carries the reply
+ * reference, as in the official client.
+ */
+quote?: QuoteSendReference,
 /**
  * The images and videos to send, 2 to 99, in the order they are sent.
  */

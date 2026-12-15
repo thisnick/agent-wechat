@@ -379,12 +379,14 @@ async fn send(
         return send.run(r, settings, detach, wait).await;
     }
     if as_set || media.items.len() > 1 {
+        let quote = client_actions::parse_quote_reference(quote_message_id, quote_server_id)?;
         let batch = media_batch_cli::MediaBatchSend {
             thread,
             items: media.items,
             as_set,
             image_quality,
             video_quality,
+            quote,
             key: idempotency_key,
         };
         return batch.run(r, settings, detach, wait).await;

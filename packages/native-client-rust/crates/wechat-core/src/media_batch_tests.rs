@@ -47,6 +47,7 @@ fn batch(items: Vec<MediaBatchItem>, as_set: bool) -> MediaBatchSendRequest {
         kind: MediaBatchSendKind::MediaBatch,
         thread_id: "filehelper".into(),
         as_set: Some(as_set),
+        quote: None,
         items,
     }
 }
@@ -225,6 +226,7 @@ async fn retry_sends_the_cancelled_items_and_retries_a_failed_item_job() {
             &format!("__batch:{}:1", job.id),
             items[1].send_request("filehelper"),
             plan.media_group,
+            None,
         )
         .unwrap();
     assert!(core.store.claim_media_job("one", &failed.id).unwrap());
@@ -484,6 +486,7 @@ async fn cancelling_a_queued_batch_also_cancels_its_existing_child_job() {
             &format!("__batch:{}:0", job.id),
             items[0].send_request("filehelper"),
             plan.media_group,
+            None,
         )
         .unwrap();
     assert!(core.store.claim_media_job("one", &first_child.id).unwrap());
@@ -556,6 +559,7 @@ async fn recovering_a_cancelled_running_batch_also_cancels_its_child() {
             "one",
             &format!("__batch:{}:0", job.id),
             items[0].send_request("filehelper"),
+            None,
             None,
         )
         .unwrap();
@@ -635,7 +639,7 @@ async fn an_ending_batch_waits_for_the_message_of_its_last_item() {
         .unwrap();
     let item = image(&core, "0.png");
     let child = core
-        .send_media_in_group("one", "late", item.send_request("filehelper"), None)
+        .send_media_in_group("one", "late", item.send_request("filehelper"), None, None)
         .unwrap();
     // WeChat accepted the item, and its message reaches the profile a moment later.
     let mut row = core.store.media_job("one", &child.id).unwrap();

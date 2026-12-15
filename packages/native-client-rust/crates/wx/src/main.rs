@@ -1674,7 +1674,7 @@ async fn run(cli: Cli) -> Result<()> {
     let mut count_send = matches!(
         &cli.command,
         Command::Stickers {
-            command: stickers_cli::StickerCommand::Send { .. }
+            command: stickers_cli::StickerCommand::Send(_)
         }
     );
     let attached_login = matches!(

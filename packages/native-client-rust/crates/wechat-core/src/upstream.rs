@@ -60,10 +60,12 @@ pub trait PushConnection: Send {
     fn sends_sticker_chunks(&self) -> bool {
         false
     }
-    /// Submit one journaled sticker piece on this connection.
+    /// Submit one journaled sticker piece on this connection, optionally carrying a compact reply
+    /// reference.
     fn send_sticker_chunk(
         &mut self,
         _chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>,
+        _quote: Option<wechat_protocol::media_send::MediaQuote>,
     ) -> Result<Vec<u8>> {
         bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
     }

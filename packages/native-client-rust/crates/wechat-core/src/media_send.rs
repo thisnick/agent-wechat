@@ -226,6 +226,7 @@ impl Core {
                         duration_ms: part.duration_ms,
                     },
                     group: None,
+                    quote: None,
                 },
             );
             let receipt = match result {
@@ -675,6 +676,7 @@ impl Core {
                 created_at: plan.created_at,
                 body,
                 group: plan.media_group,
+                quote: plan.media_quote,
             },
         );
         match result {

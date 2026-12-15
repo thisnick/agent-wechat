@@ -393,6 +393,9 @@ pub use images::image_send_request;
 #[path = "media_group.rs"]
 mod group;
 pub use group::MediaGroup;
+#[path = "media_quote.rs"]
+mod quote;
+pub use quote::{MediaQuote, MediaSendOptions};
 
 pub fn video_send_request(
     state: &AccountState,
@@ -401,7 +404,14 @@ pub fn video_send_request(
     video: &UploadedVideo,
     play_seconds: u32,
 ) -> Result<Vec<u8>> {
-    video_request(state, destination, client_id, video, play_seconds, None)
+    video_request(
+        state,
+        destination,
+        client_id,
+        video,
+        play_seconds,
+        &MediaSendOptions::new(),
+    )
 }
 pub(crate) fn video_request(
     state: &AccountState,
@@ -409,7 +419,7 @@ pub(crate) fn video_request(
     client_id: &str,
     video: &UploadedVideo,
     play_seconds: u32,
-    group: Option<&MediaGroup>,
+    options: &MediaSendOptions,
 ) -> Result<Vec<u8>> {
     clean(destination, 512)?;
     clean(client_id, 1024)?;
@@ -471,9 +481,9 @@ pub(crate) fn video_request(
             p::uint(51, u64::from(original.plaintext_bytes)),
         ]);
     }
-    if let Some(group) = group {
-        // CGI 149 field 58 (`0x69e5cfb`, serializer `0x7d09676` in Linux 4.1.13.26).
-        fields.push(group.request_field(58));
+    if let Some(field) = options.request_field(58) {
+        // CGI 149 field 58 carries <extcommoninfo> in Linux 4.1.13.26 and Android 8.0.80.
+        fields.push(field);
     }
     p::message(&fields)
 }
@@ -1185,7 +1195,7 @@ mod tests {
             "client",
             &video,
             4,
-            Some(&group),
+            &MediaSendOptions::new().with_group(group),
         )
         .unwrap();
         let element = b"<extcommoninfo><groupinfo><type>1</type>\
@@ -1271,7 +1281,7 @@ mod tests {
             "filehelper",
             "client",
             &image,
-            Some(&group),
+            &MediaSendOptions::new().with_group(group),
         )
         .unwrap();
         let element = b"<extcommoninfo><groupinfo><type>1</type>\

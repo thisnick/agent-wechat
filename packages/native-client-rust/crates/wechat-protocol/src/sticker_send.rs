@@ -1,5 +1,5 @@
 //! Single-intent sticker sends with a probe and bounded byte continuations.
-use crate::{protobuf as p, AccountState};
+use crate::{media_send::MediaQuote, protobuf as p, AccountState};
 use anyhow::{ensure, Context, Result};
 
 /// Maximum native byte continuation; the initial probe has a present empty buffer.
@@ -38,12 +38,24 @@ pub struct StickerSendChunk<'a> {
 /// `2` GIF/WXGF). Field4 is a nested buffer, not raw bytes; no source rehash
 /// occurs per chunk.
 pub fn sticker_send_request(state: &AccountState, chunk: &StickerSendChunk<'_>) -> Result<Vec<u8>> {
+    sticker_send_request_with_quote(state, chunk, None)
+}
+pub(crate) fn sticker_send_request_with_quote(
+    state: &AccountState,
+    chunk: &StickerSendChunk<'_>,
+    quote: Option<MediaQuote>,
+) -> Result<Vec<u8>> {
     sticker_send_body(
         &crate::wire::base_request(&state.device, state.uin, 0)?,
         chunk,
+        quote,
     )
 }
-fn sticker_send_body(base: &[u8], chunk: &StickerSendChunk<'_>) -> Result<Vec<u8>> {
+fn sticker_send_body(
+    base: &[u8],
+    chunk: &StickerSendChunk<'_>,
+    quote: Option<MediaQuote>,
+) -> Result<Vec<u8>> {
     ensure!(
         chunk.id.len() == 32
             && chunk.id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -65,7 +77,7 @@ fn sticker_send_body(base: &[u8], chunk: &StickerSendChunk<'_>) -> Result<Vec<u8
     } else {
         &chunk.source[offset..(offset + STICKER_SEND_CHUNK).min(chunk.source.len())]
     };
-    let item = p::message(&[
+    let mut item_fields = vec![
         p::bytes(1, chunk.id.as_bytes()),
         p::int32(2, chunk.offset as i32),
         p::int32(3, chunk.source.len() as i32),
@@ -74,7 +86,14 @@ fn sticker_send_body(base: &[u8], chunk: &StickerSendChunk<'_>) -> Result<Vec<u8
         p::bytes(6, chunk.recipient.as_bytes()),
         p::bytes(7, b"<gameext type=\"0\" content=\"0\" ></gameext>"),
         p::bytes(9, chunk.client_id.as_bytes()),
-    ])?;
+    ];
+    if let Some(quote) = quote {
+        // EmojiUploadInfoReq field 16 carries <extcommoninfo><refermsg> on both the
+        // initial empty probe and every continuation chunk in Linux 4.1.13.26 and
+        // Android 8.0.80.
+        item_fields.push(quote.request_field(16));
+    }
+    let item = p::message(&item_fields)?;
     p::message(&[p::bytes(1, base), p::int32(2, 1), p::bytes(3, &item)])
 }
 /// Validated progress. A server ID alone does not establish final acceptance.
@@ -147,9 +166,71 @@ mod tests {
             offset: 0,
             probe: true,
         };
-        assert_eq!(hex::encode(sticker_send_body(&base,&chunk).unwrap()),"0a170a0010011a0664657669636520012a056c696e7578300010011a690a2039303031353039383363643234666230643639363366376432386531376637321000180322040800120028023204706565723a293c67616d6565787420747970653d22302220636f6e74656e743d223022203e3c2f67616d656578743e4a08696e74656e742d31");
+        assert_eq!(hex::encode(sticker_send_body(&base,&chunk,None).unwrap()),"0a170a0010011a0664657669636520012a056c696e7578300010011a690a2039303031353039383363643234666230643639363366376432386531376637321000180322040800120028023204706565723a293c67616d6565787420747970653d22302220636f6e74656e743d223022203e3c2f67616d656578743e4a08696e74656e742d31");
         chunk.probe = false;
-        assert_eq!(hex::encode(sticker_send_body(&base,&chunk).unwrap()),"0a170a0010011a0664657669636520012a056c696e7578300010011a6c0a2039303031353039383363643234666230643639363366376432386531376637321000180322070803120361626328023204706565723a293c67616d6565787420747970653d22302220636f6e74656e743d223022203e3c2f67616d656578743e4a08696e74656e742d31");
+        assert_eq!(hex::encode(sticker_send_body(&base,&chunk,None).unwrap()),"0a170a0010011a0664657669636520012a056c696e7578300010011a6c0a2039303031353039383363643234666230643639363366376432386531376637321000180322070803120361626328023204706565723a293c67616d6565787420747970653d22302220636f6e74656e743d223022203e3c2f67616d656578743e4a08696e74656e742d31");
+    }
+
+    #[test]
+    fn quoted_sticker_probe_and_continuation_carry_field_16() {
+        // Expected wire bytes are derived by hand from the official Linux 4.1.13.26
+        // and Android 8.0.80 EmojiUploadInfoReq field layout:
+        // - field 16, wire type 2: (16 << 3) | 2 = 130 = varint 82 01
+        // - 121-byte <extcommoninfo><refermsg> element: varint 79 (total 124 bytes)
+        // - outer field 3 length grows from 105 -> 229 (E5 01) on the probe and
+        //   from 108 -> 232 (E8 01) on the 3-byte continuation.
+        let base = hex::decode("0a0010011a0664657669636520012a056c696e75783000").unwrap();
+        let quote = MediaQuote::new(1_234_567_890_123_456_789, 1_765_785_600).unwrap();
+        let quote_xml = b"<extcommoninfo><refermsg><svrid>1234567890123456789</svrid>\
+            <createtime>1765785600</createtime></refermsg></extcommoninfo>";
+        assert_eq!(quote_xml.len(), 121);
+        let outer_prefix =
+            hex::decode("0a170a0010011a0664657669636520012a056c696e757830001001").unwrap();
+        let probe_item = hex::decode(concat!(
+            "0a203930303135303938336364323466623064363936336637643238653137663732",
+            "100018032204080012002802320470656572",
+            "3a293c67616d6565787420747970653d22302220636f6e74656e743d223022203e3c2f67616d656578743e",
+            "4a08696e74656e742d31",
+        ))
+        .unwrap();
+        let cont_item = hex::decode(concat!(
+            "0a203930303135303938336364323466623064363936336637643238653137663732",
+            "100018032207080312036162632802320470656572",
+            "3a293c67616d6565787420747970653d22302220636f6e74656e743d223022203e3c2f67616d656578743e",
+            "4a08696e74656e742d31",
+        ))
+        .unwrap();
+        let mut chunk = StickerSendChunk {
+            id: "900150983cd24fb0d6963f7d28e17f72",
+            recipient: "peer",
+            client_id: "intent-1",
+            source: b"abc",
+            offset: 0,
+            probe: true,
+        };
+        assert_eq!(
+            sticker_send_body(&base, &chunk, Some(quote)).unwrap(),
+            [
+                &outer_prefix[..],
+                &[0x1a, 0xe5, 0x01],
+                &probe_item[..],
+                &[0x82, 0x01, 0x79],
+                quote_xml,
+            ]
+            .concat()
+        );
+        chunk.probe = false;
+        assert_eq!(
+            sticker_send_body(&base, &chunk, Some(quote)).unwrap(),
+            [
+                &outer_prefix[..],
+                &[0x1a, 0xe8, 0x01],
+                &cont_item[..],
+                &[0x82, 0x01, 0x79],
+                quote_xml,
+            ]
+            .concat()
+        );
     }
 
     #[test]
@@ -171,7 +252,7 @@ mod tests {
                 offset: 0,
                 probe: true,
             };
-            let encoded = sticker_send_body(&base, &chunk).unwrap();
+            let encoded = sticker_send_body(&base, &chunk, None).unwrap();
             let outer = p::decode(&encoded).unwrap();
             let item = p::decode(p::data(&outer, 3).unwrap()).unwrap();
             assert_eq!(p::scalar(&item, 5).unwrap(), expected_type as u64);

@@ -24,6 +24,8 @@ pub(crate) struct MediaBatchSend {
     pub(crate) image_quality: Option<String>,
     /// `--video-quality`, for every video.
     pub(crate) video_quality: Option<String>,
+    /// Reply reference attached to the first item only.
+    pub(crate) quote: Option<wechat_core::QuoteSendReference>,
     pub(crate) key: Option<String>,
 }
 
@@ -76,7 +78,7 @@ impl MediaBatchSend {
             .iter()
             .map(|(kind, path)| file_sha256(*kind, path))
             .collect::<Result<Vec<_>>>()?;
-        let identity = json!({
+        let mut identity = json!({
             "asSet": self.as_set,
             "videoQuality": video_quality,
             "imageQuality": image_quality,
@@ -84,6 +86,9 @@ impl MediaBatchSend {
                 .map(|((kind, _), sha256)| json!([kind_name(*kind), sha256]))
                 .collect::<Vec<_>>(),
         });
+        if let Some(quote) = &self.quote {
+            identity["quote"] = serde_json::to_value(quote)?;
+        }
         let hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&identity)?));
         let key = self.key.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let (path, mut saved) = receipt(config, r, &self.thread, "media_batch", &hash, &key, None)?;
@@ -115,6 +120,7 @@ impl MediaBatchSend {
             kind: MediaBatchSendKind::MediaBatch,
             thread_id: self.thread,
             as_set: Some(self.as_set),
+            quote: self.quote,
             items: self
                 .items
                 .iter()

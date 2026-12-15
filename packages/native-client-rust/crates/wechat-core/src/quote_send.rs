@@ -6,8 +6,8 @@ use ts_rs::TS;
 use wechat_error::codes;
 use wechat_profile::{ListQuery, Message};
 
-/// Identifies the saved message that a text reply quotes. The daemon reads the original itself, so
-/// callers never supply its content.
+/// Identifies the saved message that a text, image, video, media-batch or sticker reply quotes.
+/// The daemon reads the original itself, so callers never supply its content.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QuoteSendReference {
@@ -429,6 +429,34 @@ impl Core {
             target: target.clone(),
             xml: wechat_protocol::quote_send::quote_xml(own, text, &reference)?,
         })
+    }
+
+    pub(crate) fn resolve_media_quote(
+        &self,
+        account: &str,
+        thread: &str,
+        target: &QuoteSendReference,
+    ) -> Result<wechat_protocol::media_send::MediaQuote> {
+        let original = self.quote_target(account, thread, target)?;
+        ensure!(
+            (1..crate::downloads::MSG_TYPE_SYSTEM_MIN).contains(&original.message_type)
+                && !original
+                    .source
+                    .text
+                    .as_deref()
+                    .is_some_and(|s| s.contains("announcement@all")),
+            codes::UNSUPPORTED_QUOTE_TYPE
+        );
+        let server_id = target
+            .server_id
+            .parse::<u64>()
+            .context(codes::INVALID_QUOTE_REFERENCE)?;
+        let created_at = u32::try_from(original.create_time)
+            .ok()
+            .filter(|time| (1..=i32::MAX as u32).contains(time))
+            .context(codes::QUOTE_CONTENT_UNAVAILABLE)?;
+        wechat_protocol::media_send::MediaQuote::new(server_id, created_at)
+            .context(codes::QUOTE_CONTENT_UNAVAILABLE)
     }
 }
 
