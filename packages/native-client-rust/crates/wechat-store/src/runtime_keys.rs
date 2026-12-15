@@ -234,6 +234,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     singleton("saved-login-projected-state-generation", "Saved-login state generation projected into the profile."),
     singleton("saved-login-projection-needed", "Saved-login state still needs projecting."),
     singleton("saved-login-publication", "Sealed saved-login journal while it is published."),
+    singleton("session-renewal", "When the session was issued and when to renew it next (wechat-core session_renewal.rs)."),
     singleton("sticker-pack-projection-latest", "Latest projected sticker pack catalog."),
     singleton("sticker-projection-latest", "Latest projected sticker catalog."),
     singleton("sticker-refresh-job", "The sticker refresh in progress."),

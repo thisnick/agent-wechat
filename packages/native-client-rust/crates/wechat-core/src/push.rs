@@ -108,7 +108,7 @@ impl Core {
         Ok(())
     }
     async fn push_session(self: &Arc<Self>, account: &str, ready: &AtomicBool) -> Result<()> {
-        self.session_request(account, "push", |fence| {
+        self.push_session_request(account, |fence| {
             self.push_session_active(account, ready, fence)
         })
         .await
@@ -175,10 +175,7 @@ impl Core {
         self.wake_account(account);
         // The official client sends sticker pieces on the long link while it is
         // connected. This session runs them between polls until it ends.
-        let long_link = connection
-            .sends_sticker_chunks()
-            .then(|| self.open_long_link(account))
-            .flatten();
+        let long_link = self.open_long_link(account, connection.as_ref());
         let mailbox = long_link
             .as_ref()
             .map(|registration| registration.mailbox.clone());
@@ -463,7 +460,8 @@ fn poll_with_long_link(
     };
     let deadline = Instant::now() + timeout;
     loop {
-        mailbox.run(|chunk| connection.send_sticker_chunk(&chunk.borrowed(), chunk.quote));
+        let size = mailbox.sticker_chunk_size;
+        mailbox.run(|chunk| connection.send_sticker_chunk(&chunk.borrowed(), size, chunk.quote))?;
         mailbox.run_typing(|frame| {
             connection.send_typing(frame.status, &frame.receiver, &frame.ticket)
         })?;

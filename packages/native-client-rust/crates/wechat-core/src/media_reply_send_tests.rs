@@ -775,7 +775,8 @@ async fn sticker_reply_carries_quote_on_every_longlink_chunk_and_in_projected_xm
                     p::int32(2, 1),
                     p::bytes(3, &item),
                 ])
-            });
+            })
+            .unwrap();
             std::thread::sleep(Duration::from_millis(10));
         }
     });
@@ -1268,7 +1269,8 @@ async fn uncached_saved_sticker_reply_downloads_stages_quote_and_projects_xml() 
                     p::int32(2, 1),
                     p::bytes(3, &item),
                 ])
-            });
+            })
+            .unwrap();
             std::thread::sleep(Duration::from_millis(10));
         }
     });

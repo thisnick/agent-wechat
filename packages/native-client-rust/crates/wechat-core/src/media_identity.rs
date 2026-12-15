@@ -58,8 +58,7 @@ pub(super) fn capture(message: &wechat_profile::Message) -> Result<MessageIdenti
         thread_id: thread,
         server_id: server,
         created_at: message.create_time,
-        pending_own: message.outgoing == Some(true)
-            && matches!(message.raw_fields.get("status"),Some(wechat_profile::SqlValue::Integer(n)) if n=="7"),
+        pending_own: crate::recalls::pending_own(message),
         content_hash: digest(
             message
                 .content

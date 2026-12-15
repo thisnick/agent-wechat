@@ -2,8 +2,37 @@
 use crate::{media_send::MediaQuote, protobuf as p, AccountState};
 use anyhow::{ensure, Context, Result};
 
-/// Maximum native byte continuation; the initial probe has a present empty buffer.
+/// Default continuation size for short links and the original push API. Probes carry an empty buffer.
 pub const STICKER_SEND_CHUNK: usize = 8192;
+/// Per-request limit shared by sticker encoding and acknowledgement validation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StickerChunkSize {
+    /// 8 KiB, used by short links and the default push method.
+    #[default]
+    Standard,
+    /// 128 KiB on a persistent connection, split across MMTLS records as needed.
+    LongLink,
+}
+
+impl StickerChunkSize {
+    pub(crate) fn bytes(self) -> usize {
+        match self {
+            Self::Standard => STICKER_SEND_CHUNK,
+            Self::LongLink => 128 * 1024,
+        }
+    }
+
+    /// Validate a retained reply using the same limit used to submit this piece.
+    pub fn decode_acknowledgement(
+        self,
+        raw: &[u8],
+        chunk: &StickerSendChunk<'_>,
+    ) -> Result<StickerSendAcknowledgement> {
+        decode_ack(raw, chunk, self)
+    }
+}
+
 /// Official CGI 175 (`sendemoji`) and `<emoji type="...">` format code derived
 /// from verified sticker bytes: PNG is `1`, JPEG is `5`, and GIF, WXGF or any
 /// other fallback is `2`.
@@ -38,22 +67,25 @@ pub struct StickerSendChunk<'a> {
 /// `2` GIF/WXGF). Field4 is a nested buffer, not raw bytes; no source rehash
 /// occurs per chunk.
 pub fn sticker_send_request(state: &AccountState, chunk: &StickerSendChunk<'_>) -> Result<Vec<u8>> {
-    sticker_send_request_with_quote(state, chunk, None)
+    sized_request(state, chunk, StickerChunkSize::Standard, None)
 }
-pub(crate) fn sticker_send_request_with_quote(
+pub(crate) fn sized_request(
     state: &AccountState,
     chunk: &StickerSendChunk<'_>,
+    size: StickerChunkSize,
     quote: Option<MediaQuote>,
 ) -> Result<Vec<u8>> {
     sticker_send_body(
         &crate::wire::base_request(&state.device, state.uin, 0)?,
         chunk,
+        size,
         quote,
     )
 }
 fn sticker_send_body(
     base: &[u8],
     chunk: &StickerSendChunk<'_>,
+    size: StickerChunkSize,
     quote: Option<MediaQuote>,
 ) -> Result<Vec<u8>> {
     ensure!(
@@ -75,7 +107,7 @@ fn sticker_send_body(
     let bytes = if chunk.probe {
         &[][..]
     } else {
-        &chunk.source[offset..(offset + STICKER_SEND_CHUNK).min(chunk.source.len())]
+        &chunk.source[offset..(offset + size.bytes()).min(chunk.source.len())]
     };
     let mut item_fields = vec![
         p::bytes(1, chunk.id.as_bytes()),
@@ -109,6 +141,13 @@ pub fn decode_sticker_send_acknowledgement(
     raw: &[u8],
     chunk: &StickerSendChunk<'_>,
 ) -> Result<StickerSendAcknowledgement> {
+    StickerChunkSize::Standard.decode_acknowledgement(raw, chunk)
+}
+fn decode_ack(
+    raw: &[u8],
+    chunk: &StickerSendChunk<'_>,
+    size: StickerChunkSize,
+) -> Result<StickerSendAcknowledgement> {
     let fields = p::decode(raw)?;
     ensure!(p::base_code(&fields)? == 0, "sticker_send_rejected");
     ensure!(
@@ -131,8 +170,7 @@ pub fn decode_sticker_send_acknowledgement(
     if !chunk.probe {
         ensure!(
             next > chunk.offset
-                && next as usize
-                    <= (chunk.offset as usize + STICKER_SEND_CHUNK).min(chunk.source.len()),
+                && next as usize <= (chunk.offset as usize + size.bytes()).min(chunk.source.len()),
             "sticker_send_reply_mismatch"
         );
     }
@@ -166,9 +204,9 @@ mod tests {
             offset: 0,
             probe: true,
         };
-        assert_eq!(hex::encode(sticker_send_body(&base,&chunk,None).unwrap()),"0a170a0010011a0664657669636520012a056c696e7578300010011a690a2039303031353039383363643234666230643639363366376432386531376637321000180322040800120028023204706565723a293c67616d6565787420747970653d22302220636f6e74656e743d223022203e3c2f67616d656578743e4a08696e74656e742d31");
+        assert_eq!(hex::encode(sticker_send_body(&base,&chunk,StickerChunkSize::Standard,None).unwrap()),"0a170a0010011a0664657669636520012a056c696e7578300010011a690a2039303031353039383363643234666230643639363366376432386531376637321000180322040800120028023204706565723a293c67616d6565787420747970653d22302220636f6e74656e743d223022203e3c2f67616d656578743e4a08696e74656e742d31");
         chunk.probe = false;
-        assert_eq!(hex::encode(sticker_send_body(&base,&chunk,None).unwrap()),"0a170a0010011a0664657669636520012a056c696e7578300010011a6c0a2039303031353039383363643234666230643639363366376432386531376637321000180322070803120361626328023204706565723a293c67616d6565787420747970653d22302220636f6e74656e743d223022203e3c2f67616d656578743e4a08696e74656e742d31");
+        assert_eq!(hex::encode(sticker_send_body(&base,&chunk,StickerChunkSize::Standard,None).unwrap()),"0a170a0010011a0664657669636520012a056c696e7578300010011a6c0a2039303031353039383363643234666230643639363366376432386531376637321000180322070803120361626328023204706565723a293c67616d6565787420747970653d22302220636f6e74656e743d223022203e3c2f67616d656578743e4a08696e74656e742d31");
     }
 
     #[test]
@@ -209,7 +247,7 @@ mod tests {
             probe: true,
         };
         assert_eq!(
-            sticker_send_body(&base, &chunk, Some(quote)).unwrap(),
+            sticker_send_body(&base, &chunk, StickerChunkSize::Standard, Some(quote)).unwrap(),
             [
                 &outer_prefix[..],
                 &[0x1a, 0xe5, 0x01],
@@ -221,7 +259,7 @@ mod tests {
         );
         chunk.probe = false;
         assert_eq!(
-            sticker_send_body(&base, &chunk, Some(quote)).unwrap(),
+            sticker_send_body(&base, &chunk, StickerChunkSize::Standard, Some(quote)).unwrap(),
             [
                 &outer_prefix[..],
                 &[0x1a, 0xe8, 0x01],
@@ -252,15 +290,47 @@ mod tests {
                 offset: 0,
                 probe: true,
             };
-            let encoded = sticker_send_body(&base, &chunk, None).unwrap();
+            let encoded = sticker_send_body(&base, &chunk, StickerChunkSize::Standard, None).unwrap();
             let outer = p::decode(&encoded).unwrap();
             let item = p::decode(p::data(&outer, 3).unwrap()).unwrap();
             assert_eq!(p::scalar(&item, 5).unwrap(), expected_type as u64);
         }
     }
     #[test]
+    fn long_link_and_short_link_continue_from_the_confirmed_offset() {
+        use StickerChunkSize::{LongLink, Standard};
+        let source: Vec<u8> = (0..140_000).map(|i| (i % 251) as u8).collect();
+        for (size, offset, probe, len) in [
+            (Standard, 0, false, 8192),
+            (LongLink, 0, true, 0),
+            (LongLink, 0, false, 131072),
+            (LongLink, 4096, false, 131072),
+            (LongLink, 131072, false, 8928),
+            (Standard, 131072, false, 8192),
+            (LongLink, 139264, false, 736),
+        ] {
+            let chunk = StickerSendChunk {
+                id: "900150983cd24fb0d6963f7d28e17f72",
+                recipient: "peer",
+                client_id: "intent-1",
+                source: &source,
+                offset: offset as u32,
+                probe,
+            };
+            let encoded = sticker_send_body(b"base", &chunk, size, None).unwrap();
+            let outer = p::decode(&encoded).unwrap();
+            let item = p::decode(p::data(&outer, 3).unwrap()).unwrap();
+            assert_eq!(p::scalar(&item, 2).unwrap(), offset as u64);
+            assert_eq!(p::scalar(&item, 3).unwrap(), 140000);
+            let buf = p::decode(p::data(&item, 4).unwrap()).unwrap();
+            assert_eq!(p::scalar(&buf, 1).unwrap(), len as u64);
+            assert_eq!(p::data(&buf, 2).unwrap(), &source[offset..offset + len]);
+        }
+    }
+
+    #[test]
     fn incomplete_progress_is_not_acceptance_and_ranges_cannot_fast_forward() {
-        let source = vec![b'a'; 8193];
+        let source = vec![b'a'; 131073];
         let mut chunk = StickerSendChunk {
             id: "b7652d9bca37038c342cc0c492dd70f9",
             recipient: "peer",
@@ -278,7 +348,7 @@ mod tests {
                     &p::message(&[
                         p::int32(1, 0),
                         p::uint(2, next),
-                        p::uint(3, 8193),
+                        p::uint(3, 131073),
                         p::bytes(4, chunk.id.as_bytes()),
                         p::uint(5, 1),
                         p::uint(6, server),
@@ -302,10 +372,42 @@ mod tests {
                 .next_offset,
             8192
         );
-        chunk.offset = 8192;
-        assert!(decode_sticker_send_acknowledgement(&reply(8193, 0), &chunk).is_err());
+        let large = StickerChunkSize::LongLink;
+        // Hand-encoded protobuf: one successful item, next=131072, total=131073,
+        // the fixture MD5 as ASCII, legacy flag 1 and no final server ID.
+        let progress = hex::decode(concat!(
+            "0a02080010011a30080010808008188180082220",
+            "6237363532643962636133373033386333343263633063343932646437306639",
+            "28013000"
+        ))
+        .unwrap();
         assert_eq!(
-            decode_sticker_send_acknowledgement(&reply(8193, u64::MAX), &chunk)
+            large
+                .decode_acknowledgement(&progress, &chunk)
+                .unwrap()
+                .next_offset,
+            131072
+        );
+        assert!(decode_sticker_send_acknowledgement(&progress, &chunk).is_err());
+        assert!(large
+            .decode_acknowledgement(&reply(131073, 42), &chunk)
+            .is_err());
+        for next in [8192, 131072] {
+            let ack = large
+                .decode_acknowledgement(&reply(next, 0), &chunk)
+                .unwrap();
+            assert_eq!(u64::from(ack.next_offset), next);
+        }
+        chunk.offset = 131072;
+        assert!(large
+            .decode_acknowledgement(&reply(131072, 0), &chunk)
+            .is_err());
+        assert!(large
+            .decode_acknowledgement(&reply(131073, 0), &chunk)
+            .is_err());
+        assert!(decode_sticker_send_acknowledgement(&reply(131073, 0), &chunk).is_err());
+        assert_eq!(
+            decode_sticker_send_acknowledgement(&reply(131073, u64::MAX), &chunk)
                 .unwrap()
                 .server_id
                 .as_deref(),

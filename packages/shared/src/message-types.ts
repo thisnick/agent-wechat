@@ -22,6 +22,10 @@ export const WECHAT_MESSAGE_TYPE = {
 /** Named WeChat type-49 (`APP`) `appMessageType` subtype codes. */
 export const WECHAT_APP_SUBTYPE = {
   TEXT: 1,
+  /** A music card. */
+  MUSIC: 3,
+  /** A video link card. */
+  VIDEO_LINK: 4,
   LINK: 5,
   FILE: 6,
   STICKER: 8,
@@ -34,6 +38,8 @@ export const WECHAT_APP_SUBTYPE = {
   PAT: 62,
   /** The notice a sender's client posts while it uploads a file. */
   FILE_UPLOAD_NOTICE: 74,
+  /** A group announcement. */
+  GROUP_ANNOUNCEMENT: 87,
   /** The other file form. No sample of it has been seen on the desktop platforms. */
   FILE_VARIANT: 130,
   /** The other upload-notice form. No sample of it has been seen on the desktop platforms. */

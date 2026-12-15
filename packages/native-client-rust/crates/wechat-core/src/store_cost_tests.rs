@@ -197,7 +197,7 @@ async fn worker_passes(core: &Arc<Core>, seconds: u64) -> Vec<StoreCounts> {
     let start = Instant::now();
     let elapsed = std::sync::atomic::AtomicU64::new(0);
     let now = || start + Duration::from_secs(elapsed.load(Ordering::Relaxed));
-    let mut schedule = super::super::worker_loop::WorkerSchedule::default();
+    let mut schedule = super::super::worker_loop::WorkerSchedule::new(core, "one");
     let mut passes = Vec::new();
     while elapsed.load(Ordering::Relaxed) < seconds {
         let before = core.store.counts();

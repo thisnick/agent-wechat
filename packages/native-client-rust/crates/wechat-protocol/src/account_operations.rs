@@ -1673,7 +1673,12 @@ impl NativeClient {
                 Ok((
                     175,
                     Cow::Borrowed("/cgi-bin/micromsg-bin/sendemoji"),
-                    crate::sticker_send::sticker_send_request_with_quote(state, &chunk, quote)?,
+                    crate::sticker_send::sized_request(
+                        state,
+                        &chunk,
+                        crate::sticker_send::StickerChunkSize::Standard,
+                        quote,
+                    )?,
                 ))
             },
             |_, raw| Ok(raw),

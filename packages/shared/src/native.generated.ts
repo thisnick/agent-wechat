@@ -1689,7 +1689,8 @@ type: number,
  */
 state?: string,
 /**
- * ID of the quoted message's sender, when the reply says who it was.
+ * ID of the quoted message's sender: from the reply when it says who it was, or from the saved
+ * original for a photo, voice note, video or sticker reply.
  */
 senderId?: string,
 /**
@@ -2250,7 +2251,8 @@ type: number,
  */
 appMessageType?: number,
 /**
- * The message this one replies to, when it is a quote reply. Null otherwise.
+ * The message this one replies to: for a quote reply, and for a photo, voice note, video or
+ * sticker sent as a reply when the original is found in the same chat. Null otherwise.
  */
 quote?: NativeQuoteReference,
 /**

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import type { NativeMessage } from "@agent-wechat/shared";
+import { isMediaReplyReference } from "./native-quote.ts";
 import { nativeRecallIdentity, nativeRecallInfo, validateNativeRecall, type NativeRecallObservation } from "./native-recall-state.ts";
 export type NativeSuppliedAsset = Readonly<{
   id: string;
@@ -54,6 +55,11 @@ export type NativeOpenItem = {
   serverId: string | null;
   /** Server ID of the message this one quotes, so recalling it cancels queued work. */
   quoteServerId?: string;
+  /**
+   * Server ID of the message a photo, voice note, video or sticker replies to. The reply carries
+   * none of its content, so recalling it only refreshes the reply before the model sees it.
+   */
+  referenceServerId?: string;
   origin: string;
   /** Event cursor that committed the message. */
   cursor: string;
@@ -244,7 +250,7 @@ export class NativeConsumerState {
         id: message.id,
         threadId: message.threadId,
         serverId,
-        ...(message.quote?.serverId ? { quoteServerId: message.quote.serverId } : {}),
+        ...quoteIdentity(message),
         origin,
         cursor,
         revision: randomUUID(),
@@ -301,8 +307,11 @@ export class NativeConsumerState {
     for (const item of this.items()) {
       if (item.threadId !== recall.threadId) continue;
       const target = item.serverId === recall.serverId;
+      // A media reply offered to the model gave only its original's author, not its content.
+      const reference = item.referenceServerId === recall.serverId && item.state === "received";
       if (
         !target &&
+        !reference &&
         item.quoteServerId !== recall.serverId &&
         !item.inputServerIds?.includes(recall.serverId) &&
         !(hint && item.dispatchManifest && manifestReferences(item.dispatchManifest).includes(hint))
@@ -477,6 +486,12 @@ export class NativeConsumerState {
   }
 }
 
+function quoteIdentity(message: NativeMessage): Pick<NativeOpenItem, "quoteServerId" | "referenceServerId"> {
+  const id = message.quote?.serverId;
+  if (!id) return {};
+  return isMediaReplyReference(message) ? { referenceServerId: id } : { quoteServerId: id };
+}
+
 function manifestReferences(manifest: NativeDispatchManifest): string[] {
   return [
     ...manifest.messageIds,
@@ -510,6 +525,7 @@ function loadVersion2(parsed: any, held: string[]): State {
       item.revision.length > 64 ||
       typeof item.origin !== "string" ||
       (item.quoteServerId != null && !decimal(item.quoteServerId)) ||
+      (item.referenceServerId != null && !decimal(item.referenceServerId)) ||
       (item.inputServerIds != null && (!Array.isArray(item.inputServerIds) || item.inputServerIds.some((value) => !decimal(value))))
     )
       throw new Error("Invalid native custody record; state was preserved");

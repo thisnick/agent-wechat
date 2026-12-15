@@ -309,7 +309,9 @@ impl EventPayload for ContactLabelsUpdatedEvent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionState {
-    /// WeChat rejected the session and issued a new one; the account stays signed in.
+    /// WeChat issued a new session and the account stays signed in: after it rejected
+    /// the session (`source` and `serviceCode` say which request), or on the daemon's
+    /// renewal schedule (neither is present).
     Renewed,
     /// WeChat no longer accepts the session. The account must sign in again.
     AuthRequired,

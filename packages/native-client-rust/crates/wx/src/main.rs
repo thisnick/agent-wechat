@@ -1769,6 +1769,10 @@ async fn serve(
             .map_err(|_| anyhow::anyhow!("invalid profile format key"))?;
         options = options.profile_format_key(key);
     }
+    if let Some(seconds) = config.session_renewal_seconds {
+        let interval = (seconds > 0).then(|| std::time::Duration::from_secs(seconds));
+        options = options.session_renewal(interval);
+    }
     if let Some(address) = config.network_listen {
         let certificate = private_input(config.tls_cert_file.as_deref().unwrap(), 64 * 1024)?;
         let key = private_input(config.tls_key_file.as_deref().unwrap(), 64 * 1024)?;

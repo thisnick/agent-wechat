@@ -203,6 +203,19 @@ test("wechat_forward blocks forwarding disallowed senders or quoted senders in g
   await assert.rejects(f.run({ messageIds: ["msg_wrong_thread"], idempotencyKey: "wrong-thread-k" }), /outside the permitted conversation or sender policy/);
   assert.equal(f.calls.length, 0);
 
+  // A photo, voice, video or sticker reply carries only attribution, never the quoted content.
+  for (const [i, type] of [3, 34, 43, 47].entries()) {
+    f.setMessage(`msg_media_reply_${i}`, {
+      senderId: "u1",
+      direction: "incoming",
+      type,
+      quote: { serverId: "3", type: 1, state: "missing", senderId: "u2", direction: "incoming" },
+    });
+    const media = (await f.run({ messageIds: [`msg_media_reply_${i}`], idempotencyKey: `media-reply-k-${i}` })) as { isError?: boolean };
+    assert.equal(media.isError, false);
+  }
+  f.calls.length = 0;
+
   // Outgoing messages and outgoing quotes remain permitted.
   f.setMessage("msg_outgoing", {
     senderId: null,

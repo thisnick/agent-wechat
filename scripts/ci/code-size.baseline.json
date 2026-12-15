@@ -184,7 +184,7 @@
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-protocol/src/mmtls.rs": {
-    "lines": 1954,
+    "lines": 1879,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-protocol/src/transport.rs": {

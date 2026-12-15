@@ -511,3 +511,6 @@ fn sort_fixed_group_after_newer_text_tracks_read_and_unread_cleanly() {
     assert_eq!(second["projection"]["unreadCountAfter"], 0);
     assert_eq!(thread_row(&core2, "peer")["unreadCount"], 0);
 }
+
+#[path = "media_reply_tests.rs"]
+mod media_reply_tests;

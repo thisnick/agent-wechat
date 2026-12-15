@@ -8,6 +8,7 @@ import { ensureNativeHost } from "./native-host.ts";
 import { getWeChatRuntime } from "./runtime.ts";
 import { resolveWeChatAccount, type ResolvedWeChatAccount } from "./types.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
+import { isMediaReplyReference } from "./native-quote.ts";
 
 const isGroupChatId = (chatId: string): boolean => chatId.endsWith("@chatroom") || chatId.endsWith("@im.chatroom");
 
@@ -321,7 +322,13 @@ export function createNativeForwardTools(
             ) {
               throw Error("Message is outside the permitted conversation or sender policy");
             }
-            if (msg.quote && msg.quote.direction !== "outgoing" && !(msg.quote.senderId && (await senderAllowedInChat(sourceThreadId, msg.quote.senderId)))) {
+            // A photo, voice, video or sticker reply carries none of the quoted message's content.
+            if (
+              msg.quote &&
+              !isMediaReplyReference(msg) &&
+              msg.quote.direction !== "outgoing" &&
+              !(msg.quote.senderId && (await senderAllowedInChat(sourceThreadId, msg.quote.senderId)))
+            ) {
               throw Error("Message is outside the permitted conversation or sender policy");
             }
           }
