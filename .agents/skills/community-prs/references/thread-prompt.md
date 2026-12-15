@@ -23,7 +23,10 @@ Read the PR description, diff (`git diff origin/[base]...refs/remotes/pr/[number
 issues, and reviews, and compare against `origin/[base]`.
 Return a tight brief covering only what applies (omit irrelevant sections):
 
-1. **Code quality & design**
+1. **TL;DR**
+   - In 3–5 plain sentences: what this PR does, why it's needed (what `origin/[base]` does today
+     and what problem this solves), and how it implements the change at a high level.
+2. **Code quality & design**
    - **If a Claude review (`<!-- claude-review -->`) is already posted:** follow it instead of
      redoing a full code review. Summarize only its real blockers/important findings (and review
      only commits added after the last Claude review, or flag anything in the review that is
@@ -31,17 +34,17 @@ Return a tight brief covering only what applies (omit irrelevant sections):
    - **If no Claude review has been posted yet:** do a concise code quality and design review using
      the bar in `git show origin/main:.github/claude-review/instructions.md` (real bugs, risks, and
      design flaws only; skip nits and anything CI/linters enforce).
-2. **Architecture & pattern conformance**
+3. **Architecture & pattern conformance**
    - What architecture, layer ownership, state storage, or public contracts change?
    - How does it conform to—or diverge from—existing similar patterns in this repo (e.g., settled
      state in the official profile vs sidecar, resource-oriented HTTP routes, crate boundaries,
      UI/CLI primitives)?
    - If there is no architectural or pattern change, say so in one line.
-3. **Key design decisions**
+4. **Key design decisions**
    - Only decisions that genuinely need the maintainer (product/API/architecture tradeoffs, merge
      as-is vs reshape vs decline), in one numbered list with a clear recommendation for each.
    - Do not invent filler questions or generic checklists.
-4. **Validation & test plan**
+5. **Validation & test plan**
    - What needs to be proven (bug reproduction on `origin/[base]`, before/after numbers for perf
      claims, unit/smoke/Boat/Revyl/lab checks, UI scenes/journeys) and how to test it.
    - List anything only the maintainer can verify separately (physical device, phone, payments).
