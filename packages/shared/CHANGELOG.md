@@ -1,5 +1,11 @@
 # @agent-wechat/shared
 
+## 3.9.0
+
+### Minor Changes
+
+- [#1270](https://github.com/thisnick/agent-wechat/pull/1270) [`4cb89da`](https://github.com/thisnick/agent-wechat/commit/4cb89da91c848cd7c4b4128bb38fc6a3ccb8d4ca) Thanks [@thisnick](https://github.com/thisnick)! - Send 2 to 99 images and videos in one go, one after another in order, and optionally have WeChat show them together as one set. `wx messages send` takes repeated `--image` and `--video` flags and `--as-set`; the HTTP API takes a `media_batch` send (`client.sendMediaBatch` in the TypeScript SDK), returns one `send_batch` job, keeps sending past a failed item and ends `partial`, and its retry sends again only the items that can be retried. `wechat-protocol` adds `MediaGroup`, `send_image_with_group` and `send_video_with_group`. Thanks to @muzi-xiaoren for the original image grouping work (#1258).
+
 ## 3.8.0
 
 ### Minor Changes

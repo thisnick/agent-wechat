@@ -1,5 +1,15 @@
 # @agent-wechat/wechat
 
+## 4.8.0
+
+### Minor Changes
+
+- [#1272](https://github.com/thisnick/agent-wechat/pull/1272) [`cfbadc3`](https://github.com/thisnick/agent-wechat/commit/cfbadc316a9294a1fb19856a9e365b28e0e04026) Thanks [@thisnick](https://github.com/thisnick)! - Add outbound WeChat typing and voice-recording indicators across `wechat-protocol`, the daemon HTTP API (`PUT /v1/accounts/{a}/threads/{id}/typing`), the TypeScript SDK (`setThreadTyping`), `wx chats typing`, the desktop composer, and the OpenClaw channel plugin (matching OpenClaw's WhatsApp typing lifecycle).
+
+### Patch Changes
+
+- [#1259](https://github.com/thisnick/agent-wechat/pull/1259) [`1d3d883`](https://github.com/thisnick/agent-wechat/commit/1d3d883e7ecb7817665261c17a9bac451a710993) Thanks [@thisnick](https://github.com/thisnick)! - Validate the OpenClaw integration against OpenClaw 2026.12.11. On that version, a read-only call or conference consultation is shown the agent's full tool list, but OpenClaw refuses to run any tool outside the read-only set.
+
 ## 4.7.2
 
 ## 4.7.1
