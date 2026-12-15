@@ -41,8 +41,8 @@ Return a tight brief covering only what applies (omit irrelevant sections):
    - **Projection, storage & official-client comparison:** check whether this change affects sync
      projection or how data is saved (settled state in the official profile vs operational records
      in the sidecar), whether stored formats/compatibility change or a new sidecar migration is
-     needed (never editing existing migrations or auto-migrating official layouts), and whether we
-     need to compare against the official client's storage or behavior (calling out any
+     needed (never editing existing migrations or auto-migrating unknown official layouts), and
+     whether we need to compare against the official client's storage or behavior (calling out any
      verification gap or behavior beyond the official client per `AGENTS.md`).
    - **Corresponding surface changes (API, CLI, desktop, OpenClaw plugin):** check whether this
      change requires matching updates in the HTTP API / shared SDK, `wx` CLI, desktop app / client
