@@ -1,7 +1,7 @@
 ---
 title: 发送与下载附件
 description: 发送文件、图片、视频和语音消息，查看各类限制，并下载你收到的内容。
-sourceHash: "d654c675e1b6"
+sourceHash: "4f87761b4d56"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -61,6 +61,44 @@ TypeScript SDK 的 `client.upload` 和 `client.sendMedia` 会执行相同的两�
 
 </TabItem>
 </Tabs>
+
+## 一次发送多张照片和视频 \{#send-several-photos-and-videos}
+
+一次向同一个聊天发送 2 到 99 张图片和视频。它们会按你给出的顺序逐个发送，每个都是独立的消息。若要像微信的合并显示那样，把三张或更多照片和视频合为一个合集显示，请以合集形式发送。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+重复使用 `--image` 和 `--video`，并添加 `--as-set`，即可将它们显示为一个合集：
+
+```bash
+wx messages send filehelper --image ./1.jpg --video ./2.mp4 --image ./3.jpg \
+  --as-set --wait 3600
+```
+
+`--image-quality` 和 `--video-quality` 适用于本次发送中的每一张图片和每一个视频。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+先上传每个文件，然后使用 `kind` `media_batch` 一起发送：
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -H 'Idempotency-Key: trip-photos' \
+  -d '{"kind":"media_batch","threadId":"filehelper","asSet":true,"items":[
+        {"kind":"image","sourceId":"SOURCE_1"},
+        {"kind":"video","sourceId":"SOURCE_2"},
+        {"kind":"image","sourceId":"SOURCE_3"}]}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+本次发送会返回一个 `send_batch` 任务。其 `result.items` 显示每一项的状态和消息。TypeScript SDK 的 `client.sendMediaBatch` 发送的是同一请求。
+
+</TabItem>
+</Tabs>
+
+如果某一项失败，其余项目仍会发送，任务以 `partial` 结束。重试该任务（`wx media-jobs retry JOB_ID`）只会在同一合集中重新发送失败或已取消的项目。结果不确定的项目绝不会再次发送；请先检查聊天。
 
 ## 限制 \{#limits}
 

@@ -1,7 +1,7 @@
 ---
 title: 智能体可以做什么
 description: OpenClaw 智能体可以使用的微信工具、哪些是可选工具，以及如何授予其访问所有聊天的权限。
-sourceHash: "06918aa594ba"
+sourceHash: "bf43f2089379"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -14,7 +14,6 @@ import { Aside } from '@astrojs/starlight/components';
 | --- | --- | --- |
 | 读取本聊天的历史记录 | `wechat_history`、`wechat_search`、`wechat_message` | 开启 |
 | 打开照片、文件、视频或语音 | `wechat_media`（见[语音留言与媒体](/openclaw/media/)） | 开启 |
-| 发送链接卡片 | `wechat_send_share` | 开启 |
 | 发送链接卡片 | `wechat_send_share` | 开启 |
 | 发送联系人名片 | `wechat_send_contact_card` | 开启（在任何允许的聊天中可使用 `"self"`；其他联系人仅限你作为所有者使用） |
 | 逐条转发或合并转发一条或多条消息 | `wechat_forward` | 开启（允许的发送者可在当前聊天中使用；仅你的私人所有者聊天可跨聊天使用来源或目标，且需符合来源和目标策略） |
@@ -85,6 +84,10 @@ import { Aside } from '@astrojs/starlight/components';
 ```
 
 使用 `"mentions": { "all": true }` 可以提及所有人。提及只适用于群文字消息，不适用于单聊、附件、语音或视频。它可以与 `replyTo` 同时使用。
+
+## 输入状态提示 \{#typing-indicators}
+
+在 1:1 个人聊天中，OpenClaw 运行一轮对话时，插件会显示微信原生的 **正在输入…** 提示；上传语音留言时，会切换为 **正在说话…**。该轮对话结束、出错或以 `NO_REPLY` 结束时，提示会被清除。提示的时机遵循 OpenClaw 的 `agents.defaults.typingMode` 和 `agents.defaults.typingIntervalSeconds` 设置。群聊、企业微信聊天和系统聊天会被自动跳过，输入状态失败也绝不会阻止回复。
 
 ## 通话 \{#calling}
 
