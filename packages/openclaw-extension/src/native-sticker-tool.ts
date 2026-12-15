@@ -339,12 +339,11 @@ export function createNativeStickerTools(
           };
         }
         const output = text(args.output, "output file");
-        if (
-          !output.toLowerCase().endsWith(".gif") ||
-          media.contentType.split(";")[0] !== "image/gif" ||
-          !["GIF87a", "GIF89a"].includes(bytes.subarray(0, 6).toString("ascii"))
-        )
-          throw Error("Prepared original must be exported as a GIF");
+        const mime = media.contentType.split(";")[0];
+        const png = mime === "image/png" && bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"));
+        const gif = mime === "image/gif" && ["GIF87a", "GIF89a"].includes(bytes.subarray(0, 6).toString("latin1"));
+        if ((!png && !gif) || posix.extname(output).toLowerCase() !== (png ? ".png" : ".gif"))
+          throw Error("Output extension must match the prepared sticker format");
         await dependencies.files(
           context,
           guard,
@@ -355,7 +354,7 @@ export function createNativeStickerTools(
           signal,
         );
         guard();
-        return result({ state: "available", path: output, contentType: "image/gif", byteLength: bytes.length, sha256: hash, preparationId });
+        return result({ state: "available", path: output, contentType: mime, byteLength: bytes.length, sha256: hash, preparationId });
       },
     },
   ];

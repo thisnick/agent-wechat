@@ -96,7 +96,27 @@ pub fn prepare_sticker(
 pub fn prepare_sticker_file(
     path: &Path,
     options: &StickerImageOptions,
+    cancelled: impl FnMut() -> Result<()>,
+) -> Result<PreparedStickerImage> {
+    prepare_file(path, options, cancelled, false)
+}
+
+/// Prepare a file for native sticker sending. Preserve static pixel-only PNGs
+/// within the output limits when no resizing is needed. Otherwise prepare a
+/// GIF as in [`prepare_sticker_file`]. Check the returned inspection for its MIME type.
+pub fn prepare_native_sticker_file(
+    path: &Path,
+    options: &StickerImageOptions,
+    cancelled: impl FnMut() -> Result<()>,
+) -> Result<PreparedStickerImage> {
+    prepare_file(path, options, cancelled, true)
+}
+
+fn prepare_file(
+    path: &Path,
+    options: &StickerImageOptions,
     mut cancelled: impl FnMut() -> Result<()>,
+    allow_png: bool,
 ) -> Result<PreparedStickerImage> {
     use std::io::{Read, Seek, SeekFrom};
     cancelled()?;
@@ -113,7 +133,7 @@ pub fn prepare_sticker_file(
         file.take(MAX_STICKER_IMAGE_SOURCE_BYTES as u64 + 1)
             .read_to_end(&mut bytes)?;
         ensure!(bytes.len() as u64 == length, "sticker_source_changed");
-        let result = prepare_sticker_image(&bytes, options)?;
+        let result = crate::stickers::prepare_image(&bytes, options, allow_png)?;
         cancelled()?;
         return Ok(result);
     }

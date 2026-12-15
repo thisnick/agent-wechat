@@ -19,7 +19,11 @@ and VVC images with `wxgf_unsupported`; transparency is not applied.
 
 `prepare_sticker` validates image/GIF/MOV/MP4 input and produces a GIF plus still
 and sampled-frame previews. Fit and trim are caller choices; compliant GIFs retain
-their original bytes and loop metadata. `decode_sticker_archive` validates a
+their original bytes and loop metadata. For native sends, `prepare_native_sticker_file`
+also keeps static pixel-only PNGs up to 1 MiB when no resize is needed. Read
+`inspection.content_type` to choose the output extension.
+
+`decode_sticker_archive` validates a
 selected pack's archive against supplied content identities. Caller-side
 `export_sticker_pack` writes numbered GIFs and a checksum index with partial
 outcomes and verified resumption. These functions do not establish membership.

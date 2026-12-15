@@ -122,7 +122,7 @@ impl Core {
             let directory = wechat_platform::private_tempdir("wechat-sticker-source-")?;
             let path = directory.path().join("source");
             self.source_to_file(account, &request.source_id, &path)?;
-            wechat_media::prepare_sticker_file(
+            wechat_media::prepare_native_sticker_file(
                 &path,
                 &wechat_media::StickerImageOptions {
                     fit: request.fit,
@@ -159,7 +159,7 @@ impl Core {
             id,
             "original",
             &output.bytes,
-            "image/gif",
+            &output.inspection.content_type,
             output.inspection.frames,
             expires_at,
         )?;
@@ -238,7 +238,8 @@ impl Core {
             sha256: Some(digest(bytes)),
             filename: Some(format!(
                 "{id}.{}",
-                if role == "original" { "gif" } else { "png" }
+                super::sticker_media::sticker_extension(mime)
+                    .context(codes::UNSUPPORTED_STICKER_SOURCE)?
             )),
             expires_at: None,
             reason: None,
@@ -311,6 +312,36 @@ mod tests {
         .await
         .unwrap()
     }
+    #[tokio::test]
+    async fn prepared_png_serves_original_bytes_with_png_metadata() {
+        let (_dir, core) = core();
+        let png = wechat_media::sticker_preview(GIF).unwrap().still.bytes;
+        let source = core
+            .upload_source("one", "test.png", "image/png", &png)
+            .unwrap();
+        let job = core
+            .prepare_sticker(
+                "one",
+                "png",
+                StickerPreparationRequest {
+                    source_id: source.id,
+                    fit: true,
+                    max_edge: None,
+                    fps: None,
+                    trim: None,
+                },
+            )
+            .unwrap();
+        let job = finished(&core, &job.id).await;
+        assert_eq!(job.state, "available", "{:?}", job.reason);
+        let prepared: PreparedSticker = serde_json::from_value(job.result).unwrap();
+        assert!(prepared.transformations.is_empty());
+        assert_eq!(prepared.original.content_type.as_deref(), Some("image/png"));
+        assert!(prepared.original.filename.unwrap().ends_with(".png"));
+        let original = core.media_content("one", &prepared.original.id).unwrap();
+        assert_eq!(original.bytes, png);
+    }
+
     #[tokio::test]
     async fn preparation_without_login_is_idempotent_and_serves_verified_real_media() {
         let (_dir, core) = core();

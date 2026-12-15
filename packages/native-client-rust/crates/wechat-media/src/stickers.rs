@@ -7,7 +7,7 @@ use image::{
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 
-/// Maximum accepted prepared GIF size under this application's sticker policy.
+/// Maximum accepted prepared sticker size under this application's sticker policy.
 pub const MAX_STICKER_BYTES: usize = 1024 * 1024;
 /// Largest image or GIF a sticker can be prepared from; it is decoded in memory.
 pub const MAX_STICKER_IMAGE_SOURCE_BYTES: usize = 64 * 1024 * 1024;
@@ -76,9 +76,9 @@ pub struct StickerTrim {
     /// Length of the retained segment, greater than zero.
     pub duration_ms: u32,
 }
-/// Validated GIF plus PNG images suitable for visual model input.
+/// Validated PNG or GIF plus PNG images suitable for visual model input.
 pub struct PreparedStickerImage {
-    /// Original GIF when already compliant, otherwise the encoded GIF output.
+    /// Original bytes when preserved, otherwise the encoded GIF output.
     pub bytes: Vec<u8>,
     /// PNG containing the first displayed frame, at most 240 pixels on its longest edge.
     pub preview: Vec<u8>,
@@ -88,7 +88,7 @@ pub struct PreparedStickerImage {
     pub inspection: crate::ImageInspection,
     /// Sum of retained frame delays, in milliseconds.
     pub duration_ms: u64,
-    /// Changes applied to the input; empty means original GIF bytes were retained.
+    /// Changes applied to the input; empty means original sticker bytes were retained.
     pub transformations: Vec<String>,
 }
 
@@ -145,6 +145,24 @@ fn trim_timeline(delays: &[u64], trim: &StickerTrim) -> Result<Vec<(usize, u64)>
     Ok(retained)
 }
 
+// After image inspection, only pass through pixel data, palette and transparency.
+// Metadata, APNG controls and bytes beyond IEND must not be forwarded as a still.
+fn pixel_only_png(bytes: &[u8]) -> bool {
+    let mut chunks = &bytes[8..];
+    while let Some(header) = chunks.get(..8) {
+        let len = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
+        let Some(rest) = chunks.get(12..).and_then(|data| data.get(len..)) else {
+            return false;
+        };
+        match &header[4..8] {
+            b"IEND" => return rest.is_empty(),
+            b"IHDR" | b"PLTE" | b"tRNS" | b"IDAT" => chunks = rest,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// Convert a bounded still image or GIF into a validated sticker. Inputs within
 /// [`MAX_STICKER_EDGE`] keep their size; larger ones need `fit` or `max_edge`.
 /// A trim is applied before the frame and duration limits, which fail rather
@@ -153,6 +171,14 @@ fn trim_timeline(delays: &[u64], trim: &StickerTrim) -> Result<Vec<(usize, u64)>
 pub fn prepare_sticker_image(
     bytes: &[u8],
     options: &StickerImageOptions,
+) -> Result<PreparedStickerImage> {
+    prepare_image(bytes, options, false)
+}
+
+pub(crate) fn prepare_image(
+    bytes: &[u8],
+    options: &StickerImageOptions,
+    allow_png: bool,
 ) -> Result<PreparedStickerImage> {
     let source = crate::inspect_image(bytes)?;
     ensure!(
@@ -204,10 +230,15 @@ pub fn prepare_sticker_image(
     if resize {
         transformations.push("resize_contain".into());
     }
-    if !is_gif {
+    let preserve_png = allow_png
+        && !resize
+        && source.content_type == "image/png"
+        && bytes.len() <= MAX_STICKER_BYTES
+        && pixel_only_png(bytes);
+    if !is_gif && !preserve_png {
         transformations.push("encode_gif".into());
     }
-    let preserve = is_gif && !resize && options.trim.is_none();
+    let preserve = preserve_png || (is_gif && !resize && options.trim.is_none());
     let samples = retained.len().min(6);
     let sample_at = |ordinal: usize| {
         if samples == 1 {
@@ -520,9 +551,46 @@ mod tests {
         assert_eq!(error.to_string(), "sticker_option_unsupported");
     }
     #[test]
-    fn stills_convert_without_claiming_original_gif_identity() {
+    fn transparent_png_keeps_original_bytes_with_fit() {
+        let bytes = png(RgbaImage::from_pixel(24, 12, image::Rgba([4, 7, 8, 127]))).unwrap();
+        let result = prepare_image(
+            &bytes,
+            &StickerImageOptions {
+                fit: true,
+                ..Default::default()
+            },
+            true,
+        )
+        .unwrap();
+        assert_eq!(result.bytes, bytes);
+        assert_eq!(result.inspection.content_type, "image/png");
+        assert!(result.transformations.is_empty());
+        let options = StickerImageOptions {
+            max_edge: Some(16),
+            ..Default::default()
+        };
+        let resized = prepare_image(&bytes, &options, true).unwrap();
+        assert_eq!(resized.inspection.width, 16);
+        assert_eq!(resized.inspection.content_type, "image/gif");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn pack_export_converts_even_a_preservable_png_to_gif() {
         let bytes = png(RgbaImage::new(24, 12)).unwrap();
-        let result = prepare_sticker_image(&bytes, &Default::default()).unwrap();
+        let (gif, steps) = crate::sticker_export_gif(&bytes).unwrap();
+        assert_eq!(
+            crate::inspect_image(&gif).unwrap().content_type,
+            "image/gif"
+        );
+        assert_eq!(steps, vec!["encode_gif"]);
+    }
+
+    #[test]
+    fn png_trailer_is_not_forwarded() {
+        let mut bytes = png(RgbaImage::new(24, 12)).unwrap();
+        bytes.extend_from_slice(b"private trailer");
+        let result = prepare_image(&bytes, &Default::default(), true).unwrap();
         assert!(result.bytes.starts_with(b"GIF"));
         assert_eq!(result.transformations, vec!["encode_gif"]);
     }

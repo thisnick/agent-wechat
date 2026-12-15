@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createNativeStickerTools } from "./native-sticker-tool.ts";
-function fixture(extra: Record<string, unknown> = {}) {
+function fixture(extra: Record<string, unknown> = {}, usePng = false) {
   const cfg: any = {
     channels: {
       "agent-wechat": {
@@ -22,7 +22,7 @@ function fixture(extra: Record<string, unknown> = {}) {
     byteLength: bytes.length,
     contentType: mime,
   });
-  const original = asset("original", gif, "image/gif"),
+  const original = asset("original", usePng ? png : gif, usePng ? "image/png" : "image/gif"),
     sheet = asset("sheet", png, "image/png");
   const client: any = {
     customStickers: async () => ({ items: [], revision: "revision", freshness: "profile" }),
@@ -34,8 +34,8 @@ function fixture(extra: Record<string, unknown> = {}) {
       result: { id: "prep", original, contactSheet: sheet, width: 2, height: 2, durationMs: 100, transformations: [] },
     }),
     mediaContent: async (_account: string, id: string) => ({
-      bytes: id === "original" ? gif : png,
-      contentType: id === "original" ? "image/gif" : "image/png",
+      bytes: id === "original" && !usePng ? gif : png,
+      contentType: id === "original" ? original.contentType : "image/png",
     }),
   };
   const writes: unknown[] = [];
@@ -62,6 +62,13 @@ test("original export publishes verified GIF bytes to execution workspace, not a
   assert.equal(result.details.contentType, "image/gif");
   assert.equal((f.writes[0] as any).bytes.toString(), "GIF89a synthetic");
   await assert.rejects(f.run({ action: "download", preparationId: "prep", output: "wrong.png" }));
+});
+test("prepared PNG export requires the PNG extension", async () => {
+  const f = fixture({}, true);
+  const input = { action: "download", preparationId: "prep" };
+  await assert.rejects(f.run({ ...input, output: "wrong.gif" }));
+  await f.run({ ...input, output: "chosen.png" });
+  assert.equal(f.writes.length, 1);
 });
 test("hash failures and stale ownership never deliver a preview or export", async () => {
   const f = fixture();
