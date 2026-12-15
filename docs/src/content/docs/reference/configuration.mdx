@@ -12,6 +12,7 @@ schemaVersion = 1
 listen = "127.0.0.1:6174"
 # dataDir = "/srv/agent-wechat"       # default: ~/.local/share/agent-wechat
 # tokenFile = "/srv/secrets/api-token" # default: <dataDir>/api-token, created on first start
+# sessionRenewalSeconds = 86400        # default; 0 turns scheduled session renewal off
 ```
 
 | Setting | Flag | Environment variable |
@@ -22,6 +23,7 @@ listen = "127.0.0.1:6174"
 | `networkListen` | `--network-listen` | |
 | `tlsCertFile` | `--tls-cert-file` | |
 | `tlsKeyFile` | `--tls-key-file` | |
+| `sessionRenewalSeconds` | | |
 
 `listen` stays on loopback. To accept HTTPS connections from other devices, set all three network settings:
 
@@ -32,6 +34,8 @@ tlsKeyFile = "/srv/secrets/private-key.pem"
 ```
 
 Use a separate network port and protect both TLS files so only the server's user can read them. API keys are still required. The CLI trusts normal system CAs; `--ca-cert-file` adds a certificate for one invocation.
+
+Every `sessionRenewalSeconds` (default 86400, at least 300), the daemon asks WeChat for a new session for each connected account with its saved login, the same way it does when WeChat rejects a session. It waits while the account has a call, a send or another change in progress. If WeChat doesn't accept the renewal, the account stays signed in, and the daemon tries again after 10 minutes, then twice as long each time, up to 6 hours. `0` turns scheduled renewal off.
 
 Relative paths are resolved from the config file's folder. `XDG_CONFIG_HOME` and `XDG_DATA_HOME` move the defaults. Unknown keys are rejected.
 
@@ -80,12 +84,11 @@ State: removed
 
 Removing the selected entry clears the active server selection. Token files and registered local profiles are retained.
 
-## Installer and daemon environment
+## Installer
 
 | Environment variable | Effect |
 | --- | --- |
 | `AGENT_WECHAT_NATIVE_BINARY` | Use this `wx` binary instead of downloading one |
 | `AGENT_WECHAT_NATIVE_ARTIFACT_DIR` | Install from local release files (offline) |
 | `AGENT_WECHAT_SKIP_NATIVE_INSTALL=1` | Skip the download during `npm install` |
-| `AGENT_WECHAT_PROACTIVE_RENEW_SECS` | Seconds between automatic session renewals (default `86400`). Set to `0` to disable scheduled renewal. If renewal fails or is refused, the daemon keeps the account signed in and retries after 10 minutes. |
 | `TMPDIR` | Where the daemon puts temporary database snapshots |

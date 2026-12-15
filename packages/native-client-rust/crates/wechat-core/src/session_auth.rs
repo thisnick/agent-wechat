@@ -23,8 +23,6 @@ pub(crate) struct RenewedSession {
     accepted: bool,
 }
 
-const RETRY_SECS: i64 = 10 * 60;
-
 struct Renewal {
     outcome: RenewalOutcome,
     /// The code WeChat answered the renewal with, when it rejected it.
@@ -133,7 +131,7 @@ impl Core {
         match request(fence.clone()).await {
             Err(error) if authentication_required(&error) => {
                 let logged_out = self
-                    .recover_or_logout_rejected_session(account, &fence, &error, source)
+                    .logout_rejected_session(account, &fence, &error, source)
                     .await?;
                 if logged_out || self.store.runtime(account, "logged-out")?.is_some() {
                     Err(error.context(codes::AUTH_REQUIRED))
@@ -170,85 +168,6 @@ impl Core {
         }
     }
 
-    pub(super) fn record_session_renewed_at(&self, account: &str, at: i64) -> Result<()> {
-        self.store
-            .put_runtime(account, "last-session-renew-at", at.to_string().as_bytes())
-    }
-
-    pub(super) fn last_session_renew_at(&self, account: &str) -> Result<Option<i64>> {
-        let value = self.store.runtime(account, "last-session-renew-at")?;
-        Ok(value.and_then(|bytes| std::str::from_utf8(&bytes).ok()?.parse().ok()))
-    }
-
-    pub(super) async fn maybe_proactive_renew_session(
-        &self,
-        account: &str,
-        last_renewal: &mut Option<i64>,
-        interval: i64,
-    ) -> Result<()> {
-        // Idle worker passes use the cached timestamp. At the deadline, recheck
-        // under the account lock in case a login or a rejection renewed it.
-        let now = wechat_store::unix_seconds();
-        if interval <= 0 || last_renewal.is_some_and(|last| now.saturating_sub(last) < interval) {
-            return Ok(());
-        }
-        // Even a store failure must not make every subsequent tick try again.
-        *last_renewal = Some(now.saturating_sub(interval).saturating_add(RETRY_SECS));
-        self.renew_if_due(account, now, interval).await?;
-        *last_renewal = self.last_session_renew_at(account)?;
-        Ok(())
-    }
-
-    async fn renew_if_due(&self, account: &str, now: i64, interval: i64) -> Result<bool> {
-        if interval <= 0 {
-            return Ok(false);
-        }
-        let _guard = self.lock_account(account).await?;
-        if self.store.runtime(account, "desired")?.as_deref() != Some(b"connected")
-            || self.store.runtime(account, "logged-out")?.is_some()
-        {
-            return Ok(false);
-        }
-        // Start the clock on first observation of an existing login.
-        let Some(last) = self.last_session_renew_at(account)? else {
-            self.record_session_renewed_at(account, now)?;
-            return Ok(false);
-        };
-        if now.saturating_sub(last) < interval {
-            return Ok(false);
-        }
-        let fence = self.session_fence(account)?;
-        if self
-            .session_state(account, &fence)?
-            .auto_auth_key
-            .is_empty()
-        {
-            self.record_session_renewed_at(account, now)?;
-            return Ok(false);
-        }
-        let renewal = self.renew_session_once(account, &fence, None).await;
-        if renewal.outcome == RenewalOutcome::Accepted {
-            self.record_session_renewed_at(account, now)?;
-            return Ok(true);
-        }
-        if self.store.runtime(account, "desired")?.as_deref() != Some(b"connected")
-            || self.session_fence(account)? != fence
-        {
-            return Ok(false);
-        }
-        // Only a rejected business request can establish that the active session
-        // has lapsed. A refused scheduled renewal leaves it usable.
-        self.record_session_renewed_at(
-            account,
-            now.saturating_sub(interval).saturating_add(RETRY_SECS),
-        )?;
-        bail!(
-            "scheduled renewal failed: {:?}, service code {:?}",
-            renewal.outcome,
-            renewal.service_code
-        )
-    }
-
     /// Ask WeChat once for a new session with the saved credentials. WeChat
     /// answers `-13` both when a session lapsed and when another device took
     /// the account over; it accepts the renewal only in the first case, and
@@ -258,6 +177,8 @@ impl Core {
     /// that was rejected until that kind has been accepted, so a session or a
     /// service WeChat keeps rejecting ends in a sign-out, not in repeated
     /// renewals. Other kinds of request may still renew it when it lapses.
+    /// `source` is the kind of request WeChat rejected, or `None` for a
+    /// scheduled renewal of a session nothing has rejected.
     async fn renew_session_once(
         &self,
         account: &str,
@@ -267,7 +188,7 @@ impl Core {
         let unproven = self.renewed_sessions.lock().is_ok_and(|renewed| {
             renewed.get(account).is_some_and(|session| {
                 session.authorization == fence.authorization
-                    && source.is_some_and(|s| session.unproven.contains(s))
+                    && source.is_some_and(|source| session.unproven.contains(source))
             })
         });
         if unproven {
@@ -275,20 +196,12 @@ impl Core {
         }
         let renewed = async {
             let state = self.session_state(account, fence)?;
-            let expected = self
-                .store
-                .runtime(account, "account-state")?
-                .context(codes::AUTH_REQUIRED)?;
             let upstream = self.account_upstream(account)?;
             let state = blocking(move || upstream.renew_session(&state, "agent-wechat")).await?;
             let renewed = authorization(&state)?;
             // A reply that changes no key leaves the rejected session in place.
             anyhow::ensure!(renewed != fence.authorization, "renewal changed nothing");
-            if self.upstream.uses_account_owner() {
-                self.save_state(account, &state)?;
-            } else {
-                self.save_network_state(account, &state, &expected, fence, Some(b"connected"))?;
-            }
+            self.save_state(account, &state)?;
             Ok(renewed)
         }
         .await;
@@ -302,9 +215,7 @@ impl Core {
                         })
                         .map(|session| session.unproven)
                         .unwrap_or_default();
-                    if let Some(source) = source {
-                        unproven.insert(source.to_owned());
-                    }
+                    unproven.extend(source.map(str::to_owned));
                     let session = RenewedSession {
                         authorization,
                         unproven,
@@ -322,6 +233,8 @@ impl Core {
                         state: ConnectionState::Renewed,
                     },
                 );
+                // The next scheduled renewal counts from this new session.
+                let _ = self.note_session_issued(account);
                 Renewal::ended(RenewalOutcome::Accepted)
             }
             Err(error) => match wechat_protocol::ServiceRejected::find(&error) {
@@ -361,7 +274,7 @@ impl Core {
         self.store.finish_logout(&op)
     }
 
-    async fn recover_or_logout_rejected_session(
+    async fn logout_rejected_session(
         &self,
         account: &str,
         fence: &SessionFence,
@@ -383,9 +296,6 @@ impl Core {
         // means no usable session was there to renew.
         let renewal = if auth_rejected(error) {
             let renewal = self.renew_session_once(account, fence, Some(source)).await;
-            if renewal.outcome == RenewalOutcome::Accepted {
-                self.record_session_renewed_at(account, wechat_store::unix_seconds())?;
-            }
             // The lock was held, but disconnect, logout and login do not take
             // it: after the renewal's round trip, sign out only if this is
             // still the connected, current session. A renewal that was never
@@ -417,6 +327,10 @@ impl Core {
         Ok(true)
     }
 }
+
+#[path = "session_renewal.rs"]
+mod session_renewal;
+pub(crate) use session_renewal::WorkerRenewal;
 
 #[cfg(test)]
 #[path = "session_auth_tests.rs"]

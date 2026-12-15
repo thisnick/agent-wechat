@@ -322,6 +322,7 @@ pub(crate) async fn diagnose(
                 network_listen: None,
                 tls_cert_file: None,
                 tls_key_file: None,
+                session_renewal_seconds: None,
             };
             (fallback, source, Some(err.to_string()))
         }
@@ -393,6 +394,7 @@ pub(crate) async fn diagnose(
                 network_listen: None,
                 tls_cert_file: None,
                 tls_key_file: None,
+                session_renewal_seconds: None,
             };
             let (_, cs, br, trims) = inspect_folder(
                 &other_cfg,

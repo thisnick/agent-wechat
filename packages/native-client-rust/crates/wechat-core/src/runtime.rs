@@ -106,7 +106,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -228,6 +228,8 @@ pub struct CoreShared {
     pub(crate) account_wakers: Mutex<BTreeMap<String, Arc<tokio::sync::Notify>>>,
     /// Sessions a renewal produced that no request has been accepted on yet.
     pub(crate) renewed_sessions: Mutex<BTreeMap<String, session_auth::RenewedSession>>,
+    /// Seconds between scheduled session renewals; 0 when turned off.
+    session_renewal_secs: AtomicU64,
     pub(crate) official_profiles: AsyncMutex<()>,
     pub stopping: AtomicBool,
     pub(crate) read_pools: Mutex<BTreeMap<String, Arc<crate::read_view::ReadPool>>>,
@@ -488,6 +490,7 @@ impl Core {
                 typing_caches: Mutex::new(BTreeMap::new()),
                 account_wakers: Mutex::new(BTreeMap::new()),
                 renewed_sessions: Mutex::new(BTreeMap::new()),
+                session_renewal_secs: AtomicU64::new(Core::DEFAULT_SESSION_RENEWAL.as_secs()),
                 call_epochs: Mutex::new(BTreeMap::new()),
                 upstream,
                 leases: Mutex::new(leases),
@@ -595,13 +598,7 @@ impl Core {
         let _text_send = text_send_gate
             .try_lock()
             .map_err(|_| anyhow::anyhow!(codes::OPERATION_IN_PROGRESS))?;
-        let media_gate = self
-            .media_gates
-            .lock()
-            .map_err(|_| anyhow::anyhow!("media manager unavailable"))?
-            .entry(account.into())
-            .or_insert_with(|| Arc::new(AsyncMutex::new(())))
-            .clone();
+        let media_gate = self.media_gate(account)?;
         let _media = media_gate
             .try_lock()
             .map_err(|_| anyhow::anyhow!(codes::OPERATION_IN_PROGRESS))?;
@@ -728,14 +725,17 @@ impl Core {
         account: &str,
     ) -> Result<tokio::sync::OwnedMutexGuard<()>> {
         self.store.account(account)?;
-        let gate = self
+        Ok(self.media_gate(account)?.lock_owned().await)
+    }
+    /// The gate an outgoing media job holds while it runs.
+    fn media_gate(&self, account: &str) -> Result<Arc<AsyncMutex<()>>> {
+        Ok(self
             .media_gates
             .lock()
             .map_err(|_| anyhow::anyhow!("media manager unavailable"))?
             .entry(account.into())
             .or_insert_with(|| Arc::new(AsyncMutex::new(())))
-            .clone();
-        Ok(gate.lock_owned().await)
+            .clone())
     }
     pub(crate) fn save_state(&self, account: &str, state: &AccountState) -> Result<()> {
         self.persist_state(account, state, true)
@@ -814,7 +814,8 @@ impl Core {
 
         self.accept_call_authorization(account, state)?;
         let _ = self.project_saved_login(account, state);
-        self.record_session_renewed_at(account, wechat_store::unix_seconds())
+        let _ = self.note_session_issued(account);
+        Ok(())
     }
     pub fn restore_credentials(&self, account: &str, input: &[u8]) -> Result<()> {
         crate::upstream::require_native(self.upstream.kind())?;
@@ -2581,7 +2582,7 @@ impl Core {
             self.store.clear_runtime(&account.id, "history-caught-up")?;
             self.start_push_worker(&account.id)?;
             self.start_received_media_worker(&account.id);
-            self.spawn_account_worker(account.id)?;
+            self.spawn_account_worker(account.id);
         }
         Ok(())
     }
