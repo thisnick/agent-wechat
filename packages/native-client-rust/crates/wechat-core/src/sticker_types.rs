@@ -49,7 +49,7 @@ pub struct PreparedSticker {
     pub id: String,
     /// Uploaded source identity, retained while the operation needs it.
     pub source_id: String,
-    /// Verified original GIF output, available through the normal media endpoint.
+    /// Verified GIF or static PNG output, available through the normal media endpoint.
     pub original: crate::MediaAsset,
     /// Representative PNG suitable for model vision input.
     pub preview: crate::MediaAsset,
@@ -62,7 +62,7 @@ pub struct PreparedSticker {
     /// Sum of retained GIF delays in milliseconds.
     #[ts(type = "number")]
     pub duration_ms: u64,
-    /// Applied transformations, empty when original GIF bytes were retained.
+    /// Applied transformations, empty when original bytes were retained.
     pub transformations: Vec<String>,
     /// Advisories about the prepared output; empty when none apply.
     #[serde(default)]

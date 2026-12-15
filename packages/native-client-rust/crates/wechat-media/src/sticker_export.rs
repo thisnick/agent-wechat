@@ -56,7 +56,12 @@ pub fn sticker_export_gif(bytes: &[u8]) -> Result<(Vec<u8>, Vec<String>)> {
     if image.content_type == "image/gif" {
         return Ok((bytes.to_vec(), vec![]));
     }
-    let output = crate::prepare_sticker_image(bytes, &crate::StickerImageOptions::default())?;
+    let output = crate::stickers::prepare_inspected_sticker(
+        bytes,
+        &crate::StickerImageOptions::default(),
+        image,
+        false,
+    )?;
     Ok((output.bytes, output.transformations))
 }
 /// Export one selected pack as numbered GIFs plus index.json. Resumption checks

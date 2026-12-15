@@ -1,4 +1,4 @@
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use image::{AnimationDecoder, ImageDecoder};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
@@ -121,27 +121,32 @@ fn gif_has_trailer(bytes: &[u8]) -> bool {
     false
 }
 
-fn png_has_end_chunk(bytes: &[u8]) -> bool {
-    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return false;
-    }
-    let mut position: usize = 8;
-    while let Some(header) = bytes.get(position..position + 8) {
+/// Check chunk boundaries through IEND, including animation control even
+/// when the default image is a still or the animation has just one frame.
+pub(crate) fn png_has_animation_control(bytes: &[u8]) -> Result<bool> {
+    let mut chunks = bytes
+        .strip_prefix(b"\x89PNG\r\n\x1a\n")
+        .context("png_trailer_missing")?;
+    let mut animated = false;
+    while let Some(header) = chunks.get(..8) {
         let length = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
-        let Some(end) = position.checked_add(12).and_then(|n| n.checked_add(length)) else {
-            return false;
-        };
-        if end > bytes.len() {
-            return false;
+        let end = length.checked_add(12).context("png_trailer_missing")?;
+        let chunk = chunks.get(..end).context("png_trailer_missing")?;
+        match &header[4..8] {
+            b"acTL" => animated = true,
+            b"IEND" => {
+                // Decoding can finish before IEND. Check its length and fixed CRC.
+                ensure!(
+                    length == 0 && chunk[8..] == [0xae, 0x42, 0x60, 0x82],
+                    "png_trailer_missing"
+                );
+                return Ok(animated);
+            }
+            _ => {}
         }
-        if &header[4..8] == b"IEND" {
-            // The decoder can finish the pixels before consuming IEND. Require
-            // its zero-length chunk and fixed CRC without trimming the source.
-            return length == 0 && bytes[end - 4..end] == [0xae, 0x42, 0x60, 0x82];
-        }
-        position = end;
+        chunks = &chunks[end..];
     }
-    false
+    anyhow::bail!("png_trailer_missing")
 }
 
 /// Largest JPEG accepted for inspection: one ordinary image transfer.
@@ -219,7 +224,7 @@ fn inspect_jpeg(bytes: &[u8]) -> Result<ImageInspection> {
 }
 
 fn inspect_png(bytes: &[u8]) -> Result<ImageInspection> {
-    ensure!(png_has_end_chunk(bytes), "png_trailer_missing");
+    png_has_animation_control(bytes)?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_STILL_EDGE);
     limits.max_image_height = Some(MAX_STILL_EDGE);

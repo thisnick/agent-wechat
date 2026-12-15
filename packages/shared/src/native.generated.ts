@@ -46,7 +46,7 @@ id: string,
  */
 sourceId: string,
 /**
- * Verified original GIF output, available through the normal media endpoint.
+ * Verified GIF or static PNG output, available through the normal media endpoint.
  */
 original: MediaAsset,
 /**
@@ -70,7 +70,7 @@ height: number,
  */
 durationMs: number,
 /**
- * Applied transformations, empty when original GIF bytes were retained.
+ * Applied transformations, empty when original bytes were retained.
  */
 transformations: Array<string>,
 /**
