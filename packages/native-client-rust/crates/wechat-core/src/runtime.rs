@@ -2581,7 +2581,7 @@ impl Core {
             self.store.clear_runtime(&account.id, "history-caught-up")?;
             self.start_push_worker(&account.id)?;
             self.start_received_media_worker(&account.id);
-            self.spawn_account_worker(account.id);
+            self.spawn_account_worker(account.id)?;
         }
         Ok(())
     }

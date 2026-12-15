@@ -173,30 +173,36 @@ impl Core {
             .put_runtime(account, "last-session-renew-at", at.to_string().as_bytes())
     }
 
-    fn last_session_renew_at(&self, account: &str) -> Result<Option<i64>> {
+    pub(super) fn last_session_renew_at(&self, account: &str) -> Result<Option<i64>> {
         self.store
             .runtime(account, "last-session-renew-at")?
             .map(|bytes| Ok(std::str::from_utf8(&bytes)?.parse()?))
             .transpose()
     }
 
-    pub(super) async fn maybe_proactive_renew_session(&self, account: &str) -> Result<bool> {
+    pub(super) async fn maybe_proactive_renew_session(
+        &self,
+        account: &str,
+        last_renewal: &mut Option<i64>,
+    ) -> Result<()> {
         let interval = std::env::var("AGENT_WECHAT_PROACTIVE_RENEW_SECS")
             .ok()
             .and_then(|s| s.trim().parse().ok())
             .unwrap_or(24 * 60 * 60);
-        self.renew_if_due(account, wechat_store::unix_seconds(), interval)
-            .await
+        // Idle worker passes use the cached timestamp. At the deadline, recheck
+        // under the account lock in case a login or a rejection renewed it.
+        let now = wechat_store::unix_seconds();
+        if interval <= 0 || last_renewal.is_some_and(|last| now.saturating_sub(last) < interval) {
+            return Ok(());
+        }
+        let outcome = self.renew_if_due(account, now, interval).await;
+        *last_renewal = self.last_session_renew_at(account)?;
+        outcome.map(|_| ())
     }
 
     async fn renew_if_due(&self, account: &str, now: i64, interval: i64) -> Result<bool> {
         if interval <= 0 {
             return Ok(false);
-        }
-        if let Some(last) = self.last_session_renew_at(account)? {
-            if now.saturating_sub(last) < interval {
-                return Ok(false);
-            }
         }
         let _guard = self.lock_account(account).await?;
         if self.store.runtime(account, "desired")?.as_deref() != Some(b"connected")
