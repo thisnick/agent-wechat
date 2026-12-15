@@ -448,8 +448,10 @@ async fn wait_job_done(core: &Core, id: &str) -> MediaJob {
         let settled = !matches!(job.state.as_str(), "queued" | "running")
             && (job.kind != "send"
                 || job.state != "accepted"
-                || job.result["messageIds"][0].is_string());
+                || (job.result["messageIds"][0].is_string()
+                    && job.result["profileProjection"] == "complete"));
         if settled {
+            let _ = core.lock_media_job("one").await;
             return job;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;

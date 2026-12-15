@@ -77,3 +77,132 @@ impl NativeClient {
         .await
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::super::tests::{
+        client, synthetic_business_reply, synthetic_short_session, MockClock, ScriptedShortHttp,
+        UnusedStreamTransport,
+    };
+    use super::*;
+    use crate::{
+        media_send::{MediaQuote, SendStatus, VOICE_UPLOAD_CHUNK_BYTES},
+        protobuf as p,
+    };
+    use std::io::Read;
+
+    fn decode_request_body(packet: &[u8], request_key: &[u8]) -> Vec<u8> {
+        let env = crate::business::split(packet).unwrap();
+        assert_eq!(env.cgi, 127);
+        let body = crate::crypto::envelope_open(&env.payload, request_key, b"").unwrap();
+        if env.compression == 1 {
+            let mut plain = Vec::new();
+            flate2::read::ZlibDecoder::new(body.as_slice())
+                .read_to_end(&mut plain)
+                .unwrap();
+            plain
+        } else {
+            body
+        }
+    }
+
+    #[tokio::test]
+    async fn multichunk_send_voice_with_quote_sends_field_24_on_every_piece() {
+        let initial = client().export_account_state().unwrap();
+        let short_session = synthetic_short_session();
+        let quote = MediaQuote::new(1_234_567_890_123_456_789, 1_765_785_600).unwrap();
+        let expected_xml = quote.to_string();
+
+        let make_reply = |offset: u64, length: u64, end_flag: u64, cookie: &[u8]| {
+            let plain = p::message(&[
+                p::bytes(1, b"synthetic_self"),
+                p::bytes(2, b"peer_user"),
+                p::uint(3, offset),
+                p::uint(4, length),
+                p::uint(5, 1_700_000_020),
+                p::bytes(6, b"voice-client-id-q1"),
+                p::uint(7, 101),
+                p::uint(8, 2_000),
+                p::uint(9, end_flag),
+                p::bytes(10, &p::uint(1, 0)),
+                p::uint(12, 9_000_000_055),
+            ])
+            .unwrap();
+            synthetic_business_reply(&initial, 127, cookie, &plain)
+        };
+
+        let chunk2_len = 8_000u64;
+        let mut encoded = b"\x02#!SILK_V3".to_vec();
+        encoded.resize(VOICE_UPLOAD_CHUNK_BYTES + chunk2_len as usize, 0x33);
+
+        let http = Arc::new(ScriptedShortHttp {
+            session: short_session.clone(),
+            responses: Mutex::new(
+                [
+                    Ok(make_reply(0, VOICE_UPLOAD_CHUNK_BYTES as u64, 0, b"vq1")),
+                    Ok(make_reply(
+                        VOICE_UPLOAD_CHUNK_BYTES as u64,
+                        chunk2_len,
+                        1,
+                        b"vq2",
+                    )),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            seen_paths: Mutex::new(Vec::new()),
+            seen_packets: Mutex::new(Vec::new()),
+        });
+        let transport = crate::transport::ProtocolTransport::new(
+            Arc::new(UnusedStreamTransport),
+            http.clone(),
+            Arc::new(MockClock(AtomicU64::new(100))),
+        );
+        let client = NativeClient::from_account_with_transport(
+            initial.clone(),
+            NativeOptions::default(),
+            transport,
+        )
+        .unwrap();
+        client.owned_account().unwrap().short_link.put_at_ms(
+            "long.weixin.qq.com",
+            short_session,
+            100,
+        );
+
+        let result = client
+            .request(async |scoped| {
+                scoped
+                    .send_voice_with_quote(
+                        "peer_user",
+                        "voice-client-id-q1",
+                        1_700_000_020,
+                        2_000,
+                        &encoded,
+                        Some(quote),
+                    )
+                    .await
+            })
+            .await
+            .unwrap();
+        assert_eq!(result.status, SendStatus::ServerAccepted);
+        assert_eq!(result.server_message_id.as_deref(), Some("9000000055"));
+
+        let paths = http.seen_paths.lock().unwrap();
+        assert_eq!(
+            *paths,
+            vec![
+                "/cgi-bin/micromsg-bin/uploadvoice",
+                "/cgi-bin/micromsg-bin/uploadvoice",
+            ]
+        );
+        let packets = http.seen_packets.lock().unwrap();
+        assert_eq!(packets.len(), 2);
+        for (idx, expected_end) in [(0usize, 0u64), (1, 1)] {
+            let body = decode_request_body(&packets[idx], &initial.request_key);
+            let fields = p::decode(&body).unwrap();
+            assert_eq!(p::scalar(&fields, 9).unwrap(), expected_end);
+            assert_eq!(p::data(&fields, 24).unwrap(), expected_xml.as_bytes());
+        }
+    }
+}

@@ -9,7 +9,7 @@ use crate::{
 };
 use serde_json::Value;
 
-const ROOM: &str = "27888116959@chatroom";
+const ROOM: &str = "synthetic-room@chatroom";
 
 /// Valid 16 kHz mono 16-bit PCM WAV parsed directly by `pcm16k_wav` without FFmpeg.
 fn synthetic_pcm16k_wav(duration_ms: usize) -> Vec<u8> {
@@ -54,7 +54,7 @@ async fn voice_reply_submits_quote_projects_official_xml_and_reads_back() {
     let target = seed_message(
         &core,
         PEER,
-        1,
+        MSG_TYPE_TEXT as u32,
         "direct original",
         QUOTED_CREATE_TIME,
         QUOTED_SERVER_ID,
@@ -114,7 +114,7 @@ async fn voice_reply_submits_quote_projects_official_xml_and_reads_back() {
     let group_target = seed_message(
         &core,
         ROOM,
-        1,
+        MSG_TYPE_TEXT as u32,
         "group original",
         group_time,
         group_target_svr,
@@ -162,7 +162,7 @@ async fn multipart_voice_reply_attaches_quote_only_to_first_part() {
     let target = seed_message(
         &core,
         PEER,
-        1,
+        MSG_TYPE_TEXT as u32,
         "multipart voice original",
         QUOTED_CREATE_TIME,
         QUOTED_SERVER_ID,
@@ -241,11 +241,20 @@ async fn voice_reply_replays_idempotently_after_target_recalled_and_detects_conf
     let target = seed_message(
         &core,
         PEER,
-        1,
+        MSG_TYPE_TEXT as u32,
         "idempotent voice original",
         QUOTED_CREATE_TIME,
         QUOTED_SERVER_ID,
         "seed-idempotent-voice-target",
+    );
+    let other_target = seed_message(
+        &core,
+        PEER,
+        MSG_TYPE_TEXT as u32,
+        "second voice original",
+        QUOTED_CREATE_TIME + 5,
+        "9000000000000000119",
+        "seed-idempotent-voice-other",
     );
     let voice_src = core
         .upload_source("one", "replay.wav", "audio/wav", &synthetic_pcm16k_wav(400))
@@ -265,17 +274,28 @@ async fn voice_reply_replays_idempotently_after_target_recalled_and_detects_conf
     assert_eq!(replay.id, first.id);
     assert_eq!(upstream.submissions.lock().unwrap().len(), 1);
 
-    // Reusing the same idempotency key without the quote (or with another quote) conflicts.
+    // Reusing the same idempotency key without the quote or with another quote conflicts.
     let unquoted_err = core
         .send_media(
             "one",
             "voice-reply-idem",
-            voice_request(PEER, voice_src.id, None),
+            voice_request(PEER, voice_src.id.clone(), None),
         )
         .unwrap_err();
     assert!(
         codes::IDEMPOTENCY_CONFLICT.is_in(&unquoted_err),
         "{unquoted_err:#}"
+    );
+    let other_quote_err = core
+        .send_media(
+            "one",
+            "voice-reply-idem",
+            voice_request(PEER, voice_src.id, Some(other_target)),
+        )
+        .unwrap_err();
+    assert!(
+        codes::IDEMPOTENCY_CONFLICT.is_in(&other_quote_err),
+        "{other_quote_err:#}"
     );
 }
 
@@ -285,7 +305,7 @@ async fn voice_reply_refuses_invalid_recalled_wrong_thread_and_system_targets() 
     let target = seed_message(
         &core,
         PEER,
-        1,
+        MSG_TYPE_TEXT as u32,
         "valid target",
         QUOTED_CREATE_TIME,
         QUOTED_SERVER_ID,
@@ -294,7 +314,7 @@ async fn voice_reply_refuses_invalid_recalled_wrong_thread_and_system_targets() 
     let system_target = seed_message(
         &core,
         PEER,
-        10_000,
+        MSG_TYPE_SYSTEM_MIN as u32,
         "system notice",
         QUOTED_CREATE_TIME + 1,
         "9000000000000000121",
@@ -303,7 +323,7 @@ async fn voice_reply_refuses_invalid_recalled_wrong_thread_and_system_targets() 
     let announcement = seed_message_with_source(
         &core,
         PEER,
-        1,
+        MSG_TYPE_TEXT as u32,
         "group announcement",
         "<msgsource><atuserlist>announcement@all</atuserlist></msgsource>",
         QUOTED_CREATE_TIME + 2,
@@ -313,7 +333,7 @@ async fn voice_reply_refuses_invalid_recalled_wrong_thread_and_system_targets() 
     let other_thread = seed_message(
         &core,
         "other_peer",
-        1,
+        MSG_TYPE_TEXT as u32,
         "other chat",
         QUOTED_CREATE_TIME + 3,
         "9000000000000000123",
@@ -322,7 +342,7 @@ async fn voice_reply_refuses_invalid_recalled_wrong_thread_and_system_targets() 
     let recalled = seed_message(
         &core,
         PEER,
-        1,
+        MSG_TYPE_TEXT as u32,
         "recalled target",
         QUOTED_CREATE_TIME + 4,
         "9000000000000000124",

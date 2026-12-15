@@ -123,7 +123,7 @@ impl Core {
             let source = self.project_accepted_media(
                 account,
                 &plan.request.thread_id,
-                34,
+                crate::downloads::MSG_TYPE_VOICE as u32,
                 &content,
                 "",
                 plan.created_at as u64,

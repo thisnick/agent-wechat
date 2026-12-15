@@ -455,7 +455,7 @@ mod tests {
         // Three-piece voice note (first, continuation, final): field 24 on all three pieces.
         let long_note = make_silk(2 * VOICE_UPLOAD_CHUNK_BYTES + 100);
         let mut plain = VoiceUpload::new(
-            "27888116959@chatroom",
+            "synthetic-room@chatroom",
             "synthetic_voice_long_1",
             1_765_785_602,
             45_000,
@@ -463,7 +463,7 @@ mod tests {
         )
         .unwrap();
         let mut quoted = VoiceUpload::new(
-            "27888116959@chatroom",
+            "synthetic-room@chatroom",
             "synthetic_voice_long_1",
             1_765_785_602,
             45_000,

@@ -307,6 +307,36 @@ mod tests {
         .unwrap();
         assert_eq!(voice_quoted["kind"], "voice");
         assert_eq!(voice_quoted["quote"]["serverId"], "101");
+        assert!(media_receipt(
+            &config,
+            &remote,
+            "filehelper",
+            "voice",
+            "source-sha",
+            "voice-quoted-key",
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("idempotency_conflict"));
+        assert!(media_receipt(
+            &config,
+            &remote,
+            "filehelper",
+            "voice",
+            "source-sha",
+            "voice-quoted-key",
+            None,
+            None,
+            None,
+            Some(&quote_b),
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("idempotency_conflict"));
     }
 
     #[test]
@@ -416,6 +446,18 @@ mod tests {
         .unwrap();
         let sent_body = server.await.unwrap();
         assert_eq!(result["id"], "job_voice_1");
+        let receipt_path = result["receiptPath"].as_str().unwrap();
+        let saved_receipt: Value =
+            serde_json::from_slice(&std::fs::read(receipt_path).unwrap()).unwrap();
+        assert_eq!(saved_receipt["kind"], "voice");
+        assert_eq!(saved_receipt["resourceId"], "job_voice_1");
+        assert_eq!(
+            saved_receipt["quote"],
+            json!({
+                "messageId": "msg_quoted",
+                "serverId": "9000000000000000101",
+            })
+        );
         assert_eq!(
             sent_body,
             json!({
