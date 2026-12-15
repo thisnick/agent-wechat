@@ -1,7 +1,7 @@
 ---
 title: 保存与发送表情
 description: 保存自己的表情，发送“我的表情”或官方表情包中的表情，并导出表情包。
-sourceHash: "4df31839c387"
+sourceHash: "de2ad0e740b6"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -58,6 +58,8 @@ wx stickers move STICKER_ID --last
 </Tabs>
 
 图片和 GIF 在 1024 像素以内保持原尺寸。较大的源文件请使用 `--fit` 或 `--max-edge`。每个表情都必须在 1 MiB、200 帧和 10 秒以内。
+
+静态 PNG 会保持为 PNG，因此柔和的透明边缘得以保留。预处理会移除其中的文字、EXIF、颜色配置文件和其他元数据，只有当 PNG 超过 1 MiB 时才会转换为 GIF。其他静态图片会转换为 GIF，而 GIF 不支持部分透明。动态 PNG 会被拒绝，表情包导出仍使用 GIF。
 
 ## 发送表情 \{#send-a-sticker}
 

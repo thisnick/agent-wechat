@@ -1,7 +1,7 @@
 ---
 title: 管理“我的表情”
 description: 通过 OpenClaw 准备工作区媒体、预览表情并管理“我的表情”。
-sourceHash: "c7789bb5a92f"
+sourceHash: "17588295c644"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -40,7 +40,7 @@ import { Aside } from '@astrojs/starlight/components';
    {"action":"add","preparationId":"PREPARATION_ID","idempotencyKey":"clip-save-1"}
    ```
 
-   准备本身不会保存或发送任何内容。
+   准备本身不会保存或发送任何内容。静态 PNG 会保持为 PNG，除非它会超过 1 MiB；其他图片会转换为 GIF，动态 PNG 会被拒绝。要下载已准备好的表情，请传入其 `preparationId`，以及扩展名与 `original.contentType` 一致的 `output`：`.png` 或 `.gif`。
 
 5. 通过消息 ID 保存别人发给你的表情：
 
