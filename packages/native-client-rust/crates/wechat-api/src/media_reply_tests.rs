@@ -210,3 +210,93 @@ async fn quote_on_unsupported_send_kinds_returns_declared_error_code() {
         );
     }
 }
+
+#[tokio::test]
+async fn malformed_or_unknown_kind_and_null_quote_follow_schema_errors() {
+    let (_temp, core, app) = setup();
+    let send = "55555555555555555555555555555555";
+    let both = "66666666666666666666666666666666";
+    issue(&core, send, &["send"]);
+    issue(&core, both, &["read", "send"]);
+
+    let msg_id = wechat_core::message_id(&wechat_profile::SourceMessageId {
+        database: "message/message_0.db".into(),
+        table: "Msg_synthetic".into(),
+        local_id: "1".into(),
+    })
+    .unwrap();
+    let quote = json!({"messageId": msg_id, "serverId": "18446744073709551615"});
+
+    // Non-string and unrecognized `kind` values fail schema validation as `invalid_request`,
+    // never `unsupported_quote_send_kind`.
+    for (label, body) in [
+        (
+            "null-kind",
+            json!({"kind": null, "threadId": "peer", "text": "hi", "quote": quote}),
+        ),
+        (
+            "numeric-kind",
+            json!({"kind": 123, "threadId": "peer", "quote": quote}),
+        ),
+        (
+            "unknown-kind",
+            json!({"kind": "bogus", "threadId": "peer", "quote": quote}),
+        ),
+    ] {
+        let (status, reply) = post_send(&app, both, &format!("bad-{label}"), &body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{label}: {reply}");
+        assert_eq!(
+            reply["error"]["code"], "invalid_request",
+            "{label}: {reply}"
+        );
+    }
+
+    // Explicit `"quote": null` on media kinds keeps `send`-only tokens working without
+    // triggering `read` scope checks or `unsupported_quote_send_kind`.
+    for kind in ["image", "file", "voice"] {
+        let body = json!({
+            "kind": kind,
+            "threadId": "peer",
+            "sourceId": "src_1",
+            "standardSourceId": null,
+            "thumbnailSourceId": null,
+            "playSeconds": null,
+            "durationMs": null,
+            "quote": null,
+        });
+        let (status, reply) = post_send(&app, send, &format!("null-quote-{kind}"), &body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{kind}: {reply}");
+        assert_eq!(reply["error"]["code"], "auth_required", "{kind}: {reply}");
+    }
+
+    // Strict send structs (`share`, `pat`) reject unknown `"quote": null` as `invalid_request`,
+    // not `unsupported_quote_send_kind`.
+    for (label, body) in [
+        (
+            "share",
+            json!({
+                "kind": "share",
+                "threadId": "peer",
+                "title": "t",
+                "url": "https://example.invalid",
+                "quote": null,
+            }),
+        ),
+        (
+            "pat",
+            json!({
+                "kind": "pat",
+                "threadId": "peer",
+                "target": "peer",
+                "quote": null,
+            }),
+        ),
+    ] {
+        let (status, reply) = post_send(&app, both, &format!("null-quote-{label}"), &body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{label}: {reply}");
+        assert_eq!(
+            reply["error"]["code"], "invalid_request",
+            "{label}: {reply}"
+        );
+    }
+}

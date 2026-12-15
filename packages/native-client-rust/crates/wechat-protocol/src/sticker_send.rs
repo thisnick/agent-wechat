@@ -312,4 +312,212 @@ mod tests {
             Some("18446744073709551615")
         );
     }
+
+    struct NoStreams;
+    impl crate::transport::StreamTransport for NoStreams {
+        fn connect<'a>(
+            &'a self,
+            _: &'a str,
+            _: u16,
+            _: std::time::Duration,
+        ) -> crate::transport::TransportFuture<'a, Result<Box<dyn crate::transport::AsyncByteStream>>>
+        {
+            Box::pin(async {
+                Err(anyhow::Error::new(
+                    crate::transport::TransportError::Disconnected,
+                ))
+            })
+        }
+    }
+
+    struct FixedClock;
+    impl crate::transport::Clock for FixedClock {
+        fn monotonic_ms(&self) -> u64 {
+            100
+        }
+        fn unix_time_ms(&self) -> Result<u64> {
+            Ok(1_700_000_000_000)
+        }
+    }
+
+    struct CaptureShortHttp {
+        session: crate::mmtls::ShortSession,
+        replies: std::sync::Mutex<std::collections::VecDeque<Vec<u8>>>,
+        paths: std::sync::Mutex<Vec<String>>,
+        packets: std::sync::Mutex<Vec<Vec<u8>>>,
+    }
+    impl crate::transport::HttpTransport for CaptureShortHttp {
+        fn send<'a>(
+            &'a self,
+            req: crate::transport::HttpRequest,
+        ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>> {
+            let reply = self.replies.lock().unwrap().pop_front().unwrap();
+            let outcome =
+                crate::mmtls::tests::handle_mock_short_exchange(&self.session, &req.body, &reply)
+                    .map(|(path, _, packet, wire)| {
+                        self.paths.lock().unwrap().push(path);
+                        self.packets.lock().unwrap().push(packet);
+                        crate::transport::HttpResponse {
+                            status: 200,
+                            headers: vec![],
+                            body: wire,
+                        }
+                    });
+            Box::pin(async move { outcome })
+        }
+    }
+
+    fn sticker_ack_business_reply(state: &crate::AccountState, next: u64, server: u64) -> Vec<u8> {
+        let item = p::message(&[
+            p::int32(1, 0),
+            p::uint(2, next),
+            p::uint(3, 3),
+            p::bytes(4, b"900150983cd24fb0d6963f7d28e17f72"),
+            p::uint(5, 1),
+            p::uint(6, server),
+        ])
+        .unwrap();
+        let plain = p::message(&[
+            p::bytes(1, &p::int32(1, 0)),
+            p::int32(2, 1),
+            p::bytes(3, &item),
+        ])
+        .unwrap();
+        let cipher =
+            crate::crypto::envelope_seal(&plain, &state.response_key, b"", [0x55; 12]).unwrap();
+        let mut tail = Vec::new();
+        for value in [175u64, plain.len() as u64, plain.len() as u64, 0, 0] {
+            tail.extend(p::varint(value));
+        }
+        let size = 10 + 2 + tail.len();
+        let flags = (13u16 << 12) | (2u16 << 8) | ((size as u16) << 2) | 2;
+        let mut out = flags.to_le_bytes().to_vec();
+        out.extend(0i32.to_be_bytes());
+        out.extend(state.uin.to_be_bytes());
+        out.extend(b"c1");
+        out.extend(tail);
+        out.extend(cipher);
+        out
+    }
+
+    #[tokio::test]
+    async fn short_link_send_sticker_chunk_with_quote_raw_carries_field_16() {
+        use std::{
+            collections::VecDeque,
+            io::Read,
+            sync::{Arc, Mutex},
+        };
+
+        let initial = crate::AccountState {
+            schema: 1,
+            device: crate::DeviceProfile {
+                device_id: [b"A".as_slice(), &[1; 15]].concat(),
+                device_type: "UnifiedPCLinux x86_64".into(),
+                client_version: -227271398,
+            },
+            uin: 1,
+            own_username: "synthetic_self".into(),
+            cookie: vec![],
+            session_key: vec![1; 16],
+            request_key: vec![2; 24],
+            response_key: vec![3; 24],
+            auto_auth_key: vec![],
+            key_info: vec![],
+            database_password: vec![],
+            auth_snapshot: Default::default(),
+            long_host: "long.weixin.qq.com".into(),
+            short_host: "short.weixin.qq.com".into(),
+        };
+        let session = crate::mmtls::ShortSession {
+            access_psk: vec![0x42; 32],
+            ticket: crate::mmtls::Ticket {
+                kind: 1,
+                lifetime: 3600,
+                reserved: 0,
+                nonce: vec![0x24; 12],
+                opaque: vec![0x17; 32],
+            },
+        };
+        let http = Arc::new(CaptureShortHttp {
+            session: session.clone(),
+            replies: Mutex::new(VecDeque::from([
+                sticker_ack_business_reply(&initial, 0, 0),
+                sticker_ack_business_reply(&initial, 3, 4242),
+            ])),
+            paths: Mutex::default(),
+            packets: Mutex::default(),
+        });
+        let transport = crate::transport::ProtocolTransport::new(
+            Arc::new(NoStreams),
+            http.clone(),
+            Arc::new(FixedClock),
+        );
+        let client = crate::NativeClient::from_account_with_transport(
+            initial.clone(),
+            crate::NativeOptions::default(),
+            transport,
+        )
+        .unwrap();
+        client.install_test_short_session("long.weixin.qq.com", session, 100);
+
+        let quote = crate::media_send::MediaQuote::new(9000000000000000101, 1765785600).unwrap();
+        let mut chunk = StickerSendChunk {
+            id: "900150983cd24fb0d6963f7d28e17f72",
+            recipient: "peer",
+            client_id: "intent-short-1",
+            source: b"abc",
+            offset: 0,
+            probe: true,
+        };
+        let raw_probe = client
+            .send_sticker_chunk_with_quote_raw(&chunk, Some(quote))
+            .await
+            .unwrap();
+        assert_eq!(
+            decode_sticker_send_acknowledgement(&raw_probe, &chunk)
+                .unwrap()
+                .next_offset,
+            0
+        );
+        chunk.probe = false;
+        let raw_cont = client
+            .send_sticker_chunk_with_quote_raw(&chunk, Some(quote))
+            .await
+            .unwrap();
+        assert_eq!(
+            decode_sticker_send_acknowledgement(&raw_cont, &chunk)
+                .unwrap()
+                .server_id
+                .as_deref(),
+            Some("4242")
+        );
+
+        assert_eq!(
+            *http.paths.lock().unwrap(),
+            vec![
+                "/cgi-bin/micromsg-bin/sendemoji",
+                "/cgi-bin/micromsg-bin/sendemoji"
+            ]
+        );
+        let expected_xml = "<extcommoninfo><refermsg><svrid>9000000000000000101</svrid>\
+                            <createtime>1765785600</createtime></refermsg></extcommoninfo>";
+        for packet in http.packets.lock().unwrap().iter() {
+            let env = crate::business::split(packet).unwrap();
+            assert_eq!(env.cgi, 175);
+            let decrypted =
+                crate::crypto::envelope_open(&env.payload, &initial.request_key, b"").unwrap();
+            let plain = if env.compression == 1 {
+                let mut decoded = Vec::new();
+                flate2::read::ZlibDecoder::new(decrypted.as_slice())
+                    .read_to_end(&mut decoded)
+                    .unwrap();
+                decoded
+            } else {
+                decrypted
+            };
+            let outer = p::decode(&plain).unwrap();
+            let item = p::decode(p::data(&outer, 3).unwrap()).unwrap();
+            assert_eq!(p::data(&item, 16).unwrap(), expected_xml.as_bytes());
+        }
+    }
 }

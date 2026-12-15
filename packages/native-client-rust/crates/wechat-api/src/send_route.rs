@@ -6,12 +6,15 @@ use wechat_error::codes;
 /// Refuse non-null `quote` on send kinds that do not support compact or app-message replies.
 fn reject_unsupported_quote_kind(input: &Value) -> ApiResult<()> {
     if input.get("quote").is_some_and(|v| !v.is_null())
-        && input.get("kind").is_some_and(|v| {
-            !matches!(
-                v.as_str(),
-                Some("text" | "image" | "video" | "media_batch" | "sticker")
-            )
-        })
+        && input
+            .get("kind")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| {
+                matches!(
+                    kind,
+                    "file" | "voice" | "share" | "music" | "contact_card" | "group_note" | "pat"
+                )
+            })
     {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
@@ -43,7 +46,9 @@ async fn send_media_or_sticker(
             if request.quote.is_some() {
                 c.require(Some(&a), "read")?;
             }
-            let job = app.core.stickers(&a)?.send(key, request).await?;
+            let (core, account) = (app.core.clone(), a);
+            let stickers = super::work(move || core.stickers(&account)).await?;
+            let job = stickers.send(key, request).await?;
             accepted_json(job)
         }
         "media_batch" => {

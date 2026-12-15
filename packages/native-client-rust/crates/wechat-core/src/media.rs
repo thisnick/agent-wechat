@@ -2721,6 +2721,9 @@ impl Core {
         row.retryable = false;
         row.data["serverMessageId"] = receipt.server_message_id.clone().into();
         row.data["result"]["nativeReceipt"] = serde_json::to_value(receipt)?;
+        if row.state == "accepted" {
+            row.data["result"]["profileProjection"] = "pending".into();
+        }
         self.store.save_media_job(account, &row)?;
         if row.state == "accepted" && self.project_media_send_receipts(account, id).is_err() {
             let mut row = self.store.media_job(account, id)?;

@@ -11,7 +11,7 @@ use md5::Md5;
 use std::{
     collections::HashMap,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex,
     },
 };
@@ -19,6 +19,10 @@ use wechat_protocol::{
     media::{DownloadReceipt, DownloadedMedia, PreparedUpload, PreparedVariant},
     media_send::{MediaGroup, MediaQuote, MediaSendResult, SendStatus},
     protobuf as p,
+    transport::{
+        AsyncByteStream, Clock, HttpRequest, HttpResponse, HttpTransport, ProtocolTransport,
+        StreamTransport, TransportError, TransportFuture,
+    },
 };
 
 const PEER: &str = "filehelper";
@@ -38,6 +42,9 @@ struct ReplyTestUpstream {
     objects: Mutex<HashMap<(String, u32), Vec<u8>>>,
     submissions: Mutex<Vec<RecordedSubmission>>,
     next_server_id: AtomicU64,
+    fail_next_route: AtomicBool,
+    public_http_body: Mutex<Option<Vec<u8>>>,
+    public_http_calls: AtomicUsize,
 }
 
 impl ReplyTestUpstream {
@@ -46,6 +53,9 @@ impl ReplyTestUpstream {
             objects: Mutex::new(HashMap::new()),
             submissions: Mutex::new(vec![]),
             next_server_id: AtomicU64::new(9_000_000_000_000_000_200),
+            fail_next_route: AtomicBool::new(false),
+            public_http_body: Mutex::new(None),
+            public_http_calls: AtomicUsize::new(0),
         })
     }
 
@@ -185,9 +195,88 @@ impl MediaTransport for ReplyTestTransport {
     }
 }
 
+struct ReplyPublicHttp(Arc<ReplyTestUpstream>);
+impl HttpTransport for ReplyPublicHttp {
+    fn send<'a>(&'a self, _: HttpRequest) -> TransportFuture<'a, Result<HttpResponse>> {
+        self.0.public_http_calls.fetch_add(1, Ordering::SeqCst);
+        let body = self.0.public_http_body.lock().unwrap().clone();
+        Box::pin(async move {
+            match body {
+                Some(body) => Ok(HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body,
+                }),
+                None => Err(anyhow::Error::new(TransportError::Disconnected)),
+            }
+        })
+    }
+}
+
+struct ReplyShortLinkHttp(Arc<AtomicUsize>);
+impl HttpTransport for ReplyShortLinkHttp {
+    fn send<'a>(&'a self, _: HttpRequest) -> TransportFuture<'a, Result<HttpResponse>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Err(anyhow::Error::new(TransportError::Disconnected)) })
+    }
+}
+
+struct CountingStreams(Arc<AtomicUsize>);
+impl StreamTransport for CountingStreams {
+    fn connect<'a>(
+        &'a self,
+        _: &'a str,
+        _: u16,
+        _: Duration,
+    ) -> TransportFuture<'a, Result<Box<dyn AsyncByteStream>>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Err(anyhow::Error::new(TransportError::Disconnected)) })
+    }
+}
+
+struct FixedClock;
+impl Clock for FixedClock {
+    fn monotonic_ms(&self) -> u64 {
+        100
+    }
+    fn unix_time_ms(&self) -> Result<u64> {
+        Ok(1_765_785_600_000)
+    }
+}
+
+struct ShortLinkFallbackUpstream {
+    calls: Arc<AtomicUsize>,
+}
+
+impl Upstream for Arc<ShortLinkFallbackUpstream> {
+    fn kind(&self) -> UpstreamKind {
+        UpstreamKind::Native
+    }
+
+    fn uses_account_owner(&self) -> bool {
+        true
+    }
+
+    fn protocol_transport(&self) -> Option<ProtocolTransport> {
+        Some(ProtocolTransport::new(
+            Arc::new(CountingStreams(self.calls.clone())),
+            Arc::new(ReplyShortLinkHttp(self.calls.clone())),
+            Arc::new(FixedClock),
+        ))
+    }
+
+    fn public_media_http(&self) -> Option<Arc<dyn HttpTransport>> {
+        Some(Arc::new(ReplyShortLinkHttp(self.calls.clone())))
+    }
+}
+
 impl Upstream for Arc<ReplyTestUpstream> {
     fn kind(&self) -> UpstreamKind {
         UpstreamKind::Native
+    }
+
+    fn public_media_http(&self) -> Option<Arc<dyn HttpTransport>> {
+        Some(Arc::new(ReplyPublicHttp(self.clone())))
     }
 
     fn media_transport_route(
@@ -195,6 +284,9 @@ impl Upstream for Arc<ReplyTestUpstream> {
         _: &mut wechat_protocol::AccountState,
         _: Option<LargeCdnRoute>,
     ) -> Result<Box<dyn MediaTransport>> {
+        if self.fail_next_route.swap(false, Ordering::SeqCst) {
+            bail!(codes::TRANSPORT_UNAVAILABLE);
+        }
         Ok(Box::new(ReplyTestTransport(self.clone())))
     }
 
@@ -225,12 +317,11 @@ impl Upstream for Arc<ReplyTestUpstream> {
     }
 }
 
-fn managed_reply_core() -> (tempfile::TempDir, Arc<Core>, Arc<ReplyTestUpstream>) {
+fn managed_reply_core_with(upstream: Arc<dyn Upstream>) -> (tempfile::TempDir, Arc<Core>) {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(wechat_store::Store::open(&dir.path().join("data")).unwrap());
     store.create_account("one").unwrap();
-    let upstream = ReplyTestUpstream::new();
-    let core = Core::with_upstream(store, None, Arc::new(upstream.clone())).unwrap();
+    let core = Core::with_upstream(store, None, upstream).unwrap();
     let mut state = tests::accepted_media_state();
     state.device.device_id = vec![b'A'; 16];
     state.uin = 7;
@@ -249,6 +340,12 @@ fn managed_reply_core() -> (tempfile::TempDir, Arc<Core>, Arc<ReplyTestUpstream>
     core.store
         .mark_validated_if_active("one", &core.ownership_generation)
         .unwrap();
+    (dir, core)
+}
+
+fn managed_reply_core() -> (tempfile::TempDir, Arc<Core>, Arc<ReplyTestUpstream>) {
+    let upstream = ReplyTestUpstream::new();
+    let (dir, core) = managed_reply_core_with(Arc::new(upstream.clone()));
     (dir, core, upstream)
 }
 
@@ -257,6 +354,29 @@ fn seed_message(
     peer: &str,
     message_type: u32,
     content: &str,
+    created_at: u64,
+    server_id: &str,
+    receipt: &str,
+) -> QuoteSendReference {
+    seed_message_with_source(
+        core,
+        peer,
+        message_type,
+        content,
+        "",
+        created_at,
+        server_id,
+        receipt,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn seed_message_with_source(
+    core: &Core,
+    peer: &str,
+    message_type: u32,
+    content: &str,
+    source: &str,
     created_at: u64,
     server_id: &str,
     receipt: &str,
@@ -285,7 +405,7 @@ fn seed_message(
     );
     fields.insert(
         "source".into(),
-        wechat_profile::SqlValue::Text(String::new()),
+        wechat_profile::SqlValue::Text(source.into()),
     );
     fields.insert(
         "compress_content".into(),
@@ -983,4 +1103,333 @@ async fn media_reply_refuses_unsupported_kinds_and_invalid_or_recalled_targets()
     // System message target.
     let err = send_photo_with("refuse-system", system_target);
     assert!(codes::UNSUPPORTED_QUOTE_TYPE.is_in(&err), "{err:#}");
+}
+
+#[tokio::test]
+async fn batch_reply_preserves_item_zero_quote_across_recall_and_retry() {
+    let (_dir, core, upstream) = managed_reply_core();
+    let target = seed_message(
+        &core,
+        PEER,
+        1,
+        "batch recall target",
+        QUOTED_CREATE_TIME,
+        QUOTED_SERVER_ID,
+        "seed-batch-recall-target",
+    );
+    let expected_quote =
+        MediaQuote::new(QUOTED_SERVER_ID.parse().unwrap(), QUOTED_CREATE_TIME as u32).unwrap();
+    let img_a = core
+        .upload_source("one", "a.png", "image/png", &png(32))
+        .unwrap();
+    let img_b = core
+        .upload_source("one", "b.png", "image/png", &png(32))
+        .unwrap();
+
+    // Hold the account lock so item 0 is not created yet when the original is recalled,
+    // and force item 0's first transport route lookup to fail retryably before upload.
+    let guard = core.lock_account("one").await.unwrap();
+    let batch_job = core
+        .send_media_batch(
+            "one",
+            "batch-recall-retry",
+            MediaBatchSendRequest {
+                kind: MediaBatchSendKind::MediaBatch,
+                thread_id: PEER.into(),
+                as_set: Some(false),
+                quote: Some(target),
+                items: vec![
+                    MediaBatchItem {
+                        kind: MediaKind::Image,
+                        source_id: img_a.id,
+                        standard_source_id: None,
+                        thumbnail_source_id: None,
+                        play_seconds: None,
+                        video_quality: None,
+                        image_quality: None,
+                    },
+                    MediaBatchItem {
+                        kind: MediaKind::Image,
+                        source_id: img_b.id,
+                        standard_source_id: None,
+                        thumbnail_source_id: None,
+                        play_seconds: None,
+                        video_quality: None,
+                        image_quality: None,
+                    },
+                ],
+            },
+        )
+        .unwrap();
+    recall_message(&core, PEER, QUOTED_SERVER_ID);
+    upstream.fail_next_route.store(true, Ordering::SeqCst);
+    drop(guard);
+
+    let failed = wait_job_done(&core, &batch_job.id).await;
+    assert_eq!(failed.state, "partial", "{failed:?}");
+    assert!(failed.retryable, "{failed:?}");
+    let first_outcome: MediaBatchResult = serde_json::from_value(failed.result.clone()).unwrap();
+    assert_eq!(first_outcome.items[0].state, MediaBatchItemState::Failed);
+    assert_eq!(first_outcome.items[1].state, MediaBatchItemState::Accepted);
+
+    // Retry while the original message is still recalled; item 0 must keep its sealed quote
+    // and item 1 must not be resent.
+    core.retry_media_job("one", &batch_job.id).unwrap();
+    let done = wait_job_done(&core, &batch_job.id).await;
+    assert_eq!(done.state, "accepted", "{done:?}");
+    let outcome: MediaBatchResult = serde_json::from_value(done.result.clone()).unwrap();
+    assert_eq!(outcome.items[0].state, MediaBatchItemState::Accepted);
+    assert_eq!(outcome.items[1].state, MediaBatchItemState::Accepted);
+
+    let (_, xml0) = profile_message_xml(&core, outcome.items[0].message_id.as_deref().unwrap());
+    let (_, xml1) = profile_message_xml(&core, outcome.items[1].message_id.as_deref().unwrap());
+    assert!(
+        xml0.contains(
+            "<extcommoninfo><refermsg><svrid>9000000000000000101</svrid>\
+             <createtime>1765785600</createtime></refermsg></extcommoninfo></msg>"
+        ),
+        "{xml0}"
+    );
+    assert!(!xml1.contains("<refermsg>"), "{xml1}");
+
+    let submissions = upstream.submissions.lock().unwrap();
+    // Item 1 succeeded on the first pass (unquoted), then item 0 succeeded on retry (quoted).
+    assert_eq!(submissions.len(), 2);
+    assert_eq!(submissions[0].quote, None);
+    assert_eq!(submissions[1].quote, Some(expected_quote));
+}
+
+#[tokio::test]
+async fn uncached_saved_sticker_reply_downloads_stages_quote_and_projects_xml() {
+    let (_dir, core, upstream) = managed_reply_core();
+    let target = seed_message(
+        &core,
+        PEER,
+        1,
+        "uncached sticker target",
+        QUOTED_CREATE_TIME,
+        QUOTED_SERVER_ID,
+        "seed-uncached-sticker-target",
+    );
+    let expected_quote =
+        MediaQuote::new(QUOTED_SERVER_ID.parse().unwrap(), QUOTED_CREATE_TIME as u32).unwrap();
+
+    // Seed Saved sticker metadata with a CDN URL and no local Persist cache file.
+    *upstream.public_http_body.lock().unwrap() = Some(GIF.to_vec());
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "seed-uncached-saved").unwrap();
+    let sticker_id = format!("{:x}", Md5::digest(GIF));
+    wechat_profile::apply_saved_stickers(
+        &location,
+        &keys,
+        &wechat_profile::SavedStickerProjection {
+            order: vec![sticker_id.clone()],
+            removed_metadata: vec![],
+            records: vec![wechat_profile::SavedStickerRecord {
+                id: sticker_id.clone(),
+                cdn_url: "https://vweixinf.tc.qq.com/sticker.gif".into(),
+                ..Default::default()
+            }],
+        },
+        &options,
+    )
+    .unwrap();
+
+    let registration = core.open_long_link("one").unwrap();
+    let mailbox = registration.mailbox.clone();
+    let recorded: Arc<Mutex<Vec<Option<MediaQuote>>>> = Arc::new(Mutex::new(vec![]));
+    let recorded_for_thread = recorded.clone();
+    let gif_len = GIF.len() as u64;
+    let sticker_id_for_thread = sticker_id.clone();
+    let longlink_thread = std::thread::spawn(move || {
+        let mut handled = 0usize;
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while handled < 2 && std::time::Instant::now() < deadline {
+            mailbox.run(|chunk| {
+                handled += 1;
+                recorded_for_thread.lock().unwrap().push(chunk.quote);
+                let next_offset = if chunk.probe { 0 } else { gif_len };
+                let server_id = if chunk.probe {
+                    0
+                } else {
+                    9_000_000_000_000_000_777u64
+                };
+                let item = p::message(&[
+                    p::int32(1, 0),
+                    p::uint(2, next_offset),
+                    p::uint(3, gif_len),
+                    p::bytes(4, sticker_id_for_thread.as_bytes()),
+                    p::uint(5, 1),
+                    p::uint(6, server_id),
+                ])
+                .unwrap();
+                p::message(&[
+                    p::bytes(1, &p::int32(1, 0)),
+                    p::int32(2, 1),
+                    p::bytes(3, &item),
+                ])
+            });
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+
+    let job = core
+        .send_sticker(
+            "one",
+            "uncached-sticker-reply",
+            StickerSendRequest {
+                kind: StickerSendKind::Sticker,
+                thread_id: PEER.into(),
+                source: StickerSendSource::Saved { sticker_id },
+                quote: Some(target),
+            },
+        )
+        .unwrap();
+    let done = wait_job_done(&core, &job.id).await;
+    longlink_thread.join().unwrap();
+    drop(registration);
+
+    assert_eq!(done.state, "available", "{done:?}");
+    assert_eq!(upstream.public_http_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        *recorded.lock().unwrap(),
+        vec![Some(expected_quote), Some(expected_quote)]
+    );
+    let (_, xml) = profile_message_xml(&core, done.result["messageId"].as_str().unwrap());
+    assert!(
+        xml.contains(
+            "<extcommoninfo><refermsg><svrid>9000000000000000101</svrid>\
+             <createtime>1765785600</createtime></refermsg></extcommoninfo></msg>"
+        ),
+        "{xml}"
+    );
+}
+
+#[tokio::test]
+async fn sticker_reply_without_long_link_falls_back_to_short_link() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let short_upstream = Arc::new(ShortLinkFallbackUpstream {
+        calls: calls.clone(),
+    });
+    let (_short_dir, short_core) = managed_reply_core_with(Arc::new(short_upstream));
+    let short_target = seed_message(
+        &short_core,
+        PEER,
+        1,
+        "short-link target",
+        QUOTED_CREATE_TIME,
+        QUOTED_SERVER_ID,
+        "seed-short-link-target",
+    );
+    let sticker_id = format!("{:x}", Md5::digest(GIF));
+    let (short_loc, short_keys) = short_core.profile_location_keys("one").unwrap();
+    let short_identity = short_core.profile_identity("one").unwrap();
+    let short_opts = short_core
+        .write_options("one", "seed-short-link-sticker")
+        .unwrap();
+    wechat_profile::apply_saved_sticker_cache(
+        &short_loc,
+        short_identity.uin,
+        &short_identity.username,
+        &sticker_id,
+        GIF,
+        &short_opts,
+    )
+    .unwrap();
+    wechat_profile::apply_saved_stickers(
+        &short_loc,
+        &short_keys,
+        &wechat_profile::SavedStickerProjection {
+            order: vec![sticker_id.clone()],
+            removed_metadata: vec![],
+            records: vec![wechat_profile::SavedStickerRecord {
+                id: sticker_id.clone(),
+                ..Default::default()
+            }],
+        },
+        &short_opts,
+    )
+    .unwrap();
+    let short_job = short_core
+        .send_sticker(
+            "one",
+            "short-link-fallback-sticker",
+            StickerSendRequest {
+                kind: StickerSendKind::Sticker,
+                thread_id: PEER.into(),
+                source: StickerSendSource::Saved { sticker_id },
+                quote: Some(short_target),
+            },
+        )
+        .unwrap();
+    let short_done = wait_job_done(&short_core, &short_job.id).await;
+    assert_eq!(short_done.state, "needs_review", "{short_done:?}");
+    assert!(
+        calls.load(Ordering::SeqCst) >= 1,
+        "expected short-link transport fallback when no long-link mailbox is registered"
+    );
+}
+
+#[tokio::test]
+async fn media_reply_refuses_announcement_and_invalid_create_time() {
+    let (_dir, core, _upstream) = managed_reply_core();
+    let announcement = seed_message_with_source(
+        &core,
+        PEER,
+        1,
+        "@All group notice",
+        "<msgsource><atuserlist>announcement@all</atuserlist></msgsource>",
+        QUOTED_CREATE_TIME,
+        "9000000000000000105",
+        "seed-announcement-target",
+    );
+    let zero_time = seed_message(
+        &core,
+        PEER,
+        1,
+        "zero create time",
+        0,
+        "9000000000000000106",
+        "seed-zero-time-target",
+    );
+    let overflow_time = seed_message(
+        &core,
+        PEER,
+        1,
+        "overflow create time",
+        i32::MAX as u64 + 1,
+        "9000000000000000107",
+        "seed-overflow-time-target",
+    );
+    let photo_src = core
+        .upload_source("one", "photo.png", "image/png", &png(32))
+        .unwrap();
+    let send_with = |key: &str, quote: QuoteSendReference| {
+        core.send_media(
+            "one",
+            key,
+            MediaSendRequest {
+                thread_id: PEER.into(),
+                kind: MediaKind::Image,
+                source_id: photo_src.id.clone(),
+                standard_source_id: None,
+                thumbnail_source_id: None,
+                play_seconds: None,
+                duration_ms: None,
+                video_quality: None,
+                image_quality: None,
+                quote: Some(quote),
+            },
+        )
+        .unwrap_err()
+    };
+
+    let err = send_with("refuse-announcement", announcement);
+    assert!(codes::UNSUPPORTED_QUOTE_TYPE.is_in(&err), "{err:#}");
+
+    let err = send_with("refuse-zero-time", zero_time);
+    assert!(codes::QUOTE_CONTENT_UNAVAILABLE.is_in(&err), "{err:#}");
+
+    let err = send_with("refuse-overflow-time", overflow_time);
+    assert!(codes::QUOTE_CONTENT_UNAVAILABLE.is_in(&err), "{err:#}");
 }
