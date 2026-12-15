@@ -143,7 +143,8 @@ impl Core {
     }
 
     /// Run `request` on the current session. A request `counted` holds a
-    /// scheduled renewal off until it ends.
+    /// scheduled renewal off until this future ends, so blocking work it
+    /// leaves running after its caller drops it is no longer counted.
     async fn fenced_request<T, F, Fut>(
         self: &Arc<Self>,
         account: &str,
@@ -158,7 +159,10 @@ impl Core {
         let (fence, _under_way) = {
             let _guard = self.lock_account(account).await?;
             let fence = self.session_fence(account)?;
-            (fence, counted.then(|| self.session_renewal.request_started(account)))
+            (
+                fence,
+                counted.then(|| self.session_renewal.request_started(account)),
+            )
         };
         match request(fence.clone()).await {
             Err(error) if authentication_required(&error) => {

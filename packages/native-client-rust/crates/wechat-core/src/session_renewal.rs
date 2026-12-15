@@ -163,9 +163,12 @@ impl WorkerRenewal {
     }
 }
 
-/// Gates held while a scheduled renewal replaces the session's keys, so that
-/// no send, media job or other change starts on the old keys meanwhile.
-type Quiet = Vec<tokio::sync::OwnedMutexGuard<()>>;
+/// What a scheduled renewal holds while it replaces the session's keys, so
+/// that no send, media job, download or other change starts on the old keys.
+struct Quiet {
+    _gates: Vec<tokio::sync::OwnedMutexGuard<()>>,
+    _downloads: Option<tokio::sync::OwnedSemaphorePermit>,
+}
 
 impl Core {
     /// The interval [`Core::configure_session_renewal`] starts with.
@@ -281,7 +284,7 @@ impl Core {
         let _guard = self.lock_account(account).await?;
         let now = self.now_unix();
         let recheck = now.saturating_add(RECHECK_SECS);
-        if self.store.runtime(account, "desired")?.as_deref() != Some(b"connected") {
+        if !self.wants_connection(account)? {
             return Ok(ScheduleCheck::Wait { at: recheck });
         }
         let fence = match self.session_fence(account) {
@@ -335,7 +338,7 @@ impl Core {
         }
         // A disconnect, a logout or a login during the round trip replaced
         // this session, and the schedule with it.
-        if self.store.runtime(account, "desired")?.as_deref() != Some(b"connected")
+        if !self.wants_connection(account)?
             || self.session_fence(account).ok().as_ref() != Some(&fence)
         {
             return Ok(ScheduleCheck::Wait { at: recheck });
@@ -363,10 +366,16 @@ impl Core {
         })
     }
 
+    /// Whether the account is meant to be connected.
+    fn wants_connection(&self, account: &str) -> Result<bool> {
+        Ok(self.store.runtime(account, "desired")?.as_deref() == Some(b"connected"))
+    }
+
     /// Take, without waiting, the gates of the account's sends, media jobs
     /// and other changes (Moments posts, Favorites, group and contact
-    /// changes, transfers, forwards, sync replay); `None` when one is held. A
-    /// kind of change that has not run since start-up has no gate yet.
+    /// changes, transfers, forwards, sync replay) and all its download
+    /// permits; `None` when one is held. A kind of change that has not run
+    /// since start-up has no gate yet.
     fn quiet_account(&self, account: &str) -> Result<Option<Quiet>> {
         let mut gates = vec![self.text_send_gate(account)?, self.media_gate(account)?];
         gates.extend(
@@ -384,7 +393,23 @@ impl Core {
             };
             held.push(guard);
         }
-        Ok(Some(held))
+        let downloads = self
+            .media_downloads
+            .lock()
+            .map_err(|_| anyhow::anyhow!("media manager unavailable"))?
+            .get(account)
+            .cloned();
+        let downloads = match downloads {
+            Some(limit) => match limit.try_acquire_many_owned(ACCOUNT_DOWNLOADS) {
+                Ok(permits) => Some(permits),
+                Err(_) => return Ok(None),
+            },
+            None => None,
+        };
+        Ok(Some(Quiet {
+            _gates: held,
+            _downloads: downloads,
+        }))
     }
 }
 

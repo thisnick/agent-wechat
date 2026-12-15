@@ -385,6 +385,46 @@ async fn a_call_puts_the_renewal_off() {
 }
 
 #[tokio::test]
+async fn a_ringing_call_puts_the_renewal_off() {
+    let lab = lab(Reply::NewSession);
+    lab.at(LOGIN + DAY);
+    let authority = lab.core.cached_call_authority("one").unwrap();
+    lab.core
+        .call_service("one")
+        .unwrap()
+        .offer(
+            authority.authority().clone(),
+            "synthetic-call".into(),
+            "synthetic_peer".into(),
+            Duration::from_secs(60),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        lab.check().await,
+        ScheduleCheck::Busy {
+            at: LOGIN + DAY + MINUTE
+        }
+    );
+    assert_eq!(lab.calls(), 0);
+}
+
+#[tokio::test]
+async fn a_download_under_way_puts_the_renewal_off() {
+    let lab = lab(Reply::NewSession);
+    lab.at(LOGIN + DAY);
+    let download = lab.core.download_permit("one").await.unwrap();
+    assert_eq!(
+        lab.check().await,
+        ScheduleCheck::Busy {
+            at: LOGIN + DAY + MINUTE
+        }
+    );
+    drop(download);
+    assert!(matches!(lab.check().await, ScheduleCheck::Renewed { .. }));
+}
+
+#[tokio::test]
 async fn a_disconnect_during_the_renewal_is_no_failure() {
     let lab = lab(Reply::DisconnectedMeanwhile);
     lab.at(LOGIN + DAY);

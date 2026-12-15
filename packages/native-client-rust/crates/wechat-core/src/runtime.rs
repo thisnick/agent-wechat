@@ -119,6 +119,7 @@ use worker_loop::TickOutcome;
 
 // Limit how many commands the writer can apply without releasing the account lock.
 const SYNC_REPLAY_CHUNK_SIZE: usize = 8;
+const ACCOUNT_DOWNLOADS: u32 = 2; // Media downloads one account may run at once.
 
 fn contact_lookup_item(contact: &wechat_protocol::wire::ContactRecord) -> Value {
     let display_name = [contact.remark.as_deref(), contact.nickname.as_deref()]
@@ -610,7 +611,7 @@ impl Core {
             .cloned();
         if downloads
             .as_ref()
-            .is_some_and(|limit| limit.available_permits() != 2)
+            .is_some_and(|limit| limit.available_permits() != ACCOUNT_DOWNLOADS as usize)
         {
             bail!(codes::OPERATION_IN_PROGRESS);
         }
@@ -711,7 +712,7 @@ impl Core {
             .lock()
             .map_err(|_| anyhow::anyhow!("media manager unavailable"))?
             .entry(account.into())
-            .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(2)))
+            .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(ACCOUNT_DOWNLOADS as usize)))
             .clone();
         let account = semaphore.acquire_owned().await?;
         let global = self.media_download_limit.clone().acquire_owned().await?;
