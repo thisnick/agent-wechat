@@ -1,7 +1,7 @@
 ---
 title: 发送消息
 description: 发送文本、引用回复、@ 提醒和链接卡片，收款或退还转账，撤回你发出的消息，以及在朋友圈中发表、点赞或评论。
-sourceHash: "5e9ef64d9df6"
+sourceHash: "c259834c7047"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -33,6 +33,39 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 
 </TabItem>
 </Tabs>
+
+## 显示输入状态 \{#show-typing-status}
+
+在 1:1 个人聊天中，你可以在编写回复或录制语音时显示 **正在输入…**（`typing`）或 **正在说话…**（`recording`）。桌面应用会在你输入时自动发送该状态，并在你停顿、清空草稿或切换聊天时将其清除。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx chats typing CHAT_ID
+wx chats typing CHAT_ID --mode recording
+wx chats typing CHAT_ID --stop
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"active": true, "mode": "typing"}' \
+  "$WX/accounts/$ACCOUNT/threads/CHAT_ID/typing"
+```
+
+令牌需要 `send` 权限范围，无需 `Idempotency-Key`。编写时每隔几秒刷新一次；如需提前清除，请发送 `{"active": false}`。
+
+</TabItem>
+</Tabs>
+
+<Aside title="使用提示">
+- **仅限 1:1 个人聊天。** 微信不会为群聊、企业微信聊天、公众号或内置系统聊天签发输入状态凭证；对这些聊天的请求会返回 `delivered: false` 和 `status: "unsupported_thread"`。
+- **尽力而为。** 如果账号正在重新连接，或没有该联系人的凭证，请求仍会返回 HTTP `200` 和 `delivered: false`，因此绝不会阻塞消息发送。
+- **仅发出。** 微信只会把输入状态投递到手机客户端，不会投递到桌面会话，因此他人的输入状态不会显示。
+</Aside>
 
 ## 引用消息 \{#quote-a-message}
 
