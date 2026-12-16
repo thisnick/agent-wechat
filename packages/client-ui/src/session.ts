@@ -17,6 +17,7 @@ import {
 import { allMentionProblem, canMentionAll, mentionOptions, type MentionToken } from "./mentions.ts";
 import type { BrowserCache } from "./browser-cache.ts";
 import { HISTORY_TTL_MS, HistoryCache } from "./history-cache.ts";
+import { MEDIA_QUOTE_REFUSAL_CODES } from "./admission-errors.ts";
 import { t } from "./i18n.ts";
 import { messageSummary } from "./thread-preview.ts";
 import { canReply } from "./reply.ts";
@@ -1407,13 +1408,8 @@ export class HubSession {
         error instanceof NativeApiError &&
         !error.retryable &&
         [
-          "invalid_quote_reference",
+          ...MEDIA_QUOTE_REFUSAL_CODES,
           "invalid_quote_request",
-          "unsupported_quote_type",
-          "quote_target_unavailable",
-          "quote_target_mismatch",
-          "quote_target_ambiguous",
-          "quote_content_unavailable",
           "quote_sender_unavailable",
           "invalid_mentions",
           "invalid_mention_text",

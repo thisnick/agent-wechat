@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { NativeApiError, WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE } from "@agent-wechat/shared";
-import { isDefiniteAdmissionRefusal } from "../src/admission-errors.ts";
+import { isDefiniteAdmissionRefusal, isMediaQuoteRefusalCode, MEDIA_QUOTE_REFUSAL_CODES } from "../src/admission-errors.ts";
 import {
   buildMediaQuote,
   canQuoteMediaCapability,
@@ -9,7 +9,9 @@ import {
   clearCachedReplyQuote,
   isQuotableMediaAttachmentKind,
   planComposerReply,
+  removeReplyDraftIfMatches,
   shouldResetStickerSendKey,
+  shouldRestoreUnsentMediaReply,
   stickerAttemptQuoteMismatch,
 } from "../src/composer-reply.ts";
 import { HubSession, readableError } from "../src/session.ts";
@@ -289,6 +291,7 @@ test("sticker retry blocks when composer reply disagrees with bound attempt and 
   assert.equal(isDefiniteAdmissionRefusal(new NativeApiError(408, "request_timeout", false)), false);
   assert.equal(isDefiniteAdmissionRefusal(new NativeApiError(429, "rate_limited", false)), false);
   assert.equal(isDefiniteAdmissionRefusal(new NativeApiError(409, "idempotency_conflict", false)), false);
+  assert.equal(isDefiniteAdmissionRefusal(new NativeApiError(409, "idempotency_key_expired", false)), false);
   assert.equal(isDefiniteAdmissionRefusal(new NativeApiError(409, "operation_in_progress", false)), false);
   assert.equal(isDefiniteAdmissionRefusal(new NativeApiError(400, "bad_request", true)), false);
   assert.equal(isDefiniteAdmissionRefusal(new NativeApiError(500, "internal_error", false)), false);
@@ -297,6 +300,49 @@ test("sticker retry blocks when composer reply disagrees with bound attempt and 
   assert.equal(shouldResetStickerSendKey(new NativeApiError(409, "message_recalled", false), true), false);
   assert.equal(shouldResetStickerSendKey(new NativeApiError(500, "internal_error", true), false), false);
   assert.equal(readableError(new NativeApiError(409, "message_recalled", false)), "That message was recalled.");
+
+  // Media quote refusal codes include only quote-target errors from `quote_target` and `resolve_media_quote`.
+  assert.deepEqual([...MEDIA_QUOTE_REFUSAL_CODES].sort(), [
+    "invalid_quote_reference",
+    "message_recalled",
+    "quote_content_unavailable",
+    "quote_target_ambiguous",
+    "quote_target_mismatch",
+    "quote_target_unavailable",
+    "unsupported_quote_type",
+  ]);
+  for (const code of MEDIA_QUOTE_REFUSAL_CODES) assert.equal(isMediaQuoteRefusalCode(code), true, code);
+  for (const excluded of ["unsupported_quote_send_kind", "quote_sender_unavailable", "invalid_quote_request", "invalid_image", undefined]) {
+    assert.equal(isMediaQuoteRefusalCode(excluded), false, String(excluded));
+  }
+});
+
+test("shouldRestoreUnsentMediaReply and removeReplyDraftIfMatches guard reply restoration", () => {
+  const base = {
+    hadReply: true,
+    quoteSubmitted: false,
+    quoteRefused: false,
+    mounted: true,
+    sameTarget: true,
+    sameSession: true,
+    hasPendingQuote: false,
+    hasCurrentReply: false,
+  };
+  assert.equal(shouldRestoreUnsentMediaReply(base), true);
+  assert.equal(shouldRestoreUnsentMediaReply({ ...base, hadReply: false }), false);
+  assert.equal(shouldRestoreUnsentMediaReply({ ...base, quoteSubmitted: true }), false);
+  assert.equal(shouldRestoreUnsentMediaReply({ ...base, quoteRefused: true }), false);
+  assert.equal(shouldRestoreUnsentMediaReply({ ...base, mounted: false }), false);
+  assert.equal(shouldRestoreUnsentMediaReply({ ...base, sameTarget: false }), false);
+  assert.equal(shouldRestoreUnsentMediaReply({ ...base, sameSession: false }), false);
+  assert.equal(shouldRestoreUnsentMediaReply({ ...base, hasPendingQuote: true }), false);
+  assert.equal(shouldRestoreUnsentMediaReply({ ...base, hasCurrentReply: true }), false);
+  assert.equal(shouldRestoreUnsentMediaReply({ ...base, hasComposerDraft: true }), false);
+
+  const msgA = { id: "msg-a" };
+  const replies = { "acc:mei": msgA };
+  assert.equal(removeReplyDraftIfMatches(replies, "acc:mei", "msg-b"), replies);
+  assert.deepEqual(removeReplyDraftIfMatches(replies, "acc:mei", "msg-a"), {});
 });
 
 test("recalling a quoted original invalidates app quote-reply media without wiping photo/video/voice/sticker replies", async (t) => {

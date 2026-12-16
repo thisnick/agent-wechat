@@ -404,12 +404,17 @@ export const mediaReplyScenes = [
       await stageFiles(page, ["afternoon-walk.jpg"]);
       await expect(page.locator("button.send-btn")).toBeEnabled();
       await page.locator("button.send-btn").click();
+      // Reply is consumed immediately on Send while the pending media card carries the quote preview.
+      await expect(page.getByRole("region", { name: "Replying to message" })).toHaveCount(0);
       await expect(page.locator(".media-reply > .pending-quote")).toContainText("I booked the place near the station");
-      await expect(page.getByRole("region", { name: "Replying to message" })).toHaveCount(1);
+      // Sending text while the photo reply is still in flight must not repeat the quote.
+      await page.getByRole("textbox", { name: "Message" }).fill("Plain text while photo uploads");
+      await page.locator("button.send-btn").click();
+      await expect.poll(() => sentBodies.some((item) => item.text === "Plain text while photo uploads")).toBe(true);
+      expect(sentBodies.find((item) => item.text === "Plain text while photo uploads")?.quote).toBeUndefined();
       releaseSend();
       await expect.poll(() => sentBodies.filter((item) => item.kind === "image").length).toBe(1);
-      expect(sentBodies[0].quote?.messageId).toBe(world.booked);
-      await expect(page.getByRole("region", { name: "Replying to message" })).toHaveCount(0);
+      expect(sentBodies.find((item) => item.kind === "image")?.quote?.messageId).toBe(world.booked);
       await expect(page.locator(".message.own .media-reply > .quote-preview")).toContainText("I booked the place near the station");
 
       // 4. Replying with a Saved sticker sends `kind: "sticker"` with `quote` and clears the reply.

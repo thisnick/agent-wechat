@@ -36,6 +36,8 @@ export type PendingMediaQuote = {
   preview?: NativeThreadMessage;
 };
 
+export type MediaSendOutcome = { status: "submitted" } | { status: "failed_before_submission" } | { status: "refused"; code: string };
+
 export type PendingMedia = {
   key: string;
   threadId: string;
@@ -287,9 +289,9 @@ export class MediaOutbox {
     for (const active of this.sent.values()) if (active === url) return;
     URL.revokeObjectURL(url);
   }
-  /** Returns true when a hub send job was created (or may have been created on an uncertain error). */
-  async send(threadId: string, file: FileSource, kind: MediaKind, quality: SendQuality = "normal", reply?: PendingMediaQuote): Promise<boolean> {
-    if (this.controller.signal.aborted) return false;
+  /** Reports whether a hub send job was created (or became uncertain), failed before submission, or was definitively refused. */
+  async send(threadId: string, file: FileSource, kind: MediaKind, quality: SendQuality = "normal", reply?: PendingMediaQuote): Promise<MediaSendOutcome> {
+    if (this.controller.signal.aborted) return { status: "failed_before_submission" };
     if (!threadId || !["file", "image", "video", "voice"].includes(kind)) throw new Error("Choose a conversation and attachment type.");
     if (reply && kind !== "image" && kind !== "video" && kind !== "voice") throw new Error(t("session.unsupportedQuoteSendKind"));
     validateAttachmentSource(file, kind === "voice" ? "image" : (kind as "image" | "video" | "file"));
@@ -320,7 +322,7 @@ export class MediaOutbox {
         file.type || "application/octet-stream",
         AbortSignal.any([upload.signal, this.controller.signal]),
       );
-      if (upload.signal.aborted || this.controller.signal.aborted) return false;
+      if (upload.signal.aborted || this.controller.signal.aborted) return { status: "failed_before_submission" };
       this.update(key, { sourceId: source.id, stage: "submitting" });
       submitted = true;
       const job = await this.client.sendMedia(
@@ -340,9 +342,9 @@ export class MediaOutbox {
       );
       this.accept(key, job);
       void this.watch(key);
-      return true;
+      return { status: "submitted" };
     } catch (error) {
-      if (upload.signal.aborted) return false;
+      if (upload.signal.aborted) return { status: "failed_before_submission" };
       const definiteRefusal = submitted && isDefiniteAdmissionRefusal(error);
       const uncertain = submitted && !definiteRefusal;
       this.update(key, {
@@ -351,20 +353,21 @@ export class MediaOutbox {
         ...(definiteRefusal ? { sourceId: undefined } : {}),
         error: readableError(error),
       });
-      return uncertain;
+      if (definiteRefusal && error instanceof NativeApiError) return { status: "refused", code: error.code };
+      return uncertain ? { status: "submitted" } : { status: "failed_before_submission" };
     } finally {
       this.uploads.delete(key);
     }
   }
-  /** Returns true when a hub batch send job was created (or may have been created on an uncertain error). */
+  /** Reports whether a hub batch send job was created (or became uncertain), failed before submission, or was definitively refused. */
   async sendBatch(
     threadId: string,
     items: readonly { file: FileSource; kind: "image" | "video" }[],
     quality: SendQuality = "normal",
     asSet = true,
     reply?: PendingMediaQuote,
-  ): Promise<boolean> {
-    if (this.controller.signal.aborted) return false;
+  ): Promise<MediaSendOutcome> {
+    if (this.controller.signal.aborted) return { status: "failed_before_submission" };
     const minItems = asSet ? 3 : 2;
     if (!threadId || items.length < minItems || items.length > 99) {
       throw new Error("Choose a conversation and valid photo/video set.");
@@ -417,7 +420,7 @@ export class MediaOutbox {
           file.type || "application/octet-stream",
           AbortSignal.any([upload.signal, this.controller.signal]),
         );
-        if (upload.signal.aborted || this.controller.signal.aborted) return false;
+        if (upload.signal.aborted || this.controller.signal.aborted) return { status: "failed_before_submission" };
         updatedItems[index] = { ...updatedItems[index], sourceId: source.id };
         requestItems.push({
           kind,
@@ -446,9 +449,9 @@ export class MediaOutbox {
       );
       this.accept(key, job);
       void this.watch(key);
-      return true;
+      return { status: "submitted" };
     } catch (error) {
-      if (upload.signal.aborted) return false;
+      if (upload.signal.aborted) return { status: "failed_before_submission" };
       const definiteRefusal = submitted && isDefiniteAdmissionRefusal(error);
       const uncertain = submitted && !definiteRefusal;
       this.update(key, {
@@ -457,7 +460,8 @@ export class MediaOutbox {
         ...(definiteRefusal ? { sourceId: undefined } : {}),
         error: readableError(error),
       });
-      return uncertain;
+      if (definiteRefusal && error instanceof NativeApiError) return { status: "refused", code: error.code };
+      return uncertain ? { status: "submitted" } : { status: "failed_before_submission" };
     } finally {
       this.uploads.delete(key);
     }
