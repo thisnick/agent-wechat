@@ -3528,12 +3528,12 @@
         "oneOf": [
           {
             "const": "standard",
-            "description": "Offer a compressed standard copy and thumbnail without an original.",
+            "description": "Send only a standard copy and thumbnail, as the official clients send a photo without\n\"Full Image\". No original is uploaded.",
             "type": "string"
           },
           {
             "const": "original",
-            "description": "Send a JPEG source unchanged as the original copy, or convert another format to JPEG at\nits full resolution.",
+            "description": "Also send the original: a JPEG or PNG source unchanged, or another format converted to a\nJPEG at its full resolution.",
             "type": "string"
           }
         ]

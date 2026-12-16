@@ -1273,6 +1273,10 @@ field wechat_protocol::media::PreparedImageUpload::original | wechat_protocol::m
 field wechat_protocol::media::PreparedImageUpload::standard | wechat_protocol::media::PreparedVariant | MISSING DOC
 field wechat_protocol::media::PreparedImageUpload::thumbnail | wechat_protocol::media::PreparedVariant | MISSING DOC
 field wechat_protocol::media::PreparedImageUpload::width | u32 | MISSING DOC
+field wechat_protocol::media::PreparedStandardImageUpload::height | u32 | Height of the standard copy in pixels.
+field wechat_protocol::media::PreparedStandardImageUpload::standard | wechat_protocol::media::PreparedUpload | The standard copy, a JPEG or PNG.
+field wechat_protocol::media::PreparedStandardImageUpload::thumbnail | wechat_protocol::media::PreparedVariant | The thumbnail, a JPEG encrypted with the standard copy's key.
+field wechat_protocol::media::PreparedStandardImageUpload::width | u32 | Width of the standard copy in pixels.
 field wechat_protocol::media::PreparedUpload::aes_key | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::media::PreparedUpload::destination | alloc::string::String | MISSING DOC
 field wechat_protocol::media::PreparedUpload::encrypted | alloc::vec::Vec<u8> | MISSING DOC
@@ -2684,6 +2688,8 @@ fn wechat_protocol::media::CdnClient::upload_image_with_progress_async | async f
 fn wechat_protocol::media::CdnClient::upload_large_file_from_source_with_progress_async | async fn(&self, prepared: &wechat_protocol::media::upload_source::PreparedAsyncUpload, task_id: u64, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<wechat_protocol::media::UploadedMedia> | Asynchronously upload one large ordinary file streamed from a [`PreparedAsyncUpload`] without buffering the full ciphertext in memory.
 fn wechat_protocol::media::CdnClient::upload_large_file_with_progress_async | async fn(&self, prepared: &wechat_protocol::media::PreparedUpload, task_id: u64, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<wechat_protocol::media::UploadedMedia> | Asynchronously upload one large ordinary file using previously persisted source/key material and a pluggable [`HttpTransport`] and [`Clock`].
 fn wechat_protocol::media::CdnClient::upload_source_with_progress_async | async fn(&self, prepared: &wechat_protocol::media::upload_source::PreparedAsyncUpload, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<wechat_protocol::media::UploadedMedia> | Asynchronously upload an object streamed from a [`PreparedAsyncUpload`] in steps without buffering the full ciphertext in memory.
+fn wechat_protocol::media::CdnClient::upload_standard_image_async | async fn(&self, p: &wechat_protocol::media::PreparedStandardImageUpload, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock) -> anyhow::Result<wechat_protocol::media::UploadedImage> | Asynchronously upload an image without an original: its standard copy and thumbnail.
+fn wechat_protocol::media::CdnClient::upload_standard_image_with_progress_async | async fn(&self, p: &wechat_protocol::media::PreparedStandardImageUpload, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<wechat_protocol::media::UploadedImage> | Asynchronously upload an image without an original while reporting cumulative encrypted standard-copy bytes sent.
 fn wechat_protocol::media::CdnClient::upload_video_async | async fn(&self, p: &wechat_protocol::media::PreparedVideoUpload, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock) -> anyhow::Result<wechat_protocol::media::UploadedVideo> | Asynchronously upload a video's prepared playback and thumbnail copies using a pluggable [`HttpTransport`] and [`Clock`].
 fn wechat_protocol::media::CdnClient::upload_video_original_from_source_with_progress_async | async fn(&self, prepared: &wechat_protocol::media::upload_source::PreparedAsyncUpload, task_id: u64, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<wechat_protocol::media::UploadedMedia> | Asynchronously upload an unmodified original video streamed from a [`PreparedAsyncUpload`].
 fn wechat_protocol::media::CdnClient::upload_video_original_with_progress_async | async fn(&self, prepared: &wechat_protocol::media::PreparedUpload, task_id: u64, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<wechat_protocol::media::UploadedMedia> | Asynchronously upload an unmodified original video as a separate type-4 object using a pluggable [`HttpTransport`] and [`Clock`].
@@ -2702,8 +2708,10 @@ fn wechat_protocol::media::PreparedAsyncUpload::encrypted_len | fn(&self) -> usi
 fn wechat_protocol::media::PreparedAsyncUpload::from_file | #[cfg(not(target_arch = \"wasm32\"))] fn(file: std::fs::File, length: u64, md5: &str, sha256: &str, kind: wechat_protocol::media::MediaQuality, file_name: &str, destination: &str, key: &[u8], file_key: &str) -> anyhow::Result<Self> | Prepare an upload read from a private `file` through [`FileUploadSource`]. `length`, `md5` and `sha256` describe the file; the caller computed them while writing it. A file of another length is refused now, and changed bytes before the final block is sent.
 fn wechat_protocol::media::PreparedAsyncUpload::new | fn(source: alloc::sync::Arc<dyn wechat_protocol::media::upload_source::AsyncUploadSource>, length: u64, md5: &str, sha256: &str, kind: wechat_protocol::media::MediaQuality, file_name: &str, destination: &str, key: &[u8], file_key: &str) -> anyhow::Result<Self> | Prepare an upload backed by `source`. `length`, `md5`, and `sha256` describe the immutable plaintext; changed bytes are rejected before the final block is emitted.
 fn wechat_protocol::media::PreparedAsyncUpload::to_memory | async fn(&self) -> anyhow::Result<wechat_protocol::media::PreparedUpload> | Materialize the whole upload into memory while checking its digests.
-fn wechat_protocol::media::PreparedImageUpload::prepare | fn(original: &[u8], standard: &[u8], thumbnail: &[u8], file_name: &str, destination: &str) -> anyhow::Result<Self> | Supplied variants must be independent real JPEGs. This function decodes them fully but does not resize or invent an unsupplied representation.
-fn wechat_protocol::media::PreparedImageUpload::with_material | fn(original: &[u8], standard: &[u8], thumbnail: &[u8], file_name: &str, destination: &str, key: &[u8], file_key: &str) -> anyhow::Result<Self> | MISSING DOC
+fn wechat_protocol::media::PreparedImageUpload::prepare | fn(original: &[u8], standard: &[u8], thumbnail: &[u8], file_name: &str, destination: &str) -> anyhow::Result<Self> | Supplied copies must be independent real images. This function checks them but does not resize or invent an unsupplied representation.
+fn wechat_protocol::media::PreparedImageUpload::with_material | fn(original: &[u8], standard: &[u8], thumbnail: &[u8], file_name: &str, destination: &str, key: &[u8], file_key: &str) -> anyhow::Result<Self> | Rebuild exactly the same encrypted upload from the copies and durable upload material. The original and standard copies may be JPEG or PNG; the thumbnail is a JPEG.
+fn wechat_protocol::media::PreparedStandardImageUpload::prepare | fn(standard: &[u8], thumbnail: &[u8], file_name: &str, destination: &str) -> anyhow::Result<Self> | [`Self::with_material`] with new random upload material.
+fn wechat_protocol::media::PreparedStandardImageUpload::with_material | fn(standard: &[u8], thumbnail: &[u8], file_name: &str, destination: &str, key: &[u8], file_key: &str) -> anyhow::Result<Self> | Rebuild exactly the same encrypted upload from the copies and durable upload material. The standard copy may be a JPEG or PNG; the thumbnail is a JPEG.
 fn wechat_protocol::media::PreparedUpload::prepare | fn(raw: &[u8], kind: wechat_protocol::media::MediaQuality, file_name: &str, destination: &str) -> anyhow::Result<Self> | Generate independent upload material. Persist either this result or the source bytes and its key/file-key before the first upload request.
 fn wechat_protocol::media::PreparedUpload::with_material | fn(raw: &[u8], kind: wechat_protocol::media::MediaQuality, file_name: &str, destination: &str, key: &[u8], file_key: &str) -> anyhow::Result<Self> | Rebuild exactly the same encrypted upload from durable owned source bytes.
 fn wechat_protocol::media::PreparedVideoUpload::prepare | fn(video: &[u8], thumbnail: &[u8], file_name: &str, destination: &str) -> anyhow::Result<Self> | MISSING DOC
@@ -3222,6 +3230,7 @@ impl core::clone::Clone for wechat_protocol::media::MediaDescriptor | impl | -
 impl core::clone::Clone for wechat_protocol::media::MediaQuality | impl | -
 impl core::clone::Clone for wechat_protocol::media::PreparedAsyncUpload | impl | -
 impl core::clone::Clone for wechat_protocol::media::PreparedImageUpload | impl | -
+impl core::clone::Clone for wechat_protocol::media::PreparedStandardImageUpload | impl | -
 impl core::clone::Clone for wechat_protocol::media::PreparedUpload | impl | -
 impl core::clone::Clone for wechat_protocol::media::PreparedVariant | impl | -
 impl core::clone::Clone for wechat_protocol::media::PreparedVideoUpload | impl | -
@@ -4701,6 +4710,7 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::media::CdnLocation | 
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media::MediaDescriptor | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media::MediaQuality | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media::PreparedImageUpload | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::media::PreparedStandardImageUpload | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media::PreparedUpload | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media::PreparedVariant | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media::PreparedVideoUpload | impl<'de> | -
@@ -4881,6 +4891,7 @@ impl serde_core::ser::Serialize for wechat_protocol::media::CdnLocation | impl |
 impl serde_core::ser::Serialize for wechat_protocol::media::MediaDescriptor | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::MediaQuality | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::PreparedImageUpload | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::media::PreparedStandardImageUpload | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::PreparedUpload | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::PreparedVariant | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::PreparedVideoUpload | impl | -
@@ -5212,9 +5223,10 @@ struct wechat_protocol::media::FileUploadSource | #[cfg(not(target_arch = \"wasm
 struct wechat_protocol::media::LargeFileUploadFailure | struct { public fields } | Where a large-file CDN upload stopped and why. It is attached to the upload's error and holds only fixed values: no server text, addresses, keys or file data.
 struct wechat_protocol::media::MediaDescriptor | struct { public fields } | MISSING DOC
 struct wechat_protocol::media::PreparedAsyncUpload | struct { private fields } | One object ready to upload from an [`AsyncUploadSource`]. Plaintext is read in steps as each ciphertext chunk is sent; its length, MD5, and SHA-256 are verified incrementally, and the final block is emitted only when every byte matched the expected digests. Persist the key and file key before the first upload request, as for [`PreparedUpload`].
-struct wechat_protocol::media::PreparedImageUpload | struct { public fields } | MISSING DOC
+struct wechat_protocol::media::PreparedImageUpload | struct { public fields } | An image to send with an original: the original, its standard copy and its thumbnail.
+struct wechat_protocol::media::PreparedStandardImageUpload | struct { public fields } | An image to send without an original: its standard copy, which the upload carries as `filetype` 2, and its thumbnail.
 struct wechat_protocol::media::PreparedUpload | struct { public fields } | MISSING DOC
-struct wechat_protocol::media::PreparedVariant | struct { public fields } | MISSING DOC
+struct wechat_protocol::media::PreparedVariant | struct { public fields } | One copy of an image carried inside the upload of another: a standard copy or thumbnail.
 struct wechat_protocol::media::PreparedVideoUpload | struct { public fields } | MISSING DOC
 struct wechat_protocol::media::RangeUnsupported | struct { private fields } | The remote CDN rejected an out-of-order byte range request, so callers should fall back to downloading the complete object.
 struct wechat_protocol::media::SourceEvidence | struct { public fields } | How an optional reply value relates to the selected message tuple and to the bytes actually delivered. Values are compared, never retained.

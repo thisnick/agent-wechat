@@ -47,6 +47,13 @@ impl MediaTransport for RecordingCdn {
     fn upload_image(&self, _: &PreparedImageUpload, _: Progress<'_>) -> Result<UploadedImage> {
         unreachable!("a record item is uploaded as plain objects")
     }
+    fn upload_standard_image(
+        &self,
+        _: &wechat_protocol::media::PreparedStandardImageUpload,
+        _: Progress<'_>,
+    ) -> Result<UploadedImage> {
+        unreachable!("a record item is uploaded as plain objects")
+    }
     fn upload_video(&self, _: &PreparedVideoUpload, _: Progress<'_>) -> Result<UploadedVideo> {
         unreachable!("a record item is uploaded as plain objects")
     }

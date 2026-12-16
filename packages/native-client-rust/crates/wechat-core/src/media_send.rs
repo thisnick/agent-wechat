@@ -372,45 +372,32 @@ impl Core {
                 .map(|s| self.source_bytes(account, s))
                 .transpose()?
                 .map(|v| v.1);
-            let sizing = ImageVariantSizing::DownscaleOnly;
+            let sizing = ImageVariantSizing::Official;
             let quality = plan.request.image_quality.unwrap_or_default();
             let bytes = source_file.read_bounded(MediaKind::Image.max_source_bytes())?;
-            let (original, standard, thumbnail) =
-                image_variants(&bytes, standard, thumb, sizing, quality)?;
-            let prepared = PreparedImageUpload::with_material(
-                &original,
-                &standard,
-                &thumbnail,
-                &source.name,
-                &plan.request.thread_id,
-                &material.key,
-                &material.file_key,
-            )?;
+            let copies = image_variants(&bytes, standard, thumb, sizing, quality)?;
+            let prepared =
+                ImageUploadCopies::new(&copies, &source.name, &plan.request.thread_id, material)?;
             let mut row = self.store.media_job(account, id)?;
-            let (main, width, height, hash_field) = if quality == ImageSendQuality::Original {
-                (
-                    &original,
-                    prepared.width,
-                    prepared.height,
+            let (main, (width, height), hash_field) = match &copies.original {
+                Some(original) => (
+                    original,
+                    prepared.original_dimensions(),
                     "sentOriginalSha256",
-                )
-            } else {
-                (
-                    &standard,
-                    prepared.standard.width,
-                    prepared.standard.height,
+                ),
+                None => (
+                    &copies.standard,
+                    prepared.standard_dimensions(),
                     "sentStandardSha256",
-                )
+                ),
             };
-            let mut preparation = json!({"sourceSha256":source.sha256,"sourcePreserved":*main==bytes,"width":width,"height":height,"originalAdvertised":quality == ImageSendQuality::Original});
+            let mut preparation = json!({"sourceSha256":source.sha256,"sourcePreserved":*main==bytes,"width":width,"height":height,"originalAdvertised":copies.original.is_some()});
             preparation[hash_field] = digest(main).into();
             row.data["result"]["imagePreparation"] = preparation;
             self.store.save_media_job(account, &row)?;
             self.phase_media(account, id, "uploading")?;
             let fence = self.media_authorization_fence(account)?;
-            let uploaded = cdn_transfer(permit, self, account, || {
-                cdn.upload_image(&prepared, &callback)
-            })?;
+            let uploaded = cdn_transfer(permit, self, account, || prepared.upload(cdn, &callback))?;
             plan.uploaded_image = Some(ImageUploadReceipt::new(uploaded, quality)?);
             plan.image_variant_sizing = sizing;
             // Retain accepted CDN objects before a late cancellation or logout check.
@@ -693,3 +680,63 @@ impl Core {
 #[cfg(test)]
 #[path = "media_send_tests.rs"]
 pub(super) mod tests;
+
+/// An image's copies ready to upload: with an original, or, as the official clients send a
+/// photo without "Full Image", only its standard copy and thumbnail.
+enum ImageUploadCopies {
+    WithOriginal(PreparedImageUpload),
+    Standard(wechat_protocol::media::PreparedStandardImageUpload),
+}
+impl ImageUploadCopies {
+    fn new(
+        copies: &images::ImageCopies,
+        name: &str,
+        thread_id: &str,
+        material: &UploadMaterial,
+    ) -> Result<Self> {
+        let (key, file_key) = (&material.key, &material.file_key);
+        Ok(match &copies.original {
+            Some(original) => Self::WithOriginal(PreparedImageUpload::with_material(
+                original,
+                &copies.standard,
+                &copies.thumbnail,
+                name,
+                thread_id,
+                key,
+                file_key,
+            )?),
+            None => Self::Standard(
+                wechat_protocol::media::PreparedStandardImageUpload::with_material(
+                    &copies.standard,
+                    &copies.thumbnail,
+                    name,
+                    thread_id,
+                    key,
+                    file_key,
+                )?,
+            ),
+        })
+    }
+    fn original_dimensions(&self) -> (u32, u32) {
+        match self {
+            Self::WithOriginal(p) => (p.width, p.height),
+            Self::Standard(p) => (p.width, p.height),
+        }
+    }
+    fn standard_dimensions(&self) -> (u32, u32) {
+        match self {
+            Self::WithOriginal(p) => (p.standard.width, p.standard.height),
+            Self::Standard(p) => (p.width, p.height),
+        }
+    }
+    fn upload(
+        &self,
+        cdn: &dyn crate::upstream::media::MediaTransport,
+        progress: crate::upstream::media::Progress<'_>,
+    ) -> Result<wechat_protocol::media::UploadedImage> {
+        match self {
+            Self::WithOriginal(p) => cdn.upload_image(p, progress),
+            Self::Standard(p) => cdn.upload_standard_image(p, progress),
+        }
+    }
+}

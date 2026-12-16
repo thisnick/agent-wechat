@@ -119,6 +119,13 @@ impl MediaTransport for MockCdn {
     ) -> Result<UploadedImage> {
         bail!("unexpected upload_image")
     }
+    fn upload_standard_image(
+        &self,
+        _: &wechat_protocol::media::PreparedStandardImageUpload,
+        _: crate::upstream::media::Progress<'_>,
+    ) -> Result<UploadedImage> {
+        bail!("unexpected upload_standard_image")
+    }
 
     fn upload_video(
         &self,
