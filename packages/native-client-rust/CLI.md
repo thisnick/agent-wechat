@@ -376,3 +376,9 @@ The shared TypeScript wire types come from Rust contracts, including actual
 media serde types. Regenerate with `scripts/generate-types.sh`; CI rejects
 stale generated output. These checks do not establish compatibility with an
 arbitrary official client build or prove recipient playback.
+
+### Prepare a profile picture locally
+
+Use `wx accounts prepare-avatar source.png --fit pad --output preview.jpg` without a daemon. Inspect the private JPEG, then run `wx --account ACCOUNT_ID accounts set-avatar preview.jpg --confirm ACCOUNT_ID`. A valid in-policy square JPEG is sent byte-for-byte when no fit mode is given. Local preparation re-encodes and removes source metadata. Only the first frame is used for animated inputs. Transparency and padding use white.
+
+Non-square inputs require an explicit choice: pad, center, top/bottom (portrait), left/right (landscape), or X,Y,SIZE in pixels after orientation. Coordinates start at the top left. The source limit is 32 MiB and 32 megapixels. Preparation fits within 2048 pixels and 256 KiB by default. Set lower limits with --edge and --max-kib.

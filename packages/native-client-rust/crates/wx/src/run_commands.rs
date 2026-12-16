@@ -3,6 +3,8 @@
 
 #[path = "avatar_cli.rs"]
 mod avatar_cli;
+#[path = "avatar_fit.rs"]
+pub(crate) mod avatar_fit;
 use super::run_startup::Session;
 use super::*;
 
@@ -121,8 +123,9 @@ async fn accounts(
     let r = &session.r;
     Ok(match command {
         AccountCommand::Avatar { output } => avatar_cli::backup(r, &output).await?,
-        AccountCommand::SetAvatar { file, confirm } => {
-            avatar_cli::upload(r, &file, &confirm).await?
+        AccountCommand::PrepareAvatar { .. } => bail!("prepare-avatar is local only"),
+        AccountCommand::SetAvatar { file, confirm, fit } => {
+            avatar_cli::upload(r, &file, &confirm, fit.as_deref()).await?
         }
         AccountCommand::List => r.get("v1/accounts").await?,
         AccountCommand::Create { id, alias } => {

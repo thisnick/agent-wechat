@@ -9,10 +9,26 @@ pub(crate) enum AccountCommand {
         #[arg(long)]
         output: PathBuf,
     },
+    /// Prepare a private JPEG locally for inspection, without changing an account.
+    PrepareAvatar {
+        file: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+        /// For non-square inputs choose pad, center, top, bottom, left, right or X,Y,SIZE.
+        #[arg(long)]
+        fit: Option<String>,
+        #[arg(long, default_value_t = 2048)]
+        edge: u32,
+        #[arg(long, default_value_t = 256)]
+        max_kib: u32,
+    },
     /// Update the signed-in account's profile picture (admin).
     SetAvatar {
-        /// Private square JPEG file, up to 256 KiB and 2048 pixels.
+        /// Private input file. Non-JPEG inputs are converted to a still JPEG on white.
         file: PathBuf,
+        /// For non-square inputs choose pad, center, top, bottom, left, right or X,Y,SIZE.
+        #[arg(long)]
+        fit: Option<String>,
         /// Repeat the selected account ID to confirm a real profile change.
         #[arg(long)]
         confirm: String,

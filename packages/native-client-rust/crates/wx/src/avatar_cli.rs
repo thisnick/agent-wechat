@@ -22,12 +22,17 @@ pub(super) async fn backup(r: &Remote, output: &Path) -> Result<Value> {
     )
 }
 
-pub(super) async fn upload(r: &Remote, file: &Path, confirm: &str) -> Result<Value> {
+pub(super) async fn upload(
+    r: &Remote,
+    file: &Path,
+    confirm: &str,
+    fit: Option<&str>,
+) -> Result<Value> {
     anyhow::ensure!(
         r.account.as_deref() == Some(confirm) && !confirm.is_empty(),
         "confirm the selected account ID"
     );
-    let jpeg = private_input(file, Core::MAX_OWN_AVATAR_BYTES as u64)?;
+    let jpeg = avatar_fit::for_upload(file, fit)?;
     anyhow::ensure!(
         Core::valid_own_avatar(&jpeg),
         "expected a square JPEG up to 2048 pixels and 256 KiB"
