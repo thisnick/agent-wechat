@@ -138,7 +138,7 @@ const wechat_protocol::openim::RESOURCE_CGI | (u16, &str) | CGI and path of the 
 const wechat_protocol::openim::SYNC_CGI | (u16, &str) | CGI and path of the selector-driven WeCom sync.
 const wechat_protocol::openim::VERIFICATION_REQUIRED | i32 | The 667 code that asks for a verification request (CGI 243) instead.
 const wechat_protocol::openim::VERIFY_CGI | (u16, &str) | CGI and path of the verification request with a greeting.
-const wechat_protocol::own_profile::AVATAR_UPLOAD_CHUNK_BYTES | usize | Standard chunk size for direct `uploadhdheadimg` uploads (256 KiB).
+const wechat_protocol::own_profile::AVATAR_UPLOAD_CHUNK_BYTES | usize | Maximum chunk size for direct `uploadhdheadimg` uploads (256 KiB; `NativeClient::upload_own_avatar` steps down to 60 KiB or 8 KiB if the first chunk is rejected).
 const wechat_protocol::own_profile::GET_PROFILE_CGI | u16 | CGI number of `getprofile`.
 const wechat_protocol::own_profile::GET_PROFILE_PATH | &str | Path of `getprofile`.
 const wechat_protocol::own_profile::MAX_AVATAR_UPLOAD_BYTES | usize | Maximum encoded avatar payload accepted for upload (10 MiB).
