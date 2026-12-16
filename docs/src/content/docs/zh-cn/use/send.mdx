@@ -1,7 +1,7 @@
 ---
 title: 发送消息
 description: 发送文本、引用回复、@ 提醒和链接卡片，收款或退还转账，撤回你发出的消息，以及在朋友圈中发表、点赞或评论。
-sourceHash: "c259834c7047"
+sourceHash: "6ef5c1c39da2"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -78,17 +78,23 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json
    wx messages list CHAT_ID --json
    ```
 
-2. 使用两个引用参数发送回复：
+2. 使用两个引用参数发送回复（适用于 `--text`、`--image`、`--video`、`--voice` 以及多项照片/视频发送）：
 
    ```bash
    wx messages send CHAT_ID --text "Agreed" \
      --quote-message-id MESSAGE_ID --quote-server-id SERVER_ID --detach
+   wx messages send CHAT_ID --image ./photo.jpg \
+     --quote-message-id MESSAGE_ID --quote-server-id SERVER_ID --wait 3600
+   wx messages send CHAT_ID --voice ./note.wav \
+     --quote-message-id MESSAGE_ID --quote-server-id SERVER_ID --wait 300
    ```
+
+   表情使用 `wx stickers send` 的相同参数。发送多张照片或视频时，或音频超过 60 秒被拆分为多条语音时，只有第一项会带上回复。
 
 </TabItem>
 <TabItem label="HTTP API">
 
-从 `GET /threads/{id}/messages` 中复制 `id` 和 `serverId`，然后放入 `quote` 对象中一起发送：
+从 `GET /threads/{id}/messages` 中复制 `id` 和 `serverId`，然后在 `text`、`image`、`video`、`voice`、`media_batch` 或 `sticker` 发送的 `quote` 对象中一起发送：
 
 ```bash
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
@@ -98,12 +104,12 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
   "$WX/accounts/$ACCOUNT/sends"
 ```
 
-令牌需要 `read` 和 `send` 权限范围。
+令牌需要 `read` 和 `send` 权限范围。文件和其他发送类型不能携带 `quote`（会以 `unsupported_quote_send_kind` 失败）。在 `media_batch` 中，或音频超过 60 秒被拆分为多条语音时，只有第一项会带上回复。
 
 </TabItem>
 </Tabs>
 
-被引用的原消息必须保存在同一个聊天中。缺失、已撤回或不匹配的原消息会被拒绝。以下类型的消息可以被引用：
+被引用的原消息必须保存在同一个聊天中。缺失、已撤回或不匹配的原消息会被拒绝。对于文字回复，以下原消息类型可以被引用（照片、视频、语音和表情的回复可以指向聊天中任何已保存的非系统消息）：
 
 | 原消息 | 能否被引用 |
 | --- | --- |
