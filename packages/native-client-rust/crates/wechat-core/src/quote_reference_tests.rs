@@ -861,7 +861,8 @@ async fn quote_target_proves_the_chat_by_its_table_when_the_label_is_gone() {
         let resolved = core
             .resolve_quote("one", UNLISTED, "Reply", reference, "synthetic_self")
             .unwrap();
-        core.quote_target("one", UNLISTED, &resolved.target).unwrap();
+        core.quote_target("one", UNLISTED, &resolved.target)
+            .unwrap();
     }
     // The table proves only its own chat.
     let err = core.quote_target("one", OTHER_PEER, &target).unwrap_err();
