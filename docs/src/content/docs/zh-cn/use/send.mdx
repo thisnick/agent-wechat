@@ -1,7 +1,7 @@
 ---
 title: 发送消息
 description: 发送文本、引用回复、@ 提醒和链接卡片，收款或退还转账，撤回你发出的消息，以及在朋友圈中发表、点赞或评论。
-sourceHash: "6ef5c1c39da2"
+sourceHash: "dd7406f0421d"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -72,13 +72,13 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json
 <Tabs syncKey="client">
 <TabItem label="CLI">
 
-1. 复制你要回复的消息的 `id` 和 `serverId`：
+1. 复制你要回复的消息的 `id`、`serverId` 或两者：
 
    ```bash
    wx messages list CHAT_ID --json
    ```
 
-2. 使用两个引用参数发送回复（适用于 `--text`、`--image`、`--video`、`--voice` 以及多项照片/视频发送）：
+2. 使用 `--quote-message-id`、`--quote-server-id` 或两者发送回复（两者同时提供时会校验已保存的消息是否仍然具有该服务器 ID）。适用于 `--text`、`--image`、`--video`、`--voice` 以及多项照片/视频发送：
 
    ```bash
    wx messages send CHAT_ID --text "Agreed" \
@@ -94,7 +94,7 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json
 </TabItem>
 <TabItem label="HTTP API">
 
-从 `GET /threads/{id}/messages` 中复制 `id` 和 `serverId`，然后在 `text`、`image`、`video`、`voice`、`media_batch` 或 `sticker` 发送的 `quote` 对象中一起发送：
+从 `GET /threads/{id}/messages` 中复制 `id`、`serverId` 或两者，然后在 `text`、`image`、`video`、`voice`、`media_batch` 或 `sticker` 发送的 `quote` 对象中传入 `messageId`、`serverId` 或两者（两者同时提供时会进行交叉校验）：
 
 ```bash
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
