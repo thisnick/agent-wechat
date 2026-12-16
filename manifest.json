@@ -1,0 +1,22 @@
+[
+  {
+    "name": "chat-font-size",
+    "description": "Adjusting chat font size in Settings yields the dialog for a live peek-through preview and persists across chats and reloads.",
+    "viewport": "desktop",
+    "seconds": 21.9,
+    "chapters": [
+      {
+        "title": "Chat font size",
+        "at": 0.711
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "chat-font-size.gif",
+      "mp4": "chat-font-size.mp4",
+      "frames": "chat-font-size-frames.png"
+    },
+    "commit": "a9ce70609779b747ed1b37d9c0690aa13f8e0c36",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/49731713768"
+  }
+]
