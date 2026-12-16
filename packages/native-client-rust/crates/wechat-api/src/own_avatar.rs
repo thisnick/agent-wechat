@@ -75,6 +75,7 @@ pub(crate) struct OwnAvatarRequest {
 /// The server acknowledged every byte. Clients may still display a cached image.
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct OwnAvatarReceipt {
+    /// True when the server confirmed the final upload offset.
     accepted: bool,
 }
 

@@ -10679,9 +10679,22 @@
         ],
         "type": "object"
       },
+      "OwnAvatarReceipt": {
+        "description": "The server acknowledged every byte. Clients may still display a cached image.",
+        "properties": {
+          "accepted": {
+            "description": "True when the server confirmed the final upload offset.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accepted"
+        ],
+        "type": "object"
+      },
       "OwnAvatarRequest": {
         "additionalProperties": false,
-        "description": "A single opt-in profile update for the currently authenticated account.",
+        "description": "A profile picture update for the currently authenticated account.",
         "properties": {
           "jpeg": {
             "description": "Square JPEG as standard base64, at most 256 KiB decoded.",
@@ -21128,8 +21141,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {},
-                "x-agent-wechat-untyped": true
+                "schema": {
+                  "$ref": "#/components/schemas/OwnAvatarReceipt"
+                }
               }
             },
             "description": "Success."
@@ -21148,7 +21162,7 @@
             ]
           }
         ],
-        "summary": "Try one explicitly enabled self-avatar update. Never retry an unconfirmed write.",
+        "summary": "Update the signed-in account’s profile picture. Never retry an unconfirmed write.",
         "tags": [
           "accounts"
         ]
