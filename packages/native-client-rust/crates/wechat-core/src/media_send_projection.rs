@@ -13,30 +13,22 @@ type ExpectedAsset = (
     &'static str,
 );
 
-/// Converts a send plan's wire media group to its profile representation, keeping `<media_expire_at>`.
-pub(super) fn projected_media_group(
-    group: Option<wechat_protocol::media_send::MediaGroup>,
-) -> Result<Option<wechat_profile::MediaGroup>> {
-    group
-        .map(|g| {
-            let projected = wechat_profile::MediaGroup::new(g.id().to_string(), g.count(), 1)?;
-            Ok(match g.media_expire_at() {
-                Some(at) => projected.with_media_expire_at(at),
-                None => projected,
-            })
-        })
-        .transpose()
-}
-
 /// The XML message type, content and summary that record an accepted image,
-/// file or video send in the profile. A photo or video sent in `group` holds
-/// the group's `<extcommoninfo>`, as the official client stores its own.
+/// file or video send in the profile. A photo or video carrying a set or compact
+/// reply reference stores its `<extcommoninfo>` child inside `<msg>`, as the
+/// official client stores its own.
 pub(super) fn accepted_message_content(
     own: &str,
     plan: &SendPlan,
     source: &OwnedMediaSource,
-    group: Option<&wechat_profile::MediaGroup>,
 ) -> Result<(u32, String, String)> {
+    let mut options = wechat_protocol::media_send::MediaSendOptions::new();
+    if let Some(group) = plan.media_group {
+        options = options.with_group(group);
+    }
+    if let Some(quote) = plan.media_quote {
+        options = options.with_quote(quote);
+    }
     Ok(match plan.request.kind {
         MediaKind::File => (
             49,
@@ -51,7 +43,7 @@ pub(super) fn accepted_message_content(
         ),
         MediaKind::Image => (
             3,
-            with_group(
+            with_ext_common_info(
                 wechat_protocol::media_send::local_image_xml(
                     &plan
                         .uploaded_image
@@ -59,13 +51,13 @@ pub(super) fn accepted_message_content(
                         .context(codes::UPLOADED_MEDIA_MISSING)?
                         .uploaded,
                 )?,
-                group,
+                &options,
             )?,
             String::new(),
         ),
         MediaKind::Video => (
             43,
-            with_group(
+            with_ext_common_info(
                 wechat_protocol::media_send::local_video_xml(
                     plan.uploaded_video
                         .as_ref()
@@ -74,7 +66,7 @@ pub(super) fn accepted_message_content(
                         .play_seconds
                         .context(codes::VIDEO_DURATION_REQUIRED)?,
                 )?,
-                group,
+                &options,
             )?,
             String::new(),
         ),
@@ -82,15 +74,18 @@ pub(super) fn accepted_message_content(
     })
 }
 
-/// `xml` with `group`'s `<extcommoninfo>` as the last child of `<msg>`.
-fn with_group(xml: String, group: Option<&wechat_profile::MediaGroup>) -> Result<String> {
-    let Some(group) = group else {
+/// `xml` with `<extcommoninfo>` as the last child of `<msg>` when set.
+fn with_ext_common_info(
+    xml: String,
+    options: &wechat_protocol::media_send::MediaSendOptions,
+) -> Result<String> {
+    let Some(ext) = options.ext_common_info_xml() else {
         return Ok(xml);
     };
     let body = xml
         .strip_suffix("</msg>")
         .context(codes::UNSUPPORTED_MEDIA_PROJECTION)?;
-    Ok(format!("{body}{}</msg>", group.to_xml()))
+    Ok(format!("{body}{ext}</msg>"))
 }
 
 impl Core {
@@ -114,13 +109,21 @@ impl Core {
                 .server_id
                 .as_deref()
                 .context(codes::ACCEPTED_VOICE_IDENTITY_MISSING)?;
-            let content =
-                wechat_protocol::media_send::local_voice_xml(part.encoded.len(), part.duration_ms)?;
+            let mut voice_options = wechat_protocol::media_send::MediaSendOptions::new();
+            if index == 0 {
+                if let Some(quote) = plan.media_quote {
+                    voice_options = voice_options.with_quote(quote);
+                }
+            }
+            let content = with_ext_common_info(
+                wechat_protocol::media_send::local_voice_xml(part.encoded.len(), part.duration_ms)?,
+                &voice_options,
+            )?;
             let receipt = format!("media-projection:{id}:{index}");
             let source = self.project_accepted_media(
                 account,
                 &plan.request.thread_id,
-                34,
+                crate::downloads::MSG_TYPE_VOICE as u32,
                 &content,
                 "",
                 plan.created_at as u64,
@@ -309,43 +312,65 @@ fn image_content_type(bytes: &[u8]) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{projected_media_group, with_group};
+    use super::with_ext_common_info;
     use wechat_profile::MediaGroup;
+    use wechat_protocol::media_send::{MediaGroup as WireGroup, MediaQuote, MediaSendOptions};
 
     #[test]
-    fn projected_media_group_converts_wire_group_with_expiry() {
-        assert_eq!(projected_media_group(None).unwrap(), None);
-        let id = uuid::Uuid::parse_str("0b7f3c1e-5d2a-4c8e-9f61-2a4b6c8d0e1f").unwrap();
-        let wire = wechat_protocol::media_send::MediaGroup::new(id, 3)
-            .unwrap()
-            .with_media_expire_at(1_701_209_600);
-        let projected = projected_media_group(Some(wire)).unwrap().unwrap();
-        assert_eq!(
-            projected,
-            MediaGroup::new(id.to_string(), 3, 1)
-                .unwrap()
-                .with_media_expire_at(1_701_209_600)
-        );
-    }
-
-    #[test]
-    fn with_group_appends_extcommoninfo_before_closing_msg_tag() {
+    fn with_ext_common_info_appends_group_quote_and_combined_before_closing_msg_tag() {
         let xml = "<msg><img length=\"1\"/></msg>".to_owned();
-        assert_eq!(with_group(xml.clone(), None).unwrap(), xml);
-        let group = MediaGroup::new("0b7f3c1e-5d2a-4c8e-9f61-2a4b6c8d0e1f", 3, 1)
+        assert_eq!(
+            with_ext_common_info(xml.clone(), &MediaSendOptions::new()).unwrap(),
+            xml
+        );
+        let id = uuid::Uuid::parse_str("0b7f3c1e-5d2a-4c8e-9f61-2a4b6c8d0e1f").unwrap();
+        let wire_group = WireGroup::new(id, 3)
             .unwrap()
             .with_media_expire_at(1_701_209_600);
-        let grouped = with_group(xml, Some(&group)).unwrap();
+        let expected_group = MediaGroup::new(id.to_string(), 3, 1)
+            .unwrap()
+            .with_media_expire_at(1_701_209_600);
+        let grouped =
+            with_ext_common_info(xml.clone(), &MediaSendOptions::new().with_group(wire_group))
+                .unwrap();
         assert_eq!(
             grouped,
             "<msg><img length=\"1\"/><extcommoninfo><groupinfo><type>1</type>\
              <id>0b7f3c1e-5d2a-4c8e-9f61-2a4b6c8d0e1f</id><count>3</count></groupinfo>\
              <media_expire_at>1701209600</media_expire_at></extcommoninfo></msg>"
         );
-        assert_eq!(MediaGroup::parse(&grouped), Some(group));
-        assert!(with_group(
+        assert_eq!(MediaGroup::parse(&grouped), Some(expected_group.clone()));
+
+        let quote = MediaQuote::new(9_000_000_000_000_000_001, 1_765_785_600).unwrap();
+        let quoted =
+            with_ext_common_info(xml.clone(), &MediaSendOptions::new().with_quote(quote)).unwrap();
+        assert_eq!(
+            quoted,
+            "<msg><img length=\"1\"/><extcommoninfo><refermsg>\
+             <svrid>9000000000000000001</svrid><createtime>1765785600</createtime>\
+             </refermsg></extcommoninfo></msg>"
+        );
+        assert_eq!(MediaGroup::parse(&quoted), None);
+
+        let combined = with_ext_common_info(
+            xml,
+            &MediaSendOptions::new()
+                .with_group(wire_group)
+                .with_quote(quote),
+        )
+        .unwrap();
+        assert_eq!(
+            combined,
+            "<msg><img length=\"1\"/><extcommoninfo><refermsg>\
+             <svrid>9000000000000000001</svrid><createtime>1765785600</createtime>\
+             </refermsg><groupinfo><type>1</type>\
+             <id>0b7f3c1e-5d2a-4c8e-9f61-2a4b6c8d0e1f</id><count>3</count></groupinfo>\
+             <media_expire_at>1701209600</media_expire_at></extcommoninfo></msg>"
+        );
+        assert_eq!(MediaGroup::parse(&combined), Some(expected_group));
+        assert!(with_ext_common_info(
             "<other/>".to_owned(),
-            Some(&MediaGroup::new("g", 2, 1).unwrap())
+            &MediaSendOptions::new().with_quote(quote),
         )
         .is_err());
     }

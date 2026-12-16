@@ -656,6 +656,19 @@ impl NativeClient {
             .context("Native client has no bound account")
     }
 
+    #[cfg(test)]
+    pub(crate) fn install_test_short_session(
+        &self,
+        host: &str,
+        session: crate::mmtls::ShortSession,
+        at_ms: u64,
+    ) {
+        self.owned_account()
+            .unwrap()
+            .short_link
+            .put_at_ms(host, session, at_ms);
+    }
+
     pub fn account_status(&self) -> Result<AccountStatus> {
         let data = self.owned_account()?.lock()?;
         Ok(AccountStatus {
@@ -952,6 +965,8 @@ mod moments_operations;
 mod pat_operations;
 #[path = "account_payments.rs"]
 mod payment_operations;
+#[path = "account_voice.rs"]
+mod voice_operations;
 #[path = "account_webview.rs"]
 mod webview_operations;
 

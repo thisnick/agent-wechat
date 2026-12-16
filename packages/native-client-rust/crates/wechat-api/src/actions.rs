@@ -151,6 +151,9 @@ async fn capabilities(
             "quotedTextSend": true,
             "quotedTextSendScopes": ["read", "send"],
             "quotedTextSendLiveValidated": false,
+            // Covers quoted image, video, voice, media_batch, and sticker sends.
+            "quotedMediaSend": true,
+            "quotedMediaSendScopes": ["read", "send"],
             "mediaUploadMaxBytes": wechat_core::MediaKind::Image.max_source_bytes(),
             "mediaSendMaxBytes": {
                 "file": wechat_core::MediaKind::Image.max_source_bytes(),
@@ -200,6 +203,9 @@ async fn capabilities(
         "quotedTextSend": true,
         "quotedTextSendScopes": ["read", "send"],
         "quotedTextSendLiveValidated": false,
+        // Covers quoted image, video, voice, media_batch, and sticker sends.
+        "quotedMediaSend": true,
+        "quotedMediaSendScopes": ["read", "send"],
         "mediaUploadMaxBytes": wechat_core::MAX_SOURCE_BYTES,
         "mediaSendMaxBytes": media_send_max_bytes(),
         "mediaKinds": ["image", "file", "video", "voice"],
@@ -439,6 +445,8 @@ mod tests {
         assert_eq!(body["quotedTextSend"], true);
         assert_eq!(body["quotedTextSendScopes"], json!(["read", "send"]));
         assert_eq!(body["quotedTextSendLiveValidated"], false);
+        assert_eq!(body["quotedMediaSend"], true);
+        assert_eq!(body["quotedMediaSendScopes"], json!(["read", "send"]));
         assert_eq!(body["textMentions"], true);
         assert_eq!(body["inlineTextMentions"], true);
         assert_eq!(body["mediaSendMaxBytes"]["file"], 536_870_912);

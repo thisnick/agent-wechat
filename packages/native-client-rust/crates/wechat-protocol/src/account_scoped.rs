@@ -526,6 +526,10 @@ impl AsyncAccountRequest {
         send_image_with_group(destination: &str, client_id: &str, upload: &crate::media::UploadedImage,
             group: Option<crate::media_send::MediaGroup>) -> crate::media_send::MediaSendResult);
     scoped!(
+        /// Submit the uploaded image copies with optional `<extcommoninfo>` metadata.
+        send_image_with_options(destination: &str, client_id: &str, upload: &crate::media::UploadedImage,
+            options: crate::media_send::MediaSendOptions) -> crate::media_send::MediaSendResult);
+    scoped!(
         /// Submit an uploaded video.
         send_video(destination: &str, client_id: &str, upload: &crate::media::UploadedVideo, seconds: u32) -> crate::media_send::MediaSendResult);
     scoped!(
@@ -533,8 +537,16 @@ impl AsyncAccountRequest {
         send_video_with_group(destination: &str, client_id: &str, upload: &crate::media::UploadedVideo, seconds: u32,
             group: Option<crate::media_send::MediaGroup>) -> crate::media_send::MediaSendResult);
     scoped!(
+        /// Submit an uploaded video with optional `<extcommoninfo>` metadata.
+        send_video_with_options(destination: &str, client_id: &str, upload: &crate::media::UploadedVideo, seconds: u32,
+            options: crate::media_send::MediaSendOptions) -> crate::media_send::MediaSendResult);
+    scoped!(
         /// Upload and submit one encoded voice note.
         send_voice(destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8]) -> crate::media_send::MediaSendResult);
+    scoped!(
+        /// Upload and submit one encoded voice note, optionally carrying a compact reply reference.
+        send_voice_with_quote(destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8],
+            quote: Option<crate::media_send::MediaQuote>) -> crate::media_send::MediaSendResult);
     scoped!(
         /// Submit one text message.
         send_text(destination: &str, content: &str, options: TextSendOptions) -> crate::TextSendResult);
@@ -568,6 +580,11 @@ impl AsyncAccountRequest {
     scoped!(
         /// Submit one journaled probe or byte continuation for a single sticker send.
         send_sticker_chunk_raw(chunk: &crate::sticker_send::StickerSendChunk<'_>) -> Vec<u8>);
+    scoped!(
+        /// Submit one journaled probe or byte continuation for a single sticker send,
+        /// optionally carrying a compact reply reference.
+        send_sticker_chunk_with_quote_raw(chunk: &crate::sticker_send::StickerSendChunk<'_>,
+            quote: Option<crate::media_send::MediaQuote>) -> Vec<u8>);
 
     /// Submit one text message with a final check right before transport handoff.
     pub async fn send_text_guarded<F>(

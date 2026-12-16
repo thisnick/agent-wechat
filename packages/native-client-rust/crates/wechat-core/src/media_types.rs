@@ -143,6 +143,21 @@ pub struct MediaSendRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub image_quality: Option<ImageSendQuality>,
+    /// Reply to an earlier saved message in the same chat. Valid for image, video and voice sends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub quote: Option<crate::QuoteSendReference>,
+}
+impl MediaSendRequest {
+    /// The request as a job plan seals it. `quote` is left out because this type rejects unknown
+    /// fields, so a daemon without reply sending can still read the plan, whose `media_quote`
+    /// carries the reply.
+    pub(crate) fn sealed(&self) -> Self {
+        Self {
+            quote: None,
+            ..self.clone()
+        }
+    }
 }
 /// A separately hashed still image. Its bytes never replace the source asset.
 #[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]

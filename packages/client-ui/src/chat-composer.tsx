@@ -12,6 +12,7 @@ import { GroupNoteStarter } from "./group-note-dialog.tsx";
 import type { ContactCardDraft } from "./contact-card-helpers.ts";
 import type { AttachmentDraft } from "./attachment-drafts.ts";
 import { ComposerHelp } from "./composer-help.tsx";
+import { canQuoteMediaCapability, canQuoteTextCapability, planComposerReply } from "./composer-reply.ts";
 import { ForwardSelectionBar } from "./forward-messages.tsx";
 import type { useMessageSelection } from "./message-selection.ts";
 import { MentionEditor } from "./mention-editor.tsx";
@@ -102,6 +103,18 @@ export function ChatComposer({
   mentionProblems: Record<string, boolean>;
   setMentionProblems: Dispatch<SetStateAction<Record<string, boolean>>>;
 }) {
+  const replyQuote = reply?.serverId ? { messageId: reply.id, serverId: reply.serverId } : undefined;
+  const replyPlan = planComposerReply({
+    hasReply: !!reply,
+    hasText: !!draft.trim(),
+    files: attachments.files,
+    hasSticker: !!stickerDraft,
+    hasContactCard: !!contactCardDraft,
+    quotedTextSend: canQuoteTextCapability(state.capabilities),
+    quotedMediaSend: canQuoteMediaCapability(state.capabilities),
+    replyQuote,
+    stickerAttempt: stickerDraft,
+  });
   return (
     <div className="composer-wrap">
       {msgSelection.selectingForThread ? (
@@ -117,7 +130,13 @@ export function ChatComposer({
       ) : (
         <div className="composer" ref={composerInput}>
           {state.account && stickerDraft && (
-            <StickerDraftPreview connection={connection} account={state.account} draft={stickerDraft} remove={() => putSticker(draftKey)} />
+            <StickerDraftPreview
+              connection={connection}
+              account={state.account}
+              draft={stickerDraft}
+              mismatch={replyPlan.stickerMismatch}
+              remove={() => putSticker(draftKey)}
+            />
           )}
           {state.account && contactCardDraft && (
             <ContactCardDraftPreview connection={connection} account={state.account} draft={contactCardDraft} remove={() => putContactCard(draftKey)} />
@@ -145,7 +164,7 @@ export function ChatComposer({
               {attachmentSendError.message}
             </p>
           )}
-          {attachments.files.length > 0 && reply && !draft.trim() && <p className="field-help">{t("main.writeTextQuotedReplyFiles")}</p>}
+          {replyPlan.helpText && <p className="field-help">{replyPlan.helpText}</p>}
           {inlineEditor && state.account && state.selected ? (
             <MentionEditor
               key={draftKey}
@@ -323,7 +342,7 @@ export function ChatComposer({
                 (!draft.trim() && !attachments.files.length && !stickerDraft && !contactCardDraft) ||
                 !!stickerDraft?.busy ||
                 !!contactCardDraft?.busy ||
-                (!draft.trim() && !!reply) ||
+                replyPlan.blocked ||
                 !!attachments.submission ||
                 !active ||
                 !!pendingQuote.current ||

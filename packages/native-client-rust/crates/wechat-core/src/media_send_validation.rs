@@ -89,6 +89,16 @@ impl Core {
             request.kind != MediaKind::Sticker,
             codes::STICKER_SEND_UNSUPPORTED
         );
+        if let Some(quote) = &request.quote {
+            ensure!(
+                matches!(
+                    request.kind,
+                    MediaKind::Image | MediaKind::Video | MediaKind::Voice
+                ),
+                codes::UNSUPPORTED_QUOTE_SEND_KIND
+            );
+            quote.validate()?;
+        }
         let source = self
             .store
             .media_source_metadata(account, &request.source_id)?;

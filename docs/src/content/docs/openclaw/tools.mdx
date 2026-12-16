@@ -64,7 +64,7 @@ Set `replyTo` to the stored message's `id`, taken from history, search or messag
 }
 ```
 
-This sends a quoted text reply in a direct chat or a group. Attachments can't be combined with a quoted reply, but a group text reply can also carry mentions. Use the stored message `id`, not the server ID. Recalled or unavailable messages return an error.
+This sends a quoted reply in a direct chat or a group. `replyTo` works on text, photo, video, voice note, photo/video batch and Saved sticker sends. On a photo, video, voice note or photo/video batch reply (where only the first item carries the reply when sending several items or a split voice note), any message text is sent afterwards without a quote. File attachments can't carry a quote yet, so include message text to carry it. A group text reply can also carry mentions. Use the stored message `id`, not the server ID. Recalled or unavailable messages return an error.
 
 ## Mention people in a group
 

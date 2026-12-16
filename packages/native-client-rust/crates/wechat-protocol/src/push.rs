@@ -378,9 +378,10 @@ impl AsyncConnection {
         state: &mut AccountState,
         chunk: &crate::sticker_send::StickerSendChunk<'_>,
         size: crate::sticker_send::StickerChunkSize,
+        quote: Option<crate::media_send::MediaQuote>,
         before_submit: impl FnOnce() -> Result<()>,
     ) -> Result<Vec<u8>> {
-        let request = crate::sticker_send::sized_request(state, chunk, size)?;
+        let request = crate::sticker_send::sized_request(state, chunk, size, quote)?;
         self.rpc(
             state,
             175,

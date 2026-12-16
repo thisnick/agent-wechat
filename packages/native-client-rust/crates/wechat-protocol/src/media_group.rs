@@ -66,9 +66,17 @@ impl MediaGroup {
         self.media_expire_at
     }
 
-    /// The request field carrying the set: `field` is 56 for an image and 58 for a video.
-    pub(crate) fn request_field(&self, field: u32) -> Vec<u8> {
-        crate::protobuf::bytes(field, self.to_string().as_bytes())
+    pub(crate) fn write_children(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "<groupinfo><type>1</type><id>{}</id><count>{}</count></groupinfo>",
+            self.id.hyphenated(),
+            self.count
+        )?;
+        if let Some(at) = self.media_expire_at {
+            write!(f, "<media_expire_at>{at}</media_expire_at>")?;
+        }
+        Ok(())
     }
 }
 
@@ -76,15 +84,8 @@ impl MediaGroup {
 /// set.
 impl fmt::Display for MediaGroup {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "<extcommoninfo><groupinfo><type>1</type><id>{}</id><count>{}</count></groupinfo>",
-            self.id.hyphenated(),
-            self.count
-        )?;
-        if let Some(at) = self.media_expire_at {
-            write!(f, "<media_expire_at>{at}</media_expire_at>")?;
-        }
+        f.write_str("<extcommoninfo>")?;
+        self.write_children(f)?;
         f.write_str("</extcommoninfo>")
     }
 }

@@ -1,6 +1,7 @@
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use wechat_core::upstream::media::{MediaBody, MediaSubmission, MediaTransport, Progress};
+use wechat_error::codes;
 use wechat_protocol::{
     crypto,
     media::{
@@ -258,7 +259,10 @@ pub(super) fn submit(
             upload,
             reservation,
         } => {
-            ensure!(reservation.is_none(), "unsupported_simulator_operation");
+            ensure!(
+                reservation.is_none(),
+                codes::UNSUPPORTED_SIMULATOR_OPERATION
+            );
             (
                 49,
                 wechat_protocol::media_send::local_file_xml(&own, upload)?,
@@ -293,12 +297,24 @@ pub(super) fn submit(
             )
         }
     };
+    let mut options = wechat_protocol::media_send::MediaSendOptions::new();
     if let Some(group) = input.group {
-        // WeChat stores a set's `<extcommoninfo>` inside `<msg>`, after the media element.
+        options = options.with_group(group);
+    }
+    if let Some(quote) = input.quote {
+        options = options.with_quote(quote);
+    }
+    if let Some(ext) = options.ext_common_info_xml() {
+        ensure!(
+            matches!(input.body, MediaBody::Image(_) | MediaBody::Video { .. })
+                || (matches!(input.body, MediaBody::Voice { .. }) && input.group.is_none()),
+            codes::UNSUPPORTED_SIMULATOR_OPERATION
+        );
+        // WeChat stores `<extcommoninfo>` inside `<msg>`, after the media element.
         let end = content
             .rfind("</msg>")
-            .context("unsupported_simulator_operation")?;
-        content.insert_str(end, &group.to_string());
+            .context(codes::UNSUPPORTED_SIMULATOR_OPERATION)?;
+        content.insert_str(end, &ext);
     }
     let reply: SendReply = upstream.rpc(&Request::Media {
         session,
@@ -434,6 +450,169 @@ mod tests {
                 .unwrap()
                 .to_string()
                 .contains("Invalid prepared original video"));
+        }
+    }
+
+    #[test]
+    fn voice_submit_rejects_group_and_file_submit_rejects_quote() {
+        let quote =
+            wechat_protocol::media_send::MediaQuote::new(900_000_000_101, 1_765_785_600).unwrap();
+        let group = wechat_protocol::media_send::MediaGroup::new(
+            uuid::Uuid::parse_str("0f8e5d2a-6b1c-4d3e-9f40-1a2b3c4d5e6f").unwrap(),
+            3,
+        )
+        .unwrap();
+        let mut silk = b"\x02#!SILK_V3".to_vec();
+        silk.resize(32, 0x22);
+        let session = Session {
+            account: "one".into(),
+            generation: 1,
+        };
+        let unreachable =
+            SimulatorUpstream::new("127.0.0.1:9".parse().unwrap(), "t".repeat(32)).unwrap();
+
+        let voice_group_err = submit(
+            &unreachable,
+            session.clone(),
+            MediaSubmission {
+                destination: "sim_mei",
+                client_id: "synthetic_voice_id_1",
+                created_at: 1_765_785_601,
+                body: MediaBody::Voice {
+                    encoded: &silk,
+                    duration_ms: 1000,
+                },
+                group: Some(group),
+                quote: None,
+            },
+        )
+        .unwrap_err();
+        assert!(codes::UNSUPPORTED_SIMULATOR_OPERATION.is(&voice_group_err));
+
+        let file_upload = UploadedMedia {
+            descriptor: MediaDescriptor {
+                file_id: "f1".into(),
+                aes_key: vec![1; 16],
+                quality: MediaQuality::File,
+                expected_bytes: Some(5),
+                expected_md5: Some("0".repeat(32)),
+                strict_size: true,
+                expires_at: None,
+            },
+            plaintext_bytes: 5,
+            md5: "0".repeat(32),
+            sha256: "0".repeat(64),
+            file_name: "note.txt".into(),
+            width: None,
+            height: None,
+        };
+        let file_quote_err = submit(
+            &unreachable,
+            session,
+            MediaSubmission {
+                destination: "sim_mei",
+                client_id: "synthetic_file_id_1",
+                created_at: 1_765_785_601,
+                body: MediaBody::File {
+                    upload: &file_upload,
+                    reservation: None,
+                },
+                group: None,
+                quote: Some(quote),
+            },
+        )
+        .unwrap_err();
+        assert!(codes::UNSUPPORTED_SIMULATOR_OPERATION.is(&file_quote_err));
+    }
+
+    #[test]
+    fn voice_submit_appends_extcommoninfo_for_quote() {
+        let quote =
+            wechat_protocol::media_send::MediaQuote::new(900_000_000_101, 1_765_785_600).unwrap();
+        let mut silk = b"\x02#!SILK_V3".to_vec();
+        silk.resize(32, 0x22);
+        let session = Session {
+            account: "one".into(),
+            generation: 1,
+        };
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let captured = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 4096];
+            let header_end = loop {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0);
+                raw.extend_from_slice(&buf[..n]);
+                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+            };
+            let headers = std::str::from_utf8(&raw[..header_end]).unwrap();
+            let content_len = headers
+                .lines()
+                .find_map(|line| {
+                    let (k, v) = line.split_once(':')?;
+                    k.eq_ignore_ascii_case("content-length")
+                        .then(|| v.trim().parse::<usize>().unwrap())
+                })
+                .unwrap_or(0);
+            while raw.len() < header_end + content_len {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0);
+                raw.extend_from_slice(&buf[..n]);
+            }
+            let req: Request =
+                serde_json::from_slice(&raw[header_end..header_end + content_len]).unwrap();
+            let body = serde_json::to_string(&SendReply {
+                accepted: true,
+                server_id: Some("9001".into()),
+            })
+            .unwrap();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+            req
+        });
+
+        let upstream = SimulatorUpstream::new(addr, "t".repeat(32)).unwrap();
+        let res = submit(
+            &upstream,
+            session,
+            MediaSubmission {
+                destination: "sim_mei",
+                client_id: "synthetic_voice_id_2",
+                created_at: 1_765_785_602,
+                body: MediaBody::Voice {
+                    encoded: &silk,
+                    duration_ms: 1000,
+                },
+                group: None,
+                quote: Some(quote),
+            },
+        )
+        .unwrap();
+        assert_eq!(res.status, SendStatus::ServerAccepted);
+        assert_eq!(res.server_message_id.as_deref(), Some("9001"));
+        match captured.join().unwrap() {
+            Request::Media {
+                request:
+                    MediaRequest::Submit {
+                        message_type,
+                        content,
+                        ..
+                    },
+                ..
+            } => {
+                assert_eq!(message_type, 34);
+                assert!(content.starts_with("<msg><voicemsg "), "{content}");
+                assert!(content.ends_with(&format!("{quote}</msg>")), "{content}");
+            }
+            _ => panic!("unexpected simulator request"),
         }
     }
 }

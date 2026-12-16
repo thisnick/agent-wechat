@@ -54,6 +54,9 @@ mod plan_compaction;
 pub(crate) use plan_compaction::plan_bytes;
 #[path = "media_offline_trim.rs"]
 mod offline_trim;
+#[cfg(test)]
+#[path = "media_reply_send_tests.rs"]
+mod reply_send_tests;
 #[path = "media_send.rs"]
 mod send;
 #[path = "media_send_projection.rs"]
@@ -317,6 +320,9 @@ struct SendPlan {
     /// The set this image or video is shown in, when it is an item of a batch sent as a set.
     #[serde(default)]
     media_group: Option<wechat_protocol::media_send::MediaGroup>,
+    /// Compact reply reference carried on an outgoing image or video reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    media_quote: Option<wechat_protocol::media_send::MediaQuote>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct CompletedUploadReuse {
@@ -479,6 +485,9 @@ fn media_request_hash(
     // Omitted and `standard` are the same request, so only `original` is hashed.
     if request.image_quality == Some(ImageSendQuality::Original) {
         normalized["imageQuality"] = serde_json::to_value(ImageSendQuality::Original)?;
+    }
+    if let Some(quote) = &request.quote {
+        normalized["quote"] = serde_json::to_value(quote)?;
     }
     Ok(digest(&serde_json::to_vec(&normalized)?))
 }
@@ -1267,15 +1276,17 @@ impl Core {
         key: &str,
         request: MediaSendRequest,
     ) -> Result<MediaJob> {
-        self.send_media_in_group(account, key, request, None)
+        self.send_media_in_group(account, key, request, None, None)
     }
-    /// Queue one send. An item of a batch sent as a set carries its `media_group`.
+    /// Queue one send. An item of a batch sent as a set carries its `media_group`; the first item
+    /// of a replying batch carries its pre-resolved `pre_resolved_quote`.
     fn send_media_in_group(
         self: &Arc<Self>,
         account: &str,
         key: &str,
         request: MediaSendRequest,
         media_group: Option<wechat_protocol::media_send::MediaGroup>,
+        pre_resolved_quote: Option<wechat_protocol::media_send::MediaQuote>,
     ) -> Result<MediaJob> {
         ensure!(
             request.kind == MediaKind::Video || request.video_quality.is_none(),
@@ -1287,9 +1298,20 @@ impl Core {
             primary_bytes,
             hash,
         } = self.check_media_send(account, request)?;
+        let job_key = format!("send:{key}");
+        if let Some(row) = self.store.find_media_job(account, &job_key, &hash)? {
+            return Ok(public_job(account, &row));
+        }
+        let media_quote = match (pre_resolved_quote, request.quote.as_ref()) {
+            (Some(quote), _) => Some(quote),
+            (None, Some(reference)) => {
+                Some(self.resolve_media_quote(account, &request.thread_id, reference)?)
+            }
+            (None, None) => None,
+        };
         let id = format!("job_{}", uuid::Uuid::new_v4());
         let mut plan = SendPlan {
-            request: request.clone(),
+            request: request.sealed(),
             client_id: format!("aw_{}", uuid::Uuid::new_v4().simple()),
             created_at: wechat_protocol::wire::unix_time()?,
             material: None,
@@ -1305,6 +1327,7 @@ impl Core {
             voice: vec![],
             reuse_completed_upload: None,
             media_group,
+            media_quote,
         };
         initialize_file_upload_ids(&mut plan, primary_bytes as usize)?;
         let payload = self.vault.seal(
@@ -1315,7 +1338,7 @@ impl Core {
         let (row, new) = self.store.create_media_job(
             account,
             &id,
-            &format!("send:{key}"),
+            &job_key,
             &hash,
             "send",
             &json!({"threadId":request.thread_id,"sourceId":request.source_id,"completedBytes":0}),
@@ -2659,6 +2682,9 @@ impl Core {
         row.retryable = false;
         row.data["serverMessageId"] = receipt.server_message_id.clone().into();
         row.data["result"]["nativeReceipt"] = serde_json::to_value(receipt)?;
+        if row.state == "accepted" {
+            row.data["result"]["profileProjection"] = "pending".into();
+        }
         self.store.save_media_job(account, &row)?;
         if row.state == "accepted" && self.project_media_send_receipts(account, id).is_err() {
             let mut row = self.store.media_job(account, id)?;
@@ -2695,9 +2721,8 @@ impl Core {
             // Decrypted to a private file: a file or original video is written
             // to the profile and the encrypted cache from it in steps.
             let (source, source_file) = self.source_file(account, &plan.request.source_id)?;
-            let group = send_projection::projected_media_group(plan.media_group)?;
             let (kind, content, summary) =
-                send_projection::accepted_message_content(&own, &plan, &source, group.as_ref())?;
+                send_projection::accepted_message_content(&own, &plan, &source)?;
             let target = self.project_accepted_media(
                 account,
                 &plan.request.thread_id,
@@ -4061,6 +4086,7 @@ mod tests {
                 duration_ms: None,
                 video_quality: None,
                 image_quality: None,
+                quote: None,
             },
             client_id: "persisted-client-id".into(),
             created_at: 123,
@@ -4077,6 +4103,7 @@ mod tests {
             voice: vec![],
             reuse_completed_upload: None,
             media_group: None,
+            media_quote: None,
         }
     }
     pub(super) fn plan_job(core: &Core, id: &str, plan: &SendPlan) {
@@ -4649,6 +4676,7 @@ mod tests {
             duration_ms: None,
             video_quality: None,
             image_quality: None,
+            quote: None,
         };
         let before = media_request_hash(
             &request,

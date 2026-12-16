@@ -1,12 +1,14 @@
+import { randomUUID } from "node:crypto";
 import type { ChannelPlugin } from "openclaw/plugin-sdk/core";
-import { sendWeChatMedia } from "./outbound-media.ts";
-import { NativeMediaJobInspectionError, validateNativeMediaSendOptions } from "./native-media.ts";
+import { sendWeChatMedia, sendWeChatMediaBatch, type WeChatOutboundSendOptions } from "./outbound-media.ts";
+import { NativeMediaJobInspectionError, NativeMediaPayloadInspectionError, validateNativeMediaSendOptions } from "./native-media-send.ts";
 import type { NativeOutboundDelivery } from "./native-send.ts";
 import { parseWeChatTextMentions, validateWeChatMentionSend } from "./outbound-mentions.ts";
-import type { WeChatOutboundSendOptions } from "./outbound-media.ts";
 import { nativeOutboundKey } from "./native-send-key.ts";
 import { parseWeChatReplyTo, validateWeChatReplySend } from "./outbound-reply.ts";
 import { handleNativeStickerAction } from "./native-sticker-send.ts";
+
+export { NativeMediaPayloadInspectionError };
 
 type MediaPayload = {
   text?: string;
@@ -52,6 +54,58 @@ export function nativePayloadMediaOptions(payload: MediaPayload): WeChatOutbound
   };
 }
 
+function replyToSchemaProperty(includeSticker: boolean) {
+  const supported = includeSticker
+    ? "text, photo, video, voice note, photo/video batch and Saved sticker sends"
+    : "text, photo, video, voice note and photo/video batch sends";
+  return {
+    type: "string",
+    minLength: 1,
+    maxLength: 4096,
+    description: `Reply to a stored WeChat message in this same chat. Use its exact id from wechat_history, wechat_search or wechat_message, or the current inbound message ID; not a server ID or send/job ID. Works on ${supported}; group text replies may include mentions. For file attachments, include text to carry the quote. The hub validates the original message.`,
+  };
+}
+
+const channelDataSchemaProperty = {
+  type: "object",
+  description: "WeChat send options: mentions for group text and quoted group replies, or videoQuality for one video attachment.",
+  additionalProperties: true,
+  properties: {
+    "agent-wechat": {
+      type: "object",
+      additionalProperties: false,
+      anyOf: [{ required: ["videoQuality"] }, { required: ["mentions"] }],
+      properties: {
+        videoQuality: {
+          type: "string",
+          enum: ["normal", "original"],
+          description: "WeChat video mode: normal prepares playback; original also retains the unchanged source video. Cannot combine with forceDocument.",
+        },
+        mentions: {
+          type: "object",
+          additionalProperties: false,
+          description:
+            "Mention exact members in a group text message or quoted text reply. Get userIds from wechat_group_info, not display names. The hub adds visible @names and metadata. Use all=true only when the sender has permission. Cannot combine with DMs, media, voice or video quality.",
+          properties: {
+            userIds: {
+              type: "array",
+              minItems: 1,
+              maxItems: 128,
+              uniqueItems: true,
+              items: { type: "string", minLength: 1, maxLength: 256, pattern: "^[A-Za-z0-9_@.-]+$" },
+            },
+            all: { type: "boolean", const: true },
+          },
+          oneOf: [
+            { required: ["userIds"], not: { required: ["all"] } },
+            { required: ["all"], not: { required: ["userIds"] } },
+          ],
+        },
+      },
+    },
+  },
+};
+
 const mediaActions: NonNullable<ChannelPlugin["actions"]> = {
   describeMessageTool: () =>
     ({
@@ -60,53 +114,8 @@ const mediaActions: NonNullable<ChannelPlugin["actions"]> = {
         actions: ["send"],
         visibility: "all-configured",
         properties: {
-          replyTo: {
-            type: "string",
-            minLength: 1,
-            maxLength: 4096,
-            description:
-              "Quote a stored WeChat message in this same chat. Use its exact id from wechat_history, wechat_search or wechat_message, or the current inbound message ID; not a server ID or send/job ID. Text replies only; group replies may include mentions. Send attachments separately. The hub validates the original message.",
-          },
-          channelData: {
-            type: "object",
-            description: "WeChat send options: mentions for group text and quoted group replies, or videoQuality for one video attachment.",
-            additionalProperties: true,
-            properties: {
-              "agent-wechat": {
-                type: "object",
-                additionalProperties: false,
-                anyOf: [{ required: ["videoQuality"] }, { required: ["mentions"] }],
-                properties: {
-                  videoQuality: {
-                    type: "string",
-                    enum: ["normal", "original"],
-                    description:
-                      "WeChat video mode: normal prepares playback; original also retains the unchanged source video. Cannot combine with forceDocument.",
-                  },
-                  mentions: {
-                    type: "object",
-                    additionalProperties: false,
-                    description:
-                      "Mention exact members in a group text message or quoted text reply. Get userIds from wechat_group_info, not display names. The hub adds visible @names and metadata. Use all=true only when the sender has permission. Cannot combine with DMs, media, voice or video quality.",
-                    properties: {
-                      userIds: {
-                        type: "array",
-                        minItems: 1,
-                        maxItems: 128,
-                        uniqueItems: true,
-                        items: { type: "string", minLength: 1, maxLength: 256, pattern: "^[A-Za-z0-9_@.-]+$" },
-                      },
-                      all: { type: "boolean", const: true },
-                    },
-                    oneOf: [
-                      { required: ["userIds"], not: { required: ["all"] } },
-                      { required: ["all"], not: { required: ["userIds"] } },
-                    ],
-                  },
-                },
-              },
-            },
-          },
+          replyTo: replyToSchemaProperty(false),
+          channelData: channelDataSchemaProperty,
         },
       },
     }) as Discovery,
@@ -133,7 +142,16 @@ export const wechatMediaActions: NonNullable<ChannelPlugin["actions"]> = {
       ...base,
       actions: ["send", "sticker"],
       schema: [
-        ...(Array.isArray(base.schema) ? base.schema : base.schema ? [base.schema] : []),
+        {
+          actions: ["send"],
+          visibility: "all-configured",
+          properties: { channelData: channelDataSchemaProperty },
+        },
+        {
+          actions: ["send", "sticker"],
+          visibility: "all-configured",
+          properties: { replyTo: replyToSchemaProperty(true) },
+        },
         {
           actions: ["sticker"],
           visibility: "all-configured",
@@ -162,21 +180,8 @@ export const wechatMediaActions: NonNullable<ChannelPlugin["actions"]> = {
   handleAction: (ctx) => handleNativeStickerAction(ctx),
 };
 
-/** Completed parts remain inspectable if a later attachment cannot finish. */
-export class NativeMediaPayloadInspectionError extends Error {
-  readonly retryable = false;
-  readonly code = "native_media_payload_inspection_required";
-  readonly deliveries: readonly NativeOutboundDelivery[];
-  readonly pendingJob?: { jobId: string; accountId: string; threadId: string; idempotencyKey: string };
-  constructor(deliveries: readonly NativeOutboundDelivery[], pendingJob?: { jobId: string; accountId: string; threadId: string; idempotencyKey: string }) {
-    super("WeChat attachment batch requires inspection; retain completed receipts and do not automatically resend");
-    this.name = "NativeMediaPayloadInspectionError";
-    this.deliveries = deliveries;
-    this.pendingJob = pendingJob;
-  }
-}
-
-export function createWeChatMediaHandlers(send: typeof sendWeChatMedia = sendWeChatMedia) {
+export function createWeChatMediaHandlers(send: typeof sendWeChatMedia = sendWeChatMedia, sendBatch?: typeof sendWeChatMediaBatch) {
+  const batchSend = sendBatch ?? (send === sendWeChatMedia ? sendWeChatMediaBatch : undefined);
   const key = (ctx: SendContext, index = 0) => (ctx.deliveryQueueId ? nativeOutboundKey(ctx.deliveryQueueId, ctx.deliveryPartIndex ?? 0, index) : undefined);
   const guard = (ctx: SendContext) => async () => {
     ctx.signal?.throwIfAborted();
@@ -186,13 +191,15 @@ export function createWeChatMediaHandlers(send: typeof sendWeChatMedia = sendWeC
   };
   const sendPayload = async (ctx: SendContext & { payload: MediaPayload }) => {
     const replyToId = parseWeChatReplyTo(ctx.replyToId ?? ctx.payload.replyToId);
-    const options = { ...nativePayloadMediaOptions(ctx.payload), forceDocument: ctx.forceDocument, ...(replyToId && { replyToId }) };
+    const baseOptions = { ...nativePayloadMediaOptions(ctx.payload), forceDocument: ctx.forceDocument };
+    const options = replyToId ? { ...baseOptions, replyToId } : baseOptions;
     const audioAsVoice = ctx.payload.audioAsVoice ?? ctx.audioAsVoice;
+    const text = ctx.payload.text ?? ctx.text ?? "";
     validateWeChatMentionSend(options.mentions, {
       ...ctx.payload,
       ...options,
       to: ctx.to,
-      text: ctx.payload.text ?? ctx.text,
+      text,
       mediaUrl: ctx.payload.mediaUrl ?? ctx.mediaUrl,
       audioAsVoice,
       replyToId: ctx.replyToId ?? ctx.payload.replyToId,
@@ -200,7 +207,7 @@ export function createWeChatMediaHandlers(send: typeof sendWeChatMedia = sendWeC
     validateWeChatReplySend(replyToId, {
       ...ctx.payload,
       ...options,
-      text: ctx.payload.text ?? ctx.text,
+      text,
       mediaUrl: ctx.payload.mediaUrl ?? ctx.mediaUrl,
       audioAsVoice,
     });
@@ -209,6 +216,26 @@ export function createWeChatMediaHandlers(send: typeof sendWeChatMedia = sendWeC
       ...new Set([...(ctx.payload.mediaUrls ?? []), ctx.payload.mediaUrl ?? ctx.mediaUrl].filter((url): url is string => typeof url === "string" && !!url)),
     ];
     if (urls.length > 16 || (options.videoQuality != null && urls.length !== 1)) throw Error("WeChat video quality requires one attachment per send");
+    const mediaAccess = { ...ctx.mediaAccess, readFile: ctx.mediaAccess?.readFile ?? ctx.mediaReadFile };
+    if (replyToId && batchSend && urls.length >= 2) {
+      const queueId = ctx.deliveryQueueId;
+      const partIndex = ctx.deliveryPartIndex ?? 0;
+      const fallbackKeys = new Map<number, string>();
+      const itemKey = (index: number) => {
+        if (queueId) return nativeOutboundKey(queueId, partIndex, index);
+        const existing = fallbackKeys.get(index);
+        if (existing) return existing;
+        const generated = randomUUID();
+        fallbackKeys.set(index, generated);
+        return generated;
+      };
+      const delivered = await batchSend(ctx.cfg, ctx.to, text, urls, key(ctx, 0), options, guard(ctx), mediaAccess, {
+        audioAsVoice: Boolean(audioAsVoice),
+        itemKey,
+        onPartDelivered: ctx.onDeliveryResult ? (part) => ctx.onDeliveryResult?.({ channel: "agent-wechat", ...part }) : undefined,
+      });
+      return { channel: "agent-wechat" as const, ...delivered };
+    }
     const deliveries: NativeOutboundDelivery[] = [];
     for (const [index, mediaUrl] of (urls.length ? urls : [undefined]).entries()) {
       let delivered: NativeOutboundDelivery;
@@ -216,13 +243,13 @@ export function createWeChatMediaHandlers(send: typeof sendWeChatMedia = sendWeC
         delivered = await send(
           ctx.cfg,
           ctx.to,
-          index === 0 ? (ctx.payload.text ?? ctx.text) : "",
+          index === 0 ? text : "",
           mediaUrl,
           audioAsVoice,
           key(ctx, index),
-          options,
+          index === 0 ? options : baseOptions,
           guard(ctx),
-          { ...ctx.mediaAccess, readFile: ctx.mediaAccess?.readFile ?? ctx.mediaReadFile },
+          mediaAccess,
         );
       } catch (error) {
         if (!deliveries.length) throw error;

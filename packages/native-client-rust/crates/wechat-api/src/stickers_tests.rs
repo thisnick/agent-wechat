@@ -299,6 +299,7 @@ fn sticker_admissions() -> Vec<(&'static str, String, Option<Value>, Option<Stri
         source: StickerSendSource::Saved {
             sticker_id: SAVED.into(),
         },
+        quote: None,
     };
     let download = |pack_id: Option<&str>, sticker_id: Option<&str>, asset_id: Option<&str>| {
         StickerDownloadRequest {

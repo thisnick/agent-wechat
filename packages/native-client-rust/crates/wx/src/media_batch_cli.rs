@@ -24,6 +24,8 @@ pub(crate) struct MediaBatchSend {
     pub(crate) image_quality: Option<String>,
     /// `--video-quality`, for every video.
     pub(crate) video_quality: Option<String>,
+    /// Reply reference attached to the first item only.
+    pub(crate) quote: Option<wechat_core::QuoteSendReference>,
     pub(crate) key: Option<String>,
 }
 
@@ -34,6 +36,33 @@ fn kind_name(kind: MediaKind) -> &'static str {
     } else {
         "image"
     }
+}
+
+/// Compute the receipt identity digest for one media-batch send. Unquoted sends omit
+/// `"quote"` so existing receipts keep their historical digest; quoted sends bind the target.
+fn batch_identity_hash(
+    as_set: bool,
+    video_quality: VideoSendQuality,
+    image_quality: Option<wechat_core::ImageSendQuality>,
+    items: &[(MediaKind, PathBuf)],
+    hashes: &[String],
+    quote: Option<&wechat_core::QuoteSendReference>,
+) -> Result<String> {
+    let mut identity = json!({
+        "asSet": as_set,
+        "videoQuality": video_quality,
+        "imageQuality": image_quality,
+        "items": items.iter().zip(hashes)
+            .map(|((kind, _), sha256)| json!([kind_name(*kind), sha256]))
+            .collect::<Vec<_>>(),
+    });
+    if let Some(quote) = quote {
+        identity["quote"] = serde_json::to_value(quote)?;
+    }
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&identity)?)
+    ))
 }
 
 /// Read one file and return its SHA-256, checking it against the limit for its kind.
@@ -76,15 +105,14 @@ impl MediaBatchSend {
             .iter()
             .map(|(kind, path)| file_sha256(*kind, path))
             .collect::<Result<Vec<_>>>()?;
-        let identity = json!({
-            "asSet": self.as_set,
-            "videoQuality": video_quality,
-            "imageQuality": image_quality,
-            "items": self.items.iter().zip(&hashes)
-                .map(|((kind, _), sha256)| json!([kind_name(*kind), sha256]))
-                .collect::<Vec<_>>(),
-        });
-        let hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&identity)?));
+        let hash = batch_identity_hash(
+            self.as_set,
+            video_quality,
+            image_quality,
+            &self.items,
+            &hashes,
+            self.quote.as_ref(),
+        )?;
         let key = self.key.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let (path, mut saved) = receipt(config, r, &self.thread, "media_batch", &hash, &key, None)?;
         eprintln!("Submission receipt: {}", path.display());
@@ -115,6 +143,7 @@ impl MediaBatchSend {
             kind: MediaBatchSendKind::MediaBatch,
             thread_id: self.thread,
             as_set: Some(self.as_set),
+            quote: self.quote,
             items: self
                 .items
                 .iter()
@@ -151,5 +180,64 @@ impl MediaBatchSend {
         let mut result = wait_resource(r, result, crate::wait::Polled::MediaJob, wait).await?;
         result["receiptPath"] = json!(path);
         Ok((result, false))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batch_identity_hash_preserves_unquoted_digest_and_binds_quote() {
+        let items = vec![
+            (MediaKind::Image, PathBuf::from("a.jpg")),
+            (MediaKind::Video, PathBuf::from("b.mp4")),
+        ];
+        let hashes = vec!["aaa".to_owned(), "bbb".to_owned()];
+
+        let legacy_identity = json!({
+            "asSet": false,
+            "videoQuality": VideoSendQuality::Normal,
+            "imageQuality": Option::<wechat_core::ImageSendQuality>::None,
+            "items": [["image", "aaa"], ["video", "bbb"]],
+        });
+        let expected_legacy = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&legacy_identity).unwrap())
+        );
+
+        let unquoted =
+            batch_identity_hash(false, VideoSendQuality::Normal, None, &items, &hashes, None)
+                .unwrap();
+        assert_eq!(unquoted, expected_legacy);
+
+        let q1 = wechat_core::QuoteSendReference {
+            message_id: "msg_1".into(),
+            server_id: "1001".into(),
+        };
+        let q2 = wechat_core::QuoteSendReference {
+            message_id: "msg_2".into(),
+            server_id: "1002".into(),
+        };
+        let quoted_1 = batch_identity_hash(
+            false,
+            VideoSendQuality::Normal,
+            None,
+            &items,
+            &hashes,
+            Some(&q1),
+        )
+        .unwrap();
+        let quoted_2 = batch_identity_hash(
+            false,
+            VideoSendQuality::Normal,
+            None,
+            &items,
+            &hashes,
+            Some(&q2),
+        )
+        .unwrap();
+        assert_ne!(quoted_1, unquoted);
+        assert_ne!(quoted_1, quoted_2);
     }
 }

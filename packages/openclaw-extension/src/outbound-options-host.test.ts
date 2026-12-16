@@ -49,7 +49,16 @@ test("pinned host tools list exposes message mentions and required queues retain
     "queued-quoted-members",
   ]);
   assert.equal(result.schemaIncludesReplies, true);
-  assert.deepEqual(result.replyChecks, ["prepared-group-reply", "prepared-dm-reply", "forced-core-reply", "queued-reply"]);
+  assert.deepEqual(result.replyChecks, [
+    "prepared-group-reply",
+    "prepared-dm-reply",
+    "forced-core-reply",
+    "queued-reply",
+    "prepared-video-reply",
+    "queued-video-reply-no-text",
+    "queued-voice-reply-no-text",
+    "queued-document-reply-with-text",
+  ]);
   assert.equal(result.networkCalls, 0);
   assert.equal(result.providerSends, 0);
 });

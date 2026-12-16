@@ -38,11 +38,12 @@ pub(crate) struct MessageSendArgs {
     /// Add --text as your entry to this Group Note.
     #[arg(long, value_name = "MESSAGE_ID", requires = "text", conflicts_with_all = ["quote_message_id", "mention", "mention_all"])]
     pub(crate) group_note_join: Option<String>,
-    /// Quote a stored message in this chat; also supply its exact server ID.
-    #[arg(long, requires_all = ["text", "quote_server_id"], conflicts_with_all = ["share", "contact_card", "image", "file", "video", "voice"])]
+    /// Reply to a stored message in this chat (with --text, --image, --video or --voice); also
+    /// supply its exact server ID.
+    #[arg(long, requires_all = ["quotable", "quote_server_id"], conflicts_with_all = ["share", "music", "contact_card", "file", "pat"])]
     pub(crate) quote_message_id: Option<String>,
     /// Exact server ID of the quoted message; use it with --quote-message-id.
-    #[arg(long, requires_all = ["text", "quote_message_id"], conflicts_with_all = ["share", "contact_card", "image", "file", "video", "voice"])]
+    #[arg(long, requires_all = ["quotable", "quote_message_id"], conflicts_with_all = ["share", "music", "contact_card", "file", "pat"])]
     pub(crate) quote_server_id: Option<String>,
     /// Mention a group member by account ID; repeat for multiple members.
     #[arg(long, requires = "text", conflicts_with_all = ["mention_all", "share", "contact_card", "image", "file", "video", "voice"])]
@@ -195,6 +196,11 @@ impl clap::Args for MediaArgs {
                     .args(["image", "video"])
                     .multiple(true),
             )
+            .group(
+                clap::ArgGroup::new("quotable")
+                    .args(["text", "image", "video", "voice"])
+                    .multiple(true),
+            )
     }
     fn augment_args_for_update(command: clap::Command) -> clap::Command {
         Self::augment_args(command)
@@ -299,6 +305,99 @@ mod tests {
         assert!(send_args(&["--video", "a.mp4", "--as-set"]).is_ok());
         assert!(send_args(&["--text", "hi"]).is_ok());
         assert!(send_args(&["--pat", "alice"]).is_ok());
+    }
+
+    #[test]
+    fn quote_flags_apply_to_text_image_video_voice_and_batches_only() {
+        let quote = ["--quote-message-id", "msg_1", "--quote-server-id", "42"];
+        for ok in [
+            vec!["--text", "hi"],
+            vec!["--image", "a.jpg"],
+            vec!["--video", "b.mp4"],
+            vec!["--voice", "a.wav"],
+            vec!["--image", "a.jpg", "--video", "b.mp4"],
+            vec![
+                "--image", "a.jpg", "--image", "b.jpg", "--image", "c.jpg", "--as-set",
+            ],
+        ] {
+            let flags: Vec<&str> = ok.into_iter().chain(quote).collect();
+            let parsed = send_args(&flags).unwrap_or_else(|e| panic!("{flags:?}: {e}"));
+            assert_eq!(parsed.quote_message_id.as_deref(), Some("msg_1"));
+            assert_eq!(parsed.quote_server_id.as_deref(), Some("42"));
+        }
+        for bad in [
+            vec!["--quote-message-id", "msg_1", "--quote-server-id", "42"],
+            vec!["--image", "a.jpg", "--quote-message-id", "msg_1"],
+            vec!["--image", "a.jpg", "--quote-server-id", "42"],
+            vec!["--voice", "a.wav", "--quote-message-id", "msg_1"],
+            vec!["--voice", "a.wav", "--quote-server-id", "42"],
+            vec![
+                "--file",
+                "a.txt",
+                "--quote-message-id",
+                "msg_1",
+                "--quote-server-id",
+                "42",
+            ],
+            vec![
+                "--contact-card",
+                "wxid_1",
+                "--quote-message-id",
+                "msg_1",
+                "--quote-server-id",
+                "42",
+            ],
+            vec![
+                "--pat",
+                "alice",
+                "--quote-message-id",
+                "msg_1",
+                "--quote-server-id",
+                "42",
+            ],
+            vec![
+                "--share",
+                "https://example.invalid",
+                "--title",
+                "Link",
+                "--quote-message-id",
+                "msg_1",
+                "--quote-server-id",
+                "42",
+            ],
+            vec![
+                "--music",
+                "https://example.invalid/s",
+                "--title",
+                "Song",
+                "--quote-message-id",
+                "msg_1",
+                "--quote-server-id",
+                "42",
+            ],
+            vec![
+                "--text",
+                "entry",
+                "--group-note-title",
+                "Dinner",
+                "--quote-message-id",
+                "msg_1",
+                "--quote-server-id",
+                "42",
+            ],
+            vec![
+                "--text",
+                "entry",
+                "--group-note-join",
+                "msg_2",
+                "--quote-message-id",
+                "msg_1",
+                "--quote-server-id",
+                "42",
+            ],
+        ] {
+            assert!(send_args(&bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

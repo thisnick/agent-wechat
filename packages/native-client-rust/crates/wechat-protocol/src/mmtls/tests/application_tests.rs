@@ -128,7 +128,9 @@ async fn native_sticker_rpc_writes_one_large_request_before_waiting_for_reply() 
     };
     // The stream records writes and returns EOF instead of a server acknowledgement.
     assert!(connection
-        .sticker_chunk_guarded(&mut state, &chunk, StickerChunkSize::LongLink, || Ok(()))
+        .sticker_chunk_guarded(&mut state, &chunk, StickerChunkSize::LongLink, None, || Ok(
+            ()
+        ))
         .await
         .is_err());
     let bytes = written.lock().unwrap();

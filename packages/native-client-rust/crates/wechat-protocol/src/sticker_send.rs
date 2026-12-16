@@ -1,5 +1,5 @@
 //! Single-intent sticker sends with a probe and bounded byte continuations.
-use crate::{protobuf as p, AccountState};
+use crate::{media_send::MediaQuote, protobuf as p, AccountState};
 use anyhow::{ensure, Context, Result};
 
 /// Default continuation size for short links and the original push API. Probes carry an empty buffer.
@@ -67,23 +67,26 @@ pub struct StickerSendChunk<'a> {
 /// `2` GIF/WXGF). Field4 is a nested buffer, not raw bytes; no source rehash
 /// occurs per chunk.
 pub fn sticker_send_request(state: &AccountState, chunk: &StickerSendChunk<'_>) -> Result<Vec<u8>> {
-    sized_request(state, chunk, StickerChunkSize::Standard)
+    sized_request(state, chunk, StickerChunkSize::Standard, None)
 }
 pub(crate) fn sized_request(
     state: &AccountState,
     chunk: &StickerSendChunk<'_>,
     size: StickerChunkSize,
+    quote: Option<MediaQuote>,
 ) -> Result<Vec<u8>> {
     sticker_send_body(
         &crate::wire::base_request(&state.device, state.uin, 0)?,
         chunk,
         size,
+        quote,
     )
 }
 fn sticker_send_body(
     base: &[u8],
     chunk: &StickerSendChunk<'_>,
     size: StickerChunkSize,
+    quote: Option<MediaQuote>,
 ) -> Result<Vec<u8>> {
     ensure!(
         chunk.id.len() == 32
@@ -106,7 +109,7 @@ fn sticker_send_body(
     } else {
         &chunk.source[offset..(offset + size.bytes()).min(chunk.source.len())]
     };
-    let item = p::message(&[
+    let mut item_fields = vec![
         p::bytes(1, chunk.id.as_bytes()),
         p::int32(2, chunk.offset as i32),
         p::int32(3, chunk.source.len() as i32),
@@ -115,7 +118,14 @@ fn sticker_send_body(
         p::bytes(6, chunk.recipient.as_bytes()),
         p::bytes(7, b"<gameext type=\"0\" content=\"0\" ></gameext>"),
         p::bytes(9, chunk.client_id.as_bytes()),
-    ])?;
+    ];
+    if let Some(quote) = quote {
+        // EmojiUploadInfoReq field 16 carries <extcommoninfo><refermsg> on both the
+        // initial empty probe and every continuation chunk in Linux 4.1.13.26 and
+        // Android 8.0.80.
+        item_fields.push(quote.request_field(16));
+    }
+    let item = p::message(&item_fields)?;
     p::message(&[p::bytes(1, base), p::int32(2, 1), p::bytes(3, &item)])
 }
 /// Validated progress. A server ID alone does not establish final acceptance.
@@ -194,9 +204,71 @@ mod tests {
             offset: 0,
             probe: true,
         };
-        assert_eq!(hex::encode(sticker_send_body(&base,&chunk,StickerChunkSize::Standard).unwrap()),"0a170a0010011a0664657669636520012a056c696e7578300010011a690a2039303031353039383363643234666230643639363366376432386531376637321000180322040800120028023204706565723a293c67616d6565787420747970653d22302220636f6e74656e743d223022203e3c2f67616d656578743e4a08696e74656e742d31");
+        assert_eq!(hex::encode(sticker_send_body(&base,&chunk,StickerChunkSize::Standard,None).unwrap()),"0a170a0010011a0664657669636520012a056c696e7578300010011a690a2039303031353039383363643234666230643639363366376432386531376637321000180322040800120028023204706565723a293c67616d6565787420747970653d22302220636f6e74656e743d223022203e3c2f67616d656578743e4a08696e74656e742d31");
         chunk.probe = false;
-        assert_eq!(hex::encode(sticker_send_body(&base,&chunk,StickerChunkSize::Standard).unwrap()),"0a170a0010011a0664657669636520012a056c696e7578300010011a6c0a2039303031353039383363643234666230643639363366376432386531376637321000180322070803120361626328023204706565723a293c67616d6565787420747970653d22302220636f6e74656e743d223022203e3c2f67616d656578743e4a08696e74656e742d31");
+        assert_eq!(hex::encode(sticker_send_body(&base,&chunk,StickerChunkSize::Standard,None).unwrap()),"0a170a0010011a0664657669636520012a056c696e7578300010011a6c0a2039303031353039383363643234666230643639363366376432386531376637321000180322070803120361626328023204706565723a293c67616d6565787420747970653d22302220636f6e74656e743d223022203e3c2f67616d656578743e4a08696e74656e742d31");
+    }
+
+    #[test]
+    fn quoted_sticker_probe_and_continuation_carry_field_16() {
+        // Expected wire bytes are derived by hand from the official Linux 4.1.13.26
+        // and Android 8.0.80 EmojiUploadInfoReq field layout:
+        // - field 16, wire type 2: (16 << 3) | 2 = 130 = varint 82 01
+        // - 121-byte <extcommoninfo><refermsg> element: varint 79 (total 124 bytes)
+        // - outer field 3 length grows from 105 -> 229 (E5 01) on the probe and
+        //   from 108 -> 232 (E8 01) on the 3-byte continuation.
+        let base = hex::decode("0a0010011a0664657669636520012a056c696e75783000").unwrap();
+        let quote = MediaQuote::new(1_234_567_890_123_456_789, 1_765_785_600).unwrap();
+        let quote_xml = b"<extcommoninfo><refermsg><svrid>1234567890123456789</svrid>\
+            <createtime>1765785600</createtime></refermsg></extcommoninfo>";
+        assert_eq!(quote_xml.len(), 121);
+        let outer_prefix =
+            hex::decode("0a170a0010011a0664657669636520012a056c696e757830001001").unwrap();
+        let probe_item = hex::decode(concat!(
+            "0a203930303135303938336364323466623064363936336637643238653137663732",
+            "100018032204080012002802320470656572",
+            "3a293c67616d6565787420747970653d22302220636f6e74656e743d223022203e3c2f67616d656578743e",
+            "4a08696e74656e742d31",
+        ))
+        .unwrap();
+        let cont_item = hex::decode(concat!(
+            "0a203930303135303938336364323466623064363936336637643238653137663732",
+            "100018032207080312036162632802320470656572",
+            "3a293c67616d6565787420747970653d22302220636f6e74656e743d223022203e3c2f67616d656578743e",
+            "4a08696e74656e742d31",
+        ))
+        .unwrap();
+        let mut chunk = StickerSendChunk {
+            id: "900150983cd24fb0d6963f7d28e17f72",
+            recipient: "peer",
+            client_id: "intent-1",
+            source: b"abc",
+            offset: 0,
+            probe: true,
+        };
+        assert_eq!(
+            sticker_send_body(&base, &chunk, StickerChunkSize::Standard, Some(quote)).unwrap(),
+            [
+                &outer_prefix[..],
+                &[0x1a, 0xe5, 0x01],
+                &probe_item[..],
+                &[0x82, 0x01, 0x79],
+                quote_xml,
+            ]
+            .concat()
+        );
+        chunk.probe = false;
+        assert_eq!(
+            sticker_send_body(&base, &chunk, StickerChunkSize::Standard, Some(quote)).unwrap(),
+            [
+                &outer_prefix[..],
+                &[0x1a, 0xe8, 0x01],
+                &cont_item[..],
+                &[0x82, 0x01, 0x79],
+                quote_xml,
+            ]
+            .concat()
+        );
     }
 
     #[test]
@@ -218,7 +290,8 @@ mod tests {
                 offset: 0,
                 probe: true,
             };
-            let encoded = sticker_send_body(&base, &chunk, StickerChunkSize::Standard).unwrap();
+            let encoded =
+                sticker_send_body(&base, &chunk, StickerChunkSize::Standard, None).unwrap();
             let outer = p::decode(&encoded).unwrap();
             let item = p::decode(p::data(&outer, 3).unwrap()).unwrap();
             assert_eq!(p::scalar(&item, 5).unwrap(), expected_type as u64);
@@ -245,7 +318,7 @@ mod tests {
                 offset: offset as u32,
                 probe,
             };
-            let encoded = sticker_send_body(b"base", &chunk, size).unwrap();
+            let encoded = sticker_send_body(b"base", &chunk, size, None).unwrap();
             let outer = p::decode(&encoded).unwrap();
             let item = p::decode(p::data(&outer, 3).unwrap()).unwrap();
             assert_eq!(p::scalar(&item, 2).unwrap(), offset as u64);
@@ -341,5 +414,213 @@ mod tests {
                 .as_deref(),
             Some("18446744073709551615")
         );
+    }
+
+    struct NoStreams;
+    impl crate::transport::StreamTransport for NoStreams {
+        fn connect<'a>(
+            &'a self,
+            _: &'a str,
+            _: u16,
+            _: std::time::Duration,
+        ) -> crate::transport::TransportFuture<'a, Result<Box<dyn crate::transport::AsyncByteStream>>>
+        {
+            Box::pin(async {
+                Err(anyhow::Error::new(
+                    crate::transport::TransportError::Disconnected,
+                ))
+            })
+        }
+    }
+
+    struct FixedClock;
+    impl crate::transport::Clock for FixedClock {
+        fn monotonic_ms(&self) -> u64 {
+            100
+        }
+        fn unix_time_ms(&self) -> Result<u64> {
+            Ok(1_700_000_000_000)
+        }
+    }
+
+    struct CaptureShortHttp {
+        session: crate::mmtls::ShortSession,
+        replies: std::sync::Mutex<std::collections::VecDeque<Vec<u8>>>,
+        paths: std::sync::Mutex<Vec<String>>,
+        packets: std::sync::Mutex<Vec<Vec<u8>>>,
+    }
+    impl crate::transport::HttpTransport for CaptureShortHttp {
+        fn send<'a>(
+            &'a self,
+            req: crate::transport::HttpRequest,
+        ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>> {
+            let reply = self.replies.lock().unwrap().pop_front().unwrap();
+            let outcome =
+                crate::mmtls::tests::handle_mock_short_exchange(&self.session, &req.body, &reply)
+                    .map(|(path, _, packet, wire)| {
+                        self.paths.lock().unwrap().push(path);
+                        self.packets.lock().unwrap().push(packet);
+                        crate::transport::HttpResponse {
+                            status: 200,
+                            headers: vec![],
+                            body: wire,
+                        }
+                    });
+            Box::pin(async move { outcome })
+        }
+    }
+
+    fn sticker_ack_business_reply(state: &crate::AccountState, next: u64, server: u64) -> Vec<u8> {
+        let item = p::message(&[
+            p::int32(1, 0),
+            p::uint(2, next),
+            p::uint(3, 3),
+            p::bytes(4, b"900150983cd24fb0d6963f7d28e17f72"),
+            p::uint(5, 1),
+            p::uint(6, server),
+        ])
+        .unwrap();
+        let plain = p::message(&[
+            p::bytes(1, &p::int32(1, 0)),
+            p::int32(2, 1),
+            p::bytes(3, &item),
+        ])
+        .unwrap();
+        let cipher =
+            crate::crypto::envelope_seal(&plain, &state.response_key, b"", [0x55; 12]).unwrap();
+        let mut tail = Vec::new();
+        for value in [175u64, plain.len() as u64, plain.len() as u64, 0, 0] {
+            tail.extend(p::varint(value));
+        }
+        let size = 10 + 2 + tail.len();
+        let flags = (13u16 << 12) | (2u16 << 8) | ((size as u16) << 2) | 2;
+        let mut out = flags.to_le_bytes().to_vec();
+        out.extend(0i32.to_be_bytes());
+        out.extend(state.uin.to_be_bytes());
+        out.extend(b"c1");
+        out.extend(tail);
+        out.extend(cipher);
+        out
+    }
+
+    #[tokio::test]
+    async fn short_link_send_sticker_chunk_with_quote_raw_carries_field_16() {
+        use std::{
+            collections::VecDeque,
+            io::Read,
+            sync::{Arc, Mutex},
+        };
+
+        let initial = crate::AccountState {
+            schema: 1,
+            device: crate::DeviceProfile {
+                device_id: [b"A".as_slice(), &[1; 15]].concat(),
+                device_type: "UnifiedPCLinux x86_64".into(),
+                client_version: -227271398,
+            },
+            uin: 1,
+            own_username: "synthetic_self".into(),
+            cookie: vec![],
+            session_key: vec![1; 16],
+            request_key: vec![2; 24],
+            response_key: vec![3; 24],
+            auto_auth_key: vec![],
+            key_info: vec![],
+            database_password: vec![],
+            auth_snapshot: Default::default(),
+            long_host: "long.weixin.qq.com".into(),
+            short_host: "short.weixin.qq.com".into(),
+        };
+        let session = crate::mmtls::ShortSession {
+            access_psk: vec![0x42; 32],
+            ticket: crate::mmtls::Ticket {
+                kind: 1,
+                lifetime: 3600,
+                reserved: 0,
+                nonce: vec![0x24; 12],
+                opaque: vec![0x17; 32],
+            },
+        };
+        let http = Arc::new(CaptureShortHttp {
+            session: session.clone(),
+            replies: Mutex::new(VecDeque::from([
+                sticker_ack_business_reply(&initial, 0, 0),
+                sticker_ack_business_reply(&initial, 3, 4242),
+            ])),
+            paths: Mutex::default(),
+            packets: Mutex::default(),
+        });
+        let transport = crate::transport::ProtocolTransport::new(
+            Arc::new(NoStreams),
+            http.clone(),
+            Arc::new(FixedClock),
+        );
+        let client = crate::NativeClient::from_account_with_transport(
+            initial.clone(),
+            crate::NativeOptions::default(),
+            transport,
+        )
+        .unwrap();
+        client.install_test_short_session("long.weixin.qq.com", session, 100);
+
+        let quote = crate::media_send::MediaQuote::new(9000000000000000101, 1765785600).unwrap();
+        let mut chunk = StickerSendChunk {
+            id: "900150983cd24fb0d6963f7d28e17f72",
+            recipient: "peer",
+            client_id: "intent-short-1",
+            source: b"abc",
+            offset: 0,
+            probe: true,
+        };
+        let raw_probe = client
+            .send_sticker_chunk_with_quote_raw(&chunk, Some(quote))
+            .await
+            .unwrap();
+        assert_eq!(
+            decode_sticker_send_acknowledgement(&raw_probe, &chunk)
+                .unwrap()
+                .next_offset,
+            0
+        );
+        chunk.probe = false;
+        let raw_cont = client
+            .send_sticker_chunk_with_quote_raw(&chunk, Some(quote))
+            .await
+            .unwrap();
+        assert_eq!(
+            decode_sticker_send_acknowledgement(&raw_cont, &chunk)
+                .unwrap()
+                .server_id
+                .as_deref(),
+            Some("4242")
+        );
+
+        assert_eq!(
+            *http.paths.lock().unwrap(),
+            vec![
+                "/cgi-bin/micromsg-bin/sendemoji",
+                "/cgi-bin/micromsg-bin/sendemoji"
+            ]
+        );
+        let expected_xml = "<extcommoninfo><refermsg><svrid>9000000000000000101</svrid>\
+                            <createtime>1765785600</createtime></refermsg></extcommoninfo>";
+        for packet in http.packets.lock().unwrap().iter() {
+            let env = crate::business::split(packet).unwrap();
+            assert_eq!(env.cgi, 175);
+            let decrypted =
+                crate::crypto::envelope_open(&env.payload, &initial.request_key, b"").unwrap();
+            let plain = if env.compression == 1 {
+                let mut decoded = Vec::new();
+                flate2::read::ZlibDecoder::new(decrypted.as_slice())
+                    .read_to_end(&mut decoded)
+                    .unwrap();
+                decoded
+            } else {
+                decrypted
+            };
+            let outer = p::decode(&plain).unwrap();
+            let item = p::decode(p::data(&outer, 3).unwrap()).unwrap();
+            assert_eq!(p::data(&item, 16).unwrap(), expected_xml.as_bytes());
+        }
     }
 }

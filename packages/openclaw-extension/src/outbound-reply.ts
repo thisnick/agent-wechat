@@ -1,4 +1,5 @@
-import type { NativeMessage, QuoteSendReference } from "@agent-wechat/shared";
+import type { NativeMessage, NativeWeChatClient, QuoteSendReference } from "@agent-wechat/shared";
+import { canDirectQuoteMediaKind, classifyLocalReplyMediaKind, FILE_REPLY_REQUIRES_TEXT_ERROR } from "./native-media-send.ts";
 import { nativeSourceMessageSid } from "./native-prepared-boundary.ts";
 
 export function parseWeChatReplyTo(value: unknown): string | undefined {
@@ -31,10 +32,25 @@ export function validateWeChatReplySend(
   },
 ): void {
   if (parseWeChatReplyTo(replyToId) === undefined) return;
-  if (input.mediaUrl || input.mediaUrls?.length || input.audioAsVoice || input.forceDocument || input.videoQuality != null) {
-    throw Error("WeChat quoted replies support text only; send attachments separately");
+  const urls = [...new Set([...(input.mediaUrls ?? []), input.mediaUrl].filter((url): url is string => typeof url === "string" && !!url))];
+  const hasText = typeof input.text === "string" && input.text.trim().length > 0;
+  if (!urls.length) {
+    if (input.audioAsVoice || input.forceDocument || input.videoQuality != null) {
+      throw Error("WeChat media options require an attachment");
+    }
+    if (!hasText) throw Error("WeChat quoted replies require message text");
+    return;
   }
-  if (typeof input.text !== "string" || !input.text.trim()) throw Error("WeChat quoted replies require message text");
+  if (input.forceDocument) {
+    if (!hasText) throw Error(FILE_REPLY_REQUIRES_TEXT_ERROR);
+    return;
+  }
+  if (input.audioAsVoice) return;
+  const hasNonDirectLocal = urls.some((url) => {
+    const localKind = classifyLocalReplyMediaKind(url);
+    return localKind !== undefined && !canDirectQuoteMediaKind(localKind);
+  });
+  if (hasNonDirectLocal && !hasText) throw Error(FILE_REPLY_REQUIRES_TEXT_ERROR);
 }
 
 /** Resolve the exact server ID from the authenticated hub, never from model-supplied quote content. */
@@ -51,4 +67,18 @@ export function nativeReplyReference(message: NativeMessage, accountId: string, 
   )
     throw Error("WeChat reply target is unavailable or outside this conversation");
   return { messageId, serverId: message.serverId };
+}
+
+/** Fetch and verify the quoted original from the authenticated hub, refusing recalled targets. */
+export async function resolveWeChatReplyQuote(
+  client: Pick<NativeWeChatClient, "message">,
+  accountId: string,
+  threadId: string,
+  replyToId: string,
+): Promise<QuoteSendReference> {
+  const messageId = nativeReplyMessageId(replyToId, accountId);
+  const original = await client.message(accountId, messageId);
+  const quote = nativeReplyReference(original, accountId, threadId, replyToId);
+  if (original.recall) throw Error("The WeChat reply target has been recalled; choose another message");
+  return quote;
 }

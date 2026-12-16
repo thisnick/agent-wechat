@@ -1,4 +1,31 @@
 use super::*;
+
+pub(crate) fn parse_quote_reference(
+    message_id: Option<String>,
+    server_id: Option<String>,
+) -> Result<Option<wechat_core::QuoteSendReference>> {
+    match (message_id, server_id) {
+        (None, None) => Ok(None),
+        (Some(message_id), Some(server_id)) => {
+            if message_id.is_empty()
+                || message_id.len() > 8192
+                || server_id
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|value| *value > 0)
+                    .is_none_or(|value| value.to_string() != server_id)
+            {
+                bail!("quote requires a message ID and an exact positive server ID");
+            }
+            Ok(Some(wechat_core::QuoteSendReference {
+                message_id,
+                server_id,
+            }))
+        }
+        _ => bail!("--quote-message-id and --quote-server-id are required together"),
+    }
+}
+
 pub(crate) fn receipt(
     config: &settings::File,
     r: &Remote,
@@ -8,7 +35,9 @@ pub(crate) fn receipt(
     key: &str,
     server_id: Option<&str>,
 ) -> Result<(PathBuf, Value)> {
-    media_receipt(config, r, target, kind, hash, key, server_id, None, None)
+    media_receipt(
+        config, r, target, kind, hash, key, server_id, None, None, None,
+    )
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) fn media_receipt(
@@ -21,6 +50,7 @@ pub(super) fn media_receipt(
     server_id: Option<&str>,
     video_quality: Option<&str>,
     image_quality: Option<&str>,
+    quote: Option<&wechat_core::QuoteSendReference>,
 ) -> Result<(PathBuf, Value)> {
     if key.is_empty() || key.len() > 200 || key.chars().any(char::is_control) {
         bail!("invalid idempotency key");
@@ -51,6 +81,9 @@ pub(super) fn media_receipt(
     if let Some(server_id) = server_id {
         value["serverId"] = json!(server_id);
     }
+    if let Some(quote) = quote {
+        value["quote"] = serde_json::to_value(quote)?;
+    }
     if path.exists() {
         let existing: Value = serde_json::from_slice(&private_input(&path, 65536)?)?;
         for field in [
@@ -63,6 +96,7 @@ pub(super) fn media_receipt(
             "serverId",
             "videoQuality",
             "imageQuality",
+            "quote",
         ] {
             if existing[field] != value[field] {
                 bail!("idempotency_conflict: receipt input changed");
@@ -85,6 +119,7 @@ pub(super) async fn submit_payload(
     structured_text: bool,
     video_quality: Option<String>,
     image_quality: Option<String>,
+    quote: Option<&wechat_core::QuoteSendReference>,
     key: Option<String>,
     detach: bool,
     wait: u64,
@@ -96,6 +131,9 @@ pub(super) async fn submit_payload(
     // `original` is recorded and sent. Receipts written before the option
     // existed then still match.
     let image_quality = image_quality.filter(|quality| kind == "image" && quality == "original");
+    let media_quote = matches!(kind, "image" | "video" | "voice")
+        .then_some(quote)
+        .flatten();
     let (path, mut receipt) = media_receipt(
         config,
         r,
@@ -106,6 +144,7 @@ pub(super) async fn submit_payload(
         None,
         video_quality.as_deref(),
         image_quality.as_deref(),
+        media_quote,
     )?;
     eprintln!("Submission receipt: {}", path.display());
     if receipt["resourceId"].is_string() {
@@ -169,6 +208,9 @@ pub(super) async fn submit_payload(
                     if let Some(quality) = image_quality {
                         request["imageQuality"] = quality.into();
                     }
+                    if let Some(quote) = media_quote {
+                        request["quote"] = serde_json::to_value(quote)?;
+                    }
                     request
                 }),
                 Some(&key),
@@ -189,4 +231,244 @@ pub(super) async fn submit_payload(
     result = wait_resource(r, result, resource, if detach { 0 } else { wait }).await?;
     result["receiptPath"] = json!(path);
     Ok((result, false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn media_receipt_binds_quote_and_preserves_unquoted_receipts() {
+        let temp = tempfile::tempdir().unwrap();
+        let remote = Remote::from_parts(
+            reqwest::Client::new(),
+            reqwest::Url::parse("http://127.0.0.1:1/").unwrap(),
+            "synthetic-token",
+            Some("synthetic".into()),
+        );
+        let config = settings::File {
+            path: temp.path().join("client.toml"),
+            settings: Default::default(),
+        };
+        let quote_a = wechat_core::QuoteSendReference {
+            message_id: "msg_1".into(),
+            server_id: "101".into(),
+        };
+        let quote_b = wechat_core::QuoteSendReference {
+            message_id: "msg_2".into(),
+            server_id: "102".into(),
+        };
+        let make = |key, quote: Option<&wechat_core::QuoteSendReference>| {
+            media_receipt(
+                &config,
+                &remote,
+                "filehelper",
+                "image",
+                "source-sha",
+                key,
+                None,
+                None,
+                None,
+                quote,
+            )
+        };
+        let (_, plain) = make("plain-key", None).unwrap();
+        assert!(plain.get("quote").is_none());
+        assert!(make("plain-key", None).is_ok());
+        assert!(make("plain-key", Some(&quote_a))
+            .unwrap_err()
+            .to_string()
+            .contains("idempotency_conflict"));
+
+        let (_, quoted) = make("quoted-key", Some(&quote_a)).unwrap();
+        assert_eq!(quoted["quote"]["serverId"], "101");
+        assert!(make("quoted-key", Some(&quote_a)).is_ok());
+        assert!(make("quoted-key", None)
+            .unwrap_err()
+            .to_string()
+            .contains("idempotency_conflict"));
+        assert!(make("quoted-key", Some(&quote_b))
+            .unwrap_err()
+            .to_string()
+            .contains("idempotency_conflict"));
+
+        let (_, voice_quoted) = media_receipt(
+            &config,
+            &remote,
+            "filehelper",
+            "voice",
+            "source-sha",
+            "voice-quoted-key",
+            None,
+            None,
+            None,
+            Some(&quote_a),
+        )
+        .unwrap();
+        assert_eq!(voice_quoted["kind"], "voice");
+        assert_eq!(voice_quoted["quote"]["serverId"], "101");
+        assert!(media_receipt(
+            &config,
+            &remote,
+            "filehelper",
+            "voice",
+            "source-sha",
+            "voice-quoted-key",
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("idempotency_conflict"));
+        assert!(media_receipt(
+            &config,
+            &remote,
+            "filehelper",
+            "voice",
+            "source-sha",
+            "voice-quoted-key",
+            None,
+            None,
+            None,
+            Some(&quote_b),
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("idempotency_conflict"));
+    }
+
+    #[test]
+    fn parse_quote_reference_validates_pair_and_server_id() {
+        assert_eq!(parse_quote_reference(None, None).unwrap(), None);
+        assert!(parse_quote_reference(Some("msg_1".into()), None).is_err());
+        assert!(parse_quote_reference(None, Some("42".into())).is_err());
+        for bad in ["0", "01", "+1", "not-a-num"] {
+            assert!(parse_quote_reference(Some("msg_1".into()), Some(bad.into())).is_err());
+        }
+        assert!(parse_quote_reference(Some(String::new()), Some("42".into())).is_err());
+        let parsed = parse_quote_reference(Some("msg_1".into()), Some("42".into()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(parsed.message_id, "msg_1");
+        assert_eq!(parsed.server_id, "42");
+    }
+
+    #[tokio::test]
+    async fn voice_send_forwards_quote_to_daemon_and_receipt() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut captured_send_body = None;
+            for step in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 4096];
+                let header_end = loop {
+                    let n = socket.read(&mut buf).await.unwrap();
+                    assert!(n > 0);
+                    raw.extend_from_slice(&buf[..n]);
+                    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break pos + 4;
+                    }
+                };
+                let headers = std::str::from_utf8(&raw[..header_end]).unwrap();
+                let content_len = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        k.eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap_or(0);
+                while raw.len() < header_end + content_len {
+                    let n = socket.read(&mut buf).await.unwrap();
+                    assert!(n > 0);
+                    raw.extend_from_slice(&buf[..n]);
+                }
+                let body = &raw[header_end..header_end + content_len];
+                let reply = if step == 0 {
+                    r#"{"id":"src_voice_1"}"#
+                } else {
+                    captured_send_body = Some(serde_json::from_slice::<Value>(body).unwrap());
+                    r#"{"id":"job_voice_1","kind":"send","state":"queued"}"#
+                };
+                let resp = format!(
+                    "HTTP/1.1 202 Accepted\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+                socket.write_all(resp.as_bytes()).await.unwrap();
+            }
+            captured_send_body.unwrap()
+        });
+
+        let temp = tempfile::tempdir().unwrap();
+        let voice_path = temp.path().join("note.wav");
+        std::fs::write(&voice_path, b"synthetic-voice-bytes").unwrap();
+        let remote = Remote::from_parts(
+            reqwest::Client::new(),
+            reqwest::Url::parse(&format!("http://{addr}/")).unwrap(),
+            "synthetic-token",
+            Some("synthetic".into()),
+        );
+        let config = settings::File {
+            path: temp.path().join("client.toml"),
+            settings: Default::default(),
+        };
+        let result = send(
+            &remote,
+            &config,
+            "filehelper".into(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("msg_quoted".into()),
+            Some("9000000000000000101".into()),
+            vec![],
+            false,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(voice_path),
+            Some("voice-quote-cli-key".into()),
+            true,
+            0,
+        )
+        .await
+        .unwrap();
+        let sent_body = server.await.unwrap();
+        assert_eq!(result["id"], "job_voice_1");
+        let receipt_path = result["receiptPath"].as_str().unwrap();
+        let saved_receipt: Value =
+            serde_json::from_slice(&std::fs::read(receipt_path).unwrap()).unwrap();
+        assert_eq!(saved_receipt["kind"], "voice");
+        assert_eq!(saved_receipt["resourceId"], "job_voice_1");
+        assert_eq!(
+            saved_receipt["quote"],
+            json!({
+                "messageId": "msg_quoted",
+                "serverId": "9000000000000000101",
+            })
+        );
+        assert_eq!(
+            sent_body,
+            json!({
+                "threadId": "filehelper",
+                "kind": "voice",
+                "sourceId": "src_voice_1",
+                "quote": {
+                    "messageId": "msg_quoted",
+                    "serverId": "9000000000000000101",
+                }
+            })
+        );
+    }
 }

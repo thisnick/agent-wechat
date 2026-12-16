@@ -266,6 +266,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_quote_reference", StatusCode::BAD_REQUEST),
     ("invalid_quote_request", StatusCode::BAD_REQUEST),
     ("mentions_require_group", StatusCode::BAD_REQUEST),
+    ("unsupported_quote_send_kind", StatusCode::BAD_REQUEST),
     ("unsupported_quote_type", StatusCode::BAD_REQUEST),
     ("contact_snapshot_unavailable", StatusCode::CONFLICT),
     ("group_contact_unavailable", StatusCode::CONFLICT),

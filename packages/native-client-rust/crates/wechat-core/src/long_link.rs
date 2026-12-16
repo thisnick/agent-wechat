@@ -37,6 +37,7 @@ pub(crate) struct LongLinkStickerChunk {
     pub(crate) source: Arc<[u8]>,
     pub(crate) offset: u32,
     pub(crate) probe: bool,
+    pub(crate) quote: Option<wechat_protocol::media_send::MediaQuote>,
 }
 impl LongLinkStickerChunk {
     pub(crate) fn borrowed(&self) -> wechat_protocol::sticker_send::StickerSendChunk<'_> {
@@ -364,6 +365,7 @@ mod tests {
             source: Arc::from(&b"GIF89a"[..]),
             offset,
             probe: offset == 0,
+            quote: None,
         }
     }
     fn sent(outcome: LongLinkOutcome) -> Option<String> {

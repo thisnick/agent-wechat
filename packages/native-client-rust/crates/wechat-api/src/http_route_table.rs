@@ -803,7 +803,7 @@ pub(crate) const ROUTES: &[Route] = &[
         path: "/v1/accounts/{a}/sends",
         id: "createSend",
         tag: "messages",
-        scope: Scope::Depends { roles: &["send"], note: "send, plus read when a text send quotes a message or a Group Note is sent." },
+        scope: Scope::Depends { roles: &["send"], note: "send, plus read when a send quotes a message or a Group Note is sent." },
         idempotency: Idempotency::Required,
         request: Body::Untyped,
         query: Body::None,

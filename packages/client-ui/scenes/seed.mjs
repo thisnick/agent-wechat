@@ -227,12 +227,21 @@ export function seeder(stack, { templates } = {}) {
      * upload notice for the file fixture, and `uploaded_file` then posts that file, which replaces
      * the chat's latest notice.
      */
-    media: (peer, kind, { sender } = {}) => stack.control({ op: "receive_media", account: ACCOUNT.id, peer, kind, sender }),
+    media: (peer, kind, { sender, replyTo, self = false } = {}) =>
+      stack.control({
+        op: "receive_media",
+        account: ACCOUNT.id,
+        peer,
+        kind,
+        sender,
+        ...(replyTo !== undefined ? { reply_to: replyTo } : {}),
+        ...(self ? { self_sent: true } : {}),
+      }),
     /**
      * Delivers a group of photos and/or videos sharing one `<groupinfo>` so the hub projects
      * them together as a media set. Returns `{ group_id, server_ids }`.
      */
-    mediaGroup: (peer, items, { sender, groupId, count, self = false } = {}) =>
+    mediaGroup: (peer, items, { sender, groupId, count, self = false, replyTo } = {}) =>
       stack.control({
         op: "receive_media_group",
         account: ACCOUNT.id,
@@ -242,6 +251,7 @@ export function seeder(stack, { templates } = {}) {
         ...(groupId !== undefined ? { group_id: groupId } : {}),
         ...(count !== undefined ? { count } : {}),
         ...(self ? { self_sent: true } : {}),
+        ...(replyTo !== undefined ? { reply_to: replyTo } : {}),
       }),
     /** Delivers an incoming recall notice targeting `serverId`, optionally with custom text. */
     recallMessage: (peer, serverId, { replacementText, sender } = {}) =>

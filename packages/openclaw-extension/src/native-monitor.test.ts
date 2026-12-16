@@ -948,3 +948,232 @@ test("late media receipt retries its whole-thread read during quiet SSE without 
   await new Promise((resolve) => setTimeout(resolve, 15));
   assert.equal(requests, before);
 });
+
+test("buffered replies put quote on photo/video and batch sends, quote text for file replies, and refuse uncaptioned file replies", async (t) => {
+  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = await mkdtemp(join(tmpdir(), "wechat-monitor-media-reply-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const photo = join(dir, "photo.png");
+  const clip = join(dir, "clip.mp4");
+  const doc = join(dir, "report.pdf");
+  const doc2 = join(dir, "appendix.pdf");
+  const voice = join(dir, "note.opus");
+  const voice2 = join(dir, "note2.opus");
+  await writeFile(photo, Buffer.from("synthetic-png"));
+  await writeFile(clip, Buffer.from("synthetic-mp4"));
+  await writeFile(doc, Buffer.from("%PDF-1.4"));
+  await writeFile(doc2, Buffer.from("%PDF-1.4-2"));
+  await writeFile(voice, Buffer.from("OggS-1"));
+  await writeFile(voice2, Buffer.from("OggS-2"));
+
+  const attachMediaMocks = (
+    value: ReturnType<typeof fixture>,
+    record: {
+      media: Array<import("@agent-wechat/shared").MediaSendRequest>;
+      batches: Array<Omit<import("@agent-wechat/shared").MediaBatchSendRequest, "kind">>;
+      texts: Array<{ text: string; options?: import("@agent-wechat/shared").NativeTextSendOptions | import("@agent-wechat/shared").QuoteSendReference }>;
+    },
+    options: { dropFirstReceipt?: boolean } = {},
+  ) => {
+    let uploads = 0;
+    let dropNextReceipt = options.dropFirstReceipt === true;
+    const stored = new Map<string, NativeMessage>([
+      ["msg_out_1", { ...value.message, id: "msg_out_1", direction: "outgoing", serverId: "9007199254741201" }],
+      ["msg_out_2", { ...value.message, id: "msg_out_2", direction: "outgoing", serverId: "9007199254741202" }],
+    ]);
+    const originalMessage = value.client.message.bind(value.client);
+    value.client.message = async (accountId, messageId) => {
+      const found = stored.get(messageId);
+      if (found) return found;
+      return originalMessage(accountId, messageId);
+    };
+    value.client.upload = async () => {
+      uploads++;
+      return { id: `src_${uploads}`, byteLength: 16, sha256: "0".repeat(64) } as unknown as import("@agent-wechat/shared").OwnedMediaSource;
+    };
+    value.client.sendMedia = async (_accountId, input) => {
+      record.media.push(input);
+      const drop = dropNextReceipt;
+      dropNextReceipt = false;
+      return {
+        id: "job_single",
+        accountId: "a",
+        kind: "send",
+        state: "accepted",
+        phase: "completed",
+        attempts: 1,
+        cancelRequested: false,
+        retryable: false,
+        reason: null,
+        assetId: null,
+        sourceId: input.sourceId,
+        threadId: input.threadId,
+        serverMessageId: "9007199254741201",
+        completedBytes: 16,
+        totalBytes: 16,
+        result: drop
+          ? { profileProjection: "unknown" }
+          : input.kind === "voice"
+            ? { messageIds: ["msg_out_1"], chunks: [{ state: "accepted", serverMessageId: "9007199254741201" }] }
+            : { messageIds: ["msg_out_1"] },
+        createdAt: "2026-12-15T00:00:00Z",
+        updatedAt: "2026-12-15T00:00:00Z",
+      };
+    };
+    value.client.sendMediaBatch = async (_accountId, input) => {
+      record.batches.push(input);
+      const batchResult: import("@agent-wechat/shared").MediaBatchResult = {
+        messageIds: ["msg_out_1", "msg_out_2"],
+        mediaGroup: null,
+        items: input.items.map((item, index) => ({
+          index,
+          kind: item.kind,
+          sourceId: item.sourceId,
+          jobId: `child_${index}`,
+          state: "accepted",
+          serverMessageId: index === 0 ? "9007199254741201" : "9007199254741202",
+          messageId: index === 0 ? "msg_out_1" : "msg_out_2",
+          reason: null,
+          retryable: false,
+        })),
+      };
+      return {
+        id: "job_batch",
+        accountId: "a",
+        kind: "send_batch",
+        state: "accepted",
+        phase: "completed",
+        attempts: 1,
+        cancelRequested: false,
+        retryable: false,
+        reason: null,
+        assetId: null,
+        sourceId: null,
+        threadId: input.threadId,
+        serverMessageId: null,
+        completedBytes: 32,
+        totalBytes: 32,
+        result: batchResult,
+        createdAt: "2026-12-15T00:00:00Z",
+        updatedAt: "2026-12-15T00:00:00Z",
+      };
+    };
+    value.client.sendText = async (_accountId, threadId, text, _key, options) => {
+      record.texts.push({ text, options });
+      return {
+        id: "send_txt",
+        accountId: "a",
+        destination: threadId,
+        state: "accepted",
+        clientId: "cid_txt",
+        localMessageId: "msg_txt",
+        serverId: "9007199254741299",
+        errorCode: null,
+        createdAt: "2026-12-15T00:00:00Z",
+      };
+    };
+  };
+
+  type MonitorSendRecord = {
+    media: Array<import("@agent-wechat/shared").MediaSendRequest>;
+    batches: Array<Omit<import("@agent-wechat/shared").MediaBatchSendRequest, "kind">>;
+    texts: Array<{
+      text: string;
+      options?: import("@agent-wechat/shared").NativeTextSendOptions | import("@agent-wechat/shared").QuoteSendReference;
+    }>;
+  };
+  const makeRecord = (): MonitorSendRecord => ({ media: [], batches: [], texts: [] });
+
+  // 1. Photo + text reply quotes the photo and sends text unquoted.
+  const photoTurn = fixture(t);
+  const photoRec = makeRecord();
+  attachMediaMocks(photoTurn, photoRec);
+  photoTurn.core.channel.reply.dispatchReplyWithBufferedBlockDispatcher = async (params: {
+    dispatcherOptions: { deliver: (payload: unknown) => Promise<void> };
+  }) => {
+    await params.dispatcherOptions.deliver({ text: "Look here", mediaUrl: photo, replyToId: photoTurn.message.id });
+  };
+  assert.equal(await dispatchNativeMessage(photoTurn), "completed");
+  assert.equal(photoRec.media.length, 1);
+  assert.deepEqual(photoRec.media[0].quote, { messageId: photoTurn.message.id, serverId: photoTurn.message.serverId });
+  assert.deepEqual(photoRec.texts, [{ text: "Look here", options: undefined }]);
+
+  // 2. Photo+video batch reply sends one media_batch with quote and text unquoted.
+  const batchTurn = fixture(t);
+  const batchRec = makeRecord();
+  attachMediaMocks(batchTurn, batchRec);
+  batchTurn.core.channel.reply.dispatchReplyWithBufferedBlockDispatcher = async (params: {
+    dispatcherOptions: { deliver: (payload: unknown) => Promise<void> };
+  }) => {
+    await params.dispatcherOptions.deliver({ text: "Both", mediaUrls: [photo, clip], replyToId: batchTurn.message.id });
+  };
+  assert.equal(await dispatchNativeMessage(batchTurn), "completed");
+  assert.equal(batchRec.media.length, 0);
+  assert.equal(batchRec.batches.length, 1);
+  assert.deepEqual(batchRec.batches[0].quote, { messageId: batchTurn.message.id, serverId: batchTurn.message.serverId });
+  assert.deepEqual(batchRec.texts, [{ text: "Both", options: undefined }]);
+
+  // 3. Multi-voice reply without text quotes only the first voice note (no media_batch).
+  const voiceTurn = fixture(t);
+  const voiceRec = makeRecord();
+  attachMediaMocks(voiceTurn, voiceRec);
+  voiceTurn.core.channel.reply.dispatchReplyWithBufferedBlockDispatcher = async (params: {
+    dispatcherOptions: { deliver: (payload: unknown) => Promise<void> };
+  }) => {
+    await params.dispatcherOptions.deliver({ text: "", mediaUrls: [voice, voice2], audioAsVoice: true, replyToId: voiceTurn.message.id });
+  };
+  assert.equal(await dispatchNativeMessage(voiceTurn), "completed");
+  assert.equal(voiceRec.batches.length, 0);
+  assert.equal(voiceRec.media.length, 2);
+  assert.equal(voiceRec.media[0].kind, "voice");
+  assert.deepEqual(voiceRec.media[0].quote, { messageId: voiceTurn.message.id, serverId: voiceTurn.message.serverId });
+  assert.equal(voiceRec.media[1].kind, "voice");
+  assert.equal(voiceRec.media[1].quote, undefined);
+  assert.equal(voiceRec.texts.length, 0);
+
+  // 4. Multi-file reply with unconfirmed first receipt still sends remaining file and quoted text.
+  const fileTurn = fixture(t);
+  const fileRec = makeRecord();
+  attachMediaMocks(fileTurn, fileRec, { dropFirstReceipt: true });
+  fileTurn.core.channel.reply.dispatchReplyWithBufferedBlockDispatcher = async (params: {
+    dispatcherOptions: { deliver: (payload: unknown) => Promise<void> };
+  }) => {
+    await params.dispatcherOptions.deliver({ text: "Reports attached", mediaUrls: [doc, doc2], replyToId: fileTurn.message.id });
+  };
+  assert.equal(await dispatchNativeMessage(fileTurn), "completed");
+  assert.equal(fileRec.media.length, 2);
+  assert.equal(fileRec.media[0].kind, "file");
+  assert.equal(fileRec.media[0].quote, undefined);
+  assert.equal(fileRec.media[1].kind, "file");
+  assert.equal(fileRec.media[1].quote, undefined);
+  assert.deepEqual(fileRec.texts, [{ text: "Reports attached", options: { quote: { messageId: fileTurn.message.id, serverId: fileTurn.message.serverId } } }]);
+
+  // 5. Ordinary multi-media without replyTo stays sequential (no media_batch).
+  const plainTurn = fixture(t);
+  const plainRec = makeRecord();
+  attachMediaMocks(plainTurn, plainRec);
+  plainTurn.core.channel.reply.dispatchReplyWithBufferedBlockDispatcher = async (params: {
+    dispatcherOptions: { deliver: (payload: unknown) => Promise<void> };
+  }) => {
+    await params.dispatcherOptions.deliver({ text: "Plain both", mediaUrls: [photo, clip] });
+  };
+  assert.equal(await dispatchNativeMessage(plainTurn), "completed");
+  assert.equal(plainRec.batches.length, 0);
+  assert.equal(plainRec.media.length, 2);
+  assert.deepEqual(plainRec.texts, [{ text: "Plain both", options: undefined }]);
+
+  // 6. File without text refuses before sending anything.
+  const badTurn = fixture(t);
+  const badRec = makeRecord();
+  attachMediaMocks(badTurn, badRec);
+  badTurn.core.channel.reply.dispatchReplyWithBufferedBlockDispatcher = async (params: {
+    dispatcherOptions: { deliver: (payload: unknown) => Promise<void> };
+  }) => {
+    await params.dispatcherOptions.deliver({ text: "", mediaUrl: doc, replyToId: badTurn.message.id });
+  };
+  assert.equal(await dispatchNativeMessage(badTurn), "needs_review");
+  assert.equal(badRec.media.length, 0);
+  assert.equal(badRec.texts.length, 0);
+});

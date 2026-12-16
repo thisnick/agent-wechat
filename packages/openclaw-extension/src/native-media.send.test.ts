@@ -3,9 +3,52 @@ import assert from "node:assert/strict";
 import { mkdtemp, writeFile, truncate, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { NATIVE_MAX_SOURCE_BYTES, NATIVE_MAX_VIDEO_SOURCE_BYTES, NativeWeChatClient, type MediaJob } from "@agent-wechat/shared";
-import { NativeMediaJobInspectionError, sendNativeAttachment, waitNativeMediaJob, waitNativeMediaSendReceipts } from "./native-media.ts";
+import {
+  NATIVE_MAX_SOURCE_BYTES,
+  NATIVE_MAX_VIDEO_SOURCE_BYTES,
+  NativeWeChatClient,
+  type MediaJob,
+  type MediaSendRequest,
+  type QuoteSendReference,
+} from "@agent-wechat/shared";
+import {
+  deliverNativeMediaPayload,
+  NativeMediaJobInspectionError,
+  waitNativeMediaJob,
+  waitNativeMediaSendReceipts,
+  type NativeMediaSendOptions,
+  type OutboundMediaAccess,
+} from "./native-media-send.ts";
+import type { ResolvedWeChatAccount } from "./types.ts";
 import { account, bytes, hash } from "./native-media.test-helpers.ts";
+
+function sendAttachment(
+  client: NativeWeChatClient,
+  targetAccount: ResolvedWeChatAccount,
+  threadId: string,
+  mediaUrl: string,
+  audioAsVoice = false,
+  key = "test-key",
+  beforeSend?: () => Promise<void>,
+  options: NativeMediaSendOptions & { quote?: QuoteSendReference } = {},
+  mediaAccess?: OutboundMediaAccess,
+) {
+  const { quote, ...mediaOptions } = options;
+  return deliverNativeMediaPayload({
+    client,
+    account: targetAccount,
+    threadId,
+    text: "",
+    mediaUrls: [mediaUrl],
+    audioAsVoice,
+    options: mediaOptions,
+    quote,
+    mediaKey: () => key,
+    textKey: () => `${key}-text`,
+    beforeAttachmentSend: beforeSend,
+    mediaAccess,
+  });
+}
 function sendJob(overrides: Partial<MediaJob> = {}): MediaJob {
   return {
     id: "job",
@@ -45,8 +88,8 @@ test("native outbound ordinary audio stays file and explicit voice stays voice",
       return sendJob({ result: { messageIds: ["msg"], chunks: [{ state: "accepted", serverMessageId: "18446744073709551614" }] } });
     },
   } as unknown as NativeWeChatClient;
-  await sendNativeAttachment(client, account, "filehelper", path, false, "stable-key");
-  await sendNativeAttachment(client, account, "filehelper", path, true, "stable-key");
+  await sendAttachment(client, account, "filehelper", path, false, "stable-key");
+  await sendAttachment(client, account, "filehelper", path, true, "stable-key");
   assert.deepEqual(kinds, ["file", "voice"]);
   assert.equal(submissions, 2);
 });
@@ -64,8 +107,8 @@ test("OpenClaw image sends request original quality and image documents remain f
     },
     message: async () => ({ id: "stored", accountId: "a", threadId: "filehelper", direction: "outgoing", serverId: "18446744073709551614" }),
   } as unknown as NativeWeChatClient;
-  await sendNativeAttachment(client, account, "filehelper", path, false, "image-original");
-  await sendNativeAttachment(client, account, "filehelper", path, false, "image-document", undefined, { forceDocument: true });
+  await sendAttachment(client, account, "filehelper", path, false, "image-original");
+  await sendAttachment(client, account, "filehelper", path, false, "image-document", undefined, { forceDocument: true });
   assert.deepEqual(
     selected.map((request) => [request.kind, request.imageQuality, request.videoQuality]),
     [
@@ -97,7 +140,7 @@ test("video quality reaches the native request, account and video limits apply b
     message: async () => ({ id: "stored", accountId: "a", threadId: "filehelper", direction: "outgoing", serverId: "18446744073709551614" }),
   } as unknown as NativeWeChatClient;
   for (const videoQuality of [undefined, "normal", "original"] as const)
-    await sendNativeAttachment(client, account, "filehelper", path, false, `video-${videoQuality}`, undefined, { videoQuality });
+    await sendAttachment(client, account, "filehelper", path, false, `video-${videoQuality}`, undefined, { videoQuality });
   assert.deepEqual(
     selected.map((request) => [request.kind, request.videoQuality]),
     [
@@ -106,14 +149,14 @@ test("video quality reaches the native request, account and video limits apply b
       ["video", "original"],
     ],
   );
-  await sendNativeAttachment(client, account, "filehelper", path, false, "document", undefined, { forceDocument: true });
+  await sendAttachment(client, account, "filehelper", path, false, "document", undefined, { forceDocument: true });
   assert.equal(selected[3].kind, "file");
   assert.equal(selected[3].videoQuality, undefined);
   await truncate(path, 50 * 1024 * 1024 + 1);
-  await assert.rejects(sendNativeAttachment(client, account, "filehelper", path, false, "above-account-limit"), /bounded regular file/);
+  await assert.rejects(sendAttachment(client, account, "filehelper", path, false, "above-account-limit"), /bounded regular file/);
   assert.equal(NATIVE_MAX_VIDEO_SOURCE_BYTES, 512 * 1024 * 1024);
   await truncate(path, NATIVE_MAX_VIDEO_SOURCE_BYTES + 1);
-  await assert.rejects(sendNativeAttachment(client, { ...account, mediaMaxMb: 1024 }, "filehelper", path, false, "too-large"), /bounded regular file/);
+  await assert.rejects(sendAttachment(client, { ...account, mediaMaxMb: 1024 }, "filehelper", path, false, "too-large"), /bounded regular file/);
   assert.equal(uploads, 4);
 });
 test("document/quality conflicts and quality on a non-video fail before staging", async (t) => {
@@ -129,14 +172,14 @@ test("document/quality conflicts and quality on a non-video fail before staging"
     },
   } as unknown as NativeWeChatClient;
   await assert.rejects(
-    sendNativeAttachment(client, account, "filehelper", path, false, "invalid", undefined, { videoQuality: "original" }),
+    sendAttachment(client, account, "filehelper", path, false, "invalid", undefined, { videoQuality: "original" }),
     /requires a video attachment/,
   );
   await assert.rejects(
-    sendNativeAttachment(client, account, "filehelper", path, false, "invalid", undefined, { videoQuality: "original", forceDocument: true }),
+    sendAttachment(client, account, "filehelper", path, false, "invalid", undefined, { videoQuality: "original", forceDocument: true }),
     /cannot also request/,
   );
-  await assert.rejects(sendNativeAttachment(client, account, "filehelper", path, true, "invalid", undefined, { forceDocument: true }), /cannot also request/);
+  await assert.rejects(sendAttachment(client, account, "filehelper", path, true, "invalid", undefined, { forceDocument: true }), /cannot also request/);
   assert.equal(uploads, 0);
 });
 test("the exact 512 MiB file limit is staged without reading it into memory and other kinds keep their limits", async (t) => {
@@ -164,13 +207,13 @@ test("the exact 512 MiB file limit is staged without reading it into memory and 
   await writeFile(file, new Uint8Array(1));
   await truncate(file, 512 * 1024 * 1024);
   assert.equal(NATIVE_MAX_SOURCE_BYTES, 512 * 1024 * 1024);
-  const result = await sendNativeAttachment(client, largeAccount, "filehelper", file, false, "large-stable");
+  const result = await sendAttachment(client, largeAccount, "filehelper", file, false, "large-stable");
   assert.equal(result.messageId, "stored-file");
   assert.equal(uploads, 1);
   assert.equal(sends, 1);
-  await assert.rejects(sendNativeAttachment(client, { ...account, mediaMaxMb: 25 }, "filehelper", file), /bounded regular file/);
+  await assert.rejects(sendAttachment(client, { ...account, mediaMaxMb: 25 }, "filehelper", file), /bounded regular file/);
   await truncate(file, 512 * 1024 * 1024 + 1);
-  await assert.rejects(sendNativeAttachment(client, { ...largeAccount, mediaMaxMb: 1024 }, "filehelper", file), /bounded regular file/);
+  await assert.rejects(sendAttachment(client, { ...largeAccount, mediaMaxMb: 1024 }, "filehelper", file), /bounded regular file/);
   for (const [extension, voice] of [
     ["jpg", false],
     ["mp4", false],
@@ -179,7 +222,7 @@ test("the exact 512 MiB file limit is staged without reading it into memory and 
     const path = join(directory, `synthetic.${extension}`);
     await writeFile(path, new Uint8Array(1));
     await truncate(path, extension === "mp4" ? NATIVE_MAX_VIDEO_SOURCE_BYTES + 1 : 25 * 1024 * 1024 - 16);
-    await assert.rejects(sendNativeAttachment(client, { ...largeAccount, mediaMaxMb: 1024 }, "filehelper", path, voice), /bounded regular file/);
+    await assert.rejects(sendAttachment(client, { ...largeAccount, mediaMaxMb: 1024 }, "filehelper", path, voice), /bounded regular file/);
   }
   assert.equal(uploads, 1);
   assert.equal(sends, 1);
@@ -208,7 +251,7 @@ test("remote image metadata selects the ordinary bound before staging bytes", as
       throw Error("must not stage");
     },
   } as unknown as NativeWeChatClient;
-  await assert.rejects(sendNativeAttachment(client, account, "filehelper", "https://example.invalid/file.bin"), /configured size/);
+  await assert.rejects(sendAttachment(client, account, "filehelper", "https://example.invalid/file.bin"), /configured size/);
   assert.equal(cancelled, 1);
   assert.equal(uploads, 0);
 });
@@ -234,7 +277,7 @@ test("remote ordinary files spool exact bytes for one upload and release the pri
     },
     message: async () => ({ id: "stored-file", accountId: "a", threadId: "filehelper", direction: "outgoing", serverId: "18446744073709551614" }),
   } as unknown as NativeWeChatClient;
-  assert.equal((await sendNativeAttachment(client, account, "filehelper", "https://example.invalid/file.pdf", false, "remote-key")).messageId, "stored-file");
+  assert.equal((await sendAttachment(client, account, "filehelper", "https://example.invalid/file.pdf", false, "remote-key")).messageId, "stored-file");
   assert.equal(uploads, 1);
   assert.equal(sends, 1);
   await assert.rejects(uploaded!.arrayBuffer());
@@ -260,7 +303,7 @@ test("voice sends accept Opus, CAF and AMR files and reject other names before d
   for (const name of ["speech.opus", "note.OGA", "memo.caf", "note.amr"]) {
     const path = join(directory, name);
     await writeFile(path, bytes);
-    assert.equal((await sendNativeAttachment(voiceClient(staged, kinds), account, "filehelper", path, true, `voice-${name}`)).messageId, "msg_voice");
+    assert.equal((await sendAttachment(voiceClient(staged, kinds), account, "filehelper", path, true, `voice-${name}`)).messageId, "msg_voice");
   }
   assert.deepEqual(staged, ["speech.opus audio/ogg", "note.OGA audio/ogg", "memo.caf audio/x-caf", "note.amr audio/amr"]);
   assert.deepEqual(kinds, ["voice", "voice", "voice", "voice"]);
@@ -268,10 +311,10 @@ test("voice sends accept Opus, CAF and AMR files and reject other names before d
     unknown = join(directory, "speech.bin");
   await writeFile(unknown, bytes);
   let dispatched = 0;
-  assert.equal((await sendNativeAttachment(voiceClient(staged, kinds), account, "filehelper", opus, false, "ordinary-opus")).messageId, "msg_voice");
+  assert.equal((await sendAttachment(voiceClient(staged, kinds), account, "filehelper", opus, false, "ordinary-opus")).messageId, "msg_voice");
   assert.equal(kinds.at(-1), "file", "Opus without voice stays an ordinary file");
   await assert.rejects(
-    sendNativeAttachment(voiceClient(staged, kinds), account, "filehelper", unknown, true, "voice-unknown", async () => {
+    sendAttachment(voiceClient(staged, kinds), account, "filehelper", unknown, true, "voice-unknown", async () => {
       dispatched++;
     }),
     /explicit audio attachment/,
@@ -284,12 +327,12 @@ test("remote voice uses the file name when the server labels audio generically",
   t.mock.method(globalThis, "fetch", async () => new Response(bytes, { headers: { "content-type": declared, "content-length": String(bytes.length) } }));
   const staged: string[] = [],
     kinds: string[] = [];
-  await sendNativeAttachment(voiceClient(staged, kinds), account, "filehelper", "https://example.invalid/tts/speech.opus", true, "remote-opus");
+  await sendAttachment(voiceClient(staged, kinds), account, "filehelper", "https://example.invalid/tts/speech.opus", true, "remote-opus");
   declared = "audio/opus";
-  await sendNativeAttachment(voiceClient(staged, kinds), account, "filehelper", "https://example.invalid/voice", true, "remote-declared");
+  await sendAttachment(voiceClient(staged, kinds), account, "filehelper", "https://example.invalid/voice", true, "remote-declared");
   declared = "application/octet-stream";
   await assert.rejects(
-    sendNativeAttachment(voiceClient(staged, kinds), account, "filehelper", "https://example.invalid/speech.bin", true, "remote-unknown"),
+    sendAttachment(voiceClient(staged, kinds), account, "filehelper", "https://example.invalid/speech.bin", true, "remote-unknown"),
     /explicit audio attachment/,
   );
   assert.deepEqual(staged, ["speech.opus audio/ogg", "voice audio/opus"]);
@@ -333,10 +376,10 @@ test("original image and large file polling allow long transfers without resubmi
         message: async () => ({ id: "stored-file", accountId: "a", threadId: "filehelper", direction: "outgoing", serverId: "18446744073709551614" }),
         retryJob: async () => assert.fail("Polling cannot retry a send"),
       } as unknown as NativeWeChatClient;
-      if (completes) assert.equal((await sendNativeAttachment(client, account, "filehelper", source, false, "same-large-key")).messageId, "stored-file");
+      if (completes) assert.equal((await sendAttachment(client, account, "filehelper", source, false, "same-large-key")).messageId, "stored-file");
       else
         await assert.rejects(
-          sendNativeAttachment(client, account, "filehelper", source, false, "same-large-key"),
+          sendAttachment(client, account, "filehelper", source, false, "same-large-key"),
           /job job requires inspection.*do not automatically resend/,
         );
       assert.equal(uploads, 1);
@@ -374,7 +417,7 @@ test("a failed status poll retains the submitted media job without another POST 
         assert.fail(`Unexpected request ${init?.method ?? "GET"} ${url.pathname}`);
       },
     });
-    await assert.rejects(sendNativeAttachment(client, account, "filehelper", path, false, "stable-poll-key"), (error: unknown) => {
+    await assert.rejects(sendAttachment(client, account, "filehelper", path, false, "stable-poll-key"), (error: unknown) => {
       assert.ok(error instanceof NativeMediaJobInspectionError);
       assert.equal(error.jobId, "known-submitted-job");
       assert.equal(error.accountId, "a");
@@ -422,13 +465,13 @@ test("outbound media returns verified stored receipts and a recall during upload
     message: async () => ({ id: "msg_voice", accountId: "a", threadId: "filehelper", direction: "outgoing", serverId: "18446744073709551614" }),
   } as unknown as NativeWeChatClient;
   await assert.rejects(
-    sendNativeAttachment(client, account, "filehelper", path, false, "stable", async () => {
+    sendAttachment(client, account, "filehelper", path, false, "stable", async () => {
       if (invalidated) throw Error("input recalled during upload");
     }),
     /input recalled/,
   );
   assert.equal(sent, 0);
-  const result = await sendNativeAttachment(client, account, "filehelper", path, false, "another-target");
+  const result = await sendAttachment(client, account, "filehelper", path, false, "another-target");
   assert.equal(sent, 1);
   assert.equal(result.messageId, "msg_voice");
   assert.equal(result.meta.receiptState, "verified");
@@ -492,7 +535,7 @@ test("accepted media and split voice wait for complete stored receipts using onl
       retryJob: async () => assert.fail("Receipt waiting cannot retry a send"),
       transferMedia: async () => assert.fail("Receipt waiting cannot transfer media"),
     } as unknown as NativeWeChatClient;
-    const result = await sendNativeAttachment(client, account, "filehelper", path, voice, "stable-delayed-receipt");
+    const result = await sendAttachment(client, account, "filehelper", path, voice, "stable-delayed-receipt");
     assert.equal(result.messageId, "msg_1");
     assert.equal(result.meta.receiptState, "verified");
     assert.equal(result.meta.jobId, initial.id);
@@ -535,7 +578,7 @@ test("original image receipts can finish after acceptance without another upload
     retryJob: async () => assert.fail("Receipt waiting must not retry"),
     transferMedia: async () => assert.fail("Receipt waiting must not transfer"),
   } as unknown as NativeWeChatClient;
-  const result = await sendNativeAttachment(client, account, "filehelper", path, false, "stable-original-image");
+  const result = await sendAttachment(client, account, "filehelper", path, false, "stable-original-image");
   assert.equal(result.meta.receiptState, "verified");
   assert.equal(result.messageId, "stored-image");
   assert.equal(uploads, 1);
@@ -564,7 +607,7 @@ test("missing or foreign receipt job reads remain explicit uncertainty without a
         },
         message: async () => assert.fail("Unbound job receipts cannot be verified as this send"),
       } as unknown as NativeWeChatClient;
-    const result = await sendNativeAttachment(client, account, "filehelper", path, false, "stable-missing-receipt");
+    const result = await sendAttachment(client, account, "filehelper", path, false, "stable-missing-receipt");
     assert.equal(result.messageId, "");
     assert.equal(result.meta.receiptState, "needs_review");
     assert.equal(result.meta.retryable, false);
@@ -613,7 +656,7 @@ test("failed partial and uncertain media jobs stop without polling or resubmissi
         assert.fail("A terminal send cannot be polled for more receipts");
       },
     } as unknown as NativeWeChatClient;
-    await assert.rejects(sendNativeAttachment(client, account, "filehelper", path, true, "stable-terminal-receipt"), /requires inspection/);
+    await assert.rejects(sendAttachment(client, account, "filehelper", path, true, "stable-terminal-receipt"), /requires inspection/);
     assert.equal(sends, 1);
     assert.equal(polls, 0);
   }
@@ -628,7 +671,7 @@ test("failed partial and uncertain media jobs stop without polling or resubmissi
     },
     message: async () => assert.fail("Partial voice cannot be a full verified delivery"),
   } as unknown as NativeWeChatClient;
-  const result = await sendNativeAttachment(client, account, "filehelper", path, true, "stable-partial-chunks");
+  const result = await sendAttachment(client, account, "filehelper", path, true, "stable-partial-chunks");
   assert.equal(result.meta.receiptState, "needs_review");
   assert.equal(result.messageId, "");
   assert.equal(polls, 0);
@@ -647,7 +690,7 @@ test("outbound host reader wins over a different gateway file and its failure ne
     },
     sendMedia: async () => sendJob({ result: { messageIds: ["msg"], chunks: [{ state: "accepted", serverMessageId: "18446744073709551614" }] } }),
   } as unknown as NativeWeChatClient;
-  await sendNativeAttachment(
+  await sendAttachment(
     client,
     account,
     "filehelper",
@@ -665,7 +708,7 @@ test("outbound host reader wins over a different gateway file and its failure ne
   );
   assert.equal(uploads, 1);
   await assert.rejects(
-    sendNativeAttachment(
+    sendAttachment(
       client,
       account,
       "filehelper",
@@ -683,4 +726,73 @@ test("outbound host reader wins over a different gateway file and its failure ne
     /node unavailable/,
   );
   assert.equal(uploads, 1);
+});
+
+test("deliverNativeMediaPayload attaches quote for image, video and voice and refuses quote for file before staging", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "native-quote-media-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const photo = join(directory, "photo.png");
+  const clip = join(directory, "clip.mp4");
+  const doc = join(directory, "doc.pdf");
+  const audio = join(directory, "note.opus");
+  for (const path of [photo, clip, doc, audio]) await writeFile(path, bytes);
+
+  const quote = { messageId: "msg_source", serverId: "18446744073709551615" };
+  const sent: MediaSendRequest[] = [];
+  let uploads = 0;
+  const client = {
+    upload: async () => {
+      uploads++;
+      return { id: `upload_${uploads}` };
+    },
+    sendMedia: async (_account: string, input: MediaSendRequest) => {
+      sent.push(input);
+      return sendJob({
+        sourceId: input.sourceId,
+        result:
+          input.kind === "voice"
+            ? { messageIds: ["stored"], chunks: [{ state: "accepted", serverMessageId: "18446744073709551614" }] }
+            : { messageIds: ["stored"] },
+      });
+    },
+    message: async () => ({ id: "stored", accountId: "a", threadId: "filehelper", direction: "outgoing", serverId: "18446744073709551614" }),
+  } as unknown as NativeWeChatClient;
+
+  await sendAttachment(client, account, "filehelper", photo, false, "quote-img", undefined, { quote });
+  await sendAttachment(client, account, "filehelper", clip, false, "quote-vid", undefined, { videoQuality: "original", quote });
+  await sendAttachment(client, account, "filehelper", audio, true, "quote-voice", undefined, { quote });
+  assert.deepEqual(
+    sent.map((entry) => ({ kind: entry.kind, quote: entry.quote, imageQuality: entry.imageQuality, videoQuality: entry.videoQuality })),
+    [
+      { kind: "image", quote, imageQuality: "original", videoQuality: undefined },
+      { kind: "video", quote, imageQuality: undefined, videoQuality: "original" },
+      { kind: "voice", quote, imageQuality: undefined, videoQuality: undefined },
+    ],
+  );
+  assert.equal(uploads, 3);
+
+  let dispatched = 0;
+  for (const [path, voice, opts] of [
+    [doc, false, { quote }],
+    [photo, false, { forceDocument: true, quote }],
+    [audio, false, { quote }],
+  ] as const) {
+    await assert.rejects(
+      sendAttachment(
+        client,
+        account,
+        "filehelper",
+        path,
+        voice,
+        "quote-refused",
+        async () => {
+          dispatched++;
+        },
+        opts,
+      ),
+      /WeChat file replies require message text/,
+    );
+  }
+  assert.equal(uploads, 3);
+  assert.equal(dispatched, 0);
 });

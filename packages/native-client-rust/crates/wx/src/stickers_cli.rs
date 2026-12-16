@@ -2,6 +2,9 @@
 use super::*;
 use anyhow::ensure;
 
+#[path = "sticker_send_cli.rs"]
+mod sticker_send_cli;
+
 #[derive(Subcommand)]
 pub enum StickerCommand {
     /// Browse, inspect, export and change membership of official packs.
@@ -11,18 +14,7 @@ pub enum StickerCommand {
         command: StickerPackCommand,
     },
     /// Send an existing Saved or added-pack sticker using its stable identity.
-    Send {
-        /// Stable sticker content identity.
-        id: String,
-        /// Official pack identity; omit to select Saved.
-        #[arg(long)]
-        pack: Option<String>,
-        /// Intended contact or chat identity.
-        #[arg(long)]
-        to: String,
-        #[command(flatten)]
-        job: StickerJobOptions,
-    },
+    Send(Box<sticker_send_cli::StickerSendArgs>),
     /// List Saved stickers in official picker order.
     List,
     /// Show one Saved sticker by stable content identity.
@@ -525,23 +517,7 @@ async fn resumable_original(remote: &Remote, id: &str, output: &Path, asset: &Va
 pub async fn run(remote: &Remote, command: StickerCommand) -> Result<Value> {
     match command {
         StickerCommand::Packs { command } => run_packs(remote, command).await,
-        StickerCommand::Send { id, pack, to, job } => {
-            let source = if let Some(pack) = pack {
-                json!({"kind":"pack","packId":pack,"stickerId":id})
-            } else {
-                json!({"kind":"saved","stickerId":id})
-            };
-            let key = job.key();
-            let value = remote
-                .request(
-                    reqwest::Method::POST,
-                    &remote.path("sends")?,
-                    Some(json!({"kind":"sticker","threadId":to,"source":source})),
-                    Some(&key),
-                )
-                .await?;
-            job.finish(remote, value, &key).await
-        }
+        StickerCommand::Send(args) => sticker_send_cli::send(remote, *args).await,
         StickerCommand::List => remote.get(&remote.path("custom-stickers")?).await,
         StickerCommand::Show { id } => {
             remote

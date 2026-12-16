@@ -30,6 +30,7 @@ mod red_packets;
 mod routing;
 #[cfg(test)]
 mod schema_listing;
+mod send_route;
 mod stickers;
 #[cfg(test)]
 mod test_accounts;
@@ -970,7 +971,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
             "/v1/accounts/{a}/messages/{id}/card-avatar",
             get(contacts::card_avatar),
         )
-        .api_route("/v1/accounts/{a}/sends", post(media::send))
+        .api_route("/v1/accounts/{a}/sends", post(send_route::send))
         .api_route("/v1/accounts/{a}/sends/{id}", get(send_status))
         .api_route(
             "/v1/accounts/{a}/threads/{thread}/read-state",

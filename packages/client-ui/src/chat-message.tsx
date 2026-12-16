@@ -19,8 +19,8 @@ import { messageDate as date, messageTime as time } from "./message-time.ts";
 import { PatLine } from "./pat-line.tsx";
 import { patTargetOf } from "./pats.ts";
 import { PendingMessage, type PendingStatus } from "./pending-send.tsx";
-import { quotedText } from "./quote-preview.ts";
-import { QuotedReply } from "./quoted-reply.tsx";
+import { isMediaReply, quotedText } from "./quote-preview.ts";
+import { PendingQuote, QuotedReply } from "./quoted-reply.tsx";
 import type { PendingSend } from "./session.ts";
 import { SharedLink } from "./shared-link.tsx";
 import { SystemNotice } from "./system-notice.tsx";
@@ -138,12 +138,7 @@ export function Pending({ send, check, cancel, dismiss }: { send: PendingSend; c
       }
     >
       <div className="bubble">
-        {send.quote && (
-          <div className="pending-quote">
-            <strong>{send.quotePreview?.senderName || t("main.quotedMessage")}</strong>
-            <span>{emojiText(send.quotePreview?.text || t("main.reply"))}</span>
-          </div>
-        )}
+        {send.quote && <PendingQuote preview={send.quotePreview} />}
         <p>{emojiText(send.text)}</p>
       </div>
     </PendingMessage>
@@ -324,7 +319,14 @@ export function Message({
                 onOpenContactCard={onOpenContactCard}
               />
             ) : presentation === "media" ? (
-              <MediaCard message={m} connection={connection} />
+              isMediaReply(m) ? (
+                <div className="media-reply">
+                  <QuotedReply message={m} connection={connection} name={name} />
+                  <MediaCard message={m} connection={connection} />
+                </div>
+              ) : (
+                <MediaCard message={m} connection={connection} />
+              )
             ) : (
               <div className="bubble unsupported-message">
                 <p>{t("main.wechatMessageTypeIsnT")}</p>

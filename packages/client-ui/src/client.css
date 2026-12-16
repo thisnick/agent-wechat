@@ -381,6 +381,40 @@
 .quote-preview[role="button"]:hover {
   background: #00000020;
 }
+.media-reply {
+  display: grid;
+  grid-template-columns: minmax(0, auto);
+  justify-items: start;
+  gap: 6px;
+  min-width: 0;
+  max-width: min(348px, 100%);
+}
+.own .media-reply {
+  justify-items: end;
+}
+.media-reply > .quote-preview,
+.media-reply > .pending-quote {
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+.media-reply > .media-collage {
+  width: 308px;
+  max-width: 100%;
+}
+.media-reply > .pending-quote {
+  padding: 9px 11px;
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  background: #00000012;
+}
+.dark .media-reply > .quote-preview,
+.dark .media-reply > .pending-quote {
+  background: var(--surface);
+}
+.dark .media-reply > .quote-preview[role="button"]:hover {
+  background: color-mix(in srgb, var(--surface) 84%, var(--ink));
+}
 .quote-target .bubble {
   animation: quote-highlight 2s ease-out;
 }

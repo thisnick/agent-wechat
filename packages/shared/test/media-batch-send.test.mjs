@@ -25,3 +25,77 @@ test("media batches post one media_batch send with the caller's key", async () =
   assert.deepEqual(sent, { threadId: "peer", asSet: true, items, kind: "media_batch" });
   assert.throws(() => client.sendMediaBatch("a", { threadId: "peer", items }, ""), /idempotency key/);
 });
+
+test("photo, video, voice, media batch and sticker sends forward optional quote references", async () => {
+  const sent = [];
+  const client = new NativeWeChatClient({
+    ...options,
+    fetch: async (url, init) => {
+      assert.equal(new URL(url).pathname, "/v1/accounts/a/sends");
+      sent.push({ key: init.headers.get("Idempotency-Key"), body: JSON.parse(init.body) });
+      return Response.json({ id: `job-${sent.length}`, kind: "send", state: "queued" }, { status: 202 });
+    },
+  });
+  const quote = { messageId: "msg_1", serverId: "9000000000000000101" };
+  await client.sendMedia(
+    "a",
+    {
+      threadId: "peer",
+      kind: "image",
+      sourceId: "src-1",
+      standardSourceId: null,
+      thumbnailSourceId: null,
+      playSeconds: null,
+      durationMs: null,
+      quote,
+    },
+    "img-q",
+  );
+  await client.sendMedia(
+    "a",
+    {
+      threadId: "peer",
+      kind: "voice",
+      sourceId: "src-voice",
+      standardSourceId: null,
+      thumbnailSourceId: null,
+      playSeconds: null,
+      durationMs: null,
+      quote,
+    },
+    "voice-q",
+  );
+  await client.sendMediaBatch(
+    "a",
+    {
+      threadId: "peer",
+      asSet: true,
+      quote,
+      items: [
+        { kind: "image", sourceId: "one" },
+        { kind: "video", sourceId: "two" },
+        { kind: "image", sourceId: "three" },
+      ],
+    },
+    "batch-q",
+  );
+  await client.sendSticker(
+    "a",
+    {
+      kind: "sticker",
+      threadId: "peer",
+      source: { kind: "saved", stickerId: "0123456789abcdef0123456789abcdef" },
+      quote,
+    },
+    "sticker-q",
+  );
+  assert.deepEqual(
+    sent.map((entry) => ({ key: entry.key, kind: entry.body.kind, quote: entry.body.quote })),
+    [
+      { key: "img-q", kind: "image", quote },
+      { key: "voice-q", kind: "voice", quote },
+      { key: "batch-q", kind: "media_batch", quote },
+      { key: "sticker-q", kind: "sticker", quote },
+    ],
+  );
+});

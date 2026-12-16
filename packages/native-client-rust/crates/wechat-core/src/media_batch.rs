@@ -15,7 +15,7 @@ use crate::media_types::MediaBatchItemState as Item;
 use crate::runtime::forwards::{extract_media_job_message_id, extract_media_job_server_id};
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
-use wechat_protocol::media_send::MediaGroup;
+use wechat_protocol::media_send::{MediaGroup, MediaQuote};
 
 /// Fewest and most items of one batch. 99 is the most the official mobile client lets one pick
 /// for a chat.
@@ -47,6 +47,9 @@ struct BatchPlan {
     request: MediaBatchSendRequest,
     /// The set's ID and count. Each item's job adds its own expiry.
     media_group: Option<MediaGroup>,
+    /// Compact reply reference attached to the first item only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    media_quote: Option<MediaQuote>,
     /// Size of each item's primary upload, for progress.
     item_bytes: Vec<u64>,
     /// Account `logout-epoch` when the batch was queued; any logout after this fences it.
@@ -196,6 +199,9 @@ impl Core {
             !as_set || count >= MediaGroup::MIN_COUNT as usize,
             codes::MEDIA_SET_TOO_SMALL
         );
+        if let Some(quote) = &request.quote {
+            quote.validate()?;
+        }
         self.admit_send_key(account, key)?;
         let mut hashes = Vec::with_capacity(count);
         let mut item_bytes = Vec::with_capacity(count);
@@ -204,9 +210,20 @@ impl Core {
             hashes.push(checked.hash);
             item_bytes.push(checked.primary_bytes);
         }
-        let hash = digest(&serde_json::to_vec(
-            &json!({"kind":SEND_BATCH_KIND,"asSet":as_set,"items":hashes}),
-        )?);
+        let mut normalized = json!({"kind":SEND_BATCH_KIND,"asSet":as_set,"items":hashes});
+        if let Some(quote) = &request.quote {
+            normalized["quote"] = serde_json::to_value(quote)?;
+        }
+        let hash = digest(&serde_json::to_vec(&normalized)?);
+        let job_key = format!("send:{key}");
+        if let Some(row) = self.store.find_media_job(account, &job_key, &hash)? {
+            return Ok(public_job(account, &row));
+        }
+        let media_quote = request
+            .quote
+            .as_ref()
+            .map(|reference| self.resolve_media_quote(account, &request.thread_id, reference))
+            .transpose()?;
         let media_group = if as_set {
             Some(MediaGroup::new(uuid::Uuid::new_v4(), count as u32)?)
         } else {
@@ -244,8 +261,9 @@ impl Core {
         let id = format!("job_{}", uuid::Uuid::new_v4());
         let logout_epoch = self.store.runtime(account, "logout-epoch")?;
         let plan = BatchPlan {
-            request,
+            request: request.sealed(),
             media_group,
+            media_quote,
             item_bytes,
             logout_epoch,
         };
@@ -257,7 +275,7 @@ impl Core {
         let (row, new) = self.store.create_media_job(
             account,
             &id,
-            &format!("send:{key}"),
+            &job_key,
             &hash,
             SEND_BATCH_KIND,
             &data,
@@ -568,11 +586,12 @@ impl Core {
         let key = format!("__batch:{id}:{index}");
         let Ok(row) = self.store.media_job_by_key(account, &format!("send:{key}")) else {
             let request = plan.request.items[index].send_request(&plan.request.thread_id);
+            let quote = if index == 0 { plan.media_quote } else { None };
             let expires = wechat_protocol::wire::unix_time()?.saturating_add(SET_EXPIRY_SECONDS);
             let group = plan
                 .media_group
                 .map(|group| group.with_media_expire_at(expires));
-            return self.send_media_in_group(account, &key, request, group);
+            return self.send_media_in_group(account, &key, request, group, quote);
         };
         let ended = JobState::of(&row.state);
         if matches!(ended, Some(JobState::Failed | JobState::Cancelled)) && row.retryable {

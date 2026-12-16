@@ -273,7 +273,9 @@ jobs:
         if: inputs.simulator_checks && runner.os != 'Windows'
         run: |
           cargo build --profile test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --test initialize --test projection --test preservation --test storage --bin wx-dev --target ${{ matrix.target }}
-          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --lib --test initialize --test projection --test preservation --test storage --target ${{ matrix.target }}
+          # The quoted image/video/batch simulator test spawns FFmpeg/FFprobe to prepare
+          # its media, and they aren't installed yet here; the Linux native tests run it.
+          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --lib --test initialize --test projection --test preservation --test storage --target ${{ matrix.target }} -- --skip media_reply_tests::simulator_accepts_quoted_image_and_batch_sends_and_returns_quote_on_readback
           cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol --lib --target ${{ matrix.target }}
       - name: Build the Windows local upstream development runtime
         if: inputs.simulator_checks && inputs.windows_simulator && runner.os == 'Windows'
@@ -284,7 +286,9 @@ jobs:
           # Skip heavy pure-SQLite retention/recall/CAS unit tests on Windows NTFS
           # (already run on Linux and macOS) while keeping every admission, WAL,
           # ownership, preservation, storage, simulator, protocol, and profile test active.
-          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --lib --test initialize --test projection --test preservation --test storage --target ${{ matrix.target }} -- --skip retention::tests:: --skip retention::comment_tests:: --skip outgoing_recall::tests:: --skip media::tests::completed_upload_retry_cas_rejects_job_source_and_authorization_races
+          # The quoted image/video/batch simulator test spawns FFmpeg/FFprobe to prepare
+          # its media, and this job doesn't install them; the Linux native tests run it.
+          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --lib --test initialize --test projection --test preservation --test storage --target ${{ matrix.target }} -- --skip retention::tests:: --skip retention::comment_tests:: --skip outgoing_recall::tests:: --skip media::tests::completed_upload_retry_cas_rejects_job_source_and_authorization_races --skip media_reply_tests::simulator_accepts_quoted_image_and_batch_sends_and_returns_quote_on_readback
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol --lib --target ${{ matrix.target }}
       - name: Install verified media helpers for simulator sends
@@ -368,9 +372,11 @@ jobs:
           # Skip heavy pure-SQLite retention/recall/CAS unit tests on Windows NTFS
           # (already run on Linux and macOS) while keeping every admission, WAL,
           # ownership, preservation, storage, simulator, protocol, and profile test active.
+          # The quoted image/video/batch simulator test spawns FFmpeg/FFprobe to prepare
+          # its media, and this job doesn't install them; the Linux native tests run it.
           # Use cargo test rather than cargo nextest on Windows: measured 88s faster
           # on the same 376+669 tests (641s vs 729s) by avoiding per-test process startup.
-          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --lib --test initialize --test projection --test preservation --test storage --target $env:TARGET -- --skip retention::tests:: --skip retention::comment_tests:: --skip outgoing_recall::tests:: --skip media::tests::completed_upload_retry_cas_rejects_job_source_and_authorization_races
+          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --lib --test initialize --test projection --test preservation --test storage --target $env:TARGET -- --skip retention::tests:: --skip retention::comment_tests:: --skip outgoing_recall::tests:: --skip media::tests::completed_upload_retry_cas_rejects_job_source_and_authorization_races --skip media_reply_tests::simulator_accepts_quoted_image_and_batch_sends_and_returns_quote_on_readback
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol --lib --target $env:TARGET
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

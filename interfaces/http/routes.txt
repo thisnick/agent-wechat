@@ -106,6 +106,9 @@ request MediaBatchSendRequest.items[].standardSourceId | string, nullable | ID o
 request MediaBatchSendRequest.items[].thumbnailSourceId | string, nullable | ID of an uploaded JPEG to use as the thumbnail instead of generating one.
 request MediaBatchSendRequest.items[].videoQuality | string, nullable, values normal|original | How to send a video, `normal` by default or `original`. Only valid for videos.
 request MediaBatchSendRequest.kind | string, required, values media_batch | Must be `media_batch`.
+request MediaBatchSendRequest.quote | object, nullable, rejects unknown fields | Reply to an earlier saved message in the same chat. Only the first item carries the reply reference, as in the official client.
+request MediaBatchSendRequest.quote.messageId | string, required | ID of the saved message to quote, copied from `id` on the message.
+request MediaBatchSendRequest.quote.serverId | string, required | The quoted message's `serverId`, copied as a string. The request is refused if it does not match the saved message.
 request MediaBatchSendRequest.threadId | string, required | ID of the chat to send to.
 request MediaQuery | object, rejects unknown fields | Options for fetching a saved image.
 request MediaQuery.quality | string, nullable | `best` (the default), `original`, `standard` or `thumbnail`.
@@ -114,6 +117,9 @@ request MediaSendRequest.durationMs | integer, nullable, min 0, format uint32 | 
 request MediaSendRequest.imageQuality | string, nullable, values standard|original | `original` includes a full-resolution original; `standard`, the default, offers only compressed standard and thumbnail copies. Only valid for image sends.
 request MediaSendRequest.kind | string, required, values image|file|video|voice|sticker | What to send. Stickers cannot be sent.
 request MediaSendRequest.playSeconds | integer, nullable, min 0, format uint32 | Length of a video in seconds, from 1 to 3600. Optional, because the daemon measures the video itself.
+request MediaSendRequest.quote | object, nullable, rejects unknown fields | Reply to an earlier saved message in the same chat. Valid for image, video and voice sends.
+request MediaSendRequest.quote.messageId | string, required | ID of the saved message to quote, copied from `id` on the message.
+request MediaSendRequest.quote.serverId | string, required | The quoted message's `serverId`, copied as a string. The request is refused if it does not match the saved message.
 request MediaSendRequest.sourceId | string, required | ID of the uploaded source to send, as returned by the upload route.
 request MediaSendRequest.standardSourceId | string, nullable | ID of an uploaded JPEG to use as the standard-size copy of an image instead of generating one. Only valid for image sends.
 request MediaSendRequest.threadId | string, required | ID of the chat to send to.
@@ -422,6 +428,9 @@ request StickerPreparationRequest.trim.durationMs | integer, required, min 0, fo
 request StickerPreparationRequest.trim.startMs | integer, required, min 0, format uint32 | Start of the retained segment in milliseconds.
 request StickerSendRequest | object, rejects unknown fields | Send one prepared or existing sticker through an asynchronous idempotent job.
 request StickerSendRequest.kind | string, required, values sticker | Must be `sticker`.
+request StickerSendRequest.quote | object, nullable, rejects unknown fields | Reply to an earlier saved message in the same chat.
+request StickerSendRequest.quote.messageId | string, required | ID of the saved message to quote, copied from `id` on the message.
+request StickerSendRequest.quote.serverId | string, required | The quoted message's `serverId`, copied as a string. The request is refused if it does not match the saved message.
 request StickerSendRequest.source | object, required | Stable source selection, revalidated before submission.
 request StickerSendRequest.source.kind | string, required, values saved|pack|prepared | saved: Existing member of the account's Saved collection; pack: Existing member of an account-added official pack; prepared: Validated temporary output; sending does not save it to Saved
 request StickerSendRequest.source.packId | string, required, when kind pack | Official product identity.
@@ -3118,7 +3127,7 @@ route POST /v1/accounts/{a}/moments | scope send, idempotency key optional, requ
 route POST /v1/accounts/{a}/moments/{id}/comments | scope send, idempotency key optional, request MomentCommentBody, response MomentCommentOperation, status 202, sdk request MomentCommentBody, sdk response MomentCommentOperation | Comment on a post or reply to one of its comments, once; poll the returned operation. When the outcome is unknown it stops at needs_review and is never sent again. An Idempotency-Key is optional: the same key returns the same operation for 7 days, when the operation and its key are removed. Without a key, or with one reused after that, a repeated request may post the comment twice.
 route POST /v1/accounts/{a}/projection/recover | scope admin, response untyped | Repair the account profile from records the daemon already holds. It never resends messages or starts transfers.
 route POST /v1/accounts/{a}/search/contacts | scope read, request NativeContactSearchRequest, response NativeContactSearch, sdk response NativeContactSearch | Discover a person on WeChat and return an opaque send reference.
-route POST /v1/accounts/{a}/sends | scope varies, idempotency key required, request untyped, response untyped, status 202, sdk request NativeTextSendRequest|ShareSendRequest|ContactCardSendRequest|MediaSendRequest|MediaBatchSendRequest|StickerSendRequest|GroupNoteSendRequest|PatSendRequest, sdk response NativeSendIntent|MediaJob | Send text, a share card, a contact card, staged media, a batch of staged images and videos, a stable sticker reference, a Group Note entry or a pat. The body shape follows its kind; the same Idempotency-Key returns the original send. Scope: send, plus read when a text send quotes a message or a Group Note is sent.
+route POST /v1/accounts/{a}/sends | scope varies, idempotency key required, request untyped, response untyped, status 202, sdk request NativeTextSendRequest|ShareSendRequest|ContactCardSendRequest|MediaSendRequest|MediaBatchSendRequest|StickerSendRequest|GroupNoteSendRequest|PatSendRequest, sdk response NativeSendIntent|MediaJob | Send text, a share card, a contact card, staged media, a batch of staged images and videos, a stable sticker reference, a Group Note entry or a pat. The body shape follows its kind; the same Idempotency-Key returns the original send. Scope: send, plus read when a send quotes a message or a Group Note is sent.
 route POST /v1/accounts/{a}/sends/{id}/cancel | scope send, response untyped, sdk response NativeSendIntent|MediaJob | Cancel a send that has not gone out yet.
 route POST /v1/accounts/{a}/sticker-downloads | scope media, idempotency key required, request StickerDownloadRequest, response MediaJob, status 202, sdk request StickerDownloadRequest, sdk response MediaJob | Acquire one Saved original, one pack item, one selected pack or an advertised preview asset, independently of membership.
 route POST /v1/accounts/{a}/sticker-preparations | scope send, idempotency key required, request StickerPreparationRequest, response MediaJob, status 202, sdk request StickerPreparationRequest, sdk response MediaJob | Prepare an uploaded image or GIF without saving or sending it.

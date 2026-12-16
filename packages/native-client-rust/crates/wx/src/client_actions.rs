@@ -714,27 +714,10 @@ pub async fn send_with_replay_status(
     } else {
         None
     };
-    let quote = match (quote_message_id, quote_server_id) {
-        (None, None) => None,
-        (Some(message_id), Some(server_id)) => {
-            if text.is_none()
-                || message_id.is_empty()
-                || message_id.len() > 8192
-                || server_id
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|value| *value > 0)
-                    .is_none_or(|value| value.to_string() != server_id)
-            {
-                bail!("quote requires --text, a message ID and an exact positive server ID");
-            }
-            Some(wechat_core::QuoteSendReference {
-                message_id,
-                server_id,
-            })
-        }
-        _ => bail!("--quote-message-id and --quote-server-id are required together"),
-    };
+    let quote = parse_quote_reference(quote_message_id, quote_server_id)?;
+    if quote.is_some() && text.is_none() && image.is_none() && video.is_none() && voice.is_none() {
+        bail!("quote requires --text, --image, --video or --voice");
+    }
     let inputs = [
         image.map(|p| ("image", p)),
         file.map(|p| ("file", p)),
@@ -801,6 +784,7 @@ pub async fn send_with_replay_status(
         quote.is_some() || mentions.is_some(),
         video_quality,
         image_quality,
+        quote.as_ref(),
         key,
         detach,
         wait,
@@ -809,8 +793,8 @@ pub async fn send_with_replay_status(
 }
 
 mod submission;
-pub(crate) use submission::receipt;
 use submission::submit_payload;
+pub(crate) use submission::{parse_quote_reference, receipt};
 /// Read a file to send as `kind`, with its file name, within the daemon's limit for that kind.
 pub(crate) fn read_send_source(kind: &str, path: &std::path::Path) -> Result<(Vec<u8>, String)> {
     let max_source_bytes = send_kind_source_limit(kind)?;
@@ -1126,6 +1110,7 @@ mod tests {
                 None,
                 quality,
                 None,
+                None,
             )
         };
         let (_, original) = make(Some("normal")).unwrap();
@@ -1147,6 +1132,7 @@ mod tests {
                 None,
                 None,
                 quality,
+                None,
             )
         };
         // A compact send records no image quality, as before the option existed.

@@ -2,10 +2,12 @@
 use super::*;
 use crate::{StickerSendRequest, StickerSendSource};
 use wechat_error::codes;
-use wechat_protocol::sticker_send as wire;
+use wechat_protocol::{media_send::MediaQuote, sticker_send as wire};
 #[derive(Serialize, Deserialize)]
 struct StickerSendPlan {
     request: StickerSendRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    media_quote: Option<MediaQuote>,
     fence: MediaAuthorizationFence,
     client_id: String,
     created_at: u32,
@@ -38,6 +40,9 @@ impl Core {
             codes::INVALID_IDEMPOTENCY_KEY
         );
         validate_destination(&request.thread_id)?;
+        if let Some(quote) = &request.quote {
+            quote.validate()?;
+        }
         let hash = digest(&serde_json::to_vec(&request)?);
         ensure!(
             self.store.send_by_key(account, key).is_err(),
@@ -50,6 +55,11 @@ impl Core {
         // The sign-in check other sends run, before any work and the fence.
         self.account_state(account)?;
         self.validate_sticker_send_membership(account, &request.source)?;
+        let media_quote = request
+            .quote
+            .as_ref()
+            .map(|reference| self.resolve_media_quote(account, &request.thread_id, reference))
+            .transpose()?;
         let (source, original_url, product) = match &request.source {
             StickerSendSource::Saved { sticker_id } => {
                 let record = self
@@ -112,8 +122,14 @@ impl Core {
         };
         let (content_id, source_md5, source_id, xml) =
             if let Some((content_id, source_md5, bytes, sticker)) = source {
-                let (source_id, xml) =
-                    self.stage_sticker_send(account, &content_id, &bytes, &sticker, product)?;
+                let (source_id, xml) = self.stage_sticker_send(
+                    account,
+                    &content_id,
+                    &bytes,
+                    &sticker,
+                    product,
+                    media_quote,
+                )?;
                 (content_id, source_md5, Some(source_id), xml)
             } else {
                 let StickerSendSource::Saved { sticker_id } = &request.source else {
@@ -123,7 +139,8 @@ impl Core {
             };
         let id = format!("job_{}", uuid::Uuid::new_v4());
         let plan = StickerSendPlan {
-            request,
+            request: request.sealed(),
+            media_quote,
             fence: self.media_authorization_fence(account)?,
             client_id: format!("aw_{}", uuid::Uuid::new_v4().simple()),
             created_at: wechat_protocol::wire::unix_time()?,
@@ -157,6 +174,7 @@ impl Core {
         bytes: &[u8],
         sticker: &VerifiedSticker,
         product: Option<&str>,
+        quote: Option<MediaQuote>,
     ) -> Result<(String, String)> {
         let source = self.upload_source(
             account,
@@ -166,7 +184,7 @@ impl Core {
         )?;
         Ok((
             source.id,
-            sticker_xml(content_id, bytes, &sticker.image, product),
+            sticker_xml(content_id, bytes, &sticker.image, product, quote),
         ))
     }
     fn validate_sticker_send_membership(
@@ -233,9 +251,9 @@ impl Core {
         id: &str,
         permit: &mut MediaAccountPermit,
     ) -> Result<()> {
-        self.perform_sticker_send_with(account, id, permit, |state, chunk| {
+        self.perform_sticker_send_with(account, id, permit, |state, chunk, quote| {
             self.native_request(account, state, async |ctx| {
-                ctx.send_sticker_chunk_raw(chunk).await
+                ctx.send_sticker_chunk_with_quote_raw(chunk, quote).await
             })
         })
     }
@@ -248,6 +266,7 @@ impl Core {
         mut short_link: impl FnMut(
             &mut wechat_protocol::AccountState,
             &wire::StickerSendChunk<'_>,
+            Option<MediaQuote>,
         ) -> Result<Vec<u8>>,
     ) -> Result<()> {
         let mut plan = self.sticker_send_plan(account, id)?;
@@ -275,8 +294,14 @@ impl Core {
             self.resume_media_state(account, id, &plan.fence)?;
             self.validate_sticker_send_membership(account, &plan.request.source)?;
             let sticker = validate_send_bytes(&bytes, Some(&plan.content_id))?;
-            let (source_id, xml) =
-                self.stage_sticker_send(account, &plan.content_id, &bytes, &sticker, None)?;
+            let (source_id, xml) = self.stage_sticker_send(
+                account,
+                &plan.content_id,
+                &bytes,
+                &sticker,
+                None,
+                plan.media_quote,
+            )?;
             plan.source_id = Some(source_id);
             plan.xml = xml;
             self.save_sticker_send_plan(account, id, &plan)?;
@@ -302,7 +327,14 @@ impl Core {
             };
             let mut state = self.resume_media_state(account, id, &plan.fence)?;
             let (raw, size) = permit.transfer(self, account, || {
-                self.submit_sticker_chunk(account, &mut state, &chunk, &shared, &mut short_link)
+                self.submit_sticker_chunk(
+                    account,
+                    &mut state,
+                    &chunk,
+                    &shared,
+                    plan.media_quote,
+                    &mut short_link,
+                )
             })?;
             ensure!(
                 raw.len() <= 65536 && plan.replies.len() < 2050,
@@ -350,9 +382,11 @@ impl Core {
         state: &mut wechat_protocol::AccountState,
         chunk: &wire::StickerSendChunk<'_>,
         source: &Arc<[u8]>,
+        quote: Option<MediaQuote>,
         short_link: impl FnOnce(
             &mut wechat_protocol::AccountState,
             &wire::StickerSendChunk<'_>,
+            Option<MediaQuote>,
         ) -> Result<Vec<u8>>,
     ) -> Result<(Vec<u8>, wire::StickerChunkSize)> {
         if let Some(mailbox) = self.long_link(account) {
@@ -363,6 +397,7 @@ impl Core {
                 source: source.clone(),
                 offset: chunk.offset,
                 probe: chunk.probe,
+                quote,
             };
             if let crate::long_link::LongLinkOutcome::Sent(result) = mailbox.submit(piece) {
                 // Mirror the owner's state, including any adopted cookie.
@@ -374,7 +409,7 @@ impl Core {
                 return result.map(|raw| (raw, mailbox.sticker_chunk_size));
             }
         }
-        short_link(state, chunk).map(|raw| (raw, wire::StickerChunkSize::Standard))
+        short_link(state, chunk, quote).map(|raw| (raw, wire::StickerChunkSize::Standard))
     }
     fn finish_sticker_send(&self, account: &str, id: &str, plan: &StickerSendPlan) -> Result<()> {
         let (bytes, sticker) = self.sticker_send_bytes(account, plan)?;
@@ -612,6 +647,7 @@ fn sticker_xml(
     bytes: &[u8],
     image: &wechat_media::ImageInspection,
     product: Option<&str>,
+    quote: Option<MediaQuote>,
 ) -> String {
     let wire_type = wire::sticker_wire_type(bytes).to_string();
     let len = bytes.len().to_string();
@@ -632,6 +668,9 @@ fn sticker_xml(
     w.element("msg", &[], |w| {
         w.empty_element("emoji", &emoji_attrs);
         w.empty_element("gameext", &[("type", "0"), ("content", "0")]);
+        if let Some(quote) = quote {
+            w.raw(&quote.to_string());
+        }
     });
     w.into_string()
 }
@@ -724,6 +763,7 @@ mod tests {
                 &mut self,
                 chunk: &wire::StickerSendChunk<'_>,
                 size: wire::StickerChunkSize,
+                _quote: Option<MediaQuote>,
             ) -> Result<Vec<u8>> {
                 assert_eq!(size, wire::StickerChunkSize::LongLink);
                 assert_eq!(chunk.offset, 0);
@@ -778,6 +818,7 @@ mod tests {
                         kind: crate::StickerSendKind::Sticker,
                         thread_id: "filehelper".into(),
                         source: StickerSendSource::Saved { sticker_id },
+                        quote: None,
                     },
                 )
                 .unwrap();
@@ -804,6 +845,7 @@ mod tests {
                                 push.send_sticker_chunk(
                                     &piece.borrowed(),
                                     registration.mailbox.sticker_chunk_size,
+                                    piece.quote,
                                 )
                             })
                             .unwrap();
@@ -811,7 +853,7 @@ mod tests {
                     }
                 });
                 let mut offsets = vec![];
-                core.perform_sticker_send_with("one", &job.id, &mut permit, |_, chunk| {
+                core.perform_sticker_send_with("one", &job.id, &mut permit, |_, chunk, _| {
                     offsets.push(chunk.offset);
                     assert!(!chunk.probe);
                     assert!(chunk.source.len() - chunk.offset as usize <= 8192);
@@ -867,6 +909,7 @@ mod tests {
                         source: StickerSendSource::Saved {
                             sticker_id: sticker_id.clone(),
                         },
+                        quote: None,
                     },
                 )
                 .unwrap();
@@ -973,6 +1016,7 @@ mod tests {
                     source: StickerSendSource::Saved {
                         sticker_id: wxgf_id.clone(),
                     },
+                    quote: None,
                 },
             )
             .unwrap();
@@ -1034,6 +1078,7 @@ mod tests {
                     source: StickerSendSource::Saved {
                         sticker_id: gif_id.clone(),
                     },
+                    quote: None,
                 },
             )
             .unwrap();

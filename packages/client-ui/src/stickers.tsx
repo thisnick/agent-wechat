@@ -6,6 +6,7 @@ import type {
   MediaAsset,
   NativeWeChatClient,
   PreparedSticker,
+  QuoteSendReference,
   StickerPack,
   StickerPackSticker,
   StickerSendSource,
@@ -42,7 +43,17 @@ import {
 import "./stickers.css";
 export { waitStickerJob } from "./sticker-jobs.ts";
 
-export type StickerDraft = { source: StickerSendSource; asset: MediaAsset; label: string; key: string; jobId?: string; busy?: boolean; error?: string };
+export type StickerDraft = {
+  source: StickerSendSource;
+  asset: MediaAsset;
+  label: string;
+  key: string;
+  jobId?: string;
+  attemptedQuote?: QuoteSendReference | null;
+  attemptedQuoteLabel?: string;
+  busy?: boolean;
+  error?: string;
+};
 
 /** Authenticated bytes become a local image URL, never a token-bearing URL. */
 export function StickerImage({
@@ -191,19 +202,24 @@ export function StickerDraftPreview({
   connection,
   account,
   draft,
+  mismatch,
   remove,
 }: {
   connection: Connection;
   account: string;
   draft: StickerDraft;
+  mismatch?: string | null;
   remove: () => void;
 }) {
+  const alert = mismatch || draft.error;
+  const boundNote = !mismatch && draft.attemptedQuote && draft.attemptedQuoteLabel ? t("stickers.boundToReply", { target: draft.attemptedQuoteLabel }) : null;
   return (
     <section className="sticker-draft" aria-label={t("stickers.draft")}>
       <StickerImage client={connection.session.client} account={account} asset={draft.asset} label={draft.label} />
       <span>
         {draft.busy ? t("stickers.sending") : t("stickers.readyToSend")}
-        {draft.error && <small role="alert">{draft.error}</small>}
+        {boundNote && <small className="sticker-draft-note">{boundNote}</small>}
+        {alert && <small role="alert">{alert}</small>}
       </span>
       <Button icon="close" label={t("stickers.discardDraft")} disabled={draft.busy} onClick={remove} />
     </section>

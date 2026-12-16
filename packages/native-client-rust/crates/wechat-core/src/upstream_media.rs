@@ -413,4 +413,7 @@ pub struct MediaSubmission<'a> {
     /// The set of photos and videos this image or video belongs to. Always `None` for files and
     /// voice notes.
     pub group: Option<wechat_protocol::media_send::MediaGroup>,
+    /// Compact reply reference carried on an image or video reply. Always `None` for files and
+    /// voice notes.
+    pub quote: Option<wechat_protocol::media_send::MediaQuote>,
 }

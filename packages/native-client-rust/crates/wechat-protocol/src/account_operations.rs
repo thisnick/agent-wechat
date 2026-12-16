@@ -574,6 +574,23 @@ impl NativeClient {
         upload: &crate::media::UploadedImage,
         group: Option<crate::media_send::MediaGroup>,
     ) -> Result<crate::media_send::MediaSendResult> {
+        let mut options = crate::media_send::MediaSendOptions::new();
+        if let Some(group) = group {
+            options = options.with_group(group);
+        }
+        self.send_image_with_options(destination, client_id, upload, options)
+            .await
+    }
+
+    /// Submit the uploaded image copies with optional `<extcommoninfo>` metadata (a media set, a
+    /// compact reply reference, or both on the first item of a replying set).
+    pub async fn send_image_with_options(
+        &self,
+        destination: &str,
+        client_id: &str,
+        upload: &crate::media::UploadedImage,
+        options: crate::media_send::MediaSendOptions,
+    ) -> Result<crate::media_send::MediaSendResult> {
         let (destination_req, destination_dec, client_id_req, client_id_dec) = (
             destination.to_owned(),
             destination.to_owned(),
@@ -591,7 +608,7 @@ impl NativeClient {
                         &destination_req,
                         &client_id_req,
                         &upload,
-                        group.as_ref(),
+                        &options,
                     )?,
                 ))
             },
@@ -628,6 +645,24 @@ impl NativeClient {
         play_seconds: u32,
         group: Option<crate::media_send::MediaGroup>,
     ) -> Result<crate::media_send::MediaSendResult> {
+        let mut options = crate::media_send::MediaSendOptions::new();
+        if let Some(group) = group {
+            options = options.with_group(group);
+        }
+        self.send_video_with_options(destination, client_id, upload, play_seconds, options)
+            .await
+    }
+
+    /// Submit an uploaded video with optional `<extcommoninfo>` metadata (a media set, a compact
+    /// reply reference, or both on the first item of a replying set).
+    pub async fn send_video_with_options(
+        &self,
+        destination: &str,
+        client_id: &str,
+        upload: &crate::media::UploadedVideo,
+        play_seconds: u32,
+        options: crate::media_send::MediaSendOptions,
+    ) -> Result<crate::media_send::MediaSendResult> {
         let (destination, client_id_req, client_id_dec) = (
             destination.to_owned(),
             client_id.to_owned(),
@@ -645,61 +680,12 @@ impl NativeClient {
                         &client_id_req,
                         &upload,
                         play_seconds,
-                        group.as_ref(),
+                        &options,
                     )?,
                 ))
             },
             move |_, raw| crate::media_send::decode_video_send(&raw, &client_id_dec),
         )
-        .await
-    }
-
-    pub async fn send_voice(
-        &self,
-        destination: &str,
-        client_id: &str,
-        created_at: u32,
-        duration_ms: u32,
-        encoded: &[u8],
-    ) -> Result<crate::media_send::MediaSendResult> {
-        let transport = self.transport.clone();
-        let options = self.options.clone();
-        let (destination, client_id) = (destination.to_owned(), client_id.to_owned());
-        let encoded = encoded.to_vec();
-        let runner = transport.clone();
-        self.run_account_exchange(&runner, move |mut parts| async move {
-            let result = async {
-                let mut upload = crate::media_send::VoiceUpload::new(
-                    &destination,
-                    &client_id,
-                    created_at,
-                    duration_ms,
-                    &encoded,
-                )?;
-                loop {
-                    let request = Zeroizing::new(upload.request(&parts.state)?);
-                    let reply = Self::async_authenticated_rpc_step(
-                        &options,
-                        &transport,
-                        &parts.owner.short_link,
-                        &parts.exchange,
-                        &parts.cancellation,
-                        &mut parts.state,
-                        &mut parts.prior_admission,
-                        127,
-                        "/cgi-bin/micromsg-bin/uploadvoice",
-                        &request,
-                        || Ok(()),
-                    )
-                    .await?;
-                    if let Some(done) = upload.accept_reply(&reply)? {
-                        return Ok(done);
-                    }
-                }
-            }
-            .await;
-            (parts, result)
-        })
         .await
     }
 
@@ -1608,6 +1594,16 @@ impl NativeClient {
         &self,
         chunk: &crate::sticker_send::StickerSendChunk<'_>,
     ) -> Result<Vec<u8>> {
+        self.send_sticker_chunk_with_quote_raw(chunk, None).await
+    }
+    /// Submit one journaled probe or byte continuation for a single sticker
+    /// send on the short link, optionally carrying a compact reply reference.
+    /// Retain the raw reply before validating it.
+    pub async fn send_sticker_chunk_with_quote_raw(
+        &self,
+        chunk: &crate::sticker_send::StickerSendChunk<'_>,
+        quote: Option<crate::media_send::MediaQuote>,
+    ) -> Result<Vec<u8>> {
         let (id, recipient, client_id) = (
             chunk.id.to_owned(),
             chunk.recipient.to_owned(),
@@ -1628,7 +1624,12 @@ impl NativeClient {
                 Ok((
                     175,
                     Cow::Borrowed("/cgi-bin/micromsg-bin/sendemoji"),
-                    crate::sticker_send::sticker_send_request(state, &chunk)?,
+                    crate::sticker_send::sized_request(
+                        state,
+                        &chunk,
+                        crate::sticker_send::StickerChunkSize::Standard,
+                        quote,
+                    )?,
                 ))
             },
             |_, raw| Ok(raw),

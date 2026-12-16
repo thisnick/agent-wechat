@@ -1362,6 +1362,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "unsupported_profile",
     ),
+    (
+        codes::UNSUPPORTED_QUOTE_SEND_KIND,
+        400,
+        "unsupported_quote_send_kind",
+    ),
     (codes::UNSUPPORTED_QUOTE_TYPE, 400, "unsupported_quote_type"),
     (codes::UNSUPPORTED_READ_CONTROL, 409, "unsupported_profile"),
     (

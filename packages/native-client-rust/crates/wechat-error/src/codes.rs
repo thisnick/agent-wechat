@@ -485,6 +485,7 @@ codes! {
     UNSUPPORTED_MEDIA_VARIANT = "unsupported_media_variant",
     UNSUPPORTED_MESSAGE_PROJECTION_TYPE = "unsupported_message_projection_type",
     UNSUPPORTED_OPENIM_CONTACT_LOOKUP = "unsupported_openim_contact_lookup",
+    UNSUPPORTED_QUOTE_SEND_KIND = "unsupported_quote_send_kind",
     UNSUPPORTED_QUOTE_TYPE = "unsupported_quote_type",
     UNSUPPORTED_READ_CONTROL = "unsupported_read_control",
     UNSUPPORTED_RECALL_CONTROL = "unsupported_recall_control",

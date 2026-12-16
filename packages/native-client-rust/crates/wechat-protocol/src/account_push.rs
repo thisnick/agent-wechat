@@ -119,10 +119,24 @@ impl AsyncPushConnection {
         chunk: &crate::sticker_send::StickerSendChunk<'_>,
         size: crate::sticker_send::StickerChunkSize,
     ) -> Result<Vec<u8>> {
+        self.send_sticker_chunk_with_quote_raw(chunk, size, None)
+            .await
+    }
+
+    /// Submit one journaled sticker probe or byte continuation on this long
+    /// link, encoded with `size` and optionally carrying a compact reply
+    /// reference. Retain the raw reply before validating it with the same
+    /// size's `decode_acknowledgement`.
+    pub async fn send_sticker_chunk_with_quote_raw(
+        &mut self,
+        chunk: &crate::sticker_send::StickerSendChunk<'_>,
+        size: crate::sticker_send::StickerChunkSize,
+        quote: Option<crate::media_send::MediaQuote>,
+    ) -> Result<Vec<u8>> {
         let (exchange, mut state) = begin_push_request(&self.client, self.credential_generation)?;
         let result = self
             .connection
-            .sticker_chunk_guarded(&mut state, chunk, size, || {
+            .sticker_chunk_guarded(&mut state, chunk, size, quote, || {
                 exchange
                     .check()
                     .map_err(|error| error.context(NativeRequestNotSubmitted))

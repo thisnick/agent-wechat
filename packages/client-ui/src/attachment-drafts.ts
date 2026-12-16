@@ -1,5 +1,8 @@
-import type { MediaOutbox, SendQuality } from "./media-outbox.ts";
+import type { MediaKind } from "@agent-wechat/shared";
+import { isMediaQuoteRefusalCode } from "./admission-errors.ts";
+import type { MediaOutbox, PendingMediaQuote, SendQuality } from "./media-outbox.ts";
 import { MAX_COMPOSER_ATTACHMENTS, reviewAttachments, type ReviewedAttachment, type AttachmentLimits } from "./composer-attachments.ts";
+import { isQuotableMediaAttachmentKind } from "./composer-reply.ts";
 import { t } from "./i18n.ts";
 
 export const MIN_MEDIA_SET_ITEMS = 3;
@@ -138,12 +141,57 @@ export class AttachmentDrafts {
   }
 }
 
-/** Sends a staged draft as one `media_batch` set when `asSet` is checked, or individually otherwise. */
-export async function sendAttachmentBatch(outbox: Pick<MediaOutbox, "send"> & Partial<Pick<MediaOutbox, "sendBatch">>, batch: AttachmentBatch) {
-  if (batch.asSet && mediaSetEligibility(batch.files).enabled && outbox.sendBatch) {
-    const items = batch.files.filter((item): item is StagedAttachment & { kind: "image" | "video" } => item.kind === "image" || item.kind === "video");
-    await outbox.sendBatch(batch.thread, items, batch.quality, true);
-    return;
+export type AttachmentBatchSendResult = {
+  /** True when a quoted media or media-set send reached hub submission (or became uncertain). */
+  quoteSubmitted: boolean;
+  /** True when the hub refused the quoted carrier specifically because of its quote target. */
+  quoteRefused: boolean;
+};
+
+/**
+ * Sends a staged draft as one `media_batch` set when `asSet` is checked, or individually otherwise.
+ * If a quoted carrier fails before submission or is refused for a non-quote reason, the quote moves
+ * to the next quotable item. If the hub refuses the quote target itself, the quote is dropped so
+ * remaining items in an individual send still go out unquoted.
+ */
+export async function sendAttachmentBatch(
+  outbox: Pick<MediaOutbox, "send"> & Partial<Pick<MediaOutbox, "sendBatch">>,
+  batch: {
+    thread: string;
+    quality: SendQuality;
+    asSet: boolean;
+    files: readonly { file: File; kind: MediaKind }[];
+  },
+  reply?: PendingMediaQuote,
+): Promise<AttachmentBatchSendResult> {
+  const canSendSet =
+    batch.asSet &&
+    batch.files.every((item): item is { file: File; kind: "image" | "video" } => item.kind === "image" || item.kind === "video") &&
+    batch.files.length >= MIN_MEDIA_SET_ITEMS;
+  if (canSendSet && outbox.sendBatch) {
+    const items = batch.files.filter((item): item is { file: File; kind: "image" | "video" } => item.kind === "image" || item.kind === "video");
+    const outcome = await outbox.sendBatch(batch.thread, items, batch.quality, true, reply);
+    if (!reply) return { quoteSubmitted: false, quoteRefused: false };
+    if (outcome.status === "submitted") return { quoteSubmitted: true, quoteRefused: false };
+    if (outcome.status === "refused" && isMediaQuoteRefusalCode(outcome.code)) {
+      return { quoteSubmitted: false, quoteRefused: true };
+    }
+    return { quoteSubmitted: false, quoteRefused: false };
   }
-  for (const item of batch.files) await outbox.send(batch.thread, item.file, item.kind, batch.quality);
+  let pendingReply = reply;
+  let quoteSubmitted = false;
+  let quoteRefused = false;
+  for (const item of batch.files) {
+    const itemReply = pendingReply && isQuotableMediaAttachmentKind(item.kind) ? pendingReply : undefined;
+    const outcome = await outbox.send(batch.thread, item.file, item.kind, batch.quality, itemReply);
+    if (!itemReply) continue;
+    if (outcome.status === "submitted") {
+      pendingReply = undefined;
+      quoteSubmitted = true;
+    } else if (outcome.status === "refused" && isMediaQuoteRefusalCode(outcome.code)) {
+      pendingReply = undefined;
+      quoteRefused = true;
+    }
+  }
+  return { quoteSubmitted, quoteRefused };
 }

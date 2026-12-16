@@ -66,11 +66,13 @@ pub trait PushConnection: Send {
         wechat_protocol::sticker_send::StickerChunkSize::Standard
     }
     /// Submit one journaled sticker piece on this connection, encoded with
-    /// `size`, the limit its reply is then validated against.
+    /// `size`, the limit its reply is then validated against, optionally
+    /// carrying a compact reply reference.
     fn send_sticker_chunk(
         &mut self,
         _chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>,
         _size: wechat_protocol::sticker_send::StickerChunkSize,
+        _quote: Option<wechat_protocol::media_send::MediaQuote>,
     ) -> Result<Vec<u8>> {
         bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
     }

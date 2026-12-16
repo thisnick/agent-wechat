@@ -1,11 +1,5 @@
-import {
-  NativeApiError,
-  type MessageSummary,
-  type NativeContact,
-  type NativeSendIntent,
-  type NativeThread,
-  type NativeWeChatClient,
-} from "@agent-wechat/shared";
+import type { MessageSummary, NativeContact, NativeSendIntent, NativeThread, NativeWeChatClient } from "@agent-wechat/shared";
+import { isDefiniteAdmissionRefusal } from "./admission-errors.ts";
 
 export type ContactCardSummary = Extract<MessageSummary, { kind: "contact_card" }>;
 
@@ -28,16 +22,7 @@ export class ContactCardSendError extends Error {
  */
 export function shouldResetContactCardSendKey(error: unknown, hadSendId: boolean): boolean {
   if (error instanceof ContactCardSendError) return error.retryable;
-  if (
-    !hadSendId &&
-    error instanceof NativeApiError &&
-    error.status >= 400 &&
-    error.status < 500 &&
-    error.status !== 408 &&
-    error.status !== 429 &&
-    error.code !== "idempotency_conflict" &&
-    error.code !== "operation_in_progress"
-  ) {
+  if (!hadSendId && isDefiniteAdmissionRefusal(error)) {
     return true;
   }
   return false;

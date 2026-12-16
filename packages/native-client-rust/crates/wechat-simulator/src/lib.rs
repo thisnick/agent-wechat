@@ -4,6 +4,8 @@ mod article_fixture;
 mod contract;
 pub mod counts;
 pub mod engine;
+#[cfg(test)]
+mod media_reply_tests;
 pub mod service;
 #[cfg(test)]
 pub(crate) mod test_hub;
