@@ -357,6 +357,11 @@ fn source_content(message: &Message) -> Result<String> {
     );
     Ok(raw_content.into())
 }
+/// The name of `chat`'s message table in its message shard.
+fn message_table(chat: &str) -> String {
+    use md5::Digest;
+    format!("Msg_{:x}", md5::Md5::digest(chat.as_bytes()))
+}
 impl Core {
     pub(crate) fn quote_target(
         &self,
@@ -369,9 +374,15 @@ impl Core {
         let own = self.profile_username(account)?;
         let original = match (&reference.message_id, &reference.server_id) {
             (Some(message_id), expected_server_id) => {
-                let original = reader
+                let mut original = reader
                     .message(&source_message_id(message_id)?, own.as_deref())
                     .context(codes::QUOTE_TARGET_UNAVAILABLE)?;
+                // A chat's message table is named after its hash, which proves the peer when
+                // neither the contact list nor the shard's Name2Id still has the chat's label,
+                // as `messages_by_server_id` already accepts for `serverId`-only references.
+                if original.peer.is_none() && original.id.table == message_table(thread) {
+                    original.peer = Some(thread.into());
+                }
                 ensure!(
                     original.peer.as_deref() == Some(thread),
                     codes::QUOTE_TARGET_MISMATCH

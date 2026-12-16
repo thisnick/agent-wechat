@@ -814,6 +814,60 @@ async fn queued_message_id_only_text_reply_fails_if_rows_server_id_changes_befor
     );
 }
 
+#[tokio::test]
+async fn quote_target_proves_the_chat_by_its_table_when_the_label_is_gone() {
+    // A chat in neither the contact list nor the shard's Name2Id, such as an unsaved group.
+    const UNLISTED: &str = "unlisted_peer";
+    let (_dir, core, _upstream) = managed_reply_core();
+    core.stopping.store(true, Ordering::SeqCst);
+    let target = seed_message(
+        &core,
+        UNLISTED,
+        1,
+        "original text",
+        QUOTED_CREATE_TIME,
+        QUOTED_SERVER_ID,
+        "seed-unlisted-chat",
+    );
+    let source = source_message_id(target.message_id.as_deref().unwrap()).unwrap();
+    open_message_db(&core, &source)
+        .execute("DELETE FROM Name2Id WHERE user_name=?1", [UNLISTED])
+        .unwrap();
+    let own = core.profile_username("one").unwrap();
+    let row = core
+        .profile_reader("one")
+        .unwrap()
+        .message(&source, own.as_deref())
+        .unwrap();
+    assert_eq!(row.peer, None, "the row alone no longer names its chat");
+
+    let shapes = [
+        target.clone(),
+        QuoteSendReference {
+            message_id: target.message_id.clone(),
+            server_id: None,
+        },
+        QuoteSendReference {
+            message_id: None,
+            server_id: target.server_id.clone(),
+        },
+    ];
+    for reference in &shapes {
+        let original = core.quote_target("one", UNLISTED, reference).unwrap();
+        assert!(original.id == source, "{reference:?}");
+        assert_eq!(original.peer.as_deref(), Some(UNLISTED), "{reference:?}");
+        // `perform_send` checks the stored target, which carries both resolved IDs, before
+        // submitting; it must accept what admission accepted.
+        let resolved = core
+            .resolve_quote("one", UNLISTED, "Reply", reference, "synthetic_self")
+            .unwrap();
+        core.quote_target("one", UNLISTED, &resolved.target).unwrap();
+    }
+    // The table proves only its own chat.
+    let err = core.quote_target("one", OTHER_PEER, &target).unwrap_err();
+    assert!(codes::QUOTE_TARGET_MISMATCH.is_in(&err), "{err:#}");
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct LegacyRequiredQuoteRef {
