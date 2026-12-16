@@ -170,6 +170,9 @@ pub(crate) fn classify_error(error: &anyhow::Error) -> String {
     if video_representation_mismatch(error).is_some() {
         return "media_integrity_failed".into();
     }
+    if let Some(failure) = wechat_protocol::media::CdnDownloadFailure::find(error) {
+        return classify_cdn_download_failure(failure).into();
+    }
     for cause in error.chain() {
         let message = cause.to_string();
         if EXACT_MEDIA_ERROR_CODES.contains(&message.as_str()) {
@@ -226,6 +229,20 @@ pub(crate) fn classify_error(error: &anyhow::Error) -> String {
     if message.contains("unsupported") || message.contains("Unsupported") {
         return "unsupported_media".into();
     }
+    if wechat_protocol::media::is_unreadable_cdn_reply(error)
+        || error.chain().any(|cause| {
+            matches!(
+                cause.downcast_ref::<wechat_protocol::transport::TransportError>(),
+                Some(
+                    wechat_protocol::transport::TransportError::Disconnected
+                        | wechat_protocol::transport::TransportError::Timeout
+                        | wechat_protocol::transport::TransportError::Interrupted
+                )
+            )
+        })
+    {
+        return "transport_unavailable".into();
+    }
     if message.contains("timed out")
         || message.contains("connection")
         || message.contains("fetch_failed")
@@ -238,4 +255,126 @@ pub(crate) fn classify_error(error: &anyhow::Error) -> String {
         return "transport_unavailable".into();
     }
     "media_processing_failed".into()
+}
+
+fn classify_cdn_download_failure(
+    failure: &wechat_protocol::media::CdnDownloadFailure,
+) -> &'static str {
+    use wechat_protocol::media::CdnDownloadFailureCause as Cause;
+    match failure.cause {
+        Cause::ReplyEmpty | Cause::ReplyUnreadable => "transport_unavailable",
+        Cause::UnsupportedVideoControl => "unsupported_media",
+        Cause::ReplyTooLarge | Cause::ReplyFieldInvalid => "media_processing_failed",
+        Cause::SequenceMismatch
+        | Cause::RangeStartMismatch
+        | Cause::EmptyPayload
+        | Cause::TotalSizeOutOfRange
+        | Cause::TotalSizeExpectedMismatch
+        | Cause::TotalSizeChanged
+        | Cause::RangeBoundsInconsistent
+        | Cause::ShortStrictChunk
+        | Cause::MissingResponseDigest
+        | Cause::VideoResponseSizeInvalid
+        | Cause::VideoSelectionChanged
+        | Cause::ResponseDigestChanged
+        | Cause::RepresentationFieldChanged
+        | Cause::PlaintextLimitExceeded
+        | Cause::TransferIncomplete => "media_integrity_failed",
+        _ => "media_processing_failed",
+    }
+}
+
+pub(super) fn cdn_download_failure(error: &anyhow::Error) -> Option<serde_json::Value> {
+    use wechat_protocol::media::{CdnDownloadFailure, LargeFileDownloadError, SourceEvidence};
+    if let Some(mismatch) = video_representation_mismatch(error) {
+        let evidence = |value: Option<SourceEvidence>| {
+            value.map(|value| {
+                json!({
+                    "matchesAdvertised": value.matches_advertised,
+                    "matchesDelivered": value.matches_delivered,
+                })
+            })
+        };
+        return Some(json!({
+            "kind": "video_representation_mismatch",
+            "advertisedBytes": mismatch.advertised_bytes,
+            "deliveredBytes": mismatch.delivered_bytes,
+            "advertisedDigestMatches": mismatch.advertised_digest_matches,
+            "substituteftype": mismatch.substituted_filetype,
+            "istrans": mismatch.istrans,
+            "videoformat": mismatch.videoformat,
+            "rawfilesize": evidence(mismatch.rawfilesize),
+            "rawfilemd5": evidence(mismatch.rawfilemd5),
+        }));
+    }
+    if let Some(failure) = CdnDownloadFailure::find(error) {
+        return Some(cdn_download_failure_detail(failure));
+    }
+    let failure = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<LargeFileDownloadError>())?;
+    Some(match failure {
+        LargeFileDownloadError::UnknownField => json!({"kind": "unknown_field"}),
+        LargeFileDownloadError::FixedControlMismatch { control, actual } => {
+            json!({"kind": "fixed_control_mismatch", "field": control.field_name(), "actual": actual})
+        }
+    })
+}
+
+fn cdn_download_failure_detail(
+    failure: &wechat_protocol::media::CdnDownloadFailure,
+) -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    map.insert("kind".into(), json!("cdn_download_failure"));
+    map.insert("cause".into(), json!(failure.cause.as_str()));
+    map.insert("position".into(), json!(failure.position));
+    if let Some(field) = failure.field {
+        map.insert("field".into(), json!(field));
+    }
+    if let Some(v) = failure.established_total {
+        map.insert("establishedTotal".into(), json!(v));
+    }
+    if let Some(v) = failure.requested_end {
+        map.insert("requestedEnd".into(), json!(v));
+    }
+    if let Some(v) = failure.reply_start {
+        map.insert("replyStart".into(), json!(v));
+    }
+    if let Some(v) = failure.reply_end {
+        map.insert("replyEnd".into(), json!(v));
+    }
+    if let Some(v) = failure.reply_total {
+        map.insert("replyTotal".into(), json!(v));
+    }
+    if let Some(v) = failure.payload_bytes {
+        map.insert("payloadBytes".into(), json!(v));
+    }
+    if let Some(v) = failure.established_server_selected {
+        map.insert("establishedServerSelected".into(), json!(v));
+    }
+    if let Some(v) = failure.reply_server_selected {
+        map.insert("replyServerSelected".into(), json!(v));
+    }
+    if let Some(v) = failure.istrans {
+        map.insert("istrans".into(), json!(v));
+    }
+    if let Some(v) = failure.videoformat {
+        map.insert("videoformat".into(), json!(v));
+    }
+    if let Some(v) = failure.substituteftype {
+        map.insert("substituteftype".into(), json!(v));
+    }
+    if let Some(v) = failure.rsppicformat {
+        map.insert("rsppicformat".into(), json!(v));
+    }
+    if let Some(v) = failure.ver {
+        map.insert("ver".into(), json!(v));
+    }
+    if let Some(v) = failure.has_response_digest {
+        map.insert("hasResponseDigest".into(), json!(v));
+    }
+    if let Some(v) = failure.actual {
+        map.insert("actual".into(), json!(v));
+    }
+    serde_json::Value::Object(map)
 }

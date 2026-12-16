@@ -207,6 +207,7 @@ enum wechat_protocol::favorites::FavoriteSourceType | #[non_exhaustive] enum | W
 enum wechat_protocol::favorites::FavoriteSyncScene | #[non_exhaustive] enum | Why a sync page is read, as the official client reports it to the server.
 enum wechat_protocol::favorites::FavoriteSyncSelector | #[non_exhaustive] enum | Which Favorites stream a sync page reads. Each stream has its own cursor.
 enum wechat_protocol::favorites::FavoriteTagOperation | #[non_exhaustive] enum | Whether a tag entry adds the tag to an item or removes it.
+enum wechat_protocol::media::CdnDownloadFailureCause | #[non_exhaustive] enum | Fixed cause for a CDN download failure, suitable for privacy-safe job diagnostics.
 enum wechat_protocol::media::LargeCdnRoute | enum | MISSING DOC
 enum wechat_protocol::media::LargeFileDownloadControl | enum | Only these fixed, nonsecret numeric controls can enter a stored diagnostic.
 enum wechat_protocol::media::LargeFileDownloadError | enum | Strict rejection details. Unknown keys and response bytes are never retained.
@@ -1205,6 +1206,24 @@ field wechat_protocol::media::CdnConfig::location | core::option::Option<wechat_
 field wechat_protocol::media::CdnConfig::server_ips | alloc::vec::Vec<core::net::ip_addr::Ipv4Addr> | MISSING DOC
 field wechat_protocol::media::CdnConfig::uin | u64 | MISSING DOC
 field wechat_protocol::media::CdnConfig::version | u32 | MISSING DOC
+field wechat_protocol::media::CdnDownloadFailure::actual | core::option::Option<i64> | Fixed numeric value of the failing control or field, when applicable.
+field wechat_protocol::media::CdnDownloadFailure::cause | wechat_protocol::media::cdn_download_failure::CdnDownloadFailureCause | Why the download stopped.
+field wechat_protocol::media::CdnDownloadFailure::established_server_selected | core::option::Option<bool> | Whether earlier ranges established a server-selected video response.
+field wechat_protocol::media::CdnDownloadFailure::established_total | core::option::Option<u64> | Previously established ciphertext `totalsize`, when known before this range.
+field wechat_protocol::media::CdnDownloadFailure::field | core::option::Option<&'static str> | Fixed wire field name involved, when the failure is tied to one known field.
+field wechat_protocol::media::CdnDownloadFailure::has_response_digest | core::option::Option<bool> | Whether `rawfilemd5` was present as a valid 32-hex digest on the failing reply.
+field wechat_protocol::media::CdnDownloadFailure::istrans | core::option::Option<i64> | Fixed `istrans` value from the failing reply, when parsed.
+field wechat_protocol::media::CdnDownloadFailure::payload_bytes | core::option::Option<u64> | Reply `filedata` byte length, when present.
+field wechat_protocol::media::CdnDownloadFailure::position | u64 | Ciphertext byte offset expected for the failing range (`0` on the first chunk).
+field wechat_protocol::media::CdnDownloadFailure::reply_end | core::option::Option<u64> | Reply `rangeend`, when parsed.
+field wechat_protocol::media::CdnDownloadFailure::reply_server_selected | core::option::Option<bool> | Whether the failing range satisfied the server-selected video predicate.
+field wechat_protocol::media::CdnDownloadFailure::reply_start | core::option::Option<u64> | Reply `rangestart`, when parsed.
+field wechat_protocol::media::CdnDownloadFailure::reply_total | core::option::Option<u64> | Reply `totalsize`, when parsed.
+field wechat_protocol::media::CdnDownloadFailure::requested_end | core::option::Option<u64> | Requested inclusive `rangeend` for this range, when applicable.
+field wechat_protocol::media::CdnDownloadFailure::rsppicformat | core::option::Option<i64> | Fixed `rsppicformat` value from the failing reply, when parsed.
+field wechat_protocol::media::CdnDownloadFailure::substituteftype | core::option::Option<i64> | Fixed `substituteftype` value from the failing reply, when parsed.
+field wechat_protocol::media::CdnDownloadFailure::ver | core::option::Option<i64> | Fixed `ver` value from the failing reply, when parsed.
+field wechat_protocol::media::CdnDownloadFailure::videoformat | core::option::Option<i64> | Fixed `videoformat` value from the failing reply, when parsed.
 field wechat_protocol::media::CdnLocation::city | u32 | MISSING DOC
 field wechat_protocol::media::CdnLocation::isp | u32 | MISSING DOC
 field wechat_protocol::media::CdnLocation::province | u32 | MISSING DOC
@@ -2696,6 +2715,8 @@ fn wechat_protocol::media::CdnClient::upload_video_original_with_progress_async 
 fn wechat_protocol::media::CdnClient::upload_video_with_progress_async | async fn(&self, p: &wechat_protocol::media::PreparedVideoUpload, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<wechat_protocol::media::UploadedVideo> | Asynchronously upload a video's prepared copies while reporting cumulative encrypted bytes sent.
 fn wechat_protocol::media::CdnClient::upload_with_progress_async | async fn(&self, prepared: &wechat_protocol::media::PreparedUpload, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<wechat_protocol::media::UploadedMedia> | Asynchronously upload one prepared in-memory media object while reporting cumulative encrypted bytes sent before each chunk.
 fn wechat_protocol::media::CdnConfig::validate | fn(&self) -> anyhow::Result<()> | MISSING DOC
+fn wechat_protocol::media::CdnDownloadFailure::find | fn(error: &anyhow::Error) -> core::option::Option<&Self> | Find this failure anywhere in an error and its causes.
+fn wechat_protocol::media::CdnDownloadFailureCause::as_str | const fn(self) -> &'static str | Fixed snake_case name, as recorded in job diagnostics.
 fn wechat_protocol::media::ChannelsRangeSink::chunk | required fn<'a>(&'a mut self, bytes: alloc::vec::Vec<u8>) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Receive the next decoded chunk of video bytes in stream order.
 fn wechat_protocol::media::ChannelsRangeSink::head | required fn<'a>(&'a mut self, head: wechat_protocol::media::channels_video::ChannelsRangeHead) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Receive verified response metadata before any decoded body chunks arrive.
 fn wechat_protocol::media::DownloadedMedia::into_parts | fn(self) -> (alloc::vec::Vec<u8>, wechat_protocol::media::DownloadReceipt) | The bytes and the receipt describing them.
@@ -2733,6 +2754,7 @@ fn wechat_protocol::media::fetch_sticker_async | async fn(descriptor: &wechat_pr
 fn wechat_protocol::media::fetch_sticker_original_async | async fn(url: &str, expected_md5: &str, http: &dyn wechat_protocol::transport::HttpTransport, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<(alloc::vec::Vec<u8>, wechat_media::image::ImageInspection)> | Asynchronously fetch a sticker original whose metadata has no advertised length, enforcing the same host, size, MD5, and image checks.
 fn wechat_protocol::media::fetch_tp_media_async | async fn(descriptor: &wechat_protocol::media::tp_media::TpMediaDescriptor, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<wechat_protocol::media::DownloadedMedia> | Asynchronously download and decrypt an Enterprise WeChat media object into memory using a pluggable [`HttpTransport`] and [`Clock`].
 fn wechat_protocol::media::fetch_tp_media_to_async | async fn(descriptor: &wechat_protocol::media::tp_media::TpMediaDescriptor, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>, sink: &mut impl wechat_protocol::media::upload_source::AsyncDownloadSink + ?core::marker::Sized) -> anyhow::Result<wechat_protocol::media::DownloadReceipt> | Asynchronously download and decrypt an Enterprise WeChat media object directly into `sink`, verifying range framing, PKCS#7 padding, size limits, and any advertised length or MD5 digest. Until this returns `Ok`, bytes written to `sink` are unverified and must be discarded on error.
+fn wechat_protocol::media::is_unreadable_cdn_reply | fn(error: &anyhow::Error) -> bool | Returns true when the error chain contains an empty or unparseable HTTP 200 CDN reply that exhausted transport retries.
 fn wechat_protocol::media::pack_cdn | fn(fields: &wechat_protocol::media::CdnFields) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::media::probe_tp_media_range_async | async fn(descriptor: &wechat_protocol::media::tp_media::TpMediaDescriptor, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock) -> anyhow::Result<wechat_protocol::media::cdn_range::CdnRangeProbe> | Probe an Enterprise WeChat (WeCom) encrypted HTTPS media object to learn its exact plaintext length and leading decrypted bytes without downloading the full file.
 fn wechat_protocol::media::stream_channels_video_range_async | async fn(media: &wechat_protocol::client::channels::ChannelsMedia, range: core::option::Option<(u64, core::option::Option<u64>)>, http: &dyn wechat_protocol::transport::HttpTransport, sink: &mut impl wechat_protocol::media::channels_video::ChannelsRangeSink + ?core::marker::Sized) -> anyhow::Result<wechat_protocol::media::channels_video::ChannelsDownloadFacts> | Stream one Channels video (or a byte range of it) into `sink`.
@@ -3214,6 +3236,8 @@ impl core::clone::Clone for wechat_protocol::forward::RecordReferMsgItem | impl 
 impl core::clone::Clone for wechat_protocol::forward::RecordWebUrlItem | impl | -
 impl core::clone::Clone for wechat_protocol::location::StaticLocation | impl | -
 impl core::clone::Clone for wechat_protocol::media::CdnConfig | impl | -
+impl core::clone::Clone for wechat_protocol::media::CdnDownloadFailure | impl | -
+impl core::clone::Clone for wechat_protocol::media::CdnDownloadFailureCause | impl | -
 impl core::clone::Clone for wechat_protocol::media::CdnLocation | impl | -
 impl core::clone::Clone for wechat_protocol::media::CdnRangeProbe | impl | -
 impl core::clone::Clone for wechat_protocol::media::ChannelsDownloadFacts | impl | -
@@ -3506,6 +3530,8 @@ impl core::cmp::Eq for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::cmp::Eq for wechat_protocol::media::CdnDownloadFailure | impl | -
+impl core::cmp::Eq for wechat_protocol::media::CdnDownloadFailureCause | impl | -
 impl core::cmp::Eq for wechat_protocol::media::CdnRangeProbe | impl | -
 impl core::cmp::Eq for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::cmp::Eq for wechat_protocol::media::ChannelsRangeHead | impl | -
@@ -3747,6 +3773,8 @@ impl core::cmp::PartialEq for wechat_protocol::forward::RecordLocationItem | imp
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordWebUrlItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::location::StaticLocation | impl | -
+impl core::cmp::PartialEq for wechat_protocol::media::CdnDownloadFailure | impl | -
+impl core::cmp::PartialEq for wechat_protocol::media::CdnDownloadFailureCause | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::CdnRangeProbe | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::ChannelsRangeHead | impl | -
@@ -3944,6 +3972,7 @@ impl core::error::Error for wechat_protocol::ServiceRejected | impl | -
 impl core::error::Error for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::error::Error for wechat_protocol::calls::host_transport::CallHostRpcError | impl | -
 impl core::error::Error for wechat_protocol::calls::host_transport::CallLiveSyncInterrupted | impl | -
+impl core::error::Error for wechat_protocol::media::CdnDownloadFailure | impl | -
 impl core::error::Error for wechat_protocol::media::ChannelsDownloadFailure | impl | -
 impl core::error::Error for wechat_protocol::media::LargeFileDownloadError | impl | -
 impl core::error::Error for wechat_protocol::media::LargeFileUploadFailure | impl | -
@@ -4099,6 +4128,8 @@ impl core::fmt::Debug for wechat_protocol::forward::RecordReferMsgItem | impl | 
 impl core::fmt::Debug for wechat_protocol::forward::RecordWebUrlItem | impl | -
 impl core::fmt::Debug for wechat_protocol::location::StaticLocation | impl | -
 impl core::fmt::Debug for wechat_protocol::media::CdnConfig | impl | -
+impl core::fmt::Debug for wechat_protocol::media::CdnDownloadFailure | impl | -
+impl core::fmt::Debug for wechat_protocol::media::CdnDownloadFailureCause | impl | -
 impl core::fmt::Debug for wechat_protocol::media::CdnRangeProbe | impl | -
 impl core::fmt::Debug for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::fmt::Debug for wechat_protocol::media::ChannelsDownloadFailure | impl | -
@@ -4232,6 +4263,7 @@ impl core::fmt::Display for wechat_protocol::StickerPackId | impl | -
 impl core::fmt::Display for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::fmt::Display for wechat_protocol::calls::host_transport::CallHostRpcError | impl | -
 impl core::fmt::Display for wechat_protocol::calls::host_transport::CallLiveSyncInterrupted | impl | -
+impl core::fmt::Display for wechat_protocol::media::CdnDownloadFailure | impl | -
 impl core::fmt::Display for wechat_protocol::media::ChannelsDownloadFailure | impl | -
 impl core::fmt::Display for wechat_protocol::media::LargeFileDownloadError | impl | -
 impl core::fmt::Display for wechat_protocol::media::LargeFileUploadFailure | impl | -
@@ -4305,6 +4337,8 @@ impl core::marker::Copy for wechat_protocol::favorites::FavoriteSourceType | imp
 impl core::marker::Copy for wechat_protocol::favorites::FavoriteSyncScene | impl | -
 impl core::marker::Copy for wechat_protocol::favorites::FavoriteSyncSelector | impl | -
 impl core::marker::Copy for wechat_protocol::favorites::FavoriteTagOperation | impl | -
+impl core::marker::Copy for wechat_protocol::media::CdnDownloadFailure | impl | -
+impl core::marker::Copy for wechat_protocol::media::CdnDownloadFailureCause | impl | -
 impl core::marker::Copy for wechat_protocol::media::CdnLocation | impl | -
 impl core::marker::Copy for wechat_protocol::media::LargeCdnRoute | impl | -
 impl core::marker::Copy for wechat_protocol::media::LargeFileDownloadControl | impl | -
@@ -4468,6 +4502,8 @@ impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordLocat
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordWebUrlItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::location::StaticLocation | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::media::CdnDownloadFailure | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::media::CdnDownloadFailureCause | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::CdnRangeProbe | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::ChannelsRangeHead | impl | -
@@ -5211,6 +5247,7 @@ struct wechat_protocol::forward::RecordWebUrlItem | struct { public fields } | W
 struct wechat_protocol::location::StaticLocation | #[non_exhaustive] struct { public fields } | A static location pin as sent. The coordinates are not converted and their coordinate system is not established.
 struct wechat_protocol::media::CdnClient | struct { private fields } | MISSING DOC
 struct wechat_protocol::media::CdnConfig | struct { public fields } | MISSING DOC
+struct wechat_protocol::media::CdnDownloadFailure | #[non_exhaustive] struct { public fields } | Where a CDN download stopped and why. Holds only fixed numeric controls, byte offsets/lengths, and boolean flags: no URLs, keys, digests, or payload bytes.
 struct wechat_protocol::media::CdnLocation | struct { public fields } | MISSING DOC
 struct wechat_protocol::media::CdnRangeProbe | #[non_exhaustive] struct { public fields } | Verified plaintext geometry, variant fingerprint and leading bytes from probing an AES-128-ECB CDN object before streaming byte ranges.
 struct wechat_protocol::media::ChannelsDownloadFacts | struct { public fields } | What the CDN delivered, kept for checks and failure diagnostics. Holds no address, token or key.
@@ -5574,6 +5611,26 @@ variant wechat_protocol::favorites::FavoriteSyncSelector::Items | - | Favorite i
 variant wechat_protocol::favorites::FavoriteSyncSelector::Tags | - | Favorite tags: ids, names and deletion.
 variant wechat_protocol::favorites::FavoriteTagOperation::Bind | - | Add the tag to the item.
 variant wechat_protocol::favorites::FavoriteTagOperation::Unbind | - | Remove the tag from the item. Removing a tag from its last item deletes the tag on the server; the deletion arrives on the tag stream.
+variant wechat_protocol::media::CdnDownloadFailureCause::EmptyPayload | - | The reply payload `filedata` was empty.
+variant wechat_protocol::media::CdnDownloadFailureCause::MissingResponseDigest | - | A server-selected video reply omitted or returned a malformed `rawfilemd5`.
+variant wechat_protocol::media::CdnDownloadFailureCause::PlaintextLimitExceeded | - | Decrypted plaintext exceeded the transfer plaintext limit.
+variant wechat_protocol::media::CdnDownloadFailureCause::RangeBoundsInconsistent | - | The reply `rangeend` or `filedata` length was inconsistent with the requested range or total size.
+variant wechat_protocol::media::CdnDownloadFailureCause::RangeStartMismatch | - | The reply `rangestart` did not match the expected ciphertext offset.
+variant wechat_protocol::media::CdnDownloadFailureCause::ReplyEmpty | - | The CDN returned an empty HTTP 200 body after transport retries were exhausted.
+variant wechat_protocol::media::CdnDownloadFailureCause::ReplyFieldInvalid | - | A required CDN reply field was missing or malformed.
+variant wechat_protocol::media::CdnDownloadFailureCause::ReplyTooLarge | - | The CDN reply body exceeded the maximum allowed size.
+variant wechat_protocol::media::CdnDownloadFailureCause::ReplyUnreadable | - | The CDN returned an unparseable HTTP 200 body after transport retries were exhausted.
+variant wechat_protocol::media::CdnDownloadFailureCause::RepresentationFieldChanged | - | A non-zero `substituteftype` or `rsppicformat` changed between ranges of the same transfer.
+variant wechat_protocol::media::CdnDownloadFailureCause::ResponseDigestChanged | - | The server-reported `rawfilemd5` changed between ranges of the same transfer.
+variant wechat_protocol::media::CdnDownloadFailureCause::SequenceMismatch | - | The reply `seq` field did not match the requested sequence number.
+variant wechat_protocol::media::CdnDownloadFailureCause::ShortStrictChunk | - | A strict transfer returned fewer bytes than the requested chunk size before EOF.
+variant wechat_protocol::media::CdnDownloadFailureCause::TotalSizeChanged | - | The reply `totalsize` changed between ranges of the same transfer.
+variant wechat_protocol::media::CdnDownloadFailureCause::TotalSizeExpectedMismatch | - | The reply `totalsize` disagreed with the expected ciphertext size.
+variant wechat_protocol::media::CdnDownloadFailureCause::TotalSizeOutOfRange | - | The reply `totalsize` was zero or exceeded the transfer ciphertext limit.
+variant wechat_protocol::media::CdnDownloadFailureCause::TransferIncomplete | - | The transfer ended before reaching the reported ciphertext total or had invalid ciphertext framing.
+variant wechat_protocol::media::CdnDownloadFailureCause::UnsupportedVideoControl | - | A server-selected video reply carried an unknown field or unsupported control/representation value.
+variant wechat_protocol::media::CdnDownloadFailureCause::VideoResponseSizeInvalid | - | A server-selected video reply reported an invalid or changing `rawfilesize`.
+variant wechat_protocol::media::CdnDownloadFailureCause::VideoSelectionChanged | - | Whether the CDN served a server-selected video representation changed mid-transfer.
 variant wechat_protocol::media::LargeCdnRoute::Download | - | MISSING DOC
 variant wechat_protocol::media::LargeCdnRoute::Upload | - | MISSING DOC
 variant wechat_protocol::media::LargeCdnRoute::VideoDownload | - | MISSING DOC
