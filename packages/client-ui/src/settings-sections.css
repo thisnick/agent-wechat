@@ -1,0 +1,322 @@
+/* Selectable Accounts & Hubs lists, badges, Connect Hub form, and Local Hub controls. */
+.settings-selectable-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-selectable-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.settings-selectable-item.is-selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
+}
+
+.settings-selectable-trigger,
+.settings-selectable-static {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  padding: 2px 0;
+}
+
+.settings-selectable-trigger .avatar,
+.settings-hub-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.settings-hub-icon {
+  display: grid;
+  place-items: center;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.settings-hub-icon > .icon {
+  width: 17px;
+  height: 17px;
+}
+
+.settings-selectable-meta {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.settings-selectable-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.settings-selectable-title strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-selectable-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-selectable-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.settings-selectable-actions.settings-hub-actions {
+  display: grid;
+  grid-template-columns: max-content 32px;
+  align-items: center;
+  justify-items: end;
+  gap: 6px;
+}
+
+.settings-dialog .settings-hub-connect-btn {
+  min-width: 74px;
+}
+
+.settings-dialog .settings-account-action-btn {
+  min-width: 88px;
+}
+
+.settings-hub-action-spacer {
+  display: block;
+  width: 32px;
+  height: 32px;
+}
+
+.settings-dialog .settings-hub-forget-btn.icon-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.settings-dialog .settings-hub-forget-btn.icon-btn > .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.settings-dialog .settings-hub-forget-btn.icon-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, #b34132 10%, transparent);
+  color: #b34132;
+}
+
+.dark .settings-dialog .settings-hub-forget-btn.icon-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, #e06554 16%, transparent);
+  color: #e58c7c;
+}
+
+.settings-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--canvas);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+
+.settings-badge--accent {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.settings-badge--ok {
+  background: color-mix(in srgb, #2f9e64 14%, transparent);
+  color: #217a4b;
+  border-color: color-mix(in srgb, #2f9e64 26%, transparent);
+}
+
+.dark .settings-badge--ok {
+  color: #6bd39b;
+}
+
+/* Inline Connect Hub Form */
+.settings-connect-form {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--canvas);
+}
+
+.settings-connect-form h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.settings-connect-form .settings-field,
+.settings-connect-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ink);
+}
+
+.settings-connect-form input,
+.settings-connect-form textarea {
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.settings-connect-form textarea {
+  min-height: 88px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  resize: vertical;
+}
+
+.settings-password-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-password-field input {
+  flex: 1;
+}
+
+.settings-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Local hub & credentials rows inside Hubs card */
+.settings-hub-footer-actions {
+  display: flex;
+  justify-content: flex-start;
+  padding-top: 4px;
+}
+
+.settings-dialog .settings-card .settings-local-troubleshoot {
+  padding: 10px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.settings-dialog .settings-card .settings-local-troubleshoot .setting {
+  border-bottom: 0;
+  padding: 4px 0;
+}
+
+.settings-dialog .settings-card .settings-local-ports-form {
+  padding: 0 0 14px;
+  border-bottom: 1px solid var(--line);
+  gap: 12px;
+}
+
+.settings-dialog .settings-card .settings-local-ports-form .setting {
+  border-bottom: 0;
+  padding-bottom: 4px;
+}
+
+.settings-local-ports-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.settings-dialog .settings-card .settings-network-details {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.settings-key-row {
+  flex-wrap: wrap;
+}
+
+.settings-revealed-key {
+  flex-basis: 100%;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.settings-revealed-key input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.settings-status-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.settings-preview-hubs-row {
+  flex-wrap: wrap;
+}
+
+@media (pointer: coarse) {
+  .settings-selectable-trigger {
+    min-height: 44px;
+  }
+
+  .settings-selectable-actions.settings-hub-actions {
+    grid-template-columns: max-content 40px;
+  }
+
+  .settings-hub-action-spacer {
+    width: 40px;
+    height: 40px;
+  }
+
+  .settings-dialog .settings-hub-forget-btn.icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-selectable-item {
+    transition: none;
+  }
+}

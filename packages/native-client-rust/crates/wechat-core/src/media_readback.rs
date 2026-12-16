@@ -168,6 +168,13 @@ mod tests {
             ) -> Result<wechat_protocol::media::UploadedImage> {
                 bail!("unused")
             }
+            fn upload_standard_image(
+                &self,
+                _: &wechat_protocol::media::PreparedStandardImageUpload,
+                _: Progress<'_>,
+            ) -> Result<wechat_protocol::media::UploadedImage> {
+                bail!("unused")
+            }
             fn upload_video(
                 &self,
                 _: &PreparedVideoUpload,

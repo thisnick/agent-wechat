@@ -1,7 +1,7 @@
 ---
 title: 语音消息与媒体
 description: OpenClaw 智能体如何接收照片、文件和语音消息，并进行转写，以及如何将文件、语音消息和视频发回。
-sourceHash: "3e92f7d753c5"
+sourceHash: "1f674e7b63d6"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -42,7 +42,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 | 智能体发送的内容 | 结果 |
 | --- | --- |
-| 图片 | 原始画质。JPEG 保留源文件字节；其他格式会转为全分辨率 JPEG。 |
+| 图片 | 原始画质。JPEG 和 PNG 保留源文件字节；其他格式会转为全分辨率 JPEG。 |
 | 文件，并设置 `asDocument: true`（或 `forceDocument`） | 原样作为文件附件发送 |
 | 普通音频 | 文件附件 |
 | 音频，并设置 `audioAsVoice: true` | 语音消息 |

@@ -658,9 +658,11 @@ try {
   assert.equal(photoDone.result.imagePreparation.sourceSha256, createHash("sha256").update(photo).digest("hex"));
   assert.equal(photoDone.result.imagePreparation.sourcePreserved, false);
   assert.equal(photoDone.result.imagePreparation.originalAdvertised, false);
-  assert.equal(photoDone.result.verifiedSha256.length, 3);
-  assert.ok(photoDone.result.imagePreparation.width <= 640);
-  assert.ok(photoDone.result.imagePreparation.height <= 640);
+  // A standard send uploads only the standard copy and thumbnail, as the official clients do.
+  assert.equal(photoDone.result.verifiedSha256.length, 2);
+  const { width: standardWidth, height: standardHeight } = photoDone.result.imagePreparation;
+  assert.ok(Math.min(standardWidth, standardHeight) <= 1080);
+  assert.ok(standardWidth * standardHeight <= 10_240_000);
   for (const id of photoDone.result.messageIds) {
     const assets = await a.mediaAssets("personal", id);
     assert.equal(
@@ -672,7 +674,7 @@ try {
       assert.equal(asset?.state, "available");
       const content = await a.mediaContent("personal", asset.id);
       assert.equal(content.contentType, "image/jpeg");
-      assert.ok(content.bytes.length <= 65520);
+      if (quality === "thumbnail") assert.ok(content.bytes.length <= 32768);
       assert.equal(createHash("sha256").update(content.bytes).digest("hex"), asset.sha256);
     }
   }
@@ -719,7 +721,7 @@ try {
       const content = await a.mediaContent("personal", asset.id);
       assert.equal(createHash("sha256").update(content.bytes).digest("hex"), asset.sha256);
       if (variant === "original") assert.deepEqual(content.bytes, new Uint8Array(photo));
-      else assert.ok(content.bytes.length <= 65520);
+      else if (variant === "thumbnail") assert.ok(content.bytes.length <= 32768);
     }
   }
   assert.equal(

@@ -31,7 +31,6 @@ export function LocalCacheSettings({ connection, account }: { connection: Connec
               ? t("localCacheSettings.mbChatsMessages", { size: (usage.bytes / 1024 / 1024).toFixed(1), chats: usage.chats, messages: usage.messages })
               : t("localCacheSettings.checkingStorage")}
         </small>
-        <small>{t("localCacheSettings.mediaLimit256Mb")}</small>
       </span>
       <button
         type="button"

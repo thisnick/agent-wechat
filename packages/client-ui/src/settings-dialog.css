@@ -107,34 +107,6 @@ dialog.ui-dialog.settings-dialog > .modal-header {
   background: #e06554;
 }
 
-.settings-rail-context {
-  margin-top: auto;
-  padding: 10px 11px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--muted);
-}
-
-.settings-rail-context strong {
-  display: block;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.settings-rail-context span {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Scrollable content pane */
 .settings-content-pane {
   flex: 1;
@@ -178,17 +150,109 @@ dialog.ui-dialog.settings-dialog > .modal-header {
   color: var(--muted);
 }
 
-.settings-dialog .secondary.settings-head-btn {
+.settings-pane-head p.settings-pane-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Unified 32px control geometry across all Settings buttons and links */
+.settings-dialog .secondary,
+.settings-dialog .primary,
+.settings-dialog .danger,
+.settings-dialog .account-name button,
+.settings-dialog .signout-button,
+.settings-dialog .support-prompt-btn.secondary,
+.settings-dialog .troubleshoot-report-link {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
   flex-shrink: 0;
-  padding: 8px 12px;
+}
+
+.settings-dialog .secondary:hover:not(:disabled),
+.settings-dialog .account-name button:hover:not(:disabled),
+.settings-dialog .signout-button:hover:not(:disabled),
+.settings-dialog .support-prompt-btn.secondary:hover:not(:disabled),
+.settings-dialog .troubleshoot-report-link:hover {
+  background: var(--canvas);
 }
 
 .settings-dialog .secondary.settings-head-btn > .icon {
   width: 14px;
   height: 14px;
+}
+
+.settings-dialog .secondary.settings-danger-btn {
+  border-color: color-mix(in srgb, #b34132 42%, var(--line));
+  color: #b34132;
+}
+
+.settings-dialog .secondary.settings-danger-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, #b34132 10%, transparent);
+  border-color: color-mix(in srgb, #b34132 58%, var(--line));
+}
+
+.dark .settings-dialog .secondary.settings-danger-btn {
+  border-color: color-mix(in srgb, #e06554 46%, var(--line));
+  color: #e58c7c;
+}
+
+.dark .settings-dialog .secondary.settings-danger-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, #e06554 16%, transparent);
+  border-color: color-mix(in srgb, #e06554 64%, var(--line));
+}
+
+.settings-dialog .text-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.settings-dialog .text-button:hover:not(:disabled) {
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.settings-inline-doc-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--accent-ink);
+  font-weight: 550;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.settings-inline-doc-link:hover {
+  color: var(--accent-hover);
+}
+
+.dark .settings-inline-doc-link:hover,
+.dark .settings-link-btn:hover:not(:disabled) {
+  color: color-mix(in srgb, var(--accent-ink) 78%, #fff);
+}
+
+.settings-inline-doc-link > .icon {
+  width: 12px;
+  height: 12px;
 }
 
 .settings-code-pill {
@@ -238,11 +302,6 @@ dialog.ui-dialog.settings-dialog > .modal-header {
   font-weight: 650;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: var(--muted);
-}
-
-.settings-group-scope {
-  font-size: 11px;
   color: var(--muted);
 }
 
@@ -315,14 +374,18 @@ dialog.ui-dialog.settings-dialog > .modal-header {
 
 .settings-dialog .settings-card .setting > select {
   flex-shrink: 0;
-  min-width: 148px;
-  max-width: 210px;
-  padding: 6px 9px;
+  width: 200px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 10px;
   font-size: 12.5px;
-  border-radius: 7px;
+  border-radius: 8px;
   border: 1px solid var(--line);
   background: var(--canvas);
   color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .settings-dialog .settings-card .setting > button {
@@ -382,6 +445,19 @@ dialog.ui-dialog.settings-dialog > .modal-header {
   color: var(--ink);
 }
 
+.settings-dialog .account-name input,
+.settings-dialog .media-limit-setting input {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+
+.settings-dialog .account-name button,
+.settings-dialog .media-limit-setting button {
+  min-width: 60px;
+}
+
 .settings-dialog .profile-removal {
   border-top: 0;
   padding: 0;
@@ -434,253 +510,6 @@ dialog.ui-dialog.settings-dialog > .modal-header {
   flex-shrink: 0;
 }
 
-/* Selectable Accounts & Hubs list */
-.settings-selectable-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.settings-selectable-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-  transition: border-color 0.12s, background 0.12s;
-}
-
-.settings-selectable-item.is-selected {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
-}
-
-.settings-selectable-trigger,
-.settings-selectable-static {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  text-align: left;
-  padding: 2px 0;
-}
-
-.settings-selectable-trigger .avatar,
-.settings-hub-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  flex-shrink: 0;
-}
-
-.settings-hub-icon {
-  display: grid;
-  place-items: center;
-  background: var(--canvas);
-  border: 1px solid var(--line);
-  color: var(--muted);
-}
-
-.settings-hub-icon > .icon {
-  width: 17px;
-  height: 17px;
-}
-
-.settings-selectable-meta {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  gap: 2px;
-}
-
-.settings-selectable-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.settings-selectable-title strong {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.settings-selectable-sub {
-  font-size: 11.5px;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.settings-selectable-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.settings-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 600;
-  background: var(--canvas);
-  color: var(--muted);
-  border: 1px solid var(--line);
-}
-
-.settings-badge--accent {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
-}
-
-.settings-badge--ok {
-  background: color-mix(in srgb, #2f9e64 14%, transparent);
-  color: #217a4b;
-  border-color: color-mix(in srgb, #2f9e64 26%, transparent);
-}
-
-.dark .settings-badge--ok {
-  color: #6bd39b;
-}
-
-/* Inline Connect Hub Form */
-.settings-connect-form {
-  display: grid;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--canvas);
-}
-
-.settings-connect-form h4 {
-  margin: 0;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.settings-connect-form .settings-field,
-.settings-connect-form label {
-  display: grid;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 550;
-  color: var(--ink);
-}
-
-.settings-connect-form input,
-.settings-connect-form textarea {
-  width: 100%;
-  min-height: 36px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 13px;
-}
-
-.settings-connect-form textarea {
-  min-height: 88px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  resize: vertical;
-}
-
-.settings-password-field {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.settings-password-field input {
-  flex: 1;
-}
-
-.settings-form-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-/* Local hub & credentials rows inside Hubs card */
-.settings-hub-footer-actions {
-  display: flex;
-  justify-content: flex-start;
-  padding-top: 4px;
-}
-
-.settings-dialog .settings-card .settings-local-troubleshoot {
-  padding: 10px 0 12px;
-  border-bottom: 1px solid var(--line);
-}
-
-.settings-dialog .settings-card .settings-local-troubleshoot .setting {
-  border-bottom: 0;
-  padding: 4px 0;
-}
-
-.settings-dialog .settings-card .settings-local-ports-form {
-  padding: 0 0 14px;
-  border-bottom: 1px solid var(--line);
-  gap: 12px;
-}
-
-.settings-dialog .settings-card .settings-local-ports-form .setting {
-  border-bottom: 0;
-  padding-bottom: 4px;
-}
-
-.settings-dialog .settings-card .settings-network-details {
-  padding: 14px 0;
-  border-bottom: 1px solid var(--line);
-}
-
-.settings-key-row {
-  flex-wrap: wrap;
-}
-
-.settings-revealed-key {
-  flex-basis: 100%;
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.settings-revealed-key input {
-  flex: 1;
-  min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--canvas);
-  color: var(--ink);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-}
-
-.settings-status-note {
-  margin: 0;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.settings-preview-hubs-row {
-  flex-wrap: wrap;
-}
-
 /* Narrow / Mobile & Touch Viewports */
 @media (max-width: 720px) {
   dialog.ui-dialog.settings-dialog[open] {
@@ -719,10 +548,6 @@ dialog.ui-dialog.settings-dialog > .modal-header {
     padding: 7px 12px;
   }
 
-  .settings-rail-context {
-    display: none;
-  }
-
   .settings-content-pane {
     padding: 16px 16px 24px;
   }
@@ -736,7 +561,7 @@ dialog.ui-dialog.settings-dialog > .modal-header {
   }
 
   .settings-dialog .settings-card .setting > select {
-    min-width: 132px;
+    width: min(200px, 100%);
   }
 
   .settings-dialog .desktop-port-fields {
@@ -748,15 +573,10 @@ dialog.ui-dialog.settings-dialog > .modal-header {
   .settings-nav-tab {
     min-height: 44px;
   }
-
-  .settings-selectable-trigger {
-    min-height: 44px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .settings-nav-tab,
-  .settings-selectable-item {
+  .settings-nav-tab {
     transition: none;
   }
 }

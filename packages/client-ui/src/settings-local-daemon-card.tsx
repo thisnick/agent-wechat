@@ -2,7 +2,8 @@ import { useEffect, useRef, type FormEvent } from "react";
 import { richText, t } from "./i18n.ts";
 import { Switch } from "./primitives/switch.tsx";
 import { localHubNoticeTitle, localHubSummary, type DesktopSettingsStore } from "./settings-desktop-store.ts";
-import { Notice, NoticeAction, NoticeDescription, NoticeTitle } from "./ui.tsx";
+import { DOCS_CONNECT_WX_URL } from "./support-prompt.ts";
+import { Icon, Notice, NoticeAction, NoticeDescription, NoticeTitle } from "./ui.tsx";
 
 /**
  * Says why this device's hub isn't running. When a hub that an earlier run of
@@ -43,11 +44,15 @@ export function HubAccessKeyCard({
   credentialId,
   title,
   helpText,
+  docsUrl,
+  docsLabel,
   desktopStore,
 }: {
   credentialId: string;
   title: string;
   helpText: string;
+  docsUrl?: string;
+  docsLabel?: string;
   desktopStore: DesktopSettingsStore;
 }) {
   const revealed = desktopStore.revealedKeyFor(credentialId);
@@ -55,7 +60,18 @@ export function HubAccessKeyCard({
     <div className="setting settings-key-row">
       <span>
         <strong>{title}</strong>
-        <small>{helpText}</small>
+        <small>
+          {helpText}
+          {docsUrl && docsLabel && (
+            <>
+              {" "}
+              <a className="settings-inline-doc-link" href={docsUrl} target="_blank" rel="noopener noreferrer">
+                {docsLabel}
+                <Icon name="external" />
+              </a>
+            </>
+          )}
+        </small>
       </span>
       <div className="settings-inline-actions">
         <button type="button" className="secondary" disabled={desktopStore.busy} onClick={() => desktopStore.toggleRevealKey(credentialId)}>
@@ -88,11 +104,13 @@ export function LocalHubTroubleshootBlock({
   className: string;
 }) {
   const { settings, localStatus, hasLocal, showTroubleshootNotice, showReport, busy } = desktopStore;
+  const needsTroubleshoot =
+    localStatus.state === "crashed" || localStatus.state === "failed" || localStatus.state === "official_conflict" || localStatus.leftover;
   return (
     <div className={className}>
       <div className="setting">
         <span>
-          <strong>{t("desktopUi.troubleshoot")}</strong>
+          <strong>{needsTroubleshoot ? t("desktopUi.troubleshoot") : t("desktopUi.status")}</strong>
           <small>{localHubSummary(localStatus, settings?.localPort ?? desktopStore.localPort)}</small>
         </span>
         <div className="troubleshoot-actions">
@@ -190,7 +208,6 @@ export function LocalHubDaemonSection({
     <section id="desktop-troubleshoot" ref={troubleshootRef} className="settings-group" aria-label={t("desktopUi.troubleshoot")}>
       <div className="settings-group-header">
         <span className="settings-group-eyebrow">{t("settings.localDaemonTitle")}</span>
-        <span className="settings-group-scope">{t("settings.localDaemonScope")}</span>
       </div>
       <div className="settings-card">
         <LocalHubTroubleshootBlock desktopStore={desktopStore} supportIssueUrl={supportIssueUrl} className="desktop-troubleshoot settings-local-troubleshoot" />
@@ -247,7 +264,7 @@ export function LocalHubDaemonSection({
                   </label>
                 </div>
               </details>
-              <div>
+              <div className="settings-local-ports-actions">
                 <button type="submit" className="secondary" disabled={busy}>
                   {busy ? t("desktopUi.applying") : t("desktopUi.apply")}
                 </button>
@@ -270,6 +287,8 @@ export function LocalHubDaemonSection({
               credentialId={localConnection.id}
               title={t("desktopUi.accessKey")}
               helpText={t("settings.localKeyHelp")}
+              docsUrl={DOCS_CONNECT_WX_URL}
+              docsLabel={t("desktopUi.setupGuide")}
               desktopStore={desktopStore}
             />
           </>

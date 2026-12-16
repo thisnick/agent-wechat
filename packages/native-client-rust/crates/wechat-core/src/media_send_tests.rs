@@ -165,6 +165,19 @@ impl MediaTransport for HeldTransport {
             thumbnail: self.0.uploaded(MediaQuality::Thumbnail, "thumbnail"),
         })
     }
+    fn upload_standard_image(
+        &self,
+        _: &wechat_protocol::media::PreparedStandardImageUpload,
+        _: crate::upstream::media::Progress<'_>,
+    ) -> Result<UploadedImage> {
+        self.0.uploads.fetch_add(1, Ordering::SeqCst);
+        self.0.transfer(Hold::Upload, "upload_image")?;
+        Ok(UploadedImage {
+            original: None,
+            standard: self.0.uploaded(MediaQuality::Standard, "standard"),
+            thumbnail: self.0.uploaded(MediaQuality::Thumbnail, "thumbnail"),
+        })
+    }
     fn upload_video(
         &self,
         _: &PreparedVideoUpload,
@@ -441,15 +454,16 @@ async fn image_transfers_release_the_account_writer() {
         worker.await.unwrap().unwrap();
         let row = core.store.media_job("one", &id).unwrap();
         assert_eq!(row.state, "accepted", "{hold:?}");
+        // A standard send uploads and reads back its standard copy and thumbnail, no original.
         assert_eq!(
             row.data["result"]["verifiedSha256"]
                 .as_array()
                 .unwrap()
                 .len(),
-            3
+            2
         );
         assert_eq!(cdn.uploads.load(Ordering::SeqCst), 1, "{hold:?}");
-        assert_eq!(cdn.downloads.load(Ordering::SeqCst), 3, "{hold:?}");
+        assert_eq!(cdn.downloads.load(Ordering::SeqCst), 2, "{hold:?}");
         assert_eq!(cdn.submitted.lock().unwrap().len(), 1, "{hold:?}");
     }
 }
@@ -502,10 +516,11 @@ fn assert_lock_free(core: &Core, cdn: &HeldCdn, what: &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sends_leave_the_account_lock_free_while_their_bytes_move() {
-    // Uploads, then readbacks: a file streams its upload back, an image reads
-    // its three variants whole and a video streams its video and thumbnail.
+    // Uploads, then readbacks: a file streams its upload back, a standard image
+    // reads its standard copy and thumbnail whole and a video streams its video
+    // and thumbnail.
     for (kind, downloads, streams) in [
-        (MediaKind::Image, 3, 0),
+        (MediaKind::Image, 2, 0),
         (MediaKind::File, 1, 1),
         (MediaKind::Video, 2, 2),
     ] {

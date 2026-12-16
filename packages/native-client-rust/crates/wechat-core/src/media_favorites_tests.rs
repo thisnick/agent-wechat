@@ -214,6 +214,13 @@ impl MediaTransport for ScriptedFavTransport {
     ) -> Result<UploadedImage> {
         bail!("unused")
     }
+    fn upload_standard_image(
+        &self,
+        _: &wechat_protocol::media::PreparedStandardImageUpload,
+        _: crate::upstream::media::Progress<'_>,
+    ) -> Result<UploadedImage> {
+        bail!("unused")
+    }
     fn upload_video(
         &self,
         _: &PreparedVideoUpload,

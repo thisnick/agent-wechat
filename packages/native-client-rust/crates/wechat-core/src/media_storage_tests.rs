@@ -797,7 +797,8 @@ fn accepted_grouped_image_send_projects_media_group_into_profile() {
                 ImageVariantSizing::default(),
                 ImageSendQuality::default(),
             )
-            .unwrap();
+            .unwrap()
+            .parts();
             let mut plan = tests::file_plan();
             plan.request.kind = MediaKind::Image;
             plan.request.source_id = source.id.clone();
