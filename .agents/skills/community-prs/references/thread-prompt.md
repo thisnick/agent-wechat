@@ -6,6 +6,7 @@ Fill in the brackets, drop what doesn't apply, and keep the rules as written.
 # Community PR #[number]: [title]
 
 Contributor `@[login]`, fork branch `[branch]`, base `[base]`, maintainer edits [enabled/disabled].
+Thread topic/label: `thread: [Topic]` (matching this thread's `[Topic] · #[number]` title prefix).
 Your worktree starts at `[refs/remotes/pr/<N> | origin/main (inspect refs/remotes/pr/<N> via git diff/show)]`.
 Claude review status: [posted at <sha> / not posted yet].
 [Sibling PRs in this batch with overlapping files or dependencies: <list> — omit if none.]
@@ -63,6 +64,20 @@ Return a tight brief covering only what applies (omit irrelevant sections):
 Stop after posting this brief and wait for direction (from the maintainer or the monitor thread).
 
 ## Phase 2+: Execution rules (after go-ahead)
+
+Ownership & tracking
+- As soon as Phase 2 starts (once the maintainer approves working on this PR—before waiting for push
+  approval), tag the PR on GitHub with `thread: [Topic]` so the maintainer can see which thread
+  owns which PR. Check whether `thread: [Topic]` exists (`gh label list --search "thread:"`) and
+  whether another active thread already uses it (`gh pr list --state open --label "thread: [Topic]"`
+  and `gh issue list --state open --label "thread: [Topic]"`): reuse it if free, create it if
+  missing (`gh label create "thread: [Topic]" --color 5319e7 --description "Owned by the [Topic] T3
+  thread"`), or pick a distinct topic and rename this thread's title prefix via `t3_thread_update`
+  if another active thread already uses it.
+- Apply the same `thread: [Topic]` label to any superseding same-repo PR, stacked follow-up PR, or
+  linked issue this thread works on. Keep every PR this thread owns linked in T3
+  (`link_pull_request` / `pull_request_create`) and include new PR numbers in the thread title
+  (`t3_thread_update`). Never add owner approval labels (`interfaces-approved`, `visual-approved`).
 
 Asking
 - Keep follow-up questions to one numbered list with a recommendation for each.
