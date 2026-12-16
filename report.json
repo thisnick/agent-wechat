@@ -1,0 +1,3545 @@
+{
+  "version": 1,
+  "base": {
+    "sha": null,
+    "source": null
+  },
+  "head": {
+    "sha": null
+  },
+  "counts": {
+    "changed": 0,
+    "added": 423,
+    "removed": 0,
+    "unchanged": 0
+  },
+  "fingerprint": "71b4d0265a6053a3fb47e9f455ab440cd9670341b8f5182f7e8d8b94e6f01d86",
+  "entries": [
+    {
+      "name": "account-list@desktop",
+      "scene": "account-list",
+      "description": "The accounts on a hub: one signed in and one that still needs a QR code.",
+      "status": "added",
+      "before": null,
+      "after": "79d37693cef030d9a40637a69338a8ee91903b96de889384af0f9bbc5f44c09d"
+    },
+    {
+      "name": "account-list@desktop@zh-CN",
+      "scene": "account-list",
+      "description": "The accounts on a hub: one signed in and one that still needs a QR code.",
+      "status": "added",
+      "before": null,
+      "after": "652d615e827800cfc6341febc36bf047c3d3f80af2e5d601fc246f46eaae4ef9"
+    },
+    {
+      "name": "account-list@narrow",
+      "scene": "account-list",
+      "description": "The accounts on a hub: one signed in and one that still needs a QR code.",
+      "status": "added",
+      "before": null,
+      "after": "878f08575cd3abf1613af0f94c8e1966a30e78c984e5c91e62235af7e39bd3d5"
+    },
+    {
+      "name": "add-contact@compact",
+      "scene": "add-contact",
+      "description": "The shared contact card with a greeting and privacy choices before sending a friend request.",
+      "status": "added",
+      "before": null,
+      "after": "55465c9dcfc69428ffb8e4c0453b04a7930e81532b345bc43344fac74cc52360"
+    },
+    {
+      "name": "add-contact@desktop",
+      "scene": "add-contact",
+      "description": "The shared contact card with a greeting and privacy choices before sending a friend request.",
+      "status": "added",
+      "before": null,
+      "after": "b4880cc4459ef3b2663ca2b4bce521f7c2392b95cb778bc5865bad52099dc1be"
+    },
+    {
+      "name": "add-contact@desktop@zh-CN",
+      "scene": "add-contact",
+      "description": "The shared contact card with a greeting and privacy choices before sending a friend request.",
+      "status": "added",
+      "before": null,
+      "after": "a0d205f6cd1a7de3f996abc74759a709d2de114fa4bc30bc23213c3456a21e40"
+    },
+    {
+      "name": "add-contact@narrow",
+      "scene": "add-contact",
+      "description": "The shared contact card with a greeting and privacy choices before sending a friend request.",
+      "status": "added",
+      "before": null,
+      "after": "2457c969724790799dfd38b345be35437b6c85f01d951990da966552546454a0"
+    },
+    {
+      "name": "article-link-card@desktop",
+      "scene": "article-link-card",
+      "description": "Shared links in a chat: two Official Account articles, each with a Read action under its card, and a link to another site without one.",
+      "status": "added",
+      "before": null,
+      "after": "6766cd8f1aace2a5c2ef06718c4d9e5253402f6e112bc21c31f18e962670a8ff"
+    },
+    {
+      "name": "article-link-card@desktop@zh-CN",
+      "scene": "article-link-card",
+      "description": "Shared links in a chat: two Official Account articles, each with a Read action under its card, and a link to another site without one.",
+      "status": "added",
+      "before": null,
+      "after": "28d280b2acddfbc5fd6ef72239537e3c9876d50184c4cfeae6743f871e1bad88"
+    },
+    {
+      "name": "article-link-card@narrow",
+      "scene": "article-link-card",
+      "description": "Shared links in a chat: two Official Account articles, each with a Read action under its card, and a link to another site without one.",
+      "status": "added",
+      "before": null,
+      "after": "d8c4c9e272dcb4c001d3723c3821b687ed41e2d60d9fbd754ca165baff65dfca"
+    },
+    {
+      "name": "article-reader-end@desktop",
+      "scene": "article-reader-end",
+      "description": "The end of the same article: a numbered list, a quote, a picture that did not load shown as a link to it, a code block and a rule.",
+      "status": "added",
+      "before": null,
+      "after": "60f9102a46bff474d191aee07a8bc116ae861991bf4b3697e37b475bcb9f181c"
+    },
+    {
+      "name": "article-reader-end@desktop@zh-CN",
+      "scene": "article-reader-end",
+      "description": "The end of the same article: a numbered list, a quote, a picture that did not load shown as a link to it, a code block and a rule.",
+      "status": "added",
+      "before": null,
+      "after": "394b29ca85e6b73faf9bb60a599f12c12b888e2c92670139dc28770105bb0385"
+    },
+    {
+      "name": "article-reader-end@narrow",
+      "scene": "article-reader-end",
+      "description": "The end of the same article: a numbered list, a quote, a picture that did not load shown as a link to it, a code block and a rule.",
+      "status": "added",
+      "before": null,
+      "after": "91ff930c24888659afae5660827eab76515bfc1a6f65e26bfe3bf81db2a6452d"
+    },
+    {
+      "name": "article-reader-media-only@desktop",
+      "scene": "article-reader-media-only",
+      "description": "The reader for a media-only Official Account article: notice to open the original page and a structured list of declared media items.",
+      "status": "added",
+      "before": null,
+      "after": "8626e03239d36c81e82cbaf4b9c04cd1e68b0c0210080e4d5a313cc7565d34b8"
+    },
+    {
+      "name": "article-reader-media-only@desktop@zh-CN",
+      "scene": "article-reader-media-only",
+      "description": "The reader for a media-only Official Account article: notice to open the original page and a structured list of declared media items.",
+      "status": "added",
+      "before": null,
+      "after": "abc08b99bf1c22e7ae449e4fbc460d15bbba5af963ee5620a59bdf2ebbf0bddb"
+    },
+    {
+      "name": "article-reader-media-only@narrow",
+      "scene": "article-reader-media-only",
+      "description": "The reader for a media-only Official Account article: notice to open the original page and a structured list of declared media items.",
+      "status": "added",
+      "before": null,
+      "after": "e4ac538b69ae003923dfaa77ed215d539855242e976dd17f95fff61c1dc9f09b"
+    },
+    {
+      "name": "article-reader-unavailable@desktop",
+      "scene": "article-reader-unavailable",
+      "description": "The reader for an article whose page no longer has a body: the card's title, why it can't be read, Try again and Open original.",
+      "status": "added",
+      "before": null,
+      "after": "e6178a5e9e9f5169b8e4ce5c6815c4f625d7d73ddd4405880fed1709749f1b81"
+    },
+    {
+      "name": "article-reader-unavailable@desktop@zh-CN",
+      "scene": "article-reader-unavailable",
+      "description": "The reader for an article whose page no longer has a body: the card's title, why it can't be read, Try again and Open original.",
+      "status": "added",
+      "before": null,
+      "after": "7238240b66225a8793ceb549821a137a2fc75f307d88ab13ba47866edba4fac9"
+    },
+    {
+      "name": "article-reader-unavailable@narrow",
+      "scene": "article-reader-unavailable",
+      "description": "The reader for an article whose page no longer has a body: the card's title, why it can't be read, Try again and Open original.",
+      "status": "added",
+      "before": null,
+      "after": "9a7648a02caf840005349b745745c1e7b64b6f494432ccff38e0e50112515a8c"
+    },
+    {
+      "name": "article-reader@desktop",
+      "scene": "article-reader",
+      "description": "An article opened from its card: the account in the bar with Open original, then the title, author, publish time, a picture, text, a list and a table.",
+      "status": "added",
+      "before": null,
+      "after": "e71aa79ca711226960f9e370402c15be8e88824b311eadff4ad3e18fa80e80ef"
+    },
+    {
+      "name": "article-reader@desktop@zh-CN",
+      "scene": "article-reader",
+      "description": "An article opened from its card: the account in the bar with Open original, then the title, author, publish time, a picture, text, a list and a table.",
+      "status": "added",
+      "before": null,
+      "after": "ad3268b750bc4317bfa1541f137bbdb8fb6ec07cff1f897d435dd346a678f773"
+    },
+    {
+      "name": "article-reader@narrow",
+      "scene": "article-reader",
+      "description": "An article opened from its card: the account in the bar with Open original, then the title, author, publish time, a picture, text, a list and a table.",
+      "status": "added",
+      "before": null,
+      "after": "17aac2cd173d569f0c9bf07846571dccd28a4607a48f802ba033e3afa25e1b32"
+    },
+    {
+      "name": "call-conference-grid@desktop",
+      "scene": "call-conference-grid",
+      "description": "An active group video conference filling the full-app stage with multi-participant tiles, mute/unknown indicators and Invite action.",
+      "status": "added",
+      "before": null,
+      "after": "cc647ca60831341e6d0c65643f72f7a57332a00adf1f8e3f822e92a3925fe1e6"
+    },
+    {
+      "name": "call-conference-grid@desktop@zh-CN",
+      "scene": "call-conference-grid",
+      "description": "An active group video conference filling the full-app stage with multi-participant tiles, mute/unknown indicators and Invite action.",
+      "status": "added",
+      "before": null,
+      "after": "b388878d67c3e2852b1b9ef345b64eebf708badb13b3cda4728d411948ee1819"
+    },
+    {
+      "name": "call-group-picker@desktop",
+      "scene": "call-group-picker",
+      "description": "A group chat with an active conference join bar below the header and the group call invitee picker modal open.",
+      "status": "added",
+      "before": null,
+      "after": "feae3c25678f6b2f573838ab9e8f194c7652f445efa1d49cd7aa967c24498901"
+    },
+    {
+      "name": "call-group-picker@desktop@zh-CN",
+      "scene": "call-group-picker",
+      "description": "A group chat with an active conference join bar below the header and the group call invitee picker modal open.",
+      "status": "added",
+      "before": null,
+      "after": "881f0ea5fb25fc430ab39142f0b0f252dc06c73e8cf3f1bbcb7dccc43b0ee6f5"
+    },
+    {
+      "name": "call-incoming-offer@desktop",
+      "scene": "call-incoming-offer",
+      "description": "An incoming video call toast above a direct conversation with Answer video, Audio only, Decline and ringtone mute.",
+      "status": "added",
+      "before": null,
+      "after": "1770f2de69bc8097166dd8893cbe4157d60bdac3023774d252772085f35f3993"
+    },
+    {
+      "name": "call-incoming-offer@desktop@zh-CN",
+      "scene": "call-incoming-offer",
+      "description": "An incoming video call toast above a direct conversation with Answer video, Audio only, Decline and ringtone mute.",
+      "status": "added",
+      "before": null,
+      "after": "afd245cf462749229835943fa605fb1fcd38c48dce4ef0527ec5a06db504ff08"
+    },
+    {
+      "name": "call-incoming-offer@narrow",
+      "scene": "call-incoming-offer",
+      "description": "An incoming video call toast above a direct conversation with Answer video, Audio only, Decline and ringtone mute.",
+      "status": "added",
+      "before": null,
+      "after": "7ffe1bdf591352b8db7691223b1c7b77d1d4176654784828486089f2b4bd0c23"
+    },
+    {
+      "name": "call-passive-observer@desktop",
+      "scene": "call-passive-observer",
+      "description": "A direct chat while another client owns an active call on the account, showing the passive notice and disabled call buttons.",
+      "status": "added",
+      "before": null,
+      "after": "e554235106d21789541d2f989b8206e0ad367c5b137b6e71886614057051a245"
+    },
+    {
+      "name": "call-passive-observer@desktop@zh-CN",
+      "scene": "call-passive-observer",
+      "description": "A direct chat while another client owns an active call on the account, showing the passive notice and disabled call buttons.",
+      "status": "added",
+      "before": null,
+      "after": "4e8551c30cf9881a897b2fc1c4a1aa38284e9b7c2080f3c6df7bfa0126dc415d"
+    },
+    {
+      "name": "call-video-popout@desktop",
+      "scene": "call-video-popout",
+      "description": "A popped-out resizable video call floating over another conversation with a live Return chip in the header.",
+      "status": "added",
+      "before": null,
+      "after": "7588b3041551c23ddacb0d26e750a8b037966e14ca22a0161b5edf4ddf461c69"
+    },
+    {
+      "name": "call-video-popout@desktop@zh-CN",
+      "scene": "call-video-popout",
+      "description": "A popped-out resizable video call floating over another conversation with a live Return chip in the header.",
+      "status": "added",
+      "before": null,
+      "after": "a2854a70fbba22dbdf45243b221f3e6ac0f97119618738f35ed658a5e879079e"
+    },
+    {
+      "name": "call-video-popout@narrow",
+      "scene": "call-video-popout",
+      "description": "A popped-out resizable video call floating over another conversation with a live Return chip in the header.",
+      "status": "added",
+      "before": null,
+      "after": "319d73293d693a9c1db4dd57452d28d880ce062382ee21b86c71bb78c5c98bf3"
+    },
+    {
+      "name": "call-video-ringing@desktop",
+      "scene": "call-video-ringing",
+      "description": "An outgoing direct video call while ringing showing full-stage mirrored self-view behind the peer status card, preview-only notice, and enabled camera toggle.",
+      "status": "added",
+      "before": null,
+      "after": "c3342c8e3ce1e4367426f8e9ab47eaed366118451cb23a3849bffe2f378442c7"
+    },
+    {
+      "name": "call-video-ringing@desktop@zh-CN",
+      "scene": "call-video-ringing",
+      "description": "An outgoing direct video call while ringing showing full-stage mirrored self-view behind the peer status card, preview-only notice, and enabled camera toggle.",
+      "status": "added",
+      "before": null,
+      "after": "2c1eeceead403ee14558314adc81f2466a37528e42b434d8df12c8c6b3f297af"
+    },
+    {
+      "name": "call-video-ringing@narrow",
+      "scene": "call-video-ringing",
+      "description": "An outgoing direct video call while ringing showing full-stage mirrored self-view behind the peer status card, preview-only notice, and enabled camera toggle.",
+      "status": "added",
+      "before": null,
+      "after": "ae9c887241645766115e3f5a171963676cd2b1c0c47e0673d2517e29a9b2930d"
+    },
+    {
+      "name": "call-video-split-chat@desktop",
+      "scene": "call-video-split-chat",
+      "description": "An active direct video call in the full-app stage paired with the real conversation pane and a resizable split divider.",
+      "status": "added",
+      "before": null,
+      "after": "8007a7d4429ae6d2f68490c7941428a70efcbad35b561ba723e2ef3bf2e737fe"
+    },
+    {
+      "name": "call-video-split-chat@desktop@zh-CN",
+      "scene": "call-video-split-chat",
+      "description": "An active direct video call in the full-app stage paired with the real conversation pane and a resizable split divider.",
+      "status": "added",
+      "before": null,
+      "after": "6f3b760164f6d77fe899e41a89b61967cf9d5d8bdebea804601bc71b955c4a42"
+    },
+    {
+      "name": "call-video-split-chat@narrow",
+      "scene": "call-video-split-chat",
+      "description": "An active direct video call in the full-app stage paired with the real conversation pane and a resizable split divider.",
+      "status": "added",
+      "before": null,
+      "after": "8eeb64ad738178149c360a55ad3237b064fbee79d8afa8b17889eeeaaf0184f2"
+    },
+    {
+      "name": "call-video-theater@desktop",
+      "scene": "call-video-theater",
+      "description": "An active direct video call filling the full-app stage with decoded remote video, draggable corner self-view, floating controls and Pop out action.",
+      "status": "added",
+      "before": null,
+      "after": "adb7091fd0632a9ab054abf69818ab78080f2155755bd1da0eb7d390e7a27174"
+    },
+    {
+      "name": "call-video-theater@desktop@zh-CN",
+      "scene": "call-video-theater",
+      "description": "An active direct video call filling the full-app stage with decoded remote video, draggable corner self-view, floating controls and Pop out action.",
+      "status": "added",
+      "before": null,
+      "after": "a77f1354e4bf72e3fac7dd5b95a5d5f82895c5156d6908de9779b0566b611348"
+    },
+    {
+      "name": "call-video-theater@narrow",
+      "scene": "call-video-theater",
+      "description": "An active direct video call filling the full-app stage with decoded remote video, draggable corner self-view, floating controls and Pop out action.",
+      "status": "added",
+      "before": null,
+      "after": "d66e5d1b723f00db5a05dc2b8708380107e767f184bd7d731c0afb8ac80b5178"
+    },
+    {
+      "name": "call-voice-strip@compact",
+      "scene": "call-voice-strip",
+      "description": "An active direct voice call docked in the compact voice strip above the conversation with a live sidebar badge.",
+      "status": "added",
+      "before": null,
+      "after": "04b1a46d21f52dec6688d227688f4908ff5971357ca51308eb90fd8fc80e420d"
+    },
+    {
+      "name": "call-voice-strip@desktop",
+      "scene": "call-voice-strip",
+      "description": "An active direct voice call docked in the compact voice strip above the conversation with a live sidebar badge.",
+      "status": "added",
+      "before": null,
+      "after": "c62e3818ef93eb4f090636d915454e57549b6dc142c17d8043f3b19bd3d08ec2"
+    },
+    {
+      "name": "call-voice-strip@desktop@zh-CN",
+      "scene": "call-voice-strip",
+      "description": "An active direct voice call docked in the compact voice strip above the conversation with a live sidebar badge.",
+      "status": "added",
+      "before": null,
+      "after": "119ba734286d145b78a3c6cfc2a694a6ab77663634e94d27800dd22874f38299"
+    },
+    {
+      "name": "channels-card-states@desktop",
+      "scene": "channels-card-states",
+      "description": "Comparison of unified Channels cards across Chat, Moments, and Favorites covering loading, loaded, cover-failed retry, unavailable, and live states.",
+      "status": "added",
+      "before": null,
+      "after": "a9b32caae7aa1b6193673a250461fdc8ba59eccd7e7695df69c37d9693f57f47"
+    },
+    {
+      "name": "channels-card-states@desktop@zh-CN",
+      "scene": "channels-card-states",
+      "description": "Comparison of unified Channels cards across Chat, Moments, and Favorites covering loading, loaded, cover-failed retry, unavailable, and live states.",
+      "status": "added",
+      "before": null,
+      "after": "ab887c4ef81672350a6765b97d81aacad5bb7cf5ea7f250650655659462c9588"
+    },
+    {
+      "name": "channels-card-states@narrow",
+      "scene": "channels-card-states",
+      "description": "Comparison of unified Channels cards across Chat, Moments, and Favorites covering loading, loaded, cover-failed retry, unavailable, and live states.",
+      "status": "added",
+      "before": null,
+      "after": "1dd032cab978eb312870337ee0ee506467a493c2df8da4fffd7ec4289dc11e5e"
+    },
+    {
+      "name": "channels-contact-card@desktop",
+      "scene": "channels-contact-card",
+      "description": "A shared Channels account: its name, verification line and verified mark, with no add-contact action.",
+      "status": "added",
+      "before": null,
+      "after": "8c3f20d3cbda71d252ff2674cab1c5c792dc7f31b4da80f1e804560bc0755c9f"
+    },
+    {
+      "name": "channels-contact-card@desktop@zh-CN",
+      "scene": "channels-contact-card",
+      "description": "A shared Channels account: its name, verification line and verified mark, with no add-contact action.",
+      "status": "added",
+      "before": null,
+      "after": "053e517d02622d1fed6d5aa8d159997ce20c96409bb3848ed299d3870c114305"
+    },
+    {
+      "name": "channels-contact-card@narrow",
+      "scene": "channels-contact-card",
+      "description": "A shared Channels account: its name, verification line and verified mark, with no add-contact action.",
+      "status": "added",
+      "before": null,
+      "after": "aa32d4e69889966ad4623fc8ea30d242c5b8593ec469da2b1aa1c56a78e3dcbd"
+    },
+    {
+      "name": "channels-video-cards@desktop",
+      "scene": "channels-video-cards",
+      "description": "Received WeChat Channels cards with their cover, play button, publisher and length.",
+      "status": "added",
+      "before": null,
+      "after": "2f0a28b710917fe1a326e33aebc386042248dc29f9a8a427d1eb8dee1a0f68b1"
+    },
+    {
+      "name": "channels-video-cards@desktop@zh-CN",
+      "scene": "channels-video-cards",
+      "description": "Received WeChat Channels cards with their cover, play button, publisher and length.",
+      "status": "added",
+      "before": null,
+      "after": "0e28a76d24affc9220eefe86d0307e78487f1268c7230622b186d3a163b9b6aa"
+    },
+    {
+      "name": "channels-video-cards@narrow",
+      "scene": "channels-video-cards",
+      "description": "Received WeChat Channels cards with their cover, play button, publisher and length.",
+      "status": "added",
+      "before": null,
+      "after": "74f9e72207fcda2389ffb17a815e07fd773cec25a8b71fbc80199da8373ecec4"
+    },
+    {
+      "name": "chat-filters@compact",
+      "scene": "chat-filters",
+      "description": "The conversation filter bar with All pinned beside the scrolling categories and unread badges for categories with new messages.",
+      "status": "added",
+      "before": null,
+      "after": "92893dd2e7afdd4b28c15ec78fb81ad899a9d7c1004fb818694dd382112269f7"
+    },
+    {
+      "name": "chat-filters@desktop",
+      "scene": "chat-filters",
+      "description": "The conversation filter bar with All pinned beside the scrolling categories and unread badges for categories with new messages.",
+      "status": "added",
+      "before": null,
+      "after": "d8edebe85b02638afcdbc9dea4d7e7eab990322d94f6844bb9f61e9fe09acbc9"
+    },
+    {
+      "name": "chat-filters@desktop@zh-CN",
+      "scene": "chat-filters",
+      "description": "The conversation filter bar with All pinned beside the scrolling categories and unread badges for categories with new messages.",
+      "status": "added",
+      "before": null,
+      "after": "f98e51470178bde3970d4f4a0ed3c09b2da9d6490a22ca3aba1850bb055304d2"
+    },
+    {
+      "name": "chat-history-card@desktop",
+      "scene": "chat-history-card",
+      "description": "A forwarded chat history in a conversation: a card with its title and first lines, each with its sender.",
+      "status": "added",
+      "before": null,
+      "after": "5ddc580c1fd03b0ba9b96ba6f90676060b6e48bbc8ba6b8409844bfec5ac156e"
+    },
+    {
+      "name": "chat-history-card@desktop@zh-CN",
+      "scene": "chat-history-card",
+      "description": "A forwarded chat history in a conversation: a card with its title and first lines, each with its sender.",
+      "status": "added",
+      "before": null,
+      "after": "902bd63139b09721e348d8b8f50b5e316739c1bda8db8ee4d7dff73f887c9640"
+    },
+    {
+      "name": "chat-history-card@narrow",
+      "scene": "chat-history-card",
+      "description": "A forwarded chat history in a conversation: a card with its title and first lines, each with its sender.",
+      "status": "added",
+      "before": null,
+      "after": "15927bb2ade8c3d7cdd57f3b3349895ebc73dd963b31a02b454e10b7fa488994"
+    },
+    {
+      "name": "chat-history-nested@desktop",
+      "scene": "chat-history-nested",
+      "description": "A chat history nested in another, opened from the viewer with a way back to the outer history.",
+      "status": "added",
+      "before": null,
+      "after": "b4c71ce97121af8fbb26a31dd6abd05a00ccb898bf7e4429090bb361ee042cc3"
+    },
+    {
+      "name": "chat-history-nested@desktop@zh-CN",
+      "scene": "chat-history-nested",
+      "description": "A chat history nested in another, opened from the viewer with a way back to the outer history.",
+      "status": "added",
+      "before": null,
+      "after": "e66b4dcc1d7d18f4210fb905f727c1b4894cef4334c7c1a9ce6e420365d3181e"
+    },
+    {
+      "name": "chat-history-viewer@desktop",
+      "scene": "chat-history-viewer",
+      "description": "The chat history viewer: each forwarded message with its sender and time, an image and video thumbnail, a file to download and a nested history.",
+      "status": "added",
+      "before": null,
+      "after": "94b7d8e574e2c29cdc08796931cd78bbec131d0808be9b648380475488cca680"
+    },
+    {
+      "name": "chat-history-viewer@desktop@zh-CN",
+      "scene": "chat-history-viewer",
+      "description": "The chat history viewer: each forwarded message with its sender and time, an image and video thumbnail, a file to download and a nested history.",
+      "status": "added",
+      "before": null,
+      "after": "1eb107f952d4070a1e8da4f7444cbcfcb2e3fe2fbe4c8e1f10d5c5c3c60fd92e"
+    },
+    {
+      "name": "chat-history-viewer@narrow",
+      "scene": "chat-history-viewer",
+      "description": "The chat history viewer: each forwarded message with its sender and time, an image and video thumbnail, a file to download and a nested history.",
+      "status": "added",
+      "before": null,
+      "after": "2bed24dd9d74e5db40759056ab6cac9de710b3db7556c50c44ca92e4c345957a"
+    },
+    {
+      "name": "chat-info@desktop",
+      "scene": "chat-info",
+      "description": "Details of a group conversation with its pin, mute and group settings.",
+      "status": "added",
+      "before": null,
+      "after": "ccb9e4b778042b57ad0232b0ad8fe52e91b0a4f2dc944d782a56eb7efff9d111"
+    },
+    {
+      "name": "chat-info@desktop@zh-CN",
+      "scene": "chat-info",
+      "description": "Details of a group conversation with its pin, mute and group settings.",
+      "status": "added",
+      "before": null,
+      "after": "c08cc72b699190ee6e8848980a4252c9f4ed86f4a5983cc711c6d16a981dce68"
+    },
+    {
+      "name": "chat-info@narrow",
+      "scene": "chat-info",
+      "description": "Details of a group conversation with its pin, mute and group settings.",
+      "status": "added",
+      "before": null,
+      "after": "f00a437d47e902caa54e22f0af94447a04c6c6a07adcb2f052947f5c9fe802c0"
+    },
+    {
+      "name": "chat-list@desktop",
+      "scene": "chat-list",
+      "description": "The full inbox with category and conversation unread counts and the newest conversation open beside it.",
+      "status": "added",
+      "before": null,
+      "after": "6567ff2d3e01985e6e4d03a1a19605e2df512f21ac0458be5820c35211588f4b"
+    },
+    {
+      "name": "chat-list@desktop@zh-CN",
+      "scene": "chat-list",
+      "description": "The full inbox with category and conversation unread counts and the newest conversation open beside it.",
+      "status": "added",
+      "before": null,
+      "after": "7e75e8ac6d2e1242a2121b482f8d475142b04b19f1b74276579af0c499a3938b"
+    },
+    {
+      "name": "chat-list@narrow",
+      "scene": "chat-list",
+      "description": "The full inbox with category and conversation unread counts and the newest conversation open beside it.",
+      "status": "added",
+      "before": null,
+      "after": "576b0f1f982f2031757812e397b00c11af3fc6b347156933c11f129bd344d9a5"
+    },
+    {
+      "name": "chat-media-set-overflow@desktop",
+      "scene": "chat-media-set-overflow",
+      "description": "A 12-item media set rendered as a 3x3 collage with a +3 scrim above a recalled-member partial 2-up collage and recall notice.",
+      "status": "added",
+      "before": null,
+      "after": "d2b1b541d891a1c607c0c5e5c32283fe0f96a96ad677b73039ba9209f3245345"
+    },
+    {
+      "name": "chat-media-set-overflow@desktop@zh-CN",
+      "scene": "chat-media-set-overflow",
+      "description": "A 12-item media set rendered as a 3x3 collage with a +3 scrim above a recalled-member partial 2-up collage and recall notice.",
+      "status": "added",
+      "before": null,
+      "after": "f39a9cd1caea89f3baf0ecfcfb74f90ed40fe35d31ec189064e6fcb15554a034"
+    },
+    {
+      "name": "chat-media-set-overflow@narrow",
+      "scene": "chat-media-set-overflow",
+      "description": "A 12-item media set rendered as a 3x3 collage with a +3 scrim above a recalled-member partial 2-up collage and recall notice.",
+      "status": "added",
+      "before": null,
+      "after": "e427a8a8d4c4c56f6c54d5867b08144cfab102c6582ec6f49a7288330de5b00b"
+    },
+    {
+      "name": "chat-media-set@compact",
+      "scene": "chat-media-set",
+      "description": "Received 3-photo set and 5-item mixed photo and video set rendered as borderless adaptive collages in chat.",
+      "status": "added",
+      "before": null,
+      "after": "ed19fe48e20c391ed5730168934e1eea2fb273a3a9a24fc4362a328fc459d99c"
+    },
+    {
+      "name": "chat-media-set@desktop",
+      "scene": "chat-media-set",
+      "description": "Received 3-photo set and 5-item mixed photo and video set rendered as borderless adaptive collages in chat.",
+      "status": "added",
+      "before": null,
+      "after": "0eb9929d4c21c854c2af0262481f507611f71b721f96bad60b316390193b9537"
+    },
+    {
+      "name": "chat-media-set@desktop@zh-CN",
+      "scene": "chat-media-set",
+      "description": "Received 3-photo set and 5-item mixed photo and video set rendered as borderless adaptive collages in chat.",
+      "status": "added",
+      "before": null,
+      "after": "7970b3248f1edbffb995a0d38dccf9b8d42881863d2de3389700cef0c2f36673"
+    },
+    {
+      "name": "chat-media-set@narrow",
+      "scene": "chat-media-set",
+      "description": "Received 3-photo set and 5-item mixed photo and video set rendered as borderless adaptive collages in chat.",
+      "status": "added",
+      "before": null,
+      "after": "184980b3d578b061264e81805ec86220a315559a0714ebbdd019185296229770"
+    },
+    {
+      "name": "composer-attachments-original@compact",
+      "scene": "composer-attachments-original",
+      "description": "Original checked for a staged photo and video, with help that explains what it adds for each.",
+      "status": "added",
+      "before": null,
+      "after": "880608de409733b074aa4f38b5d88ac540667cdb26bf3b4527b0e8b4aa364d1c"
+    },
+    {
+      "name": "composer-attachments-original@desktop",
+      "scene": "composer-attachments-original",
+      "description": "Original checked for a staged photo and video, with help that explains what it adds for each.",
+      "status": "added",
+      "before": null,
+      "after": "50edb727e2c33ee66b3e2fd04d8d77a8fe7204eb931d5a02455d70f352013546"
+    },
+    {
+      "name": "composer-attachments-original@desktop@zh-CN",
+      "scene": "composer-attachments-original",
+      "description": "Original checked for a staged photo and video, with help that explains what it adds for each.",
+      "status": "added",
+      "before": null,
+      "after": "90654fd73bec22423b4adac7bcb0c3369259a544eb8f583e2500ccd8489d8100"
+    },
+    {
+      "name": "composer-attachments-original@narrow",
+      "scene": "composer-attachments-original",
+      "description": "Original checked for a staged photo and video, with help that explains what it adds for each.",
+      "status": "added",
+      "before": null,
+      "after": "32ae64207fc789862a5d6dd4fc2a28c5029814710c404c6851bbf4a356ba3a82"
+    },
+    {
+      "name": "composer-attachments-set@compact",
+      "scene": "composer-attachments-set",
+      "description": "Three staged photos and videos in the attachment tray with Send as a set checked and its help tooltip open.",
+      "status": "added",
+      "before": null,
+      "after": "f11c4808e8c8e148584dbc9860b3df4d00c2bcacdccb7d4f886ed6c676cecf4b"
+    },
+    {
+      "name": "composer-attachments-set@desktop",
+      "scene": "composer-attachments-set",
+      "description": "Three staged photos and videos in the attachment tray with Send as a set checked and its help tooltip open.",
+      "status": "added",
+      "before": null,
+      "after": "f5beedea5f4e43ee3842e1e980a4b2e0713770655eb5e53e8b34e3d0b60b253e"
+    },
+    {
+      "name": "composer-attachments-set@desktop@zh-CN",
+      "scene": "composer-attachments-set",
+      "description": "Three staged photos and videos in the attachment tray with Send as a set checked and its help tooltip open.",
+      "status": "added",
+      "before": null,
+      "after": "cf9fa7eefc3740d7a88726585e683f4ca4ff65e004c75ca54ed808e1f2a0dee5"
+    },
+    {
+      "name": "composer-attachments-set@narrow",
+      "scene": "composer-attachments-set",
+      "description": "Three staged photos and videos in the attachment tray with Send as a set checked and its help tooltip open.",
+      "status": "added",
+      "before": null,
+      "after": "801809e6aa7886680116f8ae40e7cf8fb3141789ca851273f09afe035f90d420"
+    },
+    {
+      "name": "composer-attachments@compact",
+      "scene": "composer-attachments",
+      "description": "A photo and a video staged in the message box with previews, sizes, remove buttons and the unchecked Original choice.",
+      "status": "added",
+      "before": null,
+      "after": "9e01f6b4163d2e2114f1047d84268785601e6d7190f66390cc6f43d2dd37d550"
+    },
+    {
+      "name": "composer-attachments@desktop",
+      "scene": "composer-attachments",
+      "description": "A photo and a video staged in the message box with previews, sizes, remove buttons and the unchecked Original choice.",
+      "status": "added",
+      "before": null,
+      "after": "849d59192bf6ba170d058a73325e0a7f68e7aca583633eb06653c2e11beeaf24"
+    },
+    {
+      "name": "composer-attachments@desktop@zh-CN",
+      "scene": "composer-attachments",
+      "description": "A photo and a video staged in the message box with previews, sizes, remove buttons and the unchecked Original choice.",
+      "status": "added",
+      "before": null,
+      "after": "924280c0cdbb1b6fce4d0c9b3e94af0583c715ba85a284eea46bc0914d2fb994"
+    },
+    {
+      "name": "composer-attachments@narrow",
+      "scene": "composer-attachments",
+      "description": "A photo and a video staged in the message box with previews, sizes, remove buttons and the unchecked Original choice.",
+      "status": "added",
+      "before": null,
+      "after": "4643e95c0f80d3a98d74818fec97b7c779d9b04a22143ebf974f06b22bb16dd7"
+    },
+    {
+      "name": "composer-media-reply@compact",
+      "scene": "composer-media-reply",
+      "description": "Composer replying to a message with a staged photo attachment and no text with Send enabled.",
+      "status": "added",
+      "before": null,
+      "after": "4b7ee26bdf835d737793d44817804cf16d8b5b0a1f506a6d3f57d85e9ab90515"
+    },
+    {
+      "name": "composer-media-reply@desktop",
+      "scene": "composer-media-reply",
+      "description": "Composer replying to a message with a staged photo attachment and no text with Send enabled.",
+      "status": "added",
+      "before": null,
+      "after": "b3923f8025d9c5572615aeaad528e994fca2277e59a1928da7a257c3133ac593"
+    },
+    {
+      "name": "composer-media-reply@desktop@zh-CN",
+      "scene": "composer-media-reply",
+      "description": "Composer replying to a message with a staged photo attachment and no text with Send enabled.",
+      "status": "added",
+      "before": null,
+      "after": "3b6b80e40f683d8d00ae4b4dfb7040238e5bc6fa0b63f9e72eefdae0c153d73c"
+    },
+    {
+      "name": "composer-media-reply@narrow",
+      "scene": "composer-media-reply",
+      "description": "Composer replying to a message with a staged photo attachment and no text with Send enabled.",
+      "status": "added",
+      "before": null,
+      "after": "58f6edcd33ed709ed540089bbab4aa7ffa7c72ada2696d1ac209316c2d8c4026"
+    },
+    {
+      "name": "contact-card-detail@desktop",
+      "scene": "contact-card-detail",
+      "description": "Contact detail dialog opened from an unsaved personal contact card with Add contact action.",
+      "status": "added",
+      "before": null,
+      "after": "b0700db5e04025139784b49d8768d8ff0076575f2512b291b9f07264355f39fd"
+    },
+    {
+      "name": "contact-card-detail@desktop@zh-CN",
+      "scene": "contact-card-detail",
+      "description": "Contact detail dialog opened from an unsaved personal contact card with Add contact action.",
+      "status": "added",
+      "before": null,
+      "after": "9e1c8fb533e4cf0bd7f02c52649608151269030959b55cbaf393261eb9796a7f"
+    },
+    {
+      "name": "contact-card-picker@desktop",
+      "scene": "contact-card-picker",
+      "description": "Composer contact card picker popover showing My contact card and saved contacts.",
+      "status": "added",
+      "before": null,
+      "after": "1e16f18dbd2b937f86e10222bb8e95e84995d8ccfeeb33ccd5770187b443bac1"
+    },
+    {
+      "name": "contact-card-picker@desktop@zh-CN",
+      "scene": "contact-card-picker",
+      "description": "Composer contact card picker popover showing My contact card and saved contacts.",
+      "status": "added",
+      "before": null,
+      "after": "5c64de70d971e0381718244342a868160e5a150580ba415c137052f30100217c"
+    },
+    {
+      "name": "contact-details-profile@desktop",
+      "scene": "contact-details-profile",
+      "description": "Contact card showing full profile metadata, starred state, label chips, Chats only info popover, and block control.",
+      "status": "added",
+      "before": null,
+      "after": "32ed2c9315a951088d0bab4ca17a064d6e9533424d59f253cfbc61a13b47da2a"
+    },
+    {
+      "name": "contact-details-profile@desktop@zh-CN",
+      "scene": "contact-details-profile",
+      "description": "Contact card showing full profile metadata, starred state, label chips, Chats only info popover, and block control.",
+      "status": "added",
+      "before": null,
+      "after": "6e916559df5ae70042a5be2ede7fb2482eeb1c1e52d17363bd2889b0f144891c"
+    },
+    {
+      "name": "contact-details-profile@narrow",
+      "scene": "contact-details-profile",
+      "description": "Contact card showing full profile metadata, starred state, label chips, Chats only info popover, and block control.",
+      "status": "added",
+      "before": null,
+      "after": "ef2278a4feec5c311b61158236413ce668d653b9771c9a5cb6a305fe662f7b4e"
+    },
+    {
+      "name": "contact-details-remove@compact",
+      "scene": "contact-details-remove",
+      "description": "Remove contact opens a distinct confirmation that preserves chat history and recovers an uncertain result with the original key.",
+      "status": "added",
+      "before": null,
+      "after": "619c411b7be2550aafd1591705cebed9465e052325c4d4664bea2295f825bc79"
+    },
+    {
+      "name": "contact-details-remove@desktop",
+      "scene": "contact-details-remove",
+      "description": "Remove contact opens a distinct confirmation that preserves chat history and recovers an uncertain result with the original key.",
+      "status": "added",
+      "before": null,
+      "after": "93b1d72728a3f431529cffda9db5d1e2e3f4ac0ae809cb48e086ac21c60e93e9"
+    },
+    {
+      "name": "contact-details-remove@desktop@zh-CN",
+      "scene": "contact-details-remove",
+      "description": "Remove contact opens a distinct confirmation that preserves chat history and recovers an uncertain result with the original key.",
+      "status": "added",
+      "before": null,
+      "after": "9faf9e53793b505294b4fd557d771085b26a2f58dccf33f88b7141a03d9cf0af"
+    },
+    {
+      "name": "contact-details-sidebar@desktop",
+      "scene": "contact-details-sidebar",
+      "description": "A direct-conversation sidebar opens the same contact card and its checked privacy/removal actions.",
+      "status": "added",
+      "before": null,
+      "after": "85540da732ce4b46236249ce881632afe0dde6634431de08a6d29ce22a9ff25c"
+    },
+    {
+      "name": "contact-details-sidebar@desktop@zh-CN",
+      "scene": "contact-details-sidebar",
+      "description": "A direct-conversation sidebar opens the same contact card and its checked privacy/removal actions.",
+      "status": "added",
+      "before": null,
+      "after": "124f2ea9831e861281a9b346c7b016d4146c7afc1414594fa6302d3acd87dc2a"
+    },
+    {
+      "name": "contact-details-wecom@desktop",
+      "scene": "contact-details-wecom",
+      "description": "WeCom contact card displaying company wording, custom profile fields, remark, and block switch.",
+      "status": "added",
+      "before": null,
+      "after": "4454f2eb1e7b3d7fa85cc2a664128873ef284136a75448d82ff63b8eb3a088c2"
+    },
+    {
+      "name": "contact-details-wecom@desktop@zh-CN",
+      "scene": "contact-details-wecom",
+      "description": "WeCom contact card displaying company wording, custom profile fields, remark, and block switch.",
+      "status": "added",
+      "before": null,
+      "after": "aea02db1813836d78848179ab8a475ce8800acbfa579054ca58c129fdefc452b"
+    },
+    {
+      "name": "contact-details@compact",
+      "scene": "contact-details",
+      "description": "A saved contact card reached from the contact list by its keyboard-accessible Details action.",
+      "status": "added",
+      "before": null,
+      "after": "82c2a10f9ef20e95eace5f8016c813ad0fab8e98bc7d86ea5947ccd377991a81"
+    },
+    {
+      "name": "contact-details@desktop",
+      "scene": "contact-details",
+      "description": "A saved contact card reached from the contact list by its keyboard-accessible Details action.",
+      "status": "added",
+      "before": null,
+      "after": "adfb51fd7062125516e44985cd480467347fd2de0ce923e7548ce3255a4191b4"
+    },
+    {
+      "name": "contact-details@desktop@zh-CN",
+      "scene": "contact-details",
+      "description": "A saved contact card reached from the contact list by its keyboard-accessible Details action.",
+      "status": "added",
+      "before": null,
+      "after": "07a12c6b2d0cbf8211a972b3baeaa54ebecf2dd5a09a8377a0ac15f0f121db64"
+    },
+    {
+      "name": "contact-labels@desktop",
+      "scene": "contact-labels",
+      "description": "Contact labels workspace showing account labels, member counts, and assigned members.",
+      "status": "added",
+      "before": null,
+      "after": "b4f58ce9904293865a4599a940da921e8cc35e515ab1f97c7cadcf6d17633c50"
+    },
+    {
+      "name": "contact-labels@desktop@zh-CN",
+      "scene": "contact-labels",
+      "description": "Contact labels workspace showing account labels, member counts, and assigned members.",
+      "status": "added",
+      "before": null,
+      "after": "c0fa0e3d7db5168f56df6b7b4934441712919571dc1326159be514478e182fb6"
+    },
+    {
+      "name": "contact-labels@narrow",
+      "scene": "contact-labels",
+      "description": "Contact labels workspace showing account labels, member counts, and assigned members.",
+      "status": "added",
+      "before": null,
+      "after": "3f2b365028e998d648299076aab1a1f4a26ebd21b0f999dd3783b73b77ff6752"
+    },
+    {
+      "name": "contact-privacy-saved@compact",
+      "scene": "contact-privacy-saved",
+      "description": "Moments selections survive Chats Only and save through the simulator with the original privacy version, without a status banner.",
+      "status": "added",
+      "before": null,
+      "after": "06ee3ff82bb92c6d928e6fe2ff11631c6afa593e29bfd8cfe1019213e306ac1e"
+    },
+    {
+      "name": "contact-privacy-saved@desktop",
+      "scene": "contact-privacy-saved",
+      "description": "Moments selections survive Chats Only and save through the simulator with the original privacy version, without a status banner.",
+      "status": "added",
+      "before": null,
+      "after": "e65ecbd7012d117ce7447f9e52e3e5bea6e5175f2ac441161eead6789d79cd22"
+    },
+    {
+      "name": "contact-privacy-saved@desktop@zh-CN",
+      "scene": "contact-privacy-saved",
+      "description": "Moments selections survive Chats Only and save through the simulator with the original privacy version, without a status banner.",
+      "status": "added",
+      "before": null,
+      "after": "ff5db514001b682bfcf6086909a8d02d221f288c52459b1aed692cb574bd8814"
+    },
+    {
+      "name": "contact-privacy-unavailable@compact",
+      "scene": "contact-privacy-unavailable",
+      "description": "A contact card omits privacy controls when the hub has no settings.",
+      "status": "added",
+      "before": null,
+      "after": "9f27fbf94352aec317b28076d9147691d82ee71ef40c90d0734f6e3df28bab01"
+    },
+    {
+      "name": "contact-privacy-unavailable@desktop",
+      "scene": "contact-privacy-unavailable",
+      "description": "A contact card omits privacy controls when the hub has no settings.",
+      "status": "added",
+      "before": null,
+      "after": "04247ee6f48e084ebc2083816be9410f1c91eadc5426722662f935369410775a"
+    },
+    {
+      "name": "contact-privacy-unavailable@desktop@zh-CN",
+      "scene": "contact-privacy-unavailable",
+      "description": "A contact card omits privacy controls when the hub has no settings.",
+      "status": "added",
+      "before": null,
+      "after": "c88f3767af92d0f7e457a51f5e7693ab8001ea398387b3dd19a366d863f46106"
+    },
+    {
+      "name": "contact-remark-saved@compact",
+      "scene": "contact-remark-saved",
+      "description": "A remark saves through the simulator with the inspected version, shows while WeChat confirms it, then names the contact above their nickname and WeChat ID.",
+      "status": "added",
+      "before": null,
+      "after": "29767bf194d6745661678468c81cf1e3a0308a1ab54265663cd92186a3cfbaac"
+    },
+    {
+      "name": "contact-remark-saved@desktop",
+      "scene": "contact-remark-saved",
+      "description": "A remark saves through the simulator with the inspected version, shows while WeChat confirms it, then names the contact above their nickname and WeChat ID.",
+      "status": "added",
+      "before": null,
+      "after": "718b091c1b103ac74a8374aeb6e917c3362d03aadc52bdc7c7e380577fc8733a"
+    },
+    {
+      "name": "contact-remark-saved@desktop@zh-CN",
+      "scene": "contact-remark-saved",
+      "description": "A remark saves through the simulator with the inspected version, shows while WeChat confirms it, then names the contact above their nickname and WeChat ID.",
+      "status": "added",
+      "before": null,
+      "after": "3605398c3d1da5a1915ad3cbe88bc5a4c841c72e3cc3e8a2f4c8c066e84dcff6"
+    },
+    {
+      "name": "contact-request-retry@desktop",
+      "scene": "contact-request-retry",
+      "description": "A lost submission response keeps the original key and greeting until an inspected retry completes.",
+      "status": "added",
+      "before": null,
+      "after": "af7410183ffaa23b02fb3893db4e450459411549b47f3ec847c22c970814bc15"
+    },
+    {
+      "name": "contact-request-retry@desktop@zh-CN",
+      "scene": "contact-request-retry",
+      "description": "A lost submission response keeps the original key and greeting until an inspected retry completes.",
+      "status": "added",
+      "before": null,
+      "after": "c5666162aad83f3843d5a3864f012fb55bb60957d9c98c697b25972d29b1b74a"
+    },
+    {
+      "name": "contact-search-other-people@compact",
+      "scene": "contact-search-other-people",
+      "description": "Empty search shows saved contacts; typing adds a separate Other people section with clear source/membership labels and a separate WeChat discovery result.",
+      "status": "added",
+      "before": null,
+      "after": "e6c9fc65512fb8914c66e99745f01d63f3ff0232781650382c97eea3ebee6657"
+    },
+    {
+      "name": "contact-search-other-people@desktop",
+      "scene": "contact-search-other-people",
+      "description": "Empty search shows saved contacts; typing adds a separate Other people section with clear source/membership labels and a separate WeChat discovery result.",
+      "status": "added",
+      "before": null,
+      "after": "82f32b88bd88c114a7861f4bbafc9b29eae7d5a0d603455e3eaca728f883c601"
+    },
+    {
+      "name": "contact-search-other-people@desktop@zh-CN",
+      "scene": "contact-search-other-people",
+      "description": "Empty search shows saved contacts; typing adds a separate Other people section with clear source/membership labels and a separate WeChat discovery result.",
+      "status": "added",
+      "before": null,
+      "after": "0eae43b4fcbe121a579bd5287908d57e8a20139d69f10a6a9650e72ab5ea3e69"
+    },
+    {
+      "name": "contact-search-saved-only@compact",
+      "scene": "contact-search-saved-only",
+      "description": "Empty search shows saved contacts; typing adds a separate Other people section with clear source/membership labels and a separate WeChat discovery result.",
+      "status": "added",
+      "before": null,
+      "after": "ccda9b9f643e03de40db2c15e07b11c81a5d71075a1a595e8f9464317a761a24"
+    },
+    {
+      "name": "contact-search-saved-only@desktop",
+      "scene": "contact-search-saved-only",
+      "description": "Empty search shows saved contacts; typing adds a separate Other people section with clear source/membership labels and a separate WeChat discovery result.",
+      "status": "added",
+      "before": null,
+      "after": "2dea7e21ec567da9d39f2d1a62df1109dcd625cde7483a9332b90caf8d065343"
+    },
+    {
+      "name": "contact-search-saved-only@desktop@zh-CN",
+      "scene": "contact-search-saved-only",
+      "description": "Empty search shows saved contacts; typing adds a separate Other people section with clear source/membership labels and a separate WeChat discovery result.",
+      "status": "added",
+      "before": null,
+      "after": "a6ace06e0f37f42dbb0da63651f91af6cd7815f237915e6376944c569b29e103"
+    },
+    {
+      "name": "contact-search-without-reference@compact",
+      "scene": "contact-search-without-reference",
+      "description": "A server match without request material offers View and cannot send a friend request.",
+      "status": "added",
+      "before": null,
+      "after": "f5c0d370cf8bc65d6390742e7f82419269b3ac0915c57e922b4b704b2e00fa04"
+    },
+    {
+      "name": "contact-search-without-reference@desktop",
+      "scene": "contact-search-without-reference",
+      "description": "A server match without request material offers View and cannot send a friend request.",
+      "status": "added",
+      "before": null,
+      "after": "786945c37cfa386f5910dfac5198973bce150d714f93df65411634eb393622d3"
+    },
+    {
+      "name": "contact-search-without-reference@desktop@zh-CN",
+      "scene": "contact-search-without-reference",
+      "description": "A server match without request material offers View and cannot send a friend request.",
+      "status": "added",
+      "before": null,
+      "after": "9187edc7ad5f258b676d833f551286aea935b46420147decfd1e32ced153928f"
+    },
+    {
+      "name": "contacts-starred-grouped@desktop",
+      "scene": "contacts-starred-grouped",
+      "description": "Contacts sidebar with Labels utility row, quiet filter chips, starred friends grouped at top, and WeCom company suffix.",
+      "status": "added",
+      "before": null,
+      "after": "68273ef2fe1d3f490a92ef5880c9799bb7aad06e0920e02a3c2b8877932afc21"
+    },
+    {
+      "name": "contacts-starred-grouped@desktop@zh-CN",
+      "scene": "contacts-starred-grouped",
+      "description": "Contacts sidebar with Labels utility row, quiet filter chips, starred friends grouped at top, and WeCom company suffix.",
+      "status": "added",
+      "before": null,
+      "after": "0a34df3130cb9402d2047e1809d9afc6b310af00b80b32064639f70d81d09e59"
+    },
+    {
+      "name": "contacts-starred-grouped@narrow",
+      "scene": "contacts-starred-grouped",
+      "description": "Contacts sidebar with Labels utility row, quiet filter chips, starred friends grouped at top, and WeCom company suffix.",
+      "status": "added",
+      "before": null,
+      "after": "f64630fbb0a4cf4fb58ddf21f1ac4f08b642d23db7235ef4f1aafe8f178e984c"
+    },
+    {
+      "name": "contacts@desktop",
+      "scene": "contacts",
+      "description": "The contact list of an account.",
+      "status": "added",
+      "before": null,
+      "after": "1f3fcf9d7971e89365c582750463c3547940ec8eab05a9863090ef7f00f4f0b2"
+    },
+    {
+      "name": "contacts@desktop@zh-CN",
+      "scene": "contacts",
+      "description": "The contact list of an account.",
+      "status": "added",
+      "before": null,
+      "after": "84c8f9c6d647d8f16bc61ca48bd6850b7dc23cf12ee8632f5194972f40748e24"
+    },
+    {
+      "name": "desktop-leftover-hub@desktop",
+      "scene": "desktop-leftover-hub",
+      "description": "The desktop app's first screen when a hub left running by an earlier session holds the local port.",
+      "status": "added",
+      "before": null,
+      "after": "691a1eee9bc2c116b57f71823ca2e0f4187aada3fc6e5bbe2c27d6bcd5c70616"
+    },
+    {
+      "name": "desktop-leftover-hub@desktop@zh-CN",
+      "scene": "desktop-leftover-hub",
+      "description": "The desktop app's first screen when a hub left running by an earlier session holds the local port.",
+      "status": "added",
+      "before": null,
+      "after": "fa28fd4bd9c62aa7af743f52c76c055dc15f1c93320d861fcb60845fa0410db6"
+    },
+    {
+      "name": "desktop-leftover-hub@narrow",
+      "scene": "desktop-leftover-hub",
+      "description": "The desktop app's first screen when a hub left running by an earlier session holds the local port.",
+      "status": "added",
+      "before": null,
+      "after": "2a3215a6bd510934702abf4a4746a58369bd1a2dad8f6eb9797050c88f2fec9b"
+    },
+    {
+      "name": "desktop-settings@desktop",
+      "scene": "desktop-settings",
+      "description": "Desktop settings, including whether this device's hub keeps running while another hub is used.",
+      "status": "added",
+      "before": null,
+      "after": "533ba0852f9df53ec5728fbd2fcfde4bedc94849d8ff8f302315f7e0e27f2b4c"
+    },
+    {
+      "name": "desktop-settings@desktop@zh-CN",
+      "scene": "desktop-settings",
+      "description": "Desktop settings, including whether this device's hub keeps running while another hub is used.",
+      "status": "added",
+      "before": null,
+      "after": "295da533e597708a8d58aa6d572cd4b77d490274e63c5705e6cbc192383f8c4a"
+    },
+    {
+      "name": "desktop-settings@narrow",
+      "scene": "desktop-settings",
+      "description": "Desktop settings, including whether this device's hub keeps running while another hub is used.",
+      "status": "added",
+      "before": null,
+      "after": "55560abb6f94a334905de2cb5bdd526c7403f947f3cb1094fcc4a6b4daef6e0e"
+    },
+    {
+      "name": "desktop-troubleshoot-crashed@desktop",
+      "scene": "desktop-troubleshoot-crashed",
+      "description": "Desktop settings Troubleshoot section after this device's hub exited unexpectedly.",
+      "status": "added",
+      "before": null,
+      "after": "98aab1b033d6a8ddc1c734b5ecffdb53a7e8f178efe86dafcc33363e52c84c8c"
+    },
+    {
+      "name": "desktop-troubleshoot-crashed@desktop@zh-CN",
+      "scene": "desktop-troubleshoot-crashed",
+      "description": "Desktop settings Troubleshoot section after this device's hub exited unexpectedly.",
+      "status": "added",
+      "before": null,
+      "after": "2b8e6b4698a3975d28c36ce900d8f4014c9490110f527835b6ec799b3402cd6f"
+    },
+    {
+      "name": "desktop-troubleshoot-crashed@narrow",
+      "scene": "desktop-troubleshoot-crashed",
+      "description": "Desktop settings Troubleshoot section after this device's hub exited unexpectedly.",
+      "status": "added",
+      "before": null,
+      "after": "74af1b18ddba05c129f5d295e700d2c39f5ebf26dc4247681bc27f8abb3170a1"
+    },
+    {
+      "name": "desktop-troubleshoot-official-conflict@desktop",
+      "scene": "desktop-troubleshoot-official-conflict",
+      "description": "Desktop settings Troubleshoot section when official WeChat is open on this device.",
+      "status": "added",
+      "before": null,
+      "after": "c3480ea74aefc99427c60872eac4a1cd3c104448c50c48a010255b0f43405a50"
+    },
+    {
+      "name": "desktop-troubleshoot-official-conflict@desktop@zh-CN",
+      "scene": "desktop-troubleshoot-official-conflict",
+      "description": "Desktop settings Troubleshoot section when official WeChat is open on this device.",
+      "status": "added",
+      "before": null,
+      "after": "f9eb2bec7ac1fb88ea9fcf80bc6c262730e685fc8f49e890460883eaf7953722"
+    },
+    {
+      "name": "desktop-troubleshoot-official-conflict@narrow",
+      "scene": "desktop-troubleshoot-official-conflict",
+      "description": "Desktop settings Troubleshoot section when official WeChat is open on this device.",
+      "status": "added",
+      "before": null,
+      "after": "a53b3c6fcf833ecffefce0e21b70bc30b64a094754d8bdee49dacba225ae0b57"
+    },
+    {
+      "name": "desktop-troubleshoot-stopped@desktop",
+      "scene": "desktop-troubleshoot-stopped",
+      "description": "Desktop settings Troubleshoot section after the user stopped this device's hub.",
+      "status": "added",
+      "before": null,
+      "after": "dbc95c07cf3a2e14c727a049a0909bdb9db75097d9a95e40f7e49df3ebd5dc4e"
+    },
+    {
+      "name": "desktop-troubleshoot-stopped@desktop@zh-CN",
+      "scene": "desktop-troubleshoot-stopped",
+      "description": "Desktop settings Troubleshoot section after the user stopped this device's hub.",
+      "status": "added",
+      "before": null,
+      "after": "ae1d02cc288b90d327e45a0d1e22a3b993f97e000eb03e517213fab67a92c8d9"
+    },
+    {
+      "name": "desktop-troubleshoot-stopped@narrow",
+      "scene": "desktop-troubleshoot-stopped",
+      "description": "Desktop settings Troubleshoot section after the user stopped this device's hub.",
+      "status": "added",
+      "before": null,
+      "after": "5df186a16b661b1f8ce4669b0f46db4dbc73f94245dd47628ec92d5b6b7cacad"
+    },
+    {
+      "name": "direct-chat@desktop",
+      "scene": "direct-chat",
+      "description": "A direct conversation with text from both sides and a photo.",
+      "status": "added",
+      "before": null,
+      "after": "01f8d1952f8addebcaac9f66039c9c8c0e062353a477bdf0f04c2e75277de4ef"
+    },
+    {
+      "name": "direct-chat@desktop@zh-CN",
+      "scene": "direct-chat",
+      "description": "A direct conversation with text from both sides and a photo.",
+      "status": "added",
+      "before": null,
+      "after": "f90d9d26c5436ac93b6d24c9f2d1f5afb46e86d1cabf2ebe5511494ce325f6df"
+    },
+    {
+      "name": "direct-chat@narrow",
+      "scene": "direct-chat",
+      "description": "A direct conversation with text from both sides and a photo.",
+      "status": "added",
+      "before": null,
+      "after": "87dad61e53b9288072e885136e54e47ac2e88ac7c1ee6da3aa714202fad10f16"
+    },
+    {
+      "name": "download-preview-dialog@desktop",
+      "scene": "download-preview-dialog",
+      "description": "Streamlined download messages preview dialog with Original files toggle, hover tooltip, file list, and compressed-only notice.",
+      "status": "added",
+      "before": null,
+      "after": "4b5dbdd14fe76199f9dd4801fddf08282d596676dd54a1fa190927c4d8a3351a"
+    },
+    {
+      "name": "download-preview-dialog@desktop@zh-CN",
+      "scene": "download-preview-dialog",
+      "description": "Streamlined download messages preview dialog with Original files toggle, hover tooltip, file list, and compressed-only notice.",
+      "status": "added",
+      "before": null,
+      "after": "6209ceb0da77907b48aa4b994f0bf81ff121b362e7ee0c8d95fa887deb687310"
+    },
+    {
+      "name": "existing-contact-search@compact",
+      "scene": "existing-contact-search",
+      "description": "A server match without a verification ticket opens the saved contact with Message.",
+      "status": "added",
+      "before": null,
+      "after": "5da1679cd6dc05f73efecf9d94e705dafc94393a1b756e8c8ac1261699a03f3e"
+    },
+    {
+      "name": "existing-contact-search@desktop",
+      "scene": "existing-contact-search",
+      "description": "A server match without a verification ticket opens the saved contact with Message.",
+      "status": "added",
+      "before": null,
+      "after": "cee1b76eb46e4e6ad9245fc3f75fe723670630af7d6e14a2c073418adf875f90"
+    },
+    {
+      "name": "existing-contact-search@desktop@zh-CN",
+      "scene": "existing-contact-search",
+      "description": "A server match without a verification ticket opens the saved contact with Message.",
+      "status": "added",
+      "before": null,
+      "after": "d9ea58458c2ea00e2310085c91b644eb46784eb4577bd65dbb05f782a0b4495b"
+    },
+    {
+      "name": "favorites-channels@desktop",
+      "scene": "favorites-channels",
+      "description": "Saved WeChat Channels video favorite rendered with the shared ChannelsVideoCard (cover, duration, play overlay, Download and Full screen) and lightbox playback.",
+      "status": "added",
+      "before": null,
+      "after": "a279a9da986c29c2871e0b9867024e6b7b2568a4f991f4f227053f10736ef3a1"
+    },
+    {
+      "name": "favorites-channels@desktop@zh-CN",
+      "scene": "favorites-channels",
+      "description": "Saved WeChat Channels video favorite rendered with the shared ChannelsVideoCard (cover, duration, play overlay, Download and Full screen) and lightbox playback.",
+      "status": "added",
+      "before": null,
+      "after": "efdafe730fa5ffd94f242a72f91d143981299f7bbaf7634d539798899b34028c"
+    },
+    {
+      "name": "favorites-channels@narrow",
+      "scene": "favorites-channels",
+      "description": "Saved WeChat Channels video favorite rendered with the shared ChannelsVideoCard (cover, duration, play overlay, Download and Full screen) and lightbox playback.",
+      "status": "added",
+      "before": null,
+      "after": "40b29d82e6f3cdedb851d97cb9531f005b18703edfcc15f41ed41fac68114d88"
+    },
+    {
+      "name": "favorites-empty@desktop",
+      "scene": "favorites-empty",
+      "description": "Favorites empty state with new note call to action and one-time chat save tip.",
+      "status": "added",
+      "before": null,
+      "after": "2b90e1de2b12a3214fb8b7ade84830b7933dfb2d25af9d397cef64e675e67f43"
+    },
+    {
+      "name": "favorites-empty@desktop@zh-CN",
+      "scene": "favorites-empty",
+      "description": "Favorites empty state with new note call to action and one-time chat save tip.",
+      "status": "added",
+      "before": null,
+      "after": "c379bff0bf730f7c8e85008b683797309a0ee5c78df010c6018fc7ec50bee488"
+    },
+    {
+      "name": "favorites-list-detail@desktop",
+      "scene": "favorites-list-detail",
+      "description": "Two-pane Favorites workspace with filters, tags, cloud quota bar and saved chat history detail.",
+      "status": "added",
+      "before": null,
+      "after": "9c32d134a5447990055e17735a82ee30d8e4bc69c72482e12ed07781628b13ab"
+    },
+    {
+      "name": "favorites-list-detail@desktop@zh-CN",
+      "scene": "favorites-list-detail",
+      "description": "Two-pane Favorites workspace with filters, tags, cloud quota bar and saved chat history detail.",
+      "status": "added",
+      "before": null,
+      "after": "0153ab46f128950bbd44b59ad55193387099b416c13f998ed3426851bc924d4f"
+    },
+    {
+      "name": "favorites-list-detail@narrow",
+      "scene": "favorites-list-detail",
+      "description": "Two-pane Favorites workspace with filters, tags, cloud quota bar and saved chat history detail.",
+      "status": "added",
+      "before": null,
+      "after": "78e0ee6dc7efc7d728616ed3584af91b0e4006a8244d542bdd206effefe4c9bd"
+    },
+    {
+      "name": "favorites-new-note@desktop",
+      "scene": "favorites-new-note",
+      "description": "Distraction-free Favorites creator for composing a new note or text snippet.",
+      "status": "added",
+      "before": null,
+      "after": "a5e481e520cad2e63a2190e3b48302b9ff68683db186c62934001e7c5d654efc"
+    },
+    {
+      "name": "favorites-new-note@desktop@zh-CN",
+      "scene": "favorites-new-note",
+      "description": "Distraction-free Favorites creator for composing a new note or text snippet.",
+      "status": "added",
+      "before": null,
+      "after": "2ba11c09742d3fca1de6278e8aa08aa0d9f1b96d71f1aba8a9e3f42b35859009"
+    },
+    {
+      "name": "favorites-new-note@narrow",
+      "scene": "favorites-new-note",
+      "description": "Distraction-free Favorites creator for composing a new note or text snippet.",
+      "status": "added",
+      "before": null,
+      "after": "d3eab861014f0e777756f3a76f1d38d3eda4b05b82e050cd9c53f75aa7abb5e9"
+    },
+    {
+      "name": "favorites-note-conflict@desktop",
+      "scene": "favorites-note-conflict",
+      "description": "Favorites plain-text note editor showing the amber conflicting edit banner with open conflict copy action.",
+      "status": "added",
+      "before": null,
+      "after": "0dbf2ab2e719785e0ebc678767ada8b352bafeee37090c3c95dd093e36d9a053"
+    },
+    {
+      "name": "favorites-note-conflict@desktop@zh-CN",
+      "scene": "favorites-note-conflict",
+      "description": "Favorites plain-text note editor showing the amber conflicting edit banner with open conflict copy action.",
+      "status": "added",
+      "before": null,
+      "after": "8d70f233a53cc038c2346fdd111794d54eaa2d5073433ff10018067470305ba0"
+    },
+    {
+      "name": "favorites-photo-detail@desktop",
+      "scene": "favorites-photo-detail",
+      "description": "Photo favorite detail showing the loaded image preview alongside sidebar thumbnails on desktop.",
+      "status": "added",
+      "before": null,
+      "after": "19bbf7232aa71ee5f5fc257ffd32b393270db8508f59ea0e2f55924f45265e53"
+    },
+    {
+      "name": "favorites-photo-detail@desktop@zh-CN",
+      "scene": "favorites-photo-detail",
+      "description": "Photo favorite detail showing the loaded image preview alongside sidebar thumbnails on desktop.",
+      "status": "added",
+      "before": null,
+      "after": "83c450380f83f248c6bb880dd3c48a18578cfe4545949e31b285192f452cb967"
+    },
+    {
+      "name": "favorites-photo-detail@narrow",
+      "scene": "favorites-photo-detail",
+      "description": "Photo favorite detail showing the loaded image preview alongside sidebar thumbnails on desktop.",
+      "status": "added",
+      "before": null,
+      "after": "e771bfe47e15ef6bea348cde7ca8dcecfb6a536b3c9842ed91512d27561d0f59"
+    },
+    {
+      "name": "favorites-photo-lightbox@desktop",
+      "scene": "favorites-photo-lightbox",
+      "description": "Full-screen Favorites photo lightbox with centered stage image, Download action, and no single-item filmstrip or arrows.",
+      "status": "added",
+      "before": null,
+      "after": "3b629df99839954364fe9fdcebebf243f247eeeef41c55a379ff7644a987ecfb"
+    },
+    {
+      "name": "favorites-photo-lightbox@desktop@zh-CN",
+      "scene": "favorites-photo-lightbox",
+      "description": "Full-screen Favorites photo lightbox with centered stage image, Download action, and no single-item filmstrip or arrows.",
+      "status": "added",
+      "before": null,
+      "after": "255810f636929030f7074b6fb173ad9b62e4bbd5a59d5062740a31d5b7f5674b"
+    },
+    {
+      "name": "favorites-rich-note-editor@desktop",
+      "scene": "favorites-rich-note-editor",
+      "description": "Rich Favorites note editor displaying existing attachment chips alongside photo, video and file attachment controls.",
+      "status": "added",
+      "before": null,
+      "after": "7b29cdf806ebfedc654d40096eebfac313846a509e0abe16a6ea13180109257f"
+    },
+    {
+      "name": "favorites-rich-note-editor@desktop@zh-CN",
+      "scene": "favorites-rich-note-editor",
+      "description": "Rich Favorites note editor displaying existing attachment chips alongside photo, video and file attachment controls.",
+      "status": "added",
+      "before": null,
+      "after": "25ead636b56fd4c380f501aa1d63aff20d5ccb0941aa795256158e66d485b375"
+    },
+    {
+      "name": "favorites-rich-note@desktop",
+      "scene": "favorites-rich-note",
+      "description": "Rich Favorites note rendered from WeNoteHtmlFile HTML with an inline photo preview, file download card and Edit action.",
+      "status": "added",
+      "before": null,
+      "after": "7ea8261ac2e19315f95500f84136d537acb255fa2acbbb1f05c41d517540f214"
+    },
+    {
+      "name": "favorites-rich-note@desktop@zh-CN",
+      "scene": "favorites-rich-note",
+      "description": "Rich Favorites note rendered from WeNoteHtmlFile HTML with an inline photo preview, file download card and Edit action.",
+      "status": "added",
+      "before": null,
+      "after": "2f44158483746795cc2179e75279a94f66d88c0944d618c19832db0d8bcbf763"
+    },
+    {
+      "name": "favorites-rich-note@narrow",
+      "scene": "favorites-rich-note",
+      "description": "Rich Favorites note rendered from WeNoteHtmlFile HTML with an inline photo preview, file download card and Edit action.",
+      "status": "added",
+      "before": null,
+      "after": "ca2aaca923dac3b6e39b94c107501d64d4367c90197c3b81da88eb0d82175d64"
+    },
+    {
+      "name": "favorites-video-detail@desktop",
+      "scene": "favorites-video-detail",
+      "description": "Video favorite detail with auto-loaded cover poster, play overlay and on-demand Download button.",
+      "status": "added",
+      "before": null,
+      "after": "d596ac988f26ba2b2c9f08d3b6777880548c4addba1d0180d07b914a5ca30922"
+    },
+    {
+      "name": "favorites-video-detail@desktop@zh-CN",
+      "scene": "favorites-video-detail",
+      "description": "Video favorite detail with auto-loaded cover poster, play overlay and on-demand Download button.",
+      "status": "added",
+      "before": null,
+      "after": "f71e3d8320531439286c0ecfdd9e9548ec89ef08f0e00301d1f02edc35585aa3"
+    },
+    {
+      "name": "favorites-video-touch-tap@compact",
+      "scene": "favorites-video-touch-tap",
+      "description": "Phone-width touch scene tapping a Favorites video poster anywhere to trigger download and start inline video playback.",
+      "status": "added",
+      "before": null,
+      "after": "0019467adfd8d343d47ee41519a95daabc6a27a4fe064dcfe41a95ff3b660a59"
+    },
+    {
+      "name": "favorites-video-touch-tap@compact@zh-CN",
+      "scene": "favorites-video-touch-tap",
+      "description": "Phone-width touch scene tapping a Favorites video poster anywhere to trigger download and start inline video playback.",
+      "status": "added",
+      "before": null,
+      "after": "f1cb5cdfd86cbad8062f285eaf46c1a7afdfc49cc372a83d570f0d56dcacba0e"
+    },
+    {
+      "name": "file-upload-pending@desktop",
+      "scene": "file-upload-pending",
+      "description": "A file the sender is still uploading: a file card with its size and Uploading…, without actions, and the chat-list preview [File] and the file name, as in WeChat.",
+      "status": "added",
+      "before": null,
+      "after": "eee44290abf01380e58de91ed9a3e8c9b882929b7b32377ae7fd211109838edf"
+    },
+    {
+      "name": "file-upload-pending@desktop@zh-CN",
+      "scene": "file-upload-pending",
+      "description": "A file the sender is still uploading: a file card with its size and Uploading…, without actions, and the chat-list preview [File] and the file name, as in WeChat.",
+      "status": "added",
+      "before": null,
+      "after": "8e58b79341d8c5b4d8d23c8ddad39d28b7df8e6c85f7b1901f0444bc18588ccf"
+    },
+    {
+      "name": "forward-dialog@desktop",
+      "scene": "forward-dialog",
+      "description": "Forward messages dialog opened from a message's hover toolbar showing preview, destination picker, and Leave a message input.",
+      "status": "added",
+      "before": null,
+      "after": "c9ba80c8979383e762a848a6cee66dbb32a05ba408ddea9dd01b54d82a8171af"
+    },
+    {
+      "name": "forward-dialog@desktop@zh-CN",
+      "scene": "forward-dialog",
+      "description": "Forward messages dialog opened from a message's hover toolbar showing preview, destination picker, and Leave a message input.",
+      "status": "added",
+      "before": null,
+      "after": "d25032fc3650019ae563596cd2e68f74eea442671be0a9f40e1aafc4bfee6195"
+    },
+    {
+      "name": "forward-multiselect@desktop",
+      "scene": "forward-multiselect",
+      "description": "Multi-select batch forwarding mode with message checkboxes and bottom selection bar.",
+      "status": "added",
+      "before": null,
+      "after": "5af887cb178b50d2014278ae4bfa01e60226e91c28a7503d49925b146343525b"
+    },
+    {
+      "name": "forward-multiselect@desktop@zh-CN",
+      "scene": "forward-multiselect",
+      "description": "Multi-select batch forwarding mode with message checkboxes and bottom selection bar.",
+      "status": "added",
+      "before": null,
+      "after": "a0c9bb926a89aa5caa91390f4b221a4feacffd61f3927ad793b21e2127351078"
+    },
+    {
+      "name": "friend-request-delete-history@desktop",
+      "scene": "friend-request-delete-history",
+      "description": "Delete local history removes the request conversation without presenting it as a server decline.",
+      "status": "added",
+      "before": null,
+      "after": "918e4074454451920cbdf6504eff43ec0118859c20a7dfb1ec162a388f0828cd"
+    },
+    {
+      "name": "friend-request-delete-history@desktop@zh-CN",
+      "scene": "friend-request-delete-history",
+      "description": "Delete local history removes the request conversation without presenting it as a server decline.",
+      "status": "added",
+      "before": null,
+      "after": "23535f6627c29577df81080dfc47a5671cd8d8a8a94e6735962ca7f441edfca5"
+    },
+    {
+      "name": "friend-request-privacy-accept@compact",
+      "scene": "friend-request-privacy-accept",
+      "description": "Acceptance submits the selected privacy settings together with the exact request version.",
+      "status": "added",
+      "before": null,
+      "after": "b10432c9c5a41eb8dc4435b626f9dc4acecd62d843ab58a60755e748c4192745"
+    },
+    {
+      "name": "friend-request-privacy-accept@desktop",
+      "scene": "friend-request-privacy-accept",
+      "description": "Acceptance submits the selected privacy settings together with the exact request version.",
+      "status": "added",
+      "before": null,
+      "after": "ae78dc4d7d0ff2c23049da723c366efa5b230c5a11ea200033306ae105a79752"
+    },
+    {
+      "name": "friend-request-privacy-accept@desktop@zh-CN",
+      "scene": "friend-request-privacy-accept",
+      "description": "Acceptance submits the selected privacy settings together with the exact request version.",
+      "status": "added",
+      "before": null,
+      "after": "eabdd29b8f6cdebbb8c5ad5c9e98783f9c5226d37ee713232d1a1056824a15a1"
+    },
+    {
+      "name": "friend-request-review@compact",
+      "scene": "friend-request-review",
+      "description": "The shared contact card with request history, privacy choices, acceptance and local-history deletion.",
+      "status": "added",
+      "before": null,
+      "after": "a6ec9b077cc93b247585456ed7a87bb6fb7738c96910370754f26720e4d9160f"
+    },
+    {
+      "name": "friend-request-review@desktop",
+      "scene": "friend-request-review",
+      "description": "The shared contact card with request history, privacy choices, acceptance and local-history deletion.",
+      "status": "added",
+      "before": null,
+      "after": "96228b03742370df628fd8678ab2210ac99b8979a6a9f48f8e7f34706eb57518"
+    },
+    {
+      "name": "friend-request-review@desktop@zh-CN",
+      "scene": "friend-request-review",
+      "description": "The shared contact card with request history, privacy choices, acceptance and local-history deletion.",
+      "status": "added",
+      "before": null,
+      "after": "c399903d5700728d503eea383966d2e27273ff70c8af99d4abc4db273d6d1bda"
+    },
+    {
+      "name": "friend-request-review@narrow",
+      "scene": "friend-request-review",
+      "description": "The shared contact card with request history, privacy choices, acceptance and local-history deletion.",
+      "status": "added",
+      "before": null,
+      "after": "c6553dca4a67108eb94df609cfaa7af3e252a778c818fa487c2f2262a4414bed"
+    },
+    {
+      "name": "friend-requests@compact",
+      "scene": "friend-requests",
+      "description": "Incoming and sent request history with an actionable Contacts badge.",
+      "status": "added",
+      "before": null,
+      "after": "4bdd2b67614f6180e78ddafe1cc7ed51c9b384a71eab8a5b3e2d3072b78d6236"
+    },
+    {
+      "name": "friend-requests@desktop",
+      "scene": "friend-requests",
+      "description": "Incoming and sent request history with an actionable Contacts badge.",
+      "status": "added",
+      "before": null,
+      "after": "328f16af1d2319f26c46ba8fbd736756aca5cc11b15c60a1ffc2aecd9c4b6348"
+    },
+    {
+      "name": "friend-requests@desktop@zh-CN",
+      "scene": "friend-requests",
+      "description": "Incoming and sent request history with an actionable Contacts badge.",
+      "status": "added",
+      "before": null,
+      "after": "163538aa60300fb1e4301bd85eb27a30404d5a00e4ffb3fc1190f38acdc7f472"
+    },
+    {
+      "name": "friend-requests@narrow",
+      "scene": "friend-requests",
+      "description": "Incoming and sent request history with an actionable Contacts badge.",
+      "status": "added",
+      "before": null,
+      "after": "a061b2c79a924fff9d4ee848ad23a18cf5dc82f2e1658c1d5f81c9f9d5dfc011"
+    },
+    {
+      "name": "group-add-members@desktop",
+      "scene": "group-add-members",
+      "description": "Add members dialog in group settings listing only saved contacts not already in the group.",
+      "status": "added",
+      "before": null,
+      "after": "2fa9ed6dd8777dfab36e5b334094068912992741b7fc866fb6b548b42f96314a"
+    },
+    {
+      "name": "group-add-members@desktop@zh-CN",
+      "scene": "group-add-members",
+      "description": "Add members dialog in group settings listing only saved contacts not already in the group.",
+      "status": "added",
+      "before": null,
+      "after": "6fed449924cc7bc7040e1ffe0bea7ea597c80574eca6eca383be4975a4d22e84"
+    },
+    {
+      "name": "group-add-members@narrow",
+      "scene": "group-add-members",
+      "description": "Add members dialog in group settings listing only saved contacts not already in the group.",
+      "status": "added",
+      "before": null,
+      "after": "5a62f8bcf0aa4ddb1e9b3231672b659537c9c9060f05dba0d2e53b19246e8e69"
+    },
+    {
+      "name": "group-announcement-dialog@desktop",
+      "scene": "group-announcement-dialog",
+      "description": "Group announcement modal showing the editor, live character counter and @All notification notice.",
+      "status": "added",
+      "before": null,
+      "after": "e952b61b91c39a17feb87405b85121761de7797c1cbdf30978639c8554f5882d"
+    },
+    {
+      "name": "group-announcement-dialog@desktop@zh-CN",
+      "scene": "group-announcement-dialog",
+      "description": "Group announcement modal showing the editor, live character counter and @All notification notice.",
+      "status": "added",
+      "before": null,
+      "after": "9f8d0e6007be42bc453add289407a88b1b0104ace70e563c9370d5c3822ca05f"
+    },
+    {
+      "name": "group-member-card@desktop",
+      "scene": "group-member-card",
+      "description": "Group member rows open the shared contact card for saved friends, uncached members and actionable requests.",
+      "status": "added",
+      "before": null,
+      "after": "9fd62274de68653e9c890255184d0b57637f5c36110859aeba79bb5c74f20f59"
+    },
+    {
+      "name": "group-member-card@desktop@zh-CN",
+      "scene": "group-member-card",
+      "description": "Group member rows open the shared contact card for saved friends, uncached members and actionable requests.",
+      "status": "added",
+      "before": null,
+      "after": "7a2de1c0407e4d24cb9f3141aab12e784bfd940696176969b4f76b3fd42a949d"
+    },
+    {
+      "name": "group-note-join@desktop",
+      "scene": "group-note-join",
+      "description": "The Join Group Note dialog opened under the older copy, listing the newest copy's entries with a field for the next one.",
+      "status": "added",
+      "before": null,
+      "after": "043ccd48185ceac15022c9e3e7208b8d926eedf3077673735a913699f7642273"
+    },
+    {
+      "name": "group-note-join@desktop@zh-CN",
+      "scene": "group-note-join",
+      "description": "The Join Group Note dialog opened under the older copy, listing the newest copy's entries with a field for the next one.",
+      "status": "added",
+      "before": null,
+      "after": "31c8f93015aea549b1d74aac6185de872474f7d5e3e940ba60218574f4921a8f"
+    },
+    {
+      "name": "group-note-join@narrow",
+      "scene": "group-note-join",
+      "description": "The Join Group Note dialog opened under the older copy, listing the newest copy's entries with a field for the next one.",
+      "status": "added",
+      "before": null,
+      "after": "8910337b59044a1e56983d2b92b590873262aa87c325e7297266bd2726c1c1eb"
+    },
+    {
+      "name": "group-note@desktop",
+      "scene": "group-note",
+      "description": "A Group Note in a group as two copies, each repeating the whole list, shown as text bubbles with their entry counts.",
+      "status": "added",
+      "before": null,
+      "after": "d9be56bddbe3444c11c2416a73a92bc71fe8dfcf40c0d32654aaf20b613433f5"
+    },
+    {
+      "name": "group-note@desktop@zh-CN",
+      "scene": "group-note",
+      "description": "A Group Note in a group as two copies, each repeating the whole list, shown as text bubbles with their entry counts.",
+      "status": "added",
+      "before": null,
+      "after": "2fc1c422be7fcfc5efd6ed965ed8fc95de7003b00b29b5d53c3f42b3a1eb9dd0"
+    },
+    {
+      "name": "group-note@narrow",
+      "scene": "group-note",
+      "description": "A Group Note in a group as two copies, each repeating the whole list, shown as text bubbles with their entry counts.",
+      "status": "added",
+      "before": null,
+      "after": "8a753aba06f660c918951ca0a01e24ff72dce88f1d745f6cbb364493d0e663c2"
+    },
+    {
+      "name": "group-qr-dialog@desktop",
+      "scene": "group-qr-dialog",
+      "description": "Group QR code dialog showing the invite QR image and 7-day expiry date.",
+      "status": "added",
+      "before": null,
+      "after": "9628bb3b753af16fe5f2a409b54d0b85f15ca895925650ad418cf278cfd3ea5d"
+    },
+    {
+      "name": "group-qr-dialog@desktop@zh-CN",
+      "scene": "group-qr-dialog",
+      "description": "Group QR code dialog showing the invite QR image and 7-day expiry date.",
+      "status": "added",
+      "before": null,
+      "after": "59bc2b26cf045f5131e94d9536f8f95245f50bd6953458aeeae1f1bd552de4b0"
+    },
+    {
+      "name": "group-qr-dialog@narrow",
+      "scene": "group-qr-dialog",
+      "description": "Group QR code dialog showing the invite QR image and 7-day expiry date.",
+      "status": "added",
+      "before": null,
+      "after": "0fe94620017164ba0d4779b68e888385f00c861a1bdb0d87a287665144edbb6f"
+    },
+    {
+      "name": "hub-picker@desktop",
+      "scene": "hub-picker",
+      "description": "The screen for choosing which hub to connect to.",
+      "status": "added",
+      "before": null,
+      "after": "a6fa5660bd7916a6dbc8660717205e3c72ee70ec9dc69b112a2d8af1ac8ef6f0"
+    },
+    {
+      "name": "hub-picker@desktop@zh-CN",
+      "scene": "hub-picker",
+      "description": "The screen for choosing which hub to connect to.",
+      "status": "added",
+      "before": null,
+      "after": "0360daef6a94f34e7d2b239942d145643e7b45107fbe128e4cc3bfc7a414b07c"
+    },
+    {
+      "name": "hub-picker@narrow",
+      "scene": "hub-picker",
+      "description": "The screen for choosing which hub to connect to.",
+      "status": "added",
+      "before": null,
+      "after": "def68779791af6a05e422fca5c0d6906effcb40250b126e4a37222cd0acd34cb"
+    },
+    {
+      "name": "login-account-busy@desktop",
+      "scene": "login-account-busy",
+      "description": "Sign-in screen while the hub reports the account busy, waiting to try again instead of showing an error.",
+      "status": "added",
+      "before": null,
+      "after": "db316464216cd320a91e35d64c7676eb9d2e1734a7ead8826bb741042cf68e25"
+    },
+    {
+      "name": "login-account-busy@desktop@zh-CN",
+      "scene": "login-account-busy",
+      "description": "Sign-in screen while the hub reports the account busy, waiting to try again instead of showing an error.",
+      "status": "added",
+      "before": null,
+      "after": "593775ffee501818078abe2a4c81720f660d7284f804068e7f8961c876e38aa2"
+    },
+    {
+      "name": "login-account-busy@narrow",
+      "scene": "login-account-busy",
+      "description": "Sign-in screen while the hub reports the account busy, waiting to try again instead of showing an error.",
+      "status": "added",
+      "before": null,
+      "after": "94ab2b395e3825974000b6e0a6e0ab11a33575ee2adac7a4f0c54a7dbc0ab300"
+    },
+    {
+      "name": "login-qr@desktop",
+      "scene": "login-qr",
+      "description": "Sign-in screen of an account that is not signed in, showing the QR code to scan.",
+      "status": "added",
+      "before": null,
+      "after": "ef90716a2aec3641fe48355c5eed2b654d7875fc6e37efe6ea94c11b720366ff"
+    },
+    {
+      "name": "login-qr@desktop@zh-CN",
+      "scene": "login-qr",
+      "description": "Sign-in screen of an account that is not signed in, showing the QR code to scan.",
+      "status": "added",
+      "before": null,
+      "after": "750f8d5d0959809e5b9835c113dd8b820839619df0208abdfe0d414ce1f9da60"
+    },
+    {
+      "name": "login-qr@narrow",
+      "scene": "login-qr",
+      "description": "Sign-in screen of an account that is not signed in, showing the QR code to scan.",
+      "status": "added",
+      "before": null,
+      "after": "4cc38995d3b00787a27b97a0abd5123ecb9dbe078a56b135b733998bd6a9ba2a"
+    },
+    {
+      "name": "login-saved-failed@desktop",
+      "scene": "login-saved-failed",
+      "description": "Sign-in screen after the saved sign-in failed, offering Try again and a QR code for the same account.",
+      "status": "added",
+      "before": null,
+      "after": "ee8a17b9dbeaad0ac00c40624c1907865d989f295a7b3a6cd30361b5560ca6dd"
+    },
+    {
+      "name": "login-saved-failed@desktop@zh-CN",
+      "scene": "login-saved-failed",
+      "description": "Sign-in screen after the saved sign-in failed, offering Try again and a QR code for the same account.",
+      "status": "added",
+      "before": null,
+      "after": "20c2aa7b8880b25103f3cd0524c57afe95e0c48366a22ee1d742f64301d24080"
+    },
+    {
+      "name": "login-saved-failed@narrow",
+      "scene": "login-saved-failed",
+      "description": "Sign-in screen after the saved sign-in failed, offering Try again and a QR code for the same account.",
+      "status": "added",
+      "before": null,
+      "after": "b4f878a84f5c5d7177fdb49215ee37ee7d4b6f2673dda019602cc16878c28d7f"
+    },
+    {
+      "name": "login-signed-out-waits@desktop",
+      "scene": "login-signed-out-waits",
+      "description": "An account signed out while its chats were open: the sign-in screen waits for a choice instead of signing in on its own.",
+      "status": "added",
+      "before": null,
+      "after": "29a3bcd8887f7f425dd990c2de5a18101931d8d52f75ca09297877d80e3e0742"
+    },
+    {
+      "name": "login-signed-out-waits@desktop@zh-CN",
+      "scene": "login-signed-out-waits",
+      "description": "An account signed out while its chats were open: the sign-in screen waits for a choice instead of signing in on its own.",
+      "status": "added",
+      "before": null,
+      "after": "f07a5ad1458d94933eaf8db9f212b5e3f5c7c473c7613abfb4c52c7f1625b1f8"
+    },
+    {
+      "name": "login-signed-out-waits@narrow",
+      "scene": "login-signed-out-waits",
+      "description": "An account signed out while its chats were open: the sign-in screen waits for a choice instead of signing in on its own.",
+      "status": "added",
+      "before": null,
+      "after": "68fce35cbf19f7aaf5b0e836e39c156a6070990dc5e930f88923f7e017eca14d"
+    },
+    {
+      "name": "media-replies-incoming@desktop",
+      "scene": "media-replies-incoming",
+      "description": "Incoming photo and sticker replies showing compact quote previews above the media.",
+      "status": "added",
+      "before": null,
+      "after": "1acb19208af18a2c1db1ff1c378f8295c90f67ede593d07fd47ed4cf254c0522"
+    },
+    {
+      "name": "media-replies-incoming@desktop@zh-CN",
+      "scene": "media-replies-incoming",
+      "description": "Incoming photo and sticker replies showing compact quote previews above the media.",
+      "status": "added",
+      "before": null,
+      "after": "11b122edb6f81dc51557df6dd308a09f88db5803299100d3ce6110f8eadba5aa"
+    },
+    {
+      "name": "media-replies-incoming@narrow",
+      "scene": "media-replies-incoming",
+      "description": "Incoming photo and sticker replies showing compact quote previews above the media.",
+      "status": "added",
+      "before": null,
+      "after": "5bb1d0e0b5c921d2d590db1d1a4a7063c75f0ca19629ae1b25c7035953d856fb"
+    },
+    {
+      "name": "media-replies-outgoing@desktop",
+      "scene": "media-replies-outgoing",
+      "description": "Outgoing photo and sticker replies right-aligned with compact quote previews above the media.",
+      "status": "added",
+      "before": null,
+      "after": "c4e60957da41a3042e4ec45624e39432e0a02a462b2363ad1aa9fd07007ac66f"
+    },
+    {
+      "name": "media-replies-outgoing@desktop@zh-CN",
+      "scene": "media-replies-outgoing",
+      "description": "Outgoing photo and sticker replies right-aligned with compact quote previews above the media.",
+      "status": "added",
+      "before": null,
+      "after": "56f698d00f949a27702b32bb1efa6c00e42a6c6e639a6f8aefeaede61810a463"
+    },
+    {
+      "name": "media-replies-outgoing@narrow",
+      "scene": "media-replies-outgoing",
+      "description": "Outgoing photo and sticker replies right-aligned with compact quote previews above the media.",
+      "status": "added",
+      "before": null,
+      "after": "0a3ddac0fdb28f784dd2d297dac8771d921d99ca1294bbdb68f6e83d59073aff"
+    },
+    {
+      "name": "media-replies-video@desktop",
+      "scene": "media-replies-video",
+      "description": "Incoming and outgoing video replies with compact quote previews above the video cards.",
+      "status": "added",
+      "before": null,
+      "after": "2d54ff52fbde4bb22a7d21595c7354932ea619cd179b5612a11997391b6cf6f9"
+    },
+    {
+      "name": "media-replies-video@desktop@zh-CN",
+      "scene": "media-replies-video",
+      "description": "Incoming and outgoing video replies with compact quote previews above the video cards.",
+      "status": "added",
+      "before": null,
+      "after": "ae1bcbafcb1d2a0a5da763667c90a5e6ada59bd07bfb511db1aa86b9d3fe9880"
+    },
+    {
+      "name": "media-replies-video@narrow",
+      "scene": "media-replies-video",
+      "description": "Incoming and outgoing video replies with compact quote previews above the video cards.",
+      "status": "added",
+      "before": null,
+      "after": "5de8c8668776708366f8e718da91992838a9e5d04a9b98ac7d98752baa3a47fb"
+    },
+    {
+      "name": "media-reply-collage@desktop",
+      "scene": "media-reply-collage",
+      "description": "Outgoing three-photo media-set collage reply with a compact quote preview above the grid.",
+      "status": "added",
+      "before": null,
+      "after": "b98b6a93f0e3fcb90accbbb45944da1775ec2a7a430460446cb890e8c79d91c1"
+    },
+    {
+      "name": "media-reply-collage@desktop@zh-CN",
+      "scene": "media-reply-collage",
+      "description": "Outgoing three-photo media-set collage reply with a compact quote preview above the grid.",
+      "status": "added",
+      "before": null,
+      "after": "d8306e87013471fec77248efd3ab31eeed2b6c4256572b6515e6f79a11fa452b"
+    },
+    {
+      "name": "media-reply-collage@narrow",
+      "scene": "media-reply-collage",
+      "description": "Outgoing three-photo media-set collage reply with a compact quote preview above the grid.",
+      "status": "added",
+      "before": null,
+      "after": "68bb4f2accd55d40c56514ce4cb112bb06ef47b4143edee65302d390cb0a4113"
+    },
+    {
+      "name": "media-reply-pending@desktop",
+      "scene": "media-reply-pending",
+      "description": "Pending outgoing photo reply showing the compact pending quote preview, progress ring, and cancel action.",
+      "status": "added",
+      "before": null,
+      "after": "7114489cbbd7c627b01d7af2024bf70e69c7d8b038c5ad330190da85b3238ecb"
+    },
+    {
+      "name": "media-reply-pending@desktop@zh-CN",
+      "scene": "media-reply-pending",
+      "description": "Pending outgoing photo reply showing the compact pending quote preview, progress ring, and cancel action.",
+      "status": "added",
+      "before": null,
+      "after": "7e4cd5d8fee4f25ebe7a16b5e62e785188f2e41a805e808496f1c7323df85b28"
+    },
+    {
+      "name": "media-reply-pending@narrow",
+      "scene": "media-reply-pending",
+      "description": "Pending outgoing photo reply showing the compact pending quote preview, progress ring, and cancel action.",
+      "status": "added",
+      "before": null,
+      "after": "38f0adedf8a688fe2fef20f8a5a23efa548f9113cfde0c08dce8365173abd2e7"
+    },
+    {
+      "name": "media-reply-recalled@desktop",
+      "scene": "media-reply-recalled",
+      "description": "Photo reply whose quoted original was recalled alongside an incoming voice note reply.",
+      "status": "added",
+      "before": null,
+      "after": "84ec69abff012947f75ebef3808d0f91d50f9f11ee93656842fa21715a22e6bd"
+    },
+    {
+      "name": "media-reply-recalled@desktop@zh-CN",
+      "scene": "media-reply-recalled",
+      "description": "Photo reply whose quoted original was recalled alongside an incoming voice note reply.",
+      "status": "added",
+      "before": null,
+      "after": "517e9ef5902db7f54699d42030659aab5f644ac65aed9166dd32af7690593332"
+    },
+    {
+      "name": "media-reply-recalled@narrow",
+      "scene": "media-reply-recalled",
+      "description": "Photo reply whose quoted original was recalled alongside an incoming voice note reply.",
+      "status": "added",
+      "before": null,
+      "after": "7b98ea8a080692852d0e3129a017ca142fd948c37d9be44423e41b310e3d0d33"
+    },
+    {
+      "name": "media-viewer@desktop",
+      "scene": "media-viewer",
+      "description": "The photo viewer open over a conversation, on the photo Mei sent.",
+      "status": "added",
+      "before": null,
+      "after": "5e0384e3999acd02eeae55948725a03b7406e0c4042ff4089ca9dcb531d1253c"
+    },
+    {
+      "name": "media-viewer@desktop@zh-CN",
+      "scene": "media-viewer",
+      "description": "The photo viewer open over a conversation, on the photo Mei sent.",
+      "status": "added",
+      "before": null,
+      "after": "96cdb1315446954a40663fff9bba45570897d3f49adc8d568d8e69f833a05c05"
+    },
+    {
+      "name": "media-viewer@narrow",
+      "scene": "media-viewer",
+      "description": "The photo viewer open over a conversation, on the photo Mei sent.",
+      "status": "added",
+      "before": null,
+      "after": "f2ae685981683958831b7839f572ba040ec0185f1a97652b6ae908c0c1f579fe"
+    },
+    {
+      "name": "message-highlight@desktop",
+      "scene": "message-highlight",
+      "description": "A conversation opened at one message, which is highlighted.",
+      "status": "added",
+      "before": null,
+      "after": "de7cdc129979bbe9ec9d780881bcb42c7b7eabeb27fda4ccaa3aa690c965b27a"
+    },
+    {
+      "name": "message-highlight@desktop@zh-CN",
+      "scene": "message-highlight",
+      "description": "A conversation opened at one message, which is highlighted.",
+      "status": "added",
+      "before": null,
+      "after": "620d184b7b16204aa6fb4af3d44273ab56f75584685ffdc5f0abdb98c7bf1056"
+    },
+    {
+      "name": "message-summaries-expired@desktop",
+      "scene": "message-summaries-expired",
+      "description": "An expired transfer and an expired red packet, with the payer's expiry notice.",
+      "status": "added",
+      "before": null,
+      "after": "d68f9aaff5a58b1e047d6eb6cd0eb17cc7cbbd8d14d2db8cd0edf980e88de625"
+    },
+    {
+      "name": "message-summaries-expired@desktop@zh-CN",
+      "scene": "message-summaries-expired",
+      "description": "An expired transfer and an expired red packet, with the payer's expiry notice.",
+      "status": "added",
+      "before": null,
+      "after": "72ba67d65516a696332083b39abf72f3fc8e644acb1a9b32b20eb4fb38e9be16"
+    },
+    {
+      "name": "message-summaries@desktop",
+      "scene": "message-summaries",
+      "description": "Typed read-only message summary cards (payments, contact cards, call records, Mini Program, note, Channels Live, notices, a file still uploading) with localized thread and quote previews.",
+      "status": "added",
+      "before": null,
+      "after": "735b09c0fcac50e12ba29b42e842368094df3327a88f6c0463e79db3ec7c523d"
+    },
+    {
+      "name": "message-summaries@desktop@zh-CN",
+      "scene": "message-summaries",
+      "description": "Typed read-only message summary cards (payments, contact cards, call records, Mini Program, note, Channels Live, notices, a file still uploading) with localized thread and quote previews.",
+      "status": "added",
+      "before": null,
+      "after": "fb38c1c924a1c206d25bf376d4b27e0edb7a96cddfb177ff23a593f6f121f174"
+    },
+    {
+      "name": "message-summaries@narrow",
+      "scene": "message-summaries",
+      "description": "Typed read-only message summary cards (payments, contact cards, call records, Mini Program, note, Channels Live, notices, a file still uploading) with localized thread and quote previews.",
+      "status": "added",
+      "before": null,
+      "after": "e096d7e752bff97445cc53ea5afc3a8660876dec711e5f950243d162646cace8"
+    },
+    {
+      "name": "minimized-group-info-popover@compact",
+      "scene": "minimized-group-info-popover",
+      "description": "Group details side panel at narrow and compact phone sizes with the disabled Minimize group switch reason and one-tap Mute button open inside the viewport.",
+      "status": "added",
+      "before": null,
+      "after": "ff42280583a721591ec87d0992c413f78da81d3bb89302e90c72644053fbfcc1"
+    },
+    {
+      "name": "minimized-group-info-popover@narrow",
+      "scene": "minimized-group-info-popover",
+      "description": "Group details side panel at narrow and compact phone sizes with the disabled Minimize group switch reason and one-tap Mute button open inside the viewport.",
+      "status": "added",
+      "before": null,
+      "after": "6622baaa0af45d4b4c06044b1e7ca0a108c2f79aea954b703d5263b5a5448d52"
+    },
+    {
+      "name": "minimized-group-info-popover@narrow@zh-CN",
+      "scene": "minimized-group-info-popover",
+      "description": "Group details side panel at narrow and compact phone sizes with the disabled Minimize group switch reason and one-tap Mute button open inside the viewport.",
+      "status": "added",
+      "before": null,
+      "after": "7636a9fa855010831187ec7ebd27d716ea78e4aa8561991373af298f0b80e730"
+    },
+    {
+      "name": "minimized-groups-list@desktop",
+      "scene": "minimized-groups-list",
+      "description": "The Minimized Groups drill-in view listing folded chats with a back header and count badge.",
+      "status": "added",
+      "before": null,
+      "after": "aa2a578d8e999dcfb4f2bf9d88a7b29e67100443ae1b088dc615a889db011b4f"
+    },
+    {
+      "name": "minimized-groups-list@desktop@zh-CN",
+      "scene": "minimized-groups-list",
+      "description": "The Minimized Groups drill-in view listing folded chats with a back header and count badge.",
+      "status": "added",
+      "before": null,
+      "after": "f7b93d25e0a6c127e6de5f3327c8b2413dfd0dca2366f0cec2fc0941a8507f8d"
+    },
+    {
+      "name": "minimized-groups-list@narrow",
+      "scene": "minimized-groups-list",
+      "description": "The Minimized Groups drill-in view listing folded chats with a back header and count badge.",
+      "status": "added",
+      "before": null,
+      "after": "6821d183980becd247db749ab7ef11750cca8c706e4c1bb19361efa9078d52f0"
+    },
+    {
+      "name": "minimized-groups-row@desktop",
+      "scene": "minimized-groups-row",
+      "description": "The chat list with pinned chats above a collapsed Minimized Groups row showing the latest folded preview and quiet unread dot.",
+      "status": "added",
+      "before": null,
+      "after": "0e2af8c71ab59af2ab5bef9a3eb989dd007b09b3c153e990cc5cf264e1ec081f"
+    },
+    {
+      "name": "minimized-groups-row@desktop@zh-CN",
+      "scene": "minimized-groups-row",
+      "description": "The chat list with pinned chats above a collapsed Minimized Groups row showing the latest folded preview and quiet unread dot.",
+      "status": "added",
+      "before": null,
+      "after": "aacd824d8aed4e60701265400e469e7a303bfb2ef58b87acc6bab7744df332e6"
+    },
+    {
+      "name": "minimized-groups-row@narrow",
+      "scene": "minimized-groups-row",
+      "description": "The chat list with pinned chats above a collapsed Minimized Groups row showing the latest folded preview and quiet unread dot.",
+      "status": "added",
+      "before": null,
+      "after": "f412246b589197d7f3b1e06fd190aae39ca13104ce92fb1b8604810dfc3702d9"
+    },
+    {
+      "name": "moments-album@desktop",
+      "scene": "moments-album",
+      "description": "A friend's Moments album with cover header, Message action, post cards, and the server visibility footer.",
+      "status": "added",
+      "before": null,
+      "after": "5a36ffe7aaff1bd2b09745bcfbedc174c573e1e78450988fe956ae27c5336f13"
+    },
+    {
+      "name": "moments-album@desktop@zh-CN",
+      "scene": "moments-album",
+      "description": "A friend's Moments album with cover header, Message action, post cards, and the server visibility footer.",
+      "status": "added",
+      "before": null,
+      "after": "0621e9aff114359762cdcb41adb8c48bd368883fb5112630c29b3c0d2511367b"
+    },
+    {
+      "name": "moments-album@narrow",
+      "scene": "moments-album",
+      "description": "A friend's Moments album with cover header, Message action, post cards, and the server visibility footer.",
+      "status": "added",
+      "before": null,
+      "after": "e78d062e954fb8a856e04c5922d5663b4e9c934f651729502fa890e49bdd26a1"
+    },
+    {
+      "name": "moments-channels@desktop",
+      "scene": "moments-channels",
+      "description": "Moments feed showcasing a playable Channels video card with cover art, play overlay, and 1:36 duration pill alongside a Channels live stream card.",
+      "status": "added",
+      "before": null,
+      "after": "14922f6e6f7cf57fc433ea2c6f9c99d9c21a0561e441aced2ba26b8b7f7e6cf4"
+    },
+    {
+      "name": "moments-channels@desktop@zh-CN",
+      "scene": "moments-channels",
+      "description": "Moments feed showcasing a playable Channels video card with cover art, play overlay, and 1:36 duration pill alongside a Channels live stream card.",
+      "status": "added",
+      "before": null,
+      "after": "9d18c64a3b3cbc1ca4f1052a627503432386ccf9048ab2c5dded48a6031560ef"
+    },
+    {
+      "name": "moments-channels@narrow",
+      "scene": "moments-channels",
+      "description": "Moments feed showcasing a playable Channels video card with cover art, play overlay, and 1:36 duration pill alongside a Channels live stream card.",
+      "status": "added",
+      "before": null,
+      "after": "603b78fc4c3d4ae7c63ce60e0ef7431c655e32cfc64977404b6e1597a67cf43f"
+    },
+    {
+      "name": "moments-composer@desktop",
+      "scene": "moments-composer",
+      "description": "The expanded Moments composer dialog with prefilled article fields, caption, visibility, and mentions over the Moments feed.",
+      "status": "added",
+      "before": null,
+      "after": "e86ee5d56fee3724f459aa9f99f6f0989dc210a5088ba376d271bac7b75dc83d"
+    },
+    {
+      "name": "moments-composer@desktop@zh-CN",
+      "scene": "moments-composer",
+      "description": "The expanded Moments composer dialog with prefilled article fields, caption, visibility, and mentions over the Moments feed.",
+      "status": "added",
+      "before": null,
+      "after": "965a5a6fafbe25e16af93f3563de8548ebc2b5b553ecc1eef522e7b50c48c833"
+    },
+    {
+      "name": "moments-composer@narrow",
+      "scene": "moments-composer",
+      "description": "The expanded Moments composer dialog with prefilled article fields, caption, visibility, and mentions over the Moments feed.",
+      "status": "added",
+      "before": null,
+      "after": "c5baf6af49db1821b7840f5105df9e505f83001444a62803973b6218fb46b40f"
+    },
+    {
+      "name": "moments-feed@desktop",
+      "scene": "moments-feed",
+      "description": "The Moments feed showing a hero photo post, a multi-photo collage, video, shared cards, likes, and comment previews.",
+      "status": "added",
+      "before": null,
+      "after": "34c2c001947f5e2b9f4263542bf8c29655597d3c855ca103b74fd5ac628ac900"
+    },
+    {
+      "name": "moments-feed@desktop@zh-CN",
+      "scene": "moments-feed",
+      "description": "The Moments feed showing a hero photo post, a multi-photo collage, video, shared cards, likes, and comment previews.",
+      "status": "added",
+      "before": null,
+      "after": "4149346d1ff21692aad4e5b7d024c3c61781791b8474400078465ab80dd00041"
+    },
+    {
+      "name": "moments-feed@narrow",
+      "scene": "moments-feed",
+      "description": "The Moments feed showing a hero photo post, a multi-photo collage, video, shared cards, likes, and comment previews.",
+      "status": "added",
+      "before": null,
+      "after": "c8f560201089992337ab217f631753e144adb77148d238b0505f1cb98d517749"
+    },
+    {
+      "name": "moments-notices@desktop",
+      "scene": "moments-notices",
+      "description": "The Moments Notifications screen with unread badge, All and Unread filters, Mark all read action, and like, comment, and reply rows.",
+      "status": "added",
+      "before": null,
+      "after": "fbcd343bbfc0136df721a853151a1c7a2ea3a7fcba24699bbec16a5b6174f97a"
+    },
+    {
+      "name": "moments-notices@desktop@zh-CN",
+      "scene": "moments-notices",
+      "description": "The Moments Notifications screen with unread badge, All and Unread filters, Mark all read action, and like, comment, and reply rows.",
+      "status": "added",
+      "before": null,
+      "after": "907ad567fec95eff07a64fcd2bb88e0324bfc0f481292a6f9f92ee87dc7b26e9"
+    },
+    {
+      "name": "moments-notices@narrow",
+      "scene": "moments-notices",
+      "description": "The Moments Notifications screen with unread badge, All and Unread filters, Mark all read action, and like, comment, and reply rows.",
+      "status": "added",
+      "before": null,
+      "after": "a4b92ecd96103e4bb926f88d4a1e415535796231063e62f0262053c18c84a777"
+    },
+    {
+      "name": "moments-post-detail@desktop",
+      "scene": "moments-post-detail",
+      "description": "A single Moments post in detail view with hero photo, likes list, threaded comments, own-comment delete, and reply bar.",
+      "status": "added",
+      "before": null,
+      "after": "d59159e35417ef7e7b9a66651c060e29a12cb76ca4ae9165e4f2fb23535ea2ff"
+    },
+    {
+      "name": "moments-post-detail@desktop@zh-CN",
+      "scene": "moments-post-detail",
+      "description": "A single Moments post in detail view with hero photo, likes list, threaded comments, own-comment delete, and reply bar.",
+      "status": "added",
+      "before": null,
+      "after": "ccfb472f51540173f080c27affbb9fcc36c9acc841cc74cbeb0ca900f5c3abe9"
+    },
+    {
+      "name": "moments-pull-to-refresh@compact",
+      "scene": "moments-pull-to-refresh",
+      "description": "Phone-width touch pull-to-refresh gesture refreshes page 1 via refresh=true, merges new posts without losing existing items, and displays the pull indicator.",
+      "status": "added",
+      "before": null,
+      "after": "5e3623f279053f8eae124b4cff8416fafc5a42eaed458d69cd1f1e8b9a1f1553"
+    },
+    {
+      "name": "moments-pull-to-refresh@compact@zh-CN",
+      "scene": "moments-pull-to-refresh",
+      "description": "Phone-width touch pull-to-refresh gesture refreshes page 1 via refresh=true, merges new posts without losing existing items, and displays the pull indicator.",
+      "status": "added",
+      "before": null,
+      "after": "ddae91aaedf789c56814811cb0871e802cd302958a9155fa5523cf688ae3c2c1"
+    },
+    {
+      "name": "moments-video-fullscreen-menu@compact",
+      "scene": "moments-video-fullscreen-menu",
+      "description": "Phone-width touch scene verifying app overflow menu outside-tap dismissal and fullscreen video native overflow menu dismissal (tap outside + layered Escape/Back).",
+      "status": "added",
+      "before": null,
+      "after": "8a69e90b2caa45f310ac092172ea1b604cbd0d459157783699a9b6f3de03d124"
+    },
+    {
+      "name": "moments-video-fullscreen-menu@compact@zh-CN",
+      "scene": "moments-video-fullscreen-menu",
+      "description": "Phone-width touch scene verifying app overflow menu outside-tap dismissal and fullscreen video native overflow menu dismissal (tap outside + layered Escape/Back).",
+      "status": "added",
+      "before": null,
+      "after": "8920c31960a00e3253e7ab0e0ea4c6aba6a22c6bbe631b0f70fe97149d4db469"
+    },
+    {
+      "name": "moments-video-touch-tap@compact",
+      "scene": "moments-video-touch-tap",
+      "description": "Phone-width touch scene tapping a Moments Channels card to open the viewer and tapping an inline Moments video poster anywhere to start playback.",
+      "status": "added",
+      "before": null,
+      "after": "d74a1690f01b4d1fe9d9cc369cc478664269e0fd4b058696662f79a642b2080f"
+    },
+    {
+      "name": "moments-video-touch-tap@compact@zh-CN",
+      "scene": "moments-video-touch-tap",
+      "description": "Phone-width touch scene tapping a Moments Channels card to open the viewer and tapping an inline Moments video poster anywhere to start playback.",
+      "status": "added",
+      "before": null,
+      "after": "21444ae5c4f2237261dcbab1b63101f8467d00e817182f77584714daac7d29f3"
+    },
+    {
+      "name": "moments-viewer-carousel@desktop",
+      "scene": "moments-viewer-carousel",
+      "description": "Multi-photo Moments carousel lightbox at desktop and phone widths with centered image, prev/next arrows, filmstrip thumbnails, navigation, and zoom reset.",
+      "status": "added",
+      "before": null,
+      "after": "ac4e1563d73147921107413eb59d883f585c71d4b4bd8788f3bf7ee448f8c788"
+    },
+    {
+      "name": "moments-viewer-carousel@desktop@zh-CN",
+      "scene": "moments-viewer-carousel",
+      "description": "Multi-photo Moments carousel lightbox at desktop and phone widths with centered image, prev/next arrows, filmstrip thumbnails, navigation, and zoom reset.",
+      "status": "added",
+      "before": null,
+      "after": "64962080a9a0a6715303d6d57722267aa089cfcec8bc3ee5d2e46896f240d9f0"
+    },
+    {
+      "name": "moments-viewer-carousel@narrow",
+      "scene": "moments-viewer-carousel",
+      "description": "Multi-photo Moments carousel lightbox at desktop and phone widths with centered image, prev/next arrows, filmstrip thumbnails, navigation, and zoom reset.",
+      "status": "added",
+      "before": null,
+      "after": "696d73b55bd455b34ef6c8f66b8f086c0506e9fff735df2869ea430777fbf593"
+    },
+    {
+      "name": "moments-viewer-photo@narrow",
+      "scene": "moments-viewer-photo",
+      "description": "Phone-width full-screen viewer showing a single Moments photo: centered, clear of the header, with zoom and Download controls and no filmstrip or arrows.",
+      "status": "added",
+      "before": null,
+      "after": "ca220095817078e349aef313f198790cdf45b93d9a8aa74cd8983c572c6dca9c"
+    },
+    {
+      "name": "moments-viewer-photo@narrow@zh-CN",
+      "scene": "moments-viewer-photo",
+      "description": "Phone-width full-screen viewer showing a single Moments photo: centered, clear of the header, with zoom and Download controls and no filmstrip or arrows.",
+      "status": "added",
+      "before": null,
+      "after": "c7b7eb64f7dbfd72e12ec102f4ead8236485c1c2b2731e125659de5e49fc2d9f"
+    },
+    {
+      "name": "moments-viewer-portrait-video@narrow",
+      "scene": "moments-viewer-portrait-video",
+      "description": "Phone-width full-screen viewer playing a single portrait Channels video: centered, clear of the header, with Download and Full screen and no filmstrip or arrows.",
+      "status": "added",
+      "before": null,
+      "after": "3a091e405c58539e36dc8a5810383153e0791f674c7c206eb2eebfc388c813b0"
+    },
+    {
+      "name": "moments-viewer-portrait-video@narrow@zh-CN",
+      "scene": "moments-viewer-portrait-video",
+      "description": "Phone-width full-screen viewer playing a single portrait Channels video: centered, clear of the header, with Download and Full screen and no filmstrip or arrows.",
+      "status": "added",
+      "before": null,
+      "after": "6fce37c5fba525c34c19f337126d4e9fad17c64e0856ad7f1b1e403bbaa2e17e"
+    },
+    {
+      "name": "new-chat@desktop",
+      "scene": "new-chat",
+      "description": "The dialog for starting a direct conversation from the contact list.",
+      "status": "added",
+      "before": null,
+      "after": "d19315e915afee009d47686e6500b035cea728ff067c31b2e08967a7c2642ac6"
+    },
+    {
+      "name": "new-chat@desktop@zh-CN",
+      "scene": "new-chat",
+      "description": "The dialog for starting a direct conversation from the contact list.",
+      "status": "added",
+      "before": null,
+      "after": "978e0648172c1d7de6204fa94392baccf8a2fcf4379d8ced498a457e53b889b8"
+    },
+    {
+      "name": "new-group-avatar@desktop",
+      "scene": "new-group-avatar",
+      "description": "A newly received group shows its room avatar while its member list is unavailable.",
+      "status": "added",
+      "before": null,
+      "after": "0ec3e564535bde1535793808b16fbd40e5b78749dc1e85a317b6f923a8fffc2d"
+    },
+    {
+      "name": "new-group-avatar@desktop@zh-CN",
+      "scene": "new-group-avatar",
+      "description": "A newly received group shows its room avatar while its member list is unavailable.",
+      "status": "added",
+      "before": null,
+      "after": "9e4bc3a1b960144c4697719abda0fdadf85eae3f6d666adb14a8e25883987e39"
+    },
+    {
+      "name": "new-group@desktop",
+      "scene": "new-group",
+      "description": "The new chat dialog on its New group tab, with two contacts chosen.",
+      "status": "added",
+      "before": null,
+      "after": "ce67eacf4106b4de7e30d8a4303a7d09ce3e994fcb15f1417804e16bdcba3629"
+    },
+    {
+      "name": "new-group@desktop@zh-CN",
+      "scene": "new-group",
+      "description": "The new chat dialog on its New group tab, with two contacts chosen.",
+      "status": "added",
+      "before": null,
+      "after": "f53cd3dbc33dfdfac6832f260bfc0166922742bcfc062999a6b5a4e7a2c3c91a"
+    },
+    {
+      "name": "non-contact@compact",
+      "scene": "non-contact",
+      "description": "A cached person opens from conversation details; confirmed non-contacts say Not friends yet, unknown membership has no label, and Add contact opens request review without submitting.",
+      "status": "added",
+      "before": null,
+      "after": "1d742497aa186fbe6f7a48ab525bcf4922333ab50a42c2f0c8cb35c2c0a615a5"
+    },
+    {
+      "name": "non-contact@desktop",
+      "scene": "non-contact",
+      "description": "A cached person opens from conversation details; confirmed non-contacts say Not friends yet, unknown membership has no label, and Add contact opens request review without submitting.",
+      "status": "added",
+      "before": null,
+      "after": "04af8f12b475ef6406449ed0aa2d32888b7de27b56ff46542711028591826ebb"
+    },
+    {
+      "name": "non-contact@desktop@zh-CN",
+      "scene": "non-contact",
+      "description": "A cached person opens from conversation details; confirmed non-contacts say Not friends yet, unknown membership has no label, and Add contact opens request review without submitting.",
+      "status": "added",
+      "before": null,
+      "after": "2ed8f1cc73d7a0f8ba92258ca6e92c10a8c919202cbd56a1943da6364bf2c92a"
+    },
+    {
+      "name": "omni-message-search@compact",
+      "scene": "omni-message-search",
+      "description": "Message search limits long snippets to two lines while keeping the conversation name, original timestamp and View action visible.",
+      "status": "added",
+      "before": null,
+      "after": "c8dd1301105ffefc8232e0ab91321ca6dabcdae1926bf3a80805f1228fd86a94"
+    },
+    {
+      "name": "omni-message-search@desktop",
+      "scene": "omni-message-search",
+      "description": "Message search limits long snippets to two lines while keeping the conversation name, original timestamp and View action visible.",
+      "status": "added",
+      "before": null,
+      "after": "582912280dd0faa444941302ec26d18097f34f1dc7ad581d4dd1912aed2d1dcb"
+    },
+    {
+      "name": "omni-message-search@desktop@zh-CN",
+      "scene": "omni-message-search",
+      "description": "Message search limits long snippets to two lines while keeping the conversation name, original timestamp and View action visible.",
+      "status": "added",
+      "before": null,
+      "after": "e8e36c2a6295b8163c6955b913e2152a8c5524d88add1023f998015bdc87b102"
+    },
+    {
+      "name": "omni-pagination-query-change@compact",
+      "scene": "omni-pagination-query-change",
+      "description": "Each search section loads its own cursor, keeps earlier results on retry, deduplicates pages and shows message timestamps; query changes discard late pages.",
+      "status": "added",
+      "before": null,
+      "after": "ed6ecf86876c5d71d7a275998db7b4c090b0db66ea7d6dabac76675c64da340a"
+    },
+    {
+      "name": "omni-pagination-query-change@desktop",
+      "scene": "omni-pagination-query-change",
+      "description": "Each search section loads its own cursor, keeps earlier results on retry, deduplicates pages and shows message timestamps; query changes discard late pages.",
+      "status": "added",
+      "before": null,
+      "after": "2411121e79a9d2c7ed428962ba94bfd39ab8587fe6c11ac586c7c49ecdbc81ca"
+    },
+    {
+      "name": "omni-pagination-query-change@desktop@zh-CN",
+      "scene": "omni-pagination-query-change",
+      "description": "Each search section loads its own cursor, keeps earlier results on retry, deduplicates pages and shows message timestamps; query changes discard late pages.",
+      "status": "added",
+      "before": null,
+      "after": "b4510f548eb28d6fc2a47f1c7c83afd28e75e46b9c2e86c1a1dfe59b9e7799cc"
+    },
+    {
+      "name": "omni-progressive-search@compact",
+      "scene": "omni-progressive-search",
+      "description": "Contacts opens prefiltered; fast contact results remain usable while message search is pending or fails.",
+      "status": "added",
+      "before": null,
+      "after": "4c922f7256b04ecf1609b867ea7df7d6b6d99593a1453768456f8b54f33cb677"
+    },
+    {
+      "name": "omni-progressive-search@desktop",
+      "scene": "omni-progressive-search",
+      "description": "Contacts opens prefiltered; fast contact results remain usable while message search is pending or fails.",
+      "status": "added",
+      "before": null,
+      "after": "b9ac8579db57b24808bfda81ac0c9af33240519293f7e4631b70041379f401f0"
+    },
+    {
+      "name": "omni-progressive-search@desktop@zh-CN",
+      "scene": "omni-progressive-search",
+      "description": "Contacts opens prefiltered; fast contact results remain usable while message search is pending or fails.",
+      "status": "added",
+      "before": null,
+      "after": "f07f3f0a5843aceb3f246566728cb462104c0edde394ad76f60d72dbc70e60d9"
+    },
+    {
+      "name": "omni-search@compact",
+      "scene": "omni-search",
+      "description": "One search surface for saved contacts, groups, messages and request history.",
+      "status": "added",
+      "before": null,
+      "after": "d4950561c6bf1d1938cfbae58f00bec39648eacb8fe37435e928843747e28822"
+    },
+    {
+      "name": "omni-search@desktop",
+      "scene": "omni-search",
+      "description": "One search surface for saved contacts, groups, messages and request history.",
+      "status": "added",
+      "before": null,
+      "after": "d38e193974de59d2ed8e54472eeb9c679e2719a297f0b25df6df5cbdd9fec901"
+    },
+    {
+      "name": "omni-search@desktop@zh-CN",
+      "scene": "omni-search",
+      "description": "One search surface for saved contacts, groups, messages and request history.",
+      "status": "added",
+      "before": null,
+      "after": "7a2ebf3544c9e1071bc3b60bd97def6d6aaa119fce3649febbde287a6a1a8e62"
+    },
+    {
+      "name": "omni-search@narrow",
+      "scene": "omni-search",
+      "description": "One search surface for saved contacts, groups, messages and request history.",
+      "status": "added",
+      "before": null,
+      "after": "2dba1a267c3ac5f56355b29b734f3a875a108f5165088236ed8a9e0eb6bed555"
+    },
+    {
+      "name": "omni-section-pagination@compact",
+      "scene": "omni-section-pagination",
+      "description": "Each search section loads its own cursor, keeps earlier results on retry, deduplicates pages and shows message timestamps; query changes discard late pages.",
+      "status": "added",
+      "before": null,
+      "after": "73527f29f8fcc03df17b85aee3d55d92fa333720b5fa52db83c420ac3fc99c0b"
+    },
+    {
+      "name": "omni-section-pagination@desktop",
+      "scene": "omni-section-pagination",
+      "description": "Each search section loads its own cursor, keeps earlier results on retry, deduplicates pages and shows message timestamps; query changes discard late pages.",
+      "status": "added",
+      "before": null,
+      "after": "4d8b1709ba1a546f043ec5235e6c91b3127e3ce4ff2c54c0f0a20044472bb492"
+    },
+    {
+      "name": "omni-section-pagination@desktop@zh-CN",
+      "scene": "omni-section-pagination",
+      "description": "Each search section loads its own cursor, keeps earlier results on retry, deduplicates pages and shows message timestamps; query changes discard late pages.",
+      "status": "added",
+      "before": null,
+      "after": "ab170d11fd8f947f12292a25fcc6f41a54ab133236891603b1c42efe808941da"
+    },
+    {
+      "name": "pat-lines@desktop",
+      "scene": "pat-lines",
+      "description": "Pats in a group as centred grey lines, one received and your own sent seconds ago with Recall.",
+      "status": "added",
+      "before": null,
+      "after": "7e20ba9355cf70daa4805d96f4cdeb71897fbf9d4f649f88c93bf4f8375bc85a"
+    },
+    {
+      "name": "pat-lines@desktop@zh-CN",
+      "scene": "pat-lines",
+      "description": "Pats in a group as centred grey lines, one received and your own sent seconds ago with Recall.",
+      "status": "added",
+      "before": null,
+      "after": "e6b2a745f9b94a1f855c2b6767c5cef34fdcb7895685cad8ee88370f274b35aa"
+    },
+    {
+      "name": "pat-lines@narrow",
+      "scene": "pat-lines",
+      "description": "Pats in a group as centred grey lines, one received and your own sent seconds ago with Recall.",
+      "status": "added",
+      "before": null,
+      "after": "fe49f12d1d58d440b272cb06630840d6f6d8eaae6db945e4132bd5d624555475"
+    },
+    {
+      "name": "pat-menu@desktop",
+      "scene": "pat-menu",
+      "description": "Right-clicking a member's avatar in a group offers Pat and their contact details.",
+      "status": "added",
+      "before": null,
+      "after": "2eef23d8a6be1cc26afd92a9179a78b10a0f32ca9121701c05e67ac49c56523d"
+    },
+    {
+      "name": "pat-menu@desktop@zh-CN",
+      "scene": "pat-menu",
+      "description": "Right-clicking a member's avatar in a group offers Pat and their contact details.",
+      "status": "added",
+      "before": null,
+      "after": "de430a0fb76c7cf5d040a4fb210f10f1df0636d9fb85e4998188b168a1685a7c"
+    },
+    {
+      "name": "quoted-sender-names@desktop",
+      "scene": "quoted-sender-names",
+      "description": "Quoted replies use supplied author names, cached names for older replies, and You for own messages.",
+      "status": "added",
+      "before": null,
+      "after": "adf320979fa6ccc3e4ee26c16119fe658ccd84b6ec05c0d63b65592c6deeaf58"
+    },
+    {
+      "name": "quoted-sender-names@desktop@zh-CN",
+      "scene": "quoted-sender-names",
+      "description": "Quoted replies use supplied author names, cached names for older replies, and You for own messages.",
+      "status": "added",
+      "before": null,
+      "after": "48afbdb61684aa58e91b56ba5d740443458c70e3200858a6290abe98c5be5908"
+    },
+    {
+      "name": "quoted-sender-names@narrow",
+      "scene": "quoted-sender-names",
+      "description": "Quoted replies use supplied author names, cached names for older replies, and You for own messages.",
+      "status": "added",
+      "before": null,
+      "after": "044f706c8d754a381c1373f0e0d9be544c03a0f32423518998f8677411a56101"
+    },
+    {
+      "name": "red-packet-cover@desktop",
+      "scene": "red-packet-cover",
+      "description": "Cover dialog opened from an ordinary Red Packet bubble, showing sender, greeting and Open seal.",
+      "status": "added",
+      "before": null,
+      "after": "721657148e75879b80c16b9a324dafc72f7fabb9b0d772f9b6928bfe30381fc2"
+    },
+    {
+      "name": "red-packet-cover@desktop@zh-CN",
+      "scene": "red-packet-cover",
+      "description": "Cover dialog opened from an ordinary Red Packet bubble, showing sender, greeting and Open seal.",
+      "status": "added",
+      "before": null,
+      "after": "fea751b34c3a158b8bf2a295f611907ae377dd5d2ddc8bda90bca4a5b743c412"
+    },
+    {
+      "name": "red-packet-cover@narrow",
+      "scene": "red-packet-cover",
+      "description": "Cover dialog opened from an ordinary Red Packet bubble, showing sender, greeting and Open seal.",
+      "status": "added",
+      "before": null,
+      "after": "85377af7445dd5b2686bd1fb75e8be4a8f2463fbbadf1b9e3656cb1619284d38"
+    },
+    {
+      "name": "red-packet-group-opened@desktop",
+      "scene": "red-packet-group-opened",
+      "description": "Group lucky-draw Red Packet opened to show multiple claim records and the Luckiest draw badge.",
+      "status": "added",
+      "before": null,
+      "after": "853bec65712459a46d148dd9d0e655209915e9832aad148dd4937c7f30b261e8"
+    },
+    {
+      "name": "red-packet-group-opened@desktop@zh-CN",
+      "scene": "red-packet-group-opened",
+      "description": "Group lucky-draw Red Packet opened to show multiple claim records and the Luckiest draw badge.",
+      "status": "added",
+      "before": null,
+      "after": "7c66319f2282199ead398e6131219850662c5caf64af2a36f92d54a53c3ac9c9"
+    },
+    {
+      "name": "red-packet-opened@desktop",
+      "scene": "red-packet-opened",
+      "description": "Receipt detail dialog after opening a Red Packet, showing the claimed amount, deposit note and claim record.",
+      "status": "added",
+      "before": null,
+      "after": "937e744343caa490998e8b1cedc95e921c3ab1cb937e4a93571a5a379637b21f"
+    },
+    {
+      "name": "red-packet-opened@desktop@zh-CN",
+      "scene": "red-packet-opened",
+      "description": "Receipt detail dialog after opening a Red Packet, showing the claimed amount, deposit note and claim record.",
+      "status": "added",
+      "before": null,
+      "after": "3b36cf0128fb0542b5ff77bbd6b579acb96064768795880bc703751bf563019e"
+    },
+    {
+      "name": "red-packet-opened@narrow",
+      "scene": "red-packet-opened",
+      "description": "Receipt detail dialog after opening a Red Packet, showing the claimed amount, deposit note and claim record.",
+      "status": "added",
+      "before": null,
+      "after": "d9ef10594388554b669642488fb3d3c3089269362ae4b109dcb6a1e79f4352c5"
+    },
+    {
+      "name": "red-packet-settled@desktop",
+      "scene": "red-packet-settled",
+      "description": "Group chat showing a settled Red Packet bubble after opening and closing the dialog.",
+      "status": "added",
+      "before": null,
+      "after": "d628d40450d0c2cb6baf2b4e47b765a90e6934713b86d8a04c735c543e2e5d57"
+    },
+    {
+      "name": "red-packet-settled@desktop@zh-CN",
+      "scene": "red-packet-settled",
+      "description": "Group chat showing a settled Red Packet bubble after opening and closing the dialog.",
+      "status": "added",
+      "before": null,
+      "after": "39cc126597f977ec139380443a8f97e594edb0eedfe1e97404ee087f845f2e3e"
+    },
+    {
+      "name": "sending-media-set-partial@desktop",
+      "scene": "sending-media-set-partial",
+      "description": "An outgoing 5-item media set in partial-failure state showing failed tile pills, sent and failed counts, and Retry unsent.",
+      "status": "added",
+      "before": null,
+      "after": "1c4eed82d71bf137ed3ea28e83a46265b1f14b268b8e2582b9ff231ef935892b"
+    },
+    {
+      "name": "sending-media-set-partial@desktop@zh-CN",
+      "scene": "sending-media-set-partial",
+      "description": "An outgoing 5-item media set in partial-failure state showing failed tile pills, sent and failed counts, and Retry unsent.",
+      "status": "added",
+      "before": null,
+      "after": "96675a0d7d2853f67a03fbeef7596b6b8a6743782bf28c252aebb1e98d254ce8"
+    },
+    {
+      "name": "sending-media-set-partial@narrow",
+      "scene": "sending-media-set-partial",
+      "description": "An outgoing 5-item media set in partial-failure state showing failed tile pills, sent and failed counts, and Retry unsent.",
+      "status": "added",
+      "before": null,
+      "after": "4e1769673d50c6f2830c087697163eddb0178a8e43587150dddc0c8356b5deaa"
+    },
+    {
+      "name": "sending-problems@compact",
+      "scene": "sending-problems",
+      "description": "A text and a photo WeChat may have received, and a failed file, the only one that offers Retry.",
+      "status": "added",
+      "before": null,
+      "after": "b689ca34f1691862d1f4b1ff188b6c413aa17aec3fe4d75b7b9d73bdb323088a"
+    },
+    {
+      "name": "sending-problems@desktop",
+      "scene": "sending-problems",
+      "description": "A text and a photo WeChat may have received, and a failed file, the only one that offers Retry.",
+      "status": "added",
+      "before": null,
+      "after": "4e3d00a7ffe408095d6e93b1b67b127fdbb476be4166f4bf59f7ea8f6c02848a"
+    },
+    {
+      "name": "sending-problems@desktop@zh-CN",
+      "scene": "sending-problems",
+      "description": "A text and a photo WeChat may have received, and a failed file, the only one that offers Retry.",
+      "status": "added",
+      "before": null,
+      "after": "9564bdfd02f2a77af785378d203e0d72e9ef258c4fac87d71f6656271a589394"
+    },
+    {
+      "name": "sending-problems@narrow",
+      "scene": "sending-problems",
+      "description": "A text and a photo WeChat may have received, and a failed file, the only one that offers Retry.",
+      "status": "added",
+      "before": null,
+      "after": "4f4fba304477d9e3bc4bff5f994d82f4f48658d8696137586981659b9c7d696e"
+    },
+    {
+      "name": "sending@compact",
+      "scene": "sending",
+      "description": "A text, a file and a photo being sent: the bubbles look as they will once sent, with a ring and a cancel button beside each.",
+      "status": "added",
+      "before": null,
+      "after": "75cf2e59b743f5bd163292d1379f3ac4b7f38775991a475b4f2640f554f3ffa8"
+    },
+    {
+      "name": "sending@desktop",
+      "scene": "sending",
+      "description": "A text, a file and a photo being sent: the bubbles look as they will once sent, with a ring and a cancel button beside each.",
+      "status": "added",
+      "before": null,
+      "after": "907add4705eaef6b47ede6afe9590dbc74d538962b80f6ffc8d725745dbefc42"
+    },
+    {
+      "name": "sending@desktop@zh-CN",
+      "scene": "sending",
+      "description": "A text, a file and a photo being sent: the bubbles look as they will once sent, with a ring and a cancel button beside each.",
+      "status": "added",
+      "before": null,
+      "after": "908bbfb6b14b446b7236531deee5eef8f2b226f37021ce71de8518ccbe9f0d42"
+    },
+    {
+      "name": "sending@narrow",
+      "scene": "sending",
+      "description": "A text, a file and a photo being sent: the bubbles look as they will once sent, with a ring and a cancel button beside each.",
+      "status": "added",
+      "before": null,
+      "after": "81aec50060c76aaa0cc1e9ca8528e671266a800e40ddd649c8fe29981843c796"
+    },
+    {
+      "name": "settings-accounts@desktop",
+      "scene": "settings-accounts",
+      "description": "Settings dialog on the Accounts tab with multiple hub accounts and scoped settings.",
+      "status": "added",
+      "before": null,
+      "after": "ef0a99dafbc63478edbec528624a278fae1a4879b53472e836b5e50bfcc850d7"
+    },
+    {
+      "name": "settings-accounts@desktop@zh-CN",
+      "scene": "settings-accounts",
+      "description": "Settings dialog on the Accounts tab with multiple hub accounts and scoped settings.",
+      "status": "added",
+      "before": null,
+      "after": "c35dacd227ab82e62035a201d04755607e572f1169eec9f5c65c32b57c290d22"
+    },
+    {
+      "name": "settings-accounts@narrow",
+      "scene": "settings-accounts",
+      "description": "Settings dialog on the Accounts tab with multiple hub accounts and scoped settings.",
+      "status": "added",
+      "before": null,
+      "after": "bea5395b8c3a14c8eb7ffa30ed04b8c3a59043b727bfec7660353d7d51cbbb60"
+    },
+    {
+      "name": "settings-hubs@desktop",
+      "scene": "settings-hubs",
+      "description": "Settings dialog on the Hubs tab showing the active hub connection and switch controls.",
+      "status": "added",
+      "before": null,
+      "after": "e9f8182a3a9f6ef4aa91aad7c59b1cda04737da87217632588c749ff40dfbf8c"
+    },
+    {
+      "name": "settings-hubs@desktop@zh-CN",
+      "scene": "settings-hubs",
+      "description": "Settings dialog on the Hubs tab showing the active hub connection and switch controls.",
+      "status": "added",
+      "before": null,
+      "after": "6be914d7ea73387de1a1af22a62e7a7af5869c0ddbcfe570e50b35b6d2d483cf"
+    },
+    {
+      "name": "settings-hubs@narrow",
+      "scene": "settings-hubs",
+      "description": "Settings dialog on the Hubs tab showing the active hub connection and switch controls.",
+      "status": "added",
+      "before": null,
+      "after": "f4931edd26d432798d68781ab117ba141e8e62aa9a4fdfebb5a3da1c05e239a8"
+    },
+    {
+      "name": "settings@desktop",
+      "scene": "settings",
+      "description": "Settings dialog on the General tab with display, call preferences and support links.",
+      "status": "added",
+      "before": null,
+      "after": "299ea1e7927fa3707bd325882b443cf08d28e2673919f3a475b4dc07f1450835"
+    },
+    {
+      "name": "settings@desktop@zh-CN",
+      "scene": "settings",
+      "description": "Settings dialog on the General tab with display, call preferences and support links.",
+      "status": "added",
+      "before": null,
+      "after": "707a45f5200dccdd61de30f2d79b4cea81e5f8e29c6bb2491d930db8c15d95a7"
+    },
+    {
+      "name": "settings@narrow",
+      "scene": "settings",
+      "description": "Settings dialog on the General tab with display, call preferences and support links.",
+      "status": "added",
+      "before": null,
+      "after": "6925b56f597dc37350c35a1ee7b941e36e6e95c19c918ca3d015e395ec7f3f19"
+    },
+    {
+      "name": "stickers-dragging@compact",
+      "scene": "stickers-dragging",
+      "description": "Holding a Saved sticker shows its existing image under the pointer, dims the source and marks its drop position without staging a send.",
+      "status": "added",
+      "before": null,
+      "after": "734c01ddbb3fbe921d5fa4525d9c3dbd2b95efa906c7154054592dc91c373ba3"
+    },
+    {
+      "name": "stickers-dragging@desktop",
+      "scene": "stickers-dragging",
+      "description": "Holding a Saved sticker shows its existing image under the pointer, dims the source and marks its drop position without staging a send.",
+      "status": "added",
+      "before": null,
+      "after": "70efb2a99ae4415c7007598139cda9c1a53f358424016f115c727f487afecbce"
+    },
+    {
+      "name": "stickers-dragging@desktop@zh-CN",
+      "scene": "stickers-dragging",
+      "description": "Holding a Saved sticker shows its existing image under the pointer, dims the source and marks its drop position without staging a send.",
+      "status": "added",
+      "before": null,
+      "after": "1bac1abd44c28632de92074379cc4161b028b36aca365159bb424884bd4a1545"
+    },
+    {
+      "name": "stickers-dragging@narrow",
+      "scene": "stickers-dragging",
+      "description": "Holding a Saved sticker shows its existing image under the pointer, dims the source and marks its drop position without staging a send.",
+      "status": "added",
+      "before": null,
+      "after": "4d32c8af56af6abe64c87807505db461cc4aae771e08b7c333225c8b0764da6d"
+    },
+    {
+      "name": "stickers-edit@compact",
+      "scene": "stickers-edit",
+      "description": "Saved edit mode stays inside the composer tray with removal, visible drag feedback, Escape cancellation and keyboard placement.",
+      "status": "added",
+      "before": null,
+      "after": "e2031f5928662236c1e88329c91616680155b8c176207fa115018ca205602fb0"
+    },
+    {
+      "name": "stickers-edit@desktop",
+      "scene": "stickers-edit",
+      "description": "Saved edit mode stays inside the composer tray with removal, visible drag feedback, Escape cancellation and keyboard placement.",
+      "status": "added",
+      "before": null,
+      "after": "64248acec681726790e0fcba20e432e3ef6530e5fca83cb7dee6510fa639caf7"
+    },
+    {
+      "name": "stickers-edit@desktop@zh-CN",
+      "scene": "stickers-edit",
+      "description": "Saved edit mode stays inside the composer tray with removal, visible drag feedback, Escape cancellation and keyboard placement.",
+      "status": "added",
+      "before": null,
+      "after": "43970308558b1a3c1dec2055c14f8e24f6e154c38a167f93bb153da7c03b319f"
+    },
+    {
+      "name": "stickers-edit@narrow",
+      "scene": "stickers-edit",
+      "description": "Saved edit mode stays inside the composer tray with removal, visible drag feedback, Escape cancellation and keyboard placement.",
+      "status": "added",
+      "before": null,
+      "after": "e4259bec1309e26a04f344c46083871dbd35247ee09584c85d566df150b2a69e"
+    },
+    {
+      "name": "stickers-import-adjust@compact",
+      "scene": "stickers-import-adjust",
+      "description": "Moving a slider prepares again after a pause, returns to an earlier setting without preparing it again, keeps Add off until the row matches its controls, and explains a result too large to send.",
+      "status": "added",
+      "before": null,
+      "after": "023ef6b74429d52106fd53ac6558060d62a717f6f7502fbd0cbb5a4503b29f1a"
+    },
+    {
+      "name": "stickers-import-adjust@desktop",
+      "scene": "stickers-import-adjust",
+      "description": "Moving a slider prepares again after a pause, returns to an earlier setting without preparing it again, keeps Add off until the row matches its controls, and explains a result too large to send.",
+      "status": "added",
+      "before": null,
+      "after": "b09009a9151ae498a5010b9e52f5fe34ecbc4870aafe0d3396c06138b1368c51"
+    },
+    {
+      "name": "stickers-import-adjust@desktop@zh-CN",
+      "scene": "stickers-import-adjust",
+      "description": "Moving a slider prepares again after a pause, returns to an earlier setting without preparing it again, keeps Add off until the row matches its controls, and explains a result too large to send.",
+      "status": "added",
+      "before": null,
+      "after": "7c23d46f97c8e4dee58d80869acbd42f27407e2923b0c458c1fda61f80d993b6"
+    },
+    {
+      "name": "stickers-import-adjust@narrow",
+      "scene": "stickers-import-adjust",
+      "description": "Moving a slider prepares again after a pause, returns to an earlier setting without preparing it again, keeps Add off until the row matches its controls, and explains a result too large to send.",
+      "status": "added",
+      "before": null,
+      "after": "d3a90a5ed1ca9a4ba94d73b034de852ce3f79fa4856151c7b02ef30a57664c16"
+    },
+    {
+      "name": "stickers-import@compact",
+      "scene": "stickers-import",
+      "description": "Add to Saved shows each prepared file with its size, bytes and length, a size slider with a phone-size mark, a note when an image is shrunk to 1024 px, and smoothness, start and length for video, with one primary Add action.",
+      "status": "added",
+      "before": null,
+      "after": "043385af653c4463eecaeda7512498f3e0344d55812196a4568f8a8d2f18d1fc"
+    },
+    {
+      "name": "stickers-import@desktop",
+      "scene": "stickers-import",
+      "description": "Add to Saved shows each prepared file with its size, bytes and length, a size slider with a phone-size mark, a note when an image is shrunk to 1024 px, and smoothness, start and length for video, with one primary Add action.",
+      "status": "added",
+      "before": null,
+      "after": "5e0faf8b95d958a7abe62ab5cca5a3319c6af6a82c4addc09c410a2bb627e26f"
+    },
+    {
+      "name": "stickers-import@desktop@zh-CN",
+      "scene": "stickers-import",
+      "description": "Add to Saved shows each prepared file with its size, bytes and length, a size slider with a phone-size mark, a note when an image is shrunk to 1024 px, and smoothness, start and length for video, with one primary Add action.",
+      "status": "added",
+      "before": null,
+      "after": "63a5b896ac24e5e065a84f372f4124d4c536bd595578f305a628dec51dbfe1fc"
+    },
+    {
+      "name": "stickers-import@narrow",
+      "scene": "stickers-import",
+      "description": "Add to Saved shows each prepared file with its size, bytes and length, a size slider with a phone-size mark, a note when an image is shrunk to 1024 px, and smoothness, start and length for video, with one primary Add action.",
+      "status": "added",
+      "before": null,
+      "after": "13bd5def0cff922d1146b9ac6d7f220938a7507e144588bb01914a7bb8fa3639"
+    },
+    {
+      "name": "stickers-lazy-loading@compact",
+      "scene": "stickers-lazy-loading",
+      "description": "Missing Saved originals and pack thumbnails load on visibility, including after scrolling.",
+      "status": "added",
+      "before": null,
+      "after": "2ff71346c92876b2d56a2902c0f7b87915468272b025bc7881cca7cf36bfcd56"
+    },
+    {
+      "name": "stickers-lazy-loading@desktop",
+      "scene": "stickers-lazy-loading",
+      "description": "Missing Saved originals and pack thumbnails load on visibility, including after scrolling.",
+      "status": "added",
+      "before": null,
+      "after": "25b54c1137f4c74de65780d4cc34683756c0da2c07b686a760d8af6201bb91a3"
+    },
+    {
+      "name": "stickers-lazy-loading@desktop@zh-CN",
+      "scene": "stickers-lazy-loading",
+      "description": "Missing Saved originals and pack thumbnails load on visibility, including after scrolling.",
+      "status": "added",
+      "before": null,
+      "after": "4723015d0353e51c342da9ba9d27989f206091e0210c2efd860601b22b1a0595"
+    },
+    {
+      "name": "stickers-lazy-loading@narrow",
+      "scene": "stickers-lazy-loading",
+      "description": "Missing Saved originals and pack thumbnails load on visibility, including after scrolling.",
+      "status": "added",
+      "before": null,
+      "after": "b0c613d037d53eff14c0918028702048e02f8611438214ee7985727fbfb88380"
+    },
+    {
+      "name": "stickers-loading@compact",
+      "scene": "stickers-loading",
+      "description": "Added pack contents show loading until the response arrives, with empty state only after an empty response.",
+      "status": "added",
+      "before": null,
+      "after": "d83a0a597119342708f284f45ac68819cf8c1219463973068b161c28406d414f"
+    },
+    {
+      "name": "stickers-loading@desktop",
+      "scene": "stickers-loading",
+      "description": "Added pack contents show loading until the response arrives, with empty state only after an empty response.",
+      "status": "added",
+      "before": null,
+      "after": "35126ce9784db3cd6f09166b1e6041531ae281cfd9b5127ee86ff2b749d54560"
+    },
+    {
+      "name": "stickers-loading@desktop@zh-CN",
+      "scene": "stickers-loading",
+      "description": "Added pack contents show loading until the response arrives, with empty state only after an empty response.",
+      "status": "added",
+      "before": null,
+      "after": "868b174b80f688068ffe6b5b00c73d537245ab3e0d24d4661edd1545f7036ea7"
+    },
+    {
+      "name": "stickers-loading@narrow",
+      "scene": "stickers-loading",
+      "description": "Added pack contents show loading until the response arrives, with empty state only after an empty response.",
+      "status": "added",
+      "before": null,
+      "after": "35ab11c733cafe5d80c6736ff92d7475f776723d63773d023c9532b0e61f4a48"
+    },
+    {
+      "name": "stickers-pack-detail@compact",
+      "scene": "stickers-pack-detail",
+      "description": "Official pack detail has complete contents, captions, membership and a copyable ID.",
+      "status": "added",
+      "before": null,
+      "after": "d4ed3b1e499f04af85c97faad65673a22d520c09b75c919c183875a8ed138a09"
+    },
+    {
+      "name": "stickers-pack-detail@desktop",
+      "scene": "stickers-pack-detail",
+      "description": "Official pack detail has complete contents, captions, membership and a copyable ID.",
+      "status": "added",
+      "before": null,
+      "after": "3240e85e68a83a9a0cf6d83460fdb99b5bf10d839b3cbcd4b66080382aa2ea48"
+    },
+    {
+      "name": "stickers-pack-detail@desktop@zh-CN",
+      "scene": "stickers-pack-detail",
+      "description": "Official pack detail has complete contents, captions, membership and a copyable ID.",
+      "status": "added",
+      "before": null,
+      "after": "6a73973936ac60b4cd6c88dbc6bf6e6ed64cb77ac7f313373705defaf1c1db55"
+    },
+    {
+      "name": "stickers-pack-detail@narrow",
+      "scene": "stickers-pack-detail",
+      "description": "Official pack detail has complete contents, captions, membership and a copyable ID.",
+      "status": "added",
+      "before": null,
+      "after": "a4c1b04c9228aa5fb7837efe8de8ee0b04de4040089198a44dbd013290bd8700"
+    },
+    {
+      "name": "stickers-packs@compact",
+      "scene": "stickers-packs",
+      "description": "Official pack browser shows added and available packs in one dialog.",
+      "status": "added",
+      "before": null,
+      "after": "0df98ad0c668b570a67ced8c9c3bafa2502587a28470696dfd4097e495553a0b"
+    },
+    {
+      "name": "stickers-packs@desktop",
+      "scene": "stickers-packs",
+      "description": "Official pack browser shows added and available packs in one dialog.",
+      "status": "added",
+      "before": null,
+      "after": "a6da3bf047138d052462e849a15173602fb801ef8bfed76b070df79ea2ffd84b"
+    },
+    {
+      "name": "stickers-packs@desktop@zh-CN",
+      "scene": "stickers-packs",
+      "description": "Official pack browser shows added and available packs in one dialog.",
+      "status": "added",
+      "before": null,
+      "after": "7faaa01dd3f97d2a8f61a333ab14a0f31bcf5e5bb6a44ba14237da33afb3cfc8"
+    },
+    {
+      "name": "stickers-packs@narrow",
+      "scene": "stickers-packs",
+      "description": "Official pack browser shows added and available packs in one dialog.",
+      "status": "added",
+      "before": null,
+      "after": "bbbf75badccc615c92fa6ddc37a8eb0e87faed0f9c8725a1c6101181d93a6469"
+    },
+    {
+      "name": "stickers-picker@compact",
+      "scene": "stickers-picker",
+      "description": "Composer-anchored Saved picker with labeled added-pack tabs.",
+      "status": "added",
+      "before": null,
+      "after": "baee7ede488d6433762ba924f23bf47165c9628c0319168ffeb17fdff20cb6c1"
+    },
+    {
+      "name": "stickers-picker@desktop",
+      "scene": "stickers-picker",
+      "description": "Composer-anchored Saved picker with labeled added-pack tabs.",
+      "status": "added",
+      "before": null,
+      "after": "4f2752ed1ce53ba9da08436af30aeb4ed93d9971b385273708be66de40b17a13"
+    },
+    {
+      "name": "stickers-picker@desktop@zh-CN",
+      "scene": "stickers-picker",
+      "description": "Composer-anchored Saved picker with labeled added-pack tabs.",
+      "status": "added",
+      "before": null,
+      "after": "38d9ef019500a525c33feaf088d41f4a548a842f394cb6dc1334fb56beb3a0a1"
+    },
+    {
+      "name": "stickers-picker@narrow",
+      "scene": "stickers-picker",
+      "description": "Composer-anchored Saved picker with labeled added-pack tabs.",
+      "status": "added",
+      "before": null,
+      "after": "bc973ee9b881efff7ea71a618d787c35a071b2758b0c005bd43b8c69306a5093"
+    },
+    {
+      "name": "support-prompt-issue@desktop",
+      "scene": "support-prompt-issue",
+      "description": "The issue follow-up step linking to a GitHub bug report pre-filled with app version and platform.",
+      "status": "added",
+      "before": null,
+      "after": "74e341ecf31f36a2deeb0d351ae96c69be39899dd315de7bacee99d4dcfa97f1"
+    },
+    {
+      "name": "support-prompt-issue@desktop@zh-CN",
+      "scene": "support-prompt-issue",
+      "description": "The issue follow-up step linking to a GitHub bug report pre-filled with app version and platform.",
+      "status": "added",
+      "before": null,
+      "after": "8f55c733c0702dae5eaafcc701b2467126d2d7ad094b2e6a93aa314cdc4f1508"
+    },
+    {
+      "name": "support-prompt-star@desktop",
+      "scene": "support-prompt-star",
+      "description": "The positive follow-up step inviting the user to star Agent WeChat on GitHub or mark it as already starred.",
+      "status": "added",
+      "before": null,
+      "after": "613eda97874dda6071aa89433d42e6ed859025f95f9b958be210e1f00a3c7451"
+    },
+    {
+      "name": "support-prompt-star@desktop@zh-CN",
+      "scene": "support-prompt-star",
+      "description": "The positive follow-up step inviting the user to star Agent WeChat on GitHub or mark it as already starred.",
+      "status": "added",
+      "before": null,
+      "after": "74a64a1cbfdd59b66868e45179dc4a26f11e39b3dfac84284dfd20ab329c524f"
+    },
+    {
+      "name": "support-prompt-star@narrow",
+      "scene": "support-prompt-star",
+      "description": "The positive follow-up step inviting the user to star Agent WeChat on GitHub or mark it as already starred.",
+      "status": "added",
+      "before": null,
+      "after": "cdd864d9dd056e3199121db257e297c778bffab5a68bc1fc43af497fc19c1f80"
+    },
+    {
+      "name": "support-prompt@desktop",
+      "scene": "support-prompt",
+      "description": "The top-right check-in card over a direct chat asking whether the user is enjoying Agent WeChat.",
+      "status": "added",
+      "before": null,
+      "after": "0775931244e686a90b1a47b25832e8ac355a39d660a013f6642f9b7014834ed0"
+    },
+    {
+      "name": "support-prompt@desktop@zh-CN",
+      "scene": "support-prompt",
+      "description": "The top-right check-in card over a direct chat asking whether the user is enjoying Agent WeChat.",
+      "status": "added",
+      "before": null,
+      "after": "4101a95be38d515bc4c8f2c3cb54ad11ca130fe4107014cf62a5869445e94c63"
+    },
+    {
+      "name": "support-prompt@narrow",
+      "scene": "support-prompt",
+      "description": "The top-right check-in card over a direct chat asking whether the user is enjoying Agent WeChat.",
+      "status": "added",
+      "before": null,
+      "after": "8e57a290585b7cc4f9f93dec0eeadc31d26335bd5eec4db3c92e2f8c67487748"
+    },
+    {
+      "name": "unknown-contact-add@compact",
+      "scene": "unknown-contact-add",
+      "description": "A cached person opens from conversation details; confirmed non-contacts say Not friends yet, unknown membership has no label, and Add contact opens request review without submitting.",
+      "status": "added",
+      "before": null,
+      "after": "f722d0474018040491abd4ca7932966f08da6b26c43f8d03b3ec1fa26fa7c517"
+    },
+    {
+      "name": "unknown-contact-add@desktop",
+      "scene": "unknown-contact-add",
+      "description": "A cached person opens from conversation details; confirmed non-contacts say Not friends yet, unknown membership has no label, and Add contact opens request review without submitting.",
+      "status": "added",
+      "before": null,
+      "after": "d09576a9e2d526530c264a916d2560d441479d495a7d0ad5e33d133f240d0ea5"
+    },
+    {
+      "name": "unknown-contact-add@desktop@zh-CN",
+      "scene": "unknown-contact-add",
+      "description": "A cached person opens from conversation details; confirmed non-contacts say Not friends yet, unknown membership has no label, and Add contact opens request review without submitting.",
+      "status": "added",
+      "before": null,
+      "after": "4a39d33ad1c7e5221877921fc2a376767ff826b24ed35af84260e2655c28e6f8"
+    },
+    {
+      "name": "unknown-contact@compact",
+      "scene": "unknown-contact",
+      "description": "A cached person opens from conversation details; confirmed non-contacts say Not friends yet, unknown membership has no label, and Add contact opens request review without submitting.",
+      "status": "added",
+      "before": null,
+      "after": "fb011a9fed2f514ef8a1c2e172371dde0392eeda60f4cd555873f300d013d737"
+    },
+    {
+      "name": "unknown-contact@desktop",
+      "scene": "unknown-contact",
+      "description": "A cached person opens from conversation details; confirmed non-contacts say Not friends yet, unknown membership has no label, and Add contact opens request review without submitting.",
+      "status": "added",
+      "before": null,
+      "after": "b9c7297102e7b3292b46b1644a5b8ed682b1adfa3fd1280735062f96fa319470"
+    },
+    {
+      "name": "unknown-contact@desktop@zh-CN",
+      "scene": "unknown-contact",
+      "description": "A cached person opens from conversation details; confirmed non-contacts say Not friends yet, unknown membership has no label, and Add contact opens request review without submitting.",
+      "status": "added",
+      "before": null,
+      "after": "a34004a317690acff8eeab67c8dae5d2b9b9a26518afb072a8afc190466e3631"
+    },
+    {
+      "name": "unnamed-group-chat@desktop",
+      "scene": "unnamed-group-chat",
+      "description": "An unnamed group labeled with member names in the chat list and conversation header.",
+      "status": "added",
+      "before": null,
+      "after": "afc73458dea1f011a5301a5ae6f12014b8bc9d91641b4bb12f5190659c3e5b05"
+    },
+    {
+      "name": "unnamed-group-chat@desktop@zh-CN",
+      "scene": "unnamed-group-chat",
+      "description": "An unnamed group labeled with member names in the chat list and conversation header.",
+      "status": "added",
+      "before": null,
+      "after": "102ff54c16276ce41efa255685bd200af6eac20e37f7f98b78c25c12dbb95cef"
+    },
+    {
+      "name": "unnamed-group-chat@narrow",
+      "scene": "unnamed-group-chat",
+      "description": "An unnamed group labeled with member names in the chat list and conversation header.",
+      "status": "added",
+      "before": null,
+      "after": "9c8dc81c9410afff3d498c49b7231619230197c7102051fa1f183c1ef156f9b1"
+    }
+  ],
+  "duplicates": [
+    {
+      "scene": "contact-details",
+      "like": "contact-privacy-saved",
+      "shots": [
+        {
+          "name": "contact-details@desktop",
+          "of": "contact-privacy-saved@desktop",
+          "ratio": 0.001453125
+        },
+        {
+          "name": "contact-details@desktop@zh-CN",
+          "of": "contact-privacy-saved@desktop@zh-CN",
+          "ratio": 0.001453125
+        },
+        {
+          "name": "contact-details@compact",
+          "of": "contact-privacy-saved@compact",
+          "ratio": 0.006642857142857143
+        }
+      ]
+    },
+    {
+      "scene": "non-contact",
+      "like": "unknown-contact",
+      "shots": [
+        {
+          "name": "non-contact@desktop",
+          "of": "unknown-contact@desktop",
+          "ratio": 0.0034775390625
+        },
+        {
+          "name": "non-contact@desktop@zh-CN",
+          "of": "unknown-contact@desktop@zh-CN",
+          "ratio": 0.0082919921875
+        }
+      ]
+    },
+    {
+      "scene": "support-prompt-issue",
+      "like": "support-prompt-star",
+      "shots": [
+        {
+          "name": "support-prompt-issue@desktop",
+          "of": "support-prompt-star@desktop",
+          "ratio": 0.004041015625
+        },
+        {
+          "name": "support-prompt-issue@desktop@zh-CN",
+          "of": "support-prompt-star@desktop@zh-CN",
+          "ratio": 0.00483203125
+        }
+      ]
+    },
+    {
+      "scene": "pat-lines",
+      "like": "pat-menu",
+      "shots": [
+        {
+          "name": "pat-lines@desktop",
+          "of": "pat-menu@desktop",
+          "ratio": 0.0047216796875
+        },
+        {
+          "name": "pat-lines@desktop@zh-CN",
+          "of": "pat-menu@desktop@zh-CN",
+          "ratio": 0.0050859375
+        }
+      ]
+    },
+    {
+      "scene": "add-contact",
+      "like": "contact-search-saved-only",
+      "shots": [
+        {
+          "name": "add-contact@desktop@zh-CN",
+          "of": "contact-search-saved-only@desktop@zh-CN",
+          "ratio": 0.0063935546875
+        },
+        {
+          "name": "add-contact@desktop",
+          "of": "contact-search-saved-only@desktop",
+          "ratio": 0.0068896484375
+        }
+      ]
+    }
+  ],
+  "invariants": {
+    "scenes": 167,
+    "total": 1106,
+    "passed": 1106,
+    "failed": 0,
+    "skipped": 0,
+    "rules": [
+      {
+        "id": "no-horizontal-overflow",
+        "scope": "Every screen (no horizontal page overflow)",
+        "checked": 452,
+        "passed": 452,
+        "failed": 0,
+        "skipped": 0,
+        "skippedScenes": []
+      },
+      {
+        "id": "loaded-images",
+        "scope": "Every visible image decoded with non-zero size",
+        "checked": 452,
+        "passed": 452,
+        "failed": 0,
+        "skipped": 0,
+        "skippedScenes": []
+      },
+      {
+        "id": "dialog-in-viewport",
+        "scope": "Any open modal or dialog fits inside viewport",
+        "checked": 185,
+        "passed": 185,
+        "failed": 0,
+        "skipped": 0,
+        "skippedScenes": []
+      },
+      {
+        "id": "menu-in-viewport",
+        "scope": "Any open menu fits inside viewport",
+        "checked": 2,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "skippedScenes": []
+      },
+      {
+        "id": "lightbox-layout",
+        "scope": "Any open photo viewer: centered media, arrow/header/filmstrip clearance, zero wrapper padding",
+        "checked": 15,
+        "passed": 15,
+        "failed": 0,
+        "skipped": 0,
+        "skippedScenes": []
+      }
+    ],
+    "failures": []
+  }
+}
