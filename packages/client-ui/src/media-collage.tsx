@@ -22,6 +22,8 @@ import { useMomentComposer } from "./moments/moment-composer-context.tsx";
 import { prefillFromMessage } from "./moments/moment-composer-state.ts";
 import { patTargetOf } from "./pats.ts";
 import { PlayBadge } from "./primitives/play-badge.tsx";
+import { isMediaReply } from "./quote-preview.ts";
+import { QuotedReply } from "./quoted-reply.tsx";
 import { useReply } from "./reply-context.ts";
 import { canReply } from "./reply.ts";
 import { readableError } from "./session.ts";
@@ -108,6 +110,42 @@ export function MediaCollageMessage({
   const extraCount = Math.max(0, messages.length - visibleMessages.length);
   const layout = collageLayout(visibleMessages.length);
   const selecting = Boolean(forward?.selecting);
+  const quotedMessage = messages.find(isMediaReply);
+  const collage = (
+    <section ref={collageRef} className="media-collage" aria-label={t("mediaCollage.mediaSetCount", { count: messages.length })}>
+      <div className={`media-collage-grid layout-${layout}`}>
+        {visibleMessages.map((item, idx) => {
+          const isOverflowTile = idx === MAX_COLLAGE_TILES - 1 && extraCount > 0;
+          const isTargetTile = targetIndex === idx || (isOverflowTile && targetIndex >= MAX_COLLAGE_TILES);
+          const isSelected = Boolean(forward?.selectedIds.has(item.id));
+          return (
+            <MediaCollageTile
+              key={item.id}
+              message={item}
+              index={idx}
+              total={messages.length}
+              connection={connection}
+              visible={visible}
+              extraCount={isOverflowTile ? extraCount : 0}
+              isTarget={isTargetTile}
+              selecting={selecting}
+              selected={isSelected}
+              onActivate={() => {
+                if (selecting && forward) {
+                  forward.toggleSelect(item);
+                } else {
+                  gallery?.open(item);
+                }
+              }}
+              onContextMenu={(x, y, trigger) => {
+                if (!selecting) setTileMenu({ message: item, x, y, trigger });
+              }}
+            />
+          );
+        })}
+      </div>
+    </section>
+  );
 
   return (
     <article
@@ -149,39 +187,14 @@ export function MediaCollageMessage({
         <div className="message-line">
           <div className="message-content">
             <MediaCollageActions messages={messages} />
-            <section ref={collageRef} className="media-collage" aria-label={t("mediaCollage.mediaSetCount", { count: messages.length })}>
-              <div className={`media-collage-grid layout-${layout}`}>
-                {visibleMessages.map((item, idx) => {
-                  const isOverflowTile = idx === MAX_COLLAGE_TILES - 1 && extraCount > 0;
-                  const isTargetTile = targetIndex === idx || (isOverflowTile && targetIndex >= MAX_COLLAGE_TILES);
-                  const isSelected = Boolean(forward?.selectedIds.has(item.id));
-                  return (
-                    <MediaCollageTile
-                      key={item.id}
-                      message={item}
-                      index={idx}
-                      total={messages.length}
-                      connection={connection}
-                      visible={visible}
-                      extraCount={isOverflowTile ? extraCount : 0}
-                      isTarget={isTargetTile}
-                      selecting={selecting}
-                      selected={isSelected}
-                      onActivate={() => {
-                        if (selecting && forward) {
-                          forward.toggleSelect(item);
-                        } else {
-                          gallery?.open(item);
-                        }
-                      }}
-                      onContextMenu={(x, y, trigger) => {
-                        if (!selecting) setTileMenu({ message: item, x, y, trigger });
-                      }}
-                    />
-                  );
-                })}
+            {quotedMessage ? (
+              <div className="media-reply">
+                <QuotedReply message={quotedMessage} connection={connection} name={name} />
+                {collage}
               </div>
-            </section>
+            ) : (
+              collage
+            )}
             {tileStatus && (
               <small className="message-action-status" role="status">
                 {tileStatus.text}

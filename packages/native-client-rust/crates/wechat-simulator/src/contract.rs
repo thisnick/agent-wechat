@@ -585,6 +585,12 @@ pub enum Control {
         /// The contact sending into a group conversation, as for `Inbound`.
         #[serde(default)]
         sender: Option<String>,
+        /// Optional server ID of an earlier message this photo, voice, video or sticker replies to.
+        #[serde(default)]
+        reply_to: Option<String>,
+        /// Deliver as a phone-originated outgoing message from this account.
+        #[serde(default)]
+        self_sent: bool,
     },
     /// Deliver a group of photos and videos sharing one `<extcommoninfo><groupinfo>`
     /// so the hub projects them together as one media set.
@@ -603,6 +609,9 @@ pub enum Control {
         count: Option<u32>,
         #[serde(default)]
         self_sent: bool,
+        /// Optional server ID of an earlier message the first item replies to.
+        #[serde(default)]
+        reply_to: Option<String>,
     },
     /// Deliver an incoming recall control (`<sysmsg type="revokemsg">`) targeting `server_id`.
     RecallMessage {

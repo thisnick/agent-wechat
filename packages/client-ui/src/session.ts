@@ -20,7 +20,7 @@ import { HISTORY_TTL_MS, HistoryCache } from "./history-cache.ts";
 import { t } from "./i18n.ts";
 import { messageSummary } from "./thread-preview.ts";
 import { canReply } from "./reply.ts";
-import { quotedText, quoteTargetMatches } from "./quote-preview.ts";
+import { isMediaReply, pendingQuotePreview, quoteTargetMatches } from "./quote-preview.ts";
 import { ContactQueries } from "./contact-queries.ts";
 import { StickerJobError } from "./sticker-jobs.ts";
 import { ContactCardSendError } from "./contact-card-helpers.ts";
@@ -140,6 +140,7 @@ export function readableError(error: unknown): string {
           quote_target_ambiguous: t("session.messageCannotIdentifiedReliablyChoose"),
           quote_content_unavailable: t("session.contentMessageCannotQuoted"),
           quote_sender_unavailable: t("session.senderMessageUnavailable"),
+          unsupported_quote_send_kind: t("session.unsupportedQuoteSendKind"),
           unsupported_quote_type: t("session.messageTypeCannotQuotedYet"),
           invalid_quote_reference: t("session.selectMessageWantReplyAgain"),
           invalid_quote_request: t("session.selectMessageWantReplyAgain"),
@@ -608,7 +609,9 @@ export class HubSession {
                   const original = histories.flatMap(([, history]) => history.messages).find((message) => message.id === event.data.messageId);
                   if (original?.serverId)
                     for (const [, history] of histories)
-                      for (const message of history.messages) if (message.quote?.serverId === original.serverId) this.invalidateMedia(account, message.id);
+                      for (const message of history.messages)
+                        if (message.threadId === original.threadId && message.quote?.serverId === original.serverId && !isMediaReply(message))
+                          this.invalidateMedia(account, message.id);
                 }
                 const affected =
                   typeof event.data.threadId === "string"
@@ -1088,7 +1091,7 @@ export class HubSession {
       const messages = message.threadId === this.value.selected ? this.value.messages : (this.histories.get(account, message.threadId)?.messages ?? []);
       const server = message.serverId ?? messages.find((item) => item.id === message.id)?.serverId;
       for (const quoted of messages) {
-        if (server && quoted.accountId === account && quoted.threadId === message.threadId && quoted.quote?.serverId === server)
+        if (server && quoted.accountId === account && quoted.threadId === message.threadId && quoted.quote?.serverId === server && !isMediaReply(quoted))
           this.invalidateMedia(account, quoted.id);
       }
     }
@@ -1367,14 +1370,13 @@ export class HubSession {
     }
     const quote = target ? { messageId: target.id, serverId: target.serverId! } : undefined;
     const quotePreview = target
-      ? messageSummary(
+      ? pendingQuotePreview(
           target,
           target.direction === "outgoing"
             ? t("session.you")
             : (this.value.contacts.find((contact) => contact.id === target.senderId)?.displayName ?? target.senderId),
         )
       : undefined;
-    if (quotePreview && target?.type === 49 && target.appMessageType === 19) quotePreview.text = quotedText(target).replace(/\s+/g, " ").slice(0, 240);
     const key = crypto.randomUUID();
     this.publish({
       sends: [...this.value.sends, { key, text, threadId, ...(quote && { quote, quotePreview }), ...(mentions && { mentions }) }],

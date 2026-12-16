@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { NativeApiError } from "@agent-wechat/shared";
+import { NativeApiError, WECHAT_MESSAGE_TYPE } from "@agent-wechat/shared";
 import { activeBatchSuppressedIds, MediaOutbox, pendingMediaCommitted } from "../src/media-outbox.ts";
 
 const storage = () => {
@@ -922,4 +922,100 @@ test("dismissing a partial send_batch loads accepted items and retry refuses nee
   outbox.dismiss("partial-k");
   await eventually(() => loads.length === 2);
   assert.deepEqual(loads, ["m1", "m2"]);
+});
+
+test("media outbox accepts quote on image/voice, rejects plain files, and retains quote preview while uploading", async (t) => {
+  const quote = { messageId: "msg-9", serverId: "9000000000000000009" };
+  const preview = {
+    id: "msg-9",
+    senderId: "sim_mei",
+    senderName: "Mei Chen",
+    direction: "incoming",
+    type: WECHAT_MESSAGE_TYPE.TEXT,
+    text: "Check this",
+    createdAt: "1700000100",
+  };
+  const uploadGate = deferred();
+  const requests = [];
+  const saved = storage();
+  let uploadCount = 0;
+  const outbox = new MediaOutbox(
+    {
+      upload: () => (++uploadCount === 1 ? uploadGate.promise : Promise.resolve({ id: `src-q-${uploadCount}` })),
+      sendMedia: async (_account, request) => {
+        requests.push(request);
+        return job("accepted");
+      },
+    },
+    "a",
+    saved,
+  );
+  t.after(() => outbox.close());
+
+  await assert.rejects(
+    () => outbox.send("mei", new File(["doc"], "doc.txt", { type: "text/plain" }), "file", "normal", { quote, preview }),
+    /cannot carry a reply/i,
+  );
+
+  const sending = outbox.send("mei", new File(["pic"], "pic.png", { type: "image/png" }), "image", "normal", { quote, preview });
+  assert.equal(outbox.snapshot().length, 1);
+  assert.deepEqual(outbox.snapshot()[0].quote, quote);
+  assert.deepEqual(outbox.snapshot()[0].quotePreview, preview);
+  uploadGate.resolve({ id: "src-q" });
+  await sending;
+  assert.deepEqual(requests[0].quote, quote);
+  assert.deepEqual(saved.read()[0].quote, quote);
+
+  await outbox.send("mei", new File(["voice"], "reply.wav", { type: "audio/wav" }), "voice", "normal", { quote, preview });
+  assert.equal(requests[1].kind, "voice");
+  assert.deepEqual(requests[1].quote, quote);
+  assert.deepEqual(outbox.snapshot()[1].quote, quote);
+  assert.deepEqual(outbox.snapshot()[1].quotePreview, preview);
+});
+
+test("definite 4xx quote admission refusals mark media and batch sends failed without uncertain recovery", async (t) => {
+  const quote = { messageId: "msg-recalled", serverId: "9000000000000000099" };
+  const preview = {
+    id: "msg-recalled",
+    senderId: "sim_mei",
+    senderName: "Mei Chen",
+    direction: "incoming",
+    type: WECHAT_MESSAGE_TYPE.TEXT,
+    text: "Original",
+    createdAt: "1700000100",
+  };
+  const saved = storage();
+  let uploads = 0;
+  let lookups = 0;
+  const client = {
+    upload: async () => ({ id: `src-${++uploads}` }),
+    sendMedia: async () => {
+      throw new NativeApiError(409, "message_recalled", false);
+    },
+    sendMediaBatch: async () => {
+      throw new NativeApiError(409, "message_recalled", false);
+    },
+    sendByKey: async () => {
+      lookups += 1;
+      throw new NativeApiError(404, "not_found", false);
+    },
+  };
+  const outbox = new MediaOutbox(client, "a", saved);
+  await outbox.send("mei", new File(["pic"], "pic.png", { type: "image/png" }), "image", "normal", { quote, preview });
+  await outbox.sendBatch("mei", batchMediaItems(), "normal", true, { quote, preview });
+
+  const items = outbox.snapshot();
+  assert.equal(items.length, 2);
+  for (const item of items) {
+    assert.equal(item.stage, "failed");
+    assert.equal(item.uncertain, false);
+    assert.equal(item.sourceId, undefined);
+    assert.equal(item.error, "That message was recalled.");
+  }
+  outbox.close();
+
+  const reopened = new MediaOutbox(client, "a", saved);
+  t.after(() => reopened.close());
+  await new Promise((done) => setTimeout(done, 30));
+  assert.equal(lookups, 0, "definite admission refusal does not poll sendByKey on reload");
 });

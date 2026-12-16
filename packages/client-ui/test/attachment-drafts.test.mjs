@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { WECHAT_MESSAGE_TYPE } from "@agent-wechat/shared";
 import { AttachmentDrafts, mediaSetEligibility, sendAttachmentBatch } from "../src/attachment-drafts.ts";
 import { MediaOutbox } from "../src/media-outbox.ts";
 
@@ -222,4 +223,87 @@ test("Send as a set requires 3+ photos/videos, disables when other files are sta
       { kind: "image", sourceId: "src-3", imageQuality: "original" },
     ],
   });
+});
+
+test("sendAttachmentBatch attaches quote only to the first media item or to a media_batch set", async (t) => {
+  const drafts = new AttachmentDrafts();
+  const quote = { messageId: "msg-1", serverId: "9000000000000000101" };
+  const preview = {
+    id: "msg-1",
+    senderId: "sim_mei",
+    senderName: "Mei Chen",
+    direction: "incoming",
+    type: WECHAT_MESSAGE_TYPE.TEXT,
+    text: "Hi",
+    createdAt: "1700000100",
+  };
+  const reply = { quote, preview };
+  const singleRequests = [];
+  const batchRequests = [];
+  let uploads = 0;
+  const outbox = new MediaOutbox(
+    {
+      upload: async () => ({ id: `src-${++uploads}` }),
+      sendMedia: async (_account, request) => {
+        singleRequests.push(request);
+        return { id: `job-${singleRequests.length}`, accountId: "a", kind: "send", state: "accepted", phase: "completed", result: {} };
+      },
+      sendMediaBatch: async (_account, request) => {
+        batchRequests.push(request);
+        return {
+          id: "batch-job-q",
+          accountId: "a",
+          kind: "send_batch",
+          state: "accepted",
+          phase: "completed",
+          result: { messageIds: ["m1", "m2", "m3"], mediaGroup: { id: "g1", count: 3 }, items: [] },
+        };
+      },
+    },
+    "a",
+    { read: () => [], write() {} },
+  );
+  t.after(() => outbox.close());
+
+  // Two photos without asSet: only the first photo carries `quote` and `quotePreview`.
+  drafts.add("a", "mei", [file("one.png", "image/png"), file("two.mp4", "video/mp4")], supported);
+  const separate = drafts.claim("a", "mei");
+  drafts.finish(separate, true);
+  await sendAttachmentBatch(outbox, separate, reply);
+  assert.equal(singleRequests.length, 2);
+  assert.deepEqual(singleRequests[0].quote, quote);
+  assert.equal("quote" in singleRequests[1], false);
+  assert.deepEqual(outbox.snapshot()[0].quote, quote);
+  assert.deepEqual(outbox.snapshot()[0].quotePreview, preview);
+  assert.equal(outbox.snapshot()[1].quote, undefined);
+
+  // Three items with asSet: media_batch carries `quote` and pending collage carries `quotePreview`.
+  drafts.add("a", "mei", [file("a.png", "image/png"), file("b.mp4", "video/mp4"), file("c.jpg", "image/jpeg")], supported);
+  drafts.asSet("a", "mei", true);
+  const grouped = drafts.claim("a", "mei");
+  drafts.finish(grouped, true);
+  await sendAttachmentBatch(outbox, grouped, reply);
+  assert.equal(batchRequests.length, 1);
+  assert.deepEqual(batchRequests[0].quote, quote);
+  assert.deepEqual(outbox.snapshot()[2].quote, quote);
+  assert.deepEqual(outbox.snapshot()[2].quotePreview, preview);
+
+  // Voice attachment carries `quote` the same way photo and video do; plain files stay unquoted.
+  await sendAttachmentBatch(
+    outbox,
+    {
+      thread: "mei",
+      quality: "normal",
+      asSet: false,
+      files: [
+        { file: file("note.txt", "text/plain"), kind: "file" },
+        { file: file("reply.wav", "audio/wav"), kind: "voice" },
+      ],
+    },
+    reply,
+  );
+  assert.equal(singleRequests.length, 4);
+  assert.equal("quote" in singleRequests[2], false);
+  assert.equal(singleRequests[3].kind, "voice");
+  assert.deepEqual(singleRequests[3].quote, quote);
 });

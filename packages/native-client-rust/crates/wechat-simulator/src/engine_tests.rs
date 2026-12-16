@@ -119,6 +119,8 @@ fn group_messages_name_their_sender_and_direct_messages_take_none() {
             peer: room.clone(),
             kind: "image".into(),
             sender: sender.map(Into::into),
+            reply_to: None,
+            self_sent: false,
         })
     };
     // A group message without a sender would stall the hub's projection.

@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from "react";
-import type { NativeMessage } from "@agent-wechat/shared";
+import type { NativeMessage, NativeThreadMessage } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
 import { embeddedQuotePreview, localQuote } from "./quote-preview.ts";
@@ -47,10 +47,20 @@ export function QuotedReply({ message, connection, name }: { message: NativeMess
         <SharedLink message={quote.content} connection={connection} compact />
       ) : quote.content ? (
         <MediaCard message={quote.content} connection={connection} previewOnly />
-      ) : (
+      ) : quote.text ? (
         <p>{emojiText(quote.text)}</p>
-      )}
+      ) : null}
       {(jumping || jumpFailed) && <small role="status">{jumping ? t("quotedReply.findingMessage") : t("quotedReply.messageIsnTChatS")}</small>}
     </blockquote>
+  );
+}
+
+/** Local quote header shown inside or above a text or media send before it settles. */
+export function PendingQuote({ preview }: { preview?: NativeThreadMessage }) {
+  return (
+    <div className="pending-quote">
+      <strong>{preview?.senderName || t("main.quotedMessage")}</strong>
+      <span>{emojiText(preview?.text || t("main.reply"))}</span>
+    </div>
   );
 }
