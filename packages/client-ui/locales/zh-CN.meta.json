@@ -1177,6 +1177,7 @@
   "main.you": {"source":"08b041935798"},
   "me.avatarDialogTitle": {"source":"0366a09e38dd","machine":"afdbc87d3d0a"},
   "me.avatarPreviewAlt": {"source":"76ac13de9206","machine":"d416b0066689"},
+  "me.avatarSpecHint": {"source":"10a511e63401","machine":"8a7753cd43bc"},
   "me.byteCounter": {"source":"26c6d2d40847","machine":"114aca25ae4e"},
   "me.cancel": {"source":"19766ed6ccb2","machine":"2cd0f3be8738"},
   "me.change": {"source":"c0bf75bd78bf","machine":"916afcd85322"},
