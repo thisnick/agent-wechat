@@ -55,6 +55,7 @@ export function SettingsDialog({
   initialSection,
   initialAccountId,
   supportIssueUrl,
+  canPeekChat = false,
 }: {
   connection: Connection;
   session: HubSession;
@@ -77,12 +78,15 @@ export function SettingsDialog({
   initialSection?: SettingsSection;
   initialAccountId?: string | null;
   supportIssueUrl: string;
+  canPeekChat?: boolean;
 }) {
   const titleId = useId();
   const tabIdPrefix = useId();
   const [section, setSection] = useState<SettingsSection>(() => (focusTroubleshoot ? "hubs" : (initialSection ?? "general")));
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(() => initialAccountId ?? account?.id ?? state.accounts[0]?.id ?? null);
+  const [peeking, setPeeking] = useState(false);
   const paneRef = useRef<HTMLDivElement | null>(null);
+  const isPeeking = peeking && canPeekChat && section === "general";
 
   const desktopStore = useDesktopSettingsStore({
     enabled: desktop,
@@ -126,6 +130,7 @@ export function SettingsDialog({
 
   function selectSection(next: SettingsSection) {
     setSection(next);
+    if (next !== "general") setPeeking(false);
     desktopStore.clearFeedback();
     paneRef.current?.scrollTo({ top: 0 });
   }
@@ -198,7 +203,7 @@ export function SettingsDialog({
   }
 
   return (
-    <Dialog className="settings-dialog" size="xl" padded={false} labelledBy={titleId} closeOnBackdrop onClose={onClose}>
+    <Dialog className="settings-dialog" size="xl" padded={false} peeking={isPeeking} labelledBy={titleId} closeOnBackdrop onClose={onClose}>
       <ModalHeader title={t("main.settings")} titleId={titleId} subtitle={headerSubtitle} onClose={onClose} closeLabel={t("main.closeSettings")} />
       <div className="settings-layout">
         <nav className="settings-rail">
@@ -222,6 +227,8 @@ export function SettingsDialog({
               setTheme={setTheme}
               desktopStore={desktopStore}
               supportIssueUrl={supportIssueUrl}
+              canPeekChat={canPeekChat}
+              onPeekingChange={setPeeking}
             />
           )}
           {section === "accounts" && (

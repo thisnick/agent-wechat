@@ -13,6 +13,7 @@ dialog.ui-dialog.settings-dialog > .modal-header {
   border-bottom: 1px solid var(--line);
   margin-bottom: 0;
   flex-shrink: 0;
+  transition: opacity 160ms ease;
 }
 
 .settings-layout {
@@ -32,6 +33,7 @@ dialog.ui-dialog.settings-dialog > .modal-header {
   border-right: 1px solid var(--line);
   background: var(--canvas);
   gap: 8px;
+  transition: opacity 160ms ease;
 }
 
 .settings-rail-tabs {
@@ -128,6 +130,7 @@ dialog.ui-dialog.settings-dialog > .modal-header {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  transition: opacity 160ms ease;
 }
 
 .settings-pane-head > div {
@@ -286,6 +289,7 @@ dialog.ui-dialog.settings-dialog > .modal-header {
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+  transition: opacity 160ms ease;
 }
 
 .settings-group-header {
@@ -295,6 +299,7 @@ dialog.ui-dialog.settings-dialog > .modal-header {
   gap: 8px 12px;
   flex-wrap: wrap;
   padding: 0 2px;
+  transition: opacity 160ms ease;
 }
 
 .settings-group-eyebrow {
@@ -311,6 +316,9 @@ dialog.ui-dialog.settings-dialog > .modal-header {
   background: var(--surface);
   padding: 0 16px;
   min-width: 0;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease;
 }
 
 .settings-card--danger {
@@ -339,6 +347,7 @@ dialog.ui-dialog.settings-dialog > .modal-header {
   padding: 14px 0;
   gap: 14px;
   border-bottom: 1px solid var(--line);
+  transition: opacity 160ms ease;
 }
 
 .settings-dialog .settings-card > .setting:last-child,
@@ -575,8 +584,35 @@ dialog.ui-dialog.settings-dialog > .modal-header {
   }
 }
 
+/* Yield inner Settings chrome while Dialog is peeking to show the live chat behind. */
+.settings-dialog.ui-dialog--peeking .settings-content-pane {
+  scrollbar-color: transparent transparent;
+}
+
+.settings-dialog.ui-dialog--peeking > .modal-header,
+.settings-dialog.ui-dialog--peeking .settings-rail,
+.settings-dialog.ui-dialog--peeking .settings-pane-head,
+.settings-dialog.ui-dialog--peeking .settings-group:not(.settings-group--display),
+.settings-dialog.ui-dialog--peeking .settings-group--display > .settings-group-header,
+.settings-dialog.ui-dialog--peeking .settings-group--display > .settings-card > .setting:not(.font-size-setting) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.settings-dialog.ui-dialog--peeking .settings-group--display > .settings-card {
+  background: transparent;
+  border-color: transparent;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .settings-nav-tab {
+  dialog.ui-dialog.settings-dialog > .modal-header,
+  .settings-rail,
+  .settings-nav-tab,
+  .settings-pane-head,
+  .settings-group,
+  .settings-group-header,
+  .settings-card,
+  .settings-dialog .settings-card .setting {
     transition: none;
   }
 }
