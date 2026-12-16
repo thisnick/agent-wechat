@@ -147,11 +147,11 @@ pub trait Upstream: Send + Sync {
     ) -> Result<Vec<u8>> {
         bail!(unavailable(self.kind()))
     }
-    /// Upload a prepared JPEG as the account's own avatar via CGI 157.
+    /// Upload a prepared JPEG or PNG as the account's own avatar via CGI 157.
     fn upload_own_avatar(
         &self,
         _state: &mut AccountState,
-        _jpeg_bytes: &[u8],
+        _image_bytes: &[u8],
     ) -> Result<wechat_protocol::own_profile::UploadedAvatar> {
         bail!(unavailable(self.kind()))
     }

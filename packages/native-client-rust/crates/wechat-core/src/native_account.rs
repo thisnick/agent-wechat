@@ -438,7 +438,7 @@ impl crate::upstream::Upstream for BoundUpstream {
         ops: &[wechat_protocol::own_profile::OwnProfileOplog]
     ) -> Vec<u8> => own_profile_oplog_raw);
     forward!(upload_own_avatar(
-        jpeg_bytes: &[u8]
+        image_bytes: &[u8]
     ) -> wechat_protocol::own_profile::UploadedAvatar => upload_own_avatar);
     forward!(own_qr_code_raw(
         style: wechat_protocol::own_profile::OwnQrCodeStyle,

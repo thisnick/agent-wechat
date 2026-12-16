@@ -156,15 +156,19 @@ impl crate::upstream::Upstream for FakeOwnProfileUpstream {
         p::message(&[p::uint(1, 0), p::bytes(2, &ret)])
     }
 
-    fn upload_own_avatar(&self, _: &mut AccountState, jpeg_bytes: &[u8]) -> Result<UploadedAvatar> {
-        *self.avatar_bytes.lock().unwrap() = jpeg_bytes.to_vec();
+    fn upload_own_avatar(
+        &self,
+        _: &mut AccountState,
+        image_bytes: &[u8],
+    ) -> Result<UploadedAvatar> {
+        *self.avatar_bytes.lock().unwrap() = image_bytes.to_vec();
         let mut profile = self.profile.lock().unwrap();
         profile.big_head_img_url = "https://wx.qlogo.cn/updated/0".into();
         profile.small_head_img_url = "https://wx.qlogo.cn/updated/132".into();
         Ok(UploadedAvatar::new(
-            jpeg_bytes.len() as u32,
-            jpeg_bytes.len() as u32,
-            md5_hex(jpeg_bytes),
+            image_bytes.len() as u32,
+            image_bytes.len() as u32,
+            md5_hex(image_bytes),
             profile.big_head_img_url.clone(),
             profile.small_head_img_url.clone(),
         ))
@@ -303,7 +307,7 @@ async fn full_personal_profile_roundtrip_updates_profile_avatar_cover_and_qr() {
         .unwrap();
     assert!(after_avatar.avatar_available);
     let avatar = core.own_avatar("one").await.unwrap();
-    assert!(avatar.bytes.starts_with(&[0xff, 0xd8, 0xff]));
+    assert!(avatar.bytes.starts_with(b"\x89PNG"));
 
     // Upload Moments cover and read it back.
     assert!(codes::OWN_COVER_NOT_SET.is(&core.own_cover("one").await.unwrap_err()));
@@ -478,7 +482,7 @@ async fn cover_and_avatar_uploads_succeed_and_keep_state_when_confirming_getprof
     let avatar_view = core.update_own_avatar("one", new_avatar).await.unwrap();
     assert!(avatar_view.avatar_available);
     let cached_avatar = core.own_avatar("one").await.unwrap();
-    assert!(cached_avatar.bytes.starts_with(&[0xff, 0xd8, 0xff]));
+    assert!(cached_avatar.bytes.starts_with(b"\x89PNG"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

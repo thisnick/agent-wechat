@@ -152,9 +152,9 @@ export function MeWorkspace({
         <ImageCropDialog
           mode={rowCropMode}
           initialSrc={rowCropMode === "avatar" ? currentAvatarUrl : ownProfile.coverUrl}
-          onSave={async (bytes, offset) => {
+          onSave={async (bytes, contentType, offset) => {
             if (rowCropMode === "avatar") {
-              await ownProfile.uploadAvatar(bytes, "image/jpeg");
+              await ownProfile.uploadAvatar(bytes, contentType);
             } else {
               await ownProfile.uploadCover(bytes, { contentType: "image/jpeg", offset });
             }

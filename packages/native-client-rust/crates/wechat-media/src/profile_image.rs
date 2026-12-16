@@ -1,5 +1,5 @@
 //! Preparing profile avatars and Moments cover photos as clean, metadata-free
-//! JPEGs within WeChat's dimension and byte limits.
+//! images within WeChat's dimension and byte limits.
 use anyhow::{ensure, Context, Result};
 use image::{
     codecs::jpeg::JpegEncoder, imageops::FilterType, metadata::Orientation, DynamicImage,
@@ -26,10 +26,10 @@ const FALLBACK_JPEG_QUALITY: u8 = 78;
 /// JPEG encoding quality for the Moments cover preview entry.
 const THUMB_JPEG_QUALITY: u8 = 85;
 
-/// One prepared, metadata-free JPEG ready for WeChat upload.
+/// One prepared, metadata-free image ready for WeChat upload.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedProfileImage {
-    /// Encoded baseline JPEG bytes (all EXIF/GPS/XMP segments stripped).
+    /// JPEG or PNG bytes without source metadata.
     pub bytes: Vec<u8>,
     /// Output width in pixels.
     pub width: u32,
@@ -128,10 +128,66 @@ fn encode_rgb_jpeg(rgb: &RgbImage, quality: u8) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Validate, downscale to at most [`MAX_AVATAR_EDGE`] pixels per side, flatten
-/// alpha, strip EXIF/metadata, and encode a profile avatar as JPEG.
+// After full decoding, retain only structural chunks of opaque RGB PNGs.
+// Orientation, transparency and animation require rendering the decoded frame.
+fn clean_rgb_png(source: &[u8]) -> Option<Vec<u8>> {
+    if source.get(25) != Some(&2) {
+        return None;
+    }
+    let mut rest = &source[8..];
+    let mut out = source[..8].to_vec();
+    while rest.len() >= 12 {
+        let size = (u32::from_be_bytes(rest[..4].try_into().ok()?) as usize).checked_add(12)?;
+        let (chunk, tail) = rest.split_at_checked(size)?;
+        match &chunk[4..8] {
+            b"IHDR" | b"IDAT" => out.extend_from_slice(chunk),
+            b"IEND" => {
+                out.extend_from_slice(chunk);
+                return Some(out);
+            }
+            b"eXIf" | b"tRNS" | b"acTL" | b"fcTL" | b"fdAT" => return None,
+            _ => {}
+        }
+        rest = tail;
+    }
+    None
+}
+
+/// Strip metadata and fit an avatar within MAX_AVATAR_EDGE. Keep PNG when
+/// possible. Other inputs and PNGs over the output budget use JPEG.
 pub fn prepare_avatar_image(source: &[u8]) -> Result<PreparedProfileImage> {
     let img = decode_checked_image(source)?;
+    if source.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let resize = img.width().max(img.height()) > MAX_AVATAR_EDGE;
+        if !resize {
+            if let Some(bytes) = clean_rgb_png(source) {
+                return Ok(PreparedProfileImage {
+                    bytes,
+                    width: img.width(),
+                    height: img.height(),
+                });
+            }
+        }
+        let scaled;
+        let view = if resize {
+            scaled = img.resize(MAX_AVATAR_EDGE, MAX_AVATAR_EDGE, FilterType::Lanczos3);
+            &scaled
+        } else {
+            &img
+        };
+        let mut buf = Cursor::new(Vec::new());
+        flatten_to_rgb(view)
+            .write_to(&mut buf, image::ImageFormat::Png)
+            .context("image_encode_failed")?;
+        let bytes = buf.into_inner();
+        if bytes.len() <= MAX_PROFILE_IMAGE_INPUT_BYTES {
+            return Ok(PreparedProfileImage {
+                bytes,
+                width: view.width(),
+                height: view.height(),
+            });
+        }
+    }
     fit_and_encode_jpeg(&img, MAX_AVATAR_EDGE, PRIMARY_JPEG_QUALITY)
 }
 
@@ -161,17 +217,33 @@ mod tests {
     }
 
     #[test]
-    fn avatar_preparation_converts_transparent_png_to_clean_jpeg_and_scales_down() {
+    fn avatar_preparation_flattens_transparency_and_keeps_png() {
         let transparent = make_png(16, 16, 0);
         let prepared = prepare_avatar_image(&transparent).unwrap();
         assert_eq!((prepared.width, prepared.height), (16, 16));
-        assert!(prepared.bytes.starts_with(&[0xff, 0xd8, 0xff]));
+        assert!(prepared.bytes.starts_with(b"\x89PNG"));
         let decoded = image::load_from_memory(&prepared.bytes).unwrap().to_rgb8();
         assert_eq!(decoded.get_pixel(0, 0).0, [255, 255, 255]);
 
         let oversized = make_png(2000, 1000, 255);
         let scaled = prepare_avatar_image(&oversized).unwrap();
         assert_eq!((scaled.width, scaled.height), (1440, 720));
+    }
+
+    #[test]
+    fn avatar_rgb_png_preserves_idat_and_strips_ancillary_data() {
+        let mut buf = Cursor::new(Vec::new());
+        RgbImage::new(16, 16)
+            .write_to(&mut buf, ImageFormat::Png)
+            .unwrap();
+        let mut png = buf.into_inner();
+        let plain = prepare_avatar_image(&png).unwrap();
+        // Hand-built PNG tEXt chunk containing "key\0private" and its CRC.
+        png.splice(33..33,*b"\x00\x00\x00\x0b\x74\x45\x58\x74\x6b\x65\x79\x00\x70\x72\x69\x76\x61\x74\x65\xbd\x7d\xce\x4a");
+        let clean = prepare_avatar_image(&png).unwrap();
+        assert_eq!(plain.bytes, clean.bytes);
+        assert!(!clean.bytes.windows(7).any(|s| s == b"private"));
+        assert_eq!(image::load_from_memory(&clean.bytes).unwrap().width(), 16);
     }
 
     #[test]

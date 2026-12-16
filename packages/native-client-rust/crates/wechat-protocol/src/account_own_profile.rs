@@ -50,16 +50,16 @@ impl NativeClient {
         own_profile::decode_own_profile_oplog(&raw, ops.len())
     }
 
-    /// Upload a prepared JPEG avatar via CGI 157 (`uploadhdheadimg`, direct
+    /// Upload a prepared JPEG or PNG avatar via CGI 157 (`uploadhdheadimg`, direct
     /// chunked `UploadMode = 0`) and return the final server-assigned URLs.
-    pub async fn upload_own_avatar(&self, jpeg_bytes: &[u8]) -> Result<UploadedAvatar> {
+    pub async fn upload_own_avatar(&self, image_bytes: &[u8]) -> Result<UploadedAvatar> {
         ensure!(
-            !jpeg_bytes.is_empty() && jpeg_bytes.len() <= MAX_AVATAR_UPLOAD_BYTES,
+            !image_bytes.is_empty() && image_bytes.len() <= MAX_AVATAR_UPLOAD_BYTES,
             "image_size_limit"
         );
-        let total_len = u32::try_from(jpeg_bytes.len())?;
-        let md5_hex = hex::encode(crate::crypto::md5(jpeg_bytes));
-        let payload = jpeg_bytes.to_vec();
+        let total_len = u32::try_from(image_bytes.len())?;
+        let md5_hex = hex::encode(crate::crypto::md5(image_bytes));
+        let payload = image_bytes.to_vec();
         let transport = self.transport.clone();
         let options = self.options.clone();
         let runner = transport.clone();

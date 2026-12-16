@@ -2231,6 +2231,7 @@
     "genderFemale": "Female",
     "genderLockedHint": "Switch between Male and Female anytime; WeChat doesn’t allow clearing once set.",
     "genderMale": "Male",
+    "avatarSpecHint": "PNG or JPEG · metadata stripped",
     "imageSpecHint": "Saved as JPEG · metadata stripped",
     "loadingProfile": "Loading personal profile…",
     "loadingQr": "Loading personal QR code…",

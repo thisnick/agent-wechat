@@ -4,7 +4,7 @@ import { t } from "../i18n.ts";
 import { Dialog } from "../primitives/dialog.tsx";
 import { ModalHeader } from "../primitives/modal-header.tsx";
 import { Spinner } from "../primitives/spinner.tsx";
-import { MAX_PROFILE_IMAGE_BYTES, readableProfileError, renderCroppedJpeg } from "./profile-helpers.ts";
+import { MAX_PROFILE_IMAGE_BYTES, readableProfileError, renderCroppedImage } from "./profile-helpers.ts";
 import "./image-crop-dialog.css";
 
 type CropMode = "avatar" | "cover";
@@ -28,7 +28,7 @@ export function ImageCropDialog({
 }: {
   mode: CropMode;
   initialSrc?: string | null;
-  onSave: (bytes: Uint8Array, offset?: number) => Promise<void>;
+  onSave: (bytes: Uint8Array, contentType: string, offset?: number) => Promise<void>;
   onClose: () => void;
 }) {
   const titleId = useId();
@@ -38,6 +38,7 @@ export function ImageCropDialog({
   const pickedUrlRef = useRef<string | null>(null);
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; origX: number; origY: number } | null>(null);
 
+  const [usePng, setUsePng] = useState(false);
   const [src, setSrc] = useState<string>(initialSrc ?? "");
   const [hasPickedFile, setHasPickedFile] = useState(false);
   const [natural, setNatural] = useState<NaturalSize | null>(null);
@@ -93,6 +94,7 @@ export function ImageCropDialog({
     setNatural(null);
     setZoom(1);
     setPan({ x: 0, y: 0 });
+    setUsePng(mode === "avatar" && file.type === "image/png");
     setSrc(nextUrl);
     setHasPickedFile(true);
   }
@@ -128,7 +130,8 @@ export function ImageCropDialog({
     setUploading(true);
     setError("");
     try {
-      const bytes = await renderCroppedJpeg(img, {
+      const blob = await renderCroppedImage(img, {
+        format: usePng ? "image/png" : "image/jpeg",
         stageWidth: stageW,
         stageHeight: stageH,
         outputWidth: stageSpec.outW,
@@ -137,7 +140,7 @@ export function ImageCropDialog({
         panX: pan.x,
         panY: pan.y,
       });
-      await onSave(bytes, mode === "cover" ? 0 : undefined);
+      await onSave(new Uint8Array(await blob.arrayBuffer()), blob.type, mode === "cover" ? 0 : undefined);
       onClose();
     } catch (cause) {
       setError(readableProfileError(cause));
@@ -222,7 +225,7 @@ export function ImageCropDialog({
                 onChange={handleFileChange}
               />
             </label>
-            <span className="profile-crop-hint">{t("me.imageSpecHint")}</span>
+            <span className="profile-crop-hint">{mode === "avatar" ? t("me.avatarSpecHint") : t("me.imageSpecHint")}</span>
           </div>
 
           {natural && hasPickedFile && (

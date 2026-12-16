@@ -124,7 +124,7 @@ pub(crate) const ROUTES: &[Route] = &[
         response: Body::Type("OwnProfileView"),
         status: 200,
         sdk: &[("response", "OwnProfileView")],
-        summary: "Upload a new profile avatar image (JPEG, PNG, WebP or GIF, up to 10 MiB; converted to a metadata-free JPEG up to 1440px) and return the refreshed personal profile.",
+        summary: "Upload a new profile avatar image (JPEG, PNG, WebP or GIF, up to 10 MiB; prepared as metadata-free PNG or JPEG up to 1440px) and return the refreshed personal profile.",
     },
     Route {
         method: "GET",

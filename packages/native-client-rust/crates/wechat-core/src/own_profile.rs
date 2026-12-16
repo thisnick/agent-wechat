@@ -243,7 +243,7 @@ impl Core {
         .await
     }
 
-    /// Validate, prepare as a metadata-free JPEG, upload via CGI 157
+    /// Validate, prepare as a metadata-free JPEG or PNG, upload via CGI 157
     /// (`uploadhdheadimg`), and project the account's new avatar into official
     /// `head_image.db` and `contact.db`.
     pub async fn update_own_avatar(

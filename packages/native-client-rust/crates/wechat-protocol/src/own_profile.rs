@@ -188,13 +188,13 @@ pub struct OwnProfileOplogReply {
 /// One chunk submitted to CGI 157 (`uploadhdheadimg`, direct `UploadMode = 0`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AvatarUploadChunk {
-    /// Total encoded JPEG size in bytes (`TotalLen`).
+    /// Total encoded image size in bytes (`TotalLen`).
     pub total_len: u32,
     /// Byte offset of `data` (`StartPos`).
     pub start_pos: u32,
     /// Chunk bytes (up to [`AVATAR_UPLOAD_CHUNK_BYTES`]).
     pub data: Vec<u8>,
-    /// Lowercase hex MD5 of the complete JPEG payload (`ImgHash` / `FinalImgMd5sum`).
+    /// Lowercase hex MD5 of the complete image payload (`ImgHash` / `FinalImgMd5sum`).
     pub md5_hex: String,
 }
 

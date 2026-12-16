@@ -85,12 +85,13 @@ export function ownQrFilename(name: string, contentType: string): string {
 }
 
 /**
- * Renders the currently framed portion of `image` onto an offscreen canvas and encodes a clean JPEG.
+ * Renders the currently framed portion of `image` onto an offscreen canvas and encodes an image without source metadata.
  * `panX` and `panY` are stage-pixel offsets from center; `stageWidth`/`stageHeight` are the viewport dimensions.
  */
-export async function renderCroppedJpeg(
+export async function renderCroppedImage(
   image: HTMLImageElement,
   options: {
+    format: "image/jpeg" | "image/png";
     stageWidth: number;
     stageHeight: number;
     outputWidth: number;
@@ -99,7 +100,7 @@ export async function renderCroppedJpeg(
     panX: number;
     panY: number;
   },
-): Promise<Uint8Array> {
+): Promise<Blob> {
   const { stageWidth, stageHeight, outputWidth, outputHeight, zoom, panX, panY } = options;
   const natW = image.naturalWidth;
   const natH = image.naturalHeight;
@@ -125,7 +126,12 @@ export async function renderCroppedJpeg(
   const scaleY = outputHeight / stageHeight;
   ctx.drawImage(image, leftInStage * scaleX, topInStage * scaleY, drawnW * scaleX, drawnH * scaleY);
 
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+  const encode = (type: string) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.9));
+  let blob = await encode(options.format);
+  if (options.format === "image/png" && blob && blob.size > MAX_PROFILE_IMAGE_BYTES) {
+    blob = await encode("image/jpeg");
+  }
   if (!blob) throw new Error(t("me.errInvalidImage"));
-  return new Uint8Array(await blob.arrayBuffer());
+  if (blob.size > MAX_PROFILE_IMAGE_BYTES) throw new Error(t("me.errImageTooLarge"));
+  return blob;
 }

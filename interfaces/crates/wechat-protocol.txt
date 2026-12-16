@@ -1777,9 +1777,9 @@ field wechat_protocol::openim::OpenImWording::pinyin | alloc::string::String | F
 field wechat_protocol::openim::OpenImWording::quan_pin | alloc::string::String | Field 4: full pinyin.
 field wechat_protocol::openim::OpenImWording::text | alloc::string::String | Field 2: label text.
 field wechat_protocol::own_profile::AvatarUploadChunk::data | alloc::vec::Vec<u8> | Chunk bytes (up to [`AVATAR_UPLOAD_CHUNK_BYTES`]).
-field wechat_protocol::own_profile::AvatarUploadChunk::md5_hex | alloc::string::String | Lowercase hex MD5 of the complete JPEG payload (`ImgHash` / `FinalImgMd5sum`).
+field wechat_protocol::own_profile::AvatarUploadChunk::md5_hex | alloc::string::String | Lowercase hex MD5 of the complete image payload (`ImgHash` / `FinalImgMd5sum`).
 field wechat_protocol::own_profile::AvatarUploadChunk::start_pos | u32 | Byte offset of `data` (`StartPos`).
-field wechat_protocol::own_profile::AvatarUploadChunk::total_len | u32 | Total encoded JPEG size in bytes (`TotalLen`).
+field wechat_protocol::own_profile::AvatarUploadChunk::total_len | u32 | Total encoded image size in bytes (`TotalLen`).
 field wechat_protocol::own_profile::OwnMomentsProfile::sns_bg_img_id | alloc::string::String | `SnsUserInfo.SnsBGImgID` (field 2): URL of the Moments cover preview.
 field wechat_protocol::own_profile::OwnMomentsProfile::sns_bg_object_id | u64 | `SnsUserInfo.SnsBGObjectID` (field 3): `SnsObject` ID of the Moments cover.
 field wechat_protocol::own_profile::OwnMomentsProfile::sns_flag | u32 | `SnsUserInfo.SnsFlag` (field 1).
@@ -2197,7 +2197,7 @@ fn wechat_protocol::AsyncAccountRequest::sticker_pack_page_raw | async fn(&mut s
 fn wechat_protocol::AsyncAccountRequest::sync | async fn(&mut self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one sync page.
 fn wechat_protocol::AsyncAccountRequest::sync_scene | async fn(&mut self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one sync page for `scene` (6 or 7).
 fn wechat_protocol::AsyncAccountRequest::sync_typing_tickets | async fn(&mut self, synckey: u64, scene: u32) -> anyhow::Result<wechat_protocol::typing::TypingTicketSyncReply> | Sync per-contact typing tickets (`bypinfosynctypingcontactticket`, CGI 17849).
-fn wechat_protocol::AsyncAccountRequest::upload_own_avatar | async fn(&mut self, jpeg_bytes: &[u8]) -> anyhow::Result<wechat_protocol::own_profile::UploadedAvatar> | Upload a JPEG own-account profile avatar (`uploadhdheadimg`, CGI 157).
+fn wechat_protocol::AsyncAccountRequest::upload_own_avatar | async fn(&mut self, image_bytes: &[u8]) -> anyhow::Result<wechat_protocol::own_profile::UploadedAvatar> | Upload a JPEG or PNG own-account profile avatar (`uploadhdheadimg`, CGI 157).
 fn wechat_protocol::AsyncAccountRequest::upload_sticker_chunk | async fn(&mut self, source: &[u8], offset: u32) -> anyhow::Result<wechat_protocol::sticker_upload::StickerUploadAcknowledgement> | Submit one direct sticker upload chunk. Journal the attempt before calling.
 fn wechat_protocol::AsyncAccountRequest::upload_sticker_chunk_raw | async fn(&mut self, source: &[u8], offset: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one direct sticker upload chunk and return its raw acknowledgement.
 fn wechat_protocol::AsyncPushConnection::close | async fn(self) -> anyhow::Result<()> | Best-effort graceful close of the underlying stream.
@@ -2355,7 +2355,7 @@ fn wechat_protocol::NativeClient::sync | async fn(&self, cursor: &[u8]) -> anyho
 fn wechat_protocol::NativeClient::sync_scene | async fn(&self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | MISSING DOC
 fn wechat_protocol::NativeClient::sync_typing_tickets | async fn(&self, synckey: u64, scene: u32) -> anyhow::Result<wechat_protocol::typing::TypingTicketSyncReply> | Sync per-contact typing tickets (CGI 17849, `bypinfosynctypingcontactticket`).
 fn wechat_protocol::NativeClient::update_own_profile_oplogs | async fn(&self, ops: &[wechat_protocol::own_profile::OwnProfileOplog]) -> anyhow::Result<wechat_protocol::own_profile::OwnProfileOplogReply> | Submit one or more personal-profile oplog operations via CGI 681 (`oplog`) and decode the per-operation server results.
-fn wechat_protocol::NativeClient::upload_own_avatar | async fn(&self, jpeg_bytes: &[u8]) -> anyhow::Result<wechat_protocol::own_profile::UploadedAvatar> | Upload a prepared JPEG avatar via CGI 157 (`uploadhdheadimg`, direct chunked `UploadMode = 0`) and return the final server-assigned URLs.
+fn wechat_protocol::NativeClient::upload_own_avatar | async fn(&self, image_bytes: &[u8]) -> anyhow::Result<wechat_protocol::own_profile::UploadedAvatar> | Upload a prepared JPEG or PNG avatar via CGI 157 (`uploadhdheadimg`, direct chunked `UploadMode = 0`) and return the final server-assigned URLs.
 fn wechat_protocol::NativeClient::upload_sticker_chunk | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<wechat_protocol::sticker_upload::StickerUploadAcknowledgement> | Upload one direct custom-sticker chunk. Journal before submission and retain the receipt; failure does not authorize an automatic resend.
 fn wechat_protocol::NativeClient::upload_sticker_chunk_raw | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one direct custom-sticker upload chunk and return its raw acknowledgement for retention before validation. Journal each attempted offset; an error after submission has an uncertain outcome.
 fn wechat_protocol::NativeClient::with_request_options | fn(&self, options: wechat_protocol::client::NativeOptions) -> anyhow::Result<Self> | Change transport deadlines/budgets for a handle while retaining the same account owner, configured transport, and admission rules. This never imports credential state.
