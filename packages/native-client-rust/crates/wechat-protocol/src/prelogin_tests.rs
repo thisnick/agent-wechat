@@ -162,8 +162,9 @@ async fn service_305_switches_region_one_cert_once_and_succeeds() {
         outcome.key_version,
         business::REGION_ONE_ALTERNATE_CERT_VERSION
     );
-    // Empty outer cookie on the retry preserves the previous nonempty cookie.
-    assert_eq!(outcome.cookie, b"cookie-1");
+    // Outcome returns the final step's raw outer cookie (empty here), while
+    // the cert-switch resend received the non-empty cookie from the -305 reply.
+    assert!(outcome.cookie.is_empty());
     assert_eq!(seen.len(), 2);
     assert_eq!(
         seen[0].key_version,
@@ -197,7 +198,7 @@ async fn outer_envelope_305_switches_once_and_maps_exhausted_or_region_two_to_na
         outcome.key_version,
         business::REGION_ONE_ALTERNATE_CERT_VERSION
     );
-    assert_eq!(outcome.cookie, b"env-cookie");
+    assert!(outcome.cookie.is_empty());
     assert_eq!(seen.len(), 2);
     assert_eq!(
         seen[0].key_version,
@@ -597,16 +598,19 @@ async fn cert_switch_only_policy_flips_fixed_region_one_cert_and_refuses_redirec
         outcome.key_version,
         business::REGION_ONE_ALTERNATE_CERT_VERSION
     );
-    assert_eq!(outcome.cookie, b"poll-cookie");
+    assert!(outcome.cookie.is_empty());
     assert_eq!(seen.len(), 2);
     assert_eq!(
         seen[0].key_version,
         business::REGION_ONE_PRIMARY_CERT_VERSION
     );
+    assert_eq!(seen[0].cookie, b"poll-cookie");
     assert_eq!(
         seen[1].key_version,
         business::REGION_ONE_ALTERNATE_CERT_VERSION
     );
+    // An empty outer cookie on -305 preserves the prior cookie for the resend.
+    assert_eq!(seen[1].cookie, b"poll-cookie");
 
     let (outcome, seen) = run_script(
         PreloginCert::Fixed(business::REGION_ONE_ALTERNATE_CERT_VERSION),
@@ -626,6 +630,43 @@ async fn cert_switch_only_policy_flips_fixed_region_one_cert_and_refuses_redirec
         business::REGION_ONE_ALTERNATE_CERT_VERSION
     );
     assert_eq!(seen.len(), 1);
+}
+
+#[tokio::test]
+async fn empty_reply_cookies_stay_verbatim_without_retry_and_on_redirect() {
+    let (outcome, seen) = run_script(
+        PreloginCert::region(false),
+        PreloginPolicy::REDIRECT_AND_CERT_SWITCH,
+        b"initial-cookie",
+        vec![Scripted::decrypted(1, base_reply(0), vec![])],
+    )
+    .await;
+    let outcome = outcome.unwrap();
+    assert_eq!(outcome.code, 0);
+    assert!(outcome.cookie.is_empty());
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].cookie, b"initial-cookie");
+
+    let (outcome, seen) = run_script(
+        PreloginCert::region(false),
+        PreloginPolicy::REDIRECT_AND_CERT_SWITCH,
+        b"initial-cookie",
+        vec![
+            Scripted::decrypted(
+                1,
+                redirect_reply("mllong.weixin.qq.com", "mlshort.weixin.qq.com"),
+                vec![],
+            ),
+            Scripted::decrypted(1, base_reply(0), vec![]),
+        ],
+    )
+    .await;
+    let outcome = outcome.unwrap();
+    assert_eq!(outcome.code, 0);
+    assert!(outcome.cookie.is_empty());
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].cookie, b"initial-cookie");
+    assert!(seen[1].cookie.is_empty());
 }
 
 #[tokio::test]

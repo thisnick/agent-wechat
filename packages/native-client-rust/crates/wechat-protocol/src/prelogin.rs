@@ -328,9 +328,6 @@ where
                 unreachable!("SERVICE_CERT_SWITCH is non-zero");
             }
         };
-        if !step_cookie.is_empty() {
-            cookie = step_cookie;
-        }
         let fields = p::decode(&plain)?;
         let code = p::base_code(&fields)?;
         if policy.allow_redirect && code == SERVICE_REDIRECT && !redirected {
@@ -340,11 +337,15 @@ where
             }
             long_host = next_long;
             short_host = next_short;
+            cookie = step_cookie;
             redirected = true;
             continue;
         }
         if policy.allow_cert_switch && code == SERVICE_CERT_SWITCH && !switched_cert {
             if let Some(next_cert) = cert.switch_region_one(key_version) {
+                if !step_cookie.is_empty() {
+                    cookie = step_cookie;
+                }
                 cert = next_cert;
                 switched_cert = true;
                 continue;
@@ -353,7 +354,7 @@ where
         return Ok(PreloginOutcome {
             reply: plain,
             code,
-            cookie,
+            cookie: step_cookie,
             key_version,
             long_host,
             short_host,
