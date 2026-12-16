@@ -40,29 +40,70 @@ impl Core {
 
     /// Best-effort fetch of the server-returned JPEG avatar at `url` after an
     /// accepted upload so `head_image.db` caches the official server image.
+    /// Re-checks the session fence after releasing the account lock so a
+    /// concurrent logout or re-login aborts before any local profile write.
     pub(super) fn try_download_uploaded_avatar_jpeg(
         &self,
         permit: &mut crate::account_network::AccountNetworkPermit,
         account: &str,
         fence: &crate::SessionFence,
         url: &str,
-    ) -> Option<Vec<u8>> {
+    ) -> Result<Option<Vec<u8>>> {
         if url.is_empty() {
-            return None;
+            return Ok(None);
         }
-        let (mut state, expected, desired) = self.load_network_inputs(account, fence).ok()?;
-        let bytes = permit
-            .transfer(self, account, || {
-                self.account_upstream(account)?
-                    .download_avatar(&mut state, url)
-            })
-            .ok()?;
-        let _ = self.save_network_state(account, &state, &expected, fence, desired.as_deref());
+        let (mut state, _, _) = self.load_network_inputs(account, fence)?;
+        let download = permit.transfer(self, account, || {
+            self.account_upstream(account)?
+                .download_avatar(&mut state, url)
+        });
+        // Re-check logout/session fence after releasing `lock_account`.
+        // CDN avatar downloads are read-only so `account-state` does not need rewriting.
+        let _ = self.session_state(account, fence)?;
+        let Ok(bytes) = download else {
+            return Ok(None);
+        };
         if bytes.is_empty() || bytes.len() > MAX_PROJECTED_AVATAR_BYTES {
-            return None;
+            return Ok(None);
         }
-        let inspection = wechat_media::inspect_image(&bytes).ok()?;
-        (inspection.content_type == "image/jpeg").then_some(bytes)
+        let Ok(inspection) = wechat_media::inspect_image(&bytes) else {
+            return Ok(None);
+        };
+        Ok((inspection.content_type == "image/jpeg").then_some(bytes))
+    }
+
+    /// Reconcile `fresh` profile avatar URLs after an accepted upload, fetching
+    /// `fresh`'s URL when it differs from `uploaded_url` so `head_image.db` never
+    /// stores stale or thumbnail bytes under `md5(fresh_url)`.
+    pub(super) fn resolve_confirmed_avatar_projection(
+        &self,
+        permit: &mut crate::account_network::AccountNetworkPermit,
+        account: &str,
+        fence: &crate::SessionFence,
+        uploaded_url: &str,
+        fresh: &OwnProfile,
+        projected_bytes: Option<Vec<u8>>,
+    ) -> Result<Option<Vec<u8>>> {
+        let fresh_url = if !fresh.big_head_img_url.is_empty() {
+            fresh.big_head_img_url.as_str()
+        } else {
+            fresh.small_head_img_url.as_str()
+        };
+        if fresh_url.is_empty() || fresh_url == uploaded_url {
+            return Ok(projected_bytes);
+        }
+        if let Some(server_jpeg) =
+            self.try_download_uploaded_avatar_jpeg(permit, account, fence, fresh_url)?
+        {
+            return Ok(Some(server_jpeg));
+        }
+        if !uploaded_url.is_empty() {
+            // `fresh_url` differs from `uploaded_url` and could not be fetched;
+            // let the next `own_avatar()` read fetch `fresh_url` rather than caching
+            // `uploaded_url`'s bytes under `md5(fresh_url)`.
+            return Ok(None);
+        }
+        Ok(projected_bytes)
     }
 
     pub(super) fn load_network_inputs(

@@ -294,10 +294,9 @@ impl Core {
                     &account,
                     &fence,
                     &uploaded_url,
-                );
-                let mut projected_bytes = downloaded_jpeg
-                    .clone()
-                    .or_else(|| avatar_projection_jpeg_fallback(&prepared));
+                )?;
+                let projected_bytes =
+                    downloaded_jpeg.or_else(|| avatar_projection_jpeg_fallback(&prepared));
                 if let Some(ref bytes) = projected_bytes {
                     let _ = core.write_own_avatar_projection(
                         &account,
@@ -307,8 +306,9 @@ impl Core {
                     );
                 }
 
-                if let Some(mut fresh) = core.try_confirm_get_profile(&mut permit, &account, &fence)
-                {
+                let confirmed = core.try_confirm_get_profile(&mut permit, &account, &fence);
+                let _ = core.session_state(&account, &fence)?;
+                if let Some(mut fresh) = confirmed {
                     if !uploaded.big_head_img_url.is_empty()
                         && (fresh.big_head_img_url.is_empty() || fresh.big_head_img_url == prev_big)
                     {
@@ -320,23 +320,14 @@ impl Core {
                     {
                         fresh.small_head_img_url = uploaded.small_head_img_url;
                     }
-                    if downloaded_jpeg.is_none() {
-                        let fresh_url = if !fresh.big_head_img_url.is_empty() {
-                            fresh.big_head_img_url.as_str()
-                        } else {
-                            fresh.small_head_img_url.as_str()
-                        };
-                        if !fresh_url.is_empty() && fresh_url != uploaded_url.as_str() {
-                            if let Some(server_jpeg) = core.try_download_uploaded_avatar_jpeg(
-                                &mut permit,
-                                &account,
-                                &fence,
-                                fresh_url,
-                            ) {
-                                projected_bytes = Some(server_jpeg);
-                            }
-                        }
-                    }
+                    let projected_bytes = core.resolve_confirmed_avatar_projection(
+                        &mut permit,
+                        &account,
+                        &fence,
+                        &uploaded_url,
+                        &fresh,
+                        projected_bytes,
+                    )?;
                     let fallback_offset = core
                         .load_own_profile_ext(&account)
                         .map(|e| e.cover_offset)

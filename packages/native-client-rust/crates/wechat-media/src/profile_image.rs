@@ -26,6 +26,9 @@ const MAX_AVATAR_PNG_BYTES: usize = MAX_PROFILE_IMAGE_INPUT_BYTES;
 const PRIMARY_JPEG_QUALITY: u8 = 88;
 /// Fallback JPEG encoding quality if primary output exceeds [`TARGET_JPEG_BYTES`].
 const FALLBACK_JPEG_QUALITY: u8 = 78;
+/// Additional JPEG quality steps used if a high-entropy 2560 px image still
+/// exceeds [`MAX_PROFILE_IMAGE_INPUT_BYTES`] at [`FALLBACK_JPEG_QUALITY`].
+const EMERGENCY_JPEG_QUALITIES: &[u8] = &[68, 55, 42, 30];
 /// JPEG encoding quality for the Moments cover preview entry.
 const THUMB_JPEG_QUALITY: u8 = 85;
 
@@ -102,11 +105,44 @@ fn flatten_to_rgb(img: &DynamicImage) -> RgbImage {
 }
 
 fn encode_fitted_jpeg(rgb: &RgbImage, quality: u8) -> Result<PreparedProfileImage> {
-    let (width, height) = rgb.dimensions();
+    encode_fitted_jpeg_within(rgb, quality, MAX_PROFILE_IMAGE_INPUT_BYTES)
+}
+
+fn encode_fitted_jpeg_within(
+    rgb: &RgbImage,
+    quality: u8,
+    hard_max_bytes: usize,
+) -> Result<PreparedProfileImage> {
+    let (mut width, mut height) = rgb.dimensions();
     let mut bytes = encode_rgb_jpeg(rgb, quality)?;
     if bytes.len() > TARGET_JPEG_BYTES && quality > FALLBACK_JPEG_QUALITY {
         bytes = encode_rgb_jpeg(rgb, FALLBACK_JPEG_QUALITY)?;
     }
+    if bytes.len() > hard_max_bytes {
+        for &step_quality in EMERGENCY_JPEG_QUALITIES {
+            if step_quality >= quality {
+                continue;
+            }
+            bytes = encode_rgb_jpeg(rgb, step_quality)?;
+            if bytes.len() <= hard_max_bytes {
+                break;
+            }
+        }
+    }
+    if bytes.len() > hard_max_bytes && width.max(height) > MAX_COVER_EDGE {
+        let shrunk = DynamicImage::ImageRgb8(rgb.clone())
+            .resize(MAX_COVER_EDGE, MAX_COVER_EDGE, FilterType::Lanczos3)
+            .to_rgb8();
+        (width, height) = shrunk.dimensions();
+        bytes = encode_rgb_jpeg(&shrunk, FALLBACK_JPEG_QUALITY)?;
+        for &step_quality in EMERGENCY_JPEG_QUALITIES {
+            if bytes.len() <= hard_max_bytes {
+                break;
+            }
+            bytes = encode_rgb_jpeg(&shrunk, step_quality)?;
+        }
+    }
+    ensure!(bytes.len() <= hard_max_bytes, "image_size_limit");
     Ok(PreparedProfileImage {
         bytes,
         width,
@@ -137,7 +173,9 @@ fn encode_rgb_jpeg(rgb: &RgbImage, quality: u8) -> Result<Vec<u8>> {
 
 // After full decoding, retain only structural chunks of standard 8-bit opaque RGB PNGs.
 // Orientation, transparency, animation, 16-bit depth, unknown critical chunks, split
-// IDAT runs, or trailing bytes require re-rendering the decoded frame.
+// IDAT runs, or trailing bytes require re-rendering the decoded frame. As in
+// `sticker_png::classify`, bytes inside a contiguous IDAT run after the compressed
+// stream ends are not re-inflated here.
 fn clean_rgb_png(source: &[u8]) -> Option<Vec<u8>> {
     let mut rest = source.strip_prefix(b"\x89PNG\r\n\x1a\n")?;
     let mut out = source[..8].to_vec();
@@ -409,6 +447,58 @@ mod tests {
         assert!(prepared.bytes.starts_with(&[0xff, 0xd8, 0xff]));
         assert_eq!((prepared.width, prepared.height), (2560, 2560));
         assert!(prepared.bytes.len() <= MAX_PROFILE_IMAGE_INPUT_BYTES);
+    }
+
+    #[test]
+    fn high_entropy_2560px_color_avatar_stays_within_10mib_upload_limit() {
+        let mut seed = 0x51a7_9b2du32;
+        let rgb = RgbImage::from_fn(2560, 2560, |_, _| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let b = seed.to_le_bytes();
+            Rgb([b[0], b[1], b[2]])
+        });
+        let fitted = encode_fitted_jpeg(&rgb, PRIMARY_JPEG_QUALITY).unwrap();
+        assert!(fitted.bytes.starts_with(&[0xff, 0xd8, 0xff]));
+        assert!(
+            fitted.bytes.len() <= MAX_PROFILE_IMAGE_INPUT_BYTES,
+            "fitted avatar {} bytes exceeded 10 MiB upload limit",
+            fitted.bytes.len()
+        );
+        let inspected = crate::inspect_image(&fitted.bytes).unwrap();
+        assert_eq!(inspected.content_type, "image/jpeg");
+        assert_eq!(
+            (inspected.width, inspected.height),
+            (fitted.width, fitted.height)
+        );
+
+        // Passing a valid <= 10 MiB high-entropy JPEG back through `prepare_avatar_image`
+        // must also stay within the 10 MiB upload limit.
+        let prepared = prepare_avatar_image(&fitted.bytes).unwrap();
+        assert!(prepared.bytes.starts_with(&[0xff, 0xd8, 0xff]));
+        assert!(prepared.bytes.len() <= MAX_PROFILE_IMAGE_INPUT_BYTES);
+
+        // Verify the emergency quality step-down and hard ceiling enforcement directly.
+        let small = RgbImage::from_fn(256, 256, |_, _| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let b = seed.to_le_bytes();
+            Rgb([b[0], b[1], b[2]])
+        });
+        let q78_len = encode_rgb_jpeg(&small, FALLBACK_JPEG_QUALITY)
+            .unwrap()
+            .len();
+        let stepped = encode_fitted_jpeg_within(&small, PRIMARY_JPEG_QUALITY, q78_len - 1).unwrap();
+        assert!(stepped.bytes.starts_with(&[0xff, 0xd8, 0xff]));
+        assert!(stepped.bytes.len() < q78_len);
+        assert_eq!(
+            encode_fitted_jpeg_within(&small, PRIMARY_JPEG_QUALITY, 16)
+                .unwrap_err()
+                .to_string(),
+            "image_size_limit"
+        );
     }
 
     #[test]

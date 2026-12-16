@@ -11,6 +11,8 @@ use wechat_protocol::{
 };
 use wechat_store::Store;
 
+type DownloadAvatarHook = Box<dyn Fn(&str) + Send>;
+
 struct FakeOwnProfileUpstream {
     profile: Mutex<OwnProfile>,
     avatar_bytes: Mutex<Vec<u8>>,
@@ -24,6 +26,9 @@ struct FakeOwnProfileUpstream {
     lag_cover_on_upload: AtomicBool,
     last_downloaded_avatar_url: Mutex<Option<String>>,
     echo_raw_avatar_on_upload: AtomicBool,
+    omit_big_url_in_upload_reply: AtomicBool,
+    avatar_by_url: Mutex<std::collections::HashMap<String, Result<Vec<u8>, String>>>,
+    on_download_avatar: Mutex<Option<DownloadAvatarHook>>,
 }
 
 impl FakeOwnProfileUpstream {
@@ -55,6 +60,9 @@ impl FakeOwnProfileUpstream {
             lag_cover_on_upload: AtomicBool::new(false),
             last_downloaded_avatar_url: Mutex::new(None),
             echo_raw_avatar_on_upload: AtomicBool::new(false),
+            omit_big_url_in_upload_reply: AtomicBool::new(false),
+            avatar_by_url: Mutex::new(std::collections::HashMap::new()),
+            on_download_avatar: Mutex::new(None),
         }
     }
 }
@@ -189,17 +197,28 @@ impl crate::upstream::Upstream for FakeOwnProfileUpstream {
         let mut profile = self.profile.lock().unwrap();
         profile.big_head_img_url = "https://wx.qlogo.cn/updated/0".into();
         profile.small_head_img_url = "https://wx.qlogo.cn/updated/132".into();
+        let big_reply = if self.omit_big_url_in_upload_reply.load(Ordering::SeqCst) {
+            String::new()
+        } else {
+            profile.big_head_img_url.clone()
+        };
         Ok(UploadedAvatar::new(
             image_bytes.len() as u32,
             image_bytes.len() as u32,
             md5_hex(image_bytes),
-            profile.big_head_img_url.clone(),
+            big_reply,
             profile.small_head_img_url.clone(),
         ))
     }
 
     fn download_avatar(&self, _: &mut AccountState, url: &str) -> Result<Vec<u8>> {
         *self.last_downloaded_avatar_url.lock().unwrap() = Some(url.to_owned());
+        if let Some(hook) = self.on_download_avatar.lock().unwrap().take() {
+            hook(url);
+        }
+        if let Some(override_result) = self.avatar_by_url.lock().unwrap().get(url).cloned() {
+            return override_result.map_err(|msg| anyhow::anyhow!("{msg}"));
+        }
         if self.fail_next_download_avatar.swap(false, Ordering::SeqCst) {
             anyhow::bail!("simulated avatar CDN timeout");
         }
@@ -553,6 +572,121 @@ async fn own_avatar_projection_uses_jpeg_fallback_when_download_returns_non_jpeg
     let cached = core.own_avatar("one").await.unwrap();
     assert!(cached.bytes.starts_with(&[0xff, 0xd8, 0xff]));
     assert_eq!(cached.media_type, "image/jpeg");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn own_avatar_upload_honors_logout_fence_during_cdn_download() {
+    let fake = Arc::new(FakeOwnProfileUpstream::new());
+    let (_temp, core) = fixture(fake.clone());
+    let _ = core.own_profile("one", true).await.unwrap();
+    let initial_avatar = core.own_avatar("one").await.unwrap();
+    let events_before = core
+        .store
+        .events("one", 0, 100)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "contact.updated")
+        .count();
+
+    let logout_core = core.clone();
+    *fake.on_download_avatar.lock().unwrap() = Some(Box::new(move |_| {
+        logout_core.logout_local("one").unwrap();
+    }));
+
+    let err = core
+        .update_own_avatar("one", make_png(48, 48))
+        .await
+        .unwrap_err();
+    assert!(
+        codes::AUTH_REQUIRED.is(&err) || codes::SESSION_SUPERSEDED.is(&err),
+        "expected auth_required or session_superseded after logout during CDN fetch, got: {err}"
+    );
+    // Neither contact.db, head_image.db, nor contact.updated events may be mutated post-logout.
+    let contact = core
+        .read_self_contact_row("one", "wxid_self")
+        .unwrap()
+        .unwrap();
+    assert_eq!(contact_head_urls(&contact).0, "https://wx.qlogo.cn/init/0");
+    let (_, cached_after) = core
+        .read_self_avatar_with_md5("one", "wxid_self")
+        .unwrap()
+        .unwrap();
+    assert_eq!(cached_after.bytes, initial_avatar.bytes);
+    let events_after = core
+        .store
+        .events("one", 0, 100)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "contact.updated")
+        .count();
+    assert_eq!(events_after, events_before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn own_avatar_upload_reconciles_different_fresh_url_without_cache_poisoning() {
+    let fake = Arc::new(FakeOwnProfileUpstream::new());
+    let (_temp, core) = fixture(fake.clone());
+    let _ = core.own_profile("one", true).await.unwrap();
+
+    // Case 1: upload reply omits big URL (so initial fetch gets 132px thumb), while
+    // confirming getprofile returns the full big URL -> must upgrade head_image.db to full JPEG.
+    fake.omit_big_url_in_upload_reply
+        .store(true, Ordering::SeqCst);
+    let thumb_jpeg = make_server_jpeg(16, 16);
+    let full_jpeg = make_server_jpeg(64, 64);
+    assert_ne!(thumb_jpeg, full_jpeg);
+    {
+        let mut by_url = fake.avatar_by_url.lock().unwrap();
+        by_url.insert("https://wx.qlogo.cn/updated/132".into(), Ok(thumb_jpeg));
+        by_url.insert(
+            "https://wx.qlogo.cn/updated/0".into(),
+            Ok(full_jpeg.clone()),
+        );
+    }
+    let upgraded = core
+        .update_own_avatar("one", make_png(64, 64))
+        .await
+        .unwrap();
+    assert!(upgraded.avatar_available);
+    assert_eq!(core.own_avatar("one").await.unwrap().bytes, full_jpeg);
+
+    // Case 2: concurrent remote avatar change moves getprofile to a new URL whose CDN
+    // fetch transiently fails -> head_image.db must NOT store the old upload's bytes under
+    // the new URL's md5, so own_avatar() fetches the new URL once CDN recovers.
+    fake.omit_big_url_in_upload_reply
+        .store(false, Ordering::SeqCst);
+    let concurrent_jpeg = make_server_jpeg(48, 48);
+    assert_ne!(concurrent_jpeg, full_jpeg);
+    let fake_for_hook = fake.clone();
+    *fake.on_download_avatar.lock().unwrap() = Some(Box::new(move |url| {
+        if url == "https://wx.qlogo.cn/updated/0" {
+            let mut p = fake_for_hook.profile.lock().unwrap();
+            p.big_head_img_url = "https://wx.qlogo.cn/concurrent/0".into();
+            p.small_head_img_url = "https://wx.qlogo.cn/concurrent/132".into();
+        }
+    }));
+    fake.avatar_by_url.lock().unwrap().insert(
+        "https://wx.qlogo.cn/concurrent/0".into(),
+        Err("transient CDN 404".into()),
+    );
+
+    let view = core
+        .update_own_avatar("one", make_png(64, 64))
+        .await
+        .unwrap();
+    assert!(view.avatar_available);
+    let (cached_md5, _) = core
+        .read_self_avatar_with_md5("one", "wxid_self")
+        .unwrap()
+        .unwrap();
+    assert_eq!(cached_md5, md5_hex(b"https://wx.qlogo.cn/updated/0"));
+
+    fake.avatar_by_url.lock().unwrap().insert(
+        "https://wx.qlogo.cn/concurrent/0".into(),
+        Ok(concurrent_jpeg.clone()),
+    );
+    let fetched = core.own_avatar("one").await.unwrap();
+    assert_eq!(fetched.bytes, concurrent_jpeg);
 }
 
 #[tokio::test(flavor = "multi_thread")]
