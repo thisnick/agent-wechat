@@ -1,5 +1,27 @@
 # @agent-wechat/desktop
 
+## 4.9.0
+
+### Minor Changes
+
+- [#1298](https://github.com/thisnick/agent-wechat/pull/1298) [`bdd36f0`](https://github.com/thisnick/agent-wechat/commit/bdd36f09f47f8de24b8be8c6431752fe58b48796) Thanks [@thisnick](https://github.com/thisnick)! - Distinguish factual `article_unavailable` reasons and extract structured visible media from Official Account articles (#1282).
+
+  - HTTP 502 `article_unavailable` responses now include an optional factual `reason` (`authorization_invalid`, `destination_not_allowed`, `timeout`, `response_too_large`, `fetch_failed`, `redirect_not_allowed`, `too_many_redirects`, `http_status`, `body_missing`, or `body_empty`) and, for `http_status`, an integer `upstreamStatus` (`100..=599`). Raw transport errors, authorized URLs, request headers, and page HTML are discarded and never returned. `wx` (human and `--json` output) and `NativeApiError` in `@agent-wechat/shared` surface `reason` and `upstreamStatus`.
+  - `MessageArticle` adds an optional `media` list of visible images, videos, audio items, embedded players, and ID-only references declared inside `#js_content` in document order (distinguishing `direct`, `player`, and `reference` without synthesizing playback URLs). Media-only articles now succeed with empty `markdown` and populated `media`, and `wx` and the client UI article reader render them cleanly. Thanks to @yingjvwairen for the proposal.
+
+- [#1293](https://github.com/thisnick/agent-wechat/pull/1293) [`4b07f7c`](https://github.com/thisnick/agent-wechat/commit/4b07f7c9fee34e585454290149894d75a319a097) Thanks [@thisnick](https://github.com/thisnick)! - Show compact quote previews above photo, video, sticker, voice, and media-set replies in the client UI (resolving loaded originals locally, keeping sender attribution when unloaded, and displaying recalled wording when recalled, with click-to-jump). Allow replying from the composer with photos, videos, voice notes, media sets, or saved stickers without typing text (keeping text required for plain files and older hubs), showing the quote on pending media previews and clearing the reply after sending. Advertise `quotedMediaSend` and `quotedMediaSendScopes` in daemon account capabilities.
+
+- [#1290](https://github.com/thisnick/agent-wechat/pull/1290) [`8448b7b`](https://github.com/thisnick/agent-wechat/commit/8448b7bdf94713cbe9355ea3bcd223426afeb76f) Thanks [@thisnick](https://github.com/thisnick)! - Renew each connected account's WeChat session every 24 hours with its saved login, instead of only after WeChat rejects the session. A renewal waits while a call (a ringing one included), a send, a media job, another change or another request to WeChat is under way. If WeChat doesn't accept one, the account stays signed in and the daemon tries again after 10 minutes, doubling the wait up to 6 hours. Set `sessionRenewalSeconds` in `config.toml` to change the interval (at least 300), or to `0` to turn scheduled renewal off. Thanks to @HypoxanthineOvO for the first version (#1280).
+
+### Patch Changes
+
+- [#1299](https://github.com/thisnick/agent-wechat/pull/1299) [`985b022`](https://github.com/thisnick/agent-wechat/commit/985b02214df5a04773f6e08ec9a03d73f8d360f1) Thanks [@thisnick](https://github.com/thisnick)! - Fix CDN multi-range downloads (including nested forwarded chat-history videos) failing after the first 64 KiB chunk when `substituteftype` or `rsppicformat` uses the zero sentinel (`0`) on subsequent ranges, classify exhausted empty/unparseable CDN replies and retryable transport errors as retryable `transport_unavailable`, and persist typed, privacy-safe `result.cdnDownloadFailure` diagnostics on failed media jobs. In `wechat-protocol`, add `media::CdnDownloadFailure`, `media::CdnDownloadFailureCause`, and `media::is_unreadable_cdn_reply`.
+
+- [#1294](https://github.com/thisnick/agent-wechat/pull/1294) [`7a1c043`](https://github.com/thisnick/agent-wechat/commit/7a1c0436aaa45880c6f144ba689852c09eda93cb) Thanks [@thisnick](https://github.com/thisnick)! - Align Settings dropdowns and hub action buttons, unify 32px control geometry across all Settings tabs, trim redundant section scope and explainer text, clarify technical copy with documentation links (including fixing `wx config servers add`), and update the onboarding preview illustration heading from "Chats" to "Messages" to match the chat sidebar.
+
+- Updated dependencies [[`bdd36f0`](https://github.com/thisnick/agent-wechat/commit/bdd36f09f47f8de24b8be8c6431752fe58b48796), [`4b07f7c`](https://github.com/thisnick/agent-wechat/commit/4b07f7c9fee34e585454290149894d75a319a097), [`7a1c043`](https://github.com/thisnick/agent-wechat/commit/7a1c0436aaa45880c6f144ba689852c09eda93cb)]:
+  - @agent-wechat/client-ui@0.17.0
+
 ## 4.8.0
 
 ### Minor Changes
