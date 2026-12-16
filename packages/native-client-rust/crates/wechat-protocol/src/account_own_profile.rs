@@ -15,12 +15,21 @@ use crate::own_profile::{
 const AVATAR_UPLOAD_FALLBACK_CHUNKS: &[usize] = &[AVATAR_UPLOAD_CHUNK_BYTES, 60 * 1024, 8 * 1024];
 
 fn next_fallback_chunk_size(
+    start_pos: u32,
     sent_len: usize,
+    total_len: u32,
     submitted: bool,
     error: &anyhow::Error,
     can_continue: bool,
 ) -> Option<usize> {
     if !submitted || !can_continue {
+        return None;
+    }
+    // On a multi-chunk upload's final chunk, a transport reset can occur after
+    // WeChat already finalized the avatar; skip step-down so we never resend
+    // an already-completed upload or trigger a spurious `-2` fallback.
+    let sent_u32 = u32::try_from(sent_len).unwrap_or(u32::MAX);
+    if start_pos > 0 && start_pos.saturating_add(sent_u32) >= total_len {
         return None;
     }
     if crate::errors::is_session_rejected(error)
@@ -87,8 +96,14 @@ impl<'a> AvatarUploadState<'a> {
         error: &anyhow::Error,
         can_continue: bool,
     ) -> bool {
-        let Some(smaller) = next_fallback_chunk_size(sent_len, submitted, error, can_continue)
-        else {
+        let Some(smaller) = next_fallback_chunk_size(
+            self.start_pos,
+            sent_len,
+            self.total_len,
+            submitted,
+            error,
+            can_continue,
+        ) else {
             return false;
         };
         self.chunk_size = smaller;
@@ -689,5 +704,33 @@ mod tests {
             let chunk = state.next_chunk().unwrap();
             assert!(!state.try_step_down(chunk.data.len(), submitted, &err, can_continue));
         }
+
+        // Multi-chunk final chunk skips step-down so a reset after server completion
+        // never resends a finalized avatar.
+        let two_chunk_payload = vec![0x5a; 192 * 1024 + 100 * 1024];
+        let two_total = two_chunk_payload.len() as u32;
+        let mut final_state = AvatarUploadState::new(&two_chunk_payload, two_total, md5_hex);
+        let c0 = final_state.next_chunk().unwrap();
+        assert_eq!((c0.start_pos, c0.data.len()), (0, 192 * 1024));
+        assert!(!final_state
+            .accept_reply(UploadedAvatar::new(
+                two_total,
+                192 * 1024,
+                String::new(),
+                String::new(),
+                String::new(),
+            ))
+            .unwrap());
+        let final_chunk = final_state.next_chunk().unwrap();
+        assert_eq!(
+            (final_chunk.start_pos, final_chunk.data.len()),
+            (192 * 1024, 100 * 1024)
+        );
+        assert!(!final_state.try_step_down(
+            final_chunk.data.len(),
+            true,
+            &crate::transport::TransportError::Disconnected.into(),
+            true,
+        ));
     }
 }
