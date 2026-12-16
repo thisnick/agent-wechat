@@ -430,23 +430,27 @@ impl Core {
                     .map_err(|err| wrap_if_unclassified(err, codes::OWN_COVER_UPLOAD_FAILED))?;
                 core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
 
-                // `mmsnspost` was accepted by WeChat: durably persist the new object id and
-                // requested offset before attempting the confirming `getprofile` read.
+                // `mmsnspost` was accepted by WeChat: capture any cached profile fields
+                // before clearing `synced_at`, then durably persist the new object id and
+                // requested offset so a failed or lagging confirmation forces the next
+                // profile/cover read to re-fetch `getprofile`.
+                let cached_before = core.read_cached_own_profile(&account).ok().flatten();
                 if new_obj_id != 0 {
                     ext.sns_bg_object_id = new_obj_id;
                 }
                 ext.cover_offset = offset_scaled;
+                ext.synced_at = None;
                 let _ = core.save_own_profile_ext(&account, &ext);
 
                 if let Some(mut fresh) = core.try_confirm_get_profile(&mut permit, &account, &fence)
                 {
-                    if new_obj_id != 0
+                    let lagged = new_obj_id != 0
                         && (fresh.moments.sns_bg_object_id == 0
-                            || fresh.moments.sns_bg_object_id == prev_obj_id)
-                    {
+                            || fresh.moments.sns_bg_object_id == prev_obj_id);
+                    if lagged {
                         fresh.moments.sns_bg_object_id = new_obj_id;
                     }
-                    return Ok(core
+                    let view = core
                         .project_own_profile(&account, &fresh, None, Some(offset_scaled))
                         .unwrap_or_else(|_| {
                             let mut view = build_own_profile_view(
@@ -470,7 +474,14 @@ impl Core {
                                 view.cover.revision = Some(short_bytes_hash(&prepared.thumb.bytes));
                             }
                             view
-                        }));
+                        });
+                    if lagged {
+                        if let Ok(mut lagged_ext) = core.load_own_profile_ext(&account) {
+                            lagged_ext.synced_at = None;
+                            let _ = core.save_own_profile_ext(&account, &lagged_ext);
+                        }
+                    }
+                    return Ok(view);
                 }
 
                 // Confirming getprofile failed after accepted upload: return the accepted
@@ -482,18 +493,9 @@ impl Core {
                     offset: offset_scaled,
                     revision: Some(short_bytes_hash(&prepared.thumb.bytes)),
                 };
-                let mut view = core
-                    .read_cached_own_profile(&account)
-                    .ok()
-                    .flatten()
-                    .unwrap_or_else(|| {
-                        minimal_own_profile_view(
-                            &account,
-                            own_username,
-                            None,
-                            accepted_cover.clone(),
-                        )
-                    });
+                let mut view = cached_before.unwrap_or_else(|| {
+                    minimal_own_profile_view(&account, own_username, None, accepted_cover.clone())
+                });
                 view.cover = accepted_cover;
                 Ok(view)
             })

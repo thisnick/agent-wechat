@@ -440,10 +440,13 @@ async fn cover_and_avatar_uploads_succeed_and_keep_state_when_confirming_getprof
     assert_eq!(cover_view.cover.object_id.as_deref(), Some("4242"));
     assert_eq!(cover_view.cover.offset, 2500);
 
-    // Subsequent refresh sees object id 4242 and keeps the saved 2500 offset.
-    let refreshed = core.own_profile("one", true).await.unwrap();
-    assert_eq!(refreshed.cover.object_id.as_deref(), Some("4242"));
-    assert_eq!(refreshed.cover.offset, 2500);
+    // Next own_cover() without ?refresh=true sees synced_at was cleared, refreshes getprofile,
+    // keeps the 2500 offset, and downloads the newly accepted first cover instead of 404.
+    let first_cover = core.own_cover("one").await.unwrap();
+    assert!(first_cover.bytes.starts_with(&[0xff, 0xd8, 0xff]));
+    let cached_after_cover = core.own_profile("one", false).await.unwrap();
+    assert_eq!(cached_after_cover.cover.object_id.as_deref(), Some("4242"));
+    assert_eq!(cached_after_cover.cover.offset, 2500);
 
     // Second cover upload where confirming getprofile lags and still reports old object id 4242.
     fake.lag_cover_on_upload.store(true, Ordering::SeqCst);
@@ -453,6 +456,21 @@ async fn cover_and_avatar_uploads_succeed_and_keep_state_when_confirming_getprof
         .unwrap();
     assert_eq!(lagging_view.cover.object_id.as_deref(), Some("4243"));
     assert_eq!(lagging_view.cover.offset, -4000);
+
+    // Once upstream catches up, even a cached read (refresh=false) refreshes getprofile because
+    // lagged confirmation cleared synced_at, picking up the new URL while keeping offset -4000.
+    {
+        let mut p = fake.profile.lock().unwrap();
+        p.moments.sns_bg_object_id = 4243;
+        p.moments.sns_bg_img_id = "https://mmsns.c2c.wechat.com/cover/4243".into();
+    }
+    let caught_up = core.own_profile("one", false).await.unwrap();
+    assert_eq!(caught_up.cover.object_id.as_deref(), Some("4243"));
+    assert_eq!(caught_up.cover.offset, -4000);
+    assert_eq!(
+        caught_up.cover.revision.as_deref(),
+        Some(short_hash("https://mmsns.c2c.wechat.com/cover/4243").as_str())
+    );
 
     // Avatar upload accepted, then confirming getprofile fails: still succeeds and caches bytes.
     let new_avatar = make_png(32, 32);
