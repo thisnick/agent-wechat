@@ -116,7 +116,7 @@ We are open on **Saturday** from 10:00.
 ![](https://mmbiz.qpic.cn/…)
 ```
 
-Add `--json` for the title, author, account name, publish time and Markdown as separate fields.
+Add `--json` for the title, author, account name, publish time, Markdown and optional `media` list as separate fields.
 
 </TabItem>
 <TabItem label="HTTP API">
@@ -125,16 +125,16 @@ Add `--json` for the title, author, account name, publish time and Markdown as s
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/article"
 ```
 
-The response has `url` (the link as the message carries it), `title`, `markdown`, and `author`, `accountName` and `publishedAt` when the page gives them. The token needs `read` scope.
+The response has `url` (the link as the message carries it), `title`, `markdown`, and `author`, `accountName`, `publishedAt` and `media` when the page gives them. The token needs `read` scope.
 
 </TabItem>
 </Tabs>
 
-The daemon opens the page the way WeChat does, signed in as your account, and reads it without running any scripts. Text, headings, lists, quotes, code, simple tables and links are kept; pictures appear as image links; videos, audio and Mini Program cards are left out. Nothing is saved, so each request fetches the page again.
+The daemon opens the page the way WeChat does, signed in as your account, and reads it without running any scripts. Text, headings, lists, quotes, code, simple tables and links are kept in `markdown` (which may be empty on a media-only page), and visible images, video/audio links, embedded players and ID-only media references appear in document order in `media`. Mini Program cards are left out, and nothing is saved, so each request fetches the page again.
 
 <Aside title="Good to know">
 - **Only article links are read.** A message with no link, or a link to another site, answers `article_link_required` (HTTP 409).
-- **A page with no article answers `article_unavailable` (HTTP 502):** a deleted article, a page that asks for verification, or a site that can't be reached. `article_upstream_rejected` means WeChat refused to open the page for this account.
+- **A page with no article answers `article_unavailable` (HTTP 502)** with a factual `reason` (such as `timeout`, `destination_not_allowed`, `redirect_not_allowed`, `too_many_redirects`, `http_status` with integer `upstreamStatus`, `body_missing` or `body_empty`). `article_upstream_rejected` means WeChat refused to open the page for this account.
 - **Each read asks WeChat once per page**, the same request the app makes when you tap the link.
 - **In the app, pictures load directly over HTTPS from WeChat's image hosts (`mmbiz.qpic.cn`, `mmbiz.qlogo.cn`)**, without sending a referrer. Pictures on other hosts in the desktop app, or any picture that doesn't load, are shown as links to open in your browser.
 </Aside>

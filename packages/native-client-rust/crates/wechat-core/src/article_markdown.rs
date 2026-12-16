@@ -9,7 +9,7 @@ use scraper::{ElementRef, Html, Node, Selector};
 /// Nesting beyond this is read as plain text, so a hostile page cannot exhaust the stack.
 const MAX_DEPTH: usize = 200;
 
-/// What an article page says about itself, and its body as Markdown.
+/// What an article page says about itself, its body as Markdown, and its visible media.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ArticlePage {
     pub title: Option<String>,
@@ -18,18 +18,29 @@ pub(crate) struct ArticlePage {
     /// Publish time in seconds since the Unix epoch.
     pub published_at: Option<i64>,
     pub markdown: String,
+    pub media: Vec<crate::article_media::ArticleMedia>,
 }
 
-/// Read an article page. `None` when the page has no article body, as a removed article or
-/// a verification page has none.
-pub(crate) fn convert(html: &str) -> Option<ArticlePage> {
+/// Why an HTTP 200 article page produced no readable article content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ArticleParseError {
+    /// The page has no `#js_content` container.
+    BodyMissing,
+    /// The page has `#js_content`, but it contains no readable Markdown or visible media.
+    BodyEmpty,
+}
+
+/// Read an article page. Returns [`ArticleParseError::BodyMissing`] when `#js_content` is
+/// absent and [`ArticleParseError::BodyEmpty`] when `#js_content` yields no readable content.
+pub(crate) fn convert(html: &str) -> Result<ArticlePage, ArticleParseError> {
     let document = Html::parse_document(html);
-    let body = first(&document, "#js_content")?;
+    let body = first(&document, "#js_content").ok_or(ArticleParseError::BodyMissing)?;
     let markdown = blocks(body, 0).join("\n\n");
-    if markdown.is_empty() {
-        return None;
+    let media = crate::article_media::extract(body);
+    if markdown.is_empty() && media.is_empty() {
+        return Err(ArticleParseError::BodyEmpty);
     }
-    Some(ArticlePage {
+    Ok(ArticlePage {
         title: text_of(&document, "#activity-name")
             .or_else(|| meta(&document, "meta[property=\"og:title\"]")),
         author: text_of(&document, "#js_author_name")
@@ -37,6 +48,7 @@ pub(crate) fn convert(html: &str) -> Option<ArticlePage> {
         account_name: text_of(&document, "#js_name"),
         published_at: publish_time(&document),
         markdown,
+        media,
     })
 }
 
@@ -128,6 +140,7 @@ fn dropped(element: ElementRef<'_>) -> bool {
             | "video"
             | "canvas"
             | "mpvoice"
+            | "mpvideo"
             | "qqmusic"
     ) || name.starts_with("mp-")
     {

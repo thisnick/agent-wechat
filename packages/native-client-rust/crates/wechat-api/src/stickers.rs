@@ -85,17 +85,17 @@ async fn custom_item(
 fn collection_match(headers: &HeaderMap) -> ApiResult<String> {
     let value = headers
         .get("if-match")
-        .ok_or(ApiError(
+        .ok_or(ApiError::new(
             StatusCode::PRECONDITION_REQUIRED,
             "sticker_revision_required",
         ))?
         .to_str()
-        .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_sticker_revision"))?;
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_sticker_revision"))?;
     let revision = value
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
         .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or(ApiError(
+        .ok_or(ApiError::new(
             StatusCode::BAD_REQUEST,
             "invalid_sticker_revision",
         ))?;
@@ -165,7 +165,7 @@ async fn mutation_result(
 ) -> ApiResult<Response> {
     match result.map_err(ApiError::from) {
         Ok(job) => Ok(submitted_job(job)),
-        Err(ApiError(StatusCode::PRECONDITION_FAILED, _)) => {
+        Err(error) if error.status == StatusCode::PRECONDITION_FAILED => {
             let saved = stickers.list().await?;
             Ok((StatusCode::PRECONDITION_FAILED, [("etag",format!("\"{}\"",saved.revision))],
                 Json(json!({"error":{"code":"sticker_revision_mismatch", "currentRevision":saved.revision}}))).into_response())
@@ -249,7 +249,7 @@ async fn packs(
     c.require(Some(&a), "media")?;
     if query.membership.is_some() {
         if query.cursor.is_some() {
-            return Err(ApiError(
+            return Err(ApiError::new(
                 StatusCode::BAD_REQUEST,
                 "invalid_sticker_pack_query",
             ));
@@ -308,7 +308,7 @@ async fn pack_item(
             .items
             .into_iter()
             .find(|item| item.id == sticker)
-            .ok_or(ApiError(
+            .ok_or(ApiError::new(
                 StatusCode::NOT_FOUND,
                 "sticker_pack_item_not_found",
             ))?,

@@ -131,4 +131,39 @@ export const articleScenes = [
       await expect(reader.getByRole("link", { name: "Open original" })).toBeVisible();
     },
   },
+  {
+    name: "article-reader-media-only",
+    route: "chat",
+    description: "The reader for a media-only Official Account article: notice to open the original page and a structured list of declared media items.",
+    viewports: ["desktop", "narrow"],
+    setup: articleWorld,
+    prepare: async ({ page }) => {
+      await page.route("**/v1/accounts/*/messages/*/article", (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            url: "http://mp.weixin.qq.com/s/simulator-article",
+            title: ARTICLE_TITLE,
+            accountName: "Harbour Hiking Club",
+            publishedAt: "2026-01-01T00:00:00+00:00",
+            markdown: "",
+            media: [
+              { kind: "video", sourceKind: "player", url: "https://v.example.invalid/player?vid=demo", title: "Ridge trail walk", mediaId: "demo" },
+              { kind: "audio", sourceKind: "reference", title: "Trail audio notes", durationSeconds: 65, mediaId: "voice_1" },
+            ],
+          }),
+        }),
+      );
+    },
+    target,
+    ready,
+    actions: async ({ page, expect }) => {
+      await readButton(page, ARTICLE_TITLE).click();
+      const reader = page.getByRole("dialog", { name: ARTICLE_TITLE });
+      await expect(reader.getByText("This article contains only embedded media.")).toBeVisible();
+      await expect(reader.getByRole("link", { name: "Video: Ridge trail walk" })).toHaveAttribute("href", "https://v.example.invalid/player?vid=demo");
+      await expect(reader.getByText("Audio: Trail audio notes")).toBeVisible();
+    },
+  },
 ];

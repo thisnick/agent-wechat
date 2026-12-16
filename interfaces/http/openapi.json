@@ -51,6 +51,16 @@
               "code": {
                 "description": "A stable, machine-readable error code.",
                 "type": "string"
+              },
+              "reason": {
+                "description": "Optional machine-readable factual reason narrowing `code`, such as an `ArticleUnavailableReason` for `article_unavailable`.",
+                "type": "string"
+              },
+              "upstreamStatus": {
+                "description": "Optional upstream HTTP status code when the failure was a non-success HTTP response (set for `article_unavailable` with `reason: \"http_status\"`).",
+                "maximum": 599,
+                "minimum": 100,
+                "type": "integer"
               }
             },
             "required": [
@@ -63,6 +73,188 @@
           "error"
         ],
         "type": "object"
+      },
+      "ArticleMedia": {
+        "description": "One visible media item declared in an Official Account article's body (`#js_content`),\nin document order. Contains only metadata declared in the HTML; never requests media\nor synthesizes playback addresses.",
+        "properties": {
+          "alt": {
+            "description": "Alternative text declared on an image (`alt`), if non-empty.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "durationSeconds": {
+            "description": "Declared playback duration in whole seconds, when the element specifies one.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "format": {
+            "description": "Declared image or media format (for example `gif`, `png`, `jpeg`, `webp`, `mp4`, `mp3`),\nwhen the element or its URL declares one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "height": {
+            "description": "Declared pixel height, when the element specifies a positive integer pixel height.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ArticleMediaKind",
+            "description": "Whether this item is an image, video, or audio entry."
+          },
+          "mediaId": {
+            "description": "Media identifier declared on the element (such as `voice_encode_fileid`, `vid`, `mid`,\nor `data-mpvid`), if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "posterUrl": {
+            "description": "Normalized `http://` or `https://` poster or cover image URL declared on the element.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceKind": {
+            "$ref": "#/components/schemas/ArticleMediaSourceKind",
+            "description": "Whether `url` is a direct media resource, an embedded player, or absent (`reference`)."
+          },
+          "title": {
+            "description": "Title or name declared on the media element, if non-empty.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "Normalized `http://` or `https://` media or player URL declared on the element.\nOmitted when the page gives only a media ID.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "width": {
+            "description": "Declared pixel width, when the element specifies a positive integer pixel width.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "sourceKind"
+        ],
+        "type": "object"
+      },
+      "ArticleMediaKind": {
+        "description": "Kind of visible media item declared inside an Official Account article body.",
+        "oneOf": [
+          {
+            "const": "image",
+            "description": "An image element (`<img>`).",
+            "type": "string"
+          },
+          {
+            "const": "video",
+            "description": "A video element, embedded video player, or video reference.",
+            "type": "string"
+          },
+          {
+            "const": "audio",
+            "description": "An audio element, embedded audio/music player, or audio reference.",
+            "type": "string"
+          }
+        ]
+      },
+      "ArticleMediaSourceKind": {
+        "description": "How the article page references a media item.",
+        "oneOf": [
+          {
+            "const": "direct",
+            "description": "A direct media resource URL declared by the page.",
+            "type": "string"
+          },
+          {
+            "const": "player",
+            "description": "An embedded player URL declared by the page (such as a video `<iframe>`).",
+            "type": "string"
+          },
+          {
+            "const": "reference",
+            "description": "A media identifier declared by the page without a direct media or player URL.",
+            "type": "string"
+          }
+        ]
+      },
+      "ArticleUnavailableReason": {
+        "description": "Factual reason an Official Account article read failed with `article_unavailable`.",
+        "oneOf": [
+          {
+            "const": "authorization_invalid",
+            "description": "WeChat's page authorization reply was unreadable or pointed outside `mp.weixin.qq.com`.",
+            "type": "string"
+          },
+          {
+            "const": "destination_not_allowed",
+            "description": "The article host resolved to an address refused by the public-address network policy.",
+            "type": "string"
+          },
+          {
+            "const": "timeout",
+            "description": "Fetching the article page exceeded the request timeout.",
+            "type": "string"
+          },
+          {
+            "const": "response_too_large",
+            "description": "The article page exceeded the maximum response size budget.",
+            "type": "string"
+          },
+          {
+            "const": "fetch_failed",
+            "description": "The HTTP request to fetch the article page failed before a valid response arrived.",
+            "type": "string"
+          },
+          {
+            "const": "redirect_not_allowed",
+            "description": "A redirect had no valid `Location` header or pointed outside `mp.weixin.qq.com`.",
+            "type": "string"
+          },
+          {
+            "const": "too_many_redirects",
+            "description": "The page redirected more than the allowed hop limit.",
+            "type": "string"
+          },
+          {
+            "const": "http_status",
+            "description": "The article host answered with a non-200, non-redirect HTTP status code.",
+            "type": "string"
+          },
+          {
+            "const": "body_missing",
+            "description": "The HTTP 200 page contained no `#js_content` article body container.",
+            "type": "string"
+          },
+          {
+            "const": "body_empty",
+            "description": "The HTTP 200 page had `#js_content`, but it contained no readable content.",
+            "type": "string"
+          }
+        ]
       },
       "BlockedControlCount": {
         "description": "Commands of one form that keep sync batches blocked. Labels only: never a\npeer's identity or the control's contents.",
@@ -4524,8 +4716,15 @@
             ]
           },
           "markdown": {
-            "description": "The article body as Markdown: headings, paragraphs, emphasis, links, lists, quotes,\ncode blocks, simple tables and images by address. Scripts, styles and embedded\nplayers are left out.",
+            "description": "The article body as Markdown: headings, paragraphs, emphasis, links, lists, quotes,\ncode blocks, simple tables and images by address. Scripts, styles and embedded\nplayers are left out; may be empty for a media-only article (see `media`).",
             "type": "string"
+          },
+          "media": {
+            "description": "Visible media items declared in `#js_content` in document order: images, videos,\nembedded players and ID-only media references. Omitted when the article has none.",
+            "items": {
+              "$ref": "#/components/schemas/ArticleMedia"
+            },
+            "type": "array"
           },
           "publishedAt": {
             "description": "When the article was published, as an RFC 3339 time. Omitted when the page does\nnot say.",

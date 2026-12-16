@@ -5,16 +5,17 @@
 //! its headers are credential material for the account's web session: they are used for
 //! that one fetch and never returned, logged or stored. Nothing about the article is kept.
 use crate::account_network::AccountNetworkPermit;
-use crate::article_markdown::ArticlePage;
+use crate::article_markdown::{ArticlePage, ArticleParseError};
+pub use crate::article_media::{ArticleMedia, ArticleMediaKind, ArticleMediaSourceKind};
 use crate::moments_types::MomentShareKind;
 use crate::{Core, FavoriteStatus, FavoriteType};
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::{sync::Arc, time::Duration};
+use std::{fmt, sync::Arc, time::Duration};
 use ts_rs::TS;
 use url::Url;
 use wechat_error::codes;
-use wechat_protocol::transport::{HttpMethod, HttpRequest};
+use wechat_protocol::transport::{HttpMethod, HttpRequest, TransportError};
 use wechat_protocol::webview_a8key::{
     webview_user_agent, WebA8KeyRequest, WebA8KeyResponse, WebReplyInvalid, SCENE_CHAT,
     SCENE_FAVORITES, SCENE_MOMENTS,
@@ -37,6 +38,125 @@ const OWN_HEADERS: [&str; 5] = [
     "content-length",
     "transfer-encoding",
 ];
+
+/// Factual reason an Official Account article read failed with `article_unavailable`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArticleUnavailableReason {
+    /// WeChat's page authorization reply was unreadable or pointed outside `mp.weixin.qq.com`.
+    AuthorizationInvalid,
+    /// The article host resolved to an address refused by the public-address network policy.
+    DestinationNotAllowed,
+    /// Fetching the article page exceeded the request timeout.
+    Timeout,
+    /// The article page exceeded the maximum response size budget.
+    ResponseTooLarge,
+    /// The HTTP request to fetch the article page failed before a valid response arrived.
+    FetchFailed,
+    /// A redirect had no valid `Location` header or pointed outside `mp.weixin.qq.com`.
+    RedirectNotAllowed,
+    /// The page redirected more than the allowed hop limit.
+    TooManyRedirects,
+    /// The article host answered with a non-200, non-redirect HTTP status code.
+    HttpStatus,
+    /// The HTTP 200 page contained no `#js_content` article body container.
+    BodyMissing,
+    /// The HTTP 200 page had `#js_content`, but it contained no readable content.
+    BodyEmpty,
+}
+
+impl ArticleUnavailableReason {
+    /// Stable snake_case identifier for this reason.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AuthorizationInvalid => "authorization_invalid",
+            Self::DestinationNotAllowed => "destination_not_allowed",
+            Self::Timeout => "timeout",
+            Self::ResponseTooLarge => "response_too_large",
+            Self::FetchFailed => "fetch_failed",
+            Self::RedirectNotAllowed => "redirect_not_allowed",
+            Self::TooManyRedirects => "too_many_redirects",
+            Self::HttpStatus => "http_status",
+            Self::BodyMissing => "body_missing",
+            Self::BodyEmpty => "body_empty",
+        }
+    }
+}
+
+impl fmt::Display for ArticleUnavailableReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Typed `article_unavailable` error carrying a factual [`ArticleUnavailableReason`] and, for
+/// [`ArticleUnavailableReason::HttpStatus`], the bounded upstream HTTP status (`100..=599`).
+///
+/// Displays as `article_unavailable` so [`wechat_error::codes::ARTICLE_UNAVAILABLE`] checks keep
+/// matching, and never retains authorized URLs, request headers, raw transport errors or page HTML.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArticleUnavailable {
+    reason: ArticleUnavailableReason,
+    upstream_status: Option<u16>,
+}
+
+impl ArticleUnavailable {
+    /// Construct an `article_unavailable` error for a factual reason without an upstream status.
+    pub const fn new(reason: ArticleUnavailableReason) -> Self {
+        Self {
+            reason,
+            upstream_status: None,
+        }
+    }
+
+    /// Construct an `article_unavailable` error for a non-200, non-redirect HTTP response status.
+    /// Statuses outside `100..=599` fall back to [`ArticleUnavailableReason::FetchFailed`].
+    pub const fn http_status(status: u16) -> Self {
+        if status >= 100 && status <= 599 {
+            Self {
+                reason: ArticleUnavailableReason::HttpStatus,
+                upstream_status: Some(status),
+            }
+        } else {
+            Self::new(ArticleUnavailableReason::FetchFailed)
+        }
+    }
+
+    /// The factual failure reason.
+    pub const fn reason(self) -> ArticleUnavailableReason {
+        self.reason
+    }
+
+    /// Upstream HTTP status code (`100..=599`), set only for [`ArticleUnavailableReason::HttpStatus`].
+    pub const fn upstream_status(self) -> Option<u16> {
+        self.upstream_status
+    }
+
+    /// Find an [`ArticleUnavailable`] cause anywhere in `error`'s chain.
+    pub fn find(error: &anyhow::Error) -> Option<Self> {
+        error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<Self>().copied())
+    }
+}
+
+impl fmt::Display for ArticleUnavailable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(codes::ARTICLE_UNAVAILABLE.as_str())
+    }
+}
+
+impl std::error::Error for ArticleUnavailable {}
+
+fn unavailable(reason: ArticleUnavailableReason) -> anyhow::Error {
+    anyhow::Error::new(ArticleUnavailable::new(reason))
+}
+
+fn find_transport_error(error: &anyhow::Error) -> Option<TransportError> {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<TransportError>().copied())
+}
 
 /// An Official Account article as Markdown.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -62,8 +182,13 @@ pub struct MessageArticle {
     pub published_at: Option<String>,
     /// The article body as Markdown: headings, paragraphs, emphasis, links, lists, quotes,
     /// code blocks, simple tables and images by address. Scripts, styles and embedded
-    /// players are left out.
+    /// players are left out; may be empty for a media-only article (see `media`).
     pub markdown: String,
+    /// Visible media items declared in `#js_content` in document order: images, videos,
+    /// embedded players and ID-only media references. Omitted when the article has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<_>")]
+    pub media: Vec<ArticleMedia>,
 }
 
 /// An https address on the article host with no port or sign-in part.
@@ -95,12 +220,13 @@ fn article_address(link: &str) -> Result<Url> {
 /// Where a redirect leads. A hop that leaves the article host is refused.
 fn redirect_target(from: &Url, location: Option<&str>) -> Result<Url> {
     let target = location
+        .map(str::trim)
+        .filter(|location| !location.is_empty())
         .and_then(|location| from.join(location).ok())
-        .context(codes::ARTICLE_UNAVAILABLE)?;
-    ensure!(
-        on_article_host(&target) && target.as_str().len() <= MAX_ADDRESS_BYTES,
-        codes::ARTICLE_UNAVAILABLE
-    );
+        .ok_or_else(|| unavailable(ArticleUnavailableReason::RedirectNotAllowed))?;
+    if !on_article_host(&target) || target.as_str().len() > MAX_ADDRESS_BYTES {
+        return Err(unavailable(ArticleUnavailableReason::RedirectNotAllowed));
+    }
     Ok(target)
 }
 
@@ -186,10 +312,14 @@ impl Core {
                 .authorize_page(account, &target, scene, operation)
                 .await?;
             let page_url = match &grant.reply.full_url {
-                Some(full) => Url::parse(full).ok().context(codes::ARTICLE_UNAVAILABLE)?,
+                Some(full) => Url::parse(full)
+                    .ok()
+                    .ok_or_else(|| unavailable(ArticleUnavailableReason::AuthorizationInvalid))?,
                 None => target.clone(),
             };
-            ensure!(on_article_host(&page_url), codes::ARTICLE_UNAVAILABLE);
+            if !on_article_host(&page_url) || page_url.as_str().len() > MAX_ADDRESS_BYTES {
+                return Err(unavailable(ArticleUnavailableReason::AuthorizationInvalid));
+            }
             let page = self.fetch_page(account, &page_url, grant).await?;
             match page.status {
                 200 => {
@@ -197,7 +327,15 @@ impl Core {
                     // hold the account guard and the read permits for its whole closure.
                     let article = tokio::task::spawn_blocking(move || {
                         let html = String::from_utf8_lossy(&page.body);
-                        crate::article_markdown::convert(&html).context(codes::ARTICLE_UNAVAILABLE)
+                        crate::article_markdown::convert(&html).map_err(|err| {
+                            let reason = match err {
+                                ArticleParseError::BodyMissing => {
+                                    ArticleUnavailableReason::BodyMissing
+                                }
+                                ArticleParseError::BodyEmpty => ArticleUnavailableReason::BodyEmpty,
+                            };
+                            unavailable(reason)
+                        })
                     })
                     .await
                     .context("article conversion stopped")??;
@@ -206,10 +344,10 @@ impl Core {
                 301 | 302 | 303 | 307 | 308 => {
                     target = redirect_target(&page_url, page.location.as_deref())?;
                 }
-                _ => bail!(codes::ARTICLE_UNAVAILABLE),
+                status => return Err(anyhow::Error::new(ArticleUnavailable::http_status(status))),
             }
         }
-        bail!(codes::ARTICLE_UNAVAILABLE)
+        Err(unavailable(ArticleUnavailableReason::TooManyRedirects))
     }
 
     /// The address of the message's own link card. A Channels card, a quoted card and a
@@ -303,7 +441,8 @@ impl Core {
             if refused {
                 error.context(codes::ARTICLE_UPSTREAM_REJECTED)
             } else if error.chain().any(|cause| cause.is::<WebReplyInvalid>()) {
-                error.context(codes::ARTICLE_UNAVAILABLE)
+                // Discard the underlying reply error so wire or address details never escape.
+                unavailable(ArticleUnavailableReason::AuthorizationInvalid)
             } else {
                 error
             }
@@ -339,8 +478,21 @@ impl Core {
                 max_response_bytes: MAX_PAGE_BYTES,
             })
             .await
-            // The transport's error can name the authorized address, so it is not kept.
-            .map_err(|_| anyhow::anyhow!(codes::ARTICLE_UNAVAILABLE))?;
+            // The transport's error can name the authorized address or headers, so it is
+            // mapped to a closed factual reason and discarded.
+            .map_err(|error| {
+                let reason = match find_transport_error(&error) {
+                    Some(TransportError::DestinationNotAllowed) => {
+                        ArticleUnavailableReason::DestinationNotAllowed
+                    }
+                    Some(TransportError::Timeout) => ArticleUnavailableReason::Timeout,
+                    Some(TransportError::ResponseTooLarge) => {
+                        ArticleUnavailableReason::ResponseTooLarge
+                    }
+                    _ => ArticleUnavailableReason::FetchFailed,
+                };
+                unavailable(reason)
+            })?;
         Ok(Page {
             status: response.status,
             location: response.header("location").map(str::to_owned),
@@ -373,6 +525,7 @@ fn message_article(url: String, page: ArticlePage) -> MessageArticle {
             .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
             .map(|time| time.to_rfc3339()),
         markdown: page.markdown,
+        media: page.media,
     }
 }
 

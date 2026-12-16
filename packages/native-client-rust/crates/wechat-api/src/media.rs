@@ -10,7 +10,10 @@ fn validate_upload_chunk(current: usize, next: usize) -> ApiResult<()> {
         .checked_add(next)
         .is_none_or(|n| n > MAX_SOURCE_BYTES)
     {
-        return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, "upload_too_large"));
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "upload_too_large",
+        ));
     }
     Ok(())
 }
@@ -96,7 +99,7 @@ async fn repair_writeback(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "media")?;
     if !(1..=100).contains(&input.limit) {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "invalid_media_repair_limit",
         ));
@@ -116,13 +119,13 @@ async fn upload(
     while let Some(mut field) = form
         .next_field()
         .await
-        .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_upload"))?
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_upload"))?
     {
         if file.is_some() || field.name() != Some("file") {
             if let Some(stored) = file.take() {
                 let _ = media.discard_upload(&stored.id).await;
             }
-            return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_upload"));
+            return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_upload"));
         }
         let name = field.file_name().unwrap_or("attachment").to_owned();
         let mime = field
@@ -162,7 +165,7 @@ async fn upload(
                         let _ = sender
                             .send(Err(std::io::Error::other("upload_interrupted")))
                             .await;
-                        return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_upload"));
+                        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_upload"));
                     }
                 }
             }
@@ -177,7 +180,7 @@ async fn upload(
         }
         file = Some(stored?);
     }
-    let source = file.ok_or(ApiError(StatusCode::BAD_REQUEST, "file_required"))?;
+    let source = file.ok_or(ApiError::new(StatusCode::BAD_REQUEST, "file_required"))?;
     Ok((
         StatusCode::CREATED,
         Json(serde_json::to_value(source).map_err(anyhow::Error::from)?),
@@ -214,7 +217,7 @@ async fn image(
         "original" => wechat_profile::ImageQuality::Original,
         "standard" => wechat_profile::ImageQuality::Standard,
         "thumbnail" => wechat_profile::ImageQuality::Thumbnail,
-        _ => return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_quality")),
+        _ => return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_quality")),
     };
     let media = app
         .core
@@ -264,7 +267,7 @@ async fn assets_batch(
             .iter()
             .any(|id| id.is_empty() || id.len() > 8192)
     {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request"));
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"));
     }
     let rows = app.core.media(&a).assets(input.message_ids).await?;
     let items = rows
@@ -276,11 +279,11 @@ async fn assets_batch(
                 error: None,
             },
             Err(error) => {
-                let ApiError(_, code) = ApiError::from(error);
+                let error = ApiError::from(error);
                 contracts::NativeMediaBatchItem {
                     message_id,
                     assets: Vec::new(),
-                    error: Some(code.into()),
+                    error: Some(error.code.into()),
                 }
             }
         })
@@ -297,7 +300,7 @@ async fn transfer(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "media")?;
     if id != input.message_id {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "message_identity_mismatch",
         ));
@@ -326,7 +329,7 @@ async fn item_transfer(
 ) -> ApiResult<(StatusCode, Json<wechat_core::media_types::MediaJob>)> {
     c.require(Some(&a), "media")?;
     if id != input.message_id {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "message_identity_mismatch",
         ));
@@ -390,7 +393,7 @@ async fn retry_job(
         .and_then(|Json(request)| request.reuse_completed_upload)
         .unwrap_or(false);
     if reuse {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "completed_upload_retry_route_required",
         ));
@@ -405,7 +408,7 @@ async fn retry_completed_upload(
 ) -> ApiResult<(StatusCode, Json<wechat_core::media_types::MediaJob>)> {
     c.require(Some(&a), "send")?;
     if request.reuse_completed_upload != Some(true) {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "completed_upload_retry_opt_in_required",
         ));
@@ -589,7 +592,7 @@ fn stream_response(
         .header("content-length", length)
         .status(status)
         .body(body)
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response"))
+        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response"))
 }
 /// A response body read from `body` on a blocking thread, at most a few steps
 /// ahead of the client. A read error ends the body with an error, which cuts
@@ -682,7 +685,7 @@ fn content_response(
     response
         .status(status)
         .body(axum::body::Body::from(body))
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response"))
+        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response"))
 }
 /// Which bytes of a media asset to return.
 #[derive(
@@ -736,14 +739,14 @@ pub(super) async fn send(
     c.require(Some(&a), "send")?;
     let key = super::idempotency_key(&headers)?;
     if input.get("quote").is_some() && input.get("kind").is_some_and(|v| v != "text") {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request"));
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"));
     }
     if input.get("kind").is_some_and(|v| v == "contact_card") {
         let request: wechat_core::ContactCardSendRequest = serde_json::from_value(input)
-            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"))?;
         request
             .validate()
-            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_contact_card_request"))?;
+            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_contact_card_request"))?;
         return Ok((
             StatusCode::ACCEPTED,
             Json(
@@ -757,10 +760,10 @@ pub(super) async fn send(
         .is_some_and(|v| v == "share" || v == "music")
     {
         let request: wechat_core::ShareSendRequest = serde_json::from_value(input)
-            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"))?;
         request
             .validate()
-            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_share_request"))?;
+            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_share_request"))?;
         return Ok((
             StatusCode::ACCEPTED,
             Json(
@@ -771,7 +774,7 @@ pub(super) async fn send(
     }
     if input.get("kind").is_some_and(|v| v == "group_note") {
         let request: wechat_core::GroupNoteSendRequest = serde_json::from_value(input)
-            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"))?;
         // Joining reads the note's newest copy from the profile.
         c.require(Some(&a), "read")?;
         return Ok((
@@ -784,10 +787,10 @@ pub(super) async fn send(
     }
     if input.get("kind").is_some_and(|v| v == "pat") {
         let request: wechat_core::PatSendRequest = serde_json::from_value(input)
-            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"))?;
         request
             .validate()
-            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_pat_request"))?;
+            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_pat_request"))?;
         let intent = app.core.send_pat(&a, key, request).await?;
         return Ok((
             StatusCode::ACCEPTED,
@@ -796,7 +799,7 @@ pub(super) async fn send(
     }
     if input.get("kind").is_some_and(|v| v == "sticker") {
         let request: wechat_core::StickerSendRequest = serde_json::from_value(input)
-            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"))?;
         let job = app.core.stickers(&a)?.send(key, request).await?;
         return Ok((
             StatusCode::ACCEPTED,
@@ -805,7 +808,7 @@ pub(super) async fn send(
     }
     if input.get("kind").is_some_and(|v| v == "media_batch") {
         let request: wechat_core::MediaBatchSendRequest = serde_json::from_value(input)
-            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"))?;
         let (core, key) = (app.core.clone(), key.to_owned());
         let job = super::work(move || core.send_media_batch(&a, &key, request)).await?;
         return Ok((
@@ -815,7 +818,7 @@ pub(super) async fn send(
     }
     if input.get("kind").is_some_and(|v| v != "text") {
         let request: MediaSendRequest = serde_json::from_value(input)
-            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"))?;
         return Ok((
             StatusCode::ACCEPTED,
             Json(
@@ -829,13 +832,16 @@ pub(super) async fn send(
         object.remove("kind");
     }
     let request: TextSend = serde_json::from_value(input)
-        .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"))?;
     if let Some(mentions) = &request.mentions {
         mentions
             .validate()
-            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_mentions"))?;
+            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_mentions"))?;
         if !request.thread_id.ends_with("@chatroom") {
-            return Err(ApiError(StatusCode::BAD_REQUEST, "mentions_require_group"));
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "mentions_require_group",
+            ));
         }
     }
     let send = if let Some(reference) = request.quote {

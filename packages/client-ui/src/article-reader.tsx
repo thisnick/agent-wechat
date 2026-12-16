@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ArrowUpRight, Check, Copy } from "lucide-react";
-import type { MessageArticle, NativeMessage } from "@agent-wechat/shared";
+import type { ArticleMedia, MessageArticle, NativeMessage } from "@agent-wechat/shared";
 import { webAddress } from "./article-markdown.ts";
 import { ArticleMarkdown } from "./article-markdown-view.tsx";
 import { type ArticleProblem, ArticleReader, type ArticleSource } from "./article-reader.ts";
@@ -142,11 +142,51 @@ export function ArticleReaderDialog(props: ArticleReaderDialogProps) {
   );
 }
 
+function mediaKindLabel(item: ArticleMedia): string {
+  switch (item.kind) {
+    case "image":
+      return t("articleReader.mediaImage");
+    case "video":
+      return t("articleReader.mediaVideo");
+    case "audio":
+      return t("articleReader.mediaAudio");
+  }
+}
+
+function ArticleMediaList({ media }: { media: ArticleMedia[] }) {
+  return (
+    <div className="article-body">
+      <p>{t("articleReader.mediaOnly")}</p>
+      <ul>
+        {media.map((item, index) => {
+          const href = item.url ? webAddress(item.url) : null;
+          const detail = item.title?.trim() || item.alt?.trim() || "";
+          const kind = mediaKindLabel(item);
+          const label = detail ? `${kind}: ${detail}` : kind;
+          return (
+            <li key={`${item.kind}-${item.sourceKind}-${item.url ?? item.mediaId ?? index}`}>
+              {href ? (
+                <a href={href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+                  {emojiText(label)}
+                </a>
+              ) : (
+                <span>{emojiText(label)}</span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 function ArticleContent({ article, title }: { article: MessageArticle; title: string }) {
   const published = publishedOn(article.publishedAt);
   const accountName = article.accountName?.trim() || "";
   const author = article.author?.trim() || "";
   const byline = [accountName, author && author !== accountName ? author : ""].filter(Boolean);
+  const hasMarkdown = article.markdown.trim().length > 0;
+  const media = article.media ?? [];
   return (
     <div className="article-scroll">
       <article className="article-page">
@@ -159,7 +199,15 @@ function ArticleContent({ article, title }: { article: MessageArticle; title: st
             {published && <time dateTime={article.publishedAt}>{published}</time>}
           </p>
         )}
-        <ArticleMarkdown markdown={article.markdown} />
+        {hasMarkdown ? (
+          <ArticleMarkdown markdown={article.markdown} />
+        ) : media.length > 0 ? (
+          <ArticleMediaList media={media} />
+        ) : (
+          <div className="article-body">
+            <p>{t("articleReader.unavailable")}</p>
+          </div>
+        )}
       </article>
     </div>
   );

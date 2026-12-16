@@ -181,7 +181,7 @@ async fn by_key(
         .contact_account(&a)
         .mutation_by_key(&q.key)
         .await?
-        .ok_or(ApiError(StatusCode::NOT_FOUND, "not_found"))?;
+        .ok_or(ApiError::new(StatusCode::NOT_FOUND, "not_found"))?;
     checked::<contracts::NativeOperation>(serde_json::to_value(op).map_err(anyhow::Error::from)?)
 }
 
