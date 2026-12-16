@@ -76,9 +76,19 @@ impl CdnClient {
         let (position, total) = state.progress_snapshot();
         progress(position, total)?;
         let (path, fields) = state.build_request(&self.config, 1);
+        let requested_end = state.requested_end();
         let reply = session
             .post(path, &fields, || progress(position, total))
-            .await?;
+            .await
+            .map_err(|error| {
+                wrap_download_post_error(
+                    error,
+                    state.position,
+                    state.total,
+                    requested_end,
+                    state.video_selected_response,
+                )
+            })?;
         let (count, _) = state.accept_reply_plaintext(1, &reply)?;
         let (position, total) = state.progress_snapshot();
         progress(position, total)?;

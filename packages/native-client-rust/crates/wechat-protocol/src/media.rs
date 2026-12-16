@@ -56,6 +56,12 @@ pub use link_thumbnail::*;
 #[path = "channels_video.rs"]
 mod channels_video;
 pub use channels_video::*;
+#[path = "cdn_download_failure.rs"]
+mod cdn_download_failure;
+pub use cdn_download_failure::*;
+#[cfg(test)]
+#[path = "cdn_download_failure_tests.rs"]
+mod cdn_download_failure_tests;
 #[path = "cdn_range.rs"]
 mod cdn_range;
 pub use cdn_range::*;
@@ -615,11 +621,22 @@ impl fmt::Display for UnreadableCdnReply {
 
 impl std::error::Error for UnreadableCdnReply {}
 
+#[derive(Clone, Copy, Debug)]
+struct CdnReplyTooLarge;
+
+impl fmt::Display for CdnReplyTooLarge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("CDN reply exceeds limit")
+    }
+}
+
+impl std::error::Error for CdnReplyTooLarge {}
+
 /// Decode a CDN reply body that arrived with HTTP 200.
 fn decode_cdn_reply(raw: &[u8]) -> std::result::Result<CdnFields, PostAttemptError> {
     if raw.len() > MAX_CDN_BODY {
-        return Err(PostAttemptError::Fatal(anyhow::anyhow!(
-            "CDN reply exceeds limit"
+        return Err(PostAttemptError::Fatal(anyhow::Error::new(
+            CdnReplyTooLarge,
         )));
     }
     if raw.is_empty() {
@@ -1326,9 +1343,19 @@ impl CdnClient {
         let (position, total) = state.progress_snapshot();
         progress(position, total)?;
         let (path, fields) = state.build_request(&self.config, 1);
+        let requested_end = state.requested_end();
         let reply = session
             .post(path, &fields, || progress(position, total))
-            .await?;
+            .await
+            .map_err(|error| {
+                wrap_download_post_error(
+                    error,
+                    state.position,
+                    state.total,
+                    requested_end,
+                    state.video_selected_response,
+                )
+            })?;
         let (count, mut done) = state.accept_reply_plaintext(1, &reply)?;
         if count > 0 {
             sink.write_all(&state.plain[..count]).await?;
@@ -1466,13 +1493,27 @@ impl CdnClient {
                                     session.mark_ip_success(job.ip_index);
                                     ready.insert(job.start, (job.seq, job.requested_end, reply));
                                 }
-                                Err(PostAttemptError::Fatal(error)) => return Err(error),
+                                Err(PostAttemptError::Fatal(error)) => {
+                                    return Err(wrap_download_post_error(
+                                        error,
+                                        job.start,
+                                        state.total,
+                                        job.requested_end,
+                                        state.video_selected_response,
+                                    ));
+                                }
                                 Err(PostAttemptError::Retryable {
                                     error,
                                     prefer_failover,
                                 }) => {
                                     let Some(delay) = session.backoff(job.attempt) else {
-                                        return Err(error);
+                                        return Err(wrap_download_post_error(
+                                            error,
+                                            job.start,
+                                            state.total,
+                                            job.requested_end,
+                                            state.video_selected_response,
+                                        ));
                                     };
                                     job.ip_index = session.choose_retry_ip(
                                         job.ip_index,
@@ -1814,134 +1855,64 @@ impl<'a> DownloadState<'a> {
         reply: &CdnFields,
     ) -> Result<(usize, bool)> {
         let requested_end = self.requested_end();
-        let code = integer(reply, "retcode")?;
+        let code = self.parse_reply_i64(reply, "retcode", requested_end)?;
         ServiceRejected::check_wide(Service::CdnDownload, code)?;
-        let response_digest = reply
-            .get("rawfilemd5")
-            .and_then(|v| std::str::from_utf8(v).ok())
-            .filter(|v| v.len() == 32 && v.bytes().all(|b| b.is_ascii_hexdigit()))
-            .map(|v| v.to_ascii_lowercase());
-        let server_selected = self.descriptor.quality == MediaQuality::Video
-            && !self.descriptor.strict_size
-            && matches!(integer(reply, "istrans").ok(), Some(13 | 999))
-            && integer(reply, "videoformat").ok() == Some(1)
-            && integer(reply, "ver").ok() == Some(0);
-        if server_selected {
-            ensure!(response_digest.is_some(), "media_integrity_failed");
-            validate_large_video_reply_fields(reply)?;
-            if reply.contains_key("rawfilesize") {
-                let size = u64::try_from(integer(reply, "rawfilesize")?)?;
-                ensure!(
-                    size > 0
-                        && size <= self.plaintext_limit as u64
-                        && self
-                            .video_response_bytes
-                            .is_none_or(|previous| previous == size),
-                    "Invalid video response size"
-                );
-                self.video_response_bytes = Some(size);
-            }
-            for key in [
-                "retrysec",
-                "isretry",
-                "isoverload",
-                "isgetcdn",
-                "backsrcnum",
-                "rsppicformat",
-            ] {
-                ensure!(
-                    !reply.contains_key(key)
-                        || (integer(reply, key)? == 0
-                            || (key == "backsrcnum" && matches!(integer(reply, key)?, 0..=2))),
-                    "Unsupported server_selected-video control: {key}"
-                );
-            }
-            ensure!(
-                !reply.contains_key("substituteftype")
-                    || matches!(integer(reply, "substituteftype")?, 0 | 4 | 9),
-                "Unsupported server_selected-video representation"
-            );
-        }
-        if self.descriptor.quality == MediaQuality::Video {
-            ensure!(
-                self.video_selected_response
-                    .is_none_or(|v| v == server_selected),
-                "CDN representation changed during transfer"
-            );
-            self.video_selected_response = Some(server_selected);
-            if let Some(value) = response_digest {
-                ensure!(
-                    self.video_response_md5.as_ref().is_none_or(|v| v == &value),
-                    "CDN representation changed during transfer"
-                );
-                self.video_response_md5 = Some(value);
-            } else if server_selected {
-                anyhow::bail!("media_integrity_failed");
-            }
-        }
+        let video = self.validate_video_selection_reply(reply, requested_end)?;
+        let server_selected = video.server_selected;
         if self.strict_transfer || reply.contains_key("seq") {
-            ensure!(
-                integer(reply, "seq")? == i64::from(sequence),
-                "CDN download reply sequence mismatch"
-            );
+            let actual_seq = self.parse_reply_i64(reply, "seq", requested_end)?;
+            if actual_seq != i64::from(sequence) {
+                let mut f = self
+                    .failure_from_reply(
+                        CdnDownloadFailureCause::SequenceMismatch,
+                        requested_end,
+                        reply,
+                    )
+                    .with_field("seq")
+                    .with_actual(Some(actual_seq));
+                if self.descriptor.quality == MediaQuality::Video {
+                    f.reply_server_selected = Some(server_selected);
+                }
+                return Err(f.into());
+            }
         }
         if self.large {
             validate_large_download_reply(reply, self.descriptor, &mut self.server_md5)?;
         } else if self.large_video && !server_selected {
             validate_large_video_download_reply(reply, self.descriptor, &mut self.server_md5)?;
         }
-        let start = usize::try_from(integer(reply, "rangestart")?)?;
-        let end = usize::try_from(integer(reply, "rangeend")?)?;
-        let size = usize::try_from(integer(reply, "totalsize")?)?;
-        let data = reply
-            .get("filedata")
-            .ok_or_else(|| anyhow::anyhow!("Missing CDN payload"))?;
-        ensure!(
-            start == self.position
-                && !data.is_empty()
-                && size > 0
-                && size <= self.ciphertext_limit
-                && (server_selected
-                    || self
-                        .expected_ciphertext
-                        .is_none_or(|expected| expected == size))
-                && size >= self.position
-                && data.len() <= size - self.position
-                && end <= requested_end
-                && (!self.strict_transfer
-                    || server_selected
-                    || data.len() == (size - self.position).min(self.chunk_bytes))
-                && (self.total == 0 || self.total == size)
-                && end == start + data.len() - 1,
-            "Inconsistent CDN range response"
-        );
-        self.total = size;
-        self.position += data.len();
+        let (size, data) = self.validate_range_reply(reply, requested_end, server_selected)?;
+        let rep = self.validate_representation_fields(reply, requested_end, server_selected)?;
         self.plain.resize(data.len() + 16, 0);
         let count = self.decryptor.update(data, &mut self.plain)?;
         self.plaintext_bytes += count;
-        ensure!(
-            self.plaintext_bytes <= self.plaintext_limit,
-            "Decoded CDN body too large"
-        );
+        if self.plaintext_bytes > self.plaintext_limit {
+            let mut f = self.failure_from_reply(
+                CdnDownloadFailureCause::PlaintextLimitExceeded,
+                requested_end,
+                reply,
+            );
+            if self.descriptor.quality == MediaQuality::Video {
+                f.reply_server_selected = Some(server_selected);
+            }
+            return Err(f.into());
+        }
         self.record_plaintext_prefix(count);
         self.plaintext_md5.update(&self.plain[..count])?;
         self.plaintext_sha256.update(&self.plain[..count])?;
-        if !self.large {
-            for (key, target) in [
-                ("substituteftype", &mut self.substituted_filetype),
-                ("rsppicformat", &mut self.picture_format),
-            ] {
-                if reply.contains_key(key) {
-                    let value = u32::try_from(integer(reply, key)?)?;
-                    ensure!(
-                        target.is_none_or(|previous| previous == value),
-                        "CDN representation changed during transfer"
-                    );
-                    *target = Some(value);
-                }
+        if self.descriptor.quality == MediaQuality::Video {
+            self.video_selected_response = Some(server_selected);
+            if let Some(md5) = video.response_md5 {
+                self.video_response_md5 = Some(md5);
+            }
+            if let Some(bytes) = video.response_bytes {
+                self.video_response_bytes = Some(bytes);
             }
         }
+        self.substituted_filetype = rep.substituted_filetype;
+        self.picture_format = rep.picture_format;
+        self.total = size;
+        self.position += data.len();
         if self.observe_video {
             self.video_reply.observe(reply);
         }
@@ -1949,21 +1920,23 @@ impl<'a> DownloadState<'a> {
     }
 
     fn finalize_plaintext(&mut self) -> Result<usize> {
-        ensure!(
-            self.total > 0 && self.position == self.total,
-            "CDN transfer did not finish within bound"
-        );
-        ensure!(
-            self.total.is_multiple_of(16) && self.total <= MAX_LARGE_FILE_BYTES + 16,
-            "Invalid CDN ciphertext"
-        );
+        if self.total == 0
+            || self.position != self.total
+            || !self.total.is_multiple_of(16)
+            || self.total > MAX_LARGE_FILE_BYTES + 16
+        {
+            return Err(self
+                .failure_at_finalize(CdnDownloadFailureCause::TransferIncomplete)
+                .into());
+        }
         self.plain.resize(32, 0);
         let count = self.decryptor.finalize(&mut self.plain)?;
         self.plaintext_bytes += count;
-        ensure!(
-            self.plaintext_bytes <= self.plaintext_limit,
-            "Decoded CDN body too large"
-        );
+        if self.plaintext_bytes > self.plaintext_limit {
+            return Err(self
+                .failure_at_finalize(CdnDownloadFailureCause::PlaintextLimitExceeded)
+                .into());
+        }
         self.record_plaintext_prefix(count);
         self.plaintext_md5.update(&self.plain[..count])?;
         self.plaintext_sha256.update(&self.plain[..count])?;

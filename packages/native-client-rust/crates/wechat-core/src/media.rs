@@ -2150,39 +2150,6 @@ fn channels_download_failure(error: &anyhow::Error) -> Option<serde_json::Value>
         "decodedBox": facts.decoded_box,
     }))
 }
-fn cdn_download_failure(error: &anyhow::Error) -> Option<serde_json::Value> {
-    use wechat_protocol::media::{LargeFileDownloadError, SourceEvidence};
-    if let Some(mismatch) = video_representation_mismatch(error) {
-        let evidence = |value: Option<SourceEvidence>| {
-            value.map(|value| {
-                json!({
-                    "matchesAdvertised": value.matches_advertised,
-                    "matchesDelivered": value.matches_delivered,
-                })
-            })
-        };
-        return Some(json!({
-            "kind": "video_representation_mismatch",
-            "advertisedBytes": mismatch.advertised_bytes,
-            "deliveredBytes": mismatch.delivered_bytes,
-            "advertisedDigestMatches": mismatch.advertised_digest_matches,
-            "substituteftype": mismatch.substituted_filetype,
-            "istrans": mismatch.istrans,
-            "videoformat": mismatch.videoformat,
-            "rawfilesize": evidence(mismatch.rawfilesize),
-            "rawfilemd5": evidence(mismatch.rawfilemd5),
-        }));
-    }
-    let failure = error
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<LargeFileDownloadError>())?;
-    Some(match failure {
-        LargeFileDownloadError::UnknownField => json!({"kind":"unknown_field"}),
-        LargeFileDownloadError::FixedControlMismatch { control, actual } => {
-            json!({"kind":"fixed_control_mismatch","field":control.field_name(),"actual":actual})
-        }
-    })
-}
 /// Where a large-file CDN upload stopped: request, block, attempts, server
 /// retries and a fixed cause. No server text, addresses, keys or file data.
 fn cdn_upload_failure(error: &anyhow::Error) -> Option<serde_json::Value> {
@@ -2339,8 +2306,8 @@ fn profile_failure_diagnostic(error: &anyhow::Error) -> Option<serde_json::Value
 
 #[path = "media_error_codes.rs"]
 mod error_codes;
-use error_codes::classified_chain_codes;
 pub(crate) use error_codes::classify_error;
+use error_codes::{cdn_download_failure, classified_chain_codes};
 fn validate_destination(value: &str) -> Result<()> {
     ensure!(
         !value.is_empty()
@@ -2368,7 +2335,7 @@ fn received_video_variant(
 ) -> Option<MediaVariant> {
     let ordinary = media
         .substituted_filetype
-        .is_none_or(|v| v == quality.filetype());
+        .is_none_or(|v| v == 0 || v == quality.filetype());
     let observed_normal = kind == MediaKind::Video
         && variant == MediaVariant::Normal
         && quality == MediaQuality::Video
@@ -3151,6 +3118,9 @@ pub(crate) fn video_thumbnail_file(
 #[cfg(test)]
 #[path = "media_concurrency_tests.rs"]
 mod concurrency_tests;
+#[cfg(test)]
+#[path = "media_download_failure_tests.rs"]
+mod download_failure_tests;
 #[cfg(test)]
 #[path = "media_plan_compaction_tests.rs"]
 mod plan_compaction_tests;
