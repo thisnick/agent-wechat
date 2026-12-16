@@ -1,7 +1,7 @@
 ---
 title: 保存与发送表情
 description: 保存自己的表情，发送“我的表情”或官方表情包中的表情，并导出表情包。
-sourceHash: "de2ad0e740b6"
+sourceHash: "e0ccfe15d888"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -77,7 +77,7 @@ wx stickers send STICKER_ID --to CONTACT_ID
 wx stickers send STICKER_ID --pack PACK_ID --to CONTACT_ID
 ```
 
-省略 `--pack` 即从我的表情发送。添加 `--idempotency-key` 可在超时后安全地重新发送。
+省略 `--pack` 即从我的表情发送。添加 `--quote-message-id` 和 `--quote-server-id` 可将表情作为对聊天中某条已保存消息的回复发送。添加 `--idempotency-key` 可在超时后安全地重新发送。
 
 </TabItem>
 <TabItem label="HTTP API">
@@ -91,7 +91,7 @@ curl -X POST "$BASE/v1/accounts/$ACCOUNT/sends" \
        "source":{"kind":"saved","stickerId":"STICKER_ID"}}'
 ```
 
-使用 `"kind":"pack"` 并附带 `packId`，即可从已添加的表情包发送。
+使用 `"kind":"pack"` 并附带 `packId`，即可从已添加的表情包发送。添加 `"quote":{"messageId":"MESSAGE_ID","serverId":"SERVER_ID"}`（需要 `read` 和 `send` 权限范围），即可回复聊天中的已保存消息。
 
 </TabItem>
 </Tabs>
