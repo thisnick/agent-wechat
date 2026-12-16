@@ -42,6 +42,12 @@ wx accounts disconnect | - | Disconnect the selected account while keeping its s
 wx accounts get | - | Show one account by ID or alias, or the selected account
 wx accounts get <ID> | position 1 | Account ID or alias from wx accounts list; omit for the selected account
 wx accounts list | - | List accounts on the selected server
+wx accounts prepare-avatar | - | Prepare a private JPEG locally for inspection, without changing an account
+wx accounts prepare-avatar --edge | takes <EDGE>, default 2048 | MISSING HELP
+wx accounts prepare-avatar --fit | takes <FIT> | For non-square inputs choose pad, center, top, bottom, left, right or X,Y,SIZE
+wx accounts prepare-avatar --max-kib | takes <MAX_KIB>, default 256 | MISSING HELP
+wx accounts prepare-avatar --output | required, takes <OUTPUT> | MISSING HELP
+wx accounts prepare-avatar <FILE> | position 1, required | MISSING HELP
 wx accounts remove | - | Remove a signed-out profile from the hub, retaining its local files
 wx accounts remove --confirm | required, takes <CONFIRM> | Repeat the exact account ID to confirm removal
 wx accounts remove <ID> | position 1, required | Account ID from wx accounts list
@@ -49,7 +55,8 @@ wx accounts select | - | Save the default account for the selected named server
 wx accounts select <ID> | position 1, required | Account ID or alias from wx accounts list
 wx accounts set-avatar | - | Update the signed-in account's profile picture (admin)
 wx accounts set-avatar --confirm | required, takes <CONFIRM> | Repeat the selected account ID to confirm a real profile change
-wx accounts set-avatar <FILE> | position 1, required | Private square JPEG file, up to 256 KiB and 2048 pixels
+wx accounts set-avatar --fit | takes <FIT> | For non-square inputs choose pad, center, top, bottom, left, right or X,Y,SIZE
+wx accounts set-avatar <FILE> | position 1, required | Private input file. Non-JPEG inputs are converted to a still JPEG on white
 wx accounts settings | - | Read or update this account's hub-side automatic download policy
 wx accounts settings --auto-download-max-mb | takes <AUTO_DOWNLOAD_MAX_MB> | Maximum automatic download size in MiB (0 keeps thumbnails and voice automatic)
 wx accounts status | - | Show authentication and connection state for the selected account
