@@ -2,7 +2,7 @@
 # Run `pnpm interfaces` after changing the crate. Format: ITEM | SIGNATURE | DOC SUMMARY
 const wechat_media::DEFAULT_VIDEO_STICKER_EDGE | u32 | Longest edge of stickers made from video when the caller sets none.
 const wechat_media::DEFAULT_VIDEO_STICKER_FPS | u32 | Frame rate of stickers made from video when the caller sets none.
-const wechat_media::MAX_AVATAR_EDGE | u32 | Maximum width or height in pixels for a prepared profile avatar (matches Android's `uploadhdheadimg` preparation ceiling).
+const wechat_media::MAX_AVATAR_EDGE | u32 | Longest prepared avatar edge. Local policy based on successful 2560 px uploads.
 const wechat_media::MAX_COVER_EDGE | u32 | Maximum width or height in pixels for a prepared Moments cover image.
 const wechat_media::MAX_COVER_THUMB_EDGE | u32 | Maximum width or height in pixels for the companion Moments cover preview image (`media[0]`, whose URL WeChat stores as `SnsBGImgID`).
 const wechat_media::MAX_FILE_BYTES | usize | Native ordinary-file plaintext limit, shared by transport and local storage.

@@ -12,7 +12,7 @@ type CropMode = "avatar" | "cover";
 type NaturalSize = { width: number; height: number };
 
 const STAGE_SIZE = {
-  avatar: { width: 220, height: 220, outW: 640, outH: 640 },
+  avatar: { width: 220, height: 220, outW: 2560, outH: 2560 },
   cover: { width: 400, height: 225, outW: 1280, outH: 720 },
 } as const;
 
@@ -130,12 +130,14 @@ export function ImageCropDialog({
     setUploading(true);
     setError("");
     try {
+      // Zoom narrows the selected source area. Do not enlarge a small crop.
+      const edge = Math.max(1, Math.floor(Math.min(natural.width, natural.height) / zoom));
       const blob = await renderCroppedImage(img, {
         format: usePng ? "image/png" : "image/jpeg",
         stageWidth: stageW,
         stageHeight: stageH,
-        outputWidth: stageSpec.outW,
-        outputHeight: stageSpec.outH,
+        outputWidth: mode === "avatar" ? Math.min(edge, stageSpec.outW) : stageSpec.outW,
+        outputHeight: mode === "avatar" ? Math.min(edge, stageSpec.outH) : stageSpec.outH,
         zoom,
         panX: pan.x,
         panY: pan.y,

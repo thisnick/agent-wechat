@@ -9,9 +9,8 @@ use std::io::Cursor;
 
 /// Maximum accepted raw input bytes for an avatar or Moments cover upload (10 MiB).
 pub const MAX_PROFILE_IMAGE_INPUT_BYTES: usize = 10 * 1024 * 1024;
-/// Maximum width or height in pixels for a prepared profile avatar (matches
-/// Android's `uploadhdheadimg` preparation ceiling).
-pub const MAX_AVATAR_EDGE: u32 = 1440;
+/// Longest prepared avatar edge. Local policy based on successful 2560 px uploads.
+pub const MAX_AVATAR_EDGE: u32 = 2560;
 /// Maximum width or height in pixels for a prepared Moments cover image.
 pub const MAX_COVER_EDGE: u32 = 1440;
 /// Maximum width or height in pixels for the companion Moments cover preview
@@ -225,9 +224,12 @@ mod tests {
         let decoded = image::load_from_memory(&prepared.bytes).unwrap().to_rgb8();
         assert_eq!(decoded.get_pixel(0, 0).0, [255, 255, 255]);
 
-        let oversized = make_png(2000, 1000, 255);
+        let original = make_png(2000, 1000, 255);
+        let unchanged = prepare_avatar_image(&original).unwrap();
+        assert_eq!((unchanged.width, unchanged.height), (2000, 1000));
+        let oversized = make_png(3000, 1500, 255);
         let scaled = prepare_avatar_image(&oversized).unwrap();
-        assert_eq!((scaled.width, scaled.height), (1440, 720));
+        assert_eq!((scaled.width, scaled.height), (2560, 1280));
     }
 
     #[test]
