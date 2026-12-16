@@ -3526,14 +3526,15 @@ export type NativeUploadRelease = {
 released: boolean, };
 export type QuoteSendReference = {
 /**
- * ID of the saved message to quote, copied from `id` on the message.
+ * ID of the saved message to quote, copied from `id` on the message. Optional when
+ * `serverId` is given.
  */
-messageId: string,
+messageId?: string,
 /**
- * The quoted message's `serverId`, copied as a string. The request is refused if it does not
- * match the saved message.
+ * Exact server ID of the quoted message, copied as a string from `serverId`. Optional when
+ * `messageId` is given; when both are given, the request is refused if they do not match.
  */
-serverId: string, };
+serverId?: string, };
 export type TextMentionPosition = {
 /**
  * UTF-16 offset in the text where the mention starts, at the `@` character.

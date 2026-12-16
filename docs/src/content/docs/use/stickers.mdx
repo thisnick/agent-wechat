@@ -93,7 +93,7 @@ wx stickers send STICKER_ID --to CONTACT_ID
 wx stickers send STICKER_ID --pack PACK_ID --to CONTACT_ID
 ```
 
-Omit `--pack` to send from Saved. Add `--quote-message-id` and `--quote-server-id` to send the sticker as a reply to a saved message in the chat. Add `--idempotency-key` to resend safely after a timeout.
+Omit `--pack` to send from Saved. Add `--quote-message-id`, `--quote-server-id`, or both (for a cross-check) to send the sticker as a reply to a saved message in the chat. Add `--idempotency-key` to resend safely after a timeout.
 
 </TabItem>
 <TabItem label="HTTP API">
@@ -107,7 +107,7 @@ curl -X POST "$BASE/v1/accounts/$ACCOUNT/sends" \
        "source":{"kind":"saved","stickerId":"STICKER_ID"}}'
 ```
 
-Use `"kind":"pack"` with a `packId` to send from an added pack. Add `"quote":{"messageId":"MESSAGE_ID","serverId":"SERVER_ID"}` (requires `read` and `send` scope) to reply to a saved message in the chat.
+Use `"kind":"pack"` with a `packId` to send from an added pack. Add `"quote"` with `messageId`, `serverId`, or both (giving both adds a cross-check; requires `read` and `send` scope) to reply to a saved message in the chat.
 
 </TabItem>
 </Tabs>

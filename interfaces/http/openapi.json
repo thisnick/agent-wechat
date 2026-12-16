@@ -11019,21 +11019,23 @@
       },
       "QuoteSendReference": {
         "additionalProperties": false,
-        "description": "Identifies the saved message that a text, image, video, media-batch or sticker reply quotes.\nThe daemon reads the original itself, so callers never supply its content.",
+        "description": "Identifies the saved message that a text, image, video, voice, media-batch or sticker reply\nquotes, by its stored `messageId`, its `serverId`, or both. Supplying both adds a cross-check\nthat the saved message still has that server ID. The daemon reads the original itself, so\ncallers never supply its content.",
         "properties": {
           "messageId": {
-            "description": "ID of the saved message to quote, copied from `id` on the message.",
-            "type": "string"
+            "description": "ID of the saved message to quote, copied from `id` on the message. Optional when\n`serverId` is given.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "serverId": {
-            "description": "The quoted message's `serverId`, copied as a string. The request is refused if it does not\nmatch the saved message.",
-            "type": "string"
+            "description": "Exact server ID of the quoted message, copied as a string from `serverId`. Optional when\n`messageId` is given; when both are given, the request is refused if they do not match.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
-        "required": [
-          "messageId",
-          "serverId"
-        ],
         "type": "object"
       },
       "RedPacketClaimRecord": {

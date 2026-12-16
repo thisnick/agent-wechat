@@ -11,11 +11,12 @@ pub struct StickerSendArgs {
     /// Intended contact or chat identity.
     #[arg(long)]
     pub to: String,
-    /// Reply to a stored message in this chat; also supply its exact server ID.
-    #[arg(long, requires = "quote_server_id")]
+    /// Stored message ID to reply to; give this, --quote-server-id, or both to cross-check.
+    #[arg(long)]
     pub quote_message_id: Option<String>,
-    /// Exact server ID of the quoted message; use it with --quote-message-id.
-    #[arg(long, requires = "quote_message_id")]
+    /// Exact server ID of the message to reply to; give this, --quote-message-id, or both to
+    /// cross-check.
+    #[arg(long)]
     pub quote_server_id: Option<String>,
     #[command(flatten)]
     pub job: StickerJobOptions,
@@ -70,14 +71,14 @@ mod tests {
     }
 
     #[test]
-    fn sticker_send_accepts_optional_quote_pair_and_builds_request_body() {
+    fn sticker_send_accepts_optional_quote_ids_and_builds_request_body() {
         let plain = parse(&["0123456789abcdef0123456789abcdef", "--to", "peer"]).unwrap();
         let plain_body = sticker_send_body(&plain).unwrap();
         assert_eq!(plain_body["kind"], "sticker");
         assert_eq!(plain_body["threadId"], "peer");
         assert!(plain_body.get("quote").is_none());
 
-        let quoted = parse(&[
+        let quoted_both = parse(&[
             "0123456789abcdef0123456789abcdef",
             "--pack",
             "pack-1",
@@ -89,7 +90,7 @@ mod tests {
             "9000000000000000101",
         ])
         .unwrap();
-        let quoted_body = sticker_send_body(&quoted).unwrap();
+        let quoted_body = sticker_send_body(&quoted_both).unwrap();
         assert_eq!(quoted_body["source"]["kind"], "pack");
         assert_eq!(quoted_body["source"]["packId"], "pack-1");
         assert_eq!(
@@ -97,21 +98,50 @@ mod tests {
             json!({"messageId": "msg_1", "serverId": "9000000000000000101"})
         );
 
-        assert!(parse(&[
+        let quoted_msg_only = parse(&[
             "0123456789abcdef0123456789abcdef",
             "--to",
             "peer",
             "--quote-message-id",
             "msg_1",
         ])
-        .is_err());
-        assert!(parse(&[
+        .unwrap();
+        let msg_only_body = sticker_send_body(&quoted_msg_only).unwrap();
+        assert_eq!(msg_only_body["quote"], json!({"messageId": "msg_1"}));
+        assert!(msg_only_body["quote"].get("serverId").is_none());
+
+        let quoted_srv_only = parse(&[
             "0123456789abcdef0123456789abcdef",
             "--to",
             "peer",
             "--quote-server-id",
-            "42",
+            "9000000000000000101",
         ])
-        .is_err());
+        .unwrap();
+        let srv_only_body = sticker_send_body(&quoted_srv_only).unwrap();
+        assert_eq!(
+            srv_only_body["quote"],
+            json!({"serverId": "9000000000000000101"})
+        );
+        assert!(srv_only_body["quote"].get("messageId").is_none());
+
+        let bad_msg = parse(&[
+            "0123456789abcdef0123456789abcdef",
+            "--to",
+            "peer",
+            "--quote-message-id",
+            "",
+        ])
+        .unwrap();
+        assert!(sticker_send_body(&bad_msg).is_err());
+        let bad_srv = parse(&[
+            "0123456789abcdef0123456789abcdef",
+            "--to",
+            "peer",
+            "--quote-server-id",
+            "0",
+        ])
+        .unwrap();
+        assert!(sticker_send_body(&bad_srv).is_err());
     }
 }

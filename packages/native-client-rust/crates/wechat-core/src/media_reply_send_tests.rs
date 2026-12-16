@@ -427,8 +427,8 @@ fn seed_message_with_source(
     )
     .unwrap();
     QuoteSendReference {
-        message_id: crate::message_id(&projected.source_id).unwrap(),
-        server_id: server_id.into(),
+        message_id: Some(crate::message_id(&projected.source_id).unwrap()),
+        server_id: Some(server_id.into()),
     }
 }
 
@@ -1108,7 +1108,7 @@ async fn media_reply_refuses_unsupported_kinds_and_invalid_or_recalled_targets()
         "refuse-zero-svrid",
         QuoteSendReference {
             message_id: target.message_id.clone(),
-            server_id: "0".into(),
+            server_id: Some("0".into()),
         },
     );
     assert!(codes::INVALID_QUOTE_REFERENCE.is_in(&err), "{err:#}");
@@ -1118,7 +1118,7 @@ async fn media_reply_refuses_unsupported_kinds_and_invalid_or_recalled_targets()
         "refuse-wrong-svrid",
         QuoteSendReference {
             message_id: target.message_id.clone(),
-            server_id: "9999999999999999999".into(),
+            server_id: Some("9999999999999999999".into()),
         },
     );
     assert!(codes::QUOTE_TARGET_MISMATCH.is_in(&err), "{err:#}");
@@ -1137,8 +1137,8 @@ async fn media_reply_refuses_unsupported_kinds_and_invalid_or_recalled_targets()
     let err = send_photo_with(
         "refuse-missing",
         QuoteSendReference {
-            message_id: missing_id,
-            server_id: QUOTED_SERVER_ID.into(),
+            message_id: Some(missing_id),
+            server_id: Some(QUOTED_SERVER_ID.into()),
         },
     );
     assert!(codes::QUOTE_TARGET_UNAVAILABLE.is_in(&err), "{err:#}");
@@ -1484,5 +1484,7 @@ async fn media_reply_refuses_announcement_and_invalid_create_time() {
     assert!(codes::QUOTE_CONTENT_UNAVAILABLE.is_in(&err), "{err:#}");
 }
 
+#[path = "quote_reference_tests.rs"]
+mod quote_reference_tests;
 #[path = "media_voice_reply_tests.rs"]
 mod voice_reply_tests;

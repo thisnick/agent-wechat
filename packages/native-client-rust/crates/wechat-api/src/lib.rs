@@ -2027,7 +2027,7 @@ mod tests {
         for invalid in [
             json!({"messageId":"source","serverId":42}),
             json!({"messageId":"source","serverId":"42","content":"untrusted"}),
-            json!({"messageId":"source"}),
+            json!({}),
         ] {
             let mut body = quoted.clone();
             body["quote"] = invalid;

@@ -366,7 +366,7 @@ async fn voice_reply_refuses_invalid_recalled_wrong_thread_and_system_targets() 
         "voice-refuse-zero",
         QuoteSendReference {
             message_id: target.message_id.clone(),
-            server_id: "0".into(),
+            server_id: Some("0".into()),
         },
     );
     assert!(codes::INVALID_QUOTE_REFERENCE.is_in(&err), "{err:#}");
@@ -375,7 +375,7 @@ async fn voice_reply_refuses_invalid_recalled_wrong_thread_and_system_targets() 
         "voice-refuse-mismatch",
         QuoteSendReference {
             message_id: target.message_id,
-            server_id: "9000000000000000999".into(),
+            server_id: Some("9000000000000000999".into()),
         },
     );
     assert!(codes::QUOTE_TARGET_MISMATCH.is_in(&err), "{err:#}");
@@ -392,8 +392,8 @@ async fn voice_reply_refuses_invalid_recalled_wrong_thread_and_system_targets() 
     let err = send_voice_with(
         "voice-refuse-missing",
         QuoteSendReference {
-            message_id: missing_id,
-            server_id: QUOTED_SERVER_ID.into(),
+            message_id: Some(missing_id),
+            server_id: Some(QUOTED_SERVER_ID.into()),
         },
     );
     assert!(codes::QUOTE_TARGET_UNAVAILABLE.is_in(&err), "{err:#}");

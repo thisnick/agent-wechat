@@ -212,12 +212,20 @@ mod tests {
         assert_eq!(unquoted, expected_legacy);
 
         let q1 = wechat_core::QuoteSendReference {
-            message_id: "msg_1".into(),
-            server_id: "1001".into(),
+            message_id: Some("msg_1".into()),
+            server_id: Some("1001".into()),
         };
         let q2 = wechat_core::QuoteSendReference {
-            message_id: "msg_2".into(),
-            server_id: "1002".into(),
+            message_id: Some("msg_2".into()),
+            server_id: Some("1002".into()),
+        };
+        let q_msg_only = wechat_core::QuoteSendReference {
+            message_id: Some("msg_1".into()),
+            server_id: None,
+        };
+        let q_srv_only = wechat_core::QuoteSendReference {
+            message_id: None,
+            server_id: Some("1001".into()),
         };
         let quoted_1 = batch_identity_hash(
             false,
@@ -228,6 +236,23 @@ mod tests {
             Some(&q1),
         )
         .unwrap();
+        let legacy_quoted = json!({
+            "asSet": false,
+            "videoQuality": VideoSendQuality::Normal,
+            "imageQuality": Option::<wechat_core::ImageSendQuality>::None,
+            "items": [["image", "aaa"], ["video", "bbb"]],
+            "quote": {"messageId": "msg_1", "serverId": "1001"},
+        });
+        let expected_quoted = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&legacy_quoted).unwrap())
+        );
+        assert_eq!(
+            expected_quoted,
+            "5aa99df3f7257028bafb4c55ffdbcd996aacf1e2f2ff8b51a76fc6115237b241"
+        );
+        assert_eq!(quoted_1, expected_quoted);
+
         let quoted_2 = batch_identity_hash(
             false,
             VideoSendQuality::Normal,
@@ -237,7 +262,56 @@ mod tests {
             Some(&q2),
         )
         .unwrap();
+        let quoted_msg = batch_identity_hash(
+            false,
+            VideoSendQuality::Normal,
+            None,
+            &items,
+            &hashes,
+            Some(&q_msg_only),
+        )
+        .unwrap();
+        let quoted_srv = batch_identity_hash(
+            false,
+            VideoSendQuality::Normal,
+            None,
+            &items,
+            &hashes,
+            Some(&q_srv_only),
+        )
+        .unwrap();
+        let expected_msg = format!(
+            "{:x}",
+            Sha256::digest(
+                serde_json::to_vec(&json!({
+                    "asSet": false,
+                    "videoQuality": VideoSendQuality::Normal,
+                    "imageQuality": Option::<wechat_core::ImageSendQuality>::None,
+                    "items": [["image", "aaa"], ["video", "bbb"]],
+                    "quote": {"messageId": "msg_1"},
+                }))
+                .unwrap()
+            )
+        );
+        let expected_srv = format!(
+            "{:x}",
+            Sha256::digest(
+                serde_json::to_vec(&json!({
+                    "asSet": false,
+                    "videoQuality": VideoSendQuality::Normal,
+                    "imageQuality": Option::<wechat_core::ImageSendQuality>::None,
+                    "items": [["image", "aaa"], ["video", "bbb"]],
+                    "quote": {"serverId": "1001"},
+                }))
+                .unwrap()
+            )
+        );
+        assert_eq!(quoted_msg, expected_msg);
+        assert_eq!(quoted_srv, expected_srv);
         assert_ne!(quoted_1, unquoted);
         assert_ne!(quoted_1, quoted_2);
+        assert_ne!(quoted_msg, quoted_1);
+        assert_ne!(quoted_srv, quoted_1);
+        assert_ne!(quoted_msg, quoted_srv);
     }
 }

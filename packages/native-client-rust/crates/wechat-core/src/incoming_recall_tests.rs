@@ -82,8 +82,8 @@ fn application_text_share_keeps_raw_content_and_roundtrips_quotes_until_recalled
         assert_eq!(core.message("one", id).unwrap()["body"], before["body"]);
     }
     let target = crate::QuoteSendReference {
-        message_id: id.into(),
-        server_id: "123".into(),
+        message_id: Some(id.into()),
+        server_id: Some("123".into()),
     };
     let resolved = core.resolve_quote("one", "peer", "Reply", &target, "synthetic_self");
     let carrier = if subtype == 74 {

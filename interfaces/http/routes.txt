@@ -107,8 +107,8 @@ request MediaBatchSendRequest.items[].thumbnailSourceId | string, nullable | ID 
 request MediaBatchSendRequest.items[].videoQuality | string, nullable, values normal|original | How to send a video, `normal` by default or `original`. Only valid for videos.
 request MediaBatchSendRequest.kind | string, required, values media_batch | Must be `media_batch`.
 request MediaBatchSendRequest.quote | object, nullable, rejects unknown fields | Reply to an earlier saved message in the same chat. Only the first item carries the reply reference, as in the official client.
-request MediaBatchSendRequest.quote.messageId | string, required | ID of the saved message to quote, copied from `id` on the message.
-request MediaBatchSendRequest.quote.serverId | string, required | The quoted message's `serverId`, copied as a string. The request is refused if it does not match the saved message.
+request MediaBatchSendRequest.quote.messageId | string, nullable | ID of the saved message to quote, copied from `id` on the message. Optional when `serverId` is given.
+request MediaBatchSendRequest.quote.serverId | string, nullable | Exact server ID of the quoted message, copied as a string from `serverId`. Optional when `messageId` is given; when both are given, the request is refused if they do not match.
 request MediaBatchSendRequest.threadId | string, required | ID of the chat to send to.
 request MediaQuery | object, rejects unknown fields | Options for fetching a saved image.
 request MediaQuery.quality | string, nullable | `best` (the default), `original`, `standard` or `thumbnail`.
@@ -118,8 +118,8 @@ request MediaSendRequest.imageQuality | string, nullable, values standard|origin
 request MediaSendRequest.kind | string, required, values image|file|video|voice|sticker | What to send. Stickers cannot be sent.
 request MediaSendRequest.playSeconds | integer, nullable, min 0, format uint32 | Length of a video in seconds, from 1 to 3600. Optional, because the daemon measures the video itself.
 request MediaSendRequest.quote | object, nullable, rejects unknown fields | Reply to an earlier saved message in the same chat. Valid for image, video and voice sends.
-request MediaSendRequest.quote.messageId | string, required | ID of the saved message to quote, copied from `id` on the message.
-request MediaSendRequest.quote.serverId | string, required | The quoted message's `serverId`, copied as a string. The request is refused if it does not match the saved message.
+request MediaSendRequest.quote.messageId | string, nullable | ID of the saved message to quote, copied from `id` on the message. Optional when `serverId` is given.
+request MediaSendRequest.quote.serverId | string, nullable | Exact server ID of the quoted message, copied as a string from `serverId`. Optional when `messageId` is given; when both are given, the request is refused if they do not match.
 request MediaSendRequest.sourceId | string, required | ID of the uploaded source to send, as returned by the upload route.
 request MediaSendRequest.standardSourceId | string, nullable | ID of an uploaded JPEG to use as the standard-size copy of an image instead of generating one. Only valid for image sends.
 request MediaSendRequest.threadId | string, required | ID of the chat to send to.
@@ -344,8 +344,8 @@ request NativeTextSendRequest.mentions.positions[].index | integer, required, mi
 request NativeTextSendRequest.mentions.positions[].start | integer, required, min 0, format uint32 | UTF-16 offset in the text where the mention starts, at the `@` character.
 request NativeTextSendRequest.mentions.userIds | array of string | IDs of the members to mention, at most 128 and without repeats. Leave out when `all` is true.
 request NativeTextSendRequest.quote | object, nullable, rejects unknown fields | The saved message this text replies to. The token also needs the `read` scope.
-request NativeTextSendRequest.quote.messageId | string, required | ID of the saved message to quote, copied from `id` on the message.
-request NativeTextSendRequest.quote.serverId | string, required | The quoted message's `serverId`, copied as a string. The request is refused if it does not match the saved message.
+request NativeTextSendRequest.quote.messageId | string, nullable | ID of the saved message to quote, copied from `id` on the message. Optional when `serverId` is given.
+request NativeTextSendRequest.quote.serverId | string, nullable | Exact server ID of the quoted message, copied as a string from `serverId`. Optional when `messageId` is given; when both are given, the request is refused if they do not match.
 request NativeTextSendRequest.text | string, required | The message text. A quote reply can hold up to 16 KiB and other text up to 64 KiB, including mention names.
 request NativeTextSendRequest.threadId | string, required | ID of the chat to send to.
 request NativeThreadFoldRequest | object, rejects unknown fields | Request to fold a chat into "Minimized Groups" or take it out.
@@ -429,8 +429,8 @@ request StickerPreparationRequest.trim.startMs | integer, required, min 0, forma
 request StickerSendRequest | object, rejects unknown fields | Send one prepared or existing sticker through an asynchronous idempotent job.
 request StickerSendRequest.kind | string, required, values sticker | Must be `sticker`.
 request StickerSendRequest.quote | object, nullable, rejects unknown fields | Reply to an earlier saved message in the same chat.
-request StickerSendRequest.quote.messageId | string, required | ID of the saved message to quote, copied from `id` on the message.
-request StickerSendRequest.quote.serverId | string, required | The quoted message's `serverId`, copied as a string. The request is refused if it does not match the saved message.
+request StickerSendRequest.quote.messageId | string, nullable | ID of the saved message to quote, copied from `id` on the message. Optional when `serverId` is given.
+request StickerSendRequest.quote.serverId | string, nullable | Exact server ID of the quoted message, copied as a string from `serverId`. Optional when `messageId` is given; when both are given, the request is refused if they do not match.
 request StickerSendRequest.source | object, required | Stable source selection, revalidated before submission.
 request StickerSendRequest.source.kind | string, required, values saved|pack|prepared | saved: Existing member of the account's Saved collection; pack: Existing member of an account-added official pack; prepared: Validated temporary output; sending does not save it to Saved
 request StickerSendRequest.source.packId | string, required, when kind pack | Official product identity.

@@ -71,19 +71,19 @@ The token needs `send` scope, and no `Idempotency-Key` is needed. Refresh every 
 <Tabs syncKey="client">
 <TabItem label="CLI">
 
-1. Copy the `id` and `serverId` of the message you're replying to:
+1. Copy `id`, `serverId`, or both from the message you're replying to:
 
    ```bash
    wx messages list CHAT_ID --json
    ```
 
-2. Send the reply with both quote flags (works with `--text`, `--image`, `--video`, `--voice` and multi-item photo/video sends):
+2. Send the reply with `--quote-message-id`, `--quote-server-id`, or both (giving both adds a cross-check that the saved message still has that server ID). Works with `--text`, `--image`, `--video`, `--voice` and multi-item photo/video sends:
 
    ```bash
    wx messages send CHAT_ID --text "Agreed" \
-     --quote-message-id MESSAGE_ID --quote-server-id SERVER_ID --detach
+     --quote-message-id MESSAGE_ID --detach
    wx messages send CHAT_ID --image ./photo.jpg \
-     --quote-message-id MESSAGE_ID --quote-server-id SERVER_ID --wait 3600
+     --quote-server-id SERVER_ID --wait 3600
    wx messages send CHAT_ID --voice ./note.wav \
      --quote-message-id MESSAGE_ID --quote-server-id SERVER_ID --wait 300
    ```
@@ -93,7 +93,7 @@ The token needs `send` scope, and no `Idempotency-Key` is needed. Refresh every 
 </TabItem>
 <TabItem label="HTTP API">
 
-Copy `id` and `serverId` from `GET /threads/{id}/messages`, then send them in a `quote` object on `text`, `image`, `video`, `voice`, `media_batch` or `sticker` sends:
+Copy `id`, `serverId`, or both from `GET /threads/{id}/messages`, then pass `messageId`, `serverId`, or both in a `quote` object on `text`, `image`, `video`, `voice`, `media_batch` or `sticker` sends (giving both adds a cross-check):
 
 ```bash
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
