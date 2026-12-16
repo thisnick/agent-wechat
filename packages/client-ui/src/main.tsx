@@ -51,8 +51,10 @@ import "./style.css";
 import "./primitives/spinner.css";
 import "./onboarding.css";
 import "./client.css";
+import "./chat-font-size.css";
 import "./thread-folding.css";
 import "./calls/calls.css";
+import "./chat-font-size.ts";
 import { CallStage } from "./calls/call-stage.tsx";
 import { CallWorkspaceChrome } from "./calls/call-workspace.tsx";
 import { clampSplitChatWidth, readSavedSplitWidth } from "./calls/call-layout.ts";
@@ -634,6 +636,19 @@ function Chats({
     view.name === "favorite" ||
     view.name === "favorite-new" ||
     section === "moments";
+  const [narrowViewport, setNarrowViewport] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 720px)").matches : false,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(max-width: 720px)");
+    const update = () => setNarrowViewport(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  const canPeekChat =
+    section === "chats" && (!narrowViewport || mobile) && (!callStageOpen || callSplitActive) && Boolean(state.selected) && state.messages.length > 0;
   const details = view.name === "info";
   const settings = route.name === "settings";
   useEffect(() => {
@@ -1294,6 +1309,7 @@ function Chats({
           focusTroubleshoot={focusTroubleshoot}
           initialSection={settingsInitialSection}
           supportIssueUrl={supportIssueUrl}
+          canPeekChat={canPeekChat}
         />
       )}
       {supportPrompt.visible && supportPrompt.step && (

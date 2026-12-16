@@ -562,6 +562,21 @@ test("Guardrail: primitives/dialog.tsx stays domain-agnostic and dialog.css defi
   assert.match(css, /dialog\.ui-dialog:not\(\[open\]\)\s*\{\s*display:\s*none;/);
   assert.match(css, /dialog\.ui-dialog::backdrop\s*\{/);
   assert.match(css, /\.dark\s+dialog\.ui-dialog::backdrop\s*\{/);
+  assert.match(css, /dialog\.ui-dialog\.ui-dialog--peeking::backdrop\s*\{/);
   assert.match(css, /@media \(max-width:\s*640px\)/);
   assert.match(css, /@media \(prefers-reduced-motion:\s*reduce\)/);
+});
+
+test("Dialog: peeking prop toggles ui-dialog--peeking class", async () => {
+  const harness = createDialogHarness();
+  try {
+    await harness.render(createElement(Dialog, { open: true, onClose: () => {}, title: "Settings", peeking: false }, "Body"));
+    const dialog = harness.findDialog();
+    assert.ok(!dialog.getAttribute("class")?.includes("ui-dialog--peeking"));
+
+    await harness.render(createElement(Dialog, { open: true, onClose: () => {}, title: "Settings", peeking: true }, "Body"));
+    assert.ok(dialog.getAttribute("class")?.includes("ui-dialog--peeking"));
+  } finally {
+    await harness.unmount();
+  }
 });

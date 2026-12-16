@@ -42,6 +42,11 @@ export interface DialogProps {
    * Defaults to `true`.
    */
   padded?: boolean;
+  /**
+   * Yields the dialog surface and clears its backdrop so the page behind can be previewed live
+   * (for example while dragging a display slider). Defaults to `false`.
+   */
+  peeking?: boolean;
   /** Optional element ref focused immediately after `showModal()` opens the dialog. */
   initialFocusRef?: RefObject<HTMLElement | null>;
   /** Restores focus to the previously active element on unmount. Defaults to `true`. */
@@ -74,6 +79,7 @@ export function Dialog({
   closeOnBackdrop = true,
   size = "md",
   padded = true,
+  peeking = false,
   initialFocusRef,
   restoreFocus = true,
   ref,
@@ -136,7 +142,7 @@ export function Dialog({
     };
   }, []);
 
-  const classes = `ui-dialog ui-dialog--${size}${padded ? "" : " ui-dialog--flush"}${className ? ` ${className}` : ""}`;
+  const classes = `ui-dialog ui-dialog--${size}${padded ? "" : " ui-dialog--flush"}${peeking ? " ui-dialog--peeking" : ""}${className ? ` ${className}` : ""}`;
 
   return createPortal(
     <dialog

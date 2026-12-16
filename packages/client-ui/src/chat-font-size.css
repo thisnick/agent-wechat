@@ -1,0 +1,233 @@
+/* Adjustable chat typography tokens and conversation-scoped overrides.
+ * Imported after style.css, onboarding.css, and client.css so default values
+ * match origin/main pixel-for-pixel while non-default levels scale smoothly.
+ */
+:root {
+  --chat-font-size: 13px;
+  --chat-line-height: 1.65;
+  --chat-quote-size: 12px;
+  --chat-quote-author-size: 11px;
+  --chat-meta-size: 10px;
+  --chat-meta-scale: 1;
+  --chat-time-size: 9px;
+  --chat-system-size: 11px;
+  --chat-card-title-size: 14px;
+  --chat-card-sub-size: 12px;
+  --chat-card-foot-size: 11px;
+  --chat-card-amount-size: 16px;
+  --chat-card-memo-size: 12.5px;
+  --chat-history-text-size: 14px;
+  --chat-bubble-max: 470px;
+}
+
+:root[data-chat-font-size="small"] {
+  --chat-font-size: 12px;
+  --chat-line-height: 1.6;
+  --chat-quote-size: 11px;
+  --chat-quote-author-size: 10.5px;
+  --chat-meta-size: 10px;
+  --chat-meta-scale: 1;
+  --chat-time-size: 9px;
+  --chat-system-size: 10.5px;
+  --chat-card-title-size: 13px;
+  --chat-card-sub-size: 11px;
+  --chat-card-foot-size: 10.5px;
+  --chat-card-amount-size: 15px;
+  --chat-card-memo-size: 11.5px;
+  --chat-history-text-size: 13px;
+  --chat-bubble-max: 455px;
+}
+
+:root[data-chat-font-size="medium"] {
+  --chat-font-size: 14px;
+  --chat-line-height: 1.62;
+  --chat-quote-size: 13px;
+  --chat-quote-author-size: 11.5px;
+  --chat-meta-size: 11px;
+  --chat-meta-scale: 1.1;
+  --chat-time-size: 9.5px;
+  --chat-system-size: 12px;
+  --chat-card-title-size: 15px;
+  --chat-card-sub-size: 13px;
+  --chat-card-foot-size: 11.5px;
+  --chat-card-amount-size: 17px;
+  --chat-card-memo-size: 13.5px;
+  --chat-history-text-size: 15px;
+  --chat-bubble-max: 490px;
+}
+
+:root[data-chat-font-size="large"] {
+  --chat-font-size: 16px;
+  --chat-line-height: 1.6;
+  --chat-quote-size: 14px;
+  --chat-quote-author-size: 12.5px;
+  --chat-meta-size: 12px;
+  --chat-meta-scale: 1.2;
+  --chat-time-size: 10px;
+  --chat-system-size: 13px;
+  --chat-card-title-size: 17px;
+  --chat-card-sub-size: 14px;
+  --chat-card-foot-size: 12px;
+  --chat-card-amount-size: 19px;
+  --chat-card-memo-size: 15px;
+  --chat-history-text-size: 17px;
+  --chat-bubble-max: 520px;
+}
+
+:root[data-chat-font-size="xlarge"] {
+  --chat-font-size: 18px;
+  --chat-line-height: 1.56;
+  --chat-quote-size: 15.5px;
+  --chat-quote-author-size: 13.5px;
+  --chat-meta-size: 13px;
+  --chat-meta-scale: 1.3;
+  --chat-time-size: 11px;
+  --chat-system-size: 14px;
+  --chat-card-title-size: 19px;
+  --chat-card-sub-size: 15.5px;
+  --chat-card-foot-size: 13px;
+  --chat-card-amount-size: 21px;
+  --chat-card-memo-size: 17px;
+  --chat-history-text-size: 19px;
+  --chat-bubble-max: 550px;
+}
+
+:root[data-chat-font-size="xxlarge"] {
+  --chat-font-size: 20px;
+  --chat-line-height: 1.52;
+  --chat-quote-size: 17px;
+  --chat-quote-author-size: 14.5px;
+  --chat-meta-size: 14px;
+  --chat-meta-scale: 1.4;
+  --chat-time-size: 11.5px;
+  --chat-system-size: 15px;
+  --chat-card-title-size: 21px;
+  --chat-card-sub-size: 17px;
+  --chat-card-foot-size: 14px;
+  --chat-card-amount-size: 23px;
+  --chat-card-memo-size: 19px;
+  --chat-history-text-size: 21px;
+  --chat-bubble-max: 580px;
+}
+
+/* Conversation messages & bubbles (direct, group, and in-chat search results). */
+.messages .message-body {
+  max-width: min(85%, var(--chat-bubble-max));
+}
+
+.messages .message:not(.own) > .avatar,
+.messages .message:not(.own) > .message-avatar-btn {
+  margin-top: calc(13px * var(--chat-meta-scale) + 7px);
+}
+
+.messages .message-meta,
+.messages .date-label {
+  font-size: var(--chat-meta-size);
+}
+
+.messages .message-meta time,
+.messages .message-time {
+  font-size: var(--chat-time-size);
+}
+
+.messages .bubble:not(.summary-card):not(.channels-video-card) {
+  font-size: var(--chat-font-size);
+  line-height: var(--chat-line-height);
+}
+
+.messages .message.system-notice,
+.messages .recall-notice {
+  font-size: var(--chat-system-size);
+}
+
+.messages .unsupported-message,
+.messages .quote-preview {
+  font-size: var(--chat-quote-size);
+}
+
+.messages .quote-preview strong,
+.messages .pending-quote,
+.messages .message-context {
+  font-size: var(--chat-quote-author-size);
+}
+
+/* In-chat attachment, group note, link, location, and summary cards. */
+.messages .attachment-file strong {
+  font-size: var(--chat-font-size);
+}
+
+.messages .attachment-file small,
+.messages .media-download-button,
+.messages .group-note-foot,
+.messages .shared-link-source,
+.messages .summary-card-head,
+.messages .summary-card-foot,
+.messages .summary-notice-kicker,
+.messages .location-label,
+.messages .location-open-label,
+.messages .location-coordinates {
+  font-size: var(--chat-card-foot-size);
+}
+
+.messages .shared-link-copy strong,
+.messages .summary-card-title,
+.messages .summary-notice .summary-card-stack > span:not(.summary-notice-kicker),
+.messages .location-copy strong {
+  font-size: var(--chat-card-title-size);
+}
+
+.messages .shared-link-description,
+.messages .summary-card-sub,
+.messages .location-copy > span,
+.messages .chat-history-card-line {
+  font-size: var(--chat-card-sub-size);
+}
+
+.messages .compact-link-card .shared-link-copy strong {
+  font-size: var(--chat-quote-size);
+}
+
+.messages .shared-link-read {
+  font-size: var(--chat-font-size);
+}
+
+.messages .summary-card-amount {
+  font-size: var(--chat-card-amount-size);
+}
+
+.messages .summary-card-memo {
+  font-size: var(--chat-card-memo-size);
+}
+
+.messages .location-footnote {
+  font-size: var(--chat-meta-size);
+}
+
+/* Forwarded chat history viewer dialog. */
+.chat-history-dialog .chat-history-text {
+  font-size: var(--chat-history-text-size);
+}
+
+.chat-history-dialog .chat-history-item-meta {
+  font-size: var(--chat-card-sub-size);
+}
+
+/* Chat composer input & reply bar. */
+.composer textarea,
+.composer .mention-editor {
+  font-size: var(--chat-font-size);
+}
+
+.composer .reply-source {
+  font-size: var(--chat-quote-author-size);
+}
+
+@media (max-width: 720px) {
+  .messages .message-body {
+    max-width: 85%;
+  }
+
+  .composer .mention-editor {
+    font-size: max(16px, var(--chat-font-size));
+  }
+}

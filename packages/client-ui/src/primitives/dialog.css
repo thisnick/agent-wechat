@@ -11,6 +11,10 @@ dialog.ui-dialog {
   background: var(--surface);
   color: var(--ink);
   box-shadow: 0 24px 64px rgba(15, 16, 20, 0.24);
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease;
 }
 
 .dark dialog.ui-dialog {
@@ -24,10 +28,26 @@ dialog.ui-dialog:not([open]) {
 dialog.ui-dialog::backdrop {
   background: rgba(15, 16, 20, 0.44);
   backdrop-filter: blur(3px);
+  transition:
+    background-color 180ms ease,
+    backdrop-filter 180ms ease;
 }
 
 .dark dialog.ui-dialog::backdrop {
   background: rgba(0, 0, 0, 0.62);
+}
+
+dialog.ui-dialog.ui-dialog--peeking,
+.dark dialog.ui-dialog.ui-dialog--peeking {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+dialog.ui-dialog.ui-dialog--peeking::backdrop,
+.dark dialog.ui-dialog.ui-dialog--peeking::backdrop {
+  background: transparent;
+  backdrop-filter: none;
 }
 
 .ui-dialog.ui-dialog--sm {
