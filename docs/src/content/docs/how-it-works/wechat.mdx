@@ -76,7 +76,7 @@ Clients only see the HTTP API and its events. Each decides what to do with a mes
 - **Your own code** can do the same through the [HTTP API](/api/overview/).
 
 <Aside title="Good to know">
-- **Some WeChat updates are kept but not shown.** Notices the daemon can't use, such as updates to your own profile or message types it doesn't support, are stored separately. The daemon applies everything it can first, so a chat-open notice still clears unread state. The rest doesn't hold up later messages.
+- **Some WeChat updates are kept but not shown.** Notices the daemon can't use, such as status notifications with no local effect or message types it doesn't support, are stored separately. The daemon applies everything it can first, so a chat-open notice still clears unread state. The rest doesn't hold up later messages.
 - **Follow-up work runs in the background.** A group change, a sticker sync notice or a contact change the daemon can't place is acknowledged at once. The daemon then refreshes the group, re-syncs stickers or looks the contact up separately, so none of them holds up later messages.
 - **Messages you send from your phone also arrive.** They show up as outgoing messages from your own WeChat ID. Bots and clients that reply to messages should skip them.
 - **Recalls arrive as changes.** The stored message becomes "[Message recalled]" and clients receive a recall event. See [Message types](/how-it-works/message-types/#recalls).

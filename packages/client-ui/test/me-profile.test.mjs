@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { NativeApiError } from "@agent-wechat/shared";
+import { AvatarCache } from "../src/avatar-cache.ts";
 import {
   coverOffsetPercent,
   formatProfileRegion,
@@ -70,4 +71,54 @@ test("avatar crops keep PNG unless the canvas output exceeds 10 MiB", async (t) 
   oversized = true;
   assert.equal((await renderCroppedImage(image, options)).type, "image/jpeg");
   assert.deepEqual(formats, ["image/png", "image/png", "image/jpeg"]);
+});
+
+test("AvatarCache.revalidateOwn fetches via ownAvatar, handles unset, and never calls refreshAvatar", async () => {
+  let ownAvatarCalls = 0;
+  let refreshCalls = 0;
+  let mode = "ok";
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+  const client = {
+    async avatar() {
+      return { bytes: png.buffer.slice(0), contentType: "image/png" };
+    },
+    async ownAvatar() {
+      ownAvatarCalls++;
+      if (mode === "unset") throw new NativeApiError(404, "own_avatar_not_set", "own_avatar_not_set");
+      if (mode === "transient") throw new NativeApiError(502, "upstream_failed", "upstream_failed");
+      return { bytes: png.buffer.slice(0), contentType: "image/png", etag: `"rev-${ownAvatarCalls}"` };
+    },
+    async refreshAvatar() {
+      refreshCalls++;
+      return { id: "op-1", state: "running" };
+    },
+  };
+
+  const cache = new AvatarCache(client);
+  try {
+    await cache.load("acc", "wxid_self");
+    const initialUrl = cache.get("acc", "wxid_self");
+    assert.ok(initialUrl.startsWith("blob:"));
+
+    // Remote sync own-avatar update refreshes directly via /profile/avatar without GetContact.
+    await cache.revalidateOwn("acc", "wxid_self");
+    assert.equal(ownAvatarCalls, 1);
+    assert.equal(refreshCalls, 0);
+    const updatedUrl = cache.get("acc", "wxid_self");
+    assert.ok(updatedUrl.startsWith("blob:"));
+    assert.notEqual(updatedUrl, initialUrl);
+
+    // Transient failure preserves visible avatar without pinning an hour-long retry cooldown.
+    mode = "transient";
+    await cache.revalidateOwn("acc", "wxid_self");
+    assert.equal(cache.get("acc", "wxid_self"), updatedUrl);
+
+    // Explicitly unset own avatar clears stale cached URL cleanly.
+    mode = "unset";
+    await cache.revalidateOwn("acc", "wxid_self");
+    assert.equal(cache.get("acc", "wxid_self"), "");
+    assert.equal(refreshCalls, 0);
+  } finally {
+    cache.close();
+  }
 });

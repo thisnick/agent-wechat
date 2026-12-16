@@ -20,6 +20,10 @@ use crate::{
 use anyhow::{bail, ensure, Result};
 use serde::{Deserialize, Serialize};
 
+#[path = "own_profile_sync.rs"]
+mod own_profile_sync;
+pub use own_profile_sync::*;
+
 /// CGI number of `getprofile`.
 pub const GET_PROFILE_CGI: u16 = 302;
 /// Path of `getprofile`.
@@ -54,9 +58,6 @@ pub const MAX_PAT_SUFFIX_BYTES: usize = 16;
 /// Maximum UTF-8 byte length of one region component (country, province, city).
 pub const MAX_REGION_PART_BYTES: usize = 64;
 
-/// `ModUserInfo` `BitFlag` set by official clients when updating gender,
-/// region, signature and personal card via oplog opcode 1.
-const MOD_USER_INFO_PERSON_CARD_BITFLAG: u32 = 0x80;
 /// `HeadImgType` for the account's own normal avatar in `uploadhdheadimg`.
 const HEAD_IMG_TYPE_OWN: u32 = 1;
 
@@ -360,14 +361,7 @@ pub fn decode_get_profile(raw: &[u8]) -> Result<OwnProfile> {
     if let Some(ext_raw) = p::optional_data(&fields, 3)? {
         let ext = p::decode(ext_raw)?;
         if let Some(sns_raw) = p::optional_data(&ext, 1)? {
-            let sns = p::decode(sns_raw)?;
-            out.moments = OwnMomentsProfile {
-                sns_flag: optional_u32(&sns, 1)?,
-                sns_bg_img_id: optional_text(&sns, 2)?,
-                sns_bg_object_id: optional_u64(&sns, 3)?,
-                sns_flag_ex: optional_u32(&sns, 4)?,
-                sns_privacy_recent: optional_u32(&sns, 5)?,
-            };
+            out.moments = own_profile_sync::decode_sns_user_info(sns_raw)?;
         }
         out.big_head_img_url = optional_text(&ext, 9)?;
         out.small_head_img_url = optional_text(&ext, 10)?;
@@ -435,7 +429,7 @@ fn encode_single_oplog(op: &OwnProfileOplog) -> Result<(u32, Vec<u8>)> {
                 );
             }
             let payload = p::message(&[
-                p::uint(1, u64::from(MOD_USER_INFO_PERSON_CARD_BITFLAG)),
+                p::uint(1, u64::from(MOD_USER_INFO_BIT_PERSON_CARD)),
                 p::bytes(2, &sk_string("")),
                 p::bytes(3, &sk_string("")),
                 p::uint(4, 0),

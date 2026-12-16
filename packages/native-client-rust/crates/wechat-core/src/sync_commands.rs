@@ -16,6 +16,8 @@ mod chatroom_deletion;
 mod media_groups;
 #[path = "message_commit.rs"]
 mod message_commit;
+#[path = "sync_own_profile.rs"]
+mod own_profile;
 #[path = "sync_upload_notices.rs"]
 mod upload_reconcile;
 

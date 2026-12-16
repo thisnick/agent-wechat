@@ -146,6 +146,9 @@ const wechat_protocol::own_profile::MAX_NICKNAME_BYTES | usize | Maximum UTF-8 b
 const wechat_protocol::own_profile::MAX_PAT_SUFFIX_BYTES | usize | Maximum UTF-8 byte length of a pat suffix ("Tickle").
 const wechat_protocol::own_profile::MAX_REGION_PART_BYTES | usize | Maximum UTF-8 byte length of one region component (country, province, city).
 const wechat_protocol::own_profile::MAX_SIGNATURE_UNITS | usize | Maximum display units for a personal signature ("What's Up": 1 per ASCII scalar, 2 per non-ASCII scalar, matching official clients' 60-unit / 30-CJK ceiling).
+const wechat_protocol::own_profile::MOD_USER_INFO_BIT_ALIAS | u32 | `ModUserInfo` `BitFlag` bit (`0x01`) authorizing an `Alias` update.
+const wechat_protocol::own_profile::MOD_USER_INFO_BIT_NICKNAME | u32 | `ModUserInfo` `BitFlag` bit (`0x02`) authorizing a `NickName` update.
+const wechat_protocol::own_profile::MOD_USER_INFO_BIT_PERSON_CARD | u32 | `ModUserInfo` `BitFlag` bit (`0x80`) authorizing a person-card update (`Sex`, `Signature`, `Country`, `Province`, `City`).
 const wechat_protocol::own_profile::OPLOG_CGI | u16 | CGI number of `oplog`.
 const wechat_protocol::own_profile::OPLOG_PATH | &str | Path of `oplog`.
 const wechat_protocol::own_profile::OWN_QR_CODE_CGI | u16 | CGI number of `getqrcode`.
@@ -1780,6 +1783,21 @@ field wechat_protocol::own_profile::AvatarUploadChunk::data | alloc::vec::Vec<u8
 field wechat_protocol::own_profile::AvatarUploadChunk::md5_hex | alloc::string::String | Lowercase hex MD5 of the complete image payload (`ImgHash` / `FinalImgMd5sum`).
 field wechat_protocol::own_profile::AvatarUploadChunk::start_pos | u32 | Byte offset of `data` (`StartPos`).
 field wechat_protocol::own_profile::AvatarUploadChunk::total_len | u32 | Total encoded image size in bytes (`TotalLen`).
+field wechat_protocol::own_profile::ModUserImgSync::big_head_img_url | alloc::string::String | Full-size avatar URL (`BigHeadImgUrl`, field 5), empty when omitted.
+field wechat_protocol::own_profile::ModUserImgSync::img_len | u32 | Advertised inline image byte length (`ImgLen`, field 2).
+field wechat_protocol::own_profile::ModUserImgSync::img_md5 | alloc::string::String | Avatar hash (`ImgMd5`, field 4), empty when omitted.
+field wechat_protocol::own_profile::ModUserImgSync::img_type | u32 | Image type discriminator (`ImgType`, field 1).
+field wechat_protocol::own_profile::ModUserImgSync::small_head_img_url | alloc::string::String | Thumbnail avatar URL (`SmallHeadImgUrl`, field 6), empty when omitted.
+field wechat_protocol::own_profile::ModUserInfoPersonCard::city | alloc::string::String | City (`City`, field 12), empty when cleared.
+field wechat_protocol::own_profile::ModUserInfoPersonCard::country | alloc::string::String | Country (`Country`, field 38), empty when cleared.
+field wechat_protocol::own_profile::ModUserInfoPersonCard::gender | wechat_protocol::own_profile::OwnProfileGender | Gender (`Sex`, field 10).
+field wechat_protocol::own_profile::ModUserInfoPersonCard::province | alloc::string::String | Province or state (`Province`, field 11), empty when cleared.
+field wechat_protocol::own_profile::ModUserInfoPersonCard::signature | alloc::string::String | Personal signature / "What's Up" (`Signature`, field 13), empty when cleared.
+field wechat_protocol::own_profile::ModUserInfoSync::alias | core::option::Option<alloc::string::String> | Updated custom WeChat ID (field 27) when `BitFlag & 0x01` and wire field 27 are both present.
+field wechat_protocol::own_profile::ModUserInfoSync::bit_flag | u32 | Raw `BitFlag` mask (field 1).
+field wechat_protocol::own_profile::ModUserInfoSync::nickname | core::option::Option<alloc::string::String> | Updated display nickname (field 3) when `BitFlag & 0x02` and a non-empty wire `NickName` are both present.
+field wechat_protocol::own_profile::ModUserInfoSync::person_card | core::option::Option<wechat_protocol::own_profile::own_profile_sync::ModUserInfoPersonCard> | Updated person-card fields when `BitFlag & 0x80` is set.
+field wechat_protocol::own_profile::ModUserInfoSync::username | alloc::string::String | Optional `UserName` (field 2, `SKBuiltinString_t`), empty when omitted.
 field wechat_protocol::own_profile::OwnMomentsProfile::sns_bg_img_id | alloc::string::String | `SnsUserInfo.SnsBGImgID` (field 2): URL of the Moments cover preview.
 field wechat_protocol::own_profile::OwnMomentsProfile::sns_bg_object_id | u64 | `SnsUserInfo.SnsBGObjectID` (field 3): `SnsObject` ID of the Moments cover.
 field wechat_protocol::own_profile::OwnMomentsProfile::sns_flag | u32 | `SnsUserInfo.SnsFlag` (field 1).
@@ -1823,6 +1841,16 @@ field wechat_protocol::own_profile::UploadedAvatar::final_md5 | alloc::string::S
 field wechat_protocol::own_profile::UploadedAvatar::small_head_img_url | alloc::string::String | New thumbnail avatar URL once complete (`SmallHeadImgUrl`, field 6).
 field wechat_protocol::own_profile::UploadedAvatar::start_pos | u32 | Next expected byte offset (`StartPos`, field 3); equals `total_len` when complete.
 field wechat_protocol::own_profile::UploadedAvatar::total_len | u32 | Total expected bytes reported by the server (`TotalLen`, field 2).
+field wechat_protocol::own_profile::UserInfoExtMomentsSync::sns_bg_img_id | core::option::Option<alloc::string::String> | `SnsUserInfo.SnsBGImgID` (field 2) when present on wire (`Some("")` clears).
+field wechat_protocol::own_profile::UserInfoExtMomentsSync::sns_bg_object_id | core::option::Option<u64> | `SnsUserInfo.SnsBGObjectID` (field 3) when present on wire.
+field wechat_protocol::own_profile::UserInfoExtMomentsSync::sns_flag | core::option::Option<u32> | `SnsUserInfo.SnsFlag` (field 1) when present on wire.
+field wechat_protocol::own_profile::UserInfoExtMomentsSync::sns_flag_ex | core::option::Option<u32> | `SnsUserInfo.SnsFlagEx` (field 4) when present on wire.
+field wechat_protocol::own_profile::UserInfoExtMomentsSync::sns_privacy_recent | core::option::Option<u32> | `SnsUserInfo.SnsPrivacyRecent` (field 5) when present on wire.
+field wechat_protocol::own_profile::UserInfoExtSync::big_head_img_url | core::option::Option<alloc::string::String> | Full-size avatar URL (`BigHeadImgUrl`, field 9) when present and non-empty.
+field wechat_protocol::own_profile::UserInfoExtSync::moments | core::option::Option<wechat_protocol::own_profile::own_profile_sync::UserInfoExtMomentsSync> | Moments header metadata (`SnsUserInfo`, field 1) when present on wire.
+field wechat_protocol::own_profile::UserInfoExtSync::pat_suffix | core::option::Option<alloc::string::String> | Pat / "Tickle" suffix (`PatSuffix`, field 38) when present on wire (`Some("")` clears the suffix).
+field wechat_protocol::own_profile::UserInfoExtSync::pat_suffix_version | core::option::Option<u32> | Pat suffix version counter (`PatSuffixVersion`, field 39) when present on wire.
+field wechat_protocol::own_profile::UserInfoExtSync::small_head_img_url | core::option::Option<alloc::string::String> | Thumbnail avatar URL (`SmallHeadImgUrl`, field 10) when present and non-empty.
 field wechat_protocol::pat::SendPatResponse::accepted | bool | Whether the service accepted the pat.
 field wechat_protocol::pat::SendPatResponse::server_message_id | core::option::Option<alloc::string::String> | The pat's server message ID, as unsigned decimal, when present.
 field wechat_protocol::pat::SendPatResponse::service_code | i32 | The service result code; 0 when the pat was accepted.
@@ -3007,9 +3035,12 @@ fn wechat_protocol::own_profile::OwnProfileGender::from_wire | fn(value: u32) ->
 fn wechat_protocol::own_profile::OwnQrCodeStyle::as_wire | fn(self) -> u32 | Wire `Style` constant sent in `GetQRCodeRequest` field 3.
 fn wechat_protocol::own_profile::UploadedAvatar::new | fn(total_len: u32, start_pos: u32, final_md5: alloc::string::String, big_head_img_url: alloc::string::String, small_head_img_url: alloc::string::String) -> Self | Construct an [`UploadedAvatar`] from its decoded response fields.
 fn wechat_protocol::own_profile::decode_get_profile | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::own_profile::OwnProfile> | Decode a CGI 302 (`getprofile`) response into [`OwnProfile`].
+fn wechat_protocol::own_profile::decode_mod_user_img_sync | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::own_profile::own_profile_sync::ModUserImgSync> | Decode a NewSync command `35` (`ModUserImg`) payload.
+fn wechat_protocol::own_profile::decode_mod_user_info_sync | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::own_profile::own_profile_sync::ModUserInfoSync> | Decode a NewSync command `1` (`ModUserInfo`) payload using the official `BitFlag` gating rules (`0x01` alias, `0x02` nickname, `0x80` person card).
 fn wechat_protocol::own_profile::decode_own_profile_oplog | fn(raw: &[u8], expected_count: usize) -> anyhow::Result<wechat_protocol::own_profile::OwnProfileOplogReply> | Decode a CGI 681 (`oplog`) reply for `expected_count` personal-profile operations.
 fn wechat_protocol::own_profile::decode_own_qr_code | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::own_profile::OwnQrCode> | Decode a CGI 168 (`getqrcode`) reply for the logged-in account.
 fn wechat_protocol::own_profile::decode_upload_hd_head_img | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::own_profile::UploadedAvatar> | Decode a CGI 157 (`uploadhdheadimg`) reply.
+fn wechat_protocol::own_profile::decode_user_info_ext_sync | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::own_profile::own_profile_sync::UserInfoExtSync> | Decode a NewSync command `44` (`UserInfoExt`) payload, preserving explicit wire presence on every own-profile extension field.
 fn wechat_protocol::own_profile::get_profile_request | fn(state: &wechat_protocol::client::AccountState) -> anyhow::Result<alloc::vec::Vec<u8>> | Build CGI 302 (`getprofile`) request for `state.own_username`.
 fn wechat_protocol::own_profile::own_profile_oplog_request | fn(ops: &[wechat_protocol::own_profile::OwnProfileOplog]) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a CGI 681 (`oplog`) request carrying one or more personal-profile operations.
 fn wechat_protocol::own_profile::own_qr_code_request | fn(state: &wechat_protocol::client::AccountState, style: wechat_protocol::own_profile::OwnQrCodeStyle, reset: bool, current_url: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a CGI 168 (`getqrcode`) request for the account's own QR code. When `reset` is true, sends `OpCode = 2` (revoke & rotate); otherwise `0`.
@@ -3450,6 +3481,9 @@ impl core::clone::Clone for wechat_protocol::openim::OpenImServiceError | impl |
 impl core::clone::Clone for wechat_protocol::openim::OpenImSyncReply | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImWording | impl | -
 impl core::clone::Clone for wechat_protocol::own_profile::AvatarUploadChunk | impl | -
+impl core::clone::Clone for wechat_protocol::own_profile::ModUserImgSync | impl | -
+impl core::clone::Clone for wechat_protocol::own_profile::ModUserInfoPersonCard | impl | -
+impl core::clone::Clone for wechat_protocol::own_profile::ModUserInfoSync | impl | -
 impl core::clone::Clone for wechat_protocol::own_profile::OwnMomentsProfile | impl | -
 impl core::clone::Clone for wechat_protocol::own_profile::OwnProfile | impl | -
 impl core::clone::Clone for wechat_protocol::own_profile::OwnProfileGender | impl | -
@@ -3458,6 +3492,8 @@ impl core::clone::Clone for wechat_protocol::own_profile::OwnProfileOplogReply |
 impl core::clone::Clone for wechat_protocol::own_profile::OwnQrCode | impl | -
 impl core::clone::Clone for wechat_protocol::own_profile::OwnQrCodeStyle | impl | -
 impl core::clone::Clone for wechat_protocol::own_profile::UploadedAvatar | impl | -
+impl core::clone::Clone for wechat_protocol::own_profile::UserInfoExtMomentsSync | impl | -
+impl core::clone::Clone for wechat_protocol::own_profile::UserInfoExtSync | impl | -
 impl core::clone::Clone for wechat_protocol::pat::SendPatResponse | impl | -
 impl core::clone::Clone for wechat_protocol::payments::TenpayResult | impl | -
 impl core::clone::Clone for wechat_protocol::payments::TransferAction | impl | -
@@ -3724,6 +3760,9 @@ impl core::cmp::Eq for wechat_protocol::openim::OpenImResourceEntry | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImWording | impl | -
 impl core::cmp::Eq for wechat_protocol::own_profile::AvatarUploadChunk | impl | -
+impl core::cmp::Eq for wechat_protocol::own_profile::ModUserImgSync | impl | -
+impl core::cmp::Eq for wechat_protocol::own_profile::ModUserInfoPersonCard | impl | -
+impl core::cmp::Eq for wechat_protocol::own_profile::ModUserInfoSync | impl | -
 impl core::cmp::Eq for wechat_protocol::own_profile::OwnMomentsProfile | impl | -
 impl core::cmp::Eq for wechat_protocol::own_profile::OwnProfile | impl | -
 impl core::cmp::Eq for wechat_protocol::own_profile::OwnProfileGender | impl | -
@@ -3732,6 +3771,8 @@ impl core::cmp::Eq for wechat_protocol::own_profile::OwnProfileOplogReply | impl
 impl core::cmp::Eq for wechat_protocol::own_profile::OwnQrCode | impl | -
 impl core::cmp::Eq for wechat_protocol::own_profile::OwnQrCodeStyle | impl | -
 impl core::cmp::Eq for wechat_protocol::own_profile::UploadedAvatar | impl | -
+impl core::cmp::Eq for wechat_protocol::own_profile::UserInfoExtMomentsSync | impl | -
+impl core::cmp::Eq for wechat_protocol::own_profile::UserInfoExtSync | impl | -
 impl core::cmp::Eq for wechat_protocol::pat::SendPatResponse | impl | -
 impl core::cmp::Eq for wechat_protocol::payments::TenpayResult | impl | -
 impl core::cmp::Eq for wechat_protocol::payments::TransferAction | impl | -
@@ -3978,6 +4019,9 @@ impl core::cmp::PartialEq for wechat_protocol::openim::OpenImResourceEntry | imp
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImWording | impl | -
 impl core::cmp::PartialEq for wechat_protocol::own_profile::AvatarUploadChunk | impl | -
+impl core::cmp::PartialEq for wechat_protocol::own_profile::ModUserImgSync | impl | -
+impl core::cmp::PartialEq for wechat_protocol::own_profile::ModUserInfoPersonCard | impl | -
+impl core::cmp::PartialEq for wechat_protocol::own_profile::ModUserInfoSync | impl | -
 impl core::cmp::PartialEq for wechat_protocol::own_profile::OwnMomentsProfile | impl | -
 impl core::cmp::PartialEq for wechat_protocol::own_profile::OwnProfile | impl | -
 impl core::cmp::PartialEq for wechat_protocol::own_profile::OwnProfileGender | impl | -
@@ -3986,6 +4030,8 @@ impl core::cmp::PartialEq for wechat_protocol::own_profile::OwnProfileOplogReply
 impl core::cmp::PartialEq for wechat_protocol::own_profile::OwnQrCode | impl | -
 impl core::cmp::PartialEq for wechat_protocol::own_profile::OwnQrCodeStyle | impl | -
 impl core::cmp::PartialEq for wechat_protocol::own_profile::UploadedAvatar | impl | -
+impl core::cmp::PartialEq for wechat_protocol::own_profile::UserInfoExtMomentsSync | impl | -
+impl core::cmp::PartialEq for wechat_protocol::own_profile::UserInfoExtSync | impl | -
 impl core::cmp::PartialEq for wechat_protocol::pat::SendPatResponse | impl | -
 impl core::cmp::PartialEq for wechat_protocol::payments::TenpayResult | impl | -
 impl core::cmp::PartialEq for wechat_protocol::payments::TransferAction | impl | -
@@ -4094,10 +4140,15 @@ impl core::default::Default for wechat_protocol::moments::UserPageRequest | impl
 impl core::default::Default for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::default::Default for wechat_protocol::music_card::MusicCard | impl | -
 impl core::default::Default for wechat_protocol::music_card::MusicCardDraft | impl | -
+impl core::default::Default for wechat_protocol::own_profile::ModUserImgSync | impl | -
+impl core::default::Default for wechat_protocol::own_profile::ModUserInfoPersonCard | impl | -
+impl core::default::Default for wechat_protocol::own_profile::ModUserInfoSync | impl | -
 impl core::default::Default for wechat_protocol::own_profile::OwnMomentsProfile | impl | -
 impl core::default::Default for wechat_protocol::own_profile::OwnProfile | impl | -
 impl core::default::Default for wechat_protocol::own_profile::OwnProfileGender | impl | -
 impl core::default::Default for wechat_protocol::own_profile::OwnQrCodeStyle | impl | -
+impl core::default::Default for wechat_protocol::own_profile::UserInfoExtMomentsSync | impl | -
+impl core::default::Default for wechat_protocol::own_profile::UserInfoExtSync | impl | -
 impl core::default::Default for wechat_protocol::red_packets::HongBaoResult | impl | -
 impl core::default::Default for wechat_protocol::red_packets::RedPacketBase | impl | -
 impl core::default::Default for wechat_protocol::red_packets::RedPacketClaimRecord | impl | -
@@ -4351,6 +4402,9 @@ impl core::fmt::Debug for wechat_protocol::openim::OpenImResourceEntry | impl | 
 impl core::fmt::Debug for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImWording | impl | -
 impl core::fmt::Debug for wechat_protocol::own_profile::AvatarUploadChunk | impl | -
+impl core::fmt::Debug for wechat_protocol::own_profile::ModUserImgSync | impl | -
+impl core::fmt::Debug for wechat_protocol::own_profile::ModUserInfoPersonCard | impl | -
+impl core::fmt::Debug for wechat_protocol::own_profile::ModUserInfoSync | impl | -
 impl core::fmt::Debug for wechat_protocol::own_profile::OwnMomentsProfile | impl | -
 impl core::fmt::Debug for wechat_protocol::own_profile::OwnProfile | impl | -
 impl core::fmt::Debug for wechat_protocol::own_profile::OwnProfileGender | impl | -
@@ -4359,6 +4413,8 @@ impl core::fmt::Debug for wechat_protocol::own_profile::OwnProfileOplogReply | i
 impl core::fmt::Debug for wechat_protocol::own_profile::OwnQrCode | impl | -
 impl core::fmt::Debug for wechat_protocol::own_profile::OwnQrCodeStyle | impl | -
 impl core::fmt::Debug for wechat_protocol::own_profile::UploadedAvatar | impl | -
+impl core::fmt::Debug for wechat_protocol::own_profile::UserInfoExtMomentsSync | impl | -
+impl core::fmt::Debug for wechat_protocol::own_profile::UserInfoExtSync | impl | -
 impl core::fmt::Debug for wechat_protocol::pat::SendPatResponse | impl | -
 impl core::fmt::Debug for wechat_protocol::payments::TenpayResult | impl | -
 impl core::fmt::Debug for wechat_protocol::payments::TransferAction | impl | -
@@ -4741,6 +4797,9 @@ impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImResour
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImWording | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::own_profile::AvatarUploadChunk | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::own_profile::ModUserImgSync | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::own_profile::ModUserInfoPersonCard | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::own_profile::ModUserInfoSync | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::own_profile::OwnMomentsProfile | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::own_profile::OwnProfile | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::own_profile::OwnProfileGender | impl | -
@@ -4749,6 +4808,8 @@ impl core::marker::StructuralPartialEq for wechat_protocol::own_profile::OwnProf
 impl core::marker::StructuralPartialEq for wechat_protocol::own_profile::OwnQrCode | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::own_profile::OwnQrCodeStyle | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::own_profile::UploadedAvatar | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::own_profile::UserInfoExtMomentsSync | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::own_profile::UserInfoExtSync | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::pat::SendPatResponse | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::payments::TenpayResult | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::payments::TransferAction | impl | -
@@ -5527,11 +5588,16 @@ struct wechat_protocol::openim::OpenImServiceError | struct { public fields } | 
 struct wechat_protocol::openim::OpenImSyncReply | struct { public fields } | An accepted CGI 810 reply.
 struct wechat_protocol::openim::OpenImWording | struct { public fields } | One reply field 4 entry (`WordingIdResource`), a row of `openim_wording`.
 struct wechat_protocol::own_profile::AvatarUploadChunk | struct { public fields } | One chunk submitted to CGI 157 (`uploadhdheadimg`, direct `UploadMode = 0`).
+struct wechat_protocol::own_profile::ModUserImgSync | #[non_exhaustive] struct { public fields } | Decoded NewSync command `35` (`ModUserImg`) self-avatar update.
+struct wechat_protocol::own_profile::ModUserInfoPersonCard | #[non_exhaustive] struct { public fields } | Person-card fields updated together when `ModUserInfo.BitFlag & 0x80` is set.
+struct wechat_protocol::own_profile::ModUserInfoSync | #[non_exhaustive] struct { public fields } | Decoded NewSync command `1` (`ModUserInfo`) self-profile update.
 struct wechat_protocol::own_profile::OwnMomentsProfile | #[non_exhaustive] struct { public fields } | Moments profile header metadata carried inside `UserInfoExt.SnsUserInfo`.
 struct wechat_protocol::own_profile::OwnProfile | #[non_exhaustive] struct { public fields } | Decoded `getprofile` (CGI 302) reply for the logged-in account.
 struct wechat_protocol::own_profile::OwnProfileOplogReply | #[non_exhaustive] struct { public fields } | Decoded CGI 681 (`oplog`) reply for personal-profile operations.
 struct wechat_protocol::own_profile::OwnQrCode | #[non_exhaustive] struct { public fields } | Decoded CGI 168 (`getqrcode`) reply for the logged-in account.
 struct wechat_protocol::own_profile::UploadedAvatar | #[non_exhaustive] struct { public fields } | Decoded CGI 157 (`uploadhdheadimg`) reply.
+struct wechat_protocol::own_profile::UserInfoExtMomentsSync | #[non_exhaustive] struct { public fields } | Presence-preserving Moments header fields decoded from `UserInfoExt.SnsUserInfo`.
+struct wechat_protocol::own_profile::UserInfoExtSync | #[non_exhaustive] struct { public fields } | Decoded NewSync command `44` (`UserInfoExt`) self-profile extension update.
 struct wechat_protocol::pat::SendPatResponse | struct { public fields } | Reply to `sendpat`.
 struct wechat_protocol::payments::TenpayResult | struct { public fields } | What every `tenpay` reply carries.
 struct wechat_protocol::payments::TransferActionReply | struct { public fields } | Reply to an accept or refuse.

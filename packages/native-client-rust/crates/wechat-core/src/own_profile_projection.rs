@@ -50,14 +50,14 @@ impl Core {
         Ok(self.profile_username(account)?.filter(|u| !u.is_empty()))
     }
 
-    pub(super) fn load_own_profile_ext(&self, account: &str) -> Result<OwnProfileExtCache> {
+    pub(crate) fn load_own_profile_ext(&self, account: &str) -> Result<OwnProfileExtCache> {
         let Some(raw) = self.store.runtime(account, OWN_PROFILE_EXT_KEY)? else {
             return Ok(OwnProfileExtCache::default());
         };
         Ok(serde_json::from_slice(&raw).unwrap_or_default())
     }
 
-    pub(super) fn save_own_profile_ext(
+    pub(crate) fn save_own_profile_ext(
         &self,
         account: &str,
         ext: &OwnProfileExtCache,
@@ -66,7 +66,7 @@ impl Core {
         self.store.put_runtime(account, OWN_PROFILE_EXT_KEY, &bytes)
     }
 
-    pub(super) fn read_self_avatar_with_md5(
+    pub(crate) fn read_self_avatar_with_md5(
         &self,
         account: &str,
         username: &str,
@@ -106,7 +106,7 @@ impl Core {
         (!advertised.is_empty()).then(|| short_hash(advertised))
     }
 
-    pub(super) fn read_cached_own_profile(&self, account: &str) -> Result<Option<OwnProfileView>> {
+    pub(crate) fn read_cached_own_profile(&self, account: &str) -> Result<Option<OwnProfileView>> {
         let ext = self.load_own_profile_ext(account)?;
         if ext.synced_at.is_none() {
             return Ok(None);
@@ -149,7 +149,7 @@ impl Core {
         }))
     }
 
-    pub(super) fn read_self_contact_row(
+    pub(crate) fn read_self_contact_row(
         &self,
         account: &str,
         username: &str,
@@ -165,13 +165,13 @@ impl Core {
         }
     }
 
-    pub(super) fn invalidate_profile_reader(&self, account: &str) {
+    pub(crate) fn invalidate_profile_reader(&self, account: &str) {
         if let Ok(mut readers) = self.profile_readers.lock() {
             readers.remove(account);
         }
     }
 
-    pub(super) fn write_own_avatar_projection(
+    pub(crate) fn write_own_avatar_projection(
         &self,
         account: &str,
         username: &str,
@@ -240,7 +240,7 @@ impl Core {
         self.invalidate_profile_reader(account);
     }
 
-    pub(super) fn project_own_profile(
+    pub(crate) fn project_own_profile(
         &self,
         account: &str,
         profile: &OwnProfile,
