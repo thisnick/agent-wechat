@@ -165,24 +165,23 @@ pub fn apply_own_profile_patch(
     let tx = connection.transaction()?;
     let id = map_id(&tx, "name2id", "username", &patch.username)?;
     let exists = checked_identity(&tx, "contact", id, &patch.username)?;
-    let (old_flag, old_big, old_small, saved_extra) = if exists {
+    let (old_big, old_small, saved_extra) = if exists {
         tx.query_row(
-            "SELECT COALESCE(flag, 0), COALESCE(big_head_url, ''), \
+            "SELECT COALESCE(big_head_url, ''), \
              COALESCE(small_head_url, ''), extra_buffer FROM contact WHERE id=?1",
             params![id],
             |row| {
                 Ok((
-                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, Option<Vec<u8>>>(3)?.unwrap_or_default(),
+                    row.get::<_, Option<Vec<u8>>>(2)?.unwrap_or_default(),
                 ))
             },
         )
         .optional()?
         .unwrap_or_default()
     } else {
-        (0, String::new(), String::new(), Vec::new())
+        (String::new(), String::new(), Vec::new())
     };
 
     let next_big = patch.big_head_url.as_deref().filter(|u| !u.is_empty());
@@ -231,9 +230,6 @@ pub fn apply_own_profile_patch(
         init
     };
     fields.insert("username".into(), SqlValue::Text(patch.username.clone()));
-    if exists && (old_flag & 1) == 0 {
-        fields.insert("flag".into(), SqlValue::Integer((old_flag | 1).to_string()));
-    }
     fields.extend(updates);
     let changed = apply_row(
         &tx,
@@ -487,7 +483,7 @@ mod tests {
     }
 
     #[test]
-    fn partial_patch_preserves_omitted_fields_and_clears_stale_avatar_cache() {
+    fn partial_patch_preserves_omitted_fields_and_flag() {
         let dir = tempfile::tempdir().unwrap();
         let (location, keys, _) =
             crate::initialize_profile(dir.path().join("account"), &[99; 32]).unwrap();
@@ -588,6 +584,43 @@ mod tests {
         assert_eq!(parsed.sex, 1);
         assert_eq!(parsed.signature.as_deref(), Some("Initial bio"));
         assert_eq!(parsed.country.as_deref(), Some("US"));
+
+        // Existing self row with flag = 0 keeps flag = 0 when patched.
+        let db = find_database(&location, "contact.db").unwrap();
+        let conn = open_write(&location, &db, &keys, false).unwrap();
+        conn.execute(
+            "UPDATE contact SET flag = 0 WHERE username = 'wxid_self'",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        let flag_out = apply_own_profile_patch(
+            &location,
+            &keys,
+            &OwnProfilePatch {
+                username: "wxid_self".into(),
+                nickname: Some("Flag Kept".into()),
+                ..Default::default()
+            },
+            &options,
+        )
+        .unwrap();
+        assert!(flag_out.changed);
+        let reader_flag = crate::ProfileReader::open(
+            location,
+            keys,
+            crate::ReadOptions {
+                stopped_or_consistent_snapshot: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let contact_flag = reader_flag.contact("wxid_self").unwrap();
+        assert_eq!(contact_flag.nickname.as_deref(), Some("Flag Kept"));
+        assert_eq!(
+            contact_flag.raw_fields.get("flag"),
+            Some(&SqlValue::Integer("0".into()))
+        );
     }
 
     #[test]

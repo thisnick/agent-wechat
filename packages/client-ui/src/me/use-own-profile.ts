@@ -46,6 +46,8 @@ export function useOwnProfile(connection: Connection, accountId: string | null, 
   const profileAbortRef = useRef<AbortController | null>(null);
   const requestIdRef = useRef(0);
   const refreshingRef = useRef(false);
+  const profileRef = useRef<OwnProfileView | null>(null);
+  profileRef.current = profile;
   const selfListenerRef = useRef<ProfileListener | null>(null);
   const ownUsernameRef = useRef<string | null>(null);
   ownUsernameRef.current = ownUsername || profile?.username || null;
@@ -190,12 +192,21 @@ export function useOwnProfile(connection: Connection, accountId: string | null, 
         .ownProfile(accountId, { signal: controller.signal })
         .then((next) => {
           if (controller.signal.aborted || !mountedRef.current || activeAccountRef.current !== accountId || reqId !== requestIdRef.current) return;
+          setError("");
           setProfile(next);
           broadcastOwnProfile(accountId, next, selfListenerRef.current);
           void loadCover(accountId, next);
         })
-        .catch(() => {
-          // Background remote-sync refresh keeps the current view if cancelled or transient.
+        .catch((cause) => {
+          if (
+            !controller.signal.aborted &&
+            mountedRef.current &&
+            activeAccountRef.current === accountId &&
+            reqId === requestIdRef.current &&
+            profileRef.current === null
+          ) {
+            setError(readableProfileError(cause));
+          }
         })
         .finally(() => {
           if (mountedRef.current && activeAccountRef.current === accountId && reqId === requestIdRef.current) {
