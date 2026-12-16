@@ -2171,6 +2171,7 @@
   "me": {
     "avatarDialogTitle": "更新头像",
     "avatarPreviewAlt": "头像预览",
+    "avatarSpecHint": "PNG 或 JPEG · 已移除元数据",
     "byteCounter": "{{count}} / {{max}} 字节",
     "cancel": "取消",
     "change": "更换",

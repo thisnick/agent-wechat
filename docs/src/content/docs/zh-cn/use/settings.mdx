@@ -1,7 +1,7 @@
 ---
 title: 更改语言、通知和下载设置
 description: 设置应用语言、桌面通知，以及自动下载的大小上限。
-sourceHash: "f4158d6731f6"
+sourceHash: "7c5e671e86af"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -129,7 +129,7 @@ curl -X PATCH "$BASE/v1/accounts/$ACCOUNT/profile" \
 <Aside title="使用提示">
 - 修改微信号需要使用手机微信。
 - 设置为男或女后，微信允许在两者之间切换，但不允许清除回未设置状态。
-- 上传的头像和朋友圈封面支持 JPEG、PNG、WebP 或 GIF 格式，大小不超过 10 MiB，上传前会转换为不含元数据的 JPEG。
+- 上传的头像和朋友圈封面支持 JPEG、PNG、WebP 或 GIF 格式，大小不超过 10 MiB。头像每条边最多 2560 像素，PNG 保持在 10 MiB 以内；其他输入以及超出大小限制的 PNG 输出会改用 JPEG。朋友圈封面始终使用 JPEG。上传前会删除源图片的元数据。微信可能保留较小的 PNG，也可能将其转换为 JPEG；如果微信拒绝高分辨率或 PNG 头像，会以 1440 像素的 JPEG 重试一次。
 - 上限是在传输开始之前，根据发送方声明的大小来检查的。对已下载字节的校验仍然适用。
 - 修改上限不会扫描旧的历史记录。对于超过上限或大小未知的文件，请使用[附件下载](/use/media/#download-files)。
 - 在 macOS 上，通知中的 **回复** 和 **标为已读** 按钮会在应用重启后切换语言。
