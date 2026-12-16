@@ -193,6 +193,17 @@ export async function connect(
     incomingMedia.invalidateMessage(account, messageId);
     invalidateCardAvatar(client, account, messageId);
   });
+  const stopOwnProfileAvatar = session.onEvent((event, account) => {
+    if (event.kind !== "contact.updated" || event.data.source !== "remote_sync") return;
+    const ownUsername = session.snapshot().accounts.find((a) => a.id === account)?.ownUsername;
+    if (ownUsername && event.data.contactId === ownUsername) {
+      void avatars.revalidateOwn(account, ownUsername).catch(() => {});
+    }
+  });
+  const stopOwnProfileAvatarGap = session.onEventGap((account) => {
+    const ownUsername = session.snapshot().accounts.find((a) => a.id === account)?.ownUsername;
+    if (ownUsername) void avatars.revalidateOwn(account, ownUsername).catch(() => {});
+  });
   const groups = new Map<string, GroupMutations>();
   const pins = new Map<string, ThreadPinning>();
   const mutes = new Map<string, ThreadMuting>();
@@ -313,6 +324,8 @@ export async function connect(
       stopMedia();
       stopSettings();
       stopMediaInvalidation();
+      stopOwnProfileAvatar();
+      stopOwnProfileAvatarGap();
       incomingMedia.close();
       favoriteMedia.close();
       momentMedia.close();

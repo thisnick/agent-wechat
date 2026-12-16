@@ -45,7 +45,12 @@ export function useOwnProfile(connection: Connection, accountId: string | null, 
   const coverAbortRef = useRef<AbortController | null>(null);
   const profileAbortRef = useRef<AbortController | null>(null);
   const requestIdRef = useRef(0);
+  const refreshingRef = useRef(false);
+  const profileRef = useRef<OwnProfileView | null>(null);
+  profileRef.current = profile;
   const selfListenerRef = useRef<ProfileListener | null>(null);
+  const ownUsernameRef = useRef<string | null>(null);
+  ownUsernameRef.current = ownUsername || profile?.username || null;
 
   const revokeCover = useCallback(() => {
     if (coverUrlRef.current) {
@@ -92,8 +97,12 @@ export function useOwnProfile(connection: Connection, accountId: string | null, 
       const controller = new AbortController();
       profileAbortRef.current = controller;
       const reqId = ++requestIdRef.current;
-      if (forceRefresh) setRefreshing(true);
-      else setLoading((prev) => prev || profile === null);
+      if (forceRefresh) {
+        refreshingRef.current = true;
+        setRefreshing(true);
+      } else {
+        setLoading((prev) => prev || profile === null);
+      }
       setError("");
       try {
         const next = await connection.session.client.ownProfile(targetAccount, {
@@ -109,6 +118,7 @@ export function useOwnProfile(connection: Connection, accountId: string | null, 
         setError(readableProfileError(cause));
       } finally {
         if (mountedRef.current && activeAccountRef.current === targetAccount && reqId === requestIdRef.current) {
+          refreshingRef.current = false;
           setLoading(false);
           setRefreshing(false);
         }
@@ -121,6 +131,8 @@ export function useOwnProfile(connection: Connection, accountId: string | null, 
     mountedRef.current = true;
     profileAbortRef.current?.abort();
     coverAbortRef.current?.abort();
+    refreshingRef.current = false;
+    setRefreshing(false);
     revokeCover();
     setProfile(null);
     setError("");
@@ -167,6 +179,57 @@ export function useOwnProfile(connection: Connection, accountId: string | null, 
       if (selfListenerRef.current === onExternalUpdate) selfListenerRef.current = null;
     };
   }, [accountId, loadCover]);
+
+  useEffect(() => {
+    if (!accountId) return;
+    const reloadFromLocal = () => {
+      if (!mountedRef.current || activeAccountRef.current !== accountId || refreshingRef.current) return;
+      profileAbortRef.current?.abort();
+      const controller = new AbortController();
+      profileAbortRef.current = controller;
+      const reqId = ++requestIdRef.current;
+      void connection.session.client
+        .ownProfile(accountId, { signal: controller.signal })
+        .then((next) => {
+          if (controller.signal.aborted || !mountedRef.current || activeAccountRef.current !== accountId || reqId !== requestIdRef.current) return;
+          setError("");
+          setProfile(next);
+          broadcastOwnProfile(accountId, next, selfListenerRef.current);
+          void loadCover(accountId, next);
+        })
+        .catch((cause) => {
+          if (
+            !controller.signal.aborted &&
+            mountedRef.current &&
+            activeAccountRef.current === accountId &&
+            reqId === requestIdRef.current &&
+            profileRef.current === null
+          ) {
+            setError(readableProfileError(cause));
+          }
+        })
+        .finally(() => {
+          if (mountedRef.current && activeAccountRef.current === accountId && reqId === requestIdRef.current) {
+            refreshingRef.current = false;
+            setLoading(false);
+            setRefreshing(false);
+          }
+        });
+    };
+    const offEvent = connection.session.onEvent((event, eventAccount) => {
+      if (eventAccount !== accountId) return;
+      if (event.kind !== "contact.updated" || event.data.source !== "remote_sync") return;
+      const targetOwn = ownUsernameRef.current;
+      if (targetOwn && event.data.contactId === targetOwn) reloadFromLocal();
+    });
+    const offGap = connection.session.onEventGap((gapAccount) => {
+      if (gapAccount === accountId) reloadFromLocal();
+    });
+    return () => {
+      offEvent();
+      offGap();
+    };
+  }, [accountId, connection.session, loadCover]);
 
   useEffect(() => {
     mountedRef.current = true;

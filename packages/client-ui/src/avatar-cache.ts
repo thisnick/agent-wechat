@@ -188,6 +188,42 @@ export class AvatarCache {
     // Lazy requests are best effort. An unavailable avatar keeps its initials.
     await this.refresh(account, username, visibleOnly).catch(() => {});
   }
+  /** Re-read the logged-in account's own avatar directly via `/profile/avatar` without routing through `GetContact`. */
+  async revalidateOwn(account: string, username: string): Promise<void> {
+    if (!username || this.controller.signal.aborted) return;
+    const key = this.key(account, username);
+    const generation = (this.generations.get(key) ?? 0) + 1;
+    this.generations.set(key, generation);
+    this.refreshedAt.delete(key);
+    try {
+      const content = await this.read(() => this.client.ownAvatar(account, this.controller.signal));
+      if (this.controller.signal.aborted || this.generations.get(key) !== generation) return;
+      const blob = new Blob([new Uint8Array(content.bytes).buffer], { type: content.contentType });
+      const url = URL.createObjectURL(blob);
+      this.discard(key);
+      this.values.set(key, { url, bytes: blob.size });
+      this.bytes += blob.size;
+      this.checkedAt.set(key, this.now());
+      this.persistent?.saveBlob("avatars", account, username, {
+        blob,
+        checkedAt: this.now(),
+        etag: content.etag,
+      });
+      this.missing.delete(key);
+      this.trim();
+      this.notifyKey(key);
+    } catch (error) {
+      if (this.controller.signal.aborted || this.generations.get(key) !== generation) return;
+      if (error instanceof NativeApiError && error.code === "own_avatar_not_set") {
+        this.discard(key);
+        this.missing.add(key);
+        this.checkedAt.set(key, this.now());
+        this.notifyKey(key);
+      } else {
+        this.checkedAt.delete(key);
+      }
+    }
+  }
   async refresh(account: string, username: string, visibleOnly = false): Promise<void> {
     const key = this.key(account, username);
     const pending = this.refreshing.get(key);
