@@ -10693,18 +10693,35 @@
         "type": "object"
       },
       "OwnAvatarRequest": {
-        "additionalProperties": false,
         "description": "A profile picture update for the currently authenticated account.",
-        "properties": {
-          "jpeg": {
-            "description": "Square JPEG as standard base64, at most 256 KiB decoded.",
-            "type": "string"
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Square JPEG in standard base64, up to 8 MiB decoded and 2560 pixels per edge.",
+            "properties": {
+              "jpeg": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "jpeg"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Square still PNG in standard base64, with the same limits.",
+            "properties": {
+              "png": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "png"
+            ],
+            "type": "object"
           }
-        },
-        "required": [
-          "jpeg"
-        ],
-        "type": "object"
+        ]
       },
       "OwnedMediaSource": {
         "description": "A file uploaded to the daemon, ready to be sent.",

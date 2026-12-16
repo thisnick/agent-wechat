@@ -359,8 +359,11 @@ request NativeTransferQuery.direction | string, nullable, values sent|received |
 request OfficialProfileRequest | object, rejects unknown fields | Where to find the stopped official WeChat profile to attach as an account.
 request OfficialProfileRequest.accountId | string, nullable | ID of the account expected to own this profile. The request is refused if the profile is not already attached to that account.
 request OfficialProfileRequest.path | string, nullable | Absolute path on the daemon's host to a home folder containing `xwechat_files`, to that folder, or to one account's folder. When omitted, the daemon searches only its own home folder.
-request OwnAvatarRequest | object, rejects unknown fields | A profile picture update for the currently authenticated account.
-request OwnAvatarRequest.jpeg | string, required | Square JPEG as standard base64, at most 256 KiB decoded.
+request OwnAvatarRequest | object | A profile picture update for the currently authenticated account.
+request OwnAvatarRequest<variant1> | object, rejects unknown fields | Square JPEG in standard base64, up to 8 MiB decoded and 2560 pixels per edge.
+request OwnAvatarRequest<variant1>.jpeg | string, required | MISSING DESCRIPTION
+request OwnAvatarRequest<variant2> | object, rejects unknown fields | Square still PNG in standard base64, with the same limits.
+request OwnAvatarRequest<variant2>.png | string, required | MISSING DESCRIPTION
 request PageQuery | object, rejects unknown fields | Paging and filter options for list routes.
 request PageQuery.blocked | boolean, nullable | Contact lists only: `true` lists only blocked friends, `false` only unblocked ones.
 request PageQuery.cursor | string, nullable | The `nextCursor` of the previous page, up to 8192 characters. Send it with the same query.
