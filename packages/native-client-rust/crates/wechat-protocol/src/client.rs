@@ -19,6 +19,8 @@ mod account;
 mod channels;
 #[path = "logout.rs"]
 mod logout;
+#[path = "prelogin.rs"]
+mod prelogin;
 #[path = "revoke.rs"]
 mod revoke;
 #[path = "status_notify.rs"]
@@ -30,7 +32,7 @@ pub use crate::wire::{
     VoiceChunk,
 };
 use crate::{
-    business::{self, Prelogin},
+    business,
     crypto::{Curve, Ecdh},
     mmtls, protobuf as p, wire,
 };
@@ -436,7 +438,7 @@ impl LoginAttempt {
         mmtls::validate_host(&self.long_host)?;
         mmtls::validate_host(&self.short_host)?;
         ensure!(
-            [10014, 50005].contains(&self.key_version),
+            business::is_supported_key_version(self.key_version),
             "Unsupported login key version"
         );
         Ok(())
@@ -576,95 +578,6 @@ impl NativeClient {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn prelogin_rpc_async_with_guard<F>(
-        &self,
-        transport: &crate::transport::ProtocolTransport,
-        long_host: &str,
-        short_host: &str,
-        cgi: u16,
-        path: &str,
-        plain: &[u8],
-        cookie: &[u8],
-        auth_key: &[u8],
-        fixed_version: Option<u16>,
-        before_submit: F,
-    ) -> Result<(Vec<u8>, Vec<u8>, u16)>
-    where
-        F: FnOnce() -> Result<()>,
-    {
-        Self::prelogin_rpc_async_options(
-            &self.options,
-            transport,
-            long_host,
-            short_host,
-            cgi,
-            path,
-            plain,
-            cookie,
-            auth_key,
-            fixed_version,
-            before_submit,
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn prelogin_rpc_async_options<F>(
-        options: &NativeOptions,
-        transport: &crate::transport::ProtocolTransport,
-        long_host: &str,
-        short_host: &str,
-        cgi: u16,
-        path: &str,
-        plain: &[u8],
-        cookie: &[u8],
-        auth_key: &[u8],
-        fixed_version: Option<u16>,
-        before_submit: F,
-    ) -> Result<(Vec<u8>, Vec<u8>, u16)>
-    where
-        F: FnOnce() -> Result<()>,
-    {
-        let session = mmtls::AsyncSession::connect(
-            long_host,
-            options.timeout,
-            options.receive_budget,
-            &*transport.streams,
-            transport.clock.clone(),
-        )
-        .await?;
-        let short = session.short.clone();
-        let region = session.certificate_region;
-        let _ = session.close().await;
-        let profile = if let Some(version) = fixed_version {
-            business::profile_for_region(if version == 50005 { 2 } else { 1 })?
-        } else {
-            business::profile_for_region(region)?
-        };
-        let prepared = Prelogin::prepare(plain, &profile, auth_key)?;
-        let packet = business::prelogin_packet(&prepared, cgi, profile.version, cookie)?;
-        before_submit()?;
-        let reply = mmtls::short_exchange_async(
-            &short,
-            short_host,
-            path,
-            &packet,
-            options.timeout,
-            &*transport.http,
-            &*transport.clock,
-        )
-        .await?;
-        let envelope = business::split(&reply)?;
-        ServiceRejected::check(Service::NativeEnvelope, envelope.return_code)?;
-        ensure!(
-            envelope.cgi == cgi as u64 && envelope.encryption == 12,
-            "Unexpected prelogin response policy"
-        );
-        let plain = prepared.decrypt_reply(&envelope.payload)?;
-        Ok((plain, envelope.cookie, profile.version))
-    }
-
     /// Asynchronously request one QR challenge for the supplied device using
     /// this client's [`crate::transport::ProtocolTransport`]. Display
     /// [`LoginAttempt::qr_png`] privately, poll with [`Self::poll_login_async`],
@@ -686,6 +599,17 @@ impl NativeClient {
         computer_name: &str,
         key_info: &[u8],
     ) -> Result<LoginAttempt> {
+        self.start_profile_qr_login_with_cert(device, computer_name, key_info, false)
+            .await
+    }
+
+    async fn start_profile_qr_login_with_cert(
+        &self,
+        device: DeviceProfile,
+        computer_name: &str,
+        key_info: &[u8],
+        use_alternate_region_one: bool,
+    ) -> Result<LoginAttempt> {
         ensure!(
             self.account.is_none(),
             "Explicit-state transport cannot use a bound account client"
@@ -694,21 +618,24 @@ impl NativeClient {
         device.validate()?;
         ensure!(key_info.len() <= 1024 * 1024, "Invalid saved key-info");
         let plain = wire::qr_request(&device, computer_name)?;
-        let (reply, cookie, key_version) = self
-            .prelogin_rpc_async_with_guard(
-                transport,
-                &self.options.long_host,
-                &self.options.short_host,
-                502,
-                "/cgi-bin/micromsg-bin/getloginqrcode",
-                &plain,
-                &[],
-                &[],
-                None,
-                || Ok(()),
-            )
-            .await?;
-        let qr = wire::decode_qr(&reply)?;
+        let outcome = prelogin::exchange(
+            &self.options,
+            transport,
+            prelogin::PreloginInput {
+                long_host: &self.options.long_host,
+                short_host: &self.options.short_host,
+                cgi: 502,
+                path: "/cgi-bin/micromsg-bin/getloginqrcode",
+                plain: &plain,
+                cookie: &[],
+                auth_key: &[],
+                cert: prelogin::PreloginCert::region(use_alternate_region_one),
+            },
+            prelogin::PreloginPolicy::CERT_SWITCH_ONLY,
+            |_| Ok(()),
+        )
+        .await?;
+        let qr = wire::decode_qr(&outcome.reply)?;
         let now = transport.clock.unix_time_secs()?;
         Ok(LoginAttempt {
             schema: 1,
@@ -721,8 +648,8 @@ impl NativeClient {
             expires_at: now.saturating_add(240),
             identifier: qr.identifier,
             notify_key: qr.notify_key,
-            cookie,
-            key_version,
+            cookie: outcome.cookie,
+            key_version: outcome.key_version,
             long_host: self.options.long_host.clone(),
             short_host: self.options.short_host.clone(),
             status: LoginStatus::Pending,
@@ -810,21 +737,24 @@ impl NativeClient {
         );
         let public = crate::crypto::generate_rsa_1024_public_pem()?;
         let request = wire::push_login(device, username, auto_auth_key, &public)?;
-        let (reply, cookie, key_version) = self
-            .prelogin_rpc_async_with_guard(
-                transport,
+        let outcome = prelogin::exchange(
+            &self.options,
+            transport,
+            prelogin::PreloginInput {
                 long_host,
                 short_host,
-                654,
-                "/cgi-bin/micromsg-bin/pushloginurl",
-                &request,
+                cgi: 654,
+                path: "/cgi-bin/micromsg-bin/pushloginurl",
+                plain: &request,
                 cookie,
-                &[],
-                None,
-                || Ok(()),
-            )
-            .await?;
-        let (identifier, notify_key) = wire::decode_push(&reply)?;
+                auth_key: &[],
+                cert: prelogin::PreloginCert::region(false),
+            },
+            prelogin::PreloginPolicy::CERT_SWITCH_ONLY,
+            |_| Ok(()),
+        )
+        .await?;
+        let (identifier, notify_key) = wire::decode_push(&outcome.reply)?;
         let now = transport.clock.unix_time_secs()?;
         Ok(LoginAttempt {
             schema: 1,
@@ -837,8 +767,8 @@ impl NativeClient {
             expires_at: now.saturating_add(240),
             identifier,
             notify_key,
-            cookie,
-            key_version,
+            cookie: outcome.cookie,
+            key_version: outcome.key_version,
             long_host: long_host.into(),
             short_host: short_host.into(),
             status: LoginStatus::Pending,
@@ -947,23 +877,27 @@ impl NativeClient {
             "Login attempt is terminal"
         );
         let request = wire::poll_request_at(&attempt.device, &attempt.identifier, now_ms)?;
-        let (reply, cookie, _) = self
-            .prelogin_rpc_async_with_guard(
-                transport,
-                &attempt.long_host,
-                &attempt.short_host,
-                503,
-                "/cgi-bin/micromsg-bin/checkloginqrcode",
-                &request,
-                &attempt.cookie,
-                &[],
-                Some(attempt.key_version),
-                || Ok(()),
-            )
-            .await?;
-        let response = wire::decode_poll(&reply, &attempt.notify_key)?;
-        if !cookie.is_empty() {
-            attempt.cookie = cookie;
+        let outcome = prelogin::exchange(
+            &self.options,
+            transport,
+            prelogin::PreloginInput {
+                long_host: &attempt.long_host,
+                short_host: &attempt.short_host,
+                cgi: 503,
+                path: "/cgi-bin/micromsg-bin/checkloginqrcode",
+                plain: &request,
+                cookie: &attempt.cookie,
+                auth_key: &[],
+                cert: prelogin::PreloginCert::Fixed(attempt.key_version),
+            },
+            prelogin::PreloginPolicy::CERT_SWITCH_ONLY,
+            |_| Ok(()),
+        )
+        .await?;
+        let response = wire::decode_poll(&outcome.reply, &attempt.notify_key)?;
+        attempt.key_version = outcome.key_version;
+        if !outcome.cookie.is_empty() {
+            attempt.cookie = outcome.cookie;
         }
         Ok(Ok(response))
     }
@@ -981,22 +915,24 @@ impl NativeClient {
         let challenge = std::sync::Arc::new(lan::Challenge::bind(scope)?);
         let uploaded = async {
             let request = lan_upload_request(&challenge, attempt)?;
-            let (reply, cookie, _) = self
-                .prelogin_rpc_async_with_guard(
-                    transport,
-                    &attempt.long_host,
-                    &attempt.short_host,
-                    lan::CGI,
-                    lan::PATH,
-                    &request,
-                    &attempt.cookie,
-                    &[],
-                    Some(attempt.key_version),
-                    || Ok(()),
-                )
-                .await
-                .map_err(|_| lan::failure("upload_failed"))?;
-            accept_lan_upload(&challenge, attempt, reply, cookie)
+            let step = prelogin::send_once(
+                &self.options,
+                transport,
+                &prelogin::PreloginInput {
+                    long_host: &attempt.long_host,
+                    short_host: &attempt.short_host,
+                    cgi: lan::CGI,
+                    path: lan::PATH,
+                    plain: &request,
+                    cookie: &attempt.cookie,
+                    auth_key: &[],
+                    cert: prelogin::PreloginCert::Fixed(attempt.key_version),
+                },
+                || Ok(()),
+            )
+            .await
+            .map_err(|_| lan::failure("upload_failed"))?;
+            accept_lan_upload(&challenge, attempt, step.plain, step.cookie)
         }
         .await;
         match uploaded {
@@ -1024,42 +960,41 @@ impl NativeClient {
         );
         let inner = Ecdh::generate_for(Curve::P224)?;
         let request = attempt.manual_auth_request(&inner.public()?)?;
-        let mut long_host = attempt.long_host.clone();
-        let mut short_host = attempt.short_host.clone();
-        let mut cookie = attempt.cookie.clone();
-        for redirected in 0..=1 {
-            let (reply, next_cookie, _) = self
-                .prelogin_rpc_async_with_guard(
-                    transport,
-                    &long_host,
-                    &short_host,
-                    252,
-                    "/cgi-bin/micromsg-bin/secmanualauth",
-                    &request,
-                    &cookie,
-                    &[],
-                    None,
-                    || Ok(()),
-                )
-                .await?;
-            let fields = p::decode(&reply)?;
-            let code = p::base_code(&fields)?;
-            if code == -301 && redirected == 0 {
-                (long_host, short_host) = redirect(&fields)?;
-                cookie = next_cookie;
-                continue;
-            }
-            ServiceRejected::check(Service::AccountAuthentication, code)?;
-            let mut state = reduce_auth(&reply, None, &inner, &attempt.device, &next_cookie)?;
-            state.long_host = long_host;
-            state.short_host = short_host;
-            state.validate()?;
-            attempt.status = LoginStatus::Completed;
-            attempt.credential3.zeroize();
-            attempt.credential4.zeroize();
-            return Ok(state);
-        }
-        bail!("Native authentication redirect limit reached")
+        let use_alternate_region_one =
+            attempt.key_version == business::REGION_ONE_ALTERNATE_CERT_VERSION;
+        let outcome = prelogin::exchange(
+            &self.options,
+            transport,
+            prelogin::PreloginInput {
+                long_host: &attempt.long_host,
+                short_host: &attempt.short_host,
+                cgi: 252,
+                path: "/cgi-bin/micromsg-bin/secmanualauth",
+                plain: &request,
+                cookie: &attempt.cookie,
+                auth_key: &[],
+                cert: prelogin::PreloginCert::region(use_alternate_region_one),
+            },
+            prelogin::PreloginPolicy::REDIRECT_AND_CERT_SWITCH,
+            |_| Ok(()),
+        )
+        .await?;
+        ServiceRejected::check(Service::AccountAuthentication, outcome.code)?;
+        let mut state = reduce_auth(
+            &outcome.reply,
+            None,
+            &inner,
+            &attempt.device,
+            &outcome.cookie,
+        )?;
+        state.long_host = outcome.long_host;
+        state.short_host = outcome.short_host;
+        state.validate()?;
+        attempt.key_version = outcome.key_version;
+        attempt.status = LoginStatus::Completed;
+        attempt.credential3.zeroize();
+        attempt.credential4.zeroize();
+        Ok(state)
     }
 
     /// Asynchronously replace an expired, unscanned QR challenge while
@@ -1080,10 +1015,11 @@ impl NativeClient {
             ..self.options.clone()
         };
         Self::with_transport(options, transport)?
-            .start_profile_qr_login_async(
+            .start_profile_qr_login_with_cert(
                 attempt.device.clone(),
                 &attempt.computer_name,
                 &attempt.key_info,
+                attempt.key_version == business::REGION_ONE_ALTERNATE_CERT_VERSION,
             )
             .await
     }

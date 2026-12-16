@@ -705,61 +705,51 @@ impl NativeClient {
                 &inner.public()?,
                 &computer_name,
             )?);
-            let mut long = state.long_host.clone();
-            let mut short = state.short_host.clone();
-            let mut cookie = state.cookie.clone();
-            for redirected in 0..=1 {
-                let (reply, next_cookie, _) = Self::prelogin_rpc_async_options(
-                    &options,
-                    &transport,
-                    &long,
-                    &short,
-                    763,
-                    "/cgi-bin/micromsg-bin/secautoauth",
-                    &request,
-                    &cookie,
-                    &state.auto_auth_key,
-                    None,
-                    || {
-                        let check = (|| {
-                            ensure!(
-                                !cancellation.load(Ordering::Acquire),
-                                "Account authentication cancelled before submission"
-                            );
-                            exchange.check()
-                        })();
-                        if redirected == 0 {
-                            check.map_err(|error| error.context(NativeRequestNotSubmitted))
-                        } else {
-                            check
-                        }
-                    },
-                )
-                .await?;
-                let fields = crate::protobuf::decode(&reply)?;
-                let code = crate::protobuf::base_code(&fields)?;
-                if code == -301 && redirected == 0 {
-                    (long, short) = super::super::redirect(&fields)?;
-                    cookie = next_cookie;
-                    continue;
-                }
-                crate::errors::ServiceRejected::check(
-                    crate::errors::Service::AutomaticAuthentication,
-                    code,
-                )?;
-                let mut next = super::super::reduce_auth(
-                    &reply,
-                    Some(&state),
-                    &inner,
-                    &state.device,
-                    &next_cookie,
-                )?;
-                next.long_host = long;
-                next.short_host = short;
-                next.validate()?;
-                return exchange.accept_credentials(next);
-            }
-            anyhow::bail!("AutoAuth redirect limit reached");
+            let outcome = super::super::prelogin::exchange(
+                &options,
+                &transport,
+                super::super::prelogin::PreloginInput {
+                    long_host: &state.long_host,
+                    short_host: &state.short_host,
+                    cgi: 763,
+                    path: "/cgi-bin/micromsg-bin/secautoauth",
+                    plain: &request,
+                    cookie: &state.cookie,
+                    auth_key: &state.auto_auth_key,
+                    cert: super::super::prelogin::PreloginCert::region(false),
+                },
+                super::super::prelogin::PreloginPolicy::REDIRECT_AND_CERT_SWITCH,
+                |first_attempt| {
+                    let check = (|| {
+                        ensure!(
+                            !cancellation.load(Ordering::Acquire),
+                            "Account authentication cancelled before submission"
+                        );
+                        exchange.check()
+                    })();
+                    if first_attempt {
+                        check.map_err(|error| error.context(NativeRequestNotSubmitted))
+                    } else {
+                        check
+                    }
+                },
+            )
+            .await?;
+            crate::errors::ServiceRejected::check(
+                crate::errors::Service::AutomaticAuthentication,
+                outcome.code,
+            )?;
+            let mut next = super::super::reduce_auth(
+                &outcome.reply,
+                Some(&state),
+                &inner,
+                &state.device,
+                &outcome.cookie,
+            )?;
+            next.long_host = outcome.long_host;
+            next.short_host = outcome.short_host;
+            next.validate()?;
+            exchange.accept_credentials(next)
         })
         .await
     }
