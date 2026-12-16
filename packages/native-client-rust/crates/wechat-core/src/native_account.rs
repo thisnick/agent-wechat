@@ -433,6 +433,109 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(group_mutation_raw(request: &wechat_protocol::GroupRpc) -> Vec<u8> => group_mutation_raw);
     forward!(group_detail_raw(room: &str) -> Vec<u8> => group_detail_raw);
     forward!(group_qr_code_raw(room: &str) -> Vec<u8> => group_qr_code_raw);
+    forward!(own_profile_raw() -> Vec<u8> => own_profile_raw);
+    forward!(own_profile_oplog_raw(
+        ops: &[wechat_protocol::own_profile::OwnProfileOplog]
+    ) -> Vec<u8> => own_profile_oplog_raw);
+    forward!(upload_own_avatar(
+        jpeg_bytes: &[u8]
+    ) -> wechat_protocol::own_profile::UploadedAvatar => upload_own_avatar);
+    forward!(own_qr_code_raw(
+        style: wechat_protocol::own_profile::OwnQrCodeStyle,
+        reset: bool,
+        current_url: Option<&str>
+    ) -> Vec<u8> => own_qr_code_raw);
+    fn download_own_cover(&self, _state: &mut AccountState, url: &str) -> Result<Vec<u8>> {
+        let source = wechat_protocol::moments::SnsMediaSource {
+            kind: wechat_protocol::moments::SnsMediaKind::Image,
+            url: url.to_owned(),
+            key: 0,
+            enc_idx: 0,
+            token: String::new(),
+            enc_key: None,
+            md5: None,
+        };
+        block_on(wechat_protocol::moments::download_sns_media_async(
+            &source,
+            &*self.public_http,
+        ))?
+        .into_plain()
+    }
+    fn upload_own_cover(
+        &self,
+        state: &mut AccountState,
+        prepared: &wechat_media::PreparedMomentsCover,
+        offset: i32,
+    ) -> Result<u64> {
+        let own_username = state.own_username.clone();
+        let routes = mirror(&self.client, state, async |scoped| {
+            scoped.moments_cdn_routes().await
+        })?;
+        let now_ms = self.transport.clock.unix_time_ms()?;
+        let now_secs = u32::try_from(now_ms / 1000).unwrap_or(0);
+        let thumb_upload = wechat_protocol::moments::SnsUpload {
+            kind: wechat_protocol::moments::SnsUploadKind::Photo,
+            data: prepared.thumb.bytes.clone(),
+            file_key: wechat_protocol::moments::sns_photo_file_key(now_ms, 0),
+            width: prepared.thumb.width,
+            height: prepared.thumb.height,
+            cover: None,
+        };
+        let thumb_up = block_on(wechat_protocol::moments::upload_sns(
+            &routes,
+            &thumb_upload,
+            &*self.transport.streams,
+            Duration::from_secs(30),
+        ))?;
+        let cover_upload = wechat_protocol::moments::SnsUpload {
+            kind: wechat_protocol::moments::SnsUploadKind::Photo,
+            data: prepared.cover.bytes.clone(),
+            file_key: wechat_protocol::moments::sns_photo_file_key(now_ms, 1),
+            width: prepared.cover.width,
+            height: prepared.cover.height,
+            cover: None,
+        };
+        let cover_up = block_on(wechat_protocol::moments::upload_sns(
+            &routes,
+            &cover_upload,
+            &*self.transport.streams,
+            Duration::from_secs(30),
+        ))?;
+        let content = wechat_protocol::moments::PostContent::Cover {
+            thumb: wechat_protocol::moments::PostMedia::new(
+                thumb_up.url,
+                thumb_up.thumb_url,
+                thumb_up.md5,
+                (prepared.thumb.width, prepared.thumb.height),
+                thumb_up.total_size,
+            ),
+            cover: wechat_protocol::moments::PostMedia::new(
+                cover_up.url,
+                cover_up.thumb_url,
+                cover_up.md5,
+                (prepared.cover.width, prepared.cover.height),
+                cover_up.total_size,
+            ),
+            offset,
+        };
+        let client_id = wechat_protocol::moments::post_client_id(now_secs, &content);
+        let object = wechat_protocol::moments::PostObject::new(
+            own_username,
+            now_secs,
+            String::new(),
+            content,
+        );
+        let request = wechat_protocol::moments::PostRequest::new(
+            object,
+            client_id,
+            wechat_protocol::moments::PostVisibility::Everyone,
+            vec![],
+        );
+        let posted = mirror(&self.client, state, async |scoped| {
+            scoped.moments_post(&request).await
+        })?;
+        Ok(posted.id)
+    }
     forward!(resolve_web_a8key(
         request: &wechat_protocol::webview_a8key::WebA8KeyRequest
     ) -> wechat_protocol::webview_a8key::WebA8KeyResponse => resolve_web_a8key);

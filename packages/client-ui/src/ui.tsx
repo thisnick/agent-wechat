@@ -1,4 +1,5 @@
 import {
+  ArrowLeftRight,
   ArrowUpRight,
   AtSign,
   Bell,
@@ -56,6 +57,7 @@ import {
   Smile,
   Sun,
   Trash2,
+  User,
   UserPlus,
   Users,
   Video,
@@ -131,6 +133,8 @@ export const LUCIDE_ICONS = {
   minimize: Minimize2,
   pip: PictureInPicture2,
   "user-plus": UserPlus,
+  user: User,
+  "switch-account": ArrowLeftRight,
   sliders: SlidersHorizontal,
   "message-square": MessageSquare,
   eye: Eye,

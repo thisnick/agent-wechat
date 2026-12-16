@@ -134,6 +134,51 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
+    /// Fetch the logged-in account's raw `getprofile` (CGI 302) reply.
+    fn own_profile_raw(&self, _state: &mut AccountState) -> Result<Vec<u8>> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Submit one or more personal-profile oplog operations via CGI 681 and
+    /// return the raw protobuf reply bytes.
+    fn own_profile_oplog_raw(
+        &self,
+        _state: &mut AccountState,
+        _ops: &[wechat_protocol::own_profile::OwnProfileOplog],
+    ) -> Result<Vec<u8>> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Upload a prepared JPEG as the account's own avatar via CGI 157.
+    fn upload_own_avatar(
+        &self,
+        _state: &mut AccountState,
+        _jpeg_bytes: &[u8],
+    ) -> Result<wechat_protocol::own_profile::UploadedAvatar> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Fetch or reset (`reset = true`) the account's own QR code via CGI 168.
+    fn own_qr_code_raw(
+        &self,
+        _state: &mut AccountState,
+        _style: wechat_protocol::own_profile::OwnQrCodeStyle,
+        _reset: bool,
+        _current_url: Option<&str>,
+    ) -> Result<Vec<u8>> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Download the account's own Moments cover image from an approved cover URL.
+    fn download_own_cover(&self, _state: &mut AccountState, _url: &str) -> Result<Vec<u8>> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Upload prepared Moments cover images and publish the `contentStyle=7`
+    /// cover object, returning its `SnsObject` ID.
+    fn upload_own_cover(
+        &self,
+        _state: &mut AccountState,
+        _prepared: &wechat_media::PreparedMomentsCover,
+        _offset: i32,
+    ) -> Result<u64> {
+        bail!(unavailable(self.kind()))
+    }
     /// Ask WeChat to authorize a web address for the account (`geta8key` family). The
     /// reply is credential material and stays inside the daemon.
     fn resolve_web_a8key(

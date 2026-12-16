@@ -10679,6 +10679,304 @@
         ],
         "type": "object"
       },
+      "OwnCoverUploadQuery": {
+        "additionalProperties": false,
+        "description": "Query parameters for `PUT /v1/accounts/{a}/profile/cover`.",
+        "properties": {
+          "offset": {
+            "default": null,
+            "description": "Optional vertical crop offset between `-1.0` and `1.0` (0 = centered).",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "OwnProfileCover": {
+        "description": "Moments cover metadata for the logged-in account.",
+        "properties": {
+          "available": {
+            "description": "True when the account has a custom Moments cover image available to read.",
+            "type": "boolean"
+          },
+          "objectId": {
+            "description": "WeChat `SnsObject` ID of the cover as a decimal string, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "offset": {
+            "description": "Vertical cover crop offset scaled by 10,000 (0 = centered).",
+            "format": "int32",
+            "type": "integer"
+          },
+          "revision": {
+            "description": "Stable revision hash that changes whenever the cover image changes.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "available",
+          "objectId",
+          "offset",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "OwnProfileGender": {
+        "description": "Gender of the logged-in account's personal profile.",
+        "oneOf": [
+          {
+            "const": "unspecified",
+            "description": "Not set. Note: WeChat ignores clearing gender back to `unspecified` once set.",
+            "type": "string"
+          },
+          {
+            "const": "male",
+            "description": "Male.",
+            "type": "string"
+          },
+          {
+            "const": "female",
+            "description": "Female.",
+            "type": "string"
+          }
+        ]
+      },
+      "OwnProfilePatchInput": {
+        "additionalProperties": false,
+        "description": "Partial update payload for `PATCH /v1/accounts/{a}/profile`.",
+        "properties": {
+          "gender": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnProfileGender"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "New gender (`male` or `female`). Clearing back to `unspecified` once set is refused."
+          },
+          "nickname": {
+            "default": null,
+            "description": "New display nickname (non-empty, up to 64 UTF-8 bytes).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "patSuffix": {
+            "default": null,
+            "description": "New pat / \"Tickle\" suffix (up to 16 UTF-8 bytes; empty clears).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "region": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnProfileRegionInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "New region values (empty strings clear the region)."
+          },
+          "signature": {
+            "default": null,
+            "description": "New personal signature / \"What's Up\" (up to 60 half-width units; empty clears).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "OwnProfileQuery": {
+        "additionalProperties": false,
+        "description": "Query parameters for `GET /v1/accounts/{a}/profile`.",
+        "properties": {
+          "refresh": {
+            "default": false,
+            "description": "When true, fetch fresh fields from WeChat via `getprofile` instead of\nreturning the cached projection. Defaults to false.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "OwnProfileRegion": {
+        "additionalProperties": false,
+        "description": "Region fields on the logged-in account's personal profile.",
+        "properties": {
+          "city": {
+            "default": "",
+            "description": "City (empty when unset).",
+            "type": "string"
+          },
+          "country": {
+            "default": "",
+            "description": "Country code or label (empty when unset).",
+            "type": "string"
+          },
+          "province": {
+            "default": "",
+            "description": "Province or state (empty when unset).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "country",
+          "province",
+          "city"
+        ],
+        "type": "object"
+      },
+      "OwnProfileRegionInput": {
+        "additionalProperties": false,
+        "description": "Region fields on the logged-in account's personal profile.",
+        "properties": {
+          "city": {
+            "default": "",
+            "description": "City (empty when unset).",
+            "type": "string"
+          },
+          "country": {
+            "default": "",
+            "description": "Country code or label (empty when unset).",
+            "type": "string"
+          },
+          "province": {
+            "default": "",
+            "description": "Province or state (empty when unset).",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "OwnProfileView": {
+        "description": "Personal profile of the logged-in account.",
+        "properties": {
+          "accountId": {
+            "description": "Local daemon account ID.",
+            "type": "string"
+          },
+          "alias": {
+            "description": "Custom WeChat ID, null when unset. Changing WeChat ID requires the mobile app.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "avatarAvailable": {
+            "description": "True when an avatar image is available at `/v1/accounts/{a}/profile/avatar`.",
+            "type": "boolean"
+          },
+          "avatarRevision": {
+            "description": "Stable revision hash that changes when the avatar changes, for cache busting.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cover": {
+            "$ref": "#/components/schemas/OwnProfileCover",
+            "description": "Moments cover availability and revision metadata."
+          },
+          "gender": {
+            "$ref": "#/components/schemas/OwnProfileGender",
+            "description": "Account gender (`unspecified`, `male`, or `female`)."
+          },
+          "nickname": {
+            "description": "Display nickname.",
+            "type": "string"
+          },
+          "patSuffix": {
+            "description": "Pat / \"Tickle\" suffix text (empty when unset).",
+            "type": "string"
+          },
+          "patSuffixVersion": {
+            "description": "Server pat-suffix version counter.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "region": {
+            "$ref": "#/components/schemas/OwnProfileRegion",
+            "description": "Account region (`country`, `province`, `city`)."
+          },
+          "signature": {
+            "description": "Personal signature / \"What's Up\" text (empty when unset).",
+            "type": "string"
+          },
+          "syncedAt": {
+            "description": "RFC 3339 timestamp of the last live `getprofile` sync, when known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "username": {
+            "description": "WeChat internal username (`wxid_...`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "username",
+          "alias",
+          "nickname",
+          "gender",
+          "region",
+          "signature",
+          "patSuffix",
+          "patSuffixVersion",
+          "avatarAvailable",
+          "avatarRevision",
+          "cover",
+          "syncedAt"
+        ],
+        "type": "object"
+      },
+      "OwnQrCodeQuery": {
+        "additionalProperties": false,
+        "description": "Query parameters for reading or resetting the account's own QR code.",
+        "properties": {
+          "style": {
+            "$ref": "#/components/schemas/OwnQrCodeStyle",
+            "default": "classic",
+            "description": "Visual style to request from WeChat: `classic` (default) or `colorful`."
+          }
+        },
+        "type": "object"
+      },
+      "OwnQrCodeStyle": {
+        "description": "Visual style for reading or resetting the account's own QR code.",
+        "oneOf": [
+          {
+            "const": "classic",
+            "description": "Classic style (`Style = 0`).",
+            "type": "string"
+          },
+          {
+            "const": "colorful",
+            "description": "Colorful style (`Style = 994`).",
+            "type": "string"
+          }
+        ]
+      },
       "OwnedMediaSource": {
         "description": "A file uploaded to the daemon, ready to be sent.",
         "properties": {
@@ -21042,6 +21340,461 @@
         ]
       }
     },
+    "/v1/accounts/{a}/profile": {
+      "get": {
+        "operationId": "ownProfile",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "ownProfileQuery",
+            "schema": {
+              "$ref": "#/components/schemas/OwnProfileQuery"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnProfileView"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Read the logged-in account's personal profile (nickname, WeChat ID, gender, region, signature, pat suffix, avatar and Moments cover metadata). Fetches from WeChat on first read or when refresh=true.",
+        "tags": [
+          "profile"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/OwnProfileView"
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "updateOwnProfile",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnProfilePatchInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnProfileView"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Update one or more personal profile fields (nickname, gender, region, signature, pat suffix) on WeChat and project the refreshed result. Takes no idempotency key; repeating sets the same values.",
+        "tags": [
+          "profile"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/OwnProfilePatchInput"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/OwnProfileView"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/profile/avatar": {
+      "get": {
+        "operationId": "ownAvatar",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "media"
+            ]
+          }
+        ],
+        "summary": "Read the logged-in account's own avatar image from the profile, fetching and caching it from WeChat if absent.",
+        "tags": [
+          "profile"
+        ]
+      },
+      "put": {
+        "operationId": "updateOwnAvatar",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "image/*": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnProfileView"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Upload a new profile avatar image (JPEG, PNG, WebP or GIF, up to 10 MiB; converted to a metadata-free JPEG up to 1440px) and return the refreshed personal profile.",
+        "tags": [
+          "profile"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/OwnProfileView"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/profile/cover": {
+      "get": {
+        "operationId": "ownCover",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "media"
+            ]
+          }
+        ],
+        "summary": "Read the logged-in account's current Moments cover photo, or return 404 own_cover_not_set when none is set.",
+        "tags": [
+          "profile"
+        ]
+      },
+      "put": {
+        "operationId": "updateOwnCover",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "ownCoverUploadQuery",
+            "schema": {
+              "$ref": "#/components/schemas/OwnCoverUploadQuery"
+            },
+            "style": "form"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "image/*": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnProfileView"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Upload a new Moments cover photo (JPEG, PNG, WebP or GIF, up to 10 MiB) with optional vertical crop offset and return the refreshed personal profile.",
+        "tags": [
+          "profile"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/OwnProfileView"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/profile/qr-code": {
+      "get": {
+        "operationId": "ownQrCode",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "ownQrCodeQuery",
+            "schema": {
+              "$ref": "#/components/schemas/OwnQrCodeQuery"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Fetch the logged-in account's personal QR code live from WeChat without storing it. Returns the image bytes with x-qr-code-url and optional x-qr-code-footer headers.",
+        "tags": [
+          "profile"
+        ]
+      }
+    },
+    "/v1/accounts/{a}/profile/qr-code/reset": {
+      "post": {
+        "operationId": "resetOwnQrCode",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "ownQrCodeQuery",
+            "schema": {
+              "$ref": "#/components/schemas/OwnQrCodeQuery"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Revoke the logged-in account's previous personal QR code link and return the newly issued QR code image with updated x-qr-code-url header.",
+        "tags": [
+          "profile"
+        ]
+      }
+    },
     "/v1/accounts/{a}/projection/recover": {
       "post": {
         "operationId": "recoverProjection",
@@ -23463,6 +24216,10 @@
     {
       "description": "Moments: the feed, albums, posts, their photos and videos, notices, likes and comments.",
       "name": "moments"
+    },
+    {
+      "description": "Logged-in account personal profile: profile fields, own avatar, Moments cover and personal QR code.",
+      "name": "profile"
     },
     {
       "description": "Daemon health, status and shutdown.",

@@ -307,9 +307,9 @@ export async function pinningAcceptance({ script, invoke, until, resize, key, ho
     await resize(1200, 1000);
     await until("return document.querySelector('.side-footer').textContent", (text) => text.includes("connected"));
     await accountAvatar(".account-btn");
-    await click("document.querySelector('.account-btn')");
+    await click("document.querySelector('.switch-account-btn')");
     await accountAvatar(".account-option.selected");
-    await click("document.querySelector('.account-btn')");
+    await click("document.querySelector('.switch-account-btn')");
     assert.equal(ownAvatarReads, 1, "chooser, sidebar and switcher share the cached account avatar");
     await until(
       "const view=document.querySelector('.messages');return !view.hasAttribute('data-pending-scroll') && view.scrollHeight>view.clientHeight && Math.abs(view.scrollHeight-view.clientHeight-view.scrollTop)<2;",

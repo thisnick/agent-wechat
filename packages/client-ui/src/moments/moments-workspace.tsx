@@ -66,6 +66,7 @@ export function MomentsWorkspace({
   };
   const openNotices = () => router.push({ name: "moment-notices", ...here });
   const openDetail = (postId: string) => router.push({ name: "moment-detail", ...here, postId });
+  const openMe = () => router.push({ name: "me", ...here });
   const backToFeed = () => router.up({ name: "moments", ...here });
 
   return (
@@ -101,6 +102,7 @@ export function MomentsWorkspace({
           onOpenAlbum={openAlbum}
           onOpenDetail={openDetail}
           onOpenChat={onOpenChat}
+          onOpenMe={openMe}
         />
       )}
       {view.name === "moment-notices" && (

@@ -1,11 +1,13 @@
 import type { Moment, NativeContact } from "@agent-wechat/shared";
-import { AlertCircle, Camera, Images, MessageSquare, Play } from "lucide-react";
+import { AlertCircle, Camera, Images, MessageSquare, Pencil, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { HubAvatar } from "../avatars.tsx";
 import type { Connection } from "../connection.ts";
 import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
 import { InfiniteScrollSentinel } from "../infinite-scroll.tsx";
+import { OwnProfileHero } from "../me/own-profile-hero.tsx";
+import { useOwnProfile } from "../me/use-own-profile.ts";
 import { PullToRefreshIndicator, usePullToRefresh } from "../pull-to-refresh.tsx";
 import type { Account } from "../session.ts";
 import { useMomentComposer } from "./moment-composer-context.tsx";
@@ -30,6 +32,7 @@ export function MomentsAlbum({
   onOpenAlbum,
   onOpenDetail,
   onOpenChat,
+  onOpenMe,
 }: {
   connection: Connection;
   accountId: string;
@@ -44,8 +47,10 @@ export function MomentsAlbum({
   onOpenAlbum: (author: string) => void;
   onOpenDetail: (postId: string) => void;
   onOpenChat: (threadId: string) => void;
+  onOpenMe?: () => void;
 }) {
   const isOwnAlbum = Boolean(account?.ownUsername) && username === account?.ownUsername;
+  const ownProfile = useOwnProfile(connection, isOwnAlbum ? accountId : null, account?.ownUsername);
   const [viewMode, setViewMode] = useState<"grid" | "feed">("grid");
   const list = useMomentsList(connection, accountId, username);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -119,44 +124,61 @@ export function MomentsAlbum({
       <div ref={scrollRef} className="moments-scroll pull-to-refresh-container">
         <PullToRefreshIndicator pullDistance={pull.pullDistance} phase={pull.phase} refreshing={pull.refreshing} />
         <div className="moments-column">
-          <section className="moments-album-banner" aria-label={authorName}>
-            <div className="moments-album-identity">
-              <span className="moments-album-avatar">
-                <HubAvatar connection={connection} account={accountId} username={username} name={authorName} />
-              </span>
-              <div className="moments-album-copy">
-                <h2>{emojiText(authorName)}</h2>
-                {subtitle && <p>{emojiText(subtitle)}</p>}
+          {isOwnAlbum ? (
+            <OwnProfileHero
+              connection={connection}
+              accountId={accountId}
+              account={account}
+              ownProfile={ownProfile}
+              subtitle={subtitle}
+              actions={
+                <>
+                  <fieldset className="own-hero-segmented" aria-label={t("moments.albumViewMode")}>
+                    <button
+                      type="button"
+                      className={`own-hero-segmented-btn${viewMode === "grid" ? " is-active" : ""}`}
+                      aria-pressed={viewMode === "grid"}
+                      onClick={() => setViewMode("grid")}
+                    >
+                      {t("moments.gridView")}
+                    </button>
+                    <button
+                      type="button"
+                      className={`own-hero-segmented-btn${viewMode === "feed" ? " is-active" : ""}`}
+                      aria-pressed={viewMode === "feed"}
+                      onClick={() => setViewMode("feed")}
+                    >
+                      {t("moments.feedView")}
+                    </button>
+                  </fieldset>
+                  {onOpenMe && (
+                    <button type="button" className="own-hero-action-btn" onClick={onOpenMe}>
+                      <Pencil size={13} strokeWidth={1.9} aria-hidden="true" />
+                      <span>{t("me.editProfile")}</span>
+                    </button>
+                  )}
+                </>
+              }
+            />
+          ) : (
+            <section className="moments-album-banner" aria-label={authorName}>
+              <div className="moments-album-identity">
+                <span className="moments-album-avatar">
+                  <HubAvatar connection={connection} account={accountId} username={username} name={authorName} />
+                </span>
+                <div className="moments-album-copy">
+                  <h2>{emojiText(authorName)}</h2>
+                  {subtitle && <p>{emojiText(subtitle)}</p>}
+                </div>
               </div>
-            </div>
-            <div className="moments-album-actions">
-              {isOwnAlbum ? (
-                <fieldset className="moments-segmented" aria-label={t("moments.albumViewMode")}>
-                  <button
-                    type="button"
-                    className={`moments-segmented-btn${viewMode === "grid" ? " is-active" : ""}`}
-                    aria-pressed={viewMode === "grid"}
-                    onClick={() => setViewMode("grid")}
-                  >
-                    {t("moments.gridView")}
-                  </button>
-                  <button
-                    type="button"
-                    className={`moments-segmented-btn${viewMode === "feed" ? " is-active" : ""}`}
-                    aria-pressed={viewMode === "feed"}
-                    onClick={() => setViewMode("feed")}
-                  >
-                    {t("moments.feedView")}
-                  </button>
-                </fieldset>
-              ) : (
+              <div className="moments-album-actions">
                 <button type="button" className="moments-message-btn" onClick={() => onOpenChat(username)}>
                   <MessageSquare size={15} strokeWidth={1.8} aria-hidden="true" />
                   {t("moments.message")}
                 </button>
-              )}
-            </div>
-          </section>
+              </div>
+            </section>
+          )}
 
           {list.error && list.items.length > 0 && (
             <div className="moments-banner-error" role="alert">

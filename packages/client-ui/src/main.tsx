@@ -98,7 +98,8 @@ function homeRoute(connection: Connection, accounts: Account[]): Exclude<Route, 
   const returning = accounts.find((account) => account.id === last && account.authenticated === true);
   if (!returning) return { name: "accounts", server };
   const section = connection.cache.view(returning.id).section;
-  const name = section === "contacts" ? "contacts" : section === "favorites" ? "favorites" : section === "moments" ? "moments" : "chats";
+  const name =
+    section === "me" ? "me" : section === "contacts" ? "contacts" : section === "favorites" ? "favorites" : section === "moments" ? "moments" : "chats";
   return { name, server, account: returning.id };
 }
 function App() {
@@ -606,16 +607,24 @@ function Chats({
   const lastView = useRef<ViewRoute>({ name: "chats", ...here });
   if (isViewRoute(route)) lastView.current = route;
   const view = isViewRoute(route) ? route : lastView.current;
-  const section: "chats" | "contacts" | "favorites" | "moments" =
-    view.name === "moments" || view.name === "moment-album" || view.name === "moment-notices" || view.name === "moment-detail"
-      ? "moments"
-      : view.name === "contacts" || view.name === "friend-requests" || view.name === "contact-labels"
-        ? "contacts"
-        : view.name === "favorites" || view.name === "favorite" || view.name === "favorite-new"
-          ? "favorites"
-          : "chats";
+  const section: "chats" | "contacts" | "favorites" | "moments" | "me" =
+    view.name === "me"
+      ? "me"
+      : view.name === "moments" || view.name === "moment-album" || view.name === "moment-notices" || view.name === "moment-detail"
+        ? "moments"
+        : view.name === "contacts" || view.name === "friend-requests" || view.name === "contact-labels"
+          ? "contacts"
+          : view.name === "favorites" || view.name === "favorite" || view.name === "favorite-new"
+            ? "favorites"
+            : "chats";
   const callSplitActive =
-    callStageOpen && callSplitChat && view.name !== "friend-requests" && view.name !== "contact-labels" && section !== "favorites" && section !== "moments";
+    callStageOpen &&
+    callSplitChat &&
+    view.name !== "friend-requests" &&
+    view.name !== "contact-labels" &&
+    section !== "favorites" &&
+    section !== "moments" &&
+    section !== "me";
   const contactLabels = useContactLabels(connection, state.account, section === "contacts");
   const minimized = useMinimizedSidebar({ view, section: section === "contacts" ? "contacts" : "chats", account: state.account, connection, here, listRoute });
   const selectedFavoriteId = view.name === "favorite" ? parseFavoriteRouteId(view.favorite) : null;
@@ -633,7 +642,8 @@ function Chats({
     view.name === "contact-labels" ||
     view.name === "favorite" ||
     view.name === "favorite-new" ||
-    section === "moments";
+    section === "moments" ||
+    section === "me";
   const details = view.name === "info";
   const settings = route.name === "settings";
   useEffect(() => {
@@ -974,7 +984,8 @@ function Chats({
         view.name === "friend-requests" ||
         view.name === "contact-labels" ||
         section === "favorites" ||
-        section === "moments"
+        section === "moments" ||
+        section === "me"
       ) {
         select(callTargetThreadId);
       }
@@ -1015,7 +1026,7 @@ function Chats({
           localHubStatus={localHubStatus}
           setFocusTroubleshoot={setFocusTroubleshoot}
         />
-      ) : section !== "moments" ? (
+      ) : section !== "moments" && section !== "me" ? (
         <ChatsSidebar
           connection={connection}
           state={state}

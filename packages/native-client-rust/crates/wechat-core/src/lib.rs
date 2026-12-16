@@ -100,7 +100,17 @@ pub use red_packet_result::{
 pub mod media_types;
 #[cfg(test)]
 mod native_compat_tests;
+mod own_profile;
+mod own_profile_types;
 mod pagination;
+pub use own_profile::{
+    OwnCoverImage, OwnProfileCover, OwnProfileGender, OwnProfilePatchInput, OwnProfileRegion,
+    OwnProfileView, OwnQrCodeStyle, OwnQrImage,
+};
+/// Prepared Moments cover thumbnail and full-resolution image pair.
+pub use wechat_media::PreparedMomentsCover;
+/// Maximum raw image upload size accepted for own avatar and Moments cover updates (10 MiB).
+pub use wechat_media::MAX_PROFILE_IMAGE_INPUT_BYTES;
 mod pats;
 pub use pats::PatSendRequest;
 mod payments;

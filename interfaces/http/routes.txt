@@ -359,6 +359,21 @@ request NativeTransferQuery.direction | string, nullable, values sent|received |
 request OfficialProfileRequest | object, rejects unknown fields | Where to find the stopped official WeChat profile to attach as an account.
 request OfficialProfileRequest.accountId | string, nullable | ID of the account expected to own this profile. The request is refused if the profile is not already attached to that account.
 request OfficialProfileRequest.path | string, nullable | Absolute path on the daemon's host to a home folder containing `xwechat_files`, to that folder, or to one account's folder. When omitted, the daemon searches only its own home folder.
+request OwnCoverUploadQuery | object, rejects unknown fields | Query parameters for `PUT /v1/accounts/{a}/profile/cover`.
+request OwnCoverUploadQuery.offset | number, nullable, format float, default null | Optional vertical crop offset between `-1.0` and `1.0` (0 = centered).
+request OwnProfilePatchInput | object, rejects unknown fields | Partial update payload for `PATCH /v1/accounts/{a}/profile`.
+request OwnProfilePatchInput.gender | string, nullable, values unspecified|male|female, default null | New gender (`male` or `female`). Clearing back to `unspecified` once set is refused.
+request OwnProfilePatchInput.nickname | string, nullable, default null | New display nickname (non-empty, up to 64 UTF-8 bytes).
+request OwnProfilePatchInput.patSuffix | string, nullable, default null | New pat / "Tickle" suffix (up to 16 UTF-8 bytes; empty clears).
+request OwnProfilePatchInput.region | object, nullable, default null, rejects unknown fields | New region values (empty strings clear the region).
+request OwnProfilePatchInput.region.city | string, default  | City (empty when unset).
+request OwnProfilePatchInput.region.country | string, default  | Country code or label (empty when unset).
+request OwnProfilePatchInput.region.province | string, default  | Province or state (empty when unset).
+request OwnProfilePatchInput.signature | string, nullable, default null | New personal signature / "What's Up" (up to 60 half-width units; empty clears).
+request OwnProfileQuery | object, rejects unknown fields | Query parameters for `GET /v1/accounts/{a}/profile`.
+request OwnProfileQuery.refresh | boolean, default false | When true, fetch fresh fields from WeChat via `getprofile` instead of returning the cached projection. Defaults to false.
+request OwnQrCodeQuery | object, rejects unknown fields | Query parameters for reading or resetting the account's own QR code.
+request OwnQrCodeQuery.style | string, values classic|colorful, default classic | Visual style to request from WeChat: `classic` (default) or `colorful`.
 request PageQuery | object, rejects unknown fields | Paging and filter options for list routes.
 request PageQuery.blocked | boolean, nullable | Contact lists only: `true` lists only blocked friends, `false` only unblocked ones.
 request PageQuery.cursor | string, nullable | The `nextCursor` of the previous page, up to 8192 characters. Send it with the same query.
@@ -2578,6 +2593,27 @@ response OfficialProfileSelection.accountId | string, required | ID of the accou
 response OfficialProfileSelection.profilePath | string, required | Path of the attached profile on the daemon's host.
 response OfficialProfileSelection.savedDeviceLoginAvailable | boolean, required | True when the profile holds saved login details that can sign in without a QR code.
 response OfficialProfileSelection.storageMode | string, required | `official`, meaning the profile is used in place and not copied.
+response OwnProfileView | object | Personal profile of the logged-in account.
+response OwnProfileView.accountId | string, required | Local daemon account ID.
+response OwnProfileView.alias | string, required, nullable | Custom WeChat ID, null when unset. Changing WeChat ID requires the mobile app.
+response OwnProfileView.avatarAvailable | boolean, required | True when an avatar image is available at `/v1/accounts/{a}/profile/avatar`.
+response OwnProfileView.avatarRevision | string, required, nullable | Stable revision hash that changes when the avatar changes, for cache busting.
+response OwnProfileView.cover | object, required | Moments cover availability and revision metadata.
+response OwnProfileView.cover.available | boolean, required | True when the account has a custom Moments cover image available to read.
+response OwnProfileView.cover.objectId | string, required, nullable | WeChat `SnsObject` ID of the cover as a decimal string, when present.
+response OwnProfileView.cover.offset | integer, required, format int32 | Vertical cover crop offset scaled by 10,000 (0 = centered).
+response OwnProfileView.cover.revision | string, required, nullable | Stable revision hash that changes whenever the cover image changes.
+response OwnProfileView.gender | string, required, values unspecified|male|female | Account gender (`unspecified`, `male`, or `female`).
+response OwnProfileView.nickname | string, required | Display nickname.
+response OwnProfileView.patSuffix | string, required | Pat / "Tickle" suffix text (empty when unset).
+response OwnProfileView.patSuffixVersion | integer, required, min 0, format uint32 | Server pat-suffix version counter.
+response OwnProfileView.region | object, required | Account region (`country`, `province`, `city`).
+response OwnProfileView.region.city | string, required | City (empty when unset).
+response OwnProfileView.region.country | string, required | Country code or label (empty when unset).
+response OwnProfileView.region.province | string, required | Province or state (empty when unset).
+response OwnProfileView.signature | string, required | Personal signature / "What's Up" text (empty when unset).
+response OwnProfileView.syncedAt | string, required, nullable | RFC 3339 timestamp of the last live `getprofile` sync, when known.
+response OwnProfileView.username | string, required | WeChat internal username (`wxid_...`).
 response OwnedMediaSource | object | A file uploaded to the daemon, ready to be sent.
 response OwnedMediaSource.byteLength | integer, required, min 0, format uint64 | Size of the file in bytes.
 response OwnedMediaSource.createdAt | string, required | When the upload was stored, as an RFC 3339 time.
@@ -3052,6 +3088,10 @@ route GET /v1/accounts/{a}/moments/{id}/article | scope read, response MessageAr
 route GET /v1/accounts/{a}/moments/{id}/media/{index}/content | scope media, query MomentMediaQuery, response image/* or video/mp4 | Read or stream a post's photo, video or thumbnail with Range and If-None-Match support. Accepts an Authorization: Bearer header or a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets.
 route GET /v1/accounts/{a}/operations/{id} | deprecated alias, scope varies, response NativeOperation, sdk response NativeOperation | Deprecated alias of GET /v1/accounts/{a}/account-operations/{id}. Show the state and result of an account operation: a sign-in or sign-out, sync, metadata refresh, recall, forward, Moments post, contact or group change, or media writeback repair. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
 route GET /v1/accounts/{a}/operations/{id}/qr | deprecated alias, scope login, query QrQuery, response image/png | Deprecated alias of GET /v1/accounts/{a}/account-operations/{id}/qr. Get the current QR code of a login operation as a PNG image.
+route GET /v1/accounts/{a}/profile | scope read, query OwnProfileQuery, response OwnProfileView, sdk response OwnProfileView | Read the logged-in account's personal profile (nickname, WeChat ID, gender, region, signature, pat suffix, avatar and Moments cover metadata). Fetches from WeChat on first read or when refresh=true.
+route GET /v1/accounts/{a}/profile/avatar | scope media, response image/* | Read the logged-in account's own avatar image from the profile, fetching and caching it from WeChat if absent.
+route GET /v1/accounts/{a}/profile/cover | scope media, response image/* | Read the logged-in account's current Moments cover photo, or return 404 own_cover_not_set when none is set.
+route GET /v1/accounts/{a}/profile/qr-code | scope admin, query OwnQrCodeQuery, response image/* | Fetch the logged-in account's personal QR code live from WeChat without storing it. Returns the image bytes with x-qr-code-url and optional x-qr-code-footer headers.
 route GET /v1/accounts/{a}/schema | scope read, response untyped | Describe the layout of the account's saved WeChat profile.
 route GET /v1/accounts/{a}/sends/by-idempotency-key | scope send, query SendKeyQuery, response untyped, sdk response NativeSendIntent|MediaJob | Find a send by the Idempotency-Key it was submitted with.
 route GET /v1/accounts/{a}/sends/{id} | scope send, response untyped, sdk response NativeSendIntent | Show the state of a send, including media sends.
@@ -3076,6 +3116,7 @@ route PATCH /v1/accounts/{a}/custom-stickers/{id} | scope send, idempotency key 
 route PATCH /v1/accounts/{a}/favorite-tags/{id} | scope admin, request FavoriteTagUpdate, response FavoriteChange, sdk response FavoriteChange | Rename a Favorites tag on WeChat.
 route PATCH /v1/accounts/{a}/favorites/{id} | scope admin, request FavoriteTagsUpdate, response FavoriteTagsChange, sdk response FavoriteTagsChange | Add tags to a favorite and remove tags from it on WeChat, in one request. Names no tag has create tags.
 route PATCH /v1/accounts/{a}/groups/{id} | scope admin, idempotency key optional, request NativeGroupUpdate, response NativeOperation, status 202, sdk response NativeOperation | Change one group setting: rename it, set your private remark for it, or save it to or remove it from Contacts. Renaming needs an Idempotency-Key, since each rename posts a notice in the chat; a remark or save-to-contacts change ignores it.
+route PATCH /v1/accounts/{a}/profile | scope admin, request OwnProfilePatchInput, response OwnProfileView, sdk request OwnProfilePatchInput, sdk response OwnProfileView | Update one or more personal profile fields (nickname, gender, region, signature, pat suffix) on WeChat and project the refreshed result. Takes no idempotency key; repeating sets the same values.
 route PATCH /v1/accounts/{a}/settings | scope media, request AccountSettings, response AccountSettings, sdk request AccountSettings, sdk response AccountSettings | Replace the account settings, such as the largest file to download automatically.
 route POST /v1/accounts | scope admin, request CreateAccountRequest, response untyped, status 201 | Register a new account, optionally with an ID and alias. The token must cover every account.
 route POST /v1/accounts/{a}/auth/disconnect | scope login, response untyped | Close the connection to WeChat but keep the saved login trust.
@@ -3125,6 +3166,7 @@ route POST /v1/accounts/{a}/messages/{id}/transfer/refuse | scope admin, respons
 route POST /v1/accounts/{a}/moment-notices/read | scope read-state, response MomentNoticesRead, sdk response MomentNoticesRead | Mark stored Moments notices read in the profile and notify other devices when notices exist. Takes no idempotency key: repeating it leaves the same state.
 route POST /v1/accounts/{a}/moments | scope send, idempotency key optional, request MomentPostRequest, response MomentPostJob, status 202, sdk response MomentPostJob | Publish a post as a job; a post whose outcome is unknown is never sent again. The Idempotency-Key is optional: the same key and body return the same job, and each request without one starts a new post.
 route POST /v1/accounts/{a}/moments/{id}/comments | scope send, idempotency key optional, request MomentCommentBody, response MomentCommentOperation, status 202, sdk request MomentCommentBody, sdk response MomentCommentOperation | Comment on a post or reply to one of its comments, once; poll the returned operation. When the outcome is unknown it stops at needs_review and is never sent again. An Idempotency-Key is optional: the same key returns the same operation for 7 days, when the operation and its key are removed. Without a key, or with one reused after that, a repeated request may post the comment twice.
+route POST /v1/accounts/{a}/profile/qr-code/reset | scope admin, query OwnQrCodeQuery, response image/* | Revoke the logged-in account's previous personal QR code link and return the newly issued QR code image with updated x-qr-code-url header.
 route POST /v1/accounts/{a}/projection/recover | scope admin, response untyped | Repair the account profile from records the daemon already holds. It never resends messages or starts transfers.
 route POST /v1/accounts/{a}/search/contacts | scope read, request NativeContactSearchRequest, response NativeContactSearch, sdk response NativeContactSearch | Discover a person on WeChat and return an opaque send reference.
 route POST /v1/accounts/{a}/sends | scope varies, idempotency key required, request untyped, response untyped, status 202, sdk request NativeTextSendRequest|ShareSendRequest|ContactCardSendRequest|MediaSendRequest|MediaBatchSendRequest|StickerSendRequest|GroupNoteSendRequest|PatSendRequest, sdk response NativeSendIntent|MediaJob | Send text, a share card, a contact card, staged media, a batch of staged images and videos, a stable sticker reference, a Group Note entry or a pat. The body shape follows its kind; the same Idempotency-Key returns the original send. Scope: send, plus read when a send quotes a message or a Group Note is sent.
@@ -3142,6 +3184,8 @@ route PUT /v1/accounts/{a}/favorites/{id}/note | scope admin, request FavoriteNo
 route PUT /v1/accounts/{a}/groups/{id}/announcement | scope admin, idempotency key required, request NativeGroupAnnouncementRequest, response NativeOperation, status 202, sdk response NativeOperation | Publish a text-only announcement in a group. WeChat lets only the owner and administrators publish.
 route PUT /v1/accounts/{a}/groups/{id}/my-name | scope admin, request NativeGroupMyNameRequest, response NativeOperation, status 202, sdk response NativeOperation | Set your own display name in a group. Repeating it sets the same name, so no Idempotency-Key is needed.
 route PUT /v1/accounts/{a}/moments/{id}/like | scope send, response Moment, sdk response Moment | Like a post and return it. Takes no idempotency key: repeating it leaves the same state.
+route PUT /v1/accounts/{a}/profile/avatar | scope admin, request image/*, response OwnProfileView, sdk response OwnProfileView | Upload a new profile avatar image (JPEG, PNG, WebP or GIF, up to 10 MiB; converted to a metadata-free JPEG up to 1440px) and return the refreshed personal profile.
+route PUT /v1/accounts/{a}/profile/cover | scope admin, request image/*, query OwnCoverUploadQuery, response OwnProfileView, sdk response OwnProfileView | Upload a new Moments cover photo (JPEG, PNG, WebP or GIF, up to 10 MiB) with optional vertical crop offset and return the refreshed personal profile.
 route PUT /v1/accounts/{a}/sticker-packs/{id}/membership | scope send, idempotency key required, request StickerPackMembershipRequest, response MediaJob, status 202, sdk response MediaJob | Establish eligible-free pack membership, independently of content acquisition.
 route PUT /v1/accounts/{a}/threads/{id}/fold | scope admin, request NativeThreadFoldRequest, response NativeOperation, status 202, sdk response NativeOperation | Fold a chat into "Minimized Groups" or take it out. Only a muted chat can be folded (`fold_requires_mute`), and folding a pinned chat also unpins it. Repeating it sets the same state, so no Idempotency-Key is needed. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.
 route PUT /v1/accounts/{a}/threads/{id}/notifications | scope admin, request NativeThreadNotificationsRequest, response NativeOperation, status 202, sdk response NativeOperation | Mute or unmute notifications for a chat. Repeating it sets the same state, so no Idempotency-Key is needed. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.

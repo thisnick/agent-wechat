@@ -687,6 +687,112 @@ text?: string,
  * Ordered text and media blocks for the note (at most 30 media attachments).
  */
 blocks?: Array<FavoriteNoteBlock>, };
+export type OwnProfileGender = "unspecified" | "male" | "female";
+export type OwnProfileRegion = {
+/**
+ * Country code or label (empty when unset).
+ */
+country: string,
+/**
+ * Province or state (empty when unset).
+ */
+province: string,
+/**
+ * City (empty when unset).
+ */
+city: string, };
+export type OwnProfileCover = {
+/**
+ * True when the account has a custom Moments cover image available to read.
+ */
+available: boolean,
+/**
+ * WeChat `SnsObject` ID of the cover as a decimal string, when present.
+ */
+objectId: string | null,
+/**
+ * Vertical cover crop offset scaled by 10,000 (0 = centered).
+ */
+offset: number,
+/**
+ * Stable revision hash that changes whenever the cover image changes.
+ */
+revision: string | null, };
+export type OwnProfileView = {
+/**
+ * Local daemon account ID.
+ */
+accountId: string,
+/**
+ * WeChat internal username (`wxid_...`).
+ */
+username: string,
+/**
+ * Custom WeChat ID, null when unset. Changing WeChat ID requires the mobile app.
+ */
+alias: string | null,
+/**
+ * Display nickname.
+ */
+nickname: string,
+/**
+ * Account gender (`unspecified`, `male`, or `female`).
+ */
+gender: OwnProfileGender,
+/**
+ * Account region (`country`, `province`, `city`).
+ */
+region: OwnProfileRegion,
+/**
+ * Personal signature / "What's Up" text (empty when unset).
+ */
+signature: string,
+/**
+ * Pat / "Tickle" suffix text (empty when unset).
+ */
+patSuffix: string,
+/**
+ * Server pat-suffix version counter.
+ */
+patSuffixVersion: number,
+/**
+ * True when an avatar image is available at `/v1/accounts/{a}/profile/avatar`.
+ */
+avatarAvailable: boolean,
+/**
+ * Stable revision hash that changes when the avatar changes, for cache busting.
+ */
+avatarRevision: string | null,
+/**
+ * Moments cover availability and revision metadata.
+ */
+cover: OwnProfileCover,
+/**
+ * RFC 3339 timestamp of the last live `getprofile` sync, when known.
+ */
+syncedAt: string | null, };
+export type OwnProfilePatchInput = {
+/**
+ * New display nickname (non-empty, up to 64 UTF-8 bytes).
+ */
+nickname?: string,
+/**
+ * New gender (`male` or `female`). Clearing back to `unspecified` once set is refused.
+ */
+gender?: OwnProfileGender,
+/**
+ * New region values (empty strings clear the region).
+ */
+region?: OwnProfileRegion,
+/**
+ * New personal signature / "What's Up" (up to 60 half-width units; empty clears).
+ */
+signature?: string,
+/**
+ * New pat / "Tickle" suffix (up to 16 UTF-8 bytes; empty clears).
+ */
+patSuffix?: string, };
+export type OwnQrCodeStyle = "classic" | "colorful";
 export type FavoriteNoteChangeOutcome = "applied" | "conflict_copy" | "refused" | "unconfirmed";
 export type FavoriteNoteChange = {
 /**

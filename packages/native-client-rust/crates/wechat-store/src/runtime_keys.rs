@@ -221,6 +221,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     singleton("openim-received-cursor", "WeCom reliable-sync cursor (sync_12) received from the server."),
     singleton("openim-resource-receipt", "Sealed reply of the last WeCom company-label fetch (CGI 453)."),
     singleton("openim-sync-receipt", "Sealed reply of the last WeCom sync request (CGI 810 or 15031) that WeChat rejected."),
+    singleton("own-profile-ext", "Latest getprofile fields not stored in official contact.db (pat suffix, Moments cover reference, cover offset, sync timestamp)."),
     singleton("profile-bootstrap", "Profile creation in progress."),
     singleton("profile-identity-binding", "Which profile identity this account owns."),
     singleton("profile-recovery-pending", "Profile recovery still has to run."),

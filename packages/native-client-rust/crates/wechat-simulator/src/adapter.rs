@@ -163,6 +163,60 @@ impl Upstream for SimulatorUpstream {
             room: room.into(),
         })
     }
+    fn own_profile_raw(&self, state: &mut AccountState) -> Result<Vec<u8>> {
+        self.rpc(&Request::OwnProfile {
+            session: self.session(state)?,
+        })
+    }
+    fn own_profile_oplog_raw(
+        &self,
+        state: &mut AccountState,
+        ops: &[wechat_protocol::own_profile::OwnProfileOplog],
+    ) -> Result<Vec<u8>> {
+        self.rpc(&Request::OwnProfileOplog {
+            session: self.session(state)?,
+            ops: ops.to_vec(),
+        })
+    }
+    fn upload_own_avatar(
+        &self,
+        state: &mut AccountState,
+        jpeg_bytes: &[u8],
+    ) -> Result<wechat_protocol::own_profile::UploadedAvatar> {
+        self.rpc(&Request::UploadOwnAvatar {
+            session: self.session(state)?,
+            jpeg_bytes: jpeg_bytes.to_vec(),
+        })
+    }
+    fn own_qr_code_raw(
+        &self,
+        state: &mut AccountState,
+        style: wechat_protocol::own_profile::OwnQrCodeStyle,
+        reset: bool,
+        _current_url: Option<&str>,
+    ) -> Result<Vec<u8>> {
+        self.rpc(&Request::OwnQrCode {
+            session: self.session(state)?,
+            style,
+            reset,
+        })
+    }
+    fn download_own_cover(&self, state: &mut AccountState, _url: &str) -> Result<Vec<u8>> {
+        self.rpc(&Request::DownloadOwnCover {
+            session: self.session(state)?,
+        })
+    }
+    fn upload_own_cover(
+        &self,
+        state: &mut AccountState,
+        prepared: &wechat_core::PreparedMomentsCover,
+        _offset: i32,
+    ) -> Result<u64> {
+        self.rpc(&Request::UploadOwnCover {
+            session: self.session(state)?,
+            cover_bytes: prepared.thumb.bytes.clone(),
+        })
+    }
     fn group_detail_raw(&self, state: &mut AccountState, room: &str) -> Result<Vec<u8>> {
         self.rpc(&Request::GroupDetail {
             session: self.session(state)?,
@@ -265,9 +319,13 @@ impl Upstream for SimulatorUpstream {
         })
     }
     fn download_avatar(&self, state: &mut AccountState, source: &str) -> Result<Vec<u8>> {
-        let username = source
+        let username_with_query = source
             .strip_prefix("agentwechat-simulator://avatar/")
             .context("unsupported_simulator_avatar")?;
+        let username = username_with_query
+            .split('?')
+            .next()
+            .unwrap_or(username_with_query);
         self.rpc(&Request::Avatar {
             session: self.session(state)?,
             username: username.into(),

@@ -1,0 +1,198 @@
+/* Interactive square avatar and widescreen Moments cover crop/upload modal. */
+dialog.ui-dialog.profile-crop-dialog {
+  width: min(460px, calc(100vw - 32px));
+  overflow: visible;
+}
+
+.profile-crop-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.profile-crop-stage {
+  position: relative;
+  margin: 0 auto;
+  overflow: hidden;
+  border: 2px solid var(--accent);
+  background: #18181b;
+  touch-action: none;
+  user-select: none;
+}
+
+.profile-crop-stage.is-draggable {
+  cursor: grab;
+}
+
+.profile-crop-stage.is-dragging {
+  cursor: grabbing;
+}
+
+.profile-crop-stage.is-avatar {
+  width: 220px;
+  height: 220px;
+  border-radius: 24px;
+}
+
+.profile-crop-stage.is-cover {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+}
+
+.profile-crop-stage-empty {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 13px;
+  text-align: center;
+  padding: 16px;
+}
+
+.profile-crop-img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  max-width: none;
+  max-height: none;
+  pointer-events: none;
+  user-select: none;
+}
+
+.profile-crop-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.profile-crop-slider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.profile-crop-slider input[type="range"] {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+.profile-crop-slider-val {
+  min-width: 40px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.profile-crop-pick-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.profile-crop-file-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 13px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.profile-crop-file-label:not(.is-disabled):hover {
+  background: var(--canvas);
+}
+
+.profile-crop-file-label.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.profile-crop-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.profile-crop-hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.profile-crop-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, #c0392b 12%, var(--surface));
+  color: #b42318;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.dark .profile-crop-error {
+  background: rgba(217, 72, 56, 0.16);
+  color: #f39d94;
+}
+
+.profile-crop-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.profile-crop-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 15px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.profile-crop-btn.is-secondary {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.profile-crop-btn.is-secondary:hover:not(:disabled) {
+  background: var(--canvas);
+}
+
+.profile-crop-btn.is-primary {
+  border: 0;
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.profile-crop-btn.is-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.profile-crop-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
