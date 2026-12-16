@@ -429,13 +429,19 @@ async fn text_and_image_replies_work_with_either_quote_id_and_match_both_ids_wir
         let job = core.send_media("one", key, request.clone()).unwrap();
         assert_quote_only_in_plan(&core, &job.id);
         // The same single-ID request replays the job; the other shape on its key conflicts.
-        assert_eq!(core.send_media("one", key, request.clone()).unwrap().id, job.id);
+        assert_eq!(
+            core.send_media("one", key, request.clone()).unwrap().id,
+            job.id
+        );
         let both = MediaSendRequest {
             quote: Some(target.clone()),
             ..request
         };
         let conflict = core.send_media("one", key, both).unwrap_err();
-        assert!(codes::IDEMPOTENCY_CONFLICT.is_in(&conflict), "{key}: {conflict:#}");
+        assert!(
+            codes::IDEMPOTENCY_CONFLICT.is_in(&conflict),
+            "{key}: {conflict:#}"
+        );
         let done = wait_job_done(&core, &job.id).await;
         assert_eq!(done.state, "accepted", "{key}: {done:?}");
     }
