@@ -1,7 +1,7 @@
 ---
 title: 更改语言、通知和下载设置
 description: 设置应用语言、桌面通知，以及自动下载的大小上限。
-sourceHash: "f0ccaeda1a1b"
+sourceHash: "f4158d6731f6"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -91,7 +91,7 @@ curl -X PATCH "$BASE/v1/accounts/$ACCOUNT/settings" \
 
 ## 个人信息 \{#personal-profile}
 
-你的账号身份（头像、朋友圈封面、名字、性别、地区、个性签名、拍一拍后缀和个人二维码）位于 **我** 中，而不在设置里。
+你的账号身份（头像、朋友圈封面、名字、性别、地区、个性签名、拍一拍后缀和个人二维码）位于 **我** 中，而不在设置里。你在手机或其他设备上所做的更改会自动同步到本地 Profile 和实时界面，无需 `--refresh`。
 
 <Tabs syncKey="client">
 <TabItem label="应用">
