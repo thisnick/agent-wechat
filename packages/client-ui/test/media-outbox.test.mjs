@@ -962,18 +962,19 @@ test("media outbox accepts quote on image/voice, rejects plain files, and retain
   assert.deepEqual(outbox.snapshot()[0].quote, quote);
   assert.deepEqual(outbox.snapshot()[0].quotePreview, preview);
   uploadGate.resolve({ id: "src-q" });
-  await sending;
+  assert.deepEqual(await sending, { status: "submitted" });
   assert.deepEqual(requests[0].quote, quote);
   assert.deepEqual(saved.read()[0].quote, quote);
 
-  await outbox.send("mei", new File(["voice"], "reply.wav", { type: "audio/wav" }), "voice", "normal", { quote, preview });
+  const voiceOutcome = await outbox.send("mei", new File(["voice"], "reply.wav", { type: "audio/wav" }), "voice", "normal", { quote, preview });
+  assert.deepEqual(voiceOutcome, { status: "submitted" });
   assert.equal(requests[1].kind, "voice");
   assert.deepEqual(requests[1].quote, quote);
   assert.deepEqual(outbox.snapshot()[1].quote, quote);
   assert.deepEqual(outbox.snapshot()[1].quotePreview, preview);
 });
 
-test("definite 4xx quote admission refusals mark media and batch sends failed without uncertain recovery", async (t) => {
+test("definite 4xx quote admission refusals report refused code and mark sends failed without uncertain recovery", async (t) => {
   const quote = { messageId: "msg-recalled", serverId: "9000000000000000099" };
   const preview = {
     id: "msg-recalled",
@@ -988,7 +989,10 @@ test("definite 4xx quote admission refusals mark media and batch sends failed wi
   let uploads = 0;
   let lookups = 0;
   const client = {
-    upload: async () => ({ id: `src-${++uploads}` }),
+    upload: async (_account, _bytes, name) => {
+      if (name === "upload-fail.png") throw new Error("offline");
+      return { id: `src-${++uploads}` };
+    },
     sendMedia: async () => {
       throw new NativeApiError(409, "message_recalled", false);
     },
@@ -1001,14 +1005,16 @@ test("definite 4xx quote admission refusals mark media and batch sends failed wi
     },
   };
   const outbox = new MediaOutbox(client, "a", saved);
-  const singleSubmitted = await outbox.send("mei", new File(["pic"], "pic.png", { type: "image/png" }), "image", "normal", { quote, preview });
-  const batchSubmitted = await outbox.sendBatch("mei", batchMediaItems(), "normal", true, { quote, preview });
-  assert.equal(singleSubmitted, false, "definite 4xx refusal reports not submitted");
-  assert.equal(batchSubmitted, false, "definite 4xx batch refusal reports not submitted");
+  const uploadFailed = await outbox.send("mei", new File(["pic"], "upload-fail.png", { type: "image/png" }), "image", "normal", { quote, preview });
+  const singleRefused = await outbox.send("mei", new File(["pic"], "pic.png", { type: "image/png" }), "image", "normal", { quote, preview });
+  const batchRefused = await outbox.sendBatch("mei", batchMediaItems(), "normal", true, { quote, preview });
+  assert.deepEqual(uploadFailed, { status: "failed_before_submission" });
+  assert.deepEqual(singleRefused, { status: "refused", code: "message_recalled" });
+  assert.deepEqual(batchRefused, { status: "refused", code: "message_recalled" });
 
   const items = outbox.snapshot();
-  assert.equal(items.length, 2);
-  for (const item of items) {
+  assert.equal(items.length, 3);
+  for (const item of items.slice(1)) {
     assert.equal(item.stage, "failed");
     assert.equal(item.uncertain, false);
     assert.equal(item.sourceId, undefined);
@@ -1020,4 +1026,40 @@ test("definite 4xx quote admission refusals mark media and batch sends failed wi
   t.after(() => reopened.close());
   await new Promise((done) => setTimeout(done, 30));
   assert.equal(lookups, 0, "definite admission refusal does not poll sendByKey on reload");
+});
+
+test("uncertain media and batch admission errors report submitted so callers never duplicate a quote", async (t) => {
+  const quote = { messageId: "msg-uncertain", serverId: "9000000000000000088" };
+  const uncertainErrors = [
+    new Error("lost response"),
+    new NativeApiError(503, "service_unavailable", true),
+    new NativeApiError(408, "request_timeout", false),
+    new NativeApiError(429, "rate_limited", false),
+    new NativeApiError(409, "idempotency_conflict", false),
+    new NativeApiError(409, "idempotency_key_expired", false),
+    new NativeApiError(409, "operation_in_progress", false),
+  ];
+  for (const error of uncertainErrors) {
+    let uploads = 0;
+    const outbox = new MediaOutbox(
+      {
+        upload: async () => ({ id: `src-${++uploads}` }),
+        sendMedia: async () => {
+          throw error;
+        },
+        sendMediaBatch: async () => {
+          throw error;
+        },
+      },
+      "a",
+      storage(),
+    );
+    t.after(() => outbox.close());
+    const single = await outbox.send("mei", new File(["pic"], "pic.png", { type: "image/png" }), "image", "normal", { quote });
+    const batch = await outbox.sendBatch("mei", batchMediaItems(), "normal", true, { quote });
+    assert.deepEqual(single, { status: "submitted" }, `single uncertain error ${error.message}`);
+    assert.deepEqual(batch, { status: "submitted" }, `batch uncertain error ${error.message}`);
+    assert.equal(outbox.snapshot()[0].uncertain, true);
+    assert.equal(outbox.snapshot()[1].uncertain, true);
+  }
 });

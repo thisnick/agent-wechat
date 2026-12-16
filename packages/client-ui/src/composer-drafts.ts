@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { QuoteSendReference } from "@agent-wechat/shared";
+import { NativeApiError, type QuoteSendReference } from "@agent-wechat/shared";
+import { isDefiniteAdmissionRefusal, isMediaQuoteRefusalCode } from "./admission-errors.ts";
 import type { Connection } from "./connection.ts";
 import { shouldResetStickerSendKey, stickerAttemptQuoteMismatch, type StickerSendOutcome } from "./composer-reply.ts";
 import { readableError, type HubSession } from "./session.ts";
@@ -71,7 +72,8 @@ export function useStickerDrafts(session: HubSession) {
           putSticker(target, { ...current, attemptedQuote: boundQuote, attemptedQuoteLabel: boundLabel, busy: false, error: readableError(error) });
         }
       }
-      return { sent: false };
+      const quoteRefused = !hadJobId && isDefiniteAdmissionRefusal(error) && error instanceof NativeApiError && isMediaQuoteRefusalCode(error.code);
+      return { sent: false, quoteRefused };
     }
   }
   return { stickerDrafts, stickerDraftsNow, putSticker, sendStagedSticker };
