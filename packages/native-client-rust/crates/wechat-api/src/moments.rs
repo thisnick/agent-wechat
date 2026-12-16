@@ -310,7 +310,9 @@ pub(crate) fn media_stream_response(
             .header("accept-ranges", "bytes")
             .header("etag", etag)
             .body(axum::body::Body::empty())
-            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response")),
+            .map_err(|_| {
+                ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response")
+            }),
         wechat_core::MomentMediaStream::RangeNotSatisfiable { total_bytes, etag } => {
             Response::builder()
                 .status(StatusCode::RANGE_NOT_SATISFIABLE)
@@ -319,7 +321,9 @@ pub(crate) fn media_stream_response(
                 .header("etag", etag)
                 .header("content-range", format!("bytes */{total_bytes}"))
                 .body(axum::body::Body::empty())
-                .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response"))
+                .map_err(|_| {
+                    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response")
+                })
         }
     }
 }
@@ -345,7 +349,9 @@ fn moment_bytes_response(
         return response
             .status(StatusCode::NOT_MODIFIED)
             .body(axum::body::Body::empty())
-            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response"));
+            .map_err(|_| {
+                ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response")
+            });
     }
     let range = headers.get("range").filter(|_| {
         headers
@@ -364,7 +370,7 @@ fn moment_bytes_response(
                 .header("content-range", format!("bytes */{total}"))
                 .body(axum::body::Body::empty())
                 .map_err(|_| {
-                    ApiError(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response")
+                    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response")
                 });
         };
         response = response.header("content-range", format!("bytes {start}-{end}/{total}"));
@@ -393,7 +399,7 @@ fn moment_bytes_response(
         .header("content-length", len)
         .status(status)
         .body(body)
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response"))
+        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response"))
 }
 
 fn moment_stream_response(
@@ -411,7 +417,7 @@ fn moment_stream_response(
             let slice_len = end
                 .checked_sub(start)
                 .and_then(|d| d.checked_add(1))
-                .ok_or(ApiError(
+                .ok_or(ApiError::new(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "invalid_media_response",
                 ))?;
@@ -448,7 +454,7 @@ fn moment_stream_response(
     response
         .status(status)
         .body(body)
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response"))
+        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response"))
 }
 
 /// Which page of Moments notices to list.

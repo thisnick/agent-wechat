@@ -1,7 +1,7 @@
 import { AccountSettings } from "./account-settings.tsx";
 import { HubAvatar } from "./avatars.tsx";
 import type { Connection } from "./connection.ts";
-import { richText, t } from "./i18n.ts";
+import { t } from "./i18n.ts";
 import type { Account, SessionState } from "./session.ts";
 import { Icon } from "./ui.tsx";
 
@@ -46,10 +46,8 @@ export function SettingsAccountsTab({
       <div className="settings-pane-head">
         <div>
           <h3>{t("settings.accountsTitle", { hub: hubLabel })}</h3>
-          <p>
-            {richText("settings.accountsDescription", {
-              endpoint: <code className="settings-code-pill">{connection.endpoint}</code>,
-            })}{" "}
+          <p className="settings-pane-meta">
+            <code className="settings-code-pill">{connection.endpoint}</code>
             <button type="button" className="settings-link-btn" onClick={onSwitchToHubs}>
               {t("settings.switchHubLink")}
             </button>
@@ -93,7 +91,11 @@ export function SettingsAccountsTab({
                   </button>
                   {!isCurrent && (
                     <div className="settings-selectable-actions">
-                      <button type="button" className={item.authenticated ? "secondary" : "primary"} onClick={() => onOpenAccount(item)}>
+                      <button
+                        type="button"
+                        className={`${item.authenticated ? "secondary" : "primary"} settings-account-action-btn`}
+                        onClick={() => onOpenAccount(item)}
+                      >
                         {item.authenticated ? t("settings.openChats") : t("main.sign")}
                       </button>
                     </div>

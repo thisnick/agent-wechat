@@ -155,8 +155,7 @@ export function AccountSettings({
     <section className="account-settings" aria-label={t("accountSettings.accountSettings")}>
       <div className="settings-group">
         <div className="settings-group-header">
-          <span className="settings-group-eyebrow">{t("settings.accountHubSettingsTitle", { name: displayName, hub: hubLabel })}</span>
-          <span className="settings-group-scope">{t("settings.scopeSavedOnHub")}</span>
+          <span className="settings-group-eyebrow">{t("settings.accountHubSettingsTitle", { hub: hubLabel })}</span>
         </div>
         <div className="settings-card">
           <form
@@ -191,8 +190,7 @@ export function AccountSettings({
 
       <div className="settings-group">
         <div className="settings-group-header">
-          <span className="settings-group-eyebrow">{t("settings.accountLocalSettingsTitle", { name: displayName })}</span>
-          <span className="settings-group-scope">{t("settings.scopeLocalOnly")}</span>
+          <span className="settings-group-eyebrow">{t("settings.accountLocalSettingsTitle")}</span>
         </div>
         <div className="settings-card">
           <AccountNotifications
@@ -207,8 +205,7 @@ export function AccountSettings({
 
       <div className="settings-group">
         <div className="settings-group-header">
-          <span className="settings-group-eyebrow">{t("settings.accountSessionTitle", { name: displayName })}</span>
-          <span className="settings-group-scope">{t("settings.scopeHubLifecycle")}</span>
+          <span className="settings-group-eyebrow">{t("settings.accountSessionTitle")}</span>
         </div>
         <div className="settings-card settings-card--danger">
           {(account.authenticated || signOutRequired) && (
@@ -233,7 +230,7 @@ export function AccountSettings({
                 <div className="setting">
                   <span>
                     <strong>{t("accountSettings.signOutWechat")}</strong>
-                    <small>{t("settings.signOutHubHelp", { name: displayName, hub: hubLabel })}</small>
+                    <small>{t("settings.signOutHubHelp")}</small>
                   </span>
                   <button type="button" className="secondary signout-button" disabled={busy} onClick={() => setConfirm(true)}>
                     {t("accountSettings.signOut2")}
@@ -247,7 +244,7 @@ export function AccountSettings({
             <div className="setting">
               <span>
                 <strong>{t("accountSettings.signedOut")}</strong>
-                <small>{t("settings.signedOutSummary", { hub: hubLabel })}</small>
+                <small>{t("settings.signedOutSummary")}</small>
               </span>
               <button type="button" className="primary" disabled={busy} onClick={signedIn}>
                 {t("accountSettings.signWechat")}
@@ -308,7 +305,7 @@ export function AccountSettings({
                 </span>
                 <button
                   type="button"
-                  className="danger-text"
+                  className="secondary settings-danger-btn"
                   disabled={busy || account.authenticated || signOutRequired}
                   onClick={() => {
                     setRemoving(true);

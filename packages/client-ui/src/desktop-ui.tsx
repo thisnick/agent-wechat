@@ -6,6 +6,7 @@ import { richText, t } from "./i18n.ts";
 import { Switch } from "./primitives/switch.tsx";
 import { desktopErrorMessage, useDesktopSettingsStore, translateNotificationStatus } from "./settings-desktop-store.ts";
 import { LocalHubNotice, LocalHubTroubleshootBlock } from "./settings-local-daemon-card.tsx";
+import { DOCS_CONNECT_WX_URL } from "./support-prompt.ts";
 import { useSupportIssueUrl } from "./support-prompt.tsx";
 import { Icon, Welcome } from "./ui.tsx";
 
@@ -337,9 +338,13 @@ export function DesktopPreferences({
         </button>
       </div>
       <p className="desktop-help">
-        {richText("desktopUi.cliConnectionsHelp", {
-          command: <code>wx config server add</code>,
-        })}
+        {richText("desktopUi.cliConnectionsWelcomeHelp", {
+          command: <code>wx config servers add</code>,
+        })}{" "}
+        <a className="settings-inline-doc-link" href={DOCS_CONNECT_WX_URL} target="_blank" rel="noopener noreferrer">
+          {t("desktopUi.setupGuide")}
+          <Icon name="external" />
+        </a>
       </p>
       {settings?.connections
         .filter((connection) => !connection.local)

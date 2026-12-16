@@ -241,7 +241,7 @@ fn record_thumbnail(
                 crate::media::ImageVariantSizing::DownscaleOnly,
                 crate::ImageSendQuality::Standard,
             )?
-            .2,
+            .thumbnail,
         ),
         MediaKind::Video => Some(crate::media::video_thumbnail(data, stop)?),
         _ => None,

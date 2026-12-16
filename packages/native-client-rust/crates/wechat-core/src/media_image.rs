@@ -1,9 +1,25 @@
 //! Preparing outbound image variants (original, standard, thumbnail) within
 //! bounded decode dimensions and memory.
-use super::ImageVariantSizing;
 use crate::media_types::{ImageSendQuality, MAX_ORDINARY_SOURCE_BYTES};
 use anyhow::{bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
 use wechat_error::codes;
+
+#[path = "media_image_official.rs"]
+mod official;
+
+/// How a send job made its image copies, kept with the job so that its copies can be made
+/// again byte for byte after an upload.
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+pub(crate) enum ImageVariantSizing {
+    /// The first recipe, which could enlarge small images.
+    #[default]
+    Legacy,
+    /// The first recipe without enlarging.
+    DownscaleOnly,
+    /// The official clients' sizes, formats and white background; see `media_image_official.rs`.
+    Official,
+}
 
 /// Maximum edge accepted when decoding an outbound image or Favorites note picture.
 /// Matches `wechat-media`'s still JPEG/PNG inspection limit; total pixel and
@@ -29,14 +45,36 @@ pub(crate) fn send_image_limits(
     limits
 }
 
-/// Build the `(original, standard, thumbnail)` JPEG variants for an outbound image.
+/// The copies of one outbound image. `original` is `None` when none is sent.
+pub(crate) struct ImageCopies {
+    pub(crate) original: Option<Vec<u8>>,
+    pub(crate) standard: Vec<u8>,
+    pub(crate) thumbnail: Vec<u8>,
+}
+
+#[cfg(test)]
+impl ImageCopies {
+    /// `(original, standard, thumbnail)` of a recipe that made an original.
+    pub(crate) fn parts(self) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        (self.original.unwrap(), self.standard, self.thumbnail)
+    }
+}
+
+/// Build the copies of an outbound image with `sizing`'s recipe, using a supplied standard or
+/// thumbnail JPEG in place of the one it would make.
 pub(crate) fn image_variants(
     bytes: &[u8],
     standard: Option<Vec<u8>>,
     thumbnail: Option<Vec<u8>>,
     sizing: ImageVariantSizing,
     quality: ImageSendQuality,
-) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>)> {
+) -> Result<ImageCopies> {
+    let standard = standard.map(supplied_jpeg).transpose()?;
+    let thumbnail = thumbnail.map(supplied_jpeg).transpose()?;
+    if let ImageVariantSizing::Official = sizing {
+        let with_original = quality == ImageSendQuality::Original;
+        return official::official_image_copies(bytes, standard, thumbnail, with_original);
+    }
     let decoded = decode_send_image(bytes)?;
     let (original, original_image) = match quality {
         ImageSendQuality::Original => {
@@ -64,26 +102,32 @@ pub(crate) fn image_variants(
             }
         }
     };
-    let supplied_jpeg = |raw: Vec<u8>| -> Result<Vec<u8>> {
-        ensure!(
-            raw.len() <= 65520 && image::guess_format(&raw)? == image::ImageFormat::Jpeg,
-            codes::UNSUPPORTED_IMAGE_VARIANT
-        );
-        wechat_protocol::media::inspect_image(&raw)?;
-        Ok(raw)
-    };
     let standard = match standard {
-        Some(s) => supplied_jpeg(s)?,
+        Some(s) => s,
         None => fit_jpeg(&original_image, 640, 65520, sizing)?,
     };
     let thumbnail = match thumbnail {
-        Some(s) => supplied_jpeg(s)?,
+        Some(s) => s,
         None => {
             let standard_image = decode_send_image(&standard)?;
             fit_jpeg(&standard_image, 160, 65520, sizing)?
         }
     };
-    Ok((original, standard, thumbnail))
+    Ok(ImageCopies {
+        original: Some(original),
+        standard,
+        thumbnail,
+    })
+}
+
+/// A standard or thumbnail copy the caller supplied: a JPEG of at most 65,520 bytes.
+fn supplied_jpeg(raw: Vec<u8>) -> Result<Vec<u8>> {
+    ensure!(
+        raw.len() <= 65520 && image::guess_format(&raw)? == image::ImageFormat::Jpeg,
+        codes::UNSUPPORTED_IMAGE_VARIANT
+    );
+    wechat_protocol::media::inspect_image(&raw)?;
+    Ok(raw)
 }
 
 /// The original copy of an `original` image send. A JPEG source is sent
@@ -195,7 +239,9 @@ pub(crate) fn fit_jpeg(
 ) -> Result<Vec<u8>> {
     let input_edge = match sizing {
         ImageVariantSizing::Legacy => u32::MAX,
-        ImageVariantSizing::DownscaleOnly => image.width().max(image.height()),
+        ImageVariantSizing::DownscaleOnly | ImageVariantSizing::Official => {
+            image.width().max(image.height())
+        }
     };
     for edge in [max_edge, max_edge / 2, max_edge / 4, max_edge / 8] {
         let edge = edge.max(1).min(input_edge);

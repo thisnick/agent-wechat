@@ -103,11 +103,12 @@ pub enum VideoSendQuality {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ImageSendQuality {
-    /// Offer a compressed standard copy and thumbnail without an original.
+    /// Send only a standard copy and thumbnail, as the official clients send a photo without
+    /// "Full Image". No original is uploaded.
     #[default]
     Standard,
-    /// Send a JPEG source unchanged as the original copy, or convert another format to JPEG at
-    /// its full resolution.
+    /// Also send the original: a JPEG or PNG source unchanged, or another format converted to a
+    /// JPEG at its full resolution.
     Original,
 }
 /// Request to send an uploaded file, image, video or voice note. Upload the bytes first, then send

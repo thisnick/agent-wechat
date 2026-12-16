@@ -3,6 +3,9 @@ import type { NativeIdentity } from "@agent-wechat/shared";
 export const GITHUB_REPO = "thisnick/agent-wechat";
 export const GITHUB_REPO_URL = `https://github.com/${GITHUB_REPO}`;
 export const GITHUB_ISSUE_TEMPLATE = "bug_report.yml";
+export const DOCS_URL = "https://thisnick.github.io/agent-wechat/";
+export const DOCS_CONNECT_WX_URL = `${DOCS_URL}start/desktop/#connect-wx-to-the-app`;
+export const DOCS_TOKENS_URL = `${DOCS_URL}api/tokens/`;
 
 // Separate keys so a usage update written by another tab can never undo a dismissal.
 export const USAGE_KEY = "agentwechat:support-prompt:usage";

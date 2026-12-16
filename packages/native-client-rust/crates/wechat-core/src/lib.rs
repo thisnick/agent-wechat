@@ -3,6 +3,7 @@ mod account_lock;
 mod account_network;
 pub mod app_subtypes;
 mod article_markdown;
+mod article_media;
 mod async_bridge;
 mod business_contacts;
 mod call_records;

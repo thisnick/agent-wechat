@@ -85,7 +85,8 @@ fn tall_jpeg_screenshots_prepare_for_original_and_standard_sends() {
             ImageVariantSizing::DownscaleOnly,
             ImageSendQuality::Original,
         )
-        .unwrap();
+        .unwrap()
+        .parts();
         assert_eq!(original, source);
         let upload = prepared_upload(&original, &standard, &thumbnail);
         assert_eq!((upload.width, upload.height), expected);
@@ -102,7 +103,8 @@ fn tall_jpeg_screenshots_prepare_for_original_and_standard_sends() {
             ImageVariantSizing::DownscaleOnly,
             ImageSendQuality::Standard,
         )
-        .unwrap();
+        .unwrap()
+        .parts();
         let std_upload = prepared_upload(&std_original, &std_standard, &std_thumbnail);
         assert!(std_upload.standard.width <= 640 && std_upload.standard.height <= 640);
         assert!(std_upload.thumbnail.width <= 160 && std_upload.thumbnail.height <= 160);
@@ -124,7 +126,8 @@ fn small_byte_tall_jpeg_in_standard_mode_and_supplied_standard_stays_bounded() {
         ImageVariantSizing::DownscaleOnly,
         ImageSendQuality::Standard,
     )
-    .unwrap();
+    .unwrap()
+    .parts();
     assert_eq!(original, small_tall);
     let upload = prepared_upload(&original, &standard, &thumbnail);
     assert_eq!((upload.width, upload.height), (16, 32_768));
@@ -140,7 +143,8 @@ fn small_byte_tall_jpeg_in_standard_mode_and_supplied_standard_stays_bounded() {
         ImageVariantSizing::DownscaleOnly,
         ImageSendQuality::Standard,
     )
-    .unwrap();
+    .unwrap()
+    .parts();
     let inspected_thumb = wechat_protocol::media::inspect_image(&derived_thumb).unwrap();
     assert_eq!((inspected_thumb.width, inspected_thumb.height), (1, 160));
     assert!(derived_thumb.len() <= 65_520);
@@ -157,7 +161,8 @@ fn tall_png_screenshots_prepare_for_original_and_standard_sends() {
             ImageVariantSizing::DownscaleOnly,
             ImageSendQuality::Original,
         )
-        .unwrap();
+        .unwrap()
+        .parts();
         assert_eq!(
             image::guess_format(&original).unwrap(),
             image::ImageFormat::Jpeg
@@ -174,7 +179,8 @@ fn tall_png_screenshots_prepare_for_original_and_standard_sends() {
             ImageVariantSizing::DownscaleOnly,
             ImageSendQuality::Standard,
         )
-        .unwrap();
+        .unwrap()
+        .parts();
         let std_upload = prepared_upload(&std_original, &std_standard, &std_thumbnail);
         assert!(std_upload.width <= 1280 && std_upload.height <= 1280);
         assert!(std_upload.standard.width <= 640 && std_upload.standard.height <= 640);

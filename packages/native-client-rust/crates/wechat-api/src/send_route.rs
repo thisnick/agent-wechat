@@ -16,7 +16,7 @@ fn reject_unsupported_quote_kind(input: &Value) -> ApiResult<()> {
                 )
             })
     {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             codes::UNSUPPORTED_QUOTE_SEND_KIND.as_str(),
         ));
@@ -42,7 +42,7 @@ async fn send_media_or_sticker(
     match kind {
         "sticker" => {
             let request: wechat_core::StickerSendRequest = serde_json::from_value(input)
-                .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+                .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"))?;
             if request.quote.is_some() {
                 c.require(Some(&a), "read")?;
             }
@@ -53,7 +53,7 @@ async fn send_media_or_sticker(
         }
         "media_batch" => {
             let request: wechat_core::MediaBatchSendRequest = serde_json::from_value(input)
-                .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+                .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"))?;
             if request.quote.is_some() {
                 c.require(Some(&a), "read")?;
             }
@@ -63,7 +63,7 @@ async fn send_media_or_sticker(
         }
         _ => {
             let request: MediaSendRequest = serde_json::from_value(input)
-                .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+                .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"))?;
             if request.quote.is_some() {
                 c.require(Some(&a), "read")?;
             }
@@ -85,13 +85,16 @@ async fn send_text(
         object.remove("kind");
     }
     let request: TextSend = serde_json::from_value(input)
-        .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"))?;
     if let Some(mentions) = &request.mentions {
         mentions
             .validate()
-            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_mentions"))?;
+            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_mentions"))?;
         if !request.thread_id.ends_with("@chatroom") {
-            return Err(ApiError(StatusCode::BAD_REQUEST, "mentions_require_group"));
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "mentions_require_group",
+            ));
         }
     }
     let send = if let Some(reference) = request.quote {
@@ -132,33 +135,33 @@ pub(super) async fn send(
     match kind.as_deref() {
         Some("contact_card") => {
             let request: wechat_core::ContactCardSendRequest = serde_json::from_value(input)
-                .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
-            request
-                .validate()
-                .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_contact_card_request"))?;
+                .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"))?;
+            request.validate().map_err(|_| {
+                ApiError::new(StatusCode::BAD_REQUEST, "invalid_contact_card_request")
+            })?;
             accepted_json(app.core.send_contact_card(&a, key, request).await?)
         }
         Some("share" | "music") => {
             let request: wechat_core::ShareSendRequest = serde_json::from_value(input)
-                .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+                .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"))?;
             request
                 .validate()
-                .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_share_request"))?;
+                .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_share_request"))?;
             accepted_json(app.core.send_share(&a, key, request).await?)
         }
         Some("group_note") => {
             let request: wechat_core::GroupNoteSendRequest = serde_json::from_value(input)
-                .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+                .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"))?;
             // Joining reads the note's newest copy from the profile.
             c.require(Some(&a), "read")?;
             accepted_json(app.core.send_group_note(&a, key, request).await?)
         }
         Some("pat") => {
             let request: wechat_core::PatSendRequest = serde_json::from_value(input)
-                .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+                .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"))?;
             request
                 .validate()
-                .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_pat_request"))?;
+                .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_pat_request"))?;
             accepted_json(app.core.send_pat(&a, key, request).await?)
         }
         Some(other) if other != "text" => {
