@@ -8,11 +8,18 @@ use crate::own_profile_types::{
 };
 use crate::Core;
 use anyhow::{Context, Result};
+use image::{codecs::jpeg::JpegEncoder, imageops::FilterType, ImageReader, Limits};
+use std::io::Cursor;
 use wechat_error::codes;
 use wechat_profile::{AvatarProjection, CachedBytes, OwnProfileProjection};
 use wechat_protocol::own_profile::{self, OwnProfile, OwnProfileOplog};
 
 pub(super) const OWN_PROFILE_EXT_KEY: &str = "own-profile-ext";
+const PROJECTION_FALLBACK_MAX_EDGE: u32 = 1440;
+const PROJECTION_FALLBACK_TARGET_BYTES: usize = 512 * 1024;
+const PROJECTION_FALLBACK_PRIMARY_QUALITY: u8 = 85;
+const PROJECTION_FALLBACK_SECONDARY_QUALITY: u8 = 75;
+const MAX_PROJECTED_AVATAR_BYTES: usize = 16 * 1024 * 1024;
 
 impl Core {
     pub(super) fn try_confirm_get_profile(
@@ -29,6 +36,33 @@ impl Core {
             .ok()?;
         let _ = self.save_network_state(account, &state, &expected, fence, desired.as_deref());
         decode_own_profile_checked(&raw).ok()
+    }
+
+    /// Best-effort fetch of the server-returned JPEG avatar at `url` after an
+    /// accepted upload so `head_image.db` caches the official server image.
+    pub(super) fn try_download_uploaded_avatar_jpeg(
+        &self,
+        permit: &mut crate::account_network::AccountNetworkPermit,
+        account: &str,
+        fence: &crate::SessionFence,
+        url: &str,
+    ) -> Option<Vec<u8>> {
+        if url.is_empty() {
+            return None;
+        }
+        let (mut state, expected, desired) = self.load_network_inputs(account, fence).ok()?;
+        let bytes = permit
+            .transfer(self, account, || {
+                self.account_upstream(account)?
+                    .download_avatar(&mut state, url)
+            })
+            .ok()?;
+        let _ = self.save_network_state(account, &state, &expected, fence, desired.as_deref());
+        if bytes.is_empty() || bytes.len() > MAX_PROJECTED_AVATAR_BYTES {
+            return None;
+        }
+        let inspection = wechat_media::inspect_image(&bytes).ok()?;
+        (inspection.content_type == "image/jpeg").then_some(bytes)
     }
 
     pub(super) fn load_network_inputs(
@@ -333,6 +367,50 @@ impl Core {
             Some(now),
         ))
     }
+}
+
+pub(super) fn avatar_projection_jpeg_fallback(
+    prepared: &wechat_media::PreparedProfileImage,
+) -> Option<Vec<u8>> {
+    if prepared.bytes.starts_with(&[0xff, 0xd8, 0xff])
+        && prepared.width.max(prepared.height) <= PROJECTION_FALLBACK_MAX_EDGE
+        && prepared.bytes.len() <= PROJECTION_FALLBACK_TARGET_BYTES
+    {
+        return Some(prepared.bytes.clone());
+    }
+    let mut reader = ImageReader::new(Cursor::new(&prepared.bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    let img = reader.decode().ok()?;
+    let fitted = if img.width() > PROJECTION_FALLBACK_MAX_EDGE
+        || img.height() > PROJECTION_FALLBACK_MAX_EDGE
+    {
+        img.resize(
+            PROJECTION_FALLBACK_MAX_EDGE,
+            PROJECTION_FALLBACK_MAX_EDGE,
+            FilterType::Lanczos3,
+        )
+    } else {
+        img
+    };
+    let rgb = fitted.to_rgb8();
+    let encode = |quality: u8| -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        JpegEncoder::new_with_quality(&mut out, quality)
+            .encode_image(&rgb)
+            .ok()?;
+        Some(out)
+    };
+    let mut jpeg = encode(PROJECTION_FALLBACK_PRIMARY_QUALITY)?;
+    if jpeg.len() > PROJECTION_FALLBACK_TARGET_BYTES {
+        jpeg = encode(PROJECTION_FALLBACK_SECONDARY_QUALITY)?;
+    }
+    Some(jpeg)
 }
 
 pub(super) fn wrap_if_unclassified(

@@ -2195,6 +2195,7 @@
   "me": {
     "avatarDialogTitle": "Update Profile Photo",
     "avatarPreviewAlt": "Profile photo preview",
+    "avatarSpecHint": "PNG or JPEG · metadata stripped",
     "byteCounter": "{{count}} / {{max}} bytes",
     "cancel": "Cancel",
     "change": "Change",
@@ -2231,7 +2232,6 @@
     "genderFemale": "Female",
     "genderLockedHint": "Switch between Male and Female anytime; WeChat doesn’t allow clearing once set.",
     "genderMale": "Male",
-    "avatarSpecHint": "PNG or JPEG · metadata stripped",
     "imageSpecHint": "Saved as JPEG · metadata stripped",
     "loadingProfile": "Loading personal profile…",
     "loadingQr": "Loading personal QR code…",

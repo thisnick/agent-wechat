@@ -3,6 +3,7 @@ import { t } from "../i18n.ts";
 import { readableError } from "../session.ts";
 
 export const MAX_PROFILE_IMAGE_BYTES = 10 * 1024 * 1024;
+export const MAX_AVATAR_CROP_EDGE = 2560;
 export const MAX_NICKNAME_BYTES = 64;
 export const MAX_REGION_PART_BYTES = 64;
 export const MAX_SIGNATURE_UNITS = 60;
@@ -85,6 +86,17 @@ export function ownQrFilename(name: string, contentType: string): string {
 }
 
 /**
+ * Computes the square avatar crop output edge in pixels: matches the framed
+ * source selection (`min(naturalWidth, naturalHeight) / zoom`), never enlarges
+ * smaller selections, and caps at `maxEdge` (2560 px).
+ */
+export function avatarCropEdge(naturalWidth: number, naturalHeight: number, zoom: number, maxEdge = MAX_AVATAR_CROP_EDGE): number {
+  const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const selected = Math.max(1, Math.floor(Math.min(naturalWidth, naturalHeight) / safeZoom));
+  return Math.min(selected, maxEdge);
+}
+
+/**
  * Renders the currently framed portion of `image` onto an offscreen canvas and encodes an image without source metadata.
  * `panX` and `panY` are stage-pixel offsets from center; `stageWidth`/`stageHeight` are the viewport dimensions.
  */
@@ -128,7 +140,7 @@ export async function renderCroppedImage(
 
   const encode = (type: string) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.9));
   let blob = await encode(options.format);
-  if (options.format === "image/png" && blob && blob.size > MAX_PROFILE_IMAGE_BYTES) {
+  if (options.format === "image/png" && (!blob || blob.size > MAX_PROFILE_IMAGE_BYTES)) {
     blob = await encode("image/jpeg");
   }
   if (!blob) throw new Error(t("me.errInvalidImage"));

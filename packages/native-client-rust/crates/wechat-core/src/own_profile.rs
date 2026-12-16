@@ -23,7 +23,8 @@ pub use crate::own_profile_types::{
 use crate::{blocking, Core};
 use anyhow::{ensure, Context, Result};
 use projection::{
-    build_profile_oplogs, decode_own_profile_checked, decode_own_qr_image, wrap_if_unclassified,
+    avatar_projection_jpeg_fallback, build_profile_oplogs, decode_own_profile_checked,
+    decode_own_qr_image, wrap_if_unclassified,
 };
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -280,19 +281,31 @@ impl Core {
                     .map_err(|err| wrap_if_unclassified(err, codes::OWN_AVATAR_UPLOAD_FAILED))?;
                 core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
 
-                // Avatar is now accepted by WeChat: cache bytes immediately and treat
-                // any failure in the confirming `getprofile` or projection as non-fatal.
+                // Avatar is now accepted by WeChat: fetch and project the server-returned
+                // JPEG (falling back to a bounded local JPEG so raw PNGs are never stored
+                // in official `head_image.db`) and treat confirmation errors as non-fatal.
                 let uploaded_url = if !uploaded.big_head_img_url.is_empty() {
-                    uploaded.big_head_img_url.as_str()
+                    uploaded.big_head_img_url.clone()
                 } else {
-                    uploaded.small_head_img_url.as_str()
+                    uploaded.small_head_img_url.clone()
                 };
-                let _ = core.write_own_avatar_projection(
+                let downloaded_jpeg = core.try_download_uploaded_avatar_jpeg(
+                    &mut permit,
                     &account,
-                    &own_username,
-                    uploaded_url,
-                    &prepared.bytes,
+                    &fence,
+                    &uploaded_url,
                 );
+                let mut projected_bytes = downloaded_jpeg
+                    .clone()
+                    .or_else(|| avatar_projection_jpeg_fallback(&prepared));
+                if let Some(ref bytes) = projected_bytes {
+                    let _ = core.write_own_avatar_projection(
+                        &account,
+                        &own_username,
+                        &uploaded_url,
+                        bytes,
+                    );
+                }
 
                 if let Some(mut fresh) = core.try_confirm_get_profile(&mut permit, &account, &fence)
                 {
@@ -307,17 +320,34 @@ impl Core {
                     {
                         fresh.small_head_img_url = uploaded.small_head_img_url;
                     }
+                    if downloaded_jpeg.is_none() {
+                        let fresh_url = if !fresh.big_head_img_url.is_empty() {
+                            fresh.big_head_img_url.as_str()
+                        } else {
+                            fresh.small_head_img_url.as_str()
+                        };
+                        if !fresh_url.is_empty() && fresh_url != uploaded_url.as_str() {
+                            if let Some(server_jpeg) = core.try_download_uploaded_avatar_jpeg(
+                                &mut permit,
+                                &account,
+                                &fence,
+                                fresh_url,
+                            ) {
+                                projected_bytes = Some(server_jpeg);
+                            }
+                        }
+                    }
                     let fallback_offset = core
                         .load_own_profile_ext(&account)
                         .map(|e| e.cover_offset)
                         .unwrap_or(0);
                     return Ok(core
-                        .project_own_profile(&account, &fresh, Some(&prepared.bytes), None)
+                        .project_own_profile(&account, &fresh, projected_bytes.as_deref(), None)
                         .unwrap_or_else(|_| {
                             build_own_profile_view(
                                 &account,
                                 &fresh,
-                                Some(short_bytes_hash(&prepared.bytes)),
+                                projected_bytes.as_deref().map(short_bytes_hash),
                                 fallback_offset,
                                 None,
                             )
@@ -335,7 +365,7 @@ impl Core {
                 let _ = core
                     .store
                     .append_event(&account, &crate::ContactUpdatedEvent::of(&own_username));
-                let rev = Some(short_bytes_hash(&prepared.bytes));
+                let rev = projected_bytes.as_deref().map(short_bytes_hash);
                 let mut view = core
                     .read_cached_own_profile(&account)
                     .ok()

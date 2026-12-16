@@ -14,13 +14,16 @@ use wechat_store::Store;
 struct FakeOwnProfileUpstream {
     profile: Mutex<OwnProfile>,
     avatar_bytes: Mutex<Vec<u8>>,
+    uploaded_avatar_bytes: Mutex<Vec<u8>>,
     cover_bytes: Mutex<Option<Vec<u8>>>,
     qr_counter: Mutex<u32>,
     last_ops: Mutex<Vec<OwnProfileOplog>>,
     get_profile_calls: AtomicUsize,
     fail_next_get_profile: AtomicBool,
+    fail_next_download_avatar: AtomicBool,
     lag_cover_on_upload: AtomicBool,
     last_downloaded_avatar_url: Mutex<Option<String>>,
+    echo_raw_avatar_on_upload: AtomicBool,
 }
 
 impl FakeOwnProfileUpstream {
@@ -42,13 +45,16 @@ impl FakeOwnProfileUpstream {
         Self {
             profile: Mutex::new(profile),
             avatar_bytes: Mutex::new(make_png(16, 16)),
+            uploaded_avatar_bytes: Mutex::new(Vec::new()),
             cover_bytes: Mutex::new(None),
             qr_counter: Mutex::new(1),
             last_ops: Mutex::new(Vec::new()),
             get_profile_calls: AtomicUsize::new(0),
             fail_next_get_profile: AtomicBool::new(false),
+            fail_next_download_avatar: AtomicBool::new(false),
             lag_cover_on_upload: AtomicBool::new(false),
             last_downloaded_avatar_url: Mutex::new(None),
+            echo_raw_avatar_on_upload: AtomicBool::new(false),
         }
     }
 }
@@ -62,6 +68,17 @@ fn make_png(w: u32, h: u32) -> Vec<u8> {
         .write_to(&mut out, image::ImageFormat::Png)
         .unwrap();
     out.into_inner()
+}
+
+fn make_server_jpeg(w: u32, h: u32) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(w, h, |x, y| {
+        image::Rgb([200, (x & 0xff) as u8, (y & 0xff) as u8])
+    });
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85)
+        .encode_image(&img)
+        .unwrap();
+    out
 }
 
 fn encode_profile(profile: &OwnProfile) -> Vec<u8> {
@@ -161,7 +178,14 @@ impl crate::upstream::Upstream for FakeOwnProfileUpstream {
         _: &mut AccountState,
         image_bytes: &[u8],
     ) -> Result<UploadedAvatar> {
-        *self.avatar_bytes.lock().unwrap() = image_bytes.to_vec();
+        *self.uploaded_avatar_bytes.lock().unwrap() = image_bytes.to_vec();
+        // Simulate WeChat re-encoding uploaded avatars as JPEG on readback unless overridden.
+        let served = if self.echo_raw_avatar_on_upload.load(Ordering::SeqCst) {
+            image_bytes.to_vec()
+        } else {
+            make_server_jpeg(32, 32)
+        };
+        *self.avatar_bytes.lock().unwrap() = served;
         let mut profile = self.profile.lock().unwrap();
         profile.big_head_img_url = "https://wx.qlogo.cn/updated/0".into();
         profile.small_head_img_url = "https://wx.qlogo.cn/updated/132".into();
@@ -176,6 +200,9 @@ impl crate::upstream::Upstream for FakeOwnProfileUpstream {
 
     fn download_avatar(&self, _: &mut AccountState, url: &str) -> Result<Vec<u8>> {
         *self.last_downloaded_avatar_url.lock().unwrap() = Some(url.to_owned());
+        if self.fail_next_download_avatar.swap(false, Ordering::SeqCst) {
+            anyhow::bail!("simulated avatar CDN timeout");
+        }
         Ok(self.avatar_bytes.lock().unwrap().clone())
     }
 
@@ -300,14 +327,25 @@ async fn full_personal_profile_roundtrip_updates_profile_avatar_cover_and_qr() {
     assert_eq!(updated.signature, "New bio");
     assert_eq!(updated.pat_suffix, "coffee");
 
-    // Upload own avatar and read back from head_image.db.
+    // Upload own PNG avatar: CGI 157 receives PNG bytes, and head_image.db projects
+    // the server-returned JPEG fetched from the uploaded URL.
     let after_avatar = core
         .update_own_avatar("one", make_png(32, 32))
         .await
         .unwrap();
     assert!(after_avatar.avatar_available);
+    assert!(fake
+        .uploaded_avatar_bytes
+        .lock()
+        .unwrap()
+        .starts_with(b"\x89PNG"));
+    assert_eq!(
+        fake.last_downloaded_avatar_url.lock().unwrap().as_deref(),
+        Some("https://wx.qlogo.cn/updated/0")
+    );
     let avatar = core.own_avatar("one").await.unwrap();
-    assert!(avatar.bytes.starts_with(b"\x89PNG"));
+    assert!(avatar.bytes.starts_with(&[0xff, 0xd8, 0xff]));
+    assert_eq!(avatar.bytes, fake.avatar_bytes.lock().unwrap().clone());
 
     // Upload Moments cover and read it back.
     assert!(codes::OWN_COVER_NOT_SET.is(&core.own_cover("one").await.unwrap_err()));
@@ -476,13 +514,45 @@ async fn cover_and_avatar_uploads_succeed_and_keep_state_when_confirming_getprof
         Some(short_hash("https://mmsns.c2c.wechat.com/cover/4243").as_str())
     );
 
-    // Avatar upload accepted, then confirming getprofile fails: still succeeds and caches bytes.
-    let new_avatar = make_png(32, 32);
+    // Avatar upload accepted, then confirming getprofile and CDN fetch both fail:
+    // still succeeds, sends PNG to CGI 157, and caches a bounded JPEG fallback in head_image.db.
+    let new_avatar = make_png(1600, 1600);
     fake.fail_next_get_profile.store(true, Ordering::SeqCst);
+    fake.fail_next_download_avatar.store(true, Ordering::SeqCst);
     let avatar_view = core.update_own_avatar("one", new_avatar).await.unwrap();
     assert!(avatar_view.avatar_available);
+    assert!(fake
+        .uploaded_avatar_bytes
+        .lock()
+        .unwrap()
+        .starts_with(b"\x89PNG"));
     let cached_avatar = core.own_avatar("one").await.unwrap();
-    assert!(cached_avatar.bytes.starts_with(b"\x89PNG"));
+    assert!(cached_avatar.bytes.starts_with(&[0xff, 0xd8, 0xff]));
+    let fallback_info = wechat_media::inspect_image(&cached_avatar.bytes).unwrap();
+    assert_eq!(fallback_info.content_type, "image/jpeg");
+    assert!(fallback_info.width <= 1440 && fallback_info.height <= 1440);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn own_avatar_projection_uses_jpeg_fallback_when_download_returns_non_jpeg() {
+    let fake = Arc::new(FakeOwnProfileUpstream::new());
+    fake.echo_raw_avatar_on_upload.store(true, Ordering::SeqCst);
+    let (_temp, core) = fixture(fake.clone());
+    let _ = core.own_profile("one", true).await.unwrap();
+
+    let view = core
+        .update_own_avatar("one", make_png(64, 64))
+        .await
+        .unwrap();
+    assert!(view.avatar_available);
+    assert!(fake
+        .uploaded_avatar_bytes
+        .lock()
+        .unwrap()
+        .starts_with(b"\x89PNG"));
+    let cached = core.own_avatar("one").await.unwrap();
+    assert!(cached.bytes.starts_with(&[0xff, 0xd8, 0xff]));
+    assert_eq!(cached.media_type, "image/jpeg");
 }
 
 #[tokio::test(flavor = "multi_thread")]

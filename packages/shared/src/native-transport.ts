@@ -84,7 +84,7 @@ export class NativeTransport {
     const target = older && !this.renamedRoutesSupported ? older : path;
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${this.token}`);
-    if (init.body != null && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
+    if (init.body != null && !(init.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
     const started = Date.now();
     const timeout = stream ? undefined : AbortSignal.timeout(timeoutMs);
     const signal = init.signal && timeout ? AbortSignal.any([init.signal, timeout]) : (init.signal ?? timeout);

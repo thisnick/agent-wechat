@@ -165,9 +165,9 @@ field.
 - Once gender is set to Male or Female, WeChat allows switching between them but does not
   allow clearing it back to unset.
 - Uploaded avatars and Moments covers accept JPEG, PNG, WebP or GIF up to 10 MiB.
-  Avatars use at most 2560 pixels per edge and keep PNG when possible. Other inputs and oversized PNG outputs use JPEG.
+  Avatars use at most 2560 pixels per edge and keep PNG within the 10 MiB limit; other inputs and oversized PNG outputs fall back to JPEG.
   Moments covers always use JPEG. Source metadata is removed before upload.
-  WeChat may return a JPEG even after accepting a PNG.
+  WeChat may return a JPEG even after accepting a PNG, and the local profile cache stores the returned JPEG.
 - The automatic-download limit is checked against the size the sender advertised, before the transfer
   starts. Checks on the downloaded bytes still apply.
 - Changing the limit doesn't scan old history. Use [attachment downloads](/use/media/#download-files)

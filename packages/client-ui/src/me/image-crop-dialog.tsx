@@ -4,7 +4,7 @@ import { t } from "../i18n.ts";
 import { Dialog } from "../primitives/dialog.tsx";
 import { ModalHeader } from "../primitives/modal-header.tsx";
 import { Spinner } from "../primitives/spinner.tsx";
-import { MAX_PROFILE_IMAGE_BYTES, readableProfileError, renderCroppedImage } from "./profile-helpers.ts";
+import { avatarCropEdge, MAX_AVATAR_CROP_EDGE, MAX_PROFILE_IMAGE_BYTES, readableProfileError, renderCroppedImage } from "./profile-helpers.ts";
 import "./image-crop-dialog.css";
 
 type CropMode = "avatar" | "cover";
@@ -12,7 +12,7 @@ type CropMode = "avatar" | "cover";
 type NaturalSize = { width: number; height: number };
 
 const STAGE_SIZE = {
-  avatar: { width: 220, height: 220, outW: 2560, outH: 2560 },
+  avatar: { width: 220, height: 220, outW: MAX_AVATAR_CROP_EDGE, outH: MAX_AVATAR_CROP_EDGE },
   cover: { width: 400, height: 225, outW: 1280, outH: 720 },
 } as const;
 
@@ -131,13 +131,13 @@ export function ImageCropDialog({
     setError("");
     try {
       // Zoom narrows the selected source area. Do not enlarge a small crop.
-      const edge = Math.max(1, Math.floor(Math.min(natural.width, natural.height) / zoom));
+      const edge = avatarCropEdge(natural.width, natural.height, zoom, stageSpec.outW);
       const blob = await renderCroppedImage(img, {
         format: usePng ? "image/png" : "image/jpeg",
         stageWidth: stageW,
         stageHeight: stageH,
-        outputWidth: mode === "avatar" ? Math.min(edge, stageSpec.outW) : stageSpec.outW,
-        outputHeight: mode === "avatar" ? Math.min(edge, stageSpec.outH) : stageSpec.outH,
+        outputWidth: mode === "avatar" ? edge : stageSpec.outW,
+        outputHeight: mode === "avatar" ? edge : stageSpec.outH,
         zoom,
         panX: pan.x,
         panY: pan.y,

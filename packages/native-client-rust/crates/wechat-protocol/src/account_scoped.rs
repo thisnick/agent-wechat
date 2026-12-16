@@ -435,7 +435,7 @@ impl AsyncAccountRequest {
         own_profile_oplog_raw(ops: &[crate::own_profile::OwnProfileOplog]) -> Vec<u8>);
     scoped!(
         /// Upload a JPEG or PNG own-account profile avatar (`uploadhdheadimg`, CGI 157).
-        upload_own_avatar(image_bytes: &[u8]) -> crate::own_profile::UploadedAvatar);
+        upload_own_avatar(jpeg_bytes: &[u8]) -> crate::own_profile::UploadedAvatar);
     scoped!(
         /// Fetch or reset the logged-in account's personal QR code (`getqrcode`, CGI 168) as raw reply bytes.
         own_qr_code_raw(
