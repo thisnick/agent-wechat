@@ -4,30 +4,66 @@ use crate::{crypto::*, protobuf as p, MAX_MESSAGE_BYTES};
 use anyhow::{bail, ensure, Result};
 use zeroize::Zeroize;
 
+/// Default Hybrid ECDH business certificate version for MMTLS region 1 (`cn`).
+pub(crate) const REGION_ONE_PRIMARY_CERT_VERSION: u16 = 10014;
+/// Alternate Hybrid ECDH business certificate version for MMTLS region 1 (`ml`).
+pub(crate) const REGION_ONE_ALTERNATE_CERT_VERSION: u16 = 10001;
+/// Hybrid ECDH business certificate version for MMTLS region 2.
+pub(crate) const REGION_TWO_CERT_VERSION: u16 = 50005;
+
 pub struct PublicProfile {
     pub version: u16,
     pub point: Vec<u8>,
     pub signature_pem: String,
 }
-pub fn profile_for_region(region: u32) -> Result<PublicProfile> {
-    let version = match region {
-        1 => 10014,
-        2 => 50005,
-        _ => bail!("Unsupported business certificate region"),
-    };
+pub(crate) fn is_supported_key_version(version: u16) -> bool {
+    matches!(
+        version,
+        REGION_ONE_PRIMARY_CERT_VERSION
+            | REGION_ONE_ALTERNATE_CERT_VERSION
+            | REGION_TWO_CERT_VERSION
+    )
+}
+pub(crate) fn alternate_region_one_version(version: u16) -> Option<u16> {
+    match version {
+        REGION_ONE_PRIMARY_CERT_VERSION => Some(REGION_ONE_ALTERNATE_CERT_VERSION),
+        REGION_ONE_ALTERNATE_CERT_VERSION => Some(REGION_ONE_PRIMARY_CERT_VERSION),
+        _ => None,
+    }
+}
+pub(crate) fn profile_for_version(version: u16) -> Result<PublicProfile> {
+    ensure!(
+        is_supported_key_version(version),
+        "Unsupported business certificate version"
+    );
     let pins: serde_json::Value =
         serde_json::from_str(include_str!("../fixtures/business-public-keys.json"))?;
     let pin = pins["profiles"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|p| p["certVersion"].as_u64() == Some(version))
+        .find(|p| p["certVersion"].as_u64() == Some(u64::from(version)))
         .ok_or_else(|| anyhow::anyhow!("Missing business pin"))?;
     Ok(PublicProfile {
-        version: version as u16,
+        version,
         point: hex::decode(pin["ecdhPointHex"].as_str().unwrap())?,
         signature_pem: pin["ecdsaPEM"].as_str().unwrap().to_string(),
     })
+}
+pub(crate) fn profile_for_region_policy(
+    region: u32,
+    use_alternate_region_one: bool,
+) -> Result<PublicProfile> {
+    let version = match region {
+        1 if use_alternate_region_one => REGION_ONE_ALTERNATE_CERT_VERSION,
+        1 => REGION_ONE_PRIMARY_CERT_VERSION,
+        2 => REGION_TWO_CERT_VERSION,
+        _ => bail!("Unsupported business certificate region"),
+    };
+    profile_for_version(version)
+}
+pub fn profile_for_region(region: u32) -> Result<PublicProfile> {
+    profile_for_region_policy(region, false)
 }
 pub struct Prelogin {
     pub request: Vec<u8>,
@@ -434,6 +470,34 @@ mod tests {
             );
         }
         assert!(profile_for_region(3).is_err());
+
+        let region_one_primary = profile_for_region_policy(1, false).unwrap();
+        assert_eq!(region_one_primary.version, REGION_ONE_PRIMARY_CERT_VERSION);
+        let region_one_alt = profile_for_region_policy(1, true).unwrap();
+        assert_eq!(region_one_alt.version, REGION_ONE_ALTERNATE_CERT_VERSION);
+        assert_ne!(region_one_primary.point, region_one_alt.point);
+        assert!(
+            Prelogin::prepare(b"synthetic", &region_one_alt, &[])
+                .unwrap()
+                .request
+                .len()
+                > 100
+        );
+        // Region 2 always selects 50005 even when the region-1 alternate toggle is set.
+        assert_eq!(
+            profile_for_region_policy(2, true).unwrap().version,
+            REGION_TWO_CERT_VERSION
+        );
+        assert_eq!(
+            alternate_region_one_version(REGION_ONE_PRIMARY_CERT_VERSION),
+            Some(REGION_ONE_ALTERNATE_CERT_VERSION)
+        );
+        assert_eq!(
+            alternate_region_one_version(REGION_ONE_ALTERNATE_CERT_VERSION),
+            Some(REGION_ONE_PRIMARY_CERT_VERSION)
+        );
+        assert_eq!(alternate_region_one_version(REGION_TWO_CERT_VERSION), None);
+        assert!(profile_for_version(10000).is_err());
     }
     #[test]
     fn synthetic_signed_peer_and_saved_credential() {
