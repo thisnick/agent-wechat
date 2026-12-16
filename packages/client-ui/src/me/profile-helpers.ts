@@ -52,6 +52,8 @@ export function readableProfileError(error: unknown): string {
         return t("me.errImageTooLarge");
       case "no_own_profile_change":
         return t("me.errNoChange");
+      case "own_avatar_not_set":
+        return t("me.errAvatarNotSet");
       case "own_avatar_upload_failed":
         return t("me.errAvatarUploadFailed");
       case "own_cover_not_set":

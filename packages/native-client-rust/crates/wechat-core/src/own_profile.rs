@@ -8,9 +8,13 @@
 //! `getprofile` fields absent from `contact.db` (`pat_suffix`, Moments cover
 //! reference, cover offset and last sync time) live in the singleton sidecar
 //! note `own-profile-ext`.
+#[path = "own_profile_projection.rs"]
+mod projection;
+
 use crate::own_profile_types::{
-    detect_image_media_type, map_media_prep_error, md5_hex, scale_cover_offset, short_bytes_hash,
-    short_hash, validate_patch, OwnProfileExtCache,
+    apply_patch_to_proto, avatar_matches_urls, build_own_profile_view, contact_head_urls,
+    map_media_prep_error, minimal_own_profile_view, scale_cover_offset, short_bytes_hash,
+    validate_patch,
 };
 pub use crate::own_profile_types::{
     OwnCoverImage, OwnProfileCover, OwnProfileGender, OwnProfilePatchInput, OwnProfileRegion,
@@ -18,14 +22,14 @@ pub use crate::own_profile_types::{
 };
 use crate::{blocking, Core};
 use anyhow::{ensure, Context, Result};
+use projection::{
+    build_profile_oplogs, decode_own_profile_checked, decode_own_qr_image, wrap_if_unclassified,
+};
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use wechat_error::codes;
-use wechat_profile::{AvatarProjection, CachedBytes, OwnProfileProjection};
-use wechat_protocol::own_profile::{
-    self, OwnProfile, OwnProfileGender as ProtoGender, OwnProfileOplog,
-};
-
-const OWN_PROFILE_EXT_KEY: &str = "own-profile-ext";
+use wechat_profile::CachedBytes;
+use wechat_protocol::own_profile::{self, OwnProfileGender as ProtoGender};
 
 impl Core {
     /// Read the logged-in account's personal profile. When `refresh` is false
@@ -45,7 +49,8 @@ impl Core {
                 return Ok(view);
             }
         }
-        self.refresh_own_profile(account, None).await
+        let (view, _, _) = self.refresh_own_profile_with_urls(account, None).await?;
+        Ok(view)
     }
 
     /// Apply partial updates to the account's own nickname, gender, region,
@@ -106,13 +111,30 @@ impl Core {
                     );
                 }
 
-                let (mut state, expected, desired) = core.load_network_inputs(&account, &fence)?;
-                let fresh_raw = permit.transfer(&core, &account, || {
-                    core.account_upstream(&account)?.own_profile_raw(&mut state)
-                })?;
-                core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
-                let fresh = decode_own_profile_checked(&fresh_raw)?;
-                core.project_own_profile(&account, &fresh, None, None)
+                // Mutation was accepted by WeChat: confirm via getprofile, but fall back
+                // to the patched view if confirmation or projection fails.
+                let confirmed = core.try_confirm_get_profile(&mut permit, &account, &fence);
+                let fresh = confirmed.unwrap_or_else(|| apply_patch_to_proto(&current, &patch));
+                let fallback_offset = core
+                    .load_own_profile_ext(&account)
+                    .map(|e| e.cover_offset)
+                    .unwrap_or(0);
+                match core.project_own_profile(&account, &fresh, None, None) {
+                    Ok(view) => Ok(view),
+                    Err(_) => Ok(build_own_profile_view(
+                        &account,
+                        &fresh,
+                        core.current_avatar_revision(
+                            &account,
+                            &fresh.username,
+                            &fresh.big_head_img_url,
+                            &fresh.small_head_img_url,
+                            None,
+                        ),
+                        fallback_offset,
+                        None,
+                    )),
+                }
             })
             .await
         })
@@ -120,46 +142,54 @@ impl Core {
     }
 
     /// Read the logged-in account's own avatar image bytes from official
-    /// `head_image.db`, fetching and caching it from the server when absent.
+    /// `head_image.db`, fetching and caching it from the server when absent or
+    /// stale relative to the URL in official `contact.db`.
     pub async fn own_avatar(self: &Arc<Self>, account: &str) -> Result<CachedBytes> {
         let acc = account.to_owned();
         let core = self.clone();
-        let (cached, has_advertised_url) =
-            blocking(move || -> Result<(Option<CachedBytes>, bool)> {
-                let ext = core.load_own_profile_ext(&acc)?;
-                let has_url =
-                    !ext.big_head_img_url.is_empty() || !ext.small_head_img_url.is_empty();
+        let (cached, contact_url) =
+            blocking(move || -> Result<(Option<CachedBytes>, Option<String>)> {
                 let Some(own) = core.own_username(&acc)? else {
-                    return Ok((None, has_url));
+                    return Ok((None, None));
                 };
-                let avatar_bytes_fresh = ext.big_head_img_url.is_empty()
-                    || ext.projected_avatar_url == ext.big_head_img_url;
-                if !avatar_bytes_fresh {
-                    return Ok((None, has_url));
-                }
-                match core.avatar(&acc, &own) {
-                    Ok(bytes) => Ok((Some(bytes), has_url)),
-                    Err(error)
-                        if error
-                            .downcast_ref::<wechat_profile::ProfileError>()
-                            .is_some_and(|e| {
-                                matches!(e, wechat_profile::ProfileError::NotCached)
-                            }) =>
-                    {
-                        Ok((None, has_url))
+                let (big_url, small_url) = core
+                    .read_self_contact_row(&acc, &own)?
+                    .map(|c| contact_head_urls(&c))
+                    .unwrap_or_default();
+                let preferred = if !big_url.is_empty() {
+                    Some(big_url.clone())
+                } else if !small_url.is_empty() {
+                    Some(small_url.clone())
+                } else {
+                    None
+                };
+                if let Some((cached_md5, bytes)) = core.read_self_avatar_with_md5(&acc, &own)? {
+                    if avatar_matches_urls(&cached_md5, &big_url, &small_url) {
+                        return Ok((Some(bytes), preferred));
                     }
-                    Err(error) => Err(error),
                 }
+                Ok((None, preferred))
             })
             .await?;
         if let Some(bytes) = cached {
             return Ok(bytes);
         }
 
-        // Refresh `getprofile` when no avatar URL is known yet.
-        if !has_advertised_url {
-            let _ = self.refresh_own_profile(account, None).await?;
-        }
+        // Only refresh `getprofile` when `contact.db` has no advertised avatar URL yet.
+        let fallback_url = if contact_url.is_none() {
+            let (_, live_big, live_small) =
+                self.refresh_own_profile_with_urls(account, None).await?;
+            if !live_big.is_empty() {
+                Some(live_big)
+            } else if !live_small.is_empty() {
+                Some(live_small)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
         self.session_request(account, "own_avatar_fetch", |fence| async move {
             let guard = self.lock_account(account).await?;
             let core = self.clone();
@@ -169,29 +199,44 @@ impl Core {
                     guard: Some(guard),
                     runtime: tokio::runtime::Handle::current(),
                 };
-                let mut ext = core.load_own_profile_ext(&account)?;
                 let own = core.own_username(&account)?.context(codes::AUTH_REQUIRED)?;
-                let (mut state, expected, desired) = core.load_network_inputs(&account, &fence)?;
-                let source_url = if !ext.big_head_img_url.is_empty() {
-                    ext.big_head_img_url.clone()
+                let (big_url, small_url) = core
+                    .read_self_contact_row(&account, &own)?
+                    .map(|c| contact_head_urls(&c))
+                    .unwrap_or_default();
+                let source_url = if !big_url.is_empty() {
+                    big_url
+                } else if !small_url.is_empty() {
+                    small_url
                 } else {
-                    ext.small_head_img_url.clone()
+                    contact_url.or(fallback_url).unwrap_or_default()
                 };
-                ensure!(!source_url.is_empty(), codes::AVATAR_NOT_ADVERTISED);
+                ensure!(!source_url.is_empty(), codes::OWN_AVATAR_NOT_SET);
+                let (mut state, expected, desired) = core.load_network_inputs(&account, &fence)?;
                 let bytes = permit.transfer(&core, &account, || {
                     core.account_upstream(&account)?
                         .download_avatar(&mut state, &source_url)
                 })?;
                 core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
-                ensure!(!bytes.is_empty(), codes::AVATAR_NOT_ADVERTISED);
-                core.write_own_avatar_projection(&account, &own, &source_url, &bytes)?;
-                ext.projected_avatar_url = if !ext.big_head_img_url.is_empty() {
-                    ext.big_head_img_url.clone()
-                } else {
-                    source_url
-                };
-                core.save_own_profile_ext(&account, &ext)?;
-                core.avatar(&account, &own)
+                ensure!(!bytes.is_empty(), codes::OWN_AVATAR_NOT_SET);
+                match core.write_own_avatar_projection(&account, &own, &source_url, &bytes) {
+                    Ok(()) => core.avatar(&account, &own),
+                    Err(error) if codes::PROFILE_WRITES_NOT_ENABLED.is(&error) => {
+                        let inspection = wechat_media::inspect_image(&bytes)
+                            .map_err(|err| err.context(codes::OWN_PROFILE_UNAVAILABLE))?;
+                        Ok(CachedBytes {
+                            media_type: inspection.content_type,
+                            sha256: Sha256::digest(&bytes)
+                                .iter()
+                                .map(|b| format!("{b:02x}"))
+                                .collect(),
+                            bytes,
+                            source_database: String::new(),
+                            source_table: String::new(),
+                        })
+                    }
+                    Err(error) => Err(error),
+                }
             })
             .await
         })
@@ -220,6 +265,13 @@ impl Core {
                     runtime: tokio::runtime::Handle::current(),
                 };
                 let (mut state, expected, desired) = core.load_network_inputs(&account, &fence)?;
+                let own_username = state.own_username.clone();
+                let (prev_big, prev_small) = core
+                    .read_self_contact_row(&account, &own_username)
+                    .ok()
+                    .flatten()
+                    .map(|c| contact_head_urls(&c))
+                    .unwrap_or_default();
                 let uploaded = permit
                     .transfer(&core, &account, || {
                         core.account_upstream(&account)?
@@ -228,19 +280,77 @@ impl Core {
                     .map_err(|err| wrap_if_unclassified(err, codes::OWN_AVATAR_UPLOAD_FAILED))?;
                 core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
 
-                let (mut state, expected, desired) = core.load_network_inputs(&account, &fence)?;
-                let fresh_raw = permit.transfer(&core, &account, || {
-                    core.account_upstream(&account)?.own_profile_raw(&mut state)
-                })?;
-                core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
-                let mut fresh = decode_own_profile_checked(&fresh_raw)?;
-                if fresh.big_head_img_url.is_empty() && !uploaded.big_head_img_url.is_empty() {
-                    fresh.big_head_img_url = uploaded.big_head_img_url;
+                // Avatar is now accepted by WeChat: cache bytes immediately and treat
+                // any failure in the confirming `getprofile` or projection as non-fatal.
+                let uploaded_url = if !uploaded.big_head_img_url.is_empty() {
+                    uploaded.big_head_img_url.as_str()
+                } else {
+                    uploaded.small_head_img_url.as_str()
+                };
+                let _ = core.write_own_avatar_projection(
+                    &account,
+                    &own_username,
+                    uploaded_url,
+                    &prepared.bytes,
+                );
+
+                if let Some(mut fresh) = core.try_confirm_get_profile(&mut permit, &account, &fence)
+                {
+                    if !uploaded.big_head_img_url.is_empty()
+                        && (fresh.big_head_img_url.is_empty() || fresh.big_head_img_url == prev_big)
+                    {
+                        fresh.big_head_img_url = uploaded.big_head_img_url;
+                    }
+                    if !uploaded.small_head_img_url.is_empty()
+                        && (fresh.small_head_img_url.is_empty()
+                            || fresh.small_head_img_url == prev_small)
+                    {
+                        fresh.small_head_img_url = uploaded.small_head_img_url;
+                    }
+                    let fallback_offset = core
+                        .load_own_profile_ext(&account)
+                        .map(|e| e.cover_offset)
+                        .unwrap_or(0);
+                    return Ok(core
+                        .project_own_profile(&account, &fresh, Some(&prepared.bytes), None)
+                        .unwrap_or_else(|_| {
+                            build_own_profile_view(
+                                &account,
+                                &fresh,
+                                Some(short_bytes_hash(&prepared.bytes)),
+                                fallback_offset,
+                                None,
+                            )
+                        }));
                 }
-                if fresh.small_head_img_url.is_empty() && !uploaded.small_head_img_url.is_empty() {
-                    fresh.small_head_img_url = uploaded.small_head_img_url;
-                }
-                core.project_own_profile(&account, &fresh, Some(&prepared.bytes), None)
+
+                // Confirming getprofile failed after WeChat accepted the upload: update
+                // existing contact.db URLs best-effort so head_image.db stays fresh.
+                core.update_cached_contact_head_urls(
+                    &account,
+                    &own_username,
+                    &uploaded.big_head_img_url,
+                    &uploaded.small_head_img_url,
+                );
+                let _ = core
+                    .store
+                    .append_event(&account, &crate::ContactUpdatedEvent::of(&own_username));
+                let rev = Some(short_bytes_hash(&prepared.bytes));
+                let mut view = core
+                    .read_cached_own_profile(&account)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| {
+                        minimal_own_profile_view(
+                            &account,
+                            own_username,
+                            rev.clone(),
+                            OwnProfileCover::default(),
+                        )
+                    });
+                view.avatar_available = true;
+                view.avatar_revision = rev;
+                Ok(view)
             })
             .await
         })
@@ -305,7 +415,10 @@ impl Core {
                     guard: Some(guard),
                     runtime: tokio::runtime::Handle::current(),
                 };
+                let mut ext = core.load_own_profile_ext(&account).unwrap_or_default();
+                let prev_obj_id = ext.sns_bg_object_id;
                 let (mut state, expected, desired) = core.load_network_inputs(&account, &fence)?;
+                let own_username = state.own_username.clone();
                 let new_obj_id = permit
                     .transfer(&core, &account, || {
                         core.account_upstream(&account)?.upload_own_cover(
@@ -317,16 +430,72 @@ impl Core {
                     .map_err(|err| wrap_if_unclassified(err, codes::OWN_COVER_UPLOAD_FAILED))?;
                 core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
 
-                let (mut state, expected, desired) = core.load_network_inputs(&account, &fence)?;
-                let fresh_raw = permit.transfer(&core, &account, || {
-                    core.account_upstream(&account)?.own_profile_raw(&mut state)
-                })?;
-                core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
-                let mut fresh = decode_own_profile_checked(&fresh_raw)?;
-                if fresh.moments.sns_bg_object_id == 0 && new_obj_id != 0 {
-                    fresh.moments.sns_bg_object_id = new_obj_id;
+                // `mmsnspost` was accepted by WeChat: durably persist the new object id and
+                // requested offset before attempting the confirming `getprofile` read.
+                if new_obj_id != 0 {
+                    ext.sns_bg_object_id = new_obj_id;
                 }
-                core.project_own_profile(&account, &fresh, None, Some(offset_scaled))
+                ext.cover_offset = offset_scaled;
+                let _ = core.save_own_profile_ext(&account, &ext);
+
+                if let Some(mut fresh) = core.try_confirm_get_profile(&mut permit, &account, &fence)
+                {
+                    if new_obj_id != 0
+                        && (fresh.moments.sns_bg_object_id == 0
+                            || fresh.moments.sns_bg_object_id == prev_obj_id)
+                    {
+                        fresh.moments.sns_bg_object_id = new_obj_id;
+                    }
+                    return Ok(core
+                        .project_own_profile(&account, &fresh, None, Some(offset_scaled))
+                        .unwrap_or_else(|_| {
+                            let mut view = build_own_profile_view(
+                                &account,
+                                &fresh,
+                                core.current_avatar_revision(
+                                    &account,
+                                    &fresh.username,
+                                    &fresh.big_head_img_url,
+                                    &fresh.small_head_img_url,
+                                    None,
+                                ),
+                                offset_scaled,
+                                None,
+                            );
+                            view.cover.available = true;
+                            if new_obj_id != 0 {
+                                view.cover.object_id = Some(new_obj_id.to_string());
+                            }
+                            if view.cover.revision.is_none() {
+                                view.cover.revision = Some(short_bytes_hash(&prepared.thumb.bytes));
+                            }
+                            view
+                        }));
+                }
+
+                // Confirming getprofile failed after accepted upload: return the accepted
+                // cover metadata on top of the cached view so callers don't retry and post
+                // a duplicate cover object.
+                let accepted_cover = OwnProfileCover {
+                    available: true,
+                    object_id: (new_obj_id != 0).then(|| new_obj_id.to_string()),
+                    offset: offset_scaled,
+                    revision: Some(short_bytes_hash(&prepared.thumb.bytes)),
+                };
+                let mut view = core
+                    .read_cached_own_profile(&account)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| {
+                        minimal_own_profile_view(
+                            &account,
+                            own_username,
+                            None,
+                            accepted_cover.clone(),
+                        )
+                    });
+                view.cover = accepted_cover;
+                Ok(view)
             })
             .await
         })
@@ -367,11 +536,11 @@ impl Core {
         .await
     }
 
-    async fn refresh_own_profile(
+    async fn refresh_own_profile_with_urls(
         self: &Arc<Self>,
         account: &str,
         cover_offset: Option<i32>,
-    ) -> Result<OwnProfileView> {
+    ) -> Result<(OwnProfileView, String, String)> {
         self.session_request(account, "own_profile_read", |fence| async move {
             let guard = self.lock_account(account).await?;
             let core = self.clone();
@@ -387,400 +556,13 @@ impl Core {
                 })?;
                 core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
                 let profile = decode_own_profile_checked(&raw)?;
-                core.project_own_profile(&account, &profile, None, cover_offset)
+                let view = core.project_own_profile(&account, &profile, None, cover_offset)?;
+                Ok((view, profile.big_head_img_url, profile.small_head_img_url))
             })
             .await
         })
         .await
     }
-
-    fn load_network_inputs(
-        &self,
-        account: &str,
-        fence: &crate::SessionFence,
-    ) -> Result<(wechat_protocol::AccountState, Vec<u8>, Option<Vec<u8>>)> {
-        let state = self.session_state(account, fence)?;
-        let expected = self
-            .store
-            .runtime(account, "account-state")?
-            .context(codes::AUTH_REQUIRED)?;
-        let desired = self.store.runtime(account, "desired")?;
-        Ok((state, expected, desired))
-    }
-
-    fn own_username(&self, account: &str) -> Result<Option<String>> {
-        let _ = self.store.account(account)?;
-        Ok(self.profile_username(account)?.filter(|u| !u.is_empty()))
-    }
-
-    fn load_own_profile_ext(&self, account: &str) -> Result<OwnProfileExtCache> {
-        let Some(raw) = self.store.runtime(account, OWN_PROFILE_EXT_KEY)? else {
-            return Ok(OwnProfileExtCache::default());
-        };
-        Ok(serde_json::from_slice(&raw).unwrap_or_default())
-    }
-
-    fn save_own_profile_ext(&self, account: &str, ext: &OwnProfileExtCache) -> Result<()> {
-        let bytes = serde_json::to_vec(ext)?;
-        self.store.put_runtime(account, OWN_PROFILE_EXT_KEY, &bytes)
-    }
-
-    fn read_cached_own_profile(&self, account: &str) -> Result<Option<OwnProfileView>> {
-        let ext = self.load_own_profile_ext(account)?;
-        if ext.synced_at.is_none() {
-            return Ok(None);
-        }
-        let Some(username) = self.own_username(account)? else {
-            return Ok(None);
-        };
-        let contact = self.read_self_contact_row(account, &username)?;
-        let Some(contact) = contact else {
-            return Ok(None);
-        };
-        let parsed = wechat_profile::contact_profile(&contact).unwrap_or_default();
-        let cached_avatar = self.avatar(account, &username).ok();
-        let big_url = contact
-            .raw_fields
-            .get("big_head_url")
-            .and_then(|v| match v {
-                wechat_profile::SqlValue::Text(s) => Some(s.as_str()),
-                _ => None,
-            })
-            .unwrap_or(&ext.big_head_img_url);
-        let avatar_bytes_fresh = big_url.is_empty() || ext.projected_avatar_url == big_url;
-        let avatar_available = cached_avatar.is_some() || !big_url.is_empty();
-        let avatar_revision = if avatar_bytes_fresh {
-            cached_avatar
-                .as_ref()
-                .map(|c| c.sha256.chars().take(16).collect())
-                .or_else(|| (!big_url.is_empty()).then(|| short_hash(big_url)))
-        } else {
-            Some(short_hash(big_url))
-        };
-        let cover_available = !ext.sns_bg_img_id.is_empty();
-        let cover = OwnProfileCover {
-            available: cover_available,
-            object_id: (ext.sns_bg_object_id != 0).then(|| ext.sns_bg_object_id.to_string()),
-            offset: ext.cover_offset,
-            revision: cover_available.then(|| short_hash(&ext.sns_bg_img_id)),
-        };
-        Ok(Some(OwnProfileView {
-            account_id: account.to_owned(),
-            username,
-            alias: contact.alias.filter(|a| !a.is_empty()),
-            nickname: contact.nickname.unwrap_or_default(),
-            gender: OwnProfileGender::from_sex_int(parsed.sex),
-            region: OwnProfileRegion {
-                country: parsed.country.unwrap_or_default(),
-                province: parsed.province.unwrap_or_default(),
-                city: parsed.city.unwrap_or_default(),
-            },
-            signature: parsed.signature.unwrap_or_default(),
-            pat_suffix: ext.pat_suffix,
-            pat_suffix_version: ext.pat_suffix_version,
-            avatar_available,
-            avatar_revision,
-            cover,
-            synced_at: ext.synced_at,
-        }))
-    }
-
-    fn read_self_contact_row(
-        &self,
-        account: &str,
-        username: &str,
-    ) -> Result<Option<wechat_profile::Contact>> {
-        let reader = match self.profile_reader_owned(account) {
-            Ok(reader) => reader,
-            Err(_) => return Ok(None),
-        };
-        match reader.contact(username) {
-            Ok(contact) => Ok(Some(contact)),
-            Err(wechat_profile::ProfileError::NotCached) => Ok(None),
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    fn invalidate_profile_reader(&self, account: &str) {
-        if let Ok(mut readers) = self.profile_readers.lock() {
-            readers.remove(account);
-        }
-    }
-
-    fn write_own_avatar_projection(
-        &self,
-        account: &str,
-        username: &str,
-        source_url: &str,
-        bytes: &[u8],
-    ) -> Result<()> {
-        let (location, keys) = self.profile_location_keys(account)?;
-        let options = self.write_options(account, "own-avatar")?;
-        let source_md5 = if !source_url.is_empty() {
-            md5_hex(source_url.as_bytes())
-        } else {
-            md5_hex(bytes)
-        };
-        wechat_profile::apply_avatar_projection(
-            &location,
-            &keys,
-            &AvatarProjection {
-                username,
-                source_url_md5: &source_md5,
-                bytes,
-                update_time: wechat_protocol::wire::unix_time()? as i64,
-            },
-            &options,
-        )?;
-        self.invalidate_profile_reader(account);
-        Ok(())
-    }
-
-    fn project_own_profile(
-        &self,
-        account: &str,
-        profile: &OwnProfile,
-        new_avatar_bytes: Option<&[u8]>,
-        new_cover_offset: Option<i32>,
-    ) -> Result<OwnProfileView> {
-        let prev_ext = self.load_own_profile_ext(account).unwrap_or_default();
-        let prev_contact_big_url = self
-            .read_self_contact_row(account, &profile.username)
-            .ok()
-            .flatten()
-            .and_then(|c| match c.raw_fields.get("big_head_url") {
-                Some(wechat_profile::SqlValue::Text(s)) => Some(s.clone()),
-                _ => None,
-            })
-            .unwrap_or_default();
-
-        let mut projected = false;
-        let mut contact_changed = false;
-        let mut avatar_written = false;
-        if let Ok((location, keys)) = self.profile_location_keys(account) {
-            match self.write_options(account, "own-profile") {
-                Ok(options) => {
-                    contact_changed = wechat_profile::apply_own_profile_projection(
-                        &location,
-                        &keys,
-                        &OwnProfileProjection {
-                            username: profile.username.clone(),
-                            nickname: profile.nickname.clone(),
-                            alias: profile.alias.clone(),
-                            sex: profile.gender.as_wire(),
-                            country: profile.country.clone(),
-                            province: profile.province.clone(),
-                            city: profile.city.clone(),
-                            signature: profile.signature.clone(),
-                            big_head_url: profile.big_head_img_url.clone(),
-                            small_head_url: profile.small_head_img_url.clone(),
-                        },
-                        &options,
-                    )?;
-                    if let Some(bytes) = new_avatar_bytes {
-                        self.write_own_avatar_projection(
-                            account,
-                            &profile.username,
-                            &profile.big_head_img_url,
-                            bytes,
-                        )?;
-                        avatar_written = true;
-                        contact_changed = true;
-                    } else {
-                        self.invalidate_profile_reader(account);
-                    }
-                    projected = true;
-                }
-                Err(error) if codes::PROFILE_WRITES_NOT_ENABLED.is(&error) => {}
-                Err(error) => return Err(error),
-            }
-        }
-
-        let now = chrono::Utc::now().to_rfc3339();
-        let cover_offset = new_cover_offset.unwrap_or_else(|| {
-            if prev_ext.sns_bg_object_id == profile.moments.sns_bg_object_id
-                && prev_ext.sns_bg_img_id == profile.moments.sns_bg_img_id
-            {
-                prev_ext.cover_offset
-            } else {
-                0
-            }
-        });
-        let projected_avatar_url = if avatar_written {
-            profile.big_head_img_url.clone()
-        } else if !prev_ext.projected_avatar_url.is_empty() {
-            prev_ext.projected_avatar_url.clone()
-        } else if !profile.big_head_img_url.is_empty()
-            && prev_contact_big_url == profile.big_head_img_url
-            && self.avatar(account, &profile.username).is_ok()
-        {
-            profile.big_head_img_url.clone()
-        } else {
-            String::new()
-        };
-        let ext = OwnProfileExtCache {
-            pat_suffix: profile.pat_suffix.clone(),
-            pat_suffix_version: profile.pat_suffix_version,
-            sns_bg_img_id: profile.moments.sns_bg_img_id.clone(),
-            sns_bg_object_id: profile.moments.sns_bg_object_id,
-            cover_offset,
-            big_head_img_url: profile.big_head_img_url.clone(),
-            small_head_img_url: profile.small_head_img_url.clone(),
-            projected_avatar_url,
-            synced_at: projected.then(|| now.clone()),
-        };
-        let ext_changed = ext.pat_suffix != prev_ext.pat_suffix
-            || ext.pat_suffix_version != prev_ext.pat_suffix_version
-            || ext.sns_bg_img_id != prev_ext.sns_bg_img_id
-            || ext.sns_bg_object_id != prev_ext.sns_bg_object_id
-            || ext.cover_offset != prev_ext.cover_offset
-            || ext.big_head_img_url != prev_ext.big_head_img_url
-            || ext.small_head_img_url != prev_ext.small_head_img_url;
-        self.save_own_profile_ext(account, &ext)?;
-        if contact_changed || ext_changed {
-            let _ = self
-                .store
-                .append_event(account, &crate::ContactUpdatedEvent::of(&profile.username));
-        }
-
-        let avatar_bytes_fresh = profile.big_head_img_url.is_empty()
-            || ext.projected_avatar_url == profile.big_head_img_url;
-        let avatar_revision = new_avatar_bytes
-            .map(short_bytes_hash)
-            .or_else(|| {
-                avatar_bytes_fresh
-                    .then(|| {
-                        self.avatar(account, &profile.username)
-                            .ok()
-                            .map(|c| c.sha256.chars().take(16).collect())
-                    })
-                    .flatten()
-            })
-            .or_else(|| {
-                (!profile.big_head_img_url.is_empty())
-                    .then(|| short_hash(&profile.big_head_img_url))
-            });
-        let avatar_available = avatar_revision.is_some();
-        let cover_available = !profile.moments.sns_bg_img_id.is_empty();
-        Ok(OwnProfileView {
-            account_id: account.to_owned(),
-            username: profile.username.clone(),
-            alias: (!profile.alias.is_empty()).then(|| profile.alias.clone()),
-            nickname: profile.nickname.clone(),
-            gender: OwnProfileGender::from_proto(profile.gender),
-            region: OwnProfileRegion {
-                country: profile.country.clone(),
-                province: profile.province.clone(),
-                city: profile.city.clone(),
-            },
-            signature: profile.signature.clone(),
-            pat_suffix: profile.pat_suffix.clone(),
-            pat_suffix_version: profile.pat_suffix_version,
-            avatar_available,
-            avatar_revision,
-            cover: OwnProfileCover {
-                available: cover_available,
-                object_id: (profile.moments.sns_bg_object_id != 0)
-                    .then(|| profile.moments.sns_bg_object_id.to_string()),
-                offset: cover_offset,
-                revision: cover_available.then(|| short_hash(&profile.moments.sns_bg_img_id)),
-            },
-            synced_at: Some(now),
-        })
-    }
-}
-
-fn wrap_if_unclassified(error: anyhow::Error, code: wechat_error::ErrorCode) -> anyhow::Error {
-    if wechat_error::ErrorCode::of(&error).is_some()
-        || wechat_protocol::is_session_rejected(&error)
-        || wechat_protocol::AccountInterrupted::find(&error).is_some()
-    {
-        error
-    } else {
-        error.context(code)
-    }
-}
-
-fn decode_own_profile_checked(raw: &[u8]) -> Result<OwnProfile> {
-    own_profile::decode_get_profile(raw)
-        .map_err(|error| wrap_if_unclassified(error, codes::OWN_PROFILE_UNAVAILABLE))
-}
-
-fn build_profile_oplogs(
-    current: &OwnProfile,
-    patch: &OwnProfilePatchInput,
-) -> Vec<OwnProfileOplog> {
-    let mut ops = Vec::new();
-    if let Some(nickname) = &patch.nickname {
-        if nickname != &current.nickname {
-            ops.push(OwnProfileOplog::Nickname(nickname.clone()));
-        }
-    }
-    let target_signature = patch.signature.as_deref().unwrap_or(&current.signature);
-    if let Some(signature) = &patch.signature {
-        if signature != &current.signature {
-            ops.push(OwnProfileOplog::Signature(signature.clone()));
-        }
-    }
-    let target_gender = patch
-        .gender
-        .map(OwnProfileGender::to_proto)
-        .unwrap_or(current.gender);
-    let (target_country, target_province, target_city) = match &patch.region {
-        Some(region) => (
-            region.country.as_str(),
-            region.province.as_str(),
-            region.city.as_str(),
-        ),
-        None => (
-            current.country.as_str(),
-            current.province.as_str(),
-            current.city.as_str(),
-        ),
-    };
-    let person_card_changed = target_gender != current.gender
-        || target_country != current.country
-        || target_province != current.province
-        || target_city != current.city;
-    if person_card_changed {
-        ops.push(OwnProfileOplog::PersonCard {
-            gender: target_gender,
-            country: target_country.to_owned(),
-            province: target_province.to_owned(),
-            city: target_city.to_owned(),
-            signature: target_signature.to_owned(),
-            personal_card: current.personal_card.max(1),
-        });
-    }
-    if let Some(pat_suffix) = &patch.pat_suffix {
-        if pat_suffix != &current.pat_suffix {
-            ops.push(OwnProfileOplog::PatSuffix(pat_suffix.clone()));
-        }
-    }
-    ops
-}
-
-fn decode_own_qr_image(raw: &[u8]) -> Result<OwnQrImage> {
-    let code = own_profile::decode_own_qr_code(raw)
-        .map_err(|error| wrap_if_unclassified(error, codes::OWN_QR_CODE_UNAVAILABLE))?;
-    let (bytes, media_type) = if code.image.is_empty() {
-        let url = code
-            .url
-            .as_deref()
-            .context(codes::OWN_QR_CODE_UNAVAILABLE)?;
-        (crate::qr_png(url)?, "image/png")
-    } else {
-        let media_type =
-            detect_image_media_type(&code.image).context(codes::OWN_QR_CODE_UNAVAILABLE)?;
-        (code.image, media_type)
-    };
-    Ok(OwnQrImage {
-        bytes,
-        media_type,
-        url: code.url,
-        style: code.style,
-        footer: code.footer,
-    })
 }
 
 #[cfg(test)]

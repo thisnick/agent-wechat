@@ -1,10 +1,12 @@
 use super::*;
+use crate::own_profile_types::{md5_hex, short_hash};
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     Mutex,
 };
+use wechat_profile::OwnProfileProjection;
 use wechat_protocol::{
-    own_profile::{OwnProfileOplog, OwnQrCodeStyle as ProtoQrStyle, UploadedAvatar},
+    own_profile::{OwnProfile, OwnProfileOplog, OwnQrCodeStyle as ProtoQrStyle, UploadedAvatar},
     protobuf as p, AccountState,
 };
 use wechat_store::Store;
@@ -16,6 +18,9 @@ struct FakeOwnProfileUpstream {
     qr_counter: Mutex<u32>,
     last_ops: Mutex<Vec<OwnProfileOplog>>,
     get_profile_calls: AtomicUsize,
+    fail_next_get_profile: AtomicBool,
+    lag_cover_on_upload: AtomicBool,
+    last_downloaded_avatar_url: Mutex<Option<String>>,
 }
 
 impl FakeOwnProfileUpstream {
@@ -41,6 +46,9 @@ impl FakeOwnProfileUpstream {
             qr_counter: Mutex::new(1),
             last_ops: Mutex::new(Vec::new()),
             get_profile_calls: AtomicUsize::new(0),
+            fail_next_get_profile: AtomicBool::new(false),
+            lag_cover_on_upload: AtomicBool::new(false),
+            last_downloaded_avatar_url: Mutex::new(None),
         }
     }
 }
@@ -101,6 +109,9 @@ impl crate::upstream::Upstream for FakeOwnProfileUpstream {
 
     fn own_profile_raw(&self, _: &mut AccountState) -> Result<Vec<u8>> {
         self.get_profile_calls.fetch_add(1, Ordering::SeqCst);
+        if self.fail_next_get_profile.swap(false, Ordering::SeqCst) {
+            anyhow::bail!("simulated getprofile network timeout");
+        }
         let profile = self.profile.lock().unwrap();
         Ok(encode_profile(&profile))
     }
@@ -159,7 +170,8 @@ impl crate::upstream::Upstream for FakeOwnProfileUpstream {
         ))
     }
 
-    fn download_avatar(&self, _: &mut AccountState, _: &str) -> Result<Vec<u8>> {
+    fn download_avatar(&self, _: &mut AccountState, url: &str) -> Result<Vec<u8>> {
+        *self.last_downloaded_avatar_url.lock().unwrap() = Some(url.to_owned());
         Ok(self.avatar_bytes.lock().unwrap().clone())
     }
 
@@ -198,9 +210,16 @@ impl crate::upstream::Upstream for FakeOwnProfileUpstream {
     ) -> Result<u64> {
         *self.cover_bytes.lock().unwrap() = Some(prepared.thumb.bytes.clone());
         let mut profile = self.profile.lock().unwrap();
-        profile.moments.sns_bg_img_id = "https://mmsns.c2c.wechat.com/cover/0".into();
-        profile.moments.sns_bg_object_id = 4242;
-        Ok(4242)
+        let next_id = if profile.moments.sns_bg_object_id == 0 {
+            4242
+        } else {
+            profile.moments.sns_bg_object_id + 1
+        };
+        if !self.lag_cover_on_upload.load(Ordering::SeqCst) {
+            profile.moments.sns_bg_img_id = format!("https://mmsns.c2c.wechat.com/cover/{next_id}");
+            profile.moments.sns_bg_object_id = next_id;
+        }
+        Ok(next_id)
     }
 }
 
@@ -348,4 +367,112 @@ async fn cached_profile_read_avoids_network_and_remote_avatar_url_change_invalid
     // Next own_avatar() must detect the URL mismatch and fetch the new bytes.
     let updated_avatar = core.own_avatar("one").await.unwrap();
     assert_eq!(updated_avatar.bytes, new_avatar_bytes);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sync_contact_db_avatar_url_update_invalidates_cached_own_avatar_without_refresh() {
+    let fake = Arc::new(FakeOwnProfileUpstream::new());
+    let (_temp, core) = fixture(fake.clone());
+
+    let _ = core.own_profile("one", true).await.unwrap();
+    let initial_avatar = core.own_avatar("one").await.unwrap();
+    assert_eq!(fake.get_profile_calls.load(Ordering::SeqCst), 1);
+
+    // Simulate sync rewriting the account's own contact.db row with a new avatar URL
+    // without touching own-profile-ext or calling own_profile(..., true).
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "sync-contact-update").unwrap();
+    let synced_url = "https://wx.qlogo.cn/synced-from-phone/0";
+    wechat_profile::apply_own_profile_projection(
+        &location,
+        &keys,
+        &OwnProfileProjection {
+            username: "wxid_self".into(),
+            nickname: "Alex".into(),
+            alias: "alex_id".into(),
+            sex: 1,
+            country: "US".into(),
+            province: "California".into(),
+            city: "San Francisco".into(),
+            signature: "Old bio".into(),
+            big_head_url: synced_url.into(),
+            small_head_url: "https://wx.qlogo.cn/synced-from-phone/132".into(),
+        },
+        &options,
+    )
+    .unwrap();
+    core.invalidate_profile_reader("one");
+
+    let synced_bytes = make_png(28, 28);
+    assert_ne!(synced_bytes, initial_avatar.bytes);
+    *fake.avatar_bytes.lock().unwrap() = synced_bytes.clone();
+
+    // Cached profile view reports the new URL revision, and own_avatar downloads the new URL
+    // without calling getprofile.
+    let cached = core.own_profile("one", false).await.unwrap();
+    assert_eq!(
+        cached.avatar_revision.as_deref(),
+        Some(short_hash(synced_url).as_str())
+    );
+    let fetched = core.own_avatar("one").await.unwrap();
+    assert_eq!(fetched.bytes, synced_bytes);
+    assert_eq!(
+        fake.last_downloaded_avatar_url.lock().unwrap().as_deref(),
+        Some(synced_url)
+    );
+    assert_eq!(fake.get_profile_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cover_and_avatar_uploads_succeed_and_keep_state_when_confirming_getprofile_fails_or_lags()
+{
+    let fake = Arc::new(FakeOwnProfileUpstream::new());
+    let (_temp, core) = fixture(fake.clone());
+    let _ = core.own_profile("one", true).await.unwrap();
+
+    // Cover upload accepted, then confirming getprofile fails: still succeeds and preserves offset.
+    fake.fail_next_get_profile.store(true, Ordering::SeqCst);
+    let cover_view = core
+        .update_own_cover("one", make_png(64, 48), Some(0.25))
+        .await
+        .unwrap();
+    assert!(cover_view.cover.available);
+    assert_eq!(cover_view.cover.object_id.as_deref(), Some("4242"));
+    assert_eq!(cover_view.cover.offset, 2500);
+
+    // Subsequent refresh sees object id 4242 and keeps the saved 2500 offset.
+    let refreshed = core.own_profile("one", true).await.unwrap();
+    assert_eq!(refreshed.cover.object_id.as_deref(), Some("4242"));
+    assert_eq!(refreshed.cover.offset, 2500);
+
+    // Second cover upload where confirming getprofile lags and still reports old object id 4242.
+    fake.lag_cover_on_upload.store(true, Ordering::SeqCst);
+    let lagging_view = core
+        .update_own_cover("one", make_png(64, 48), Some(-0.4))
+        .await
+        .unwrap();
+    assert_eq!(lagging_view.cover.object_id.as_deref(), Some("4243"));
+    assert_eq!(lagging_view.cover.offset, -4000);
+
+    // Avatar upload accepted, then confirming getprofile fails: still succeeds and caches bytes.
+    let new_avatar = make_png(32, 32);
+    fake.fail_next_get_profile.store(true, Ordering::SeqCst);
+    let avatar_view = core.update_own_avatar("one", new_avatar).await.unwrap();
+    assert!(avatar_view.avatar_available);
+    let cached_avatar = core.own_avatar("one").await.unwrap();
+    assert!(cached_avatar.bytes.starts_with(&[0xff, 0xd8, 0xff]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn own_avatar_returns_404_code_when_account_has_no_avatar() {
+    let fake = Arc::new(FakeOwnProfileUpstream::new());
+    fake.profile.lock().unwrap().big_head_img_url.clear();
+    fake.profile.lock().unwrap().small_head_img_url.clear();
+    let (_temp, core) = fixture(fake);
+
+    let err = core.own_avatar("one").await.unwrap_err();
+    assert!(
+        codes::OWN_AVATAR_NOT_SET.is(&err),
+        "unexpected error: {err}"
+    );
 }

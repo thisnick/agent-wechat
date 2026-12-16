@@ -96,6 +96,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("contact_discovery_rejected", StatusCode::BAD_GATEWAY),
     ("group_qr_code_unavailable", StatusCode::BAD_GATEWAY),
     ("no_own_profile_change", StatusCode::BAD_REQUEST),
+    ("own_avatar_not_set", StatusCode::NOT_FOUND),
     ("own_avatar_upload_failed", StatusCode::BAD_GATEWAY),
     ("own_cover_not_set", StatusCode::NOT_FOUND),
     ("own_cover_upload_failed", StatusCode::BAD_GATEWAY),

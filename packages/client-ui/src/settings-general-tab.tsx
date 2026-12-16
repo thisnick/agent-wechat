@@ -11,6 +11,7 @@ import { EMPTY_CALL_DEVICES, type CallDeviceSelection, type CallDevicesSnapshot 
 import type { Connection } from "./connection.ts";
 import { desktop } from "./desktop.ts";
 import { DesktopUpdates } from "./desktop-updates.tsx";
+import { FontSizeSetting } from "./font-size-setting.tsx";
 import { richText, t } from "./i18n.ts";
 import { Switch } from "./primitives/switch.tsx";
 import { translateNotificationStatus, type DesktopSettingsStore } from "./settings-desktop-store.ts";
@@ -25,6 +26,8 @@ export function SettingsGeneralTab({
   setTheme,
   desktopStore,
   supportIssueUrl,
+  canPeekChat = false,
+  onPeekingChange,
 }: {
   connection: Connection;
   simulator: boolean;
@@ -32,6 +35,8 @@ export function SettingsGeneralTab({
   setTheme: (theme: string) => void;
   desktopStore: DesktopSettingsStore;
   supportIssueUrl: string;
+  canPeekChat?: boolean;
+  onPeekingChange?: (peeking: boolean) => void;
 }) {
   const appearanceId = useId();
   const languageId = useId();
@@ -84,7 +89,7 @@ export function SettingsGeneralTab({
         </div>
       </div>
 
-      <div className="settings-group">
+      <div className="settings-group settings-group--display">
         <div className="settings-group-header">
           <span className="settings-group-eyebrow">{t("settings.groupDisplay")}</span>
         </div>
@@ -105,6 +110,7 @@ export function SettingsGeneralTab({
             </label>
             <LanguageSelect id={languageId} />
           </div>
+          <FontSizeSetting canPeekChat={canPeekChat} onPeekingChange={onPeekingChange} />
         </div>
       </div>
 

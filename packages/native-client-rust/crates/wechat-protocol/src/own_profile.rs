@@ -294,7 +294,7 @@ fn optional_u32(fields: &[p::Field], number: u32) -> Result<u32> {
     match p::optional(fields, number)? {
         None => Ok(0),
         Some(p::Value::Varint(v)) => Ok(*v as u32),
-        _ => bail!("invalid_profile_response"),
+        _ => bail!("own_profile_unavailable"),
     }
 }
 
@@ -302,7 +302,7 @@ fn optional_u64(fields: &[p::Field], number: u32) -> Result<u64> {
     match p::optional(fields, number)? {
         None => Ok(0),
         Some(p::Value::Varint(v)) => Ok(*v),
-        _ => bail!("invalid_profile_response"),
+        _ => bail!("own_profile_unavailable"),
     }
 }
 
@@ -327,13 +327,13 @@ fn check_no_control_chars(value: &str, allow_newlines: bool) -> Result<()> {
     let valid = value
         .chars()
         .all(|c| !c.is_control() || (allow_newlines && matches!(c, '\n' | '\r' | '\t')));
-    ensure!(valid, "invalid_profile_field");
+    ensure!(valid, "invalid_own_profile_field");
     Ok(())
 }
 
 /// Build CGI 302 (`getprofile`) request for `state.own_username`.
 pub fn get_profile_request(state: &AccountState) -> Result<Vec<u8>> {
-    ensure!(!state.own_username.is_empty(), "invalid_profile_field");
+    ensure!(!state.own_username.is_empty(), "invalid_own_profile_field");
     p::message(&[
         p::bytes(1, &wire::base_request(&state.device, state.uin, 0)?),
         p::bytes(2, state.own_username.as_bytes()),
@@ -374,16 +374,18 @@ pub fn decode_get_profile(raw: &[u8]) -> Result<OwnProfile> {
         out.pat_suffix = optional_text(&ext, 38)?;
         out.pat_suffix_version = optional_u32(&ext, 39)?;
     }
-    ensure!(!out.username.is_empty(), "invalid_profile_response");
+    ensure!(!out.username.is_empty(), "own_profile_unavailable");
     Ok(out)
 }
+
+const MAX_PERSON_CARD_WIRE_FIELD_BYTES: usize = 4096;
 
 fn encode_single_oplog(op: &OwnProfileOplog) -> Result<(u32, Vec<u8>)> {
     match op {
         OwnProfileOplog::Nickname(value) => {
             ensure!(
                 !value.trim().is_empty() && value.len() <= MAX_NICKNAME_BYTES,
-                "invalid_profile_field"
+                "invalid_own_profile_field"
             );
             check_no_control_chars(value, false)?;
             Ok((
@@ -394,7 +396,7 @@ fn encode_single_oplog(op: &OwnProfileOplog) -> Result<(u32, Vec<u8>)> {
         OwnProfileOplog::Signature(value) => {
             ensure!(
                 signature_display_units(value) <= MAX_SIGNATURE_UNITS,
-                "invalid_profile_field"
+                "invalid_own_profile_field"
             );
             check_no_control_chars(value, true)?;
             Ok((
@@ -403,7 +405,10 @@ fn encode_single_oplog(op: &OwnProfileOplog) -> Result<(u32, Vec<u8>)> {
             ))
         }
         OwnProfileOplog::PatSuffix(value) => {
-            ensure!(value.len() <= MAX_PAT_SUFFIX_BYTES, "invalid_profile_field");
+            ensure!(
+                value.len() <= MAX_PAT_SUFFIX_BYTES,
+                "invalid_own_profile_field"
+            );
             check_no_control_chars(value, false)?;
             Ok((222, p::bytes(1, value.as_bytes())))
         }
@@ -415,15 +420,20 @@ fn encode_single_oplog(op: &OwnProfileOplog) -> Result<(u32, Vec<u8>)> {
             signature,
             personal_card,
         } => {
-            for part in [country.as_str(), province.as_str(), city.as_str()] {
-                ensure!(part.len() <= MAX_REGION_PART_BYTES, "invalid_profile_field");
-                check_no_control_chars(part, false)?;
+            // `PersonCard` carries server-supplied pass-through fields alongside the
+            // field being edited, so only enforce a generous wire framing bound here;
+            // callers validate user-supplied fields before building oplogs.
+            for field in [
+                country.as_str(),
+                province.as_str(),
+                city.as_str(),
+                signature.as_str(),
+            ] {
+                ensure!(
+                    field.len() <= MAX_PERSON_CARD_WIRE_FIELD_BYTES && !field.contains('\0'),
+                    "invalid_own_profile_field"
+                );
             }
-            ensure!(
-                signature_display_units(signature) <= MAX_SIGNATURE_UNITS,
-                "invalid_profile_field"
-            );
-            check_no_control_chars(signature, true)?;
             let payload = p::message(&[
                 p::uint(1, u64::from(MOD_USER_INFO_PERSON_CARD_BITFLAG)),
                 p::bytes(2, &sk_string("")),
@@ -448,7 +458,10 @@ fn encode_single_oplog(op: &OwnProfileOplog) -> Result<(u32, Vec<u8>)> {
 
 /// Build a CGI 681 (`oplog`) request carrying one or more personal-profile operations.
 pub fn own_profile_oplog_request(ops: &[OwnProfileOplog]) -> Result<Vec<u8>> {
-    ensure!(!ops.is_empty() && ops.len() <= 8, "invalid_profile_field");
+    ensure!(
+        !ops.is_empty() && ops.len() <= 8,
+        "invalid_own_profile_field"
+    );
     let mut parts = vec![p::uint(1, ops.len() as u64)];
     for op in ops {
         let (opcode, payload) = encode_single_oplog(op)?;
@@ -480,12 +493,12 @@ pub fn decode_own_profile_oplog(raw: &[u8], expected_count: usize) -> Result<Own
                 }
             }
             p::Value::Varint(v) => command_results.push(signed_i32(*v)),
-            _ => bail!("invalid_profile_response"),
+            _ => bail!("own_profile_unavailable"),
         }
     }
     ensure!(
         count == expected_count && command_results.len() == expected_count,
-        "invalid_profile_response"
+        "own_profile_unavailable"
     );
     let mut error_messages = Vec::new();
     for field in ret.iter().filter(|f| f.number == 3) {
@@ -517,7 +530,7 @@ pub fn upload_hd_head_img_request(
     state: &AccountState,
     chunk: &AvatarUploadChunk,
 ) -> Result<Vec<u8>> {
-    ensure!(!state.own_username.is_empty(), "invalid_profile_field");
+    ensure!(!state.own_username.is_empty(), "invalid_own_profile_field");
     ensure!(
         chunk.total_len > 0
             && (chunk.total_len as usize) <= MAX_AVATAR_UPLOAD_BYTES
@@ -527,7 +540,7 @@ pub fn upload_hd_head_img_request(
                 .start_pos
                 .checked_add(u32::try_from(chunk.data.len())?)
                 .is_some_and(|end| end <= chunk.total_len),
-        "invalid_avatar_chunk"
+        "invalid_own_profile_image"
     );
     ensure!(
         chunk.md5_hex.len() == 32
@@ -535,7 +548,7 @@ pub fn upload_hd_head_img_request(
                 .md5_hex
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-        "invalid_avatar_chunk"
+        "invalid_own_profile_image"
     );
     p::message(&[
         p::bytes(1, &wire::base_request(&state.device, state.uin, 0)?),
@@ -571,7 +584,7 @@ pub fn own_qr_code_request(
     reset: bool,
     current_url: Option<&str>,
 ) -> Result<Vec<u8>> {
-    ensure!(!state.own_username.is_empty(), "invalid_profile_field");
+    ensure!(!state.own_username.is_empty(), "invalid_own_profile_field");
     let mut parts = vec![
         p::bytes(1, &wire::base_request(&state.device, state.uin, 0)?),
         p::bytes(2, &sk_string(&state.own_username)),
@@ -580,7 +593,7 @@ pub fn own_qr_code_request(
     ];
     if reset {
         if let Some(url) = current_url.filter(|u| !u.is_empty()) {
-            ensure!(url.len() <= 2048, "invalid_profile_field");
+            ensure!(url.len() <= 2048, "invalid_own_profile_field");
             parts.push(p::bytes(5, &sk_string(url)));
         }
     }
@@ -610,11 +623,11 @@ pub fn decode_own_qr_code(raw: &[u8]) -> Result<OwnQrCode> {
     Ok(OwnQrCode {
         image,
         url,
-        style: optional_u32(&fields, 5)?,
-        footer: optional_text(&fields, 6)?,
-        revoke_id: optional_text(&fields, 7)?,
-        revoke_wording: optional_text(&fields, 8)?,
-        status: optional_u32(&fields, 12)?,
+        style: optional_u32(&fields, 5).unwrap_or_default(),
+        footer: optional_text(&fields, 6).unwrap_or_default(),
+        revoke_id: optional_text(&fields, 7).unwrap_or_default(),
+        revoke_wording: optional_text(&fields, 8).unwrap_or_default(),
+        status: optional_u32(&fields, 12).unwrap_or_default(),
     })
 }
 

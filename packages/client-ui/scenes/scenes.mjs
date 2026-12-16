@@ -798,10 +798,36 @@ export const scenes = [
     target: () => ({ account: ACCOUNT.id }),
     ready: async ({ page, expect }) => {
       await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+      await expect(page.getByRole("slider", { name: "Chat font size" })).toBeVisible();
       await expect(page.getByRole("switch", { name: "Camera preview before video calls" })).toBeVisible();
     },
     // The hub address carries the scenes server's port in the rail context.
     mask: (page) => [page.getByText(/^http:\/\/127\.0\.0\.1:\d+$/)],
+  },
+  {
+    name: "chat-font-size-large",
+    route: "chat",
+    description: "Group conversation rendered at the Largest (20px) chat font size across desktop, narrow and compact viewports.",
+    viewports: ["desktop", "narrow", "compact"],
+    setup: standardWorld,
+    prepare: async ({ page }) => {
+      await page.addInitScript(() => {
+        localStorage.setItem("agentwechat-chat-font-size", "xxlarge");
+      });
+    },
+    target: (world) => ({ account: ACCOUNT.id, thread: world.group }),
+    ready: async ({ page, expect }) => {
+      await expect(page.locator("html")).toHaveAttribute("data-chat-font-size", "xxlarge");
+      await expect(page.getByText("I can take my car, it fits four")).toBeVisible();
+      await expect
+        .poll(() =>
+          page
+            .locator(".messages .bubble")
+            .first()
+            .evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize)),
+        )
+        .toBe(20);
+    },
   },
   {
     name: "settings-accounts",

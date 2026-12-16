@@ -176,4 +176,23 @@ fn builds_validated_profile_requests_and_rejects_oversized_inputs() {
     let qr_fields = p::decode(&qr_reset).unwrap();
     assert_eq!(p::scalar(&qr_fields, 3).unwrap(), 0);
     assert_eq!(p::scalar(&qr_fields, 4).unwrap(), 2);
+
+    // PersonCard carries server-supplied pass-through values (such as phone-set emoji
+    // signatures over 60 half-width units) without failing unrelated gender/region edits.
+    assert!(own_profile_oplog_request(&[OwnProfileOplog::PersonCard {
+        gender: OwnProfileGender::Female,
+        country: "US".into(),
+        province: "CA".into(),
+        city: "SF".into(),
+        signature: "👍🏽".repeat(20),
+        personal_card: 1,
+    }])
+    .is_ok());
+
+    // Optional metadata wire-type mismatches in getqrcode replies do not fail decoding.
+    let qr_lenient_raw =
+        hex::decode("0a020800120208004a1068747470733a2f2f752e746573742f7162026f6b").unwrap();
+    let qr_lenient = decode_own_qr_code(&qr_lenient_raw).unwrap();
+    assert_eq!(qr_lenient.url.as_deref(), Some("https://u.test/q"));
+    assert_eq!(qr_lenient.status, 0);
 }

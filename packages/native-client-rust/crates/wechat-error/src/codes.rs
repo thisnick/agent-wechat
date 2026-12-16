@@ -360,6 +360,7 @@ codes! {
     ORDINARY_CONTACT_REQUIRED = "ordinary_contact_required",
     ORDINARY_GROUP_REQUIRED = "ordinary_group_required",
     ORDINARY_THREAD_REQUIRED = "ordinary_thread_required",
+    OWN_AVATAR_NOT_SET = "own_avatar_not_set",
     OWN_AVATAR_UPLOAD_FAILED = "own_avatar_upload_failed",
     OWN_COVER_NOT_SET = "own_cover_not_set",
     OWN_COVER_UPLOAD_FAILED = "own_cover_upload_failed",

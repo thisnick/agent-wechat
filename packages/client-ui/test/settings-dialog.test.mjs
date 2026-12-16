@@ -8,6 +8,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import ts from "typescript";
 import { SKIP_PREVIEW_STORAGE_KEY } from "../src/calls/call-preferences.ts";
+import { CHAT_FONT_SIZE_STORAGE_KEY, setChatFontSize } from "../src/chat-font-size.ts";
 import { ensureFakeDom } from "./fixtures/react-dom-harness.mjs";
 
 registerHooks({
@@ -656,6 +657,125 @@ test("HubAccessKeyCard renders documentation link and LocalHubTroubleshootBlock 
     assert.ok(crashedBlock);
     assert.ok(crashedBlock.textContent.includes("Troubleshoot"));
   } finally {
+    await harness.unmount();
+  }
+});
+
+test("SettingsDialog General Display renders Chat font size slider, updates storage, shows fallback without live chat, and peeks when a chat is behind", async () => {
+  const harness = createSettingsHarness();
+  const prevAdd = globalThis.addEventListener;
+  const prevRemove = globalThis.removeEventListener;
+  const windowListeners = new Map();
+  globalThis.addEventListener = (type, fn) => {
+    const list = windowListeners.get(type) ?? [];
+    list.push(fn);
+    windowListeners.set(type, list);
+  };
+  globalThis.removeEventListener = (type, fn) => {
+    const list = windowListeners.get(type);
+    if (!list) return;
+    const idx = list.indexOf(fn);
+    if (idx >= 0) list.splice(idx, 1);
+  };
+  const reactProps = (node) => node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))];
+  try {
+    setChatFontSize("default");
+    await harness.render(createElement(SettingsDialog, makeSettingsProps({ canPeekChat: false }).props));
+    const dialog = harness.findDialog();
+
+    const slider = findNodes(dialog, (node) => node.tagName === "INPUT" && (node.type === "range" || node.getAttribute("type") === "range"))[0];
+    assert.ok(slider, "General -> Display must render a range slider for Chat font size");
+    assert.equal(slider.getAttribute("aria-valuetext"), "Default (13px)");
+    assert.equal(
+      findNodes(dialog, (node) => node.getAttribute("class")?.includes("font-size-fallback-preview")).length,
+      1,
+      "must show minimal fallback sample bubble when no live chat is behind Settings",
+    );
+    assert.equal(
+      findNodes(dialog, (node) => node.tagName === "BUTTON" && node.textContent.trim() === "Reset").length,
+      0,
+      "Reset button stays hidden at Default",
+    );
+
+    // Without a live chat behind, pointerdown must not enter peek-through mode.
+    await act(async () => {
+      reactProps(slider).onPointerDown({ isPrimary: true, pointerType: "mouse", button: 0 });
+    });
+    assert.ok(!dialog.getAttribute("class")?.includes("ui-dialog--peeking"));
+
+    // Clicking a step stop updates font size, persists to storage, and reveals Reset.
+    const largeStop = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.getAttribute("aria-label") === "Large (16px)")[0];
+    assert.ok(largeStop, "slider must expose clickable Large (16px) stop");
+    await act(async () => {
+      harness.dispatch(largeStop, "click");
+    });
+    assert.equal(slider.getAttribute("aria-valuetext"), "Large (16px)");
+    assert.equal(harness.storageMap.get(CHAT_FONT_SIZE_STORAGE_KEY), "large");
+
+    let sliderFocused = false;
+    slider.focus = () => {
+      sliderFocused = true;
+    };
+    const resetBtn = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.textContent.trim() === "Reset")[0];
+    assert.ok(resetBtn, "non-default font size must reveal Reset button");
+    await act(async () => {
+      harness.dispatch(resetBtn, "click");
+    });
+    assert.equal(slider.getAttribute("aria-valuetext"), "Default (13px)");
+    assert.equal(harness.storageMap.has(CHAT_FONT_SIZE_STORAGE_KEY), false);
+    assert.equal(sliderFocused, true, "Reset must move keyboard focus back to the slider");
+
+    // With a live chat visible behind Settings, fallback disappears and drag toggles peek-through.
+    await harness.render(createElement(SettingsDialog, makeSettingsProps({ canPeekChat: true }).props));
+    assert.equal(
+      findNodes(dialog, (node) => node.getAttribute("class")?.includes("font-size-fallback-preview")).length,
+      0,
+      "must omit fallback sample when live chat can be peeked behind Settings",
+    );
+
+    // Right-click or non-primary pointers must not enter peek-through mode.
+    await act(async () => {
+      reactProps(slider).onPointerDown({ isPrimary: true, pointerType: "mouse", button: 2 });
+      reactProps(slider).onPointerDown({ isPrimary: false, pointerType: "touch", button: 0 });
+    });
+    assert.ok(!dialog.getAttribute("class")?.includes("ui-dialog--peeking"), "right-click and secondary touches must not peek");
+
+    await act(async () => {
+      reactProps(slider).onPointerDown({ isPrimary: true, pointerType: "mouse", button: 0 });
+    });
+    assert.ok(dialog.getAttribute("class")?.includes("ui-dialog--peeking"), "primary pointerdown on slider must yield Settings dialog");
+
+    // Non-primary pointerup must not end the active drag peek.
+    await act(async () => {
+      for (const fn of [...(windowListeners.get("pointerup") ?? [])]) fn({ isPrimary: false });
+    });
+    assert.ok(dialog.getAttribute("class")?.includes("ui-dialog--peeking"));
+
+    await act(async () => {
+      for (const fn of [...(windowListeners.get("pointerup") ?? [])]) fn({ isPrimary: true });
+    });
+    assert.ok(!dialog.getAttribute("class")?.includes("ui-dialog--peeking"), "primary pointerup must restore Settings dialog");
+
+    // Tabbing outside the font-size control cancels an active pulse peek immediately.
+    await act(async () => {
+      harness.dispatch(largeStop, "click");
+    });
+    assert.ok(dialog.getAttribute("class")?.includes("ui-dialog--peeking"), "stop click enters pulse peek");
+    // Blurring to another control inside font-size-setting keeps the pulse peek alive.
+    await act(async () => {
+      reactProps(largeStop).onBlur({ relatedTarget: slider });
+    });
+    assert.ok(dialog.getAttribute("class")?.includes("ui-dialog--peeking"), "moving focus within font-size-setting keeps pulse peek");
+    await act(async () => {
+      reactProps(slider).onBlur({ relatedTarget: dialog });
+    });
+    assert.ok(!dialog.getAttribute("class")?.includes("ui-dialog--peeking"), "blurring out of font-size-setting cancels pulse peek");
+  } finally {
+    if (prevAdd === undefined) delete globalThis.addEventListener;
+    else globalThis.addEventListener = prevAdd;
+    if (prevRemove === undefined) delete globalThis.removeEventListener;
+    else globalThis.removeEventListener = prevRemove;
+    setChatFontSize("default");
     await harness.unmount();
   }
 });

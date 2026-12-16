@@ -1,0 +1,294 @@
+/* Stepped chat font size slider inside Settings -> General -> Display. */
+.settings-dialog .settings-card .setting.font-size-setting,
+.settings-dialog .settings-card > .setting.font-size-setting:last-child {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 14px 16px;
+  margin: 0 -16px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.font-size-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.settings-dialog .settings-card .font-size-head > label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.font-size-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.font-size-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.font-size-reset {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.font-size-reset:hover:not(:disabled) {
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.font-size-slider-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 6px;
+}
+
+.font-size-glyph-sm {
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 22px;
+  color: var(--muted);
+  user-select: none;
+}
+
+.font-size-glyph-lg {
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 22px;
+  color: var(--ink);
+  user-select: none;
+}
+
+.font-size-slider-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 0 14px;
+}
+
+.font-size-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  background: transparent;
+  cursor: grab;
+  --step-ratio: 0.2;
+  --fill-pos: calc(var(--step-ratio) * (100% - 17px) + 8.5px);
+}
+
+.font-size-range:active {
+  cursor: grabbing;
+}
+
+.font-size-range:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.font-size-range::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--accent) 0%,
+    var(--accent) var(--fill-pos),
+    var(--line) var(--fill-pos),
+    var(--line) 100%
+  );
+}
+
+.font-size-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 17px;
+  height: 17px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2.5px solid var(--accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+  transition: transform 120ms ease;
+}
+
+.font-size-range::-webkit-slider-thumb:hover {
+  transform: scale(1.08);
+}
+
+.font-size-range::-moz-range-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--line);
+}
+
+.font-size-range::-moz-range-progress {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.font-size-range::-moz-range-thumb {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2.5px solid var(--accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+}
+
+.font-size-stops {
+  position: relative;
+  height: 24px;
+}
+
+.font-size-stop {
+  position: absolute;
+  top: 0;
+  left: calc(var(--at) * (100% - 17px) + 8.5px);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 2px;
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.font-size-stop:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.font-size-stop.is-selected {
+  color: var(--accent-ink);
+  font-weight: 650;
+}
+
+.font-size-stop-tick {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--line);
+}
+
+.font-size-stop.is-default .font-size-stop-tick {
+  background: var(--muted);
+}
+
+.font-size-stop.is-selected .font-size-stop-tick {
+  background: var(--accent);
+}
+
+/* Minimal single-bubble fallback when no conversation is visible behind Settings. */
+.font-size-fallback-preview {
+  display: flex;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+}
+
+.font-size-fallback-preview .bubble {
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: var(--chat-font-size, 13px);
+  line-height: var(--chat-line-height, 1.65);
+}
+
+.font-size-fallback-preview .bubble p {
+  margin: 0;
+}
+
+/* Elevated frosted pill appearance while Settings yields to show the live chat. */
+.settings-dialog.ui-dialog--peeking .settings-card .setting.font-size-setting {
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 32px rgba(15, 16, 20, 0.22);
+}
+
+.dark .settings-dialog.ui-dialog--peeking .settings-card .setting.font-size-setting {
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.56);
+}
+
+@media (max-width: 720px) {
+  .font-size-slider-wrap {
+    padding: 0 10px;
+  }
+
+  .font-size-stop {
+    font-size: 9.5px;
+  }
+}
+
+@media (max-width: 380px) {
+  .font-size-stop:not(:first-child):not(:last-child) > span:last-child {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .font-size-range {
+    height: 36px;
+  }
+
+  .font-size-glyph-sm,
+  .font-size-glyph-lg {
+    line-height: 36px;
+  }
+
+  .font-size-reset {
+    min-height: 32px;
+    padding: 0 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-dialog .settings-card .setting.font-size-setting,
+  .settings-dialog .settings-card > .setting.font-size-setting:last-child,
+  .font-size-reset,
+  .font-size-range::-webkit-slider-thumb {
+    transition: none;
+  }
+}

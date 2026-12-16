@@ -169,6 +169,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "ordinary_thread_required",
     ),
+    (codes::OWN_AVATAR_NOT_SET, 404, "own_avatar_not_set"),
     (
         codes::OWN_AVATAR_UPLOAD_FAILED,
         502,

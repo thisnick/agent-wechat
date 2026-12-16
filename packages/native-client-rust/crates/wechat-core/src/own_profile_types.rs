@@ -192,6 +192,8 @@ pub struct OwnCoverImage {
 }
 
 /// Non-`contact.db` metadata from the latest `getprofile` response.
+/// Settled contact columns (including `big_head_url` and `small_head_url`) live
+/// exclusively in official `contact.db`, never in this sidecar record.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OwnProfileExtCache {
@@ -200,12 +202,6 @@ pub(crate) struct OwnProfileExtCache {
     pub(crate) sns_bg_img_id: String,
     pub(crate) sns_bg_object_id: u64,
     pub(crate) cover_offset: i32,
-    #[serde(default)]
-    pub(crate) big_head_img_url: String,
-    #[serde(default)]
-    pub(crate) small_head_img_url: String,
-    #[serde(default)]
-    pub(crate) projected_avatar_url: String,
     pub(crate) synced_at: Option<String>,
 }
 
@@ -304,5 +300,109 @@ pub(crate) fn detect_image_media_type(bytes: &[u8]) -> Option<&'static str> {
         [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
         [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
         _ => None,
+    }
+}
+
+pub(crate) fn contact_head_urls(contact: &wechat_profile::Contact) -> (String, String) {
+    let text = |key: &str| match contact.raw_fields.get(key) {
+        Some(wechat_profile::SqlValue::Text(s)) => s.clone(),
+        _ => String::new(),
+    };
+    (text("big_head_url"), text("small_head_url"))
+}
+
+pub(crate) fn avatar_matches_urls(cached_md5: &str, big_url: &str, small_url: &str) -> bool {
+    if big_url.is_empty() && small_url.is_empty() {
+        return true;
+    }
+    (!big_url.is_empty() && cached_md5.eq_ignore_ascii_case(&md5_hex(big_url.as_bytes())))
+        || (!small_url.is_empty()
+            && cached_md5.eq_ignore_ascii_case(&md5_hex(small_url.as_bytes())))
+}
+
+pub(crate) fn apply_patch_to_proto(
+    current: &own_profile::OwnProfile,
+    patch: &OwnProfilePatchInput,
+) -> own_profile::OwnProfile {
+    let mut next = current.clone();
+    if let Some(nickname) = &patch.nickname {
+        next.nickname = nickname.clone();
+    }
+    if let Some(gender) = patch.gender {
+        next.gender = gender.to_proto();
+    }
+    if let Some(region) = &patch.region {
+        next.country = region.country.clone();
+        next.province = region.province.clone();
+        next.city = region.city.clone();
+    }
+    if let Some(signature) = &patch.signature {
+        next.signature = signature.clone();
+    }
+    if let Some(pat_suffix) = &patch.pat_suffix {
+        if pat_suffix != &next.pat_suffix {
+            next.pat_suffix = pat_suffix.clone();
+            next.pat_suffix_version = next.pat_suffix_version.saturating_add(1);
+        }
+    }
+    next
+}
+
+pub(crate) fn build_own_profile_view(
+    account: &str,
+    profile: &own_profile::OwnProfile,
+    avatar_revision: Option<String>,
+    cover_offset: i32,
+    synced_at: Option<String>,
+) -> OwnProfileView {
+    let avatar_available = avatar_revision.is_some();
+    let cover_available = !profile.moments.sns_bg_img_id.is_empty();
+    OwnProfileView {
+        account_id: account.to_owned(),
+        username: profile.username.clone(),
+        alias: (!profile.alias.is_empty()).then(|| profile.alias.clone()),
+        nickname: profile.nickname.clone(),
+        gender: OwnProfileGender::from_proto(profile.gender),
+        region: OwnProfileRegion {
+            country: profile.country.clone(),
+            province: profile.province.clone(),
+            city: profile.city.clone(),
+        },
+        signature: profile.signature.clone(),
+        pat_suffix: profile.pat_suffix.clone(),
+        pat_suffix_version: profile.pat_suffix_version,
+        avatar_available,
+        avatar_revision,
+        cover: OwnProfileCover {
+            available: cover_available,
+            object_id: (profile.moments.sns_bg_object_id != 0)
+                .then(|| profile.moments.sns_bg_object_id.to_string()),
+            offset: cover_offset,
+            revision: cover_available.then(|| short_hash(&profile.moments.sns_bg_img_id)),
+        },
+        synced_at,
+    }
+}
+
+pub(crate) fn minimal_own_profile_view(
+    account: &str,
+    username: String,
+    avatar_revision: Option<String>,
+    cover: OwnProfileCover,
+) -> OwnProfileView {
+    OwnProfileView {
+        account_id: account.to_owned(),
+        username,
+        alias: None,
+        nickname: String::new(),
+        gender: OwnProfileGender::Unspecified,
+        region: OwnProfileRegion::default(),
+        signature: String::new(),
+        pat_suffix: String::new(),
+        pat_suffix_version: 0,
+        avatar_available: avatar_revision.is_some(),
+        avatar_revision,
+        cover,
+        synced_at: None,
     }
 }

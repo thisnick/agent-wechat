@@ -9,7 +9,14 @@ class FakeNode {
     this.childNodes = [];
     this.parentNode = null;
     this.ownerDocument = null;
-    this.style = {};
+    this.style = {
+      setProperty(name, value) {
+        this[name] = value == null ? "" : String(value);
+      },
+      removeProperty(name) {
+        delete this[name];
+      },
+    };
     this._attrs = new Map();
     this._text = undefined;
   }
@@ -53,6 +60,14 @@ class FakeNode {
   }
   getAttribute(name) {
     return this._attrs.get(name) ?? null;
+  }
+  contains(target) {
+    let cursor = target;
+    while (cursor) {
+      if (cursor === this) return true;
+      cursor = cursor.parentNode ?? null;
+    }
+    return false;
   }
   addEventListener() {}
   removeEventListener() {}

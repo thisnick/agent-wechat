@@ -10,6 +10,7 @@ use crate::writer::{find_database, open_write};
 use crate::{KeyFile, ProfileError, ProfileLocation, RawFields, Result, SqlValue, WriteOptions};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, OptionalExtension};
+use sha2::Digest;
 use std::collections::BTreeMap;
 
 /// Maximum `extra_buffer` size written to `contact.db`.
@@ -160,6 +161,37 @@ pub fn apply_own_profile_projection(
     Ok(changed)
 }
 
+impl crate::ProfileReader {
+    /// Read the cached avatar's source-URL MD5 and image bytes from `head_image.db`
+    /// for `username`, returning `(source_md5, CachedBytes)`.
+    pub fn avatar_with_md5(&self, username: &str) -> Result<(String, crate::CachedBytes)> {
+        if username.is_empty() || username.len() > 4096 || username.contains('\0') {
+            return Err(ProfileError::InvalidQuery);
+        }
+        let rel = self.role("head_image.db", "avatars")?;
+        let c = self.snapshot.open(rel)?;
+        let (md5, bytes) = c
+            .query_row(
+                "SELECT COALESCE(md5, ''), image_buffer FROM head_image WHERE username=?1",
+                [username],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
+            )
+            .optional()?
+            .ok_or(ProfileError::NotCached)?;
+        let (media_type, _, _) = crate::images::validate_image(&bytes)?;
+        Ok((
+            md5,
+            crate::CachedBytes {
+                media_type,
+                sha256: hex::encode(sha2::Sha256::digest(&bytes)),
+                bytes,
+                source_database: rel.into(),
+                source_table: "head_image".into(),
+            },
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,8 +267,8 @@ mod tests {
         assert!(!apply_own_profile_projection(&location, &keys, &proj, &options).unwrap());
 
         let reader = crate::ProfileReader::open(
-            location,
-            keys,
+            location.clone(),
+            keys.clone(),
             crate::ReadOptions {
                 stopped_or_consistent_snapshot: true,
                 ..Default::default()
@@ -256,5 +288,37 @@ mod tests {
         assert_eq!(parsed.province.as_deref(), Some("California"));
         assert_eq!(parsed.city.as_deref(), Some("San Francisco"));
         assert_eq!(parsed.signature.as_deref(), Some("Calm tools"));
+
+        // Verify avatar_with_md5 reads back the exact source-URL MD5 and cached bytes.
+        let png = [
+            0x89u8, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R',
+            0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 0x90, 0x77, 0x53, 0xde, 0, 0, 0, 12, b'I', b'D',
+            b'A', b'T', 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0, 0, 0x03, 0x01, 0x01, 0x00, 0x18,
+            0xdd, 0x8d, 0xb0, 0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+        ];
+        crate::apply_avatar_projection(
+            &location,
+            &keys,
+            &crate::AvatarProjection {
+                username: "wxid_self",
+                source_url_md5: "00112233445566778899aabbccddeeff",
+                bytes: &png,
+                update_time: 1000,
+            },
+            &options,
+        )
+        .unwrap();
+        let reader2 = crate::ProfileReader::open(
+            location,
+            keys,
+            crate::ReadOptions {
+                stopped_or_consistent_snapshot: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let (md5, cached) = reader2.avatar_with_md5("wxid_self").unwrap();
+        assert_eq!(md5, "00112233445566778899aabbccddeeff");
+        assert_eq!(cached.bytes, png);
     }
 }

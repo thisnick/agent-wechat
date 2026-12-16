@@ -5,10 +5,11 @@ description: Set the app language, desktop notifications and the size limit for 
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
-Open **Settings** in the app to manage device preferences under **General** (language,
-call devices and preview, and desktop notifications), per-account settings under **Accounts**
-(account name, automatic downloads, per-account notifications and local cache), and hub
-connections under **Hubs**. Automatic downloads can also be set from the CLI or HTTP API.
+Open **Settings** in the app to manage device preferences under **General** (appearance,
+language, chat font size, call devices and preview, and desktop notifications), per-account
+settings under **Accounts** (account name, automatic downloads, per-account notifications and
+local cache), and hub connections under **Hubs**. Automatic downloads can also be set from the
+CLI or HTTP API.
 
 ## Language
 
@@ -23,6 +24,17 @@ sign-in screen. The app is available in English and Simplified Chinese (简体�
 The desktop tray menu and message notifications follow the same choice. Text without
 a translation yet appears in English. Message text, contact names and CLI output are
 never translated.
+
+## Chat font size
+
+Under **Settings → General → Display**, drag the **Chat font size** slider (or choose a step)
+to switch between six sizes from **Small** (12 px) to **Largest** (20 px). **Default** (13 px)
+keeps the standard message size unchanged.
+
+- When a conversation is open behind Settings, dragging the slider fades Settings out of the
+  way so you can see your real messages resize live.
+- Changes apply immediately to direct and group conversations (messages, quotes, in-chat cards,
+  system notices and the composer) without restarting, and are saved on this device.
 
 ## Calls
 
@@ -125,18 +137,24 @@ wx --account personal me set --nickname "Alex" --signature "Hello" --pat-suffix 
 wx --account personal me avatar set ./avatar.png
 wx --account personal me cover set ./cover.jpg --offset 0
 wx --account personal me qr-code --output ./my-qr.png
-wx --account personal me qr-code reset --output ./new-qr.png
 ```
+
+See the [`wx me` reference](/reference/cli/me/) for every subcommand and flag.
 
 </TabItem>
 <TabItem label="HTTP API">
 
-Read with `GET /v1/accounts/{account}/profile` (`read` scope), edit fields with
-`PATCH /v1/accounts/{account}/profile`, upload raw image bytes with
-`PUT /v1/accounts/{account}/profile/avatar` or `PUT /v1/accounts/{account}/profile/cover`,
-and fetch or reset the live QR code with `GET /v1/accounts/{account}/profile/qr-code` or
-`POST /v1/accounts/{account}/profile/qr-code/reset` (`admin` scope). Reading avatar or
-cover bytes uses `media`.
+```sh
+curl -X PATCH "$BASE/v1/accounts/$ACCOUNT/profile" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"nickname": "Alex", "signature": "Hello"}'
+```
+
+Reading profile fields needs `read`, reading avatar or cover bytes needs `media`, and
+editing fields, uploading images, or reading and resetting the personal QR code needs
+`admin`. See the [profile HTTP reference](/reference/http/profile/) for every route and
+field.
 
 </TabItem>
 </Tabs>
