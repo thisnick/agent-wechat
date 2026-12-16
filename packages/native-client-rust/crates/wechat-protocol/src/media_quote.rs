@@ -442,8 +442,6 @@ mod tests {
         )
         .unwrap()
         .with_quote(sample_quote());
-        assert_eq!(plain_short.quote(), None);
-        assert_eq!(quoted_short.quote(), Some(sample_quote()));
         assert_eq!(quoted_short.request_count(), 1);
         let plain_req = plain_short.request(&state).unwrap();
         let quoted_req = quoted_short.request(&state).unwrap();

@@ -78,11 +78,6 @@ impl<'a> VoiceUpload<'a> {
         self
     }
 
-    /// The compact reply reference attached to this voice upload, when set.
-    pub fn quote(&self) -> Option<MediaQuote> {
-        self.quote
-    }
-
     fn range(&self) -> std::ops::Range<usize> {
         self.offset..(self.offset + VOICE_UPLOAD_CHUNK_BYTES).min(self.encoded.len())
     }
