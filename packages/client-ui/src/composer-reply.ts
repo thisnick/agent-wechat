@@ -177,8 +177,47 @@ export function shouldResetStickerSendKey(error: unknown, hadJobId: boolean): bo
   return !hadJobId && isDefiniteAdmissionRefusal(error);
 }
 
+/** Remove `target` from `replies` only when it still points to `messageId`. */
+export function removeReplyDraftIfMatches(replies: Record<string, NativeMessage>, target: string, messageId: string): Record<string, NativeMessage> {
+  if (replies[target]?.id !== messageId) return replies;
+  const updated = { ...replies };
+  delete updated[target];
+  return updated;
+}
+
+/**
+ * True when a reply that was cleared on Send should be restored to the composer because no
+ * carrier submitted, nothing was refused for the quote target, and the same mounted active
+ * account/thread is still open with no other reply selected/restoring or conflicting draft.
+ */
+export function shouldRestoreUnsentMediaReply({
+  hadReply,
+  quoteSubmitted,
+  quoteRefused,
+  mounted,
+  sameTarget,
+  sameSession,
+  hasPendingQuote,
+  hasCurrentReply,
+  hasComposerDraft = false,
+}: {
+  hadReply: boolean;
+  quoteSubmitted: boolean;
+  quoteRefused: boolean;
+  mounted: boolean;
+  sameTarget: boolean;
+  sameSession: boolean;
+  hasPendingQuote: boolean;
+  hasCurrentReply: boolean;
+  hasComposerDraft?: boolean;
+}): boolean {
+  return hadReply && !quoteSubmitted && !quoteRefused && mounted && sameTarget && sameSession && !hasPendingQuote && !hasCurrentReply && !hasComposerDraft;
+}
+
 export type StickerSendOutcome = {
   sent: boolean;
   /** The message ID this sticker actually replied to, when sent as a reply. */
   quotedMessageId?: string;
+  /** True when the hub definitively refused the sticker because of its quote target. */
+  quoteRefused?: boolean;
 };

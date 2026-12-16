@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { WECHAT_MESSAGE_TYPE } from "@agent-wechat/shared";
+import { NativeApiError, WECHAT_MESSAGE_TYPE } from "@agent-wechat/shared";
 import { AttachmentDrafts, mediaSetEligibility, sendAttachmentBatch } from "../src/attachment-drafts.ts";
 import { MediaOutbox } from "../src/media-outbox.ts";
 
@@ -308,7 +308,7 @@ test("sendAttachmentBatch attaches quote only to the first media item or to a me
   assert.deepEqual(singleRequests[3].quote, quote);
 });
 
-test("sendAttachmentBatch hands the quote to the next quotable item on pre-submission failure and preserves reply when none submit", async (t) => {
+test("sendAttachmentBatch handles pre-submission failures, quote refusals, and non-quote refusals on item-by-item and set paths", async (t) => {
   const quote = { messageId: "msg-2", serverId: "9000000000000000202" };
   const preview = {
     id: "msg-2",
@@ -321,24 +321,32 @@ test("sendAttachmentBatch hands the quote to the next quotable item on pre-submi
   };
   const reply = { quote, preview };
 
-  // 1. Item-by-item: photo 1 fails upload before submission -> photo 2 carries the quote and clears the reply once submitted.
   let uploads = 0;
+  let sendMediaErrorBySource = new Map();
+  let batchError = null;
   const sentRequests = [];
+  const sentBatchRequests = [];
+  const sourceNames = new Map();
   const outbox = new MediaOutbox(
     {
       upload: async (_account, _bytes, name) => {
         uploads += 1;
-        if (name === "fail-1.png") throw new Error("upload interrupted");
-        return { id: `src-${uploads}` };
+        if (name.startsWith("upload-fail")) throw new Error("upload interrupted");
+        const id = `src-${uploads}`;
+        sourceNames.set(id, name);
+        return { id };
       },
       sendMedia: async (_account, request) => {
-        sentRequests.push(request);
+        sentRequests.push({ ...request, name: sourceNames.get(request.sourceId) });
+        const err = sendMediaErrorBySource.get(sourceNames.get(request.sourceId));
+        if (err) throw err;
         return { id: `job-${sentRequests.length}`, accountId: "a", kind: "send", state: "accepted", phase: "completed", result: {} };
       },
       sendMediaBatch: async (_account, request) => {
-        sentRequests.push(request);
+        sentBatchRequests.push(request);
+        if (batchError) throw batchError;
         return {
-          id: "job-batch-ok",
+          id: `job-batch-${sentBatchRequests.length}`,
           accountId: "a",
           kind: "send_batch",
           state: "accepted",
@@ -352,54 +360,111 @@ test("sendAttachmentBatch hands the quote to the next quotable item on pre-submi
   );
   t.after(() => outbox.close());
 
-  let clearedCount = 0;
-  const fallbackResult = await sendAttachmentBatch(
+  // 1. Item-by-item: photo 1 fails upload before submission -> photo 2 carries the quote; photo 3 goes unquoted.
+  const uploadFallback = await sendAttachmentBatch(
     outbox,
     {
       thread: "mei",
       quality: "normal",
       asSet: false,
       files: [
-        { file: file("fail-1.png", "image/png"), kind: "image" },
+        { file: file("upload-fail-1.png", "image/png"), kind: "image" },
         { file: file("ok-2.png", "image/png"), kind: "image" },
         { file: file("ok-3.png", "image/png"), kind: "image" },
       ],
     },
     reply,
-    () => {
-      clearedCount += 1;
-    },
   );
-  assert.equal(fallbackResult.quoteSubmitted, true);
-  assert.equal(clearedCount, 1);
+  assert.deepEqual(uploadFallback, { quoteSubmitted: true, quoteRefused: false });
   assert.equal(sentRequests.length, 2);
   assert.deepEqual(sentRequests[0].quote, quote, "second photo receives the quote after first upload failed");
   assert.equal("quote" in sentRequests[1], false, "third photo does not repeat the quote");
 
-  // 2. Item-by-item: all items fail before submission -> reply is not cleared.
-  let clearedNone = 0;
-  const noneResult = await sendAttachmentBatch(
+  // 2. Item-by-item: all items fail before submission -> eligible to restore reply.
+  const allUploadsFailed = await sendAttachmentBatch(
     outbox,
     {
       thread: "mei",
       quality: "normal",
       asSet: false,
       files: [
-        { file: file("fail-1.png", "image/png"), kind: "image" },
-        { file: file("fail-1.png", "image/png"), kind: "image" },
+        { file: file("upload-fail-a.png", "image/png"), kind: "image" },
+        { file: file("upload-fail-b.png", "image/png"), kind: "image" },
       ],
     },
     reply,
-    () => {
-      clearedNone += 1;
-    },
   );
-  assert.equal(noneResult.quoteSubmitted, false);
-  assert.equal(clearedNone, 0);
+  assert.deepEqual(allUploadsFailed, { quoteSubmitted: false, quoteRefused: false });
 
-  // 3. Batch (`asSet: true`): upload fails before submission -> reply is not cleared.
-  let clearedSet = 0;
-  const setResult = await sendAttachmentBatch(
+  // 3. Item-by-item: carrier refused with a quote 4xx -> drop quote, still send remaining items unquoted, report quoteRefused.
+  sentRequests.length = 0;
+  sendMediaErrorBySource = new Map([["recalled-1.png", new NativeApiError(409, "message_recalled", false)]]);
+  const quoteRefusedItems = await sendAttachmentBatch(
+    outbox,
+    {
+      thread: "mei",
+      quality: "normal",
+      asSet: false,
+      files: [
+        { file: file("recalled-1.png", "image/png"), kind: "image" },
+        { file: file("still-send-2.png", "image/png"), kind: "image" },
+        { file: file("still-send-3.png", "image/png"), kind: "image" },
+      ],
+    },
+    reply,
+  );
+  assert.deepEqual(quoteRefusedItems, { quoteSubmitted: false, quoteRefused: true });
+  assert.equal(sentRequests.length, 3, "remaining items still submit after a quote refusal");
+  assert.deepEqual(sentRequests[0].quote, quote);
+  assert.equal("quote" in sentRequests[1], false, "second photo drops the refused quote");
+  assert.equal("quote" in sentRequests[2], false, "third photo drops the refused quote");
+
+  // 4. Item-by-item: carrier refused with a non-quote 4xx (item problem) -> quote moves on to next quotable item.
+  sentRequests.length = 0;
+  sendMediaErrorBySource = new Map([["bad-item-1.png", new NativeApiError(400, "invalid_image", false)]]);
+  const nonQuoteRefused = await sendAttachmentBatch(
+    outbox,
+    {
+      thread: "mei",
+      quality: "normal",
+      asSet: false,
+      files: [
+        { file: file("bad-item-1.png", "image/png"), kind: "image" },
+        { file: file("carrier-2.png", "image/png"), kind: "image" },
+        { file: file("unquoted-3.png", "image/png"), kind: "image" },
+      ],
+    },
+    reply,
+  );
+  assert.deepEqual(nonQuoteRefused, { quoteSubmitted: true, quoteRefused: false });
+  assert.equal(sentRequests.length, 3);
+  assert.deepEqual(sentRequests[0].quote, quote);
+  assert.deepEqual(sentRequests[1].quote, quote, "non-quote refusal passes quote to next quotable item");
+  assert.equal("quote" in sentRequests[2], false);
+
+  // `unsupported_quote_send_kind` is also item-specific, so quote moves on rather than dropping.
+  sentRequests.length = 0;
+  sendMediaErrorBySource = new Map([["kind-reject.png", new NativeApiError(400, "unsupported_quote_send_kind", false)]]);
+  const kindRefused = await sendAttachmentBatch(
+    outbox,
+    {
+      thread: "mei",
+      quality: "normal",
+      asSet: false,
+      files: [
+        { file: file("kind-reject.png", "image/png"), kind: "image" },
+        { file: file("next-ok.png", "image/png"), kind: "image" },
+      ],
+    },
+    reply,
+  );
+  assert.deepEqual(kindRefused, { quoteSubmitted: true, quoteRefused: false });
+  assert.deepEqual(sentRequests[1].quote, quote);
+
+  // 5. Set (`asSet: true`): upload fails before submission -> eligible to restore reply.
+  sendMediaErrorBySource = new Map();
+  batchError = null;
+  const setUploadFail = await sendAttachmentBatch(
     outbox,
     {
       thread: "mei",
@@ -407,20 +472,17 @@ test("sendAttachmentBatch hands the quote to the next quotable item on pre-submi
       asSet: true,
       files: [
         { file: file("ok-a.png", "image/png"), kind: "image" },
-        { file: file("fail-1.png", "image/png"), kind: "image" },
+        { file: file("upload-fail-b.png", "image/png"), kind: "image" },
         { file: file("ok-c.png", "image/png"), kind: "image" },
       ],
     },
     reply,
-    () => {
-      clearedSet += 1;
-    },
   );
-  assert.equal(setResult.quoteSubmitted, false);
-  assert.equal(clearedSet, 0);
+  assert.deepEqual(setUploadFail, { quoteSubmitted: false, quoteRefused: false });
 
-  let clearedSetOk = 0;
-  const setOkResult = await sendAttachmentBatch(
+  // 6. Set (`asSet: true`): quote 4xx refusal -> quoteRefused: true (no reply restore).
+  batchError = new NativeApiError(404, "quote_target_unavailable", false);
+  const setQuoteRefused = await sendAttachmentBatch(
     outbox,
     {
       thread: "mei",
@@ -433,10 +495,81 @@ test("sendAttachmentBatch hands the quote to the next quotable item on pre-submi
       ],
     },
     reply,
-    () => {
-      clearedSetOk += 1;
-    },
   );
-  assert.equal(setOkResult.quoteSubmitted, true);
-  assert.equal(clearedSetOk, 1);
+  assert.deepEqual(setQuoteRefused, { quoteSubmitted: false, quoteRefused: true });
+
+  // 7. Set (`asSet: true`): non-quote 4xx refusal -> quoteRefused: false (reply may restore).
+  batchError = new NativeApiError(400, "invalid_media_batch", false);
+  const setNonQuoteRefused = await sendAttachmentBatch(
+    outbox,
+    {
+      thread: "mei",
+      quality: "normal",
+      asSet: true,
+      files: [
+        { file: file("ok-a.png", "image/png"), kind: "image" },
+        { file: file("ok-b.png", "image/png"), kind: "image" },
+        { file: file("ok-c.png", "image/png"), kind: "image" },
+      ],
+    },
+    reply,
+  );
+  assert.deepEqual(setNonQuoteRefused, { quoteSubmitted: false, quoteRefused: false });
+
+  // 8. Set (`asSet: true`): succeeds -> quoteSubmitted: true.
+  batchError = null;
+  const setOk = await sendAttachmentBatch(
+    outbox,
+    {
+      thread: "mei",
+      quality: "normal",
+      asSet: true,
+      files: [
+        { file: file("ok-a.png", "image/png"), kind: "image" },
+        { file: file("ok-b.png", "image/png"), kind: "image" },
+        { file: file("ok-c.png", "image/png"), kind: "image" },
+      ],
+    },
+    reply,
+  );
+  assert.deepEqual(setOk, { quoteSubmitted: true, quoteRefused: false });
+
+  // 9. Uncertain submission errors (network / 503) count as submitted so item 2 never duplicates the quote.
+  sentRequests.length = 0;
+  sendMediaErrorBySource = new Map([["uncertain-1.png", new NativeApiError(503, "service_unavailable", true)]]);
+  const uncertainItems = await sendAttachmentBatch(
+    outbox,
+    {
+      thread: "mei",
+      quality: "normal",
+      asSet: false,
+      files: [
+        { file: file("uncertain-1.png", "image/png"), kind: "image" },
+        { file: file("follow-2.png", "image/png"), kind: "image" },
+      ],
+    },
+    reply,
+  );
+  assert.deepEqual(uncertainItems, { quoteSubmitted: true, quoteRefused: false });
+  assert.equal(sentRequests.length, 2);
+  assert.deepEqual(sentRequests[0].quote, quote);
+  assert.equal("quote" in sentRequests[1], false, "uncertain carrier consumes quote so item 2 does not duplicate it");
+
+  sendMediaErrorBySource = new Map();
+  batchError = new Error("lost response");
+  const uncertainSet = await sendAttachmentBatch(
+    outbox,
+    {
+      thread: "mei",
+      quality: "normal",
+      asSet: true,
+      files: [
+        { file: file("ok-a.png", "image/png"), kind: "image" },
+        { file: file("ok-b.png", "image/png"), kind: "image" },
+        { file: file("ok-c.png", "image/png"), kind: "image" },
+      ],
+    },
+    reply,
+  );
+  assert.deepEqual(uncertainSet, { quoteSubmitted: true, quoteRefused: false });
 });
