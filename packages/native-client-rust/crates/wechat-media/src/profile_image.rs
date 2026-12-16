@@ -11,6 +11,10 @@ use std::io::Cursor;
 pub const MAX_PROFILE_IMAGE_INPUT_BYTES: usize = 10 * 1024 * 1024;
 /// Longest prepared avatar edge. Local policy based on successful 2560 px uploads.
 pub const MAX_AVATAR_EDGE: u32 = 2560;
+/// Maximum width or height in pixels for the legacy JPEG avatar fallback
+/// (`1440 px`), matching the official client ceiling when the server rejects a
+/// higher-resolution or PNG avatar upload.
+pub const MAX_LEGACY_AVATAR_EDGE: u32 = 1440;
 /// Maximum width or height in pixels for a prepared Moments cover image.
 pub const MAX_COVER_EDGE: u32 = 1440;
 /// Maximum width or height in pixels for the companion Moments cover preview
@@ -263,6 +267,14 @@ fn prepare_avatar_image_with_png_budget(
         return encode_fitted_jpeg(&rgb, PRIMARY_JPEG_QUALITY);
     }
     fit_and_encode_jpeg(&img, MAX_AVATAR_EDGE, PRIMARY_JPEG_QUALITY)
+}
+
+/// Validate, strip metadata, and encode an avatar as a legacy JPEG fitted
+/// within [`MAX_LEGACY_AVATAR_EDGE`] (`1440 px`). Used as a fallback when
+/// WeChat rejects a higher-resolution or PNG avatar upload with `ret = -2`.
+pub fn prepare_legacy_avatar_jpeg(source: &[u8]) -> Result<PreparedProfileImage> {
+    let img = decode_checked_image(source)?;
+    fit_and_encode_jpeg(&img, MAX_LEGACY_AVATAR_EDGE, PRIMARY_JPEG_QUALITY)
 }
 
 /// Validate, strip EXIF/metadata, and encode the preview (`thumb`) and full
@@ -576,6 +588,19 @@ mod tests {
         assert_eq!((prepared.width, prepared.height), (4, 8));
         // Output must be clean JPEG without APP1 Exif marker.
         assert!(!prepared.bytes.windows(6).any(|w| w == b"Exif\0\0"));
+    }
+
+    #[test]
+    fn legacy_avatar_jpeg_downscales_to_1440_and_flattens_png() {
+        let big_png = make_png(2560, 2000, 128);
+        let legacy = prepare_legacy_avatar_jpeg(&big_png).unwrap();
+        assert_eq!((legacy.width, legacy.height), (1440, 1125));
+        assert!(legacy.bytes.starts_with(&[0xff, 0xd8, 0xff]));
+
+        let small_png = make_png(640, 640, 255);
+        let small_legacy = prepare_legacy_avatar_jpeg(&small_png).unwrap();
+        assert_eq!((small_legacy.width, small_legacy.height), (640, 640));
+        assert!(small_legacy.bytes.starts_with(&[0xff, 0xd8, 0xff]));
     }
 
     #[test]

@@ -252,8 +252,10 @@ impl Core {
         account: &str,
         source_bytes: Vec<u8>,
     ) -> Result<OwnProfileView> {
-        let prepared = blocking(move || {
-            wechat_media::prepare_avatar_image(&source_bytes).map_err(map_media_prep_error)
+        let (source_bytes, prepared) = blocking(move || {
+            let prepared =
+                wechat_media::prepare_avatar_image(&source_bytes).map_err(map_media_prep_error)?;
+            Ok::<_, anyhow::Error>((source_bytes, prepared))
         })
         .await?;
         self.session_request(account, "own_avatar_upload", |fence| async move {
@@ -265,38 +267,46 @@ impl Core {
                     guard: Some(guard),
                     runtime: tokio::runtime::Handle::current(),
                 };
-                let (mut state, expected, desired) = core.load_network_inputs(&account, &fence)?;
-                let own_username = state.own_username.clone();
+                let own_username = core.session_state(&account, &fence)?.own_username.clone();
                 let (prev_big, prev_small) = core
                     .read_self_contact_row(&account, &own_username)
                     .ok()
                     .flatten()
                     .map(|c| contact_head_urls(&c))
                     .unwrap_or_default();
-                let uploaded = permit
-                    .transfer(&core, &account, || {
-                        core.account_upstream(&account)?
-                            .upload_own_avatar(&mut state, &prepared.bytes)
-                    })
-                    .map_err(|err| wrap_if_unclassified(err, codes::OWN_AVATAR_UPLOAD_FAILED))?;
-                core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
+                let (uploaded, prepared) = core.upload_own_avatar_with_legacy_fallback(
+                    &mut permit,
+                    &account,
+                    &fence,
+                    &source_bytes,
+                    prepared,
+                )?;
 
                 // Avatar is now accepted by WeChat: fetch and project the server-returned
-                // JPEG (falling back to a bounded local JPEG so raw PNGs are never stored
-                // in official `head_image.db`) and treat confirmation errors as non-fatal.
+                // JPEG or PNG (within 2 MiB, falling back to a bounded local JPEG if the
+                // download fails or exceeds the cache cap) and treat confirmation errors
+                // as non-fatal.
                 let uploaded_url = if !uploaded.big_head_img_url.is_empty() {
                     uploaded.big_head_img_url.clone()
                 } else {
                     uploaded.small_head_img_url.clone()
                 };
-                let downloaded_jpeg = core.try_download_uploaded_avatar_jpeg(
+                let downloaded_avatar = core.try_download_uploaded_avatar(
                     &mut permit,
                     &account,
                     &fence,
                     &uploaded_url,
                 )?;
-                let projected_bytes =
-                    downloaded_jpeg.or_else(|| avatar_projection_jpeg_fallback(&prepared));
+                let projected_bytes = match downloaded_avatar {
+                    Some(bytes) => Some(bytes),
+                    None => {
+                        let fallback = permit.transfer(&core, &account, || {
+                            Ok(avatar_projection_jpeg_fallback(&prepared))
+                        })?;
+                        let _ = core.session_state(&account, &fence)?;
+                        fallback
+                    }
+                };
                 if let Some(ref bytes) = projected_bytes {
                     let _ = core.write_own_avatar_projection(
                         &account,

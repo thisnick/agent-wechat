@@ -39,8 +39,19 @@ export function coverOffsetPercent(offset: number): number {
   return Math.round(((clamped / 10000) * 0.5 + 0.5) * 100);
 }
 
+/** Local image preparation/cropping error whose message is already user-facing. */
+export class ProfileImageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ProfileImageError";
+  }
+}
+
 /** Human-readable error text for personal profile reads, edits, uploads and QR code actions. */
 export function readableProfileError(error: unknown): string {
+  if (error instanceof ProfileImageError) {
+    return error.message;
+  }
   if (error instanceof NativeApiError) {
     switch (error.code) {
       case "gender_cannot_be_cleared":
@@ -116,7 +127,7 @@ export async function renderCroppedImage(
   const { stageWidth, stageHeight, outputWidth, outputHeight, zoom, panX, panY } = options;
   const natW = image.naturalWidth;
   const natH = image.naturalHeight;
-  if (!natW || !natH) throw new Error(t("me.errInvalidImage"));
+  if (!natW || !natH) throw new ProfileImageError(t("me.errInvalidImage"));
 
   const baseScale = Math.max(stageWidth / natW, stageHeight / natH);
   const displayScale = baseScale * zoom;
@@ -130,7 +141,7 @@ export async function renderCroppedImage(
   canvas.width = outputWidth;
   canvas.height = outputHeight;
   const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error(t("me.errInvalidImage"));
+  if (!ctx) throw new ProfileImageError(t("me.errInvalidImage"));
 
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, outputWidth, outputHeight);
@@ -143,7 +154,7 @@ export async function renderCroppedImage(
   if (options.format === "image/png" && (!blob || blob.size > MAX_PROFILE_IMAGE_BYTES)) {
     blob = await encode("image/jpeg");
   }
-  if (!blob) throw new Error(t("me.errInvalidImage"));
-  if (blob.size > MAX_PROFILE_IMAGE_BYTES) throw new Error(t("me.errImageTooLarge"));
+  if (!blob) throw new ProfileImageError(t("me.errInvalidImage"));
+  if (blob.size > MAX_PROFILE_IMAGE_BYTES) throw new ProfileImageError(t("me.errImageTooLarge"));
   return blob;
 }

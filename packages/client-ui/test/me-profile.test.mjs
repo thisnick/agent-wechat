@@ -9,6 +9,7 @@ import {
   halfWidthUnits,
   MAX_PROFILE_IMAGE_BYTES,
   ownQrFilename,
+  ProfileImageError,
   readableProfileError,
   renderCroppedImage,
   utf8ByteLength,
@@ -48,6 +49,8 @@ test("readableProfileError maps personal profile API error codes", () => {
   assert.match(readableProfileError(err), /clearing gender/i);
   const imgErr = new NativeApiError(413, "image_size_limit", "image_size_limit");
   assert.match(readableProfileError(imgErr), /10 MiB/i);
+  const localErr = new ProfileImageError("Choose an image that is 10 MiB or smaller.");
+  assert.equal(readableProfileError(localErr), "Choose an image that is 10 MiB or smaller.");
 });
 
 test("avatarCropEdge preserves small selections without upscaling and caps at 2560 px", () => {
@@ -82,6 +85,17 @@ test("avatar crops keep PNG up to 10 MiB and fall back to JPEG above 10 MiB", as
   pngSize = MAX_PROFILE_IMAGE_BYTES + 1;
   assert.equal((await renderCroppedImage(image, options)).type, "image/jpeg");
   assert.deepEqual(formats, ["image/png", "image/png", "image/jpeg"]);
+
+  // Oversized JPEG fallback surfaces a readable local ProfileImageError rather than hub-unreachable.
+  globalThis.document = {
+    createElement: () => ({
+      getContext: () => ({ fillRect() {}, drawImage() {} }),
+      toBlob(callback, type) {
+        callback({ type, size: MAX_PROFILE_IMAGE_BYTES + 1 });
+      },
+    }),
+  };
+  await assert.rejects(renderCroppedImage(image, options), (err) => err instanceof ProfileImageError && /10 MiB/i.test(readableProfileError(err)));
 });
 
 test("AvatarCache.revalidateOwn fetches via ownAvatar, handles unset, and never calls refreshAvatar", async () => {

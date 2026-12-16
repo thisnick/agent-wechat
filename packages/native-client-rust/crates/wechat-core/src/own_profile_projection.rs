@@ -3,8 +3,9 @@
 //! profile operations.
 use crate::own_profile_types::{
     avatar_matches_urls, build_own_profile_view, contact_head_urls, detect_image_media_type,
-    md5_hex, short_bytes_hash, short_hash, OwnProfileCover, OwnProfileExtCache, OwnProfileGender,
-    OwnProfilePatchInput, OwnProfileRegion, OwnProfileView, OwnQrImage,
+    map_media_prep_error, md5_hex, short_bytes_hash, short_hash, OwnProfileCover,
+    OwnProfileExtCache, OwnProfileGender, OwnProfilePatchInput, OwnProfileRegion, OwnProfileView,
+    OwnQrImage,
 };
 use crate::Core;
 use anyhow::{Context, Result};
@@ -19,7 +20,8 @@ const PROJECTION_FALLBACK_MAX_EDGE: u32 = 1440;
 const PROJECTION_FALLBACK_TARGET_BYTES: usize = 512 * 1024;
 const PROJECTION_FALLBACK_PRIMARY_QUALITY: u8 = 85;
 const PROJECTION_FALLBACK_SECONDARY_QUALITY: u8 = 75;
-const MAX_PROJECTED_AVATAR_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PROJECTED_AVATAR_BYTES: usize = 2 * 1024 * 1024;
+const AVATAR_UPLOAD_REJECTED_RET: i32 = -2;
 
 impl Core {
     pub(super) fn try_confirm_get_profile(
@@ -38,11 +40,69 @@ impl Core {
         decode_own_profile_checked(&raw).ok()
     }
 
-    /// Best-effort fetch of the server-returned JPEG avatar at `url` after an
-    /// accepted upload so `head_image.db` caches the official server image.
-    /// Re-checks the session fence after releasing the account lock so a
-    /// concurrent logout or re-login aborts before any local profile write.
-    pub(super) fn try_download_uploaded_avatar_jpeg(
+    /// Upload a prepared avatar via CGI 157 (`uploadhdheadimg`). When WeChat
+    /// rejects a `> 1440 px` or PNG payload with `ServiceRejected { code: -2 }`,
+    /// re-check the logout/session fence, re-encode `source_bytes` as a legacy
+    /// `<= 1440 px` JPEG off the account lock, and retry once.
+    pub(super) fn upload_own_avatar_with_legacy_fallback(
+        &self,
+        permit: &mut crate::account_network::AccountNetworkPermit,
+        account: &str,
+        fence: &crate::SessionFence,
+        source_bytes: &[u8],
+        prepared: wechat_media::PreparedProfileImage,
+    ) -> Result<(
+        wechat_protocol::own_profile::UploadedAvatar,
+        wechat_media::PreparedProfileImage,
+    )> {
+        let (mut state, expected, desired) = self.load_network_inputs(account, fence)?;
+        let first = permit.transfer(self, account, || {
+            self.account_upstream(account)?
+                .upload_own_avatar(&mut state, &prepared.bytes)
+        });
+        match first {
+            Ok(uploaded) => {
+                self.save_network_state(account, &state, &expected, fence, desired.as_deref())?;
+                return Ok((uploaded, prepared));
+            }
+            Err(err) => {
+                let rejected_minus_two =
+                    wechat_protocol::ServiceRejected::find(&err).is_some_and(|rejected| {
+                        rejected.service == wechat_protocol::Service::UploadAvatar
+                            && rejected.code == AVATAR_UPLOAD_REJECTED_RET
+                    });
+                let is_png = prepared.bytes.starts_with(b"\x89PNG\r\n\x1a\n");
+                let exceeds_legacy_edge =
+                    prepared.width.max(prepared.height) > wechat_media::MAX_LEGACY_AVATAR_EDGE;
+                if !rejected_minus_two || (!is_png && !exceeds_legacy_edge) {
+                    return Err(wrap_if_unclassified(err, codes::OWN_AVATAR_UPLOAD_FAILED));
+                }
+                // Re-check logout/session fence and persist any rotated cookie
+                // before re-encoding and issuing the legacy fallback retry.
+                self.save_network_state(account, &state, &expected, fence, desired.as_deref())?;
+            }
+        }
+
+        let legacy = permit.transfer(self, account, || {
+            wechat_media::prepare_legacy_avatar_jpeg(source_bytes).map_err(map_media_prep_error)
+        })?;
+        let (mut state, expected, desired) = self.load_network_inputs(account, fence)?;
+        let uploaded = permit
+            .transfer(self, account, || {
+                self.account_upstream(account)?
+                    .upload_own_avatar(&mut state, &legacy.bytes)
+            })
+            .map_err(|err| wrap_if_unclassified(err, codes::OWN_AVATAR_UPLOAD_FAILED))?;
+        self.save_network_state(account, &state, &expected, fence, desired.as_deref())?;
+        Ok((uploaded, legacy))
+    }
+
+    /// Best-effort fetch of the server-returned JPEG or PNG avatar at `url`
+    /// after an accepted upload so `head_image.db` caches the official server
+    /// image verbatim (within [`MAX_PROJECTED_AVATAR_BYTES`]). Re-checks the
+    /// session fence after releasing the account lock so a concurrent logout or
+    /// re-login aborts before any local profile write.
+    pub(super) fn try_download_uploaded_avatar(
         &self,
         permit: &mut crate::account_network::AccountNetworkPermit,
         account: &str,
@@ -69,7 +129,10 @@ impl Core {
         let Ok(inspection) = wechat_media::inspect_image(&bytes) else {
             return Ok(None);
         };
-        Ok((inspection.content_type == "image/jpeg").then_some(bytes))
+        let supported = inspection.width > 0
+            && inspection.height > 0
+            && matches!(inspection.content_type.as_str(), "image/jpeg" | "image/png");
+        Ok(supported.then_some(bytes))
     }
 
     /// Reconcile `fresh` profile avatar URLs after an accepted upload, fetching
@@ -92,10 +155,10 @@ impl Core {
         if fresh_url.is_empty() || fresh_url == uploaded_url {
             return Ok(projected_bytes);
         }
-        if let Some(server_jpeg) =
-            self.try_download_uploaded_avatar_jpeg(permit, account, fence, fresh_url)?
+        if let Some(server_avatar) =
+            self.try_download_uploaded_avatar(permit, account, fence, fresh_url)?
         {
-            return Ok(Some(server_jpeg));
+            return Ok(Some(server_avatar));
         }
         if !uploaded_url.is_empty() {
             // `fresh_url` differs from `uploaded_url` and could not be fetched;

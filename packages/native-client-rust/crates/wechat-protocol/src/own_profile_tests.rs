@@ -198,29 +198,29 @@ fn builds_validated_profile_requests_and_rejects_oversized_inputs() {
 }
 
 #[test]
-fn upload_hd_head_img_request_enforces_256k_chunk_boundary() {
+fn upload_hd_head_img_request_enforces_192k_chunk_boundary() {
     let state = test_state();
     let md5_hex = "0123456789abcdef0123456789abcdef".to_owned();
-    assert_eq!(AVATAR_UPLOAD_CHUNK_BYTES, 256 * 1024);
+    assert_eq!(AVATAR_UPLOAD_CHUNK_BYTES, 192 * 1024);
 
     let max_chunk = AvatarUploadChunk {
-        total_len: (256 * 1024) as u32,
+        total_len: (192 * 1024) as u32,
         start_pos: 0,
-        data: vec![0x5a; 256 * 1024],
+        data: vec![0x5a; 192 * 1024],
         md5_hex: md5_hex.clone(),
     };
     let encoded = upload_hd_head_img_request(&state, &max_chunk).unwrap();
     let fields = p::decode(&encoded).unwrap();
-    assert_eq!(p::scalar(&fields, 2).unwrap(), (256 * 1024) as u64);
+    assert_eq!(p::scalar(&fields, 2).unwrap(), (192 * 1024) as u64);
     assert_eq!(p::scalar(&fields, 3).unwrap(), 0);
     assert_eq!(
         p::unbuffer(p::data(&fields, 5).unwrap()).unwrap().len(),
-        256 * 1024
+        192 * 1024
     );
 
     for fallback_len in [60 * 1024, 8 * 1024] {
         let fallback_chunk = AvatarUploadChunk {
-            total_len: (256 * 1024) as u32,
+            total_len: (192 * 1024) as u32,
             start_pos: 0,
             data: vec![0x5a; fallback_len],
             md5_hex: md5_hex.clone(),
@@ -229,11 +229,23 @@ fn upload_hd_head_img_request_enforces_256k_chunk_boundary() {
     }
 
     let oversized = AvatarUploadChunk {
-        total_len: (256 * 1024 + 1) as u32,
+        total_len: (192 * 1024 + 1) as u32,
         start_pos: 0,
-        data: vec![0x5a; 256 * 1024 + 1],
+        data: vec![0x5a; 192 * 1024 + 1],
         md5_hex,
     };
     let err = upload_hd_head_img_request(&state, &oversized).unwrap_err();
     assert_eq!(err.to_string(), "invalid_own_profile_image");
+}
+
+#[test]
+fn decode_upload_hd_head_img_surfaces_typed_service_rejection() {
+    // Hand-written CGI 157 rejection: BaseResponse { Ret = -2 }.
+    let raw = hex::decode("0a0b08feffffffffffffffff01").unwrap();
+    let err = decode_upload_hd_head_img(&raw).unwrap_err();
+    assert_eq!(
+        ServiceRejected::find(&err),
+        Some(&ServiceRejected::new(Service::UploadAvatar, -2))
+    );
+    assert_eq!(err.to_string(), "Avatar upload service returned -2");
 }

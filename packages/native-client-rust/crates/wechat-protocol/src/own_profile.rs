@@ -7,7 +7,7 @@
 //!   and region via opcode 1 (`ModUserInfo`, `BitFlag = 0x80`), and pat suffix
 //!   via opcode 222 (`ModPatSuffixOplog`).
 //! - Uploading a new own avatar via CGI 157 (`uploadhdheadimg`, direct chunked
-//!   `UploadMode = 0`, sequential chunks up to 256 KiB with chunk-0 fallback).
+//!   `UploadMode = 0`, sequential chunks up to 192 KiB with mid-stream fallback).
 //! - Reading and revoking/resetting the account's own QR code via CGI 168
 //!   (`getqrcode`, `OpCode = 0` or `2`).
 //!
@@ -41,10 +41,12 @@ pub const OWN_QR_CODE_CGI: u16 = 168;
 /// Path of `getqrcode`.
 pub const OWN_QR_CODE_PATH: &str = "/cgi-bin/micromsg-bin/getqrcode";
 
-/// Maximum chunk size for direct `uploadhdheadimg` uploads (256 KiB;
-/// `NativeClient::upload_own_avatar` steps down to 60 KiB or 8 KiB if the
-/// first chunk is rejected).
-pub const AVATAR_UPLOAD_CHUNK_BYTES: usize = 256 * 1024;
+/// Maximum chunk size for direct `uploadhdheadimg` uploads (192 KiB, leaving
+/// headroom below the gateway's 256 KiB short-link POST limit even for
+/// incompressible PNG payloads plus protobuf, envelope, and MMTLS framing;
+/// `NativeClient::upload_own_avatar` steps down to 60 KiB or 8 KiB on
+/// retryable transport failures).
+pub const AVATAR_UPLOAD_CHUNK_BYTES: usize = 192 * 1024;
 /// Maximum encoded avatar payload accepted for upload (10 MiB).
 pub const MAX_AVATAR_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
 /// Maximum QR image bytes accepted from CGI 168 (2 MiB).
