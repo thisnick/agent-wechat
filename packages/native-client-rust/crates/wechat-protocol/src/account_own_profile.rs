@@ -172,7 +172,7 @@ mod tests {
         let initial = client().export_account_state().unwrap();
         let short_session = synthetic_short_session();
         let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe0];
-        jpeg.resize(AVATAR_UPLOAD_CHUNK_BYTES + 1234, 0x5a);
+        jpeg.resize(256 * 1024 + 1234, 0x5a);
         let total = jpeg.len() as u64;
         let expected_md5 = hex::encode(crate::crypto::md5(&jpeg));
 
@@ -195,7 +195,7 @@ mod tests {
             session: short_session.clone(),
             responses: Mutex::new(
                 [
-                    Ok(make_reply(AVATAR_UPLOAD_CHUNK_BYTES as u64, "", "", b"av1")),
+                    Ok(make_reply(256 * 1024, "", "", b"av1")),
                     Ok(make_reply(
                         total,
                         "https://mmhead.c2c.wechat.com/big/0",
