@@ -1,7 +1,30 @@
-import type { NativeMessage } from "@agent-wechat/shared";
+import { WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE, type NativeMessage, type NativeThreadMessage } from "@agent-wechat/shared";
 import { t } from "./i18n.ts";
 import { messagePresentation } from "./message-presentation.ts";
 import { formatSummaryQuote, isKnownSummaryKind } from "./message-summary-text.ts";
+import { messageSummary } from "./thread-preview.ts";
+
+const MEDIA_REPLY_TYPES: readonly number[] = [
+  WECHAT_MESSAGE_TYPE.IMAGE,
+  WECHAT_MESSAGE_TYPE.VOICE,
+  WECHAT_MESSAGE_TYPE.VIDEO,
+  WECHAT_MESSAGE_TYPE.SHORT_VIDEO,
+  WECHAT_MESSAGE_TYPE.STICKER,
+];
+
+/** Whether a photo, voice note, video or sticker carries a compact reply reference. */
+export function isMediaReply(message: Pick<NativeMessage, "type" | "quote" | "recall">): boolean {
+  return !message.recall && !!message.quote && MEDIA_REPLY_TYPES.includes(message.type);
+}
+
+/** Compact local summary of a reply target while a text or media reply is sending. */
+export function pendingQuotePreview(target: NativeMessage, senderName: string | null): NativeThreadMessage {
+  const preview = messageSummary(target, senderName);
+  if (target.type === WECHAT_MESSAGE_TYPE.APP && target.appMessageType === WECHAT_APP_SUBTYPE.CHAT_HISTORY) {
+    preview.text = quotedText(target).replace(/\s+/g, " ").slice(0, 240);
+  }
+  return preview;
+}
 
 export function localQuote(parent: NativeMessage, messages: NativeMessage[]): NativeMessage | undefined {
   const found = messages.filter((message) => quoteTargetMatches(parent, message));
@@ -25,6 +48,20 @@ export function embeddedQuotePreview(parent: NativeMessage, original?: NativeMes
   const quote = parent.quote;
   const recalled = !!parent.recall || quote?.state === "recalled" || (!!original?.recall && quoteTargetMatches(parent, original));
   const state = quote?.state ?? "missing";
+  const senderName =
+    !recalled && typeof quote?.senderName === "string" && quote.senderName.length <= 4096 && !/[\u0000-\u001f\u007f-\u009f]/.test(quote.senderName)
+      ? quote.senderName.trim() || undefined
+      : undefined;
+  if (MEDIA_REPLY_TYPES.includes(parent.type) && state !== "embedded") {
+    const matchedOriginal = !recalled && original && quoteTargetMatches(parent, original) ? original : undefined;
+    return {
+      text: recalled ? t("quotePreview.messageRecalled") : matchedOriginal ? quotedText(matchedOriginal) : "",
+      senderId: recalled ? undefined : (quote?.senderId ?? matchedOriginal?.senderId ?? undefined),
+      senderName,
+      own: !recalled && (matchedOriginal?.direction ? matchedOriginal.direction === "outgoing" : quote?.direction === "outgoing"),
+      content: undefined,
+    };
+  }
   const valid = ["embedded", "missing", "unsupported"].includes(state);
   const image = !recalled && state === "embedded" && quote?.type === 3 && quote.embeddedImage === true;
   const sticker =
@@ -56,10 +93,7 @@ export function embeddedQuotePreview(parent: NativeMessage, original?: NativeMes
   return {
     text,
     senderId: recalled ? undefined : quote?.senderId,
-    senderName:
-      !recalled && typeof quote?.senderName === "string" && quote.senderName.length <= 4096 && !/[\u0000-\u001f\u007f-\u009f]/.test(quote.senderName)
-        ? quote.senderName.trim() || undefined
-        : undefined,
+    senderName,
     own: !recalled && quote?.direction === "outgoing",
     // Assets belong to the reply carrying the embedded descriptor. Changing
     // the renderer does not change the account/message sent to the media API.

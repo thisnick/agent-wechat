@@ -10,6 +10,7 @@ import { messageTime } from "./message-time.ts";
 import { PendingMessage, type PendingStatus } from "./pending-send.tsx";
 import { PlayBadge } from "./primitives/play-badge.tsx";
 import { Spinner } from "./primitives/spinner.tsx";
+import { PendingQuote } from "./quoted-reply.tsx";
 import { Icon } from "./ui.tsx";
 import "./media-collage.css";
 
@@ -131,6 +132,36 @@ export function PendingBatchAttachment({
   const extraCount = Math.max(0, total - visibleItems.length);
   const layout = collageLayout(visibleItems.length);
 
+  const collage = (
+    <section className="media-collage" aria-label={t("mediaCollage.mediaSetCount", { count: total })}>
+      <div className={`media-collage-grid layout-${layout}`}>
+        {visibleItems.map((entry, index) => {
+          const outcome = batchResult?.items.find((candidate) => candidate.index === index);
+          const overlay = resolveTileOverlay({
+            item,
+            index,
+            outcomeState: outcome?.state,
+            failed,
+            uncertain,
+          });
+          const acceptedMessage = outcome?.messageId ? messages.find((msg) => msg.id === outcome.messageId) : undefined;
+          const isOverflowTile = index === MAX_COLLAGE_TILES - 1 && extraCount > 0;
+          return (
+            <PendingBatchTile
+              key={entry.id ?? entry.sourceId ?? `${entry.name}:${entry.size}:${entry.kind}`}
+              entry={entry}
+              previewUrl={previews[index]}
+              acceptedMessage={acceptedMessage}
+              connection={connection}
+              overlay={overlay}
+              extraCount={isOverflowTile ? extraCount : 0}
+            />
+          );
+        })}
+      </div>
+    </section>
+  );
+
   return (
     <PendingMessage
       status={status}
@@ -170,33 +201,14 @@ export function PendingBatchAttachment({
         ) : undefined
       }
     >
-      <section className="media-collage" aria-label={t("mediaCollage.mediaSetCount", { count: total })}>
-        <div className={`media-collage-grid layout-${layout}`}>
-          {visibleItems.map((entry, index) => {
-            const outcome = batchResult?.items.find((candidate) => candidate.index === index);
-            const overlay = resolveTileOverlay({
-              item,
-              index,
-              outcomeState: outcome?.state,
-              failed,
-              uncertain,
-            });
-            const acceptedMessage = outcome?.messageId ? messages.find((msg) => msg.id === outcome.messageId) : undefined;
-            const isOverflowTile = index === MAX_COLLAGE_TILES - 1 && extraCount > 0;
-            return (
-              <PendingBatchTile
-                key={entry.id ?? entry.sourceId ?? `${entry.name}:${entry.size}:${entry.kind}`}
-                entry={entry}
-                previewUrl={previews[index]}
-                acceptedMessage={acceptedMessage}
-                connection={connection}
-                overlay={overlay}
-                extraCount={isOverflowTile ? extraCount : 0}
-              />
-            );
-          })}
+      {item.quote ? (
+        <div className="media-reply">
+          <PendingQuote preview={item.quotePreview} />
+          {collage}
         </div>
-      </section>
+      ) : (
+        collage
+      )}
     </PendingMessage>
   );
 }

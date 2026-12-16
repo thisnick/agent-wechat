@@ -1,5 +1,7 @@
-import type { MediaOutbox, SendQuality } from "./media-outbox.ts";
+import type { MediaKind } from "@agent-wechat/shared";
+import type { MediaOutbox, PendingMediaQuote, SendQuality } from "./media-outbox.ts";
 import { MAX_COMPOSER_ATTACHMENTS, reviewAttachments, type ReviewedAttachment, type AttachmentLimits } from "./composer-attachments.ts";
+import { isQuotableMediaAttachmentKind } from "./composer-reply.ts";
 import { t } from "./i18n.ts";
 
 export const MIN_MEDIA_SET_ITEMS = 3;
@@ -139,11 +141,29 @@ export class AttachmentDrafts {
 }
 
 /** Sends a staged draft as one `media_batch` set when `asSet` is checked, or individually otherwise. */
-export async function sendAttachmentBatch(outbox: Pick<MediaOutbox, "send"> & Partial<Pick<MediaOutbox, "sendBatch">>, batch: AttachmentBatch) {
-  if (batch.asSet && mediaSetEligibility(batch.files).enabled && outbox.sendBatch) {
-    const items = batch.files.filter((item): item is StagedAttachment & { kind: "image" | "video" } => item.kind === "image" || item.kind === "video");
-    await outbox.sendBatch(batch.thread, items, batch.quality, true);
+export async function sendAttachmentBatch(
+  outbox: Pick<MediaOutbox, "send"> & Partial<Pick<MediaOutbox, "sendBatch">>,
+  batch: {
+    thread: string;
+    quality: SendQuality;
+    asSet: boolean;
+    files: readonly { file: File; kind: MediaKind }[];
+  },
+  reply?: PendingMediaQuote,
+) {
+  const canSendSet =
+    batch.asSet &&
+    batch.files.every((item): item is { file: File; kind: "image" | "video" } => item.kind === "image" || item.kind === "video") &&
+    batch.files.length >= MIN_MEDIA_SET_ITEMS;
+  if (canSendSet && outbox.sendBatch) {
+    const items = batch.files.filter((item): item is { file: File; kind: "image" | "video" } => item.kind === "image" || item.kind === "video");
+    await outbox.sendBatch(batch.thread, items, batch.quality, true, reply);
     return;
   }
-  for (const item of batch.files) await outbox.send(batch.thread, item.file, item.kind, batch.quality);
+  let pendingReply = reply;
+  for (const item of batch.files) {
+    const itemReply = pendingReply && isQuotableMediaAttachmentKind(item.kind) ? pendingReply : undefined;
+    if (itemReply) pendingReply = undefined;
+    await outbox.send(batch.thread, item.file, item.kind, batch.quality, itemReply);
+  }
 }

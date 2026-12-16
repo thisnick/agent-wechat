@@ -6,6 +6,7 @@ import type {
   MediaAsset,
   NativeWeChatClient,
   PreparedSticker,
+  QuoteSendReference,
   StickerPack,
   StickerPackSticker,
   StickerSendSource,
@@ -42,7 +43,16 @@ import {
 import "./stickers.css";
 export { waitStickerJob } from "./sticker-jobs.ts";
 
-export type StickerDraft = { source: StickerSendSource; asset: MediaAsset; label: string; key: string; jobId?: string; busy?: boolean; error?: string };
+export type StickerDraft = {
+  source: StickerSendSource;
+  asset: MediaAsset;
+  label: string;
+  key: string;
+  jobId?: string;
+  attemptedQuote?: QuoteSendReference | null;
+  busy?: boolean;
+  error?: string;
+};
 
 /** Authenticated bytes become a local image URL, never a token-bearing URL. */
 export function StickerImage({

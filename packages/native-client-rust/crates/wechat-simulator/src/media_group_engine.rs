@@ -53,12 +53,25 @@ fn valid_group_id(id: &str) -> bool {
             .any(|c| c.is_control() || matches!(c, '<' | '>' | '&' | '"' | '\''))
 }
 
-fn append_group_info(xml: &str, group_id: &str, count: u32) -> Result<String> {
+fn append_group_info(
+    xml: &str,
+    group_id: &str,
+    count: u32,
+    quote: Option<wechat_protocol::media_send::MediaQuote>,
+) -> Result<String> {
     let end = xml.rfind("</msg>").context("invalid_group_media_xml")?;
-    let mut out = String::with_capacity(xml.len() + 128);
+    let mut out = String::with_capacity(xml.len() + 192);
     out.push_str(&xml[..end]);
+    out.push_str("<extcommoninfo>");
+    if let Some(quote) = quote {
+        out.push_str(&format!(
+            "<refermsg><svrid>{}</svrid><createtime>{}</createtime></refermsg>",
+            quote.server_id(),
+            quote.created_at()
+        ));
+    }
     out.push_str(&format!(
-        "<extcommoninfo><groupinfo><type>1</type><id>{group_id}</id><count>{count}</count></groupinfo></extcommoninfo>"
+        "<groupinfo><type>1</type><id>{group_id}</id><count>{count}</count></groupinfo></extcommoninfo>"
     ));
     out.push_str(&xml[end..]);
     Ok(out)
@@ -72,6 +85,7 @@ pub(in crate::engine) struct ReceiveGroupParams<'a> {
     pub(in crate::engine) group_id: Option<&'a str>,
     pub(in crate::engine) count: Option<u32>,
     pub(in crate::engine) self_sent: bool,
+    pub(in crate::engine) reply_to: Option<&'a str>,
 }
 
 pub(in crate::engine) fn receive_group(
@@ -86,6 +100,7 @@ pub(in crate::engine) fn receive_group(
         group_id,
         count,
         self_sent,
+        reply_to,
     } = params;
     ensure!(
         !items.is_empty() && items.len() <= 99,
@@ -102,6 +117,9 @@ pub(in crate::engine) fn receive_group(
     seed(db, account)?;
     let tx = db.transaction()?;
     let time = clock(&tx)?;
+    let first_quote = reply_to
+        .map(|server_id| parse_reply_to(server_id, time))
+        .transpose()?;
     let group_id = match group_id {
         Some(id) => {
             ensure!(valid_group_id(id), "invalid_simulator_media_group");
@@ -195,7 +213,12 @@ pub(in crate::engine) fn receive_group(
             }
             _ => bail!("unsupported_simulator_media"),
         };
-        let grouped_xml = append_group_info(&base_xml, &group_id, declared_count)?;
+        let grouped_xml = append_group_info(
+            &base_xml,
+            &group_id,
+            declared_count,
+            (index == 0).then_some(first_quote).flatten(),
+        )?;
         let full_xml = format!("{envelope}{grouped_xml}");
         let (server_id, command) = store_message(
             &tx,

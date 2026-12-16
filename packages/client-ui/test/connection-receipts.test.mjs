@@ -48,3 +48,38 @@ test("connection reload retains combined quote and inline mention receipts", asy
   assert.equal(sends[0].key, pending.key);
   assert.ok(calls.every(([method]) => method === "GET"));
 });
+
+test("connection reload filters media outbox receipts by valid quote reference", async (t) => {
+  const quote = { messageId: "orig-1", serverId: "18446744073709551615" };
+  const validItem = { key: "media-ok", threadId: "peer", name: "photo.jpg", kind: "image", size: 120, stage: "failed", quote };
+  const badQuoteItem = {
+    key: "media-bad",
+    threadId: "peer",
+    name: "bad.jpg",
+    kind: "image",
+    size: 120,
+    stage: "failed",
+    quote: { messageId: "orig-1", serverId: "0" },
+  };
+  const values = new Map([["agentwechat-media:fixture-hub:a", JSON.stringify([validItem, badQuoteItem])]]);
+  const priorStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) },
+  });
+  t.after(() => (priorStorage ? Object.defineProperty(globalThis, "sessionStorage", priorStorage) : delete globalThis.sessionStorage));
+  const page = { items: [], nextCursor: null, asOfEventCursor: "0", sourceGeneration: "1", coverage: {} };
+  const transport = async (input) => {
+    const url = new URL(input);
+    if (url.pathname === "/v1/accounts") return Response.json({ items: [{ id: "a", authenticated: true }] });
+    if (url.pathname.endsWith("/capabilities")) return Response.json({});
+    if (url.pathname.endsWith("/events/stream")) return new Response("");
+    return Response.json(page);
+  };
+  const connection = await connect("http://127.0.0.1:6174", "synthetic-token", false, transport, { serverId: "fixture-hub" });
+  t.after(() => connection.close());
+  const items = connection.mediaOutbox("a").snapshot();
+  assert.equal(items.length, 1);
+  assert.equal(items[0].key, "media-ok");
+  assert.deepEqual(items[0].quote, quote);
+});

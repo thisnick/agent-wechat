@@ -5,6 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { WECHAT_MESSAGE_TYPE } from "@agent-wechat/shared";
 import ts from "typescript";
 
 registerHooks({
@@ -202,4 +203,47 @@ test("PendingBatchAttachment renders partial-failure collage with failed tile pi
   assert.match(html, /3 sent · 2 failed/);
   assert.match(html, /Retry unsent/);
   assert.equal((html.match(/media-collage-status-pill/g) ?? []).length, 2);
+});
+
+test("PendingBatchAttachment renders pending quote preview above a quoted media-set collage", () => {
+  const quotedBatch = {
+    key: "batch-quoted-1",
+    threadId: "sim_mei",
+    name: "a.jpg",
+    kind: "image",
+    size: 3000,
+    stage: "uploading",
+    quote: { messageId: "orig-1", serverId: "9000000000000000101" },
+    quotePreview: {
+      id: "orig-1",
+      senderId: "sim_mei",
+      senderName: "Mei Chen",
+      direction: "incoming",
+      type: WECHAT_MESSAGE_TYPE.TEXT,
+      text: "Send the trip photos here",
+      createdAt: "1700000100",
+    },
+    batch: {
+      asSet: true,
+      uploadedCount: 1,
+      items: [
+        { name: "a.jpg", kind: "image", size: 1000 },
+        { name: "b.jpg", kind: "image", size: 1000 },
+        { name: "c.jpg", kind: "image", size: 1000 },
+      ],
+    },
+  };
+  const html = renderToStaticMarkup(
+    createElement(PendingBatchAttachment, {
+      item: quotedBatch,
+      outbox: { batchPreviews: () => [], cancel: () => {}, check: () => {}, retry: () => {}, dismiss: () => {} },
+      connection: {},
+      messages: [],
+    }),
+  );
+  assert.match(html, /class="media-reply"/);
+  assert.match(html, /class="pending-quote"/);
+  assert.match(html, /Mei Chen/);
+  assert.match(html, /Send the trip photos here/);
+  assert.match(html, /media-collage-grid layout-3/);
 });

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { embeddedQuotePreview, localQuote, quotedText } from "../src/quote-preview.ts";
+import { WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE } from "@agent-wechat/shared";
+import { embeddedQuotePreview, isMediaReply, localQuote, pendingQuotePreview, quotedText } from "../src/quote-preview.ts";
 const parent = {
   id: "parent",
   accountId: "a",
@@ -368,4 +369,93 @@ test("embedded quote summaries render structured labels instead of English body 
     }),
     "[Red Packet] Best wishes!",
   );
+});
+
+test("media replies resolve loaded originals locally, keep attribution when unloaded, and hide recalled content", () => {
+  const sourceText = {
+    id: "orig-1",
+    accountId: "a",
+    threadId: "room",
+    serverId: "9000000000000000042",
+    type: WECHAT_MESSAGE_TYPE.TEXT,
+    senderId: "sim_mei",
+    direction: "incoming",
+    body: "Meet by the south entrance",
+  };
+  for (const mediaType of [
+    WECHAT_MESSAGE_TYPE.IMAGE,
+    WECHAT_MESSAGE_TYPE.VOICE,
+    WECHAT_MESSAGE_TYPE.VIDEO,
+    WECHAT_MESSAGE_TYPE.SHORT_VIDEO,
+    WECHAT_MESSAGE_TYPE.STICKER,
+  ]) {
+    const mediaReply = {
+      id: `media-${mediaType}`,
+      accountId: "a",
+      threadId: "room",
+      type: mediaType,
+      quote: {
+        serverId: sourceText.serverId,
+        type: WECHAT_MESSAGE_TYPE.TEXT,
+        state: "missing",
+        senderId: "sim_mei",
+        direction: "incoming",
+      },
+    };
+    assert.equal(isMediaReply(mediaReply), true);
+    assert.equal(isMediaReply({ ...mediaReply, recall: {} }), false);
+    assert.equal(isMediaReply({ ...mediaReply, quote: undefined }), false);
+
+    // Loaded original resolves sender and summary without inventing embedded media.
+    const local = localQuote(mediaReply, [sourceText]);
+    assert.equal(local, sourceText);
+    const loaded = embeddedQuotePreview(mediaReply, local);
+    assert.equal(loaded.text, "Meet by the south entrance");
+    assert.equal(loaded.senderId, "sim_mei");
+    assert.equal(loaded.own, false);
+    assert.equal(loaded.content, undefined);
+
+    // Unloaded original keeps sender attribution with no content line.
+    const unloaded = embeddedQuotePreview(mediaReply);
+    assert.equal(unloaded.text, "");
+    assert.equal(unloaded.senderId, "sim_mei");
+    assert.equal(unloaded.own, false);
+    assert.equal(unloaded.content, undefined);
+
+    // Outgoing original without loaded body keeps `own: true` and empty text.
+    const outgoingUnloaded = embeddedQuotePreview({
+      ...mediaReply,
+      quote: { ...mediaReply.quote, direction: "outgoing", senderId: "sim_self" },
+    });
+    assert.equal(outgoingUnloaded.text, "");
+    assert.equal(outgoingUnloaded.own, true);
+
+    // Recalled original shows recalled wording and clears sender attribution.
+    for (const recalled of [
+      embeddedQuotePreview({ ...mediaReply, quote: { serverId: sourceText.serverId, type: WECHAT_MESSAGE_TYPE.RECALLED_SYSTEM, state: "recalled" } }),
+      embeddedQuotePreview(mediaReply, { ...sourceText, recall: { observedAt: "10" } }),
+    ]) {
+      assert.equal(recalled.text, "Message recalled");
+      assert.equal(recalled.senderId, undefined);
+      assert.equal(recalled.own, false);
+      assert.equal(recalled.content, undefined);
+    }
+  }
+  assert.equal(isMediaReply({ id: "app-reply", accountId: "a", threadId: "room", type: WECHAT_MESSAGE_TYPE.APP, quote: parent.quote }), false);
+  const summary = pendingQuotePreview(
+    {
+      id: "fwd-1",
+      accountId: "a",
+      threadId: "room",
+      type: WECHAT_MESSAGE_TYPE.APP,
+      appMessageType: WECHAT_APP_SUBTYPE.CHAT_HISTORY,
+      senderId: "sim_mei",
+      direction: "incoming",
+      body: "[Chat History]\nNested line",
+      createdAt: "1700000100",
+    },
+    "Mei Chen",
+  );
+  assert.equal(summary.senderName, "Mei Chen");
+  assert.equal(summary.text, "[Chat History]");
 });

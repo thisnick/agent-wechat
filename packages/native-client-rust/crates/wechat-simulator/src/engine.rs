@@ -909,7 +909,19 @@ impl Engine {
                 peer,
                 kind,
                 sender,
-            } => media::receive(&mut db, &account, &peer, &kind, sender.as_deref())?,
+                reply_to,
+                self_sent,
+            } => media::receive(
+                &mut db,
+                media::ReceiveMediaParams {
+                    account: &account,
+                    peer: &peer,
+                    kind: &kind,
+                    sender: sender.as_deref(),
+                    reply_to: reply_to.as_deref(),
+                    self_sent,
+                },
+            )?,
             Control::ReceiveMediaGroup {
                 account,
                 peer,
@@ -918,6 +930,7 @@ impl Engine {
                 group_id,
                 count,
                 self_sent,
+                reply_to,
             } => {
                 return media::receive_group(
                     &mut db,
@@ -929,6 +942,7 @@ impl Engine {
                         group_id: group_id.as_deref(),
                         count,
                         self_sent,
+                        reply_to: reply_to.as_deref(),
                     },
                 );
             }

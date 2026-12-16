@@ -445,7 +445,8 @@ export async function connect(
                           typeof item.threadId === "string" &&
                           typeof item.name === "string" &&
                           ["file", "image", "voice", "video"].includes(item.kind) &&
-                          (item.batch === undefined || validPendingMediaBatch(item.batch)),
+                          (item.batch === undefined || validPendingMediaBatch(item.batch)) &&
+                          (item.quote === undefined || validQuoteReference(item.quote)),
                       )
                       .slice(-50)
                   : [];

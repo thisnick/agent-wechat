@@ -7,7 +7,9 @@ import {
   type MediaJob,
   type MediaKind,
   type NativeMessage,
+  type NativeThreadMessage,
   type NativeWeChatClient,
+  type QuoteSendReference,
   type VideoSendQuality,
 } from "@agent-wechat/shared";
 import { pause, readableError } from "./session.ts";
@@ -28,6 +30,11 @@ export type PendingMediaBatch = {
   uploadedCount: number;
 };
 
+export type PendingMediaQuote = {
+  quote: QuoteSendReference;
+  preview?: NativeThreadMessage;
+};
+
 export type PendingMedia = {
   key: string;
   threadId: string;
@@ -36,6 +43,8 @@ export type PendingMedia = {
   size: number;
   videoQuality?: VideoSendQuality;
   imageQuality?: ImageSendQuality;
+  quote?: QuoteSendReference;
+  quotePreview?: NativeThreadMessage;
   stage: "uploading" | "submitting" | "checking" | "failed" | "cancelled" | "job";
   sourceId?: string;
   job?: MediaJob;
@@ -72,6 +81,20 @@ const sentPreviewLimit = 50;
 const EMPTY_PREVIEWS: readonly (string | undefined)[] = [];
 
 const refused = (error: unknown) => error instanceof NativeApiError && !error.retryable;
+
+/** True when `POST /sends` definitively refused admission before creating a job. */
+function isDefiniteAdmissionRefusal(error: unknown): boolean {
+  return (
+    refused(error) &&
+    error instanceof NativeApiError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    error.status !== 408 &&
+    error.status !== 429 &&
+    error.code !== "idempotency_conflict" &&
+    error.code !== "operation_in_progress"
+  );
+}
 
 function messageIds(job: MediaJob): string[] {
   const ids = (job.result as { messageIds?: unknown } | null)?.messageIds;
@@ -277,9 +300,10 @@ export class MediaOutbox {
     for (const active of this.sent.values()) if (active === url) return;
     URL.revokeObjectURL(url);
   }
-  async send(threadId: string, file: FileSource, kind: MediaKind, quality: SendQuality = "normal"): Promise<void> {
+  async send(threadId: string, file: FileSource, kind: MediaKind, quality: SendQuality = "normal", reply?: PendingMediaQuote): Promise<void> {
     if (this.controller.signal.aborted) return;
     if (!threadId || !["file", "image", "video", "voice"].includes(kind)) throw new Error("Choose a conversation and attachment type.");
+    if (reply && kind !== "image" && kind !== "video" && kind !== "voice") throw new Error(t("session.unsupportedQuoteSendKind"));
     validateAttachmentSource(file, kind === "voice" ? "image" : (kind as "image" | "video" | "file"));
     const key = crypto.randomUUID();
     if (file instanceof Blob && (kind === "image" || kind === "video")) this.files.set(key, URL.createObjectURL(file));
@@ -292,6 +316,7 @@ export class MediaOutbox {
         kind,
         size: file.size,
         ...qualityFields(kind, quality),
+        ...(reply ? { quote: reply.quote, ...(reply.preview ? { quotePreview: reply.preview } : {}) } : {}),
         stage: "uploading",
       },
     ];
@@ -321,18 +346,23 @@ export class MediaOutbox {
           playSeconds: null,
           durationMs: null,
           ...qualityFields(kind, quality),
+          ...(reply ? { quote: reply.quote } : {}),
         },
         key,
       );
       this.accept(key, job);
       void this.watch(key);
     } catch (error) {
-      if (!upload.signal.aborted)
+      if (!upload.signal.aborted) {
+        const definiteRefusal = submitted && isDefiniteAdmissionRefusal(error);
+        const uncertain = submitted && !definiteRefusal;
         this.update(key, {
-          stage: submitted ? "checking" : "failed",
-          uncertain: submitted,
+          stage: uncertain ? "checking" : "failed",
+          uncertain,
+          ...(definiteRefusal ? { sourceId: undefined } : {}),
           error: readableError(error),
         });
+      }
     } finally {
       this.uploads.delete(key);
     }
@@ -342,6 +372,7 @@ export class MediaOutbox {
     items: readonly { file: FileSource; kind: "image" | "video" }[],
     quality: SendQuality = "normal",
     asSet = true,
+    reply?: PendingMediaQuote,
   ): Promise<void> {
     if (this.controller.signal.aborted) return;
     const minItems = asSet ? 3 : 2;
@@ -371,6 +402,7 @@ export class MediaOutbox {
         size: totalSize,
         ...(hasVideo ? { videoQuality: quality } : {}),
         ...(hasImage && quality === "original" ? { imageQuality: "original" as const } : {}),
+        ...(reply ? { quote: reply.quote, ...(reply.preview ? { quotePreview: reply.preview } : {}) } : {}),
         stage: "uploading",
         batch: {
           asSet,
@@ -417,6 +449,7 @@ export class MediaOutbox {
         {
           threadId,
           asSet,
+          ...(reply ? { quote: reply.quote } : {}),
           items: requestItems,
         },
         key,
@@ -425,9 +458,12 @@ export class MediaOutbox {
       void this.watch(key);
     } catch (error) {
       if (!upload.signal.aborted) {
+        const definiteRefusal = submitted && isDefiniteAdmissionRefusal(error);
+        const uncertain = submitted && !definiteRefusal;
         this.update(key, {
-          stage: submitted ? "checking" : "failed",
-          uncertain: submitted,
+          stage: uncertain ? "checking" : "failed",
+          uncertain,
+          ...(definiteRefusal ? { sourceId: undefined } : {}),
           error: readableError(error),
         });
       }

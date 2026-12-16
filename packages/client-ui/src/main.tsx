@@ -25,6 +25,7 @@ import { bootstrap, type Connection } from "./connection.ts";
 import { readableError, type Account } from "./session.ts";
 import { ErrorNotice, Icon, Welcome } from "./ui.tsx";
 import { useContactCardDrafts, useStickerDrafts } from "./composer-drafts.ts";
+import { buildMediaQuote, canQuoteMediaCapability, canQuoteTextCapability, clearCachedReplyQuote, planComposerReply } from "./composer-reply.ts";
 import { ShareContactCardDialog } from "./contact-cards.tsx";
 import type { ShareCardAttempt, ShareCardTarget } from "./contact-card-helpers.ts";
 import { sendAttachmentBatch } from "./attachment-drafts.ts";
@@ -719,6 +720,8 @@ function Chats({
   const selectedName = state.selected ? name(state.selected) : "";
   const draftKey = `${state.account}:${state.selected}`,
     draft = drafts[draftKey] ?? "";
+  const draftKeyNow = useRef(draftKey);
+  draftKeyNow.current = draftKey;
   useSyncExternalStore(connection.attachmentDrafts.subscribe, connection.attachmentDrafts.snapshot);
   const attachments = connection.attachmentDrafts.get(state.account ?? "", state.selected ?? "");
   const { stickerDrafts, stickerDraftsNow, putSticker, sendStagedSticker } = useStickerDrafts(session);
@@ -813,7 +816,9 @@ function Chats({
   }, [state.account, state.selected, connection]);
   const savedReply = replyDrafts[draftKey];
   const reply = savedReply && (state.messages.find((message) => message.id === savedReply.id) ?? savedReply);
-  const replyInvalid = !!reply && (!canReply(reply) || reply.serverId !== savedReply?.serverId || state.capabilities.quotedTextSend !== true);
+  const canQuoteText = canQuoteTextCapability(state.capabilities);
+  const canQuoteMedia = canQuoteMediaCapability(state.capabilities);
+  const replyInvalid = !!reply && (!canReply(reply) || reply.serverId !== savedReply?.serverId || (!canQuoteText && !canQuoteMedia));
   useEffect(() => {
     if (draftReady !== draftKey || !state.account || !state.selected) return;
     if (mentionProblems[draftKey]) return;
@@ -865,13 +870,35 @@ function Chats({
     suppressed: supportSuppressed,
     hardInterrupt: supportHardInterrupt,
   });
+  function clearSentReply(target: string, accountId: string, threadId: string, messageId: string) {
+    if (target === draftKeyNow.current && pendingQuote.current?.messageId === messageId) {
+      pendingQuote.current = undefined;
+      setQuoteRestoring(false);
+    }
+    setReplyDrafts((replies) => {
+      if (replies[target]?.id !== messageId) return replies;
+      const updated = { ...replies };
+      delete updated[target];
+      return updated;
+    });
+    clearCachedReplyQuote(connection.cache, accountId, threadId, messageId);
+  }
   function send() {
     const text = draftsNow.current[draftKey] ?? draft;
+    const replyPlan = planComposerReply({
+      hasReply: !!reply,
+      hasText: !!text.trim(),
+      files: attachments.files,
+      hasSticker: !!stickerDraft,
+      hasContactCard: !!contactCardDraft,
+      quotedTextSend: canQuoteText,
+      quotedMediaSend: canQuoteMedia,
+    });
     if (
       (!text.trim() && !attachments.files.length && !stickerDraft && !contactCardDraft) ||
       !!stickerDraft?.busy ||
       !!contactCardDraft?.busy ||
-      (!text.trim() && !!reply) ||
+      replyPlan.blocked ||
       !!attachments.submission ||
       !state.account ||
       !state.selected ||
@@ -882,10 +909,13 @@ function Chats({
       allMentionBlocked
     )
       return;
-    const stickerAccount = state.account,
+    const sendTarget = draftKey,
+      stickerAccount = state.account,
       stickerConversation = state.selected,
       stagedSticker = stickerDraft,
       stagedCard = contactCardDraft;
+    const mediaReply = replyPlan.carrier === "media" ? buildMediaQuote(reply, name) : undefined;
+    const stickerQuote = replyPlan.carrier === "sticker" && reply?.serverId ? { messageId: reply.id, serverId: reply.serverId } : undefined;
     const batch = attachments.files.length ? connection.attachmentDrafts.claim(state.account, state.selected) : null;
     if (attachments.files.length && !batch) return;
     const outbox = batch ? connection.mediaOutbox(batch.account) : null;
@@ -895,18 +925,41 @@ function Chats({
       connection.cache.writeState(state.account, state.selected, null, "drafts");
       changeDraft("");
       clearReply();
+    } else if (replyPlan.carrier === "media" && reply) {
+      clearSentReply(sendTarget, state.account, state.selected, reply.id);
+      focusMessage();
     }
     const beforeTextSendKeys = text.trim() ? new Set(session.snapshot().sends.map((item) => item.key)) : null;
     const beforeMediaKeys = outbox ? new Set(outbox.snapshot().map((item) => item.key)) : null;
-    void (text.trim() ? session.send(text, reply, draftMentions) : Promise.resolve(true))
+    void (text.trim() ? session.send(text, replyPlan.carrier === "text" ? reply : undefined, draftMentions) : Promise.resolve(true))
       .then(async (queued) => {
-        const current = batch ? connection.attachmentDrafts.finish(batch, queued) : true;
         if (queued) {
-          if (stagedSticker) await sendStagedSticker(stickerAccount, draftKey, stickerConversation, stagedSticker);
-          if (stagedCard) await sendStagedContactCard(stickerAccount, draftKey, stickerConversation, stagedCard);
+          let stickerSent = false;
+          if (stagedSticker && replyPlan.carrier === "sticker") {
+            void session.readOnInteraction(stickerAccount, stickerConversation);
+            const outcome = await sendStagedSticker(stickerAccount, sendTarget, stickerConversation, stagedSticker, stickerQuote);
+            stickerSent = outcome.sent;
+            if (!stickerSent) {
+              if (batch) connection.attachmentDrafts.finish(batch, false);
+              return;
+            }
+            if (outcome.quotedMessageId) {
+              clearSentReply(sendTarget, stickerAccount, stickerConversation, outcome.quotedMessageId);
+            }
+          }
+          const current = batch ? connection.attachmentDrafts.finish(batch, true) : true;
+          if (stagedSticker && replyPlan.carrier !== "sticker") {
+            void session.readOnInteraction(stickerAccount, stickerConversation);
+            const outcome = await sendStagedSticker(stickerAccount, sendTarget, stickerConversation, stagedSticker);
+            stickerSent = outcome.sent;
+            if (stickerSent && outcome.quotedMessageId) {
+              clearSentReply(sendTarget, stickerAccount, stickerConversation, outcome.quotedMessageId);
+            }
+          }
+          if (stagedCard) await sendStagedContactCard(stickerAccount, sendTarget, stickerConversation, stagedCard);
           if (current && batch && outbox) {
             void session.readOnInteraction(batch.account, batch.thread);
-            await sendAttachmentBatch(outbox, batch);
+            await sendAttachmentBatch(outbox, batch, mediaReply);
           }
           const textAccepted =
             beforeTextSendKeys !== null &&
@@ -940,26 +993,27 @@ function Chats({
                     item.job?.state === "needs_review" ||
                     item.job?.state === "cancelled"),
               );
-          const stickerAccepted = !!stagedSticker && !stickerDraftsNow.current[draftKey]?.error;
-          const cardAccepted = !!stagedCard && !contactCardDraftsNow.current[draftKey]?.error;
+          const stickerAccepted = stickerSent && !stickerDraftsNow.current[sendTarget]?.error;
+          const cardAccepted = !!stagedCard && !contactCardDraftsNow.current[sendTarget]?.error;
           if (textAccepted || mediaAccepted || stickerAccepted || cardAccepted) {
             supportPrompt.onMessageSent();
           }
           return;
         }
+        const current = batch ? connection.attachmentDrafts.finish(batch, false) : true;
         if (!current) return;
         // Keep new input, including its recipient identities, if typing resumed.
-        if (!draftsNow.current[draftKey]) {
+        if (!draftsNow.current[sendTarget]) {
           // Restore to the original conversation even if navigation changed.
-          draftsNow.current = { ...draftsNow.current, [draftKey]: text };
-          setDrafts((values) => ({ ...values, [draftKey]: text }));
-          setMentionDrafts((values) => ({ ...values, [draftKey]: draftMentions }));
-          if (reply) setReplyDrafts((replies) => (replies[draftKey] ? replies : { ...replies, [draftKey]: reply }));
+          draftsNow.current = { ...draftsNow.current, [sendTarget]: text };
+          setDrafts((values) => ({ ...values, [sendTarget]: text }));
+          setMentionDrafts((values) => ({ ...values, [sendTarget]: draftMentions }));
+          if (reply) setReplyDrafts((replies) => (replies[sendTarget] ? replies : { ...replies, [sendTarget]: reply }));
         }
       })
       .catch((error) => {
         if (batch) connection.attachmentDrafts.finish(batch, false);
-        setAttachmentSendError({ target: draftKey, message: readableError(error) });
+        setAttachmentSendError({ target: sendTarget, message: readableError(error) });
       });
   }
   function acknowledgeComposer() {

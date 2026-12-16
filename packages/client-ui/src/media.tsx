@@ -27,6 +27,7 @@ import { messageTime } from "./message-time.ts";
 import { PlayBadge } from "./primitives/play-badge.tsx";
 import { Spinner } from "./primitives/spinner.tsx";
 import { PendingMessage, type PendingStatus } from "./pending-send.tsx";
+import { PendingQuote } from "./quoted-reply.tsx";
 import { readableError } from "./session.ts";
 import { StreamingVideo } from "./streaming-video.tsx";
 import { Icon } from "./ui.tsx";
@@ -139,8 +140,19 @@ function PendingAttachment({ item, outbox }: { item: PendingMedia; outbox: Media
         ) : undefined
       }
     >
-      <PendingContent item={item} file={outbox.preview(item.key)} />
+      <PendingContentWithQuote item={item} file={outbox.preview(item.key)} />
     </PendingMessage>
+  );
+}
+
+function PendingContentWithQuote({ item, file }: { item: PendingMedia; file?: string }) {
+  const content = <PendingContent item={item} file={file} />;
+  if (!item.quote) return content;
+  return (
+    <div className="media-reply">
+      <PendingQuote preview={item.quotePreview} />
+      {content}
+    </div>
   );
 }
 

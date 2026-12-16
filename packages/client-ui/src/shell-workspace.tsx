@@ -6,6 +6,7 @@ import type { CallController } from "./calls/call-controller.ts";
 import { ChatBanners } from "./chat-banners.tsx";
 import { ChatComposer } from "./chat-composer.tsx";
 import { ChatHeader } from "./chat-header.tsx";
+import { canQuoteMediaCapability, canQuoteTextCapability } from "./composer-reply.ts";
 import type { Connection } from "./connection.ts";
 import type { ContactCardDraft } from "./contact-card-helpers.ts";
 import type { StickerDraft } from "./stickers.tsx";
@@ -283,7 +284,7 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
       <ConversationNavigation key={`${state.account}:${state.selected}`} session={session} closeSearch={() => setInChat("")}>
         <ReplyContext.Provider
           value={{
-            enabled: active && state.capabilities.quotedTextSend === true,
+            enabled: active && (canQuoteTextCapability(state.capabilities) || canQuoteMediaCapability(state.capabilities)),
             reply(message) {
               if (message.accountId !== state.account || message.threadId !== state.selected || !canReply(message)) return;
               pendingQuote.current = undefined;
