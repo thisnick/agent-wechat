@@ -1,5 +1,20 @@
 # @agent-wechat/shared
 
+## 3.10.0
+
+### Minor Changes
+
+- [#1298](https://github.com/thisnick/agent-wechat/pull/1298) [`bdd36f0`](https://github.com/thisnick/agent-wechat/commit/bdd36f09f47f8de24b8be8c6431752fe58b48796) Thanks [@thisnick](https://github.com/thisnick)! - Distinguish factual `article_unavailable` reasons and extract structured visible media from Official Account articles (#1282).
+
+  - HTTP 502 `article_unavailable` responses now include an optional factual `reason` (`authorization_invalid`, `destination_not_allowed`, `timeout`, `response_too_large`, `fetch_failed`, `redirect_not_allowed`, `too_many_redirects`, `http_status`, `body_missing`, or `body_empty`) and, for `http_status`, an integer `upstreamStatus` (`100..=599`). Raw transport errors, authorized URLs, request headers, and page HTML are discarded and never returned. `wx` (human and `--json` output) and `NativeApiError` in `@agent-wechat/shared` surface `reason` and `upstreamStatus`.
+  - `MessageArticle` adds an optional `media` list of visible images, videos, audio items, embedded players, and ID-only references declared inside `#js_content` in document order (distinguishing `direct`, `player`, and `reference` without synthesizing playback URLs). Media-only articles now succeed with empty `markdown` and populated `media`, and `wx` and the client UI article reader render them cleanly. Thanks to @yingjvwairen for the proposal.
+
+- [#1293](https://github.com/thisnick/agent-wechat/pull/1293) [`4575bdc`](https://github.com/thisnick/agent-wechat/commit/4575bdcfa8cdc2870b15428df4bbe225138640b8) Thanks [@thisnick](https://github.com/thisnick)! - Send a photo, video, media batch or sticker as a reply to an earlier saved message. `wx messages send` accepts `--quote-message-id` and `--quote-server-id` with `--image` and `--video` (including multi-item batches and `--as-set`, where only the first item carries the reply reference), and `wx stickers send` accepts the same quote flags. The HTTP `POST /v1/accounts/{account}/sends` route and TypeScript SDK accept an optional `quote` on `image`, `video`, `media_batch` and `sticker` sends (requiring both `read` and `send` scope), and refuse `quote` on files, voice notes and other unsupported kinds with `unsupported_quote_send_kind`. `wechat-protocol` adds `MediaQuote`, `MediaSendOptions`, `send_image_with_options`, `send_video_with_options` and `send_sticker_chunk_with_quote_raw`.
+
+- [#1293](https://github.com/thisnick/agent-wechat/pull/1293) [`d0b5243`](https://github.com/thisnick/agent-wechat/commit/d0b5243909bcdc14a611dcffb5c233e1caad5614) Thanks [@thisnick](https://github.com/thisnick)! - Send a voice note as a reply to an earlier saved message. `wx messages send --voice` accepts `--quote-message-id` and `--quote-server-id`, and `POST /v1/accounts/{account}/sends` with `kind: "voice"` accepts an optional `quote` (requiring both `read` and `send` scope). Each upload piece of a quoted voice note carries `<extcommoninfo><refermsg>` in CGI 127 field 24, and when audio longer than 60 seconds is split into multiple voice notes, only the first note carries the reply. `wechat-protocol` adds `VoiceUpload::with_quote`, `VoiceUpload::quote` and `send_voice_with_quote`.
+
+- [#1302](https://github.com/thisnick/agent-wechat/pull/1302) [`8290529`](https://github.com/thisnick/agent-wechat/commit/82905295d00eeb625e6f47ea747f682fbd08b2ee) Thanks [@thisnick](https://github.com/thisnick)! - Accept either `messageId`, `serverId`, or both in quote/reply references across `POST /v1/accounts/{account}/sends` (`text`, `image`, `video`, `voice`, `media_batch`, and `sticker`), `wx messages send`, `wx stickers send`, and the TypeScript SDK. Supplying both fields continues to cross-check the saved row's server ID and preserves existing idempotency request hashes and `wx` receipt bindings; supplying only `messageId` reads the saved row's server ID (refusing rows without one as `quote_target_unavailable`), and supplying only `serverId` looks up the unique message in the target chat.
+
 ## 3.9.0
 
 ### Minor Changes
