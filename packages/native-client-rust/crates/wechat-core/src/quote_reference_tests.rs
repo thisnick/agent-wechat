@@ -813,3 +813,185 @@ async fn queued_message_id_only_text_reply_fails_if_rows_server_id_changes_befor
         Some(codes::QUOTE_TARGET_UNAVAILABLE.as_str())
     );
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LegacyRequiredQuoteRef {
+    message_id: String,
+    server_id: String,
+}
+
+#[derive(Deserialize)]
+struct LegacyResolvedQuote {
+    target: LegacyRequiredQuoteRef,
+    xml: String,
+}
+
+#[derive(Deserialize)]
+struct LegacySendPayload {
+    thread_id: String,
+    text: String,
+    quote: Option<LegacyResolvedQuote>,
+}
+
+#[tokio::test]
+async fn sealed_text_quote_payloads_decode_with_legacy_two_required_field_structs() {
+    let (_dir, core, _upstream) = managed_reply_core();
+    core.stopping.store(true, Ordering::SeqCst);
+    let target = seed_message(
+        &core,
+        PEER,
+        1,
+        "downgrade compat target",
+        QUOTED_CREATE_TIME,
+        QUOTED_SERVER_ID,
+        "seed-downgrade-target",
+    );
+    let msg_id = target.message_id.clone().unwrap();
+    let srv_id = target.server_id.clone().unwrap();
+    let msg_only = QuoteSendReference {
+        message_id: Some(msg_id.clone()),
+        server_id: None,
+    };
+    let srv_only = QuoteSendReference {
+        message_id: None,
+        server_id: Some(srv_id.clone()),
+    };
+
+    let both_intent = core
+        .send_quoted_text("one", "compat-both", PEER, "Reply", target.clone())
+        .await
+        .unwrap();
+    let msg_intent = core
+        .send_quoted_text("one", "compat-msg", PEER, "Reply", msg_only.clone())
+        .await
+        .unwrap();
+    let srv_intent = core
+        .send_quoted_text("one", "compat-srv", PEER, "Reply", srv_only.clone())
+        .await
+        .unwrap();
+
+    let open_payload = |id: &str| {
+        let sealed = core.store.send_payload("one", id).unwrap();
+        core.vault
+            .open_record("one", "send-payload", &sealed)
+            .unwrap()
+    };
+
+    // Both-fields sealed payload omits `requested`, keeping its stored shape byte-identical.
+    let both_plain = open_payload(&both_intent.id);
+    let both_json: serde_json::Value = serde_json::from_slice(&both_plain).unwrap();
+    assert!(both_json["quote"].get("requested").is_none(), "{both_json}");
+
+    // All three sealed payloads (both, messageId-only, serverId-only) decode cleanly with the
+    // previous struct where both `messageId` and `serverId` are required and unknown fields on
+    // `QuoteSendReference` are denied.
+    let mut xmls = Vec::new();
+    for id in [&both_intent.id, &msg_intent.id, &srv_intent.id] {
+        let plain = open_payload(id);
+        let legacy: LegacySendPayload = serde_json::from_slice(&plain).unwrap();
+        assert_eq!(legacy.thread_id, PEER);
+        assert_eq!(legacy.text, "Reply");
+        let quote = legacy.quote.unwrap();
+        assert_eq!(quote.target.message_id, msg_id);
+        assert_eq!(quote.target.server_id, srv_id);
+        xmls.push(quote.xml);
+    }
+    assert_eq!(xmls[1], xmls[0]);
+    assert_eq!(xmls[2], xmls[0]);
+
+    // Delete the original row, then confirm single-ID replays still match their exact request
+    // and reject mismatched shapes on the same idempotency key.
+    let source = source_message_id(&msg_id).unwrap();
+    let db = open_message_db(&core, &source);
+    db.execute(
+        &format!("DELETE FROM {} WHERE local_id=?1", source.table),
+        [&source.local_id],
+    )
+    .unwrap();
+    drop(db);
+
+    assert_eq!(
+        core.send_quoted_text("one", "compat-msg", PEER, "Reply", msg_only.clone())
+            .await
+            .unwrap()
+            .id,
+        msg_intent.id
+    );
+    assert_eq!(
+        core.send_quoted_text("one", "compat-srv", PEER, "Reply", srv_only.clone())
+            .await
+            .unwrap()
+            .id,
+        srv_intent.id
+    );
+    for (key, wrong_ref) in [
+        ("compat-msg", target.clone()),
+        ("compat-msg", srv_only.clone()),
+        ("compat-srv", target.clone()),
+        ("compat-srv", msg_only),
+    ] {
+        let err = core
+            .send_quoted_text("one", key, PEER, "Reply", wrong_ref)
+            .await
+            .unwrap_err();
+        assert!(codes::IDEMPOTENCY_CONFLICT.is(&err), "{key}: {err:#}");
+    }
+}
+
+#[tokio::test]
+async fn single_id_media_batch_plan_strips_quote_and_keeps_media_quote() {
+    let (_dir, core, _upstream) = managed_reply_core();
+    core.stopping.store(true, Ordering::SeqCst);
+    let target = seed_message(
+        &core,
+        PEER,
+        1,
+        "batch single-id target",
+        QUOTED_CREATE_TIME,
+        QUOTED_SERVER_ID,
+        "seed-batch-single-id",
+    );
+    let src_a = core
+        .upload_source("one", "a.png", "image/png", &png(32))
+        .unwrap();
+    let src_b = core
+        .upload_source("one", "b.png", "image/png", &png(40))
+        .unwrap();
+    let batch_job = core
+        .send_media_batch(
+            "one",
+            "batch-srv-only-plan-check",
+            MediaBatchSendRequest {
+                kind: MediaBatchSendKind::MediaBatch,
+                thread_id: PEER.into(),
+                as_set: Some(false),
+                quote: Some(QuoteSendReference {
+                    message_id: None,
+                    server_id: target.server_id,
+                }),
+                items: vec![
+                    MediaBatchItem {
+                        kind: MediaKind::Image,
+                        source_id: src_a.id,
+                        standard_source_id: None,
+                        thumbnail_source_id: None,
+                        play_seconds: None,
+                        video_quality: None,
+                        image_quality: None,
+                    },
+                    MediaBatchItem {
+                        kind: MediaKind::Image,
+                        source_id: src_b.id,
+                        standard_source_id: None,
+                        thumbnail_source_id: None,
+                        play_seconds: None,
+                        video_quality: None,
+                        image_quality: None,
+                    },
+                ],
+            },
+        )
+        .unwrap();
+    assert_quote_only_in_plan(&core, &batch_job.id);
+}

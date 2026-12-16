@@ -1789,7 +1789,7 @@ impl Core {
                 if old.thread_id != destination
                     || old.text != text
                     || old.share.is_some()
-                    || old.quote.as_ref().map(|q| &q.target) != quote.as_ref()
+                    || old.quote.as_ref().map(|q| q.request()) != quote.as_ref()
                     || old.mentions.as_ref().map(|m| &m.request) != mentions.as_ref()
                     || old.contact_card.as_ref().map(|c| &c.request)
                         != contact_card.as_ref().map(|c| &c.request)
@@ -1943,7 +1943,7 @@ impl Core {
             }
             if let Some(quote) = &payload.quote {
                 if core
-                    .quote_target(&account, &payload.thread_id, &quote.check_target())
+                    .quote_target(&account, &payload.thread_id, &quote.target)
                     .is_err()
                 {
                     // Compete with cancellation/logout before recording a

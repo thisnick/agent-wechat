@@ -53,26 +53,20 @@ impl QuoteSendReference {
 }
 #[derive(Serialize, Deserialize)]
 pub(crate) struct ResolvedQuote {
+    /// Both IDs of the resolved original message, so older daemons can always deserialize this
+    /// record and `perform_send` always cross-checks both IDs before submission.
     pub target: QuoteSendReference,
-    /// Resolved server ID when `target.server_id` was omitted, so pre-submission
-    /// re-validation still cross-checks the exact server ID frozen into `xml`.
+    /// The caller's original reference when only one ID was supplied, kept for idempotency replay
+    /// comparison. Omitted when both IDs were supplied so sealed payloads stay byte-identical.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resolved_server_id: Option<String>,
+    pub requested: Option<QuoteSendReference>,
     /// Generated once at admission; replay and local repair reuse these bytes.
     pub xml: String,
 }
 impl ResolvedQuote {
-    /// Target reference for pre-submission re-validation, cross-checking the server ID frozen into
-    /// `xml` even when the caller supplied only `messageId`.
-    pub(crate) fn check_target(&self) -> QuoteSendReference {
-        QuoteSendReference {
-            message_id: self.target.message_id.clone(),
-            server_id: self
-                .target
-                .server_id
-                .clone()
-                .or_else(|| self.resolved_server_id.clone()),
-        }
+    /// The quote reference supplied by the caller, for idempotency replay checks.
+    pub(crate) fn request(&self) -> &QuoteSendReference {
+        self.requested.as_ref().unwrap_or(&self.target)
     }
 }
 // A quote copies an owned descriptor; it does not require a supported/downloadable
@@ -491,9 +485,18 @@ impl Core {
                 .context(codes::QUOTE_CONTENT_UNAVAILABLE)?,
             msg_source: source,
         };
+        let resolved_target = QuoteSendReference {
+            message_id: Some(match &target.message_id {
+                Some(id) => id.clone(),
+                None => crate::message_id(&original.id)?,
+            }),
+            server_id: Some(server_id.into()),
+        };
+        let requested =
+            (target.message_id.is_none() || target.server_id.is_none()).then(|| target.clone());
         Ok(ResolvedQuote {
-            target: target.clone(),
-            resolved_server_id: target.server_id.is_none().then(|| server_id.into()),
+            target: resolved_target,
+            requested,
             xml: wechat_protocol::quote_send::quote_xml(own, text, &reference)?,
         })
     }
