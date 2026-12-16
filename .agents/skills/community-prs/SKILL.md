@@ -13,7 +13,7 @@ This thread is the **monitor**: you spin up one thread per PR immediately, colle
 
 ## 1. Spin up one thread per PR
 
-Do a lightweight metadata pass only (`gh pr view` / `gh pr list`: number, title, author, head/base branch, `maintainerCanModify`, changed files, whether a Claude review exists, obvious file overlaps or stacking between PRs, and any existing `thread:` labels on open PRs). **Do not read full diffs or write a batch code review in this thread.**
+Do a lightweight metadata pass only (`gh pr view` / `gh pr list`: number, title, author, head/base branch, `maintainerCanModify`, changed files, whether a Claude review exists, obvious file overlaps or stacking between PRs, plus repo-wide open PRs and open issues carrying `thread:` labels via `gh pr list --state open` / `gh issue list --state open`). **Do not read full diffs or write a batch code review in this thread.**
 
 Launch one top-level thread per PR inheriting this thread's model and settings (omit `modelSelection` in `t3_thread_launch`). If the maintainer explicitly names a different model, confirm availability via `orchestrator_capabilities` first; if it is unavailable, say so and don't substitute unasked. (Gemini 4 Neon for static analysis/RE is checked only when a PR thread actually delegates it.) Title each launched thread `<Topic> · #<N> <short title>` (e.g. `Sticker uploads · #1234 …`) using a distinct short `<Topic>` not already claimed by another active thread's `thread: <Topic>` label.
 
@@ -52,4 +52,4 @@ When the maintainer responds with decisions or directions:
 
 ## 4. Close out
 
-When asked for status or close-out, read each PR thread (`t3_thread_read`) before answering. Report what merged, what is still open or blocked, any skipped validation, and any superseded fork PRs ready to close (with contributor credit per `.github/community-prs.md`).
+When asked for status or close-out, read each PR thread (`t3_thread_read`) before answering. Report what merged, what is still open or blocked, any skipped validation, and any superseded fork PRs ready to close (with contributor credit per `.github/community-prs.md`). If a thread stops working on a PR or issue that stays open (for example, declined or parked after Phase 2 began), remove its `thread: <Topic>` label so it no longer appears owned by an active thread.

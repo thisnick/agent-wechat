@@ -66,14 +66,16 @@ Stop after posting this brief and wait for direction (from the maintainer or the
 ## Phase 2+: Execution rules (after go-ahead)
 
 Ownership & tracking
-- As soon as Phase 2 starts (once the maintainer approves working on this PR—before waiting for push
-  approval), tag the PR on GitHub with `thread: [Topic]` so the maintainer can see which thread
-  owns which PR. Check whether `thread: [Topic]` exists (`gh label list --search "thread:"`) and
-  whether another active thread already uses it (`gh pr list --state open --label "thread: [Topic]"`
-  and `gh issue list --state open --label "thread: [Topic]"`): reuse it if free, create it if
-  missing (`gh label create "thread: [Topic]" --color 5319e7 --description "Owned by the [Topic] T3
-  thread"`), or pick a distinct topic and rename this thread's title prefix via `t3_thread_update`
-  if another active thread already uses it.
+- Phase 2 go-ahead (maintainer approved working on this PR, before waiting for push approval)
+  covers creating a missing `thread: [Topic]` label and adding/removing it. Tag the PR on GitHub
+  with `thread: [Topic]` right away so the maintainer can see which thread owns which PR.
+- Check whether `thread: [Topic]` exists (`gh label list --search "thread: [Topic]" --limit 100`)
+  and whether another active thread uses it (`gh pr list --state open --label "thread: [Topic]"`
+  and `gh issue list --state open --label "thread: [Topic]"`, ignoring PRs and issues this thread
+  already owns). Reuse the label if free; create it if missing with:
+  `gh label create "thread: [Topic]" --color 5319e7 --description "Owned by the [Topic] T3 thread"`
+  If another active thread already uses it on an open PR or issue, pick a distinct topic and rename
+  this thread's title prefix via `t3_thread_update`.
 - Apply the same `thread: [Topic]` label to any superseding same-repo PR, stacked follow-up PR, or
   linked issue this thread works on. Keep every PR this thread owns linked in T3
   (`link_pull_request` / `pull_request_create`) and include new PR numbers in the thread title
@@ -118,5 +120,7 @@ Finish
 - Never merge until explicitly told (`"merge when green"` covers only the PRs it names). List any
   skipped validation before asking to merge.
 - Propose closing superseded fork PRs with thanks and links; wait for a yes.
+- If this thread stops working on a PR or issue that stays open (declined or parked after Phase 2
+  began), remove its `thread: [Topic]` label so the topic isn't left appearing owned.
 - Release lab leases and report results honestly, including anything not run.
 ```
