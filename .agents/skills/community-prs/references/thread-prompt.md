@@ -6,6 +6,7 @@ Fill in the brackets, drop what doesn't apply, and keep the rules as written.
 # Community PR #[number]: [title]
 
 Contributor `@[login]`, fork branch `[branch]`, base `[base]`, maintainer edits [enabled/disabled].
+Thread topic/label: `thread: [Topic]` (matching this thread's `[Topic] · #[number]` title prefix).
 Your worktree starts at `[refs/remotes/pr/<N> | origin/main (inspect refs/remotes/pr/<N> via git diff/show)]`.
 Claude review status: [posted at <sha> / not posted yet].
 [Sibling PRs in this batch with overlapping files or dependencies: <list> — omit if none.]
@@ -64,6 +65,22 @@ Stop after posting this brief and wait for direction (from the maintainer or the
 
 ## Phase 2+: Execution rules (after go-ahead)
 
+Ownership & tracking
+- Phase 2 go-ahead (maintainer approved working on this PR, before waiting for push approval)
+  covers creating a missing `thread: [Topic]` label and adding/removing it. Tag the PR on GitHub
+  with `thread: [Topic]` right away so the maintainer can see which thread owns which PR.
+- Check whether `thread: [Topic]` exists (`gh label list --search "thread: [Topic]" --limit 100`)
+  and whether another active thread uses it (`gh pr list --state open --label "thread: [Topic]"`
+  and `gh issue list --state open --label "thread: [Topic]"`, ignoring PRs and issues this thread
+  already owns). Reuse the label if free; create it if missing with:
+  `gh label create "thread: [Topic]" --color 5319e7 --description "Owned by the [Topic] T3 thread"`
+  If another active thread already uses it on an open PR or issue, pick a distinct topic and rename
+  this thread's title prefix via `t3_thread_update`.
+- Apply the same `thread: [Topic]` label to any superseding same-repo PR, stacked follow-up PR, or
+  linked issue this thread works on. Keep every PR this thread owns linked in T3
+  (`link_pull_request` / `pull_request_create`) and include new PR numbers in the thread title
+  (`t3_thread_update`). Never add owner approval labels (`interfaces-approved`, `visual-approved`).
+
 Asking
 - Keep follow-up questions to one numbered list with a recommendation for each.
 - UI design: show the smallest change next to `origin/main`'s current screen. API design: show the
@@ -103,5 +120,7 @@ Finish
 - Never merge until explicitly told (`"merge when green"` covers only the PRs it names). List any
   skipped validation before asking to merge.
 - Propose closing superseded fork PRs with thanks and links; wait for a yes.
+- If this thread stops working on a PR or issue that stays open (declined or parked after Phase 2
+  began), remove its `thread: [Topic]` label so the topic isn't left appearing owned.
 - Release lab leases and report results honestly, including anything not run.
 ```

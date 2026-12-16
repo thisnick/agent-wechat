@@ -13,9 +13,9 @@ This thread is the **monitor**: you spin up one thread per PR immediately, colle
 
 ## 1. Spin up one thread per PR
 
-Do a lightweight metadata pass only (`gh pr view` / `gh pr list`: number, title, author, head/base branch, `maintainerCanModify`, changed files, whether a Claude review exists, and obvious file overlaps or stacking between PRs). **Do not read full diffs or write a batch code review in this thread.**
+Do a lightweight metadata pass only (`gh pr view` / `gh pr list`: number, title, author, head/base branch, `maintainerCanModify`, changed files, whether a Claude review exists, obvious file overlaps or stacking between PRs, plus repo-wide open PRs and open issues carrying `thread:` labels via `gh pr list --state open --json number,labels --limit 200` and `gh issue list --state open --json number,labels --limit 200`). **Do not read full diffs or write a batch code review in this thread.**
 
-Launch one top-level thread per PR inheriting this thread's model and settings (omit `modelSelection` in `t3_thread_launch`). If the maintainer explicitly names a different model, confirm availability via `orchestrator_capabilities` first; if it is unavailable, say so and don't substitute unasked. (Gemini 4 Neon for static analysis/RE is checked only when a PR thread actually delegates it.)
+Launch one top-level thread per PR inheriting this thread's model and settings (omit `modelSelection` in `t3_thread_launch`). If the maintainer explicitly names a different model, confirm availability via `orchestrator_capabilities` first; if it is unavailable, say so and don't substitute unasked. (Gemini 4 Neon for static analysis/RE is checked only when a PR thread actually delegates it.) Title each launched thread `<Topic> · #<N> <short title>` (e.g. `Sticker uploads · #1234 …`) using a distinct short `<Topic>` not already claimed by another active thread's `thread: <Topic>` label.
 
 Fetch fresh base refs first (`git fetch origin main`, plus any non-`main` base branches used by stacked PRs in the batch), then for each PR:
 
@@ -26,7 +26,8 @@ Fetch fresh base refs first (`git fetch origin main`, plus any non-`main` base b
 2. Check whether the PR touches agent/harness config (`AGENTS.md`, `**/AGENTS.md`, `CLAUDE.md`, `**/CLAUDE.md`, `GEMINI.md`, `**/GEMINI.md`, `.claude/**`, `.agents/**`, `.agent/**`, `_agents/**`, `_agent/**`, `.codex/**`, `.gemini/**`, `**/.mcp.json`) or adds/modifies symlinks (`git diff --raw origin/<base>...refs/remotes/pr/<N>` showing mode `120000`), without checking out the fork.
    - **Normal PRs:** launch a top-level worktree thread with `t3_thread_launch` using `workspaceStrategy: { type: "worktree", baseRef: "refs/remotes/pr/<N>", startFromOrigin: false }`.
    - **PRs touching agent/harness config or symlinks:** launch with `workspaceStrategy: { type: "worktree", baseRef: "origin/main", startFromOrigin: false }` (or `origin/<base>` for stacked PRs) so untrusted fork instructions/skills aren't auto-loaded; have the thread inspect `origin/<base>..refs/remotes/pr/<N>` via `git diff`/`git show` and flag this in the dashboard.
-3. Build each first prompt from [references/thread-prompt.md](references/thread-prompt.md), including PR metadata, whether a Claude review is already posted, and any overlapping/stacked sibling PRs.
+3. Build each first prompt from [references/thread-prompt.md](references/thread-prompt.md), including PR metadata, the chosen `thread: <Topic>` label, whether a Claude review is already posted, and any overlapping/stacked sibling PRs.
+4. Immediately after `t3_thread_launch` returns `threadId`, link the PR to that thread in T3 via `link_pull_request` (`threadId`, `url`) so T3 maps each thread to its PR from the start (local T3 metadata only—do not add GitHub labels or comments during Phase 1).
 
 Without T3's thread tools, give the maintainer the finished per-PR prompts instead.
 
@@ -45,10 +46,10 @@ Give the maintainer one concise dashboard:
 When the maintainer responds with decisions or directions:
 
 - **Always call `t3_thread_read` before `t3_thread_send`** on a PR thread so you see and respect anything the maintainer typed directly in that thread.
-- Route the maintainer's exact decisions to the target PR threads via `t3_thread_send`. Include sibling thread links/IDs whenever threads need lab or merge-order coordination.
-- Keep declined PRs idle (never close a PR until the maintainer says to).
+- Route the maintainer's exact decisions to the target PR threads via `t3_thread_send`. Include sibling thread links/IDs whenever threads need lab or merge-order coordination. Once a PR thread gets go-ahead to work on its PR, it tags the PR on GitHub with its `thread: <Topic>` label (and any replacement/stacked PR or linked issue it works on).
+- Keep declined PRs idle and untagged on GitHub (never close a PR until the maintainer says to).
 - Track active threads with `t3_thread_wait` (use `untilDelegatedWorkSettled: true` when waiting for delegated work). Surface new questions, blockers, CI/review snags, or ready-for-labels / ready-for-merge milestones concisely—link the PR thread (`link` verbatim) instead of re-pasting full details here.
 
 ## 4. Close out
 
-When asked for status or close-out, read each PR thread (`t3_thread_read`) before answering. Report what merged, what is still open or blocked, any skipped validation, and any superseded fork PRs ready to close (with contributor credit per `.github/community-prs.md`).
+When asked for status or close-out, read each PR thread (`t3_thread_read`) before answering. Report what merged, what is still open or blocked, any skipped validation, and any superseded fork PRs ready to close (with contributor credit per `.github/community-prs.md`). If a thread stops working on a PR or issue that stays open (for example, declined or parked after Phase 2 began), remove its `thread: <Topic>` label so it no longer appears owned by an active thread.
