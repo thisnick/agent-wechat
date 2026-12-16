@@ -194,7 +194,7 @@ pub struct OwnCoverImage {
 /// Non-`contact.db` metadata from the latest `getprofile` response.
 /// Settled contact columns (including `big_head_url` and `small_head_url`) live
 /// exclusively in official `contact.db`, never in this sidecar record.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OwnProfileExtCache {
     pub(crate) pat_suffix: String,
