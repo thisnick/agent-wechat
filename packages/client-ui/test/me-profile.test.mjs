@@ -2,7 +2,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { NativeApiError } from "@agent-wechat/shared";
 import { AvatarCache } from "../src/avatar-cache.ts";
-import { coverOffsetPercent, formatProfileRegion, halfWidthUnits, ownQrFilename, readableProfileError, utf8ByteLength } from "../src/me/profile-helpers.ts";
+import {
+  avatarCropEdge,
+  coverOffsetPercent,
+  formatProfileRegion,
+  halfWidthUnits,
+  MAX_PROFILE_IMAGE_BYTES,
+  ownQrFilename,
+  ProfileImageError,
+  readableProfileError,
+  renderCroppedImage,
+  utf8ByteLength,
+} from "../src/me/profile-helpers.ts";
 
 test("halfWidthUnits counts ASCII as 1 and CJK/emoji as 2", () => {
   assert.equal(halfWidthUnits("hello"), 5);
@@ -38,6 +49,53 @@ test("readableProfileError maps personal profile API error codes", () => {
   assert.match(readableProfileError(err), /clearing gender/i);
   const imgErr = new NativeApiError(413, "image_size_limit", "image_size_limit");
   assert.match(readableProfileError(imgErr), /10 MiB/i);
+  const localErr = new ProfileImageError("Choose an image that is 10 MiB or smaller.");
+  assert.equal(readableProfileError(localErr), "Choose an image that is 10 MiB or smaller.");
+});
+
+test("avatarCropEdge preserves small selections without upscaling and caps at 2560 px", () => {
+  assert.equal(avatarCropEdge(400, 400, 1), 400);
+  assert.equal(avatarCropEdge(1600, 1200, 1), 1200);
+  assert.equal(avatarCropEdge(1600, 1200, 2), 600);
+  assert.equal(avatarCropEdge(4000, 3000, 1), 2560);
+  assert.equal(avatarCropEdge(4000, 3000, 2), 1500);
+  assert.equal(avatarCropEdge(10, 10, 20), 1);
+});
+
+test("avatar crops keep PNG up to 10 MiB and fall back to JPEG above 10 MiB", async (t) => {
+  const previous = globalThis.document;
+  t.after(() => {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  });
+  const formats = [];
+  let pngSize = MAX_PROFILE_IMAGE_BYTES;
+  globalThis.document = {
+    createElement: () => ({
+      getContext: () => ({ fillRect() {}, drawImage() {} }),
+      toBlob(callback, type) {
+        formats.push(type);
+        callback({ type, size: type === "image/png" ? pngSize : 128 });
+      },
+    }),
+  };
+  const image = { naturalWidth: 512, naturalHeight: 512 };
+  const options = { format: "image/png", stageWidth: 128, stageHeight: 128, outputWidth: 512, outputHeight: 512, zoom: 1, panX: 0, panY: 0 };
+  assert.equal((await renderCroppedImage(image, options)).type, "image/png");
+  pngSize = MAX_PROFILE_IMAGE_BYTES + 1;
+  assert.equal((await renderCroppedImage(image, options)).type, "image/jpeg");
+  assert.deepEqual(formats, ["image/png", "image/png", "image/jpeg"]);
+
+  // Oversized JPEG fallback surfaces a readable local ProfileImageError rather than hub-unreachable.
+  globalThis.document = {
+    createElement: () => ({
+      getContext: () => ({ fillRect() {}, drawImage() {} }),
+      toBlob(callback, type) {
+        callback({ type, size: MAX_PROFILE_IMAGE_BYTES + 1 });
+      },
+    }),
+  };
+  await assert.rejects(renderCroppedImage(image, options), (err) => err instanceof ProfileImageError && /10 MiB/i.test(readableProfileError(err)));
 });
 
 test("AvatarCache.revalidateOwn fetches via ownAvatar, handles unset, and never calls refreshAvatar", async () => {

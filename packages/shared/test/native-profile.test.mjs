@@ -29,6 +29,7 @@ test("personal profile SDK routes send no idempotency key and decode UTF-8 QR co
         method: init?.method ?? "GET",
         path: parsed.pathname + parsed.search,
         key: new Headers(init?.headers).get("Idempotency-Key"),
+        contentType: new Headers(init?.headers).get("Content-Type"),
       });
       if (parsed.pathname.endsWith("/qr-code") || parsed.pathname.endsWith("/qr-code/reset")) {
         return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
@@ -56,7 +57,7 @@ test("personal profile SDK routes send no idempotency key and decode UTF-8 QR co
   await client.ownProfile("a", { refresh: true });
   await client.updateOwnProfile("a", { nickname: "Alex 2" });
   await client.ownAvatar("a");
-  await client.updateOwnAvatar("a", new Uint8Array([0xff, 0xd8, 0xff]), "image/jpeg");
+  await client.updateOwnAvatar("a", new Uint8Array([0x89, 0x50, 0x4e, 0x47]), "image/png");
   await client.ownCover("a");
   await client.updateOwnCover("a", new Uint8Array([0xff, 0xd8, 0xff]), { contentType: "image/jpeg", offset: 0.25 });
   const qr = await client.ownQrCode("a", { style: "colorful" });
@@ -79,4 +80,7 @@ test("personal profile SDK routes send no idempotency key and decode UTF-8 QR co
     ],
   );
   assert.ok(calls.every((c) => c.key === null));
+  assert.equal(calls[1].contentType, "application/json");
+  assert.equal(calls[3].contentType, "image/png");
+  assert.equal(calls[5].contentType, "image/jpeg");
 });

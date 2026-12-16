@@ -3,6 +3,7 @@ import { t } from "../i18n.ts";
 import { readableError } from "../session.ts";
 
 export const MAX_PROFILE_IMAGE_BYTES = 10 * 1024 * 1024;
+export const MAX_AVATAR_CROP_EDGE = 2560;
 export const MAX_NICKNAME_BYTES = 64;
 export const MAX_REGION_PART_BYTES = 64;
 export const MAX_SIGNATURE_UNITS = 60;
@@ -38,8 +39,19 @@ export function coverOffsetPercent(offset: number): number {
   return Math.round(((clamped / 10000) * 0.5 + 0.5) * 100);
 }
 
+/** Local image preparation/cropping error whose message is already user-facing. */
+export class ProfileImageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ProfileImageError";
+  }
+}
+
 /** Human-readable error text for personal profile reads, edits, uploads and QR code actions. */
 export function readableProfileError(error: unknown): string {
+  if (error instanceof ProfileImageError) {
+    return error.message;
+  }
   if (error instanceof NativeApiError) {
     switch (error.code) {
       case "gender_cannot_be_cleared":
@@ -85,12 +97,24 @@ export function ownQrFilename(name: string, contentType: string): string {
 }
 
 /**
- * Renders the currently framed portion of `image` onto an offscreen canvas and encodes a clean JPEG.
+ * Computes the square avatar crop output edge in pixels: matches the framed
+ * source selection (`min(naturalWidth, naturalHeight) / zoom`), never enlarges
+ * smaller selections, and caps at `maxEdge` (2560 px).
+ */
+export function avatarCropEdge(naturalWidth: number, naturalHeight: number, zoom: number, maxEdge = MAX_AVATAR_CROP_EDGE): number {
+  const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const selected = Math.max(1, Math.floor(Math.min(naturalWidth, naturalHeight) / safeZoom));
+  return Math.min(selected, maxEdge);
+}
+
+/**
+ * Renders the currently framed portion of `image` onto an offscreen canvas and encodes an image without source metadata.
  * `panX` and `panY` are stage-pixel offsets from center; `stageWidth`/`stageHeight` are the viewport dimensions.
  */
-export async function renderCroppedJpeg(
+export async function renderCroppedImage(
   image: HTMLImageElement,
   options: {
+    format: "image/jpeg" | "image/png";
     stageWidth: number;
     stageHeight: number;
     outputWidth: number;
@@ -99,11 +123,11 @@ export async function renderCroppedJpeg(
     panX: number;
     panY: number;
   },
-): Promise<Uint8Array> {
+): Promise<Blob> {
   const { stageWidth, stageHeight, outputWidth, outputHeight, zoom, panX, panY } = options;
   const natW = image.naturalWidth;
   const natH = image.naturalHeight;
-  if (!natW || !natH) throw new Error(t("me.errInvalidImage"));
+  if (!natW || !natH) throw new ProfileImageError(t("me.errInvalidImage"));
 
   const baseScale = Math.max(stageWidth / natW, stageHeight / natH);
   const displayScale = baseScale * zoom;
@@ -117,7 +141,7 @@ export async function renderCroppedJpeg(
   canvas.width = outputWidth;
   canvas.height = outputHeight;
   const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error(t("me.errInvalidImage"));
+  if (!ctx) throw new ProfileImageError(t("me.errInvalidImage"));
 
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, outputWidth, outputHeight);
@@ -125,7 +149,12 @@ export async function renderCroppedJpeg(
   const scaleY = outputHeight / stageHeight;
   ctx.drawImage(image, leftInStage * scaleX, topInStage * scaleY, drawnW * scaleX, drawnH * scaleY);
 
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
-  if (!blob) throw new Error(t("me.errInvalidImage"));
-  return new Uint8Array(await blob.arrayBuffer());
+  const encode = (type: string) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.9));
+  let blob = await encode(options.format);
+  if (options.format === "image/png" && (!blob || blob.size > MAX_PROFILE_IMAGE_BYTES)) {
+    blob = await encode("image/jpeg");
+  }
+  if (!blob) throw new ProfileImageError(t("me.errInvalidImage"));
+  if (blob.size > MAX_PROFILE_IMAGE_BYTES) throw new ProfileImageError(t("me.errImageTooLarge"));
+  return blob;
 }

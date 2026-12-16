@@ -4,7 +4,7 @@ import { t } from "../i18n.ts";
 import { Dialog } from "../primitives/dialog.tsx";
 import { ModalHeader } from "../primitives/modal-header.tsx";
 import { Spinner } from "../primitives/spinner.tsx";
-import { MAX_PROFILE_IMAGE_BYTES, readableProfileError, renderCroppedJpeg } from "./profile-helpers.ts";
+import { avatarCropEdge, MAX_AVATAR_CROP_EDGE, MAX_PROFILE_IMAGE_BYTES, readableProfileError, renderCroppedImage } from "./profile-helpers.ts";
 import "./image-crop-dialog.css";
 
 type CropMode = "avatar" | "cover";
@@ -12,7 +12,7 @@ type CropMode = "avatar" | "cover";
 type NaturalSize = { width: number; height: number };
 
 const STAGE_SIZE = {
-  avatar: { width: 220, height: 220, outW: 640, outH: 640 },
+  avatar: { width: 220, height: 220, outW: MAX_AVATAR_CROP_EDGE, outH: MAX_AVATAR_CROP_EDGE },
   cover: { width: 400, height: 225, outW: 1280, outH: 720 },
 } as const;
 
@@ -28,7 +28,7 @@ export function ImageCropDialog({
 }: {
   mode: CropMode;
   initialSrc?: string | null;
-  onSave: (bytes: Uint8Array, offset?: number) => Promise<void>;
+  onSave: (bytes: Uint8Array, contentType: string, offset?: number) => Promise<void>;
   onClose: () => void;
 }) {
   const titleId = useId();
@@ -38,6 +38,7 @@ export function ImageCropDialog({
   const pickedUrlRef = useRef<string | null>(null);
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; origX: number; origY: number } | null>(null);
 
+  const [usePng, setUsePng] = useState(false);
   const [src, setSrc] = useState<string>(initialSrc ?? "");
   const [hasPickedFile, setHasPickedFile] = useState(false);
   const [natural, setNatural] = useState<NaturalSize | null>(null);
@@ -93,6 +94,7 @@ export function ImageCropDialog({
     setNatural(null);
     setZoom(1);
     setPan({ x: 0, y: 0 });
+    setUsePng(mode === "avatar" && file.type === "image/png");
     setSrc(nextUrl);
     setHasPickedFile(true);
   }
@@ -128,16 +130,19 @@ export function ImageCropDialog({
     setUploading(true);
     setError("");
     try {
-      const bytes = await renderCroppedJpeg(img, {
+      // Zoom narrows the selected source area. Do not enlarge a small crop.
+      const edge = avatarCropEdge(natural.width, natural.height, zoom, stageSpec.outW);
+      const blob = await renderCroppedImage(img, {
+        format: usePng ? "image/png" : "image/jpeg",
         stageWidth: stageW,
         stageHeight: stageH,
-        outputWidth: stageSpec.outW,
-        outputHeight: stageSpec.outH,
+        outputWidth: mode === "avatar" ? edge : stageSpec.outW,
+        outputHeight: mode === "avatar" ? edge : stageSpec.outH,
         zoom,
         panX: pan.x,
         panY: pan.y,
       });
-      await onSave(bytes, mode === "cover" ? 0 : undefined);
+      await onSave(new Uint8Array(await blob.arrayBuffer()), blob.type, mode === "cover" ? 0 : undefined);
       onClose();
     } catch (cause) {
       setError(readableProfileError(cause));
@@ -222,7 +227,7 @@ export function ImageCropDialog({
                 onChange={handleFileChange}
               />
             </label>
-            <span className="profile-crop-hint">{t("me.imageSpecHint")}</span>
+            <span className="profile-crop-hint">{mode === "avatar" ? t("me.avatarSpecHint") : t("me.imageSpecHint")}</span>
           </div>
 
           {natural && hasPickedFile && (

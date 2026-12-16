@@ -21557,7 +21557,7 @@
             ]
           }
         ],
-        "summary": "Upload a new profile avatar image (JPEG, PNG, WebP or GIF, up to 10 MiB; converted to a metadata-free JPEG up to 1440px) and return the refreshed personal profile.",
+        "summary": "Upload a new profile avatar image (JPEG, PNG, WebP or GIF, up to 10 MiB; prepared as metadata-free PNG or JPEG up to 2560px) and return the refreshed personal profile.",
         "tags": [
           "profile"
         ],

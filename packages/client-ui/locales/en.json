@@ -2195,6 +2195,7 @@
   "me": {
     "avatarDialogTitle": "Update Profile Photo",
     "avatarPreviewAlt": "Profile photo preview",
+    "avatarSpecHint": "PNG or JPEG · metadata stripped",
     "byteCounter": "{{count}} / {{max}} bytes",
     "cancel": "Cancel",
     "change": "Change",

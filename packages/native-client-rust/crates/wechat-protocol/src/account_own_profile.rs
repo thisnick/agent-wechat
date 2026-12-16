@@ -8,22 +8,32 @@ use crate::own_profile::{
     UPLOAD_HD_HEAD_IMG_CGI, UPLOAD_HD_HEAD_IMG_PATH,
 };
 
-/// Chunk-size ladder for `upload_own_avatar` chunk-0 fallback:
-/// 256 KiB (multi-record short-link) -> 60 KiB (single MMTLS record, < 64 KiB
-/// on wire) -> 8 KiB (legacy baseline).
+/// Chunk-size ladder for `upload_own_avatar` transport fallback:
+/// 192 KiB (multi-record short-link, ~64 KiB below the 256 KiB gateway cap even
+/// for incompressible PNG chunks) -> 60 KiB (single MMTLS record, < 64 KiB on
+/// wire) -> 8 KiB (legacy baseline).
 const AVATAR_UPLOAD_FALLBACK_CHUNKS: &[usize] = &[AVATAR_UPLOAD_CHUNK_BYTES, 60 * 1024, 8 * 1024];
 
 fn next_fallback_chunk_size(
     start_pos: u32,
     sent_len: usize,
+    total_len: u32,
     submitted: bool,
     error: &anyhow::Error,
     can_continue: bool,
 ) -> Option<usize> {
-    if start_pos != 0 || !submitted || !can_continue {
+    if !submitted || !can_continue {
+        return None;
+    }
+    // On a multi-chunk upload's final chunk, a transport reset can occur after
+    // WeChat already finalized the avatar; skip step-down so we never resend
+    // an already-completed upload or trigger a spurious `-2` fallback.
+    let sent_u32 = u32::try_from(sent_len).unwrap_or(u32::MAX);
+    if start_pos > 0 && start_pos.saturating_add(sent_u32) >= total_len {
         return None;
     }
     if crate::errors::is_session_rejected(error)
+        || crate::errors::ServiceRejected::find(error).is_some()
         || crate::errors::AccountInterrupted::find(error).is_some()
         || crate::errors::find::<crate::NativeRequestNotSubmitted>(error).is_some()
         || crate::errors::find::<crate::transport::CertificateNameMismatch>(error).is_some()
@@ -86,9 +96,14 @@ impl<'a> AvatarUploadState<'a> {
         error: &anyhow::Error,
         can_continue: bool,
     ) -> bool {
-        let Some(smaller) =
-            next_fallback_chunk_size(self.start_pos, sent_len, submitted, error, can_continue)
-        else {
+        let Some(smaller) = next_fallback_chunk_size(
+            self.start_pos,
+            sent_len,
+            self.total_len,
+            submitted,
+            error,
+            can_continue,
+        ) else {
             return false;
         };
         self.chunk_size = smaller;
@@ -163,7 +178,7 @@ impl NativeClient {
         own_profile::decode_own_profile_oplog(&raw, ops.len())
     }
 
-    /// Upload a prepared JPEG avatar via CGI 157 (`uploadhdheadimg`, direct
+    /// Upload a prepared JPEG or PNG avatar via CGI 157 (`uploadhdheadimg`, direct
     /// chunked `UploadMode = 0`) and return the final server-assigned URLs.
     pub async fn upload_own_avatar(&self, jpeg_bytes: &[u8]) -> Result<UploadedAvatar> {
         ensure!(
@@ -203,10 +218,9 @@ impl NativeClient {
                             Ok(())
                         },
                     )
-                    .await
-                    .and_then(|raw| own_profile::decode_upload_hd_head_img(&raw));
-                    let reply = match step {
-                        Ok(reply) => reply,
+                    .await;
+                    let raw = match step {
+                        Ok(raw) => raw,
                         Err(error) => {
                             let can_continue = !parts.cancellation.load(Ordering::Acquire)
                                 && parts.exchange.check().is_ok();
@@ -216,6 +230,7 @@ impl NativeClient {
                             return Err(error);
                         }
                     };
+                    let reply = own_profile::decode_upload_hd_head_img(&raw)?;
                     if upload.accept_reply(reply)? {
                         break;
                     }
@@ -370,9 +385,9 @@ mod tests {
     #[tokio::test]
     async fn multichunk_upload_own_avatar_succeeds_inside_scoped_request() {
         let initial = client().export_account_state().unwrap();
-        let jpeg = synthetic_incompressible_jpeg(256 * 1024 + 1234);
-        let total = jpeg.len() as u64;
-        let expected_md5 = hex::encode(crate::crypto::md5(&jpeg));
+        let payload = synthetic_incompressible_jpeg(192 * 1024 + 1234);
+        let total = payload.len() as u64;
+        let expected_md5 = hex::encode(crate::crypto::md5(&payload));
 
         let (client, http) = scripted_avatar_client(
             initial.clone(),
@@ -380,7 +395,7 @@ mod tests {
                 Ok(make_avatar_reply(
                     &initial,
                     total,
-                    256 * 1024,
+                    192 * 1024,
                     &expected_md5,
                     "",
                     "",
@@ -400,7 +415,7 @@ mod tests {
         );
 
         let reply = client
-            .request(async |scoped| scoped.upload_own_avatar(&jpeg).await)
+            .request(async |scoped| scoped.upload_own_avatar(&payload).await)
             .await
             .unwrap();
         assert_eq!(
@@ -415,142 +430,30 @@ mod tests {
 
         let packets = http.seen_packets.lock().unwrap();
         assert_eq!(packets.len(), 2);
-        // Incompressible 256 KiB chunk exceeds a single 65,519-byte MMTLS record.
-        assert!(packets[0].len() > 256 * 1024);
+        // Incompressible 192 KiB chunk exceeds a single 65,519-byte MMTLS record
+        // while leaving ~64 KiB of wire headroom below the 256 KiB gateway limit.
+        assert!(packets[0].len() > 192 * 1024);
+        assert!(packets[0].len() < 200 * 1024);
         let (total0, pos0, data0, md5_0) = decode_avatar_request(&packets[0], &initial.request_key);
-        assert_eq!((total0, pos0, data0.len()), (total, 0, 256 * 1024));
-        assert_eq!(data0, jpeg[..256 * 1024]);
+        assert_eq!((total0, pos0, data0.len()), (total, 0, 192 * 1024));
+        assert_eq!(data0, payload[..192 * 1024]);
         assert_eq!(md5_0, expected_md5);
 
         let (total1, pos1, data1, md5_1) = decode_avatar_request(&packets[1], &initial.request_key);
-        assert_eq!((total1, pos1, data1.len()), (total, 256 * 1024, 1234));
-        assert_eq!(data1, jpeg[256 * 1024..]);
+        assert_eq!((total1, pos1, data1.len()), (total, 192 * 1024, 1234));
+        assert_eq!(data1, payload[192 * 1024..]);
         assert_eq!(md5_1, expected_md5);
     }
 
     #[tokio::test]
-    async fn upload_own_avatar_steps_down_256k_to_60k_to_8k_on_chunk0_rejection() {
-        let initial = client().export_account_state().unwrap();
-        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe0];
-        jpeg.resize(256 * 1024 + 1234, 0x5a);
-        let total = jpeg.len() as u64;
-        let expected_md5 = hex::encode(crate::crypto::md5(&jpeg));
-
-        let (client, http) = scripted_avatar_client(
-            initial.clone(),
-            vec![
-                Ok(make_avatar_rejection(&initial, -1, b"r1")),
-                Ok(make_avatar_rejection(&initial, -1, b"r2")),
-                Ok(make_avatar_reply(
-                    &initial,
-                    total,
-                    8 * 1024,
-                    &expected_md5,
-                    "",
-                    "",
-                    b"av1",
-                )),
-                Ok(make_avatar_reply(
-                    &initial,
-                    total,
-                    total,
-                    &expected_md5,
-                    "https://mmhead.c2c.wechat.com/big/8k",
-                    "https://mmhead.c2c.wechat.com/small/8k",
-                    b"av2",
-                )),
-            ],
-            true,
-        );
-
-        let reply = client.upload_own_avatar(&jpeg).await.unwrap();
-        assert_eq!(
-            reply.big_head_img_url,
-            "https://mmhead.c2c.wechat.com/big/8k"
-        );
-
-        let packets = http.seen_packets.lock().unwrap();
-        let observed: Vec<(u64, usize)> = packets
-            .iter()
-            .map(|pkt| {
-                let (_, pos, data, _) = decode_avatar_request(pkt, &initial.request_key);
-                (pos, data.len())
-            })
-            .collect();
-        assert_eq!(
-            observed,
-            vec![
-                (0, 256 * 1024),
-                (0, 60 * 1024),
-                (0, 8 * 1024),
-                (8 * 1024, 8 * 1024),
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn upload_own_avatar_steps_down_midsize_payload_to_60k_and_keeps_it() {
-        let initial = client().export_account_state().unwrap();
-        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe0];
-        jpeg.resize(100 * 1024, 0x5a);
-        let total = jpeg.len() as u64;
-        let expected_md5 = hex::encode(crate::crypto::md5(&jpeg));
-
-        let (client, http) = scripted_avatar_client(
-            initial.clone(),
-            vec![
-                Ok(make_avatar_rejection(&initial, -1, b"r1")),
-                Ok(make_avatar_reply(
-                    &initial,
-                    total,
-                    60 * 1024,
-                    &expected_md5,
-                    "",
-                    "",
-                    b"av1",
-                )),
-                Ok(make_avatar_reply(
-                    &initial,
-                    total,
-                    total,
-                    &expected_md5,
-                    "https://mmhead.c2c.wechat.com/big/60k",
-                    "https://mmhead.c2c.wechat.com/small/60k",
-                    b"av2",
-                )),
-            ],
-            true,
-        );
-
-        let reply = client.upload_own_avatar(&jpeg).await.unwrap();
-        assert_eq!(
-            reply.big_head_img_url,
-            "https://mmhead.c2c.wechat.com/big/60k"
-        );
-
-        let packets = http.seen_packets.lock().unwrap();
-        let observed: Vec<(u64, usize)> = packets
-            .iter()
-            .map(|pkt| {
-                let (_, pos, data, _) = decode_avatar_request(pkt, &initial.request_key);
-                (pos, data.len())
-            })
-            .collect();
-        assert_eq!(
-            observed,
-            vec![(0, 100 * 1024), (0, 60 * 1024), (60 * 1024, 40 * 1024)]
-        );
-    }
-
-    #[tokio::test]
-    async fn upload_own_avatar_skips_fallback_for_session_small_later_or_unsent_errors() {
+    async fn upload_own_avatar_does_not_step_down_on_service_rejections_or_unsent_errors() {
         let initial = client().export_account_state().unwrap();
         let mut large = vec![0xff, 0xd8, 0xff, 0xe0];
-        large.resize(256 * 1024 + 1234, 0x5a);
+        large.resize(192 * 1024 + 1234, 0x5a);
         let total = large.len() as u64;
         let expected_md5 = hex::encode(crate::crypto::md5(&large));
 
-        // 1. Session rejection (-13) must fail immediately without fallback.
+        // 1. Session rejection (-13) fails immediately without fallback.
         let (session_client, session_http) = scripted_avatar_client(
             initial.clone(),
             vec![Ok(make_avatar_rejection(
@@ -564,47 +467,41 @@ mod tests {
         assert!(crate::errors::is_session_rejected(&err));
         assert_eq!(session_http.seen_packets.lock().unwrap().len(), 1);
 
-        // 2. Small payload (<= 8 KiB) must not retry the same bytes.
-        let small = vec![0x5a; 4096];
-        let (small_client, small_http) = scripted_avatar_client(
+        // 2. Server CGI rejection on chunk 0 (-1) does not step down and keeps verified cookie.
+        let (chunk0_client, chunk0_http) = scripted_avatar_client(
             initial.clone(),
-            vec![Ok(make_avatar_rejection(&initial, -1, b"r1"))],
+            vec![Ok(make_avatar_rejection(&initial, -1, b"c0"))],
             true,
         );
-        assert!(small_client.upload_own_avatar(&small).await.is_err());
-        assert_eq!(small_http.seen_packets.lock().unwrap().len(), 1);
+        let err = chunk0_client.upload_own_avatar(&large).await.unwrap_err();
+        assert_eq!(
+            crate::errors::ServiceRejected::find(&err),
+            Some(&crate::errors::ServiceRejected::new(
+                crate::errors::Service::UploadAvatar,
+                -1
+            ))
+        );
+        assert_eq!(chunk0_http.seen_packets.lock().unwrap().len(), 1);
+        assert_eq!(chunk0_client.export_account_state().unwrap().cookie, b"c0");
 
-        // 3. Failure after chunk 0 succeeded must not step down or retry.
-        let (later_client, later_http) = scripted_avatar_client(
+        // 3. Final-chunk server rejection (-2) surfaces typed ServiceRejected without retry.
+        let (final_client, final_http) = scripted_avatar_client(
             initial.clone(),
             vec![
                 Ok(make_avatar_reply(
                     &initial,
                     total,
-                    256 * 1024,
+                    192 * 1024,
                     &expected_md5,
                     "",
                     "",
                     b"av1",
                 )),
-                Ok(make_avatar_rejection(&initial, -1, b"r2")),
+                Ok(make_avatar_rejection(&initial, -2, b"r2")),
             ],
             true,
         );
-        assert!(later_client.upload_own_avatar(&large).await.is_err());
-        assert_eq!(later_http.seen_packets.lock().unwrap().len(), 2);
-
-        // 4. Exhausting all three rungs (256 -> 60 -> 8 KiB) returns the error and retains the verified cookie.
-        let (exhaust_client, exhaust_http) = scripted_avatar_client(
-            initial.clone(),
-            vec![
-                Ok(make_avatar_rejection(&initial, -1, b"e1")),
-                Ok(make_avatar_rejection(&initial, -1, b"e2")),
-                Ok(make_avatar_rejection(&initial, -2, b"e3")),
-            ],
-            true,
-        );
-        let err = exhaust_client.upload_own_avatar(&large).await.unwrap_err();
+        let err = final_client.upload_own_avatar(&large).await.unwrap_err();
         assert_eq!(
             crate::errors::ServiceRejected::find(&err),
             Some(&crate::errors::ServiceRejected::new(
@@ -612,60 +509,166 @@ mod tests {
                 -2
             ))
         );
-        let exhaust_sizes: Vec<(u64, usize)> = exhaust_http
-            .seen_packets
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|pkt| {
-                let (_, pos, data, _) = decode_avatar_request(pkt, &initial.request_key);
-                (pos, data.len())
-            })
-            .collect();
-        assert_eq!(
-            exhaust_sizes,
-            vec![(0, 256 * 1024), (0, 60 * 1024), (0, 8 * 1024)]
-        );
-        assert_eq!(exhaust_client.export_account_state().unwrap().cookie, b"e3");
+        assert_eq!(final_http.seen_packets.lock().unwrap().len(), 2);
+        assert_eq!(final_client.export_account_state().unwrap().cookie, b"r2");
 
-        // 5. Pre-submit short-session failure must not enter fallback.
+        // 4. Malformed verified CGI 157 reply must fail immediately without transport step-down.
+        let malformed_reply = synthetic_business_reply(
+            &initial,
+            UPLOAD_HD_HEAD_IMG_CGI.into(),
+            b"bad",
+            b"\xff\xff\xff",
+        );
+        let (bad_client, bad_http) =
+            scripted_avatar_client(initial.clone(), vec![Ok(malformed_reply)], true);
+        assert!(bad_client.upload_own_avatar(&large).await.is_err());
+        assert_eq!(bad_http.seen_packets.lock().unwrap().len(), 1);
+        assert_eq!(bad_client.export_account_state().unwrap().cookie, b"bad");
+
+        // 5. Pre-submit short-session failure does not enter fallback.
         let (unsent_client, unsent_http) = scripted_avatar_client(initial, vec![], false);
         assert!(unsent_client.upload_own_avatar(&large).await.is_err());
         assert_eq!(unsent_http.seen_packets.lock().unwrap().len(), 0);
     }
 
     #[test]
-    fn avatar_upload_state_falls_back_on_transport_error_and_stops_on_non_retryable() {
-        let payload = vec![0x5a; 256 * 1024 + 512];
+    fn avatar_upload_state_steps_down_chunk0_and_midstream_on_transport_errors() {
+        let payload = vec![0x5a; 2 * 192 * 1024 + 512];
         let total = payload.len() as u32;
         let md5_hex = hex::encode(crate::crypto::md5(&payload));
 
-        // Transport disconnect on 256 KiB chunk 0 steps down to 60 KiB and completes.
-        let mut upload = AvatarUploadState::new(&payload, total, md5_hex.clone());
-        let first = upload.next_chunk().unwrap();
-        assert_eq!((first.start_pos, first.data.len()), (0, 256 * 1024));
-        assert!(upload.try_step_down(
+        // 1. Chunk-0 transport disconnect steps 192 KiB -> 60 KiB -> 8 KiB.
+        let mut chunk0 = AvatarUploadState::new(&payload, total, md5_hex.clone());
+        let first = chunk0.next_chunk().unwrap();
+        assert_eq!((first.start_pos, first.data.len()), (0, 192 * 1024));
+        assert!(chunk0.try_step_down(
             first.data.len(),
             true,
             &crate::transport::TransportError::Disconnected.into(),
             true,
         ));
-        let second = upload.next_chunk().unwrap();
+        let second = chunk0.next_chunk().unwrap();
         assert_eq!((second.start_pos, second.data.len()), (0, 60 * 1024));
-        assert!(!upload
+        assert!(chunk0.try_step_down(
+            second.data.len(),
+            true,
+            &crate::transport::TransportError::Disconnected.into(),
+            true,
+        ));
+        let third = chunk0.next_chunk().unwrap();
+        assert_eq!((third.start_pos, third.data.len()), (0, 8 * 1024));
+        // Already at 8 KiB floor: further resets must stop rather than loop.
+        assert!(!chunk0.try_step_down(
+            third.data.len(),
+            true,
+            &crate::transport::TransportError::Disconnected.into(),
+            true,
+        ));
+
+        // 2. Mid-size payload (100 KiB) steps straight to 60 KiB and keeps it.
+        let mid_payload = vec![0x5a; 100 * 1024];
+        let mut mid =
+            AvatarUploadState::new(&mid_payload, mid_payload.len() as u32, md5_hex.clone());
+        let m0 = mid.next_chunk().unwrap();
+        assert_eq!((m0.start_pos, m0.data.len()), (0, 100 * 1024));
+        assert!(mid.try_step_down(
+            m0.data.len(),
+            true,
+            &crate::transport::TransportError::Disconnected.into(),
+            true,
+        ));
+        let m1 = mid.next_chunk().unwrap();
+        assert_eq!((m1.start_pos, m1.data.len()), (0, 60 * 1024));
+        assert!(!mid
             .accept_reply(UploadedAvatar::new(
-                total,
+                mid_payload.len() as u32,
                 60 * 1024,
                 String::new(),
                 String::new(),
                 String::new(),
             ))
             .unwrap());
-        let third = upload.next_chunk().unwrap();
-        assert_eq!((third.start_pos, third.data.len()), (60 * 1024, 60 * 1024));
+        let m2 = mid.next_chunk().unwrap();
+        assert_eq!((m2.start_pos, m2.data.len()), (60 * 1024, 40 * 1024));
 
-        // Policy, interruption, unsent, or cancelled errors refuse fallback.
+        // 3. Mid-stream transport reset after chunk 0 succeeds steps down at the
+        //    same start_pos (192 KiB -> 60 KiB -> 8 KiB) and keeps the smaller chunk size.
+        let mut midstream = AvatarUploadState::new(&payload, total, md5_hex.clone());
+        let c0 = midstream.next_chunk().unwrap();
+        assert_eq!((c0.start_pos, c0.data.len()), (0, 192 * 1024));
+        assert!(!midstream
+            .accept_reply(UploadedAvatar::new(
+                total,
+                192 * 1024,
+                String::new(),
+                String::new(),
+                String::new(),
+            ))
+            .unwrap());
+        let c1 = midstream.next_chunk().unwrap();
+        assert_eq!((c1.start_pos, c1.data.len()), (192 * 1024, 192 * 1024));
+        assert!(midstream.try_step_down(
+            c1.data.len(),
+            true,
+            &crate::transport::TransportError::Disconnected.into(),
+            true,
+        ));
+        let c1_retry = midstream.next_chunk().unwrap();
+        assert_eq!(
+            (c1_retry.start_pos, c1_retry.data.len()),
+            (192 * 1024, 60 * 1024)
+        );
+        assert!(!midstream
+            .accept_reply(UploadedAvatar::new(
+                total,
+                (192 + 60) * 1024,
+                String::new(),
+                String::new(),
+                String::new(),
+            ))
+            .unwrap());
+        let c2 = midstream.next_chunk().unwrap();
+        assert_eq!(
+            (c2.start_pos, c2.data.len()),
+            ((192 + 60) * 1024, 60 * 1024)
+        );
+        assert!(midstream.try_step_down(
+            c2.data.len(),
+            true,
+            &crate::transport::TransportError::Disconnected.into(),
+            true,
+        ));
+        let c2_retry = midstream.next_chunk().unwrap();
+        assert_eq!(
+            (c2_retry.start_pos, c2_retry.data.len()),
+            ((192 + 60) * 1024, 8 * 1024)
+        );
+    }
+
+    #[test]
+    fn avatar_upload_state_refuses_step_down_on_service_or_policy_errors() {
+        let payload = vec![0x5a; 2 * 192 * 1024 + 512];
+        let total = payload.len() as u32;
+        let md5_hex = hex::encode(crate::crypto::md5(&payload));
+
+        // Server CGI rejections, policy, interruption, unsent, or cancelled errors refuse fallback.
         for (submitted, can_continue, err) in [
+            (
+                true,
+                true,
+                anyhow::Error::new(crate::errors::ServiceRejected::new(
+                    crate::errors::Service::UploadAvatar,
+                    -2,
+                )),
+            ),
+            (
+                true,
+                true,
+                anyhow::Error::new(crate::errors::ServiceRejected::new(
+                    crate::errors::Service::UploadAvatar,
+                    crate::errors::ServiceRejected::SESSION_REJECTED,
+                )),
+            ),
             (
                 true,
                 true,
@@ -701,5 +704,33 @@ mod tests {
             let chunk = state.next_chunk().unwrap();
             assert!(!state.try_step_down(chunk.data.len(), submitted, &err, can_continue));
         }
+
+        // Multi-chunk final chunk skips step-down so a reset after server completion
+        // never resends a finalized avatar.
+        let two_chunk_payload = vec![0x5a; 192 * 1024 + 100 * 1024];
+        let two_total = two_chunk_payload.len() as u32;
+        let mut final_state = AvatarUploadState::new(&two_chunk_payload, two_total, md5_hex);
+        let c0 = final_state.next_chunk().unwrap();
+        assert_eq!((c0.start_pos, c0.data.len()), (0, 192 * 1024));
+        assert!(!final_state
+            .accept_reply(UploadedAvatar::new(
+                two_total,
+                192 * 1024,
+                String::new(),
+                String::new(),
+                String::new(),
+            ))
+            .unwrap());
+        let final_chunk = final_state.next_chunk().unwrap();
+        assert_eq!(
+            (final_chunk.start_pos, final_chunk.data.len()),
+            (192 * 1024, 100 * 1024)
+        );
+        assert!(!final_state.try_step_down(
+            final_chunk.data.len(),
+            true,
+            &crate::transport::TransportError::Disconnected.into(),
+            true,
+        ));
     }
 }

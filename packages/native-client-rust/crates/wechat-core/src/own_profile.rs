@@ -23,7 +23,8 @@ pub use crate::own_profile_types::{
 use crate::{blocking, Core};
 use anyhow::{ensure, Context, Result};
 use projection::{
-    build_profile_oplogs, decode_own_profile_checked, decode_own_qr_image, wrap_if_unclassified,
+    avatar_projection_jpeg_fallback, build_profile_oplogs, decode_own_profile_checked,
+    decode_own_qr_image, wrap_if_unclassified,
 };
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -243,7 +244,7 @@ impl Core {
         .await
     }
 
-    /// Validate, prepare as a metadata-free JPEG, upload via CGI 157
+    /// Validate, prepare as a metadata-free JPEG or PNG, upload via CGI 157
     /// (`uploadhdheadimg`), and project the account's new avatar into official
     /// `head_image.db` and `contact.db`.
     pub async fn update_own_avatar(
@@ -251,8 +252,10 @@ impl Core {
         account: &str,
         source_bytes: Vec<u8>,
     ) -> Result<OwnProfileView> {
-        let prepared = blocking(move || {
-            wechat_media::prepare_avatar_image(&source_bytes).map_err(map_media_prep_error)
+        let (source_bytes, prepared) = blocking(move || {
+            let prepared =
+                wechat_media::prepare_avatar_image(&source_bytes).map_err(map_media_prep_error)?;
+            Ok::<_, anyhow::Error>((source_bytes, prepared))
         })
         .await?;
         self.session_request(account, "own_avatar_upload", |fence| async move {
@@ -264,38 +267,58 @@ impl Core {
                     guard: Some(guard),
                     runtime: tokio::runtime::Handle::current(),
                 };
-                let (mut state, expected, desired) = core.load_network_inputs(&account, &fence)?;
-                let own_username = state.own_username.clone();
+                let own_username = core.session_state(&account, &fence)?.own_username.clone();
                 let (prev_big, prev_small) = core
                     .read_self_contact_row(&account, &own_username)
                     .ok()
                     .flatten()
                     .map(|c| contact_head_urls(&c))
                     .unwrap_or_default();
-                let uploaded = permit
-                    .transfer(&core, &account, || {
-                        core.account_upstream(&account)?
-                            .upload_own_avatar(&mut state, &prepared.bytes)
-                    })
-                    .map_err(|err| wrap_if_unclassified(err, codes::OWN_AVATAR_UPLOAD_FAILED))?;
-                core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
-
-                // Avatar is now accepted by WeChat: cache bytes immediately and treat
-                // any failure in the confirming `getprofile` or projection as non-fatal.
-                let uploaded_url = if !uploaded.big_head_img_url.is_empty() {
-                    uploaded.big_head_img_url.as_str()
-                } else {
-                    uploaded.small_head_img_url.as_str()
-                };
-                let _ = core.write_own_avatar_projection(
+                let (uploaded, prepared) = core.upload_own_avatar_with_legacy_fallback(
+                    &mut permit,
                     &account,
-                    &own_username,
-                    uploaded_url,
-                    &prepared.bytes,
-                );
+                    &fence,
+                    &source_bytes,
+                    prepared,
+                )?;
 
-                if let Some(mut fresh) = core.try_confirm_get_profile(&mut permit, &account, &fence)
-                {
+                // Avatar is now accepted by WeChat: fetch and project the server-returned
+                // JPEG or PNG (within 2 MiB, falling back to a bounded local JPEG if the
+                // download fails or exceeds the cache cap) and treat confirmation errors
+                // as non-fatal.
+                let uploaded_url = if !uploaded.big_head_img_url.is_empty() {
+                    uploaded.big_head_img_url.clone()
+                } else {
+                    uploaded.small_head_img_url.clone()
+                };
+                let downloaded_avatar = core.try_download_uploaded_avatar(
+                    &mut permit,
+                    &account,
+                    &fence,
+                    &uploaded_url,
+                )?;
+                let projected_bytes = match downloaded_avatar {
+                    Some(bytes) => Some(bytes),
+                    None => {
+                        let fallback = permit.transfer(&core, &account, || {
+                            Ok(avatar_projection_jpeg_fallback(&prepared))
+                        })?;
+                        let _ = core.session_state(&account, &fence)?;
+                        fallback
+                    }
+                };
+                if let Some(ref bytes) = projected_bytes {
+                    let _ = core.write_own_avatar_projection(
+                        &account,
+                        &own_username,
+                        &uploaded_url,
+                        bytes,
+                    );
+                }
+
+                let confirmed = core.try_confirm_get_profile(&mut permit, &account, &fence);
+                let _ = core.session_state(&account, &fence)?;
+                if let Some(mut fresh) = confirmed {
                     if !uploaded.big_head_img_url.is_empty()
                         && (fresh.big_head_img_url.is_empty() || fresh.big_head_img_url == prev_big)
                     {
@@ -307,17 +330,25 @@ impl Core {
                     {
                         fresh.small_head_img_url = uploaded.small_head_img_url;
                     }
+                    let projected_bytes = core.resolve_confirmed_avatar_projection(
+                        &mut permit,
+                        &account,
+                        &fence,
+                        &uploaded_url,
+                        &fresh,
+                        projected_bytes,
+                    )?;
                     let fallback_offset = core
                         .load_own_profile_ext(&account)
                         .map(|e| e.cover_offset)
                         .unwrap_or(0);
                     return Ok(core
-                        .project_own_profile(&account, &fresh, Some(&prepared.bytes), None)
+                        .project_own_profile(&account, &fresh, projected_bytes.as_deref(), None)
                         .unwrap_or_else(|_| {
                             build_own_profile_view(
                                 &account,
                                 &fresh,
-                                Some(short_bytes_hash(&prepared.bytes)),
+                                projected_bytes.as_deref().map(short_bytes_hash),
                                 fallback_offset,
                                 None,
                             )
@@ -335,7 +366,7 @@ impl Core {
                 let _ = core
                     .store
                     .append_event(&account, &crate::ContactUpdatedEvent::of(&own_username));
-                let rev = Some(short_bytes_hash(&prepared.bytes));
+                let rev = projected_bytes.as_deref().map(short_bytes_hash);
                 let mut view = core
                     .read_cached_own_profile(&account)
                     .ok()

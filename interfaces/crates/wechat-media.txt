@@ -2,11 +2,12 @@
 # Run `pnpm interfaces` after changing the crate. Format: ITEM | SIGNATURE | DOC SUMMARY
 const wechat_media::DEFAULT_VIDEO_STICKER_EDGE | u32 | Longest edge of stickers made from video when the caller sets none.
 const wechat_media::DEFAULT_VIDEO_STICKER_FPS | u32 | Frame rate of stickers made from video when the caller sets none.
-const wechat_media::MAX_AVATAR_EDGE | u32 | Maximum width or height in pixels for a prepared profile avatar (matches Android's `uploadhdheadimg` preparation ceiling).
+const wechat_media::MAX_AVATAR_EDGE | u32 | Longest prepared avatar edge. Local policy based on successful 2560 px uploads.
 const wechat_media::MAX_COVER_EDGE | u32 | Maximum width or height in pixels for a prepared Moments cover image.
 const wechat_media::MAX_COVER_THUMB_EDGE | u32 | Maximum width or height in pixels for the companion Moments cover preview image (`media[0]`, whose URL WeChat stores as `SnsBGImgID`).
 const wechat_media::MAX_FILE_BYTES | usize | Native ordinary-file plaintext limit, shared by transport and local storage.
 const wechat_media::MAX_IMAGE_BYTES | usize | MISSING DOC
+const wechat_media::MAX_LEGACY_AVATAR_EDGE | u32 | Maximum width or height in pixels for the legacy JPEG avatar fallback (`1440 px`), matching the official client ceiling when the server rejects a higher-resolution or PNG avatar upload.
 const wechat_media::MAX_PROFILE_IMAGE_INPUT_BYTES | usize | Maximum accepted raw input bytes for an avatar or Moments cover upload (10 MiB).
 const wechat_media::MAX_STICKER_BYTES | usize | Maximum accepted prepared sticker size under this application's sticker policy.
 const wechat_media::MAX_STICKER_EDGE | u32 | Largest accepted edge length. The official client refuses to save larger stickers; inputs within it keep their original encoding unless resized.
@@ -25,7 +26,7 @@ field wechat_media::ImageInspection::height | u32 | MISSING DOC
 field wechat_media::ImageInspection::width | u32 | MISSING DOC
 field wechat_media::PreparedMomentsCover::cover | wechat_media::profile_image::PreparedProfileImage | Full-resolution cover image sent as `media[1]`.
 field wechat_media::PreparedMomentsCover::thumb | wechat_media::profile_image::PreparedProfileImage | Preview/banner image sent as `media[0]` (referenced by `SnsBGImgID`).
-field wechat_media::PreparedProfileImage::bytes | alloc::vec::Vec<u8> | Encoded baseline JPEG bytes (all EXIF/GPS/XMP segments stripped).
+field wechat_media::PreparedProfileImage::bytes | alloc::vec::Vec<u8> | JPEG or PNG bytes without source metadata.
 field wechat_media::PreparedProfileImage::height | u32 | Output height in pixels.
 field wechat_media::PreparedProfileImage::width | u32 | Output width in pixels.
 field wechat_media::PreparedStickerImage::bytes | alloc::vec::Vec<u8> | Original bytes when preserved, otherwise the newly encoded output.
@@ -82,7 +83,8 @@ fn wechat_media::inspect_video_reader | fn(input: &mut impl std::io::Read + std:
 fn wechat_media::isaac64::Isaac64Keystream::apply | fn(&mut self, data: &mut [u8]) | XOR `data` with the next `data.len()` keystream bytes.
 fn wechat_media::isaac64::Isaac64Keystream::fill | fn(&mut self, out: &mut [u8]) | Write the next `out.len()` keystream bytes to `out`.
 fn wechat_media::isaac64::Isaac64Keystream::new | fn(seed: u64) -> Self | Seed the generator with a media key.
-fn wechat_media::prepare_avatar_image | fn(source: &[u8]) -> anyhow::Result<wechat_media::profile_image::PreparedProfileImage> | Validate, downscale to at most [`MAX_AVATAR_EDGE`] pixels per side, flatten alpha, strip EXIF/metadata, and encode a profile avatar as JPEG.
+fn wechat_media::prepare_avatar_image | fn(source: &[u8]) -> anyhow::Result<wechat_media::profile_image::PreparedProfileImage> | Strip metadata and fit an avatar within MAX_AVATAR_EDGE. Keep PNG within the 10 MiB upload budget when possible; other inputs and oversized PNG outputs fall back to JPEG.
+fn wechat_media::prepare_legacy_avatar_jpeg | fn(source: &[u8]) -> anyhow::Result<wechat_media::profile_image::PreparedProfileImage> | Validate, strip metadata, and encode an avatar as a legacy JPEG fitted within [`MAX_LEGACY_AVATAR_EDGE`] (`1440 px`). Used as a fallback when WeChat rejects a higher-resolution or PNG avatar upload with `ret = -2`.
 fn wechat_media::prepare_moments_cover_image | fn(source: &[u8]) -> anyhow::Result<wechat_media::profile_image::PreparedMomentsCover> | Validate, strip EXIF/metadata, and encode the preview (`thumb`) and full (`cover`) JPEGs for a Moments cover photo.
 fn wechat_media::prepare_sticker | fn(input: &[u8], options: &wechat_media::stickers::StickerImageOptions, cancelled: impl core::ops::function::FnMut() -> anyhow::Result<()>) -> anyhow::Result<wechat_media::stickers::PreparedStickerImage> | Prepare a supported still image/GIF or a bounded MOV/MP4 video. Video timing and shape are probed first, and a clip longer than ten seconds needs a trim. Video is always re-encoded: without audio, at `fps` (default 10) and shrunk to `max_edge` (default 240 pixels); it is never enlarged.
 fn wechat_media::prepare_sticker_file | fn(path: &std::path::Path, options: &wechat_media::stickers::StickerImageOptions, cancelled: impl core::ops::function::FnMut() -> anyhow::Result<()>) -> anyhow::Result<wechat_media::stickers::PreparedStickerImage> | The same as [`prepare_sticker`] for a source already in a private file, such as a decrypted upload. A video (at most [`MAX_STICKER_VIDEO_SOURCE_BYTES`]) is converted from the file itself and never read into memory; an image or GIF (at most [`MAX_STICKER_IMAGE_SOURCE_BYTES`]) is read and prepared as usual.
@@ -133,7 +135,7 @@ mod wechat_media::isaac64 | - | The ISAAC64 keystream WeChat's CDN media uses.
 struct wechat_media::DecodedImage | struct { public fields } | MISSING DOC
 struct wechat_media::ImageInspection | struct { public fields } | MISSING DOC
 struct wechat_media::PreparedMomentsCover | struct { public fields } | Prepared thumbnail/preview and full images for a Moments cover upload.
-struct wechat_media::PreparedProfileImage | struct { public fields } | One prepared, metadata-free JPEG ready for WeChat upload.
+struct wechat_media::PreparedProfileImage | struct { public fields } | One prepared, metadata-free image ready for WeChat upload.
 struct wechat_media::PreparedStickerImage | struct { public fields } | Validated PNG or GIF plus PNG images suitable for visual model input.
 struct wechat_media::StickerArchive | struct { public fields } | Fully verified supported pack content. Membership is a separate operation.
 struct wechat_media::StickerArchiveItem | struct { public fields } | One original and its paired thumbnail in canonical one-based order.

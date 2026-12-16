@@ -101,9 +101,9 @@ export function OwnProfileHero({
         <ImageCropDialog
           mode={cropMode}
           initialSrc={cropMode === "avatar" ? currentAvatarUrl : ownProfile.coverUrl}
-          onSave={async (bytes, offset) => {
+          onSave={async (bytes, contentType, offset) => {
             if (cropMode === "avatar") {
-              await ownProfile.uploadAvatar(bytes, "image/jpeg");
+              await ownProfile.uploadAvatar(bytes, contentType);
             } else {
               await ownProfile.uploadCover(bytes, { contentType: "image/jpeg", offset });
             }
