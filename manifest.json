@@ -1,0 +1,42 @@
+[
+  {
+    "name": "personal-profile",
+    "description": "Open Me Hub from the rail avatar, edit profile fields, crop and upload a new avatar and Moments cover, reset personal QR code, and view My Moments.",
+    "viewport": "desktop",
+    "seconds": 39.5,
+    "chapters": [
+      {
+        "title": "Open Me Hub",
+        "at": 0.715
+      },
+      {
+        "title": "Edit profile details",
+        "at": 4.847
+      },
+      {
+        "title": "Update profile photo",
+        "at": 11.247
+      },
+      {
+        "title": "Update Moments cover",
+        "at": 18.321
+      },
+      {
+        "title": "Personal QR Code",
+        "at": 25.461
+      },
+      {
+        "title": "My Moments",
+        "at": 33.104
+      }
+    ],
+    "width": 640,
+    "files": {
+      "preview": "personal-profile.gif",
+      "mp4": "personal-profile.mp4",
+      "frames": "personal-profile-frames.png"
+    },
+    "commit": "db1965e2a46c462ac9579bfb763ad05ae3ac0a10",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/49753683441"
+  }
+]
