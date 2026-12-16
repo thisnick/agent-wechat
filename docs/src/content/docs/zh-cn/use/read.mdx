@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
 description: 列出和搜索聊天与消息，阅读分享的文章，置顶和折叠聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈及其通知。
-sourceHash: "9f5cea31c37c"
+sourceHash: "f329082cbd5f"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -91,7 +91,7 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages?query=inv
 
 ## 阅读分享的文章 \{#read-a-shared-article}
 
-当消息中包含公众号文章（`mp.weixin.qq.com`）的链接时，你可以以 Markdown 格式阅读文章本身。使用 `wx messages list --json` 输出中的消息 ID。
+当消息中包含公众号文章（`mp.weixin.qq.com`）的链接时，你可以阅读文章本身：在应用中阅读，或通过 CLI 和 API 以 Markdown 格式获取。
 
 <Tabs syncKey="client">
 <TabItem label="App">
@@ -100,6 +100,8 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages?query=inv
 
 </TabItem>
 <TabItem label="CLI">
+
+使用 `wx messages list --json` 输出中的消息 ID。
 
 ```bash
 wx messages article MESSAGE_ID
@@ -115,7 +117,7 @@ We are open on **Saturday** from 10:00.
 ![](https://mmbiz.qpic.cn/…)
 ```
 
-添加 `--json` 后，标题、作者、公众号名称、发布时间和 Markdown 会分别作为独立字段输出。
+添加 `--json` 后，标题、作者、公众号名称、发布时间、Markdown 和可选的 `media` 列表会分别作为独立字段输出。
 
 </TabItem>
 <TabItem label="HTTP API">
@@ -124,16 +126,16 @@ We are open on **Saturday** from 10:00.
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/article"
 ```
 
-响应包含 `url`（消息中携带的链接）、`title` 和 `markdown`；页面提供时，还会包含 `author`、`accountName` 和 `publishedAt`。令牌需要 `read` 权限范围。
+响应包含 `url`（消息中携带的链接）、`title`、`markdown`，以及页面提供时的 `author`、`accountName`、`publishedAt` 和 `media`。令牌需要 `read` 权限范围。
 
 </TabItem>
 </Tabs>
 
-守护进程会以你的账号身份打开页面，与微信打开文章的方式相同，并且不运行页面中的任何脚本。文字、标题、列表、引用、代码、简单表格和链接会被保留；图片显示为图片链接；视频、音频和小程序卡片会被省略。内容不会被保存，因此每次请求都会重新获取页面。
+守护进程会以你的账号身份、与微信相同的方式打开页面，并且不运行页面中的任何脚本。文字、标题、列表、引用、代码、简单表格和链接会保留在 `markdown` 中（纯媒体页面的 `markdown` 可能为空）；可见的图片、视频或音频链接、嵌入式播放器以及仅含 ID 的媒体引用，会按文档中的顺序出现在 `media` 中。小程序卡片会被省略。内容不会被保存，因此每次请求都会重新获取页面。
 
 <Aside title="使用提示">
 - **只读取文章链接。** 不含链接的消息，或指向其他网站的链接，会返回 `article_link_required`（HTTP 409）。
-- **页面不是文章时返回 `article_unavailable`（HTTP 502）：** 文章已被删除、页面要求验证，或网站无法访问。`article_upstream_rejected` 表示微信拒绝为该账号打开此页面。
+- **页面不是文章时返回 `article_unavailable`（HTTP 502）**，并附带说明具体情况的 `reason`（例如 `timeout`、`destination_not_allowed`、`redirect_not_allowed`、`too_many_redirects`、带整数 `upstreamStatus` 的 `http_status`、`body_missing` 或 `body_empty`）。`article_upstream_rejected` 表示微信拒绝为该账号打开此页面。
 - **每次读取都会向微信请求每个页面一次**，与你在应用中点击链接时发出的请求相同。
 - **在应用中，图片会直接通过 HTTPS 从微信的图片服务器（`mmbiz.qpic.cn`、`mmbiz.qlogo.cn`）加载**，且不发送 Referer。桌面应用中其他服务器的图片，或任何无法加载的图片，会显示为可在浏览器中打开的链接。
 </Aside>
