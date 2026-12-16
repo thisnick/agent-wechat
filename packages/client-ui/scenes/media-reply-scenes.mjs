@@ -270,6 +270,58 @@ export const mediaReplyScenes = [
     },
   },
   {
+    name: "media-reply-pending",
+    route: "chat",
+    description: "Pending outgoing photo reply showing the compact pending quote preview, progress ring, and cancel action.",
+    viewports: ["desktop", "narrow"],
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
+    ready: async ({ page, expect, world }) => {
+      await expect(page.locator(`article[data-message-id="${world.booked}"]`)).toBeVisible();
+      await expect(page.getByRole("button", { name: "Attach file" })).toBeEnabled();
+    },
+    actions: async ({ page, expect, world }) => {
+      const pendingJob = {
+        id: "0",
+        accountId: ACCOUNT.id,
+        kind: "send",
+        state: "running",
+        phase: "uploading",
+        attempts: 1,
+        cancelRequested: false,
+        retryable: false,
+        reason: null,
+        assetId: null,
+        sourceId: null,
+        threadId: world.mei,
+        serverMessageId: null,
+        completedBytes: 65,
+        totalBytes: 100,
+        result: {},
+        createdAt: "1700000900",
+        updatedAt: "1700000900",
+      };
+      let capturedQuote = null;
+      await page.route(/\/v1\/accounts\/[^/]+\/sends$/, (route) => {
+        if (route.request().method() !== "POST") return route.continue();
+        capturedQuote = route.request().postDataJSON().quote ?? null;
+        return route.fulfill({ status: 202, json: pendingJob });
+      });
+      await page.route(/\/v1\/accounts\/[^/]+\/media-jobs\/0$/, (route) => route.fulfill({ json: pendingJob }));
+
+      const targetMsg = page.locator(`article[data-message-id="${world.booked}"]`);
+      await targetMsg.hover();
+      await targetMsg.getByRole("button", { name: "Reply" }).click();
+      await stageFiles(page, ["afternoon-walk.jpg"]);
+      await page.locator("button.send-btn").click();
+      await expect(page.getByRole("region", { name: "Replying to message" })).toHaveCount(0);
+      await expect(page.locator(".message.own .media-reply > .pending-quote")).toContainText("I booked the place near the station");
+      await expect(page.locator(".message.own").getByRole("button", { name: "Cancel" })).toHaveCount(1);
+      await expect(page.getByRole("progressbar", { name: "Sending" })).toHaveAttribute("aria-valuenow", "65");
+      expect(capturedQuote?.messageId).toBe(world.booked);
+    },
+  },
+  {
     name: "media-reply-interactions",
     coveredBy: "composer-media-reply",
     route: "chat",
@@ -352,11 +404,12 @@ export const mediaReplyScenes = [
       await stageFiles(page, ["afternoon-walk.jpg"]);
       await expect(page.locator("button.send-btn")).toBeEnabled();
       await page.locator("button.send-btn").click();
-      await expect(page.getByRole("region", { name: "Replying to message" })).toHaveCount(0);
       await expect(page.locator(".media-reply > .pending-quote")).toContainText("I booked the place near the station");
+      await expect(page.getByRole("region", { name: "Replying to message" })).toHaveCount(1);
       releaseSend();
       await expect.poll(() => sentBodies.filter((item) => item.kind === "image").length).toBe(1);
       expect(sentBodies[0].quote?.messageId).toBe(world.booked);
+      await expect(page.getByRole("region", { name: "Replying to message" })).toHaveCount(0);
       await expect(page.locator(".message.own .media-reply > .quote-preview")).toContainText("I booked the place near the station");
 
       // 4. Replying with a Saved sticker sends `kind: "sticker"` with `quote` and clears the reply.

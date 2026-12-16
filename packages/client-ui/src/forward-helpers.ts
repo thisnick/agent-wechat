@@ -1,4 +1,5 @@
 import { NativeApiError, type MessageForwardMode, type NativeMessage, type NativeOperation, type NativeWeChatClient } from "@agent-wechat/shared";
+import { isDefiniteAdmissionRefusal } from "./admission-errors.ts";
 import { t } from "./i18n.ts";
 import { messageSummary } from "./thread-preview.ts";
 
@@ -75,16 +76,7 @@ export function shouldResetForwardKey(error: unknown, hadOperationId: boolean): 
   if (error instanceof NativeApiError && (error.status === 404 || error.status === 410)) {
     return true;
   }
-  if (
-    !hadOperationId &&
-    error instanceof NativeApiError &&
-    error.status >= 400 &&
-    error.status < 500 &&
-    error.status !== 408 &&
-    error.status !== 429 &&
-    error.code !== "idempotency_conflict" &&
-    error.code !== "operation_in_progress"
-  ) {
+  if (!hadOperationId && isDefiniteAdmissionRefusal(error)) {
     return true;
   }
   return false;

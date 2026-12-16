@@ -36,6 +36,7 @@
 .sticker-draft > img, .sticker-draft > .sticker-unloaded { width: 60px; height: 60px; object-fit: contain; }
 .sticker-draft span { flex: 1; }
 .sticker-draft small { display: block; color: var(--danger, #ae4141); }
+.sticker-draft small.sticker-draft-note { color: var(--muted, #718075); }
 dialog.ui-dialog.sticker-modal { width: min(620px, calc(100vw - 28px)); max-height: min(720px, calc(100dvh - 40px)); overflow: auto; }
 .sticker-modal-body { padding: 22px; }
 .sticker-modal .modal-header { margin-bottom: 12px; }

@@ -140,7 +140,16 @@ export class AttachmentDrafts {
   }
 }
 
-/** Sends a staged draft as one `media_batch` set when `asSet` is checked, or individually otherwise. */
+export type AttachmentBatchSendResult = {
+  /** True when a quoted media or media-set send reached hub submission (or became uncertain). */
+  quoteSubmitted: boolean;
+};
+
+/**
+ * Sends a staged draft as one `media_batch` set when `asSet` is checked, or individually otherwise.
+ * Only consumes `reply` once a quotable carrier actually submits; if an item fails before submission,
+ * the next quotable item carries the quote instead.
+ */
 export async function sendAttachmentBatch(
   outbox: Pick<MediaOutbox, "send"> & Partial<Pick<MediaOutbox, "sendBatch">>,
   batch: {
@@ -150,20 +159,29 @@ export async function sendAttachmentBatch(
     files: readonly { file: File; kind: MediaKind }[];
   },
   reply?: PendingMediaQuote,
-) {
+  onQuoteSubmitted?: () => void,
+): Promise<AttachmentBatchSendResult> {
   const canSendSet =
     batch.asSet &&
     batch.files.every((item): item is { file: File; kind: "image" | "video" } => item.kind === "image" || item.kind === "video") &&
     batch.files.length >= MIN_MEDIA_SET_ITEMS;
   if (canSendSet && outbox.sendBatch) {
     const items = batch.files.filter((item): item is { file: File; kind: "image" | "video" } => item.kind === "image" || item.kind === "video");
-    await outbox.sendBatch(batch.thread, items, batch.quality, true, reply);
-    return;
+    const submitted = await outbox.sendBatch(batch.thread, items, batch.quality, true, reply);
+    const quoteSubmitted = Boolean(reply && submitted);
+    if (quoteSubmitted) onQuoteSubmitted?.();
+    return { quoteSubmitted };
   }
   let pendingReply = reply;
+  let quoteSubmitted = false;
   for (const item of batch.files) {
     const itemReply = pendingReply && isQuotableMediaAttachmentKind(item.kind) ? pendingReply : undefined;
-    if (itemReply) pendingReply = undefined;
-    await outbox.send(batch.thread, item.file, item.kind, batch.quality, itemReply);
+    const submitted = await outbox.send(batch.thread, item.file, item.kind, batch.quality, itemReply);
+    if (itemReply && submitted) {
+      pendingReply = undefined;
+      quoteSubmitted = true;
+      onQuoteSubmitted?.();
+    }
   }
+  return { quoteSubmitted };
 }

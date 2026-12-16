@@ -12,6 +12,7 @@ import {
   type QuoteSendReference,
   type VideoSendQuality,
 } from "@agent-wechat/shared";
+import { isDefiniteAdmissionRefusal } from "./admission-errors.ts";
 import { pause, readableError } from "./session.ts";
 import { validateAttachmentSource } from "./composer-attachments.ts";
 import { t } from "./i18n.ts";
@@ -81,20 +82,6 @@ const sentPreviewLimit = 50;
 const EMPTY_PREVIEWS: readonly (string | undefined)[] = [];
 
 const refused = (error: unknown) => error instanceof NativeApiError && !error.retryable;
-
-/** True when `POST /sends` definitively refused admission before creating a job. */
-function isDefiniteAdmissionRefusal(error: unknown): boolean {
-  return (
-    refused(error) &&
-    error instanceof NativeApiError &&
-    error.status >= 400 &&
-    error.status < 500 &&
-    error.status !== 408 &&
-    error.status !== 429 &&
-    error.code !== "idempotency_conflict" &&
-    error.code !== "operation_in_progress"
-  );
-}
 
 function messageIds(job: MediaJob): string[] {
   const ids = (job.result as { messageIds?: unknown } | null)?.messageIds;
@@ -300,8 +287,9 @@ export class MediaOutbox {
     for (const active of this.sent.values()) if (active === url) return;
     URL.revokeObjectURL(url);
   }
-  async send(threadId: string, file: FileSource, kind: MediaKind, quality: SendQuality = "normal", reply?: PendingMediaQuote): Promise<void> {
-    if (this.controller.signal.aborted) return;
+  /** Returns true when a hub send job was created (or may have been created on an uncertain error). */
+  async send(threadId: string, file: FileSource, kind: MediaKind, quality: SendQuality = "normal", reply?: PendingMediaQuote): Promise<boolean> {
+    if (this.controller.signal.aborted) return false;
     if (!threadId || !["file", "image", "video", "voice"].includes(kind)) throw new Error("Choose a conversation and attachment type.");
     if (reply && kind !== "image" && kind !== "video" && kind !== "voice") throw new Error(t("session.unsupportedQuoteSendKind"));
     validateAttachmentSource(file, kind === "voice" ? "image" : (kind as "image" | "video" | "file"));
@@ -332,7 +320,7 @@ export class MediaOutbox {
         file.type || "application/octet-stream",
         AbortSignal.any([upload.signal, this.controller.signal]),
       );
-      if (upload.signal.aborted || this.controller.signal.aborted) return;
+      if (upload.signal.aborted || this.controller.signal.aborted) return false;
       this.update(key, { sourceId: source.id, stage: "submitting" });
       submitted = true;
       const job = await this.client.sendMedia(
@@ -352,29 +340,31 @@ export class MediaOutbox {
       );
       this.accept(key, job);
       void this.watch(key);
+      return true;
     } catch (error) {
-      if (!upload.signal.aborted) {
-        const definiteRefusal = submitted && isDefiniteAdmissionRefusal(error);
-        const uncertain = submitted && !definiteRefusal;
-        this.update(key, {
-          stage: uncertain ? "checking" : "failed",
-          uncertain,
-          ...(definiteRefusal ? { sourceId: undefined } : {}),
-          error: readableError(error),
-        });
-      }
+      if (upload.signal.aborted) return false;
+      const definiteRefusal = submitted && isDefiniteAdmissionRefusal(error);
+      const uncertain = submitted && !definiteRefusal;
+      this.update(key, {
+        stage: uncertain ? "checking" : "failed",
+        uncertain,
+        ...(definiteRefusal ? { sourceId: undefined } : {}),
+        error: readableError(error),
+      });
+      return uncertain;
     } finally {
       this.uploads.delete(key);
     }
   }
+  /** Returns true when a hub batch send job was created (or may have been created on an uncertain error). */
   async sendBatch(
     threadId: string,
     items: readonly { file: FileSource; kind: "image" | "video" }[],
     quality: SendQuality = "normal",
     asSet = true,
     reply?: PendingMediaQuote,
-  ): Promise<void> {
-    if (this.controller.signal.aborted) return;
+  ): Promise<boolean> {
+    if (this.controller.signal.aborted) return false;
     const minItems = asSet ? 3 : 2;
     if (!threadId || items.length < minItems || items.length > 99) {
       throw new Error("Choose a conversation and valid photo/video set.");
@@ -427,7 +417,7 @@ export class MediaOutbox {
           file.type || "application/octet-stream",
           AbortSignal.any([upload.signal, this.controller.signal]),
         );
-        if (upload.signal.aborted || this.controller.signal.aborted) return;
+        if (upload.signal.aborted || this.controller.signal.aborted) return false;
         updatedItems[index] = { ...updatedItems[index], sourceId: source.id };
         requestItems.push({
           kind,
@@ -456,17 +446,18 @@ export class MediaOutbox {
       );
       this.accept(key, job);
       void this.watch(key);
+      return true;
     } catch (error) {
-      if (!upload.signal.aborted) {
-        const definiteRefusal = submitted && isDefiniteAdmissionRefusal(error);
-        const uncertain = submitted && !definiteRefusal;
-        this.update(key, {
-          stage: uncertain ? "checking" : "failed",
-          uncertain,
-          ...(definiteRefusal ? { sourceId: undefined } : {}),
-          error: readableError(error),
-        });
-      }
+      if (upload.signal.aborted) return false;
+      const definiteRefusal = submitted && isDefiniteAdmissionRefusal(error);
+      const uncertain = submitted && !definiteRefusal;
+      this.update(key, {
+        stage: uncertain ? "checking" : "failed",
+        uncertain,
+        ...(definiteRefusal ? { sourceId: undefined } : {}),
+        error: readableError(error),
+      });
+      return uncertain;
     } finally {
       this.uploads.delete(key);
     }

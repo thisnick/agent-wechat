@@ -1001,8 +1001,10 @@ test("definite 4xx quote admission refusals mark media and batch sends failed wi
     },
   };
   const outbox = new MediaOutbox(client, "a", saved);
-  await outbox.send("mei", new File(["pic"], "pic.png", { type: "image/png" }), "image", "normal", { quote, preview });
-  await outbox.sendBatch("mei", batchMediaItems(), "normal", true, { quote, preview });
+  const singleSubmitted = await outbox.send("mei", new File(["pic"], "pic.png", { type: "image/png" }), "image", "normal", { quote, preview });
+  const batchSubmitted = await outbox.sendBatch("mei", batchMediaItems(), "normal", true, { quote, preview });
+  assert.equal(singleSubmitted, false, "definite 4xx refusal reports not submitted");
+  assert.equal(batchSubmitted, false, "definite 4xx batch refusal reports not submitted");
 
   const items = outbox.snapshot();
   assert.equal(items.length, 2);

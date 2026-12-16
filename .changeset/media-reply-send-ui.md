@@ -1,4 +1,5 @@
 ---
+"@agent-wechat/client-ui": minor
 "@agent-wechat/desktop": minor
 "@agent-wechat/cli": patch
 ---

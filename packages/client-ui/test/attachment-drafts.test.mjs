@@ -307,3 +307,136 @@ test("sendAttachmentBatch attaches quote only to the first media item or to a me
   assert.equal(singleRequests[3].kind, "voice");
   assert.deepEqual(singleRequests[3].quote, quote);
 });
+
+test("sendAttachmentBatch hands the quote to the next quotable item on pre-submission failure and preserves reply when none submit", async (t) => {
+  const quote = { messageId: "msg-2", serverId: "9000000000000000202" };
+  const preview = {
+    id: "msg-2",
+    senderId: "sim_mei",
+    senderName: "Mei Chen",
+    direction: "incoming",
+    type: WECHAT_MESSAGE_TYPE.TEXT,
+    text: "Original",
+    createdAt: "1700000100",
+  };
+  const reply = { quote, preview };
+
+  // 1. Item-by-item: photo 1 fails upload before submission -> photo 2 carries the quote and clears the reply once submitted.
+  let uploads = 0;
+  const sentRequests = [];
+  const outbox = new MediaOutbox(
+    {
+      upload: async (_account, _bytes, name) => {
+        uploads += 1;
+        if (name === "fail-1.png") throw new Error("upload interrupted");
+        return { id: `src-${uploads}` };
+      },
+      sendMedia: async (_account, request) => {
+        sentRequests.push(request);
+        return { id: `job-${sentRequests.length}`, accountId: "a", kind: "send", state: "accepted", phase: "completed", result: {} };
+      },
+      sendMediaBatch: async (_account, request) => {
+        sentRequests.push(request);
+        return {
+          id: "job-batch-ok",
+          accountId: "a",
+          kind: "send_batch",
+          state: "accepted",
+          phase: "completed",
+          result: { messageIds: ["m1", "m2", "m3"], mediaGroup: { id: "g-ok", count: 3 }, items: [] },
+        };
+      },
+    },
+    "a",
+    { read: () => [], write() {} },
+  );
+  t.after(() => outbox.close());
+
+  let clearedCount = 0;
+  const fallbackResult = await sendAttachmentBatch(
+    outbox,
+    {
+      thread: "mei",
+      quality: "normal",
+      asSet: false,
+      files: [
+        { file: file("fail-1.png", "image/png"), kind: "image" },
+        { file: file("ok-2.png", "image/png"), kind: "image" },
+        { file: file("ok-3.png", "image/png"), kind: "image" },
+      ],
+    },
+    reply,
+    () => {
+      clearedCount += 1;
+    },
+  );
+  assert.equal(fallbackResult.quoteSubmitted, true);
+  assert.equal(clearedCount, 1);
+  assert.equal(sentRequests.length, 2);
+  assert.deepEqual(sentRequests[0].quote, quote, "second photo receives the quote after first upload failed");
+  assert.equal("quote" in sentRequests[1], false, "third photo does not repeat the quote");
+
+  // 2. Item-by-item: all items fail before submission -> reply is not cleared.
+  let clearedNone = 0;
+  const noneResult = await sendAttachmentBatch(
+    outbox,
+    {
+      thread: "mei",
+      quality: "normal",
+      asSet: false,
+      files: [
+        { file: file("fail-1.png", "image/png"), kind: "image" },
+        { file: file("fail-1.png", "image/png"), kind: "image" },
+      ],
+    },
+    reply,
+    () => {
+      clearedNone += 1;
+    },
+  );
+  assert.equal(noneResult.quoteSubmitted, false);
+  assert.equal(clearedNone, 0);
+
+  // 3. Batch (`asSet: true`): upload fails before submission -> reply is not cleared.
+  let clearedSet = 0;
+  const setResult = await sendAttachmentBatch(
+    outbox,
+    {
+      thread: "mei",
+      quality: "normal",
+      asSet: true,
+      files: [
+        { file: file("ok-a.png", "image/png"), kind: "image" },
+        { file: file("fail-1.png", "image/png"), kind: "image" },
+        { file: file("ok-c.png", "image/png"), kind: "image" },
+      ],
+    },
+    reply,
+    () => {
+      clearedSet += 1;
+    },
+  );
+  assert.equal(setResult.quoteSubmitted, false);
+  assert.equal(clearedSet, 0);
+
+  let clearedSetOk = 0;
+  const setOkResult = await sendAttachmentBatch(
+    outbox,
+    {
+      thread: "mei",
+      quality: "normal",
+      asSet: true,
+      files: [
+        { file: file("ok-a.png", "image/png"), kind: "image" },
+        { file: file("ok-b.png", "image/png"), kind: "image" },
+        { file: file("ok-c.png", "image/png"), kind: "image" },
+      ],
+    },
+    reply,
+    () => {
+      clearedSetOk += 1;
+    },
+  );
+  assert.equal(setOkResult.quoteSubmitted, true);
+  assert.equal(clearedSetOk, 1);
+});

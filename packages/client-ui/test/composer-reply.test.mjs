@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { NativeApiError, WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE } from "@agent-wechat/shared";
+import { isDefiniteAdmissionRefusal } from "../src/admission-errors.ts";
 import {
   buildMediaQuote,
   canQuoteMediaCapability,
@@ -8,8 +9,8 @@ import {
   clearCachedReplyQuote,
   isQuotableMediaAttachmentKind,
   planComposerReply,
-  resolveStickerAttemptQuote,
   shouldResetStickerSendKey,
+  stickerAttemptQuoteMismatch,
 } from "../src/composer-reply.ts";
 import { HubSession, readableError } from "../src/session.ts";
 
@@ -39,7 +40,7 @@ test("composer reply routes photo, video, voice, and sticker replies without tex
         hasContactCard: false,
         ...capsBoth,
       }),
-      { carrier: "media", blocked: false, helpText: null },
+      { carrier: "media", blocked: false, helpText: null, stickerMismatch: null },
     );
   }
 
@@ -66,7 +67,7 @@ test("composer reply routes photo, video, voice, and sticker replies without tex
       hasContactCard: false,
       ...capsBoth,
     }),
-    { carrier: "sticker", blocked: false, helpText: null },
+    { carrier: "sticker", blocked: false, helpText: null, stickerMismatch: null },
   );
 
   // With text, text keeps carrying the quote and attachments/stickers go separately.
@@ -79,7 +80,7 @@ test("composer reply routes photo, video, voice, and sticker replies without tex
       hasContactCard: false,
       ...capsBoth,
     }),
-    { carrier: "text", blocked: false, helpText: null },
+    { carrier: "text", blocked: false, helpText: null, stickerMismatch: null },
   );
 });
 
@@ -145,7 +146,7 @@ test("composer reply blocks files, contact cards, and older hubs without text an
       hasContactCard: false,
       ...capsOld,
     }),
-    { carrier: "none", blocked: false, helpText: null },
+    { carrier: "none", blocked: false, helpText: null, stickerMismatch: null },
   );
 });
 
@@ -188,14 +189,109 @@ test("buildMediaQuote and clearCachedReplyQuote preserve target attribution and 
   assert.deepEqual(saved.get("acc:sim_mei"), { text: "Keep this draft" });
 });
 
-test("sticker retry keeps bound quote on uncertain failures and rotates key on definite 4xx refusals", () => {
+test("sticker retry blocks when composer reply disagrees with bound attempt and resets key only on definite 4xx", () => {
   const quoteA = { messageId: "msg-a", serverId: "1001" };
   const quoteB = { messageId: "msg-b", serverId: "1002" };
-  assert.deepEqual(resolveStickerAttemptQuote({}, quoteA), quoteA);
-  assert.deepEqual(resolveStickerAttemptQuote({ attemptedQuote: quoteA }, quoteB), quoteA, "retry preserves original quote");
-  assert.deepEqual(resolveStickerAttemptQuote({ attemptedQuote: quoteA }, undefined), quoteA, "retry preserves original quote even if reply cleared");
-  assert.equal(resolveStickerAttemptQuote({ attemptedQuote: null }, quoteB), undefined, "retry of unquoted attempt stays unquoted");
+  const boundToA = { attemptedQuote: quoteA, attemptedQuoteLabel: "Mei Chen" };
+  const boundUnquoted = { attemptedQuote: null };
 
+  // Matching retry target is allowed cleanly.
+  assert.equal(stickerAttemptQuoteMismatch({}, quoteA), null);
+  assert.equal(stickerAttemptQuoteMismatch(boundToA, quoteA), null);
+  assert.equal(stickerAttemptQuoteMismatch(boundUnquoted, undefined), null);
+  assert.deepEqual(
+    planComposerReply({
+      hasReply: true,
+      hasText: false,
+      files: [],
+      hasSticker: true,
+      hasContactCard: false,
+      replyQuote: quoteA,
+      stickerAttempt: boundToA,
+      ...capsBoth,
+    }),
+    { carrier: "sticker", blocked: false, helpText: null, stickerMismatch: null },
+  );
+
+  // Switching reply to B after an uncertain attempt bound to A blocks sending and explains why.
+  const switched = planComposerReply({
+    hasReply: true,
+    hasText: false,
+    files: [],
+    hasSticker: true,
+    hasContactCard: false,
+    replyQuote: quoteB,
+    stickerAttempt: boundToA,
+    ...capsBoth,
+  });
+  assert.equal(switched.blocked, true);
+  assert.equal(switched.carrier, "none");
+  assert.match(switched.stickerMismatch, /already tried as a reply to Mei Chen/i);
+
+  // Clearing the reply or typing text after a bound quoted attempt also blocks sending.
+  const cleared = planComposerReply({
+    hasReply: false,
+    hasText: false,
+    files: [],
+    hasSticker: true,
+    hasContactCard: false,
+    replyQuote: undefined,
+    stickerAttempt: boundToA,
+    ...capsBoth,
+  });
+  assert.equal(cleared.blocked, true);
+  assert.match(cleared.stickerMismatch, /already tried as a reply to Mei Chen/i);
+
+  const withText = planComposerReply({
+    hasReply: true,
+    hasText: true,
+    files: [],
+    hasSticker: true,
+    hasContactCard: false,
+    replyQuote: quoteA,
+    stickerAttempt: boundToA,
+    ...capsBoth,
+  });
+  assert.equal(withText.blocked, true);
+  assert.match(withText.stickerMismatch, /already tried as a reply to Mei Chen/i);
+
+  // Starting unquoted (bound to null) and then selecting a reply without text blocks sending.
+  const addedReply = planComposerReply({
+    hasReply: true,
+    hasText: false,
+    files: [],
+    hasSticker: true,
+    hasContactCard: false,
+    replyQuote: quoteB,
+    stickerAttempt: boundUnquoted,
+    ...capsBoth,
+  });
+  assert.equal(addedReply.blocked, true);
+  assert.match(addedReply.stickerMismatch, /already tried without a reply/i);
+
+  // Starting unquoted and typing text with a reply allows text to carry the quote while the sticker retries unquoted.
+  const unquotedWithText = planComposerReply({
+    hasReply: true,
+    hasText: true,
+    files: [],
+    hasSticker: true,
+    hasContactCard: false,
+    replyQuote: quoteB,
+    stickerAttempt: boundUnquoted,
+    ...capsBoth,
+  });
+  assert.equal(unquotedWithText.blocked, false);
+  assert.equal(unquotedWithText.carrier, "text");
+  assert.equal(unquotedWithText.stickerMismatch, null);
+
+  // Shared definite admission refusal helper and sticker key reset rules.
+  assert.equal(isDefiniteAdmissionRefusal(new NativeApiError(409, "message_recalled", false)), true);
+  assert.equal(isDefiniteAdmissionRefusal(new NativeApiError(408, "request_timeout", false)), false);
+  assert.equal(isDefiniteAdmissionRefusal(new NativeApiError(429, "rate_limited", false)), false);
+  assert.equal(isDefiniteAdmissionRefusal(new NativeApiError(409, "idempotency_conflict", false)), false);
+  assert.equal(isDefiniteAdmissionRefusal(new NativeApiError(409, "operation_in_progress", false)), false);
+  assert.equal(isDefiniteAdmissionRefusal(new NativeApiError(400, "bad_request", true)), false);
+  assert.equal(isDefiniteAdmissionRefusal(new NativeApiError(500, "internal_error", false)), false);
   assert.equal(shouldResetStickerSendKey(new NativeApiError(409, "message_recalled", false), false), true);
   assert.equal(shouldResetStickerSendKey(new NativeApiError(409, "idempotency_conflict", false), false), false);
   assert.equal(shouldResetStickerSendKey(new NativeApiError(409, "message_recalled", false), true), false);

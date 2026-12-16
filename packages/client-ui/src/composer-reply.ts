@@ -1,4 +1,5 @@
-import { NativeApiError, type MediaKind, type NativeMessage, type QuoteSendReference } from "@agent-wechat/shared";
+import type { MediaKind, NativeMessage, QuoteSendReference } from "@agent-wechat/shared";
+import { isDefiniteAdmissionRefusal } from "./admission-errors.ts";
 import type { BrowserCache } from "./browser-cache.ts";
 import { t } from "./i18n.ts";
 import type { PendingMediaQuote } from "./media-outbox.ts";
@@ -12,12 +13,19 @@ export function isQuotableMediaAttachmentKind(kind: MediaKind): boolean {
   return kind === "image" || kind === "video" || kind === "voice";
 }
 
+export type StickerAttemptBinding = {
+  attemptedQuote?: QuoteSendReference | null;
+  attemptedQuoteLabel?: string;
+};
+
 export type ComposerReplyPlan = {
   carrier: ComposerQuoteCarrier;
-  /** True when the active reply prevents sending the current draft as-is. */
+  /** True when the active reply or bound sticker retry prevents sending the current draft as-is. */
   blocked: boolean;
   /** Localized help text explaining why text is required or how the reply attaches. */
   helpText: string | null;
+  /** Localized notice shown on the staged sticker when its bound retry quote differs from the composer. */
+  stickerMismatch: string | null;
 };
 
 export function canQuoteTextCapability(capabilities: Record<string, unknown>): boolean {
@@ -29,15 +37,23 @@ export function canQuoteMediaCapability(capabilities: Record<string, unknown>): 
 }
 
 /**
- * Decide which composer payload carries an active reply, whether sending is blocked,
- * and which composer help text (if any) to display.
- *
- * - With text, text carries the quote and attachments/stickers send separately.
- * - Without text, photos, videos, voice notes, or a staged sticker carry the quote when the hub
- *   advertises `quotedMediaSend`.
- * - Plain files and contact cards cannot carry a quote and still require text.
+ * Returns a localized blocking message when a sticker draft already attempted submission on its
+ * idempotency key with a different quote binding (including unquoted vs. quoted) than the composer
+ * would send now.
  */
-export function planComposerReply({
+export function stickerAttemptQuoteMismatch(draft: StickerAttemptBinding | undefined, intendedQuote: QuoteSendReference | undefined): string | null {
+  if (!draft || draft.attemptedQuote === undefined) return null;
+  const bound = draft.attemptedQuote;
+  if (bound === null) {
+    return intendedQuote ? t("stickers.boundUnquotedMismatch") : null;
+  }
+  if (intendedQuote && bound.messageId === intendedQuote.messageId && bound.serverId === intendedQuote.serverId) {
+    return null;
+  }
+  return draft.attemptedQuoteLabel ? t("stickers.boundReplyMismatch", { target: draft.attemptedQuoteLabel }) : t("stickers.boundReplyMismatchFallback");
+}
+
+function baseComposerReplyPlan({
   hasReply,
   hasText,
   files,
@@ -53,7 +69,7 @@ export function planComposerReply({
   hasContactCard: boolean;
   quotedTextSend: boolean;
   quotedMediaSend: boolean;
-}): ComposerReplyPlan {
+}): Omit<ComposerReplyPlan, "stickerMismatch"> {
   if (!hasReply) return { carrier: "none", blocked: false, helpText: null };
   if (hasText) {
     return quotedTextSend ? { carrier: "text", blocked: false, helpText: null } : { carrier: "none", blocked: true, helpText: null };
@@ -89,11 +105,58 @@ export function planComposerReply({
   return { carrier: "none", blocked: true, helpText: null };
 }
 
+/**
+ * Decide which composer payload carries an active reply, whether sending is blocked,
+ * and which composer help text (if any) to display.
+ *
+ * - With text, text carries the quote and attachments/stickers send separately.
+ * - Without text, photos, videos, voice notes, or a staged sticker carry the quote when the hub
+ *   advertises `quotedMediaSend`.
+ * - Plain files and contact cards cannot carry a quote and still require text.
+ * - If a staged sticker already attempted submission on its key with a different quote binding,
+ *   sending is blocked until the composer matches or the user removes the sticker draft.
+ */
+export function planComposerReply({
+  hasReply,
+  hasText,
+  files,
+  hasSticker,
+  hasContactCard,
+  quotedTextSend,
+  quotedMediaSend,
+  replyQuote,
+  stickerAttempt,
+}: {
+  hasReply: boolean;
+  hasText: boolean;
+  files: readonly { kind: MediaKind }[];
+  hasSticker: boolean;
+  hasContactCard: boolean;
+  quotedTextSend: boolean;
+  quotedMediaSend: boolean;
+  replyQuote?: QuoteSendReference;
+  stickerAttempt?: StickerAttemptBinding;
+}): ComposerReplyPlan {
+  const base = baseComposerReplyPlan({ hasReply, hasText, files, hasSticker, hasContactCard, quotedTextSend, quotedMediaSend });
+  const intendedStickerQuote = base.carrier === "sticker" ? replyQuote : undefined;
+  const stickerMismatch = hasSticker ? stickerAttemptQuoteMismatch(stickerAttempt, intendedStickerQuote) : null;
+  if (stickerMismatch) {
+    return { carrier: "none", blocked: true, helpText: null, stickerMismatch };
+  }
+  return { ...base, stickerMismatch: null };
+}
+
+/** Format a compact sender label for a quoted reply target. */
+export function replyTargetLabel(reply: NativeMessage | undefined, name: (id: string) => string): string | undefined {
+  if (!reply) return undefined;
+  return reply.direction === "outgoing" ? t("main.you") : name(reply.senderId || reply.threadId);
+}
+
 /** Build the quote reference and local preview payload for a pending media reply. */
 export function buildMediaQuote(reply: NativeMessage | undefined, name: (id: string) => string): PendingMediaQuote | undefined {
   if (!reply?.serverId) return undefined;
   const quote: QuoteSendReference = { messageId: reply.id, serverId: reply.serverId };
-  const sender = reply.direction === "outgoing" ? t("main.you") : name(reply.senderId || reply.threadId);
+  const sender = replyTargetLabel(reply, name) ?? t("main.you");
   return { quote, preview: pendingQuotePreview(reply, sender) };
 }
 
@@ -111,25 +174,7 @@ export function clearCachedReplyQuote(cache: Pick<BrowserCache, "readState" | "w
 
 /** True when a sticker send failed definitively before creating a hub job and may rotate its key. */
 export function shouldResetStickerSendKey(error: unknown, hadJobId: boolean): boolean {
-  return (
-    !hadJobId &&
-    error instanceof NativeApiError &&
-    error.status >= 400 &&
-    error.status < 500 &&
-    error.status !== 408 &&
-    error.status !== 429 &&
-    error.code !== "idempotency_conflict" &&
-    error.code !== "operation_in_progress"
-  );
-}
-
-/**
- * Resolve the quote reference bound to a sticker send attempt. Once an attempt begins on a draft
- * key, retries reuse its original quote (or `null` for unquoted) so the request body matches the
- * idempotency key hash and clears only the message actually replied to.
- */
-export function resolveStickerAttemptQuote(draft: { attemptedQuote?: QuoteSendReference | null }, quote?: QuoteSendReference): QuoteSendReference | undefined {
-  return draft.attemptedQuote !== undefined ? (draft.attemptedQuote ?? undefined) : quote;
+  return !hadJobId && isDefiniteAdmissionRefusal(error);
 }
 
 export type StickerSendOutcome = {

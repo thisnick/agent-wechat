@@ -103,6 +103,7 @@ export function ChatComposer({
   mentionProblems: Record<string, boolean>;
   setMentionProblems: Dispatch<SetStateAction<Record<string, boolean>>>;
 }) {
+  const replyQuote = reply?.serverId ? { messageId: reply.id, serverId: reply.serverId } : undefined;
   const replyPlan = planComposerReply({
     hasReply: !!reply,
     hasText: !!draft.trim(),
@@ -111,6 +112,8 @@ export function ChatComposer({
     hasContactCard: !!contactCardDraft,
     quotedTextSend: canQuoteTextCapability(state.capabilities),
     quotedMediaSend: canQuoteMediaCapability(state.capabilities),
+    replyQuote,
+    stickerAttempt: stickerDraft,
   });
   return (
     <div className="composer-wrap">
@@ -127,7 +130,13 @@ export function ChatComposer({
       ) : (
         <div className="composer" ref={composerInput}>
           {state.account && stickerDraft && (
-            <StickerDraftPreview connection={connection} account={state.account} draft={stickerDraft} remove={() => putSticker(draftKey)} />
+            <StickerDraftPreview
+              connection={connection}
+              account={state.account}
+              draft={stickerDraft}
+              mismatch={replyPlan.stickerMismatch}
+              remove={() => putSticker(draftKey)}
+            />
           )}
           {state.account && contactCardDraft && (
             <ContactCardDraftPreview connection={connection} account={state.account} draft={contactCardDraft} remove={() => putContactCard(draftKey)} />

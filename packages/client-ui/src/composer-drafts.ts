@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { QuoteSendReference } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
-import { resolveStickerAttemptQuote, shouldResetStickerSendKey, type StickerSendOutcome } from "./composer-reply.ts";
+import { shouldResetStickerSendKey, stickerAttemptQuoteMismatch, type StickerSendOutcome } from "./composer-reply.ts";
 import { readableError, type HubSession } from "./session.ts";
 import { waitStickerJob, type StickerDraft } from "./stickers.tsx";
 import { waitContactCardSend } from "./contact-cards.tsx";
@@ -27,25 +27,33 @@ export function useStickerDrafts(session: HubSession) {
     conversation: string,
     draft: StickerDraft,
     quote?: QuoteSendReference,
+    quoteLabel?: string,
   ): Promise<StickerSendOutcome> {
     if (stickerDraftsNow.current[target]?.key !== draft.key || stickerDraftsNow.current[target]?.busy) return { sent: false };
-    const effectiveQuote = resolveStickerAttemptQuote(draft, quote);
+    const mismatch = stickerAttemptQuoteMismatch(draft, quote);
+    if (mismatch) {
+      putSticker(target, { ...draft, busy: false, error: mismatch });
+      return { sent: false };
+    }
     const boundQuote: QuoteSendReference | null = draft.attemptedQuote !== undefined ? draft.attemptedQuote : (quote ?? null);
-    putSticker(target, { ...draft, attemptedQuote: boundQuote, busy: true, error: undefined });
+    const boundLabel = draft.attemptedQuote !== undefined ? draft.attemptedQuoteLabel : quote ? quoteLabel : undefined;
+    putSticker(target, { ...draft, attemptedQuote: boundQuote, attemptedQuoteLabel: boundLabel, busy: true, error: undefined });
     let hadJobId = !!draft.jobId;
     try {
       const job = draft.jobId
         ? await session.client.job(account, draft.jobId)
         : await session.client.sendSticker(
             account,
-            { kind: "sticker", threadId: conversation, source: draft.source, ...(effectiveQuote ? { quote: effectiveQuote } : {}) },
+            { kind: "sticker", threadId: conversation, source: draft.source, ...(boundQuote ? { quote: boundQuote } : {}) },
             draft.key,
           );
       hadJobId = true;
-      if (stickerDraftsNow.current[target]?.key === draft.key) putSticker(target, { ...draft, attemptedQuote: boundQuote, busy: true, jobId: job.id });
+      if (stickerDraftsNow.current[target]?.key === draft.key) {
+        putSticker(target, { ...draft, attemptedQuote: boundQuote, attemptedQuoteLabel: boundLabel, busy: true, jobId: job.id });
+      }
       await waitStickerJob(session.client, account, job);
       if (stickerDraftsNow.current[target]?.key === draft.key) putSticker(target);
-      return { sent: true, quotedMessageId: effectiveQuote?.messageId };
+      return { sent: true, quotedMessageId: boundQuote?.messageId };
     } catch (error) {
       const current = stickerDraftsNow.current[target];
       if (current?.key === draft.key) {
@@ -55,11 +63,12 @@ export function useStickerDrafts(session: HubSession) {
             key: crypto.randomUUID(),
             jobId: undefined,
             attemptedQuote: undefined,
+            attemptedQuoteLabel: undefined,
             busy: false,
             error: readableError(error),
           });
         } else {
-          putSticker(target, { ...current, attemptedQuote: boundQuote, busy: false, error: readableError(error) });
+          putSticker(target, { ...current, attemptedQuote: boundQuote, attemptedQuoteLabel: boundLabel, busy: false, error: readableError(error) });
         }
       }
       return { sent: false };
