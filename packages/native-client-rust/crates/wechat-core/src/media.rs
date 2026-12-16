@@ -471,7 +471,7 @@ fn initialize_file_upload_ids(plan: &mut SendPlan, source_bytes: usize) -> Resul
 /// ID prefix of the stored previews earlier versions kept as uploads. Previews
 /// are now decoded on request; maintenance deletes these rows.
 const WXGF_PREVIEW_PREFIX: &str = "wxgf-preview-v1_";
-fn media_request_hash(
+pub(crate) fn media_request_hash(
     request: &MediaSendRequest,
     primary: &str,
     standard: Option<&str>,

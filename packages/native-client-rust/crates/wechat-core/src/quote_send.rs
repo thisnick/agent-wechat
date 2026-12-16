@@ -6,36 +6,68 @@ use ts_rs::TS;
 use wechat_error::codes;
 use wechat_profile::{ListQuery, Message};
 
-/// Identifies the saved message that a text, image, video, media-batch or sticker reply quotes.
-/// The daemon reads the original itself, so callers never supply its content.
+/// Identifies the saved message that a text, image, video, voice, media-batch or sticker reply
+/// quotes, by its stored `messageId`, its `serverId`, or both. Supplying both adds a cross-check
+/// that the saved message still has that server ID. The daemon reads the original itself, so
+/// callers never supply its content.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QuoteSendReference {
-    /// ID of the saved message to quote, copied from `id` on the message.
-    pub message_id: String,
-    /// The quoted message's `serverId`, copied as a string. The request is refused if it does not
-    /// match the saved message.
-    pub server_id: String,
+    /// ID of the saved message to quote, copied from `id` on the message. Optional when
+    /// `serverId` is given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub message_id: Option<String>,
+    /// Exact server ID of the quoted message, copied as a string from `serverId`. Optional when
+    /// `messageId` is given; when both are given, the request is refused if they do not match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub server_id: Option<String>,
 }
+
+fn parse_quote_server_id(server_id: &str) -> Result<u64> {
+    let value = server_id
+        .parse::<u64>()
+        .context(codes::INVALID_QUOTE_REFERENCE)?;
+    ensure!(
+        value > 0 && value.to_string() == server_id,
+        codes::INVALID_QUOTE_REFERENCE
+    );
+    Ok(value)
+}
+
 impl QuoteSendReference {
     pub(crate) fn validate(&self) -> Result<()> {
-        let value = self
-            .server_id
-            .parse::<u64>()
-            .context(codes::INVALID_QUOTE_REFERENCE)?;
         ensure!(
-            value > 0 && value.to_string() == self.server_id,
+            self.message_id.is_some() || self.server_id.is_some(),
             codes::INVALID_QUOTE_REFERENCE
         );
-        source_message_id(&self.message_id).context(codes::INVALID_QUOTE_REFERENCE)?;
+        if let Some(server_id) = &self.server_id {
+            parse_quote_server_id(server_id)?;
+        }
+        if let Some(message_id) = &self.message_id {
+            source_message_id(message_id).context(codes::INVALID_QUOTE_REFERENCE)?;
+        }
         Ok(())
     }
 }
 #[derive(Serialize, Deserialize)]
 pub(crate) struct ResolvedQuote {
+    /// Both IDs of the resolved original message, so older daemons can always deserialize this
+    /// record and `perform_send` always cross-checks both IDs before submission.
     pub target: QuoteSendReference,
+    /// The caller's original reference when only one ID was supplied, kept for idempotency replay
+    /// comparison. Omitted when both IDs were supplied so sealed payloads stay byte-identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested: Option<QuoteSendReference>,
     /// Generated once at admission; replay and local repair reuse these bytes.
     pub xml: String,
+}
+impl ResolvedQuote {
+    /// The quote reference supplied by the caller, for idempotency replay checks.
+    pub(crate) fn request(&self) -> &QuoteSendReference {
+        self.requested.as_ref().unwrap_or(&self.target)
+    }
 }
 // A quote copies an owned descriptor; it does not require a supported/downloadable
 // source URL. Keep alternative/expired representations available for references.
@@ -325,6 +357,11 @@ fn source_content(message: &Message) -> Result<String> {
     );
     Ok(raw_content.into())
 }
+/// The name of `chat`'s message table in its message shard.
+fn message_table(chat: &str) -> String {
+    use md5::Digest;
+    format!("Msg_{:x}", md5::Md5::digest(chat.as_bytes()))
+}
 impl Core {
     pub(crate) fn quote_target(
         &self,
@@ -335,27 +372,57 @@ impl Core {
         reference.validate()?;
         let reader = self.profile_reader(account)?;
         let own = self.profile_username(account)?;
-        let original = reader
-            .message(&source_message_id(&reference.message_id)?, own.as_deref())
+        let original = match (&reference.message_id, &reference.server_id) {
+            (Some(message_id), expected_server_id) => {
+                let mut original = reader
+                    .message(&source_message_id(message_id)?, own.as_deref())
+                    .context(codes::QUOTE_TARGET_UNAVAILABLE)?;
+                // A chat's message table is named after its hash, which proves the peer when
+                // neither the contact list nor the shard's Name2Id still has the chat's label,
+                // as `messages_by_server_id` already accepts for `serverId`-only references.
+                if original.peer.is_none() && original.id.table == message_table(thread) {
+                    original.peer = Some(thread.into());
+                }
+                ensure!(
+                    original.peer.as_deref() == Some(thread),
+                    codes::QUOTE_TARGET_MISMATCH
+                );
+                let server_id = match expected_server_id {
+                    Some(expected) => {
+                        ensure!(
+                            original.server_message_id.as_deref() == Some(expected.as_str()),
+                            codes::QUOTE_TARGET_MISMATCH
+                        );
+                        expected.as_str()
+                    }
+                    None => original
+                        .server_message_id
+                        .as_deref()
+                        .filter(|id| parse_quote_server_id(id).is_ok())
+                        .context(codes::QUOTE_TARGET_UNAVAILABLE)?,
+                };
+                let matches = reader.messages_by_server_id(thread, server_id, own.as_deref())?;
+                ensure!(
+                    matches.len() == 1 && matches[0].id == original.id,
+                    codes::QUOTE_TARGET_AMBIGUOUS
+                );
+                original
+            }
+            (None, Some(server_id)) => {
+                let mut matches =
+                    reader.messages_by_server_id(thread, server_id, own.as_deref())?;
+                ensure!(matches.len() <= 1, codes::QUOTE_TARGET_AMBIGUOUS);
+                matches.pop().context(codes::QUOTE_TARGET_UNAVAILABLE)?
+            }
+            (None, None) => bail!(codes::INVALID_QUOTE_REFERENCE),
+        };
+        let server_id = original
+            .server_message_id
+            .as_deref()
+            .filter(|id| parse_quote_server_id(id).is_ok())
             .context(codes::QUOTE_TARGET_UNAVAILABLE)?;
         ensure!(
-            original.peer.as_deref() == Some(thread)
-                && original.server_message_id.as_deref() == Some(reference.server_id.as_str()),
-            codes::QUOTE_TARGET_MISMATCH
-        );
-        let matches = reader.messages_by_server_id(thread, &reference.server_id, own.as_deref())?;
-        ensure!(
-            matches.len() == 1 && matches[0].id == original.id,
-            codes::QUOTE_TARGET_AMBIGUOUS
-        );
-        ensure!(
-            !self.quote_is_recalled(
-                account,
-                thread,
-                &reference.server_id,
-                &reader,
-                own.as_deref()
-            )?,
+            !self.quote_is_recalled(account, thread, server_id, &reader, own.as_deref())?,
             codes::MESSAGE_RECALLED
         );
         Ok(original)
@@ -369,6 +436,10 @@ impl Core {
         own: &str,
     ) -> Result<ResolvedQuote> {
         let original = self.quote_target(account, thread, target)?;
+        let server_id = original
+            .server_message_id
+            .as_deref()
+            .context(codes::QUOTE_TARGET_UNAVAILABLE)?;
         ensure!(
             !original
                 .source
@@ -410,7 +481,7 @@ impl Core {
         );
         let reference = wechat_protocol::quote_send::QuoteReference {
             message_type: i32::try_from(original.message_type)?,
-            server_id: target.server_id.clone(),
+            server_id: server_id.into(),
             from_user: if original.outgoing == Some(true) {
                 own.into()
             } else if thread.ends_with("@chatroom") {
@@ -425,8 +496,18 @@ impl Core {
                 .context(codes::QUOTE_CONTENT_UNAVAILABLE)?,
             msg_source: source,
         };
+        let resolved_target = QuoteSendReference {
+            message_id: Some(match &target.message_id {
+                Some(id) => id.clone(),
+                None => crate::message_id(&original.id)?,
+            }),
+            server_id: Some(server_id.into()),
+        };
+        let requested =
+            (target.message_id.is_none() || target.server_id.is_none()).then(|| target.clone());
         Ok(ResolvedQuote {
-            target: target.clone(),
+            target: resolved_target,
+            requested,
             xml: wechat_protocol::quote_send::quote_xml(own, text, &reference)?,
         })
     }
@@ -447,10 +528,11 @@ impl Core {
                     .is_some_and(|s| s.contains("announcement@all")),
             codes::UNSUPPORTED_QUOTE_TYPE
         );
-        let server_id = target
-            .server_id
-            .parse::<u64>()
-            .context(codes::INVALID_QUOTE_REFERENCE)?;
+        let server_id = original
+            .server_message_id
+            .as_deref()
+            .context(codes::QUOTE_TARGET_UNAVAILABLE)
+            .and_then(parse_quote_server_id)?;
         let created_at = u32::try_from(original.create_time)
             .ok()
             .filter(|time| (1..=i32::MAX as u32).contains(time))
@@ -594,28 +676,64 @@ mod tests {
         }
     }
     #[test]
-    fn quote_reference_requires_an_exact_unsigned_server_identity() {
+    fn quote_reference_validates_either_or_both_ids_and_omits_absent_fields() {
         let id = crate::message_id(&message(1, 0, "Text").id).unwrap();
-        for server in ["0", "01", "-1", "1e3", "18446744073709551616", ""] {
-            assert!(QuoteSendReference {
-                message_id: id.clone(),
-                server_id: server.into()
+        let neither_err = QuoteSendReference {
+            message_id: None,
+            server_id: None,
+        }
+        .validate()
+        .unwrap_err();
+        assert!(codes::INVALID_QUOTE_REFERENCE.is(&neither_err));
+        for server in ["0", "01", "-1", "+1", "1e3", "18446744073709551616", ""] {
+            for message_id in [Some(id.clone()), None] {
+                let err = QuoteSendReference {
+                    message_id,
+                    server_id: Some(server.into()),
+                }
+                .validate()
+                .unwrap_err();
+                assert!(codes::INVALID_QUOTE_REFERENCE.is(&err), "{server:?}");
             }
-            .validate()
-            .is_err());
         }
-        assert!(QuoteSendReference {
-            message_id: id,
-            server_id: u64::MAX.to_string()
+        for bad_id in ["", "not-a-source-id"] {
+            for server_id in [Some("1".into()), None] {
+                let err = QuoteSendReference {
+                    message_id: Some(bad_id.into()),
+                    server_id,
+                }
+                .validate()
+                .unwrap_err();
+                assert!(codes::INVALID_QUOTE_REFERENCE.is(&err), "{bad_id:?}");
+            }
         }
-        .validate()
-        .is_ok());
-        assert!(QuoteSendReference {
-            message_id: "not-a-source-id".into(),
-            server_id: "1".into()
-        }
-        .validate()
-        .is_err());
+        let both = QuoteSendReference {
+            message_id: Some(id.clone()),
+            server_id: Some(u64::MAX.to_string()),
+        };
+        both.validate().unwrap();
+        let msg_only = QuoteSendReference {
+            message_id: Some(id.clone()),
+            server_id: None,
+        };
+        msg_only.validate().unwrap();
+        let srv_only = QuoteSendReference {
+            message_id: None,
+            server_id: Some(u64::MAX.to_string()),
+        };
+        srv_only.validate().unwrap();
+        assert_eq!(
+            serde_json::to_value(&both).unwrap(),
+            serde_json::json!({"messageId": id, "serverId": u64::MAX.to_string()})
+        );
+        assert_eq!(
+            serde_json::to_value(&msg_only).unwrap(),
+            serde_json::json!({"messageId": id})
+        );
+        assert_eq!(
+            serde_json::to_value(&srv_only).unwrap(),
+            serde_json::json!({"serverId": u64::MAX.to_string()})
+        );
     }
 
     #[test]

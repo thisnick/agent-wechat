@@ -37,6 +37,8 @@ test("photo, video, voice, media batch and sticker sends forward optional quote 
     },
   });
   const quote = { messageId: "msg_1", serverId: "9000000000000000101" };
+  const quoteMsgOnly = { messageId: "msg_1" };
+  const quoteSrvOnly = { serverId: "9000000000000000101" };
   await client.sendMedia(
     "a",
     {
@@ -61,7 +63,7 @@ test("photo, video, voice, media batch and sticker sends forward optional quote 
       thumbnailSourceId: null,
       playSeconds: null,
       durationMs: null,
-      quote,
+      quote: quoteMsgOnly,
     },
     "voice-q",
   );
@@ -70,7 +72,7 @@ test("photo, video, voice, media batch and sticker sends forward optional quote 
     {
       threadId: "peer",
       asSet: true,
-      quote,
+      quote: quoteSrvOnly,
       items: [
         { kind: "image", sourceId: "one" },
         { kind: "video", sourceId: "two" },
@@ -85,7 +87,7 @@ test("photo, video, voice, media batch and sticker sends forward optional quote 
       kind: "sticker",
       threadId: "peer",
       source: { kind: "saved", stickerId: "0123456789abcdef0123456789abcdef" },
-      quote,
+      quote: quoteSrvOnly,
     },
     "sticker-q",
   );
@@ -93,9 +95,9 @@ test("photo, video, voice, media batch and sticker sends forward optional quote 
     sent.map((entry) => ({ key: entry.key, kind: entry.body.kind, quote: entry.body.quote })),
     [
       { key: "img-q", kind: "image", quote },
-      { key: "voice-q", kind: "voice", quote },
-      { key: "batch-q", kind: "media_batch", quote },
-      { key: "sticker-q", kind: "sticker", quote },
+      { key: "voice-q", kind: "voice", quote: quoteMsgOnly },
+      { key: "batch-q", kind: "media_batch", quote: quoteSrvOnly },
+      { key: "sticker-q", kind: "sticker", quote: quoteSrvOnly },
     ],
   );
 });

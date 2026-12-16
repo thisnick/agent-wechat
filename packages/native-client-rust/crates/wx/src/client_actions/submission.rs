@@ -4,26 +4,28 @@ pub(crate) fn parse_quote_reference(
     message_id: Option<String>,
     server_id: Option<String>,
 ) -> Result<Option<wechat_core::QuoteSendReference>> {
-    match (message_id, server_id) {
-        (None, None) => Ok(None),
-        (Some(message_id), Some(server_id)) => {
-            if message_id.is_empty()
-                || message_id.len() > 8192
-                || server_id
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|value| *value > 0)
-                    .is_none_or(|value| value.to_string() != server_id)
-            {
-                bail!("quote requires a message ID and an exact positive server ID");
-            }
-            Ok(Some(wechat_core::QuoteSendReference {
-                message_id,
-                server_id,
-            }))
-        }
-        _ => bail!("--quote-message-id and --quote-server-id are required together"),
+    if message_id.is_none() && server_id.is_none() {
+        return Ok(None);
     }
+    if let Some(ref message_id) = message_id {
+        if message_id.is_empty() || message_id.len() > 8192 {
+            bail!("--quote-message-id must be a non-empty message ID");
+        }
+    }
+    if let Some(ref server_id) = server_id {
+        if server_id
+            .parse::<u64>()
+            .ok()
+            .filter(|value| *value > 0)
+            .is_none_or(|value| value.to_string() != *server_id)
+        {
+            bail!("--quote-server-id must be an exact positive server ID");
+        }
+    }
+    Ok(Some(wechat_core::QuoteSendReference {
+        message_id,
+        server_id,
+    }))
 }
 
 pub(crate) fn receipt(
@@ -251,12 +253,12 @@ mod tests {
             settings: Default::default(),
         };
         let quote_a = wechat_core::QuoteSendReference {
-            message_id: "msg_1".into(),
-            server_id: "101".into(),
+            message_id: Some("msg_1".into()),
+            server_id: Some("101".into()),
         };
         let quote_b = wechat_core::QuoteSendReference {
-            message_id: "msg_2".into(),
-            server_id: "102".into(),
+            message_id: Some("msg_2".into()),
+            server_id: Some("102".into()),
         };
         let make = |key, quote: Option<&wechat_core::QuoteSendReference>| {
             media_receipt(
@@ -281,7 +283,10 @@ mod tests {
             .contains("idempotency_conflict"));
 
         let (_, quoted) = make("quoted-key", Some(&quote_a)).unwrap();
-        assert_eq!(quoted["quote"]["serverId"], "101");
+        assert_eq!(
+            quoted["quote"],
+            json!({"messageId": "msg_1", "serverId": "101"})
+        );
         assert!(make("quoted-key", Some(&quote_a)).is_ok());
         assert!(make("quoted-key", None)
             .unwrap_err()
@@ -340,19 +345,112 @@ mod tests {
     }
 
     #[test]
-    fn parse_quote_reference_validates_pair_and_server_id() {
+    fn media_receipt_matches_legacy_both_fields_and_omits_absent_single_id_fields() {
+        let temp = tempfile::tempdir().unwrap();
+        let remote = Remote::from_parts(
+            reqwest::Client::new(),
+            reqwest::Url::parse("http://127.0.0.1:1/").unwrap(),
+            "synthetic-token",
+            Some("synthetic".into()),
+        );
+        let config = settings::File {
+            path: temp.path().join("client.toml"),
+            settings: Default::default(),
+        };
+        let both = wechat_core::QuoteSendReference {
+            message_id: Some("msg_1".into()),
+            server_id: Some("101".into()),
+        };
+        let msg_only = wechat_core::QuoteSendReference {
+            message_id: Some("msg_1".into()),
+            server_id: None,
+        };
+        let srv_only = wechat_core::QuoteSendReference {
+            message_id: None,
+            server_id: Some("101".into()),
+        };
+        let make = |key, quote: Option<&wechat_core::QuoteSendReference>| {
+            media_receipt(
+                &config,
+                &remote,
+                "filehelper",
+                "image",
+                "source-sha",
+                key,
+                None,
+                None,
+                None,
+                quote,
+            )
+        };
+        let (quoted_path, _) = make("quoted-key", Some(&both)).unwrap();
+        let legacy_receipt = json!({
+            "schemaVersion": 1,
+            "endpoint": "http://127.0.0.1:1/",
+            "accountId": "synthetic",
+            "threadId": "filehelper",
+            "kind": "image",
+            "sourceSha256": "source-sha",
+            "idempotencyKey": "quoted-key",
+            "state": "prepared",
+            "quote": {"messageId": "msg_1", "serverId": "101"},
+        });
+        std::fs::write(&quoted_path, serde_json::to_vec(&legacy_receipt).unwrap()).unwrap();
+        assert!(make("quoted-key", Some(&both)).is_ok());
+        assert!(make("quoted-key", Some(&msg_only))
+            .unwrap_err()
+            .to_string()
+            .contains("idempotency_conflict"));
+        assert!(make("quoted-key", Some(&srv_only))
+            .unwrap_err()
+            .to_string()
+            .contains("idempotency_conflict"));
+
+        let (_, msg_receipt) = make("msg-only-key", Some(&msg_only)).unwrap();
+        assert_eq!(msg_receipt["quote"], json!({"messageId": "msg_1"}));
+        assert!(msg_receipt["quote"].get("serverId").is_none());
+        assert!(make("msg-only-key", Some(&msg_only)).is_ok());
+        assert!(make("msg-only-key", Some(&both))
+            .unwrap_err()
+            .to_string()
+            .contains("idempotency_conflict"));
+
+        let (_, srv_receipt) = make("srv-only-key", Some(&srv_only)).unwrap();
+        assert_eq!(srv_receipt["quote"], json!({"serverId": "101"}));
+        assert!(srv_receipt["quote"].get("messageId").is_none());
+        assert!(make("srv-only-key", Some(&srv_only)).is_ok());
+        assert!(make("srv-only-key", Some(&both))
+            .unwrap_err()
+            .to_string()
+            .contains("idempotency_conflict"));
+    }
+
+    #[test]
+    fn parse_quote_reference_accepts_either_or_both_and_validates_fields() {
         assert_eq!(parse_quote_reference(None, None).unwrap(), None);
-        assert!(parse_quote_reference(Some("msg_1".into()), None).is_err());
-        assert!(parse_quote_reference(None, Some("42".into())).is_err());
-        for bad in ["0", "01", "+1", "not-a-num"] {
-            assert!(parse_quote_reference(Some("msg_1".into()), Some(bad.into())).is_err());
-        }
-        assert!(parse_quote_reference(Some(String::new()), Some("42".into())).is_err());
-        let parsed = parse_quote_reference(Some("msg_1".into()), Some("42".into()))
+        let msg_only = parse_quote_reference(Some("msg_1".into()), None)
             .unwrap()
             .unwrap();
-        assert_eq!(parsed.message_id, "msg_1");
-        assert_eq!(parsed.server_id, "42");
+        assert_eq!(msg_only.message_id.as_deref(), Some("msg_1"));
+        assert_eq!(msg_only.server_id, None);
+        let srv_only = parse_quote_reference(None, Some("42".into()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(srv_only.message_id, None);
+        assert_eq!(srv_only.server_id.as_deref(), Some("42"));
+        let both = parse_quote_reference(Some("msg_1".into()), Some("42".into()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(both.message_id.as_deref(), Some("msg_1"));
+        assert_eq!(both.server_id.as_deref(), Some("42"));
+
+        for bad in ["", "0", "01", "+1", "18446744073709551616", "not-a-num"] {
+            assert!(parse_quote_reference(Some("msg_1".into()), Some(bad.into())).is_err());
+            assert!(parse_quote_reference(None, Some(bad.into())).is_err());
+        }
+        assert!(parse_quote_reference(Some(String::new()), Some("42".into())).is_err());
+        assert!(parse_quote_reference(Some(String::new()), None).is_err());
+        assert!(parse_quote_reference(Some("a".repeat(8193)), None).is_err());
     }
 
     #[tokio::test]
@@ -470,5 +568,134 @@ mod tests {
                 }
             })
         );
+    }
+
+    #[tokio::test]
+    async fn text_send_forwards_single_or_both_quote_ids_without_null_fields() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut captured = Vec::new();
+            for step in 0..3 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 4096];
+                let header_end = loop {
+                    let n = socket.read(&mut buf).await.unwrap();
+                    assert!(n > 0);
+                    raw.extend_from_slice(&buf[..n]);
+                    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break pos + 4;
+                    }
+                };
+                let headers = std::str::from_utf8(&raw[..header_end]).unwrap();
+                let content_len = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        k.eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap_or(0);
+                while raw.len() < header_end + content_len {
+                    let n = socket.read(&mut buf).await.unwrap();
+                    assert!(n > 0);
+                    raw.extend_from_slice(&buf[..n]);
+                }
+                let body = &raw[header_end..header_end + content_len];
+                captured.push(serde_json::from_slice::<Value>(body).unwrap());
+                let reply = format!(r#"{{"id":"send_{step}","state":"queued"}}"#);
+                let resp = format!(
+                    "HTTP/1.1 202 Accepted\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+                socket.write_all(resp.as_bytes()).await.unwrap();
+            }
+            captured
+        });
+
+        let temp = tempfile::tempdir().unwrap();
+        let remote = Remote::from_parts(
+            reqwest::Client::new(),
+            reqwest::Url::parse(&format!("http://{addr}/")).unwrap(),
+            "synthetic-token",
+            Some("synthetic".into()),
+        );
+        let config = settings::File {
+            path: temp.path().join("client.toml"),
+            settings: Default::default(),
+        };
+        let cases = [
+            ("text-both", Some("msg_1"), Some("101")),
+            ("text-msg-only", Some("msg_1"), None),
+            ("text-srv-only", None, Some("101")),
+        ];
+        let mut receipt_hashes = Vec::new();
+        for (key, msg_id, srv_id) in cases {
+            let result = send(
+                &remote,
+                &config,
+                "filehelper".into(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some("Reply".into()),
+                msg_id.map(str::to_owned),
+                srv_id.map(str::to_owned),
+                vec![],
+                false,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(key.into()),
+                true,
+                0,
+            )
+            .await
+            .unwrap();
+            let saved: Value = serde_json::from_slice(
+                &std::fs::read(result["receiptPath"].as_str().unwrap()).unwrap(),
+            )
+            .unwrap();
+            receipt_hashes.push(saved["sourceSha256"].as_str().unwrap().to_owned());
+        }
+        let bodies = server.await.unwrap();
+        assert_eq!(
+            bodies[0],
+            json!({"kind":"text","threadId":"filehelper","text":"Reply","quote":{"messageId":"msg_1","serverId":"101"}})
+        );
+        assert_eq!(
+            bodies[1],
+            json!({"kind":"text","threadId":"filehelper","text":"Reply","quote":{"messageId":"msg_1"}})
+        );
+        assert!(bodies[1]["quote"].get("serverId").is_none());
+        assert_eq!(
+            bodies[2],
+            json!({"kind":"text","threadId":"filehelper","text":"Reply","quote":{"serverId":"101"}})
+        );
+        assert!(bodies[2]["quote"].get("messageId").is_none());
+        let expected_legacy_text_sha = format!(
+            "{:x}",
+            Sha256::digest(
+                serde_json::to_vec(&json!({
+                    "kind": "text",
+                    "threadId": "filehelper",
+                    "text": "Reply",
+                    "quote": {"messageId": "msg_1", "serverId": "101"},
+                }))
+                .unwrap()
+            )
+        );
+        assert_eq!(receipt_hashes[0], expected_legacy_text_sha);
+        assert_ne!(receipt_hashes[1], receipt_hashes[0]);
+        assert_ne!(receipt_hashes[2], receipt_hashes[0]);
+        assert_ne!(receipt_hashes[1], receipt_hashes[2]);
     }
 }

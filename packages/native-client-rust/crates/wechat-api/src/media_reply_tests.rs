@@ -321,3 +321,208 @@ async fn malformed_or_unknown_kind_and_null_quote_follow_schema_errors() {
         );
     }
 }
+
+#[tokio::test]
+async fn quote_reference_shapes_enforce_scopes_validation_and_rejection_across_send_routes() {
+    let (_temp, core, app) = setup();
+    let read = "77777777777777777777777777777777";
+    let send = "88888888888888888888888888888888";
+    let both = "99999999999999999999999999999999";
+    issue(&core, read, &["read"]);
+    issue(&core, send, &["send"]);
+    issue(&core, both, &["read", "send"]);
+
+    let msg_id = wechat_core::message_id(&wechat_profile::SourceMessageId {
+        database: "message/message_0.db".into(),
+        table: "Msg_synthetic".into(),
+        local_id: "1".into(),
+    })
+    .unwrap();
+
+    let shapes = [
+        (
+            "both",
+            json!({"messageId": msg_id, "serverId": "18446744073709551615"}),
+        ),
+        ("message-id-only", json!({"messageId": msg_id})),
+        (
+            "server-id-only",
+            json!({"serverId": "18446744073709551615"}),
+        ),
+    ];
+
+    for (shape_name, quote) in &shapes {
+        let send_bodies = [
+            (
+                "text",
+                json!({"kind": "text", "threadId": "peer", "text": "Reply", "quote": quote}),
+            ),
+            (
+                "image",
+                json!({
+                    "kind": "image",
+                    "threadId": "peer",
+                    "sourceId": "src_1",
+                    "standardSourceId": null,
+                    "thumbnailSourceId": null,
+                    "playSeconds": null,
+                    "durationMs": null,
+                    "quote": quote,
+                }),
+            ),
+            (
+                "video",
+                json!({
+                    "kind": "video",
+                    "threadId": "peer",
+                    "sourceId": "src_1",
+                    "standardSourceId": null,
+                    "thumbnailSourceId": null,
+                    "playSeconds": null,
+                    "durationMs": null,
+                    "quote": quote,
+                }),
+            ),
+            (
+                "voice",
+                json!({
+                    "kind": "voice",
+                    "threadId": "peer",
+                    "sourceId": "src_1",
+                    "standardSourceId": null,
+                    "thumbnailSourceId": null,
+                    "playSeconds": null,
+                    "durationMs": null,
+                    "quote": quote,
+                }),
+            ),
+            (
+                "media_batch",
+                json!({
+                    "kind": "media_batch",
+                    "threadId": "peer",
+                    "items": [
+                        {"kind": "image", "sourceId": "src_1"},
+                        {"kind": "video", "sourceId": "src_2"},
+                    ],
+                    "quote": quote,
+                }),
+            ),
+            (
+                "sticker",
+                json!({
+                    "kind": "sticker",
+                    "threadId": "peer",
+                    "source": {"kind": "saved", "stickerId": "0123456789abcdef0123456789abcdef"},
+                    "quote": quote,
+                }),
+            ),
+        ];
+        for (kind, body) in send_bodies {
+            for token in [read, send] {
+                let (status, _) =
+                    post_send(&app, token, &format!("{shape_name}-{kind}-forbid"), &body).await;
+                assert_eq!(status, StatusCode::FORBIDDEN, "{shape_name}/{kind}");
+            }
+            let (status, reply) =
+                post_send(&app, both, &format!("{shape_name}-{kind}-ok"), &body).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{shape_name}/{kind}: {reply}");
+            assert_eq!(
+                reply["error"]["code"], "auth_required",
+                "{shape_name}/{kind}"
+            );
+        }
+
+        // Unsupported kinds still return unsupported_quote_send_kind for single-ID shapes too.
+        let file_body =
+            json!({"kind": "file", "threadId": "peer", "sourceId": "src_1", "quote": quote});
+        let (status, reply) =
+            post_send(&app, both, &format!("{shape_name}-file"), &file_body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{shape_name}: {reply}");
+        assert_eq!(
+            reply["error"]["code"],
+            codes::UNSUPPORTED_QUOTE_SEND_KIND.as_str(),
+            "{shape_name}: {reply}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn invalid_and_malformed_quote_references_return_expected_errors() {
+    let (_temp, core, app) = setup();
+    let both = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    issue(&core, both, &["read", "send"]);
+
+    let msg_id = wechat_core::message_id(&wechat_profile::SourceMessageId {
+        database: "message/message_0.db".into(),
+        table: "Msg_synthetic".into(),
+        local_id: "1".into(),
+    })
+    .unwrap();
+
+    // Invalid quote references fail with `invalid_quote_reference` on text and sticker.
+    for (idx, invalid_quote) in [
+        json!({}),
+        json!({"messageId": ""}),
+        json!({"serverId": ""}),
+        json!({"serverId": "0"}),
+        json!({"messageId": "not-a-source-id"}),
+        json!({"messageId": "", "serverId": "42"}),
+        json!({"messageId": msg_id, "serverId": ""}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (kind, body) in [
+            (
+                "text",
+                json!({"kind": "text", "threadId": "peer", "text": "Reply", "quote": invalid_quote}),
+            ),
+            (
+                "media_batch",
+                json!({
+                    "kind": "media_batch",
+                    "threadId": "peer",
+                    "items": [
+                        {"kind": "image", "sourceId": "src_1"},
+                        {"kind": "video", "sourceId": "src_2"},
+                    ],
+                    "quote": invalid_quote,
+                }),
+            ),
+            (
+                "sticker",
+                json!({
+                    "kind": "sticker",
+                    "threadId": "peer",
+                    "source": {"kind": "saved", "stickerId": "0123456789abcdef0123456789abcdef"},
+                    "quote": invalid_quote,
+                }),
+            ),
+        ] {
+            let (status, reply) =
+                post_send(&app, both, &format!("invalid-quote-{kind}-{idx}"), &body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{kind}/{idx}: {reply}");
+            assert_eq!(
+                reply["error"]["code"],
+                codes::INVALID_QUOTE_REFERENCE.as_str(),
+                "{kind}/{idx}: {reply}"
+            );
+        }
+    }
+
+    // Unknown fields and wrong JSON types fail deserialization as `invalid_request`.
+    for (idx, malformed) in [
+        json!({"serverId": 42}),
+        json!({"messageId": 42}),
+        json!({"serverId": "42", "content": "untrusted"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let body = json!({"kind": "text", "threadId": "peer", "text": "Reply", "quote": malformed});
+        let (status, reply) = post_send(&app, both, &format!("malformed-{idx}"), &body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{idx}: {reply}");
+        assert_eq!(reply["error"]["code"], "invalid_request", "{idx}: {reply}");
+    }
+}

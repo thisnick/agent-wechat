@@ -27,7 +27,7 @@ pub(crate) struct MessageSendArgs {
     #[arg(long, group = "payload")]
     pub(crate) text: Option<String>,
     /// Start a new Group Note with this title; --text is your first entry.
-    #[arg(long, value_name = "TITLE", requires = "text", conflicts_with_all = ["group_note_join", "quote_message_id", "mention", "mention_all"])]
+    #[arg(long, value_name = "TITLE", requires = "text", conflicts_with_all = ["group_note_join", "quote_message_id", "quote_server_id", "mention", "mention_all"])]
     pub(crate) group_note_title: Option<String>,
     /// Example line for entries of a new Group Note.
     #[arg(long, value_name = "FORMAT", requires = "group_note_title")]
@@ -36,14 +36,15 @@ pub(crate) struct MessageSendArgs {
     #[arg(long, value_name = "TEXT", requires = "group_note_title")]
     pub(crate) group_note_extra: Option<String>,
     /// Add --text as your entry to this Group Note.
-    #[arg(long, value_name = "MESSAGE_ID", requires = "text", conflicts_with_all = ["quote_message_id", "mention", "mention_all"])]
+    #[arg(long, value_name = "MESSAGE_ID", requires = "text", conflicts_with_all = ["quote_message_id", "quote_server_id", "mention", "mention_all"])]
     pub(crate) group_note_join: Option<String>,
-    /// Reply to a stored message in this chat (with --text, --image, --video or --voice); also
-    /// supply its exact server ID.
-    #[arg(long, requires_all = ["quotable", "quote_server_id"], conflicts_with_all = ["share", "music", "contact_card", "file", "pat"])]
+    /// Stored message ID to reply to (with --text, --image, --video or --voice); give this,
+    /// --quote-server-id, or both to cross-check.
+    #[arg(long, requires = "quotable", conflicts_with_all = ["share", "music", "contact_card", "file", "pat"])]
     pub(crate) quote_message_id: Option<String>,
-    /// Exact server ID of the quoted message; use it with --quote-message-id.
-    #[arg(long, requires_all = ["quotable", "quote_message_id"], conflicts_with_all = ["share", "music", "contact_card", "file", "pat"])]
+    /// Exact server ID of the message to reply to (with --text, --image, --video or --voice);
+    /// give this, --quote-message-id, or both to cross-check.
+    #[arg(long, requires = "quotable", conflicts_with_all = ["share", "music", "contact_card", "file", "pat"])]
     pub(crate) quote_server_id: Option<String>,
     /// Mention a group member by account ID; repeat for multiple members.
     #[arg(long, requires = "text", conflicts_with_all = ["mention_all", "share", "contact_card", "image", "file", "video", "voice"])]
@@ -309,7 +310,15 @@ mod tests {
 
     #[test]
     fn quote_flags_apply_to_text_image_video_voice_and_batches_only() {
-        let quote = ["--quote-message-id", "msg_1", "--quote-server-id", "42"];
+        let quote_cases: [(&[&str], Option<&str>, Option<&str>); 3] = [
+            (
+                &["--quote-message-id", "msg_1", "--quote-server-id", "42"],
+                Some("msg_1"),
+                Some("42"),
+            ),
+            (&["--quote-message-id", "msg_1"], Some("msg_1"), None),
+            (&["--quote-server-id", "42"], None, Some("42")),
+        ];
         for ok in [
             vec!["--text", "hi"],
             vec!["--image", "a.jpg"],
@@ -320,83 +329,31 @@ mod tests {
                 "--image", "a.jpg", "--image", "b.jpg", "--image", "c.jpg", "--as-set",
             ],
         ] {
-            let flags: Vec<&str> = ok.into_iter().chain(quote).collect();
-            let parsed = send_args(&flags).unwrap_or_else(|e| panic!("{flags:?}: {e}"));
-            assert_eq!(parsed.quote_message_id.as_deref(), Some("msg_1"));
-            assert_eq!(parsed.quote_server_id.as_deref(), Some("42"));
+            for (quote, expected_msg, expected_srv) in quote_cases {
+                let flags: Vec<&str> = ok.iter().copied().chain(quote.iter().copied()).collect();
+                let parsed = send_args(&flags).unwrap_or_else(|e| panic!("{flags:?}: {e}"));
+                assert_eq!(parsed.quote_message_id.as_deref(), expected_msg);
+                assert_eq!(parsed.quote_server_id.as_deref(), expected_srv);
+            }
         }
-        for bad in [
-            vec!["--quote-message-id", "msg_1", "--quote-server-id", "42"],
-            vec!["--image", "a.jpg", "--quote-message-id", "msg_1"],
-            vec!["--image", "a.jpg", "--quote-server-id", "42"],
-            vec!["--voice", "a.wav", "--quote-message-id", "msg_1"],
-            vec!["--voice", "a.wav", "--quote-server-id", "42"],
-            vec![
-                "--file",
-                "a.txt",
-                "--quote-message-id",
-                "msg_1",
-                "--quote-server-id",
-                "42",
-            ],
-            vec![
-                "--contact-card",
-                "wxid_1",
-                "--quote-message-id",
-                "msg_1",
-                "--quote-server-id",
-                "42",
-            ],
-            vec![
-                "--pat",
-                "alice",
-                "--quote-message-id",
-                "msg_1",
-                "--quote-server-id",
-                "42",
-            ],
-            vec![
-                "--share",
-                "https://example.invalid",
-                "--title",
-                "Link",
-                "--quote-message-id",
-                "msg_1",
-                "--quote-server-id",
-                "42",
-            ],
-            vec![
-                "--music",
-                "https://example.invalid/s",
-                "--title",
-                "Song",
-                "--quote-message-id",
-                "msg_1",
-                "--quote-server-id",
-                "42",
-            ],
-            vec![
-                "--text",
-                "entry",
-                "--group-note-title",
-                "Dinner",
-                "--quote-message-id",
-                "msg_1",
-                "--quote-server-id",
-                "42",
-            ],
-            vec![
-                "--text",
-                "entry",
-                "--group-note-join",
-                "msg_2",
-                "--quote-message-id",
-                "msg_1",
-                "--quote-server-id",
-                "42",
-            ],
+        for bad_base in [
+            vec![],
+            vec!["--file", "a.txt"],
+            vec!["--contact-card", "wxid_1"],
+            vec!["--pat", "alice"],
+            vec!["--share", "https://example.invalid", "--title", "Link"],
+            vec!["--music", "https://example.invalid/s", "--title", "Song"],
+            vec!["--text", "entry", "--group-note-title", "Dinner"],
+            vec!["--text", "entry", "--group-note-join", "msg_2"],
         ] {
-            assert!(send_args(&bad).is_err(), "{bad:?}");
+            for (quote, _, _) in quote_cases {
+                let bad: Vec<&str> = bad_base
+                    .iter()
+                    .copied()
+                    .chain(quote.iter().copied())
+                    .collect();
+                assert!(send_args(&bad).is_err(), "{bad:?}");
+            }
         }
     }
 

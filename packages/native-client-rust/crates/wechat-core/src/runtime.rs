@@ -1789,7 +1789,7 @@ impl Core {
                 if old.thread_id != destination
                     || old.text != text
                     || old.share.is_some()
-                    || old.quote.as_ref().map(|q| &q.target) != quote.as_ref()
+                    || old.quote.as_ref().map(|q| q.request()) != quote.as_ref()
                     || old.mentions.as_ref().map(|m| &m.request) != mentions.as_ref()
                     || old.contact_card.as_ref().map(|c| &c.request)
                         != contact_card.as_ref().map(|c| &c.request)
@@ -1889,7 +1889,7 @@ impl Core {
         Ok(intent)
     }
     #[expect(clippy::too_many_lines)]
-    async fn perform_send(self: &Arc<Self>, account: &str, id: &str) -> Result<()> {
+    pub(crate) async fn perform_send(self: &Arc<Self>, account: &str, id: &str) -> Result<()> {
         let send_guard = self.text_send_gate(account)?.lock_owned().await;
         let guard = self.lock_account(account).await?;
         let core = self.clone();
@@ -4915,8 +4915,8 @@ pub(crate) mod tests {
                 "synthetic@chatroom",
                 "Reply",
                 crate::QuoteSendReference {
-                    message_id: crate::message_id(&original).unwrap(),
-                    server_id: "8999".into(),
+                    message_id: Some(crate::message_id(&original).unwrap()),
+                    server_id: Some("8999".into()),
                 },
                 Some(mentions.clone()),
             )
@@ -5235,8 +5235,8 @@ pub(crate) mod tests {
             )
             .unwrap();
         let target = crate::QuoteSendReference {
-            message_id: crate::message_id(&original).unwrap(),
-            server_id: "780".into(),
+            message_id: Some(crate::message_id(&original).unwrap()),
+            server_id: Some("780".into()),
         };
         let mentions = crate::TextMentions {
             user_ids: vec!["member_a".into()],
@@ -5447,8 +5447,8 @@ pub(crate) mod tests {
             )
             .unwrap();
         let target = crate::QuoteSendReference {
-            message_id: crate::message_id(&original).unwrap(),
-            server_id: "18446744073709551610".into(),
+            message_id: Some(crate::message_id(&original).unwrap()),
+            server_id: Some("18446744073709551610".into()),
         };
         let first = core
             .send_quoted_text("one", "quote-key", "peer", "Reply & <text>", target.clone())
@@ -5481,8 +5481,8 @@ pub(crate) mod tests {
             )
             .unwrap();
         let group_target = crate::QuoteSendReference {
-            message_id: crate::message_id(&group_source).unwrap(),
-            server_id: "780".into(),
+            message_id: Some(crate::message_id(&group_source).unwrap()),
+            server_id: Some("780".into()),
         };
         let group_quote = core
             .resolve_quote(
@@ -5526,7 +5526,7 @@ pub(crate) mod tests {
             .to_string()
             .contains("quote_target_mismatch"));
         let mut wrong = target.clone();
-        wrong.server_id = "1".into();
+        wrong.server_id = Some("1".into());
         assert!(core
             .send_quoted_text("one", "wrong-server", "peer", "Reply", wrong)
             .await
@@ -5546,7 +5546,7 @@ pub(crate) mod tests {
         let message = core.message("one", &projected).unwrap();
         assert_eq!(message["appMessageType"], 57);
         assert_eq!(message["body"], "Reply & <text>");
-        assert_eq!(message["quote"]["serverId"], target.server_id);
+        assert_eq!(message["quote"]["serverId"], "18446744073709551610");
         assert_eq!(message["quote"]["state"], "embedded");
         core.project_message_send("one", &first.id).unwrap();
         assert_eq!(
@@ -5569,8 +5569,8 @@ pub(crate) mod tests {
             )
             .unwrap();
         let recall_target = crate::QuoteSendReference {
-            message_id: crate::message_id(&recall_source).unwrap(),
-            server_id: "789".into(),
+            message_id: Some(crate::message_id(&recall_source).unwrap()),
+            server_id: Some("789".into()),
         };
         let canceled = core
             .send_quoted_text(
@@ -5598,7 +5598,7 @@ pub(crate) mod tests {
                 "one",
                 "peer",
                 "789",
-                Some(&recall_target.message_id),
+                recall_target.message_id.as_deref(),
                 Some(43),
                 Some(44),
                 "synthetic",

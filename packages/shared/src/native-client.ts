@@ -16,6 +16,18 @@ import type {
   TransferActionResult,
   TextMentions,
 } from "./native.generated.js";
+function isValidQuoteSendReference(quote: unknown): quote is QuoteSendReference {
+  if (!quote || typeof quote !== "object" || Array.isArray(quote)) return false;
+  const ref = quote as Record<string, unknown>;
+  if (Object.keys(ref).some((key) => key !== "messageId" && key !== "serverId")) return false;
+  const hasMessageId = ref.messageId !== undefined;
+  const hasServerId = ref.serverId !== undefined;
+  if (!hasMessageId && !hasServerId) return false;
+  if (hasMessageId && (typeof ref.messageId !== "string" || !ref.messageId || ref.messageId.length > 8192)) return false;
+  if (hasServerId && (typeof ref.serverId !== "string" || !/^[1-9]\d{0,19}$/.test(ref.serverId) || BigInt(ref.serverId) > 18446744073709551615n)) return false;
+  return true;
+}
+
 export type NativeTextSendOptions = { quote?: QuoteSendReference; mentions?: TextMentions };
 export type NativeTextMentionOptions = NativeTextSendOptions & { mentions: TextMentions };
 import type {
@@ -571,20 +583,7 @@ export class NativeWeChatClient extends NativeSocialMethods {
         if (covered.size !== recipients) throw new Error("Invalid text mentions");
       }
     }
-    if (
-      quote !== undefined &&
-      (!quote ||
-        typeof quote !== "object" ||
-        Array.isArray(quote) ||
-        Object.keys(quote).some((key) => key !== "messageId" && key !== "serverId") ||
-        typeof quote.messageId !== "string" ||
-        !quote.messageId ||
-        quote.messageId.length > 8192 ||
-        typeof quote.serverId !== "string" ||
-        !/^[1-9]\d{0,19}$/.test(quote.serverId) ||
-        BigInt(quote.serverId) > 18446744073709551615n)
-    )
-      throw new Error("Invalid quote message identity");
+    if (quote !== undefined && !isValidQuoteSendReference(quote)) throw new Error("Invalid quote message identity");
     const input =
       quote === undefined && mentions === undefined
         ? { threadId, text }

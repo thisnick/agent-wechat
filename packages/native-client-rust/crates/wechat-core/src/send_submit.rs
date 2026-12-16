@@ -135,3 +135,122 @@ impl Core {
         }))
     }
 }
+
+#[cfg(test)]
+mod quote_hash_tests {
+    use super::*;
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct LegacyQuoteRef {
+        message_id: String,
+        server_id: String,
+    }
+
+    fn text_payload() -> SendPayload {
+        SendPayload {
+            thread_id: "peer".into(),
+            text: "Reply".into(),
+            created_at: 1,
+            client_id: 1,
+            share: None,
+            quote: None,
+            mentions: None,
+            contact_card: None,
+            group_note: None,
+            pat: None,
+        }
+    }
+
+    #[test]
+    fn text_quote_request_hash_matches_legacy_both_fields_and_omits_absent_fields() {
+        let payload = text_payload();
+        let both = crate::QuoteSendReference {
+            message_id: Some("msg_1".into()),
+            server_id: Some("101".into()),
+        };
+        let legacy = LegacyQuoteRef {
+            message_id: "msg_1".into(),
+            server_id: "101".into(),
+        };
+        let expected_plain = format!(
+            "{:x}",
+            Sha256::digest(
+                serde_json::to_vec(&json!({"threadId": "peer", "text": "Reply", "quote": legacy}))
+                    .unwrap()
+            )
+        );
+        assert_eq!(
+            expected_plain,
+            "5fc2329a606020fbb989b96ac7b1fe405c5ba8ac4572231603aa2cb31e091a66"
+        );
+        assert_eq!(
+            payload.request_hash(Some(&both), None).unwrap(),
+            expected_plain
+        );
+
+        let mentions = crate::TextMentions {
+            user_ids: vec!["alice".into()],
+            all: false,
+            positions: vec![],
+        };
+        let expected_mentions = format!(
+            "{:x}",
+            Sha256::digest(
+                serde_json::to_vec(&json!({
+                    "threadId": "peer",
+                    "text": "Reply",
+                    "quote": legacy,
+                    "mentions": mentions,
+                }))
+                .unwrap()
+            )
+        );
+        assert_eq!(
+            expected_mentions,
+            "4ef2f72df5443b50103973ae09d2ae04a85bab3a66e05ade44b17494090b2a5d"
+        );
+        assert_eq!(
+            payload.request_hash(Some(&both), Some(&mentions)).unwrap(),
+            expected_mentions
+        );
+
+        let msg_only = crate::QuoteSendReference {
+            message_id: Some("msg_1".into()),
+            server_id: None,
+        };
+        let srv_only = crate::QuoteSendReference {
+            message_id: None,
+            server_id: Some("101".into()),
+        };
+        let msg_hash = payload.request_hash(Some(&msg_only), None).unwrap();
+        let srv_hash = payload.request_hash(Some(&srv_only), None).unwrap();
+        let expected_msg = format!(
+            "{:x}",
+            Sha256::digest(
+                serde_json::to_vec(&json!({
+                    "threadId": "peer",
+                    "text": "Reply",
+                    "quote": {"messageId": "msg_1"}
+                }))
+                .unwrap()
+            )
+        );
+        let expected_srv = format!(
+            "{:x}",
+            Sha256::digest(
+                serde_json::to_vec(&json!({
+                    "threadId": "peer",
+                    "text": "Reply",
+                    "quote": {"serverId": "101"}
+                }))
+                .unwrap()
+            )
+        );
+        assert_eq!(msg_hash, expected_msg);
+        assert_eq!(srv_hash, expected_srv);
+        assert_ne!(msg_hash, expected_plain);
+        assert_ne!(srv_hash, expected_plain);
+        assert_ne!(msg_hash, srv_hash);
+    }
+}
