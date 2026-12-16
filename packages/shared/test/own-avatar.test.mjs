@@ -39,3 +39,12 @@ test("getOwnAvatar returns the original response bytes", async () => {
   const client = fixture(() => new Response(data, { headers: { "content-type": "application/octet-stream" } }));
   assert.deepEqual(await client.getOwnAvatar("me"), data);
 });
+
+test("setOwnAvatar preserves the PNG field without a JPEG conversion", async () => {
+  const client = fixture((init) => {
+    assert.equal(init.method, "POST");
+    assert.deepEqual(JSON.parse(init.body), { png: "iVBORw==" });
+    return Response.json({ accepted: true });
+  });
+  assert.deepEqual(await client.setOwnAvatar("me", { png: "iVBORw==" }), { accepted: true });
+});

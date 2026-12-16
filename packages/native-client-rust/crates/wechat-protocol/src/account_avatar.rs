@@ -2,7 +2,26 @@
 use super::*;
 use crate::{protobuf as p, Service, ServiceRejected};
 
-const CHUNK: usize = 30_000;
+const CHUNK: usize = 60_000;
+
+// The media decoder reports one preview frame even for APNG. Only allow stills.
+fn static_png(bytes: &[u8]) -> bool {
+    let Some(mut rest) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n") else {
+        return false;
+    };
+    while rest.len() >= 12 {
+        let len = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+        if len > rest.len() - 12 {
+            return false;
+        }
+        match &rest[4..8] {
+            b"acTL" | b"fcTL" | b"fdAT" => return false,
+            b"IEND" => return rest.len() == 12 && len == 0,
+            _ => rest = &rest[len + 12..],
+        }
+    }
+    false
+}
 
 struct AvatarUpload {
     bytes: Vec<u8>,
@@ -14,7 +33,7 @@ impl AvatarUpload {
     fn new(bytes: Vec<u8>) -> Result<Self> {
         ensure!(
             NativeClient::valid_own_avatar(&bytes),
-            "invalid square avatar JPEG"
+            "invalid square avatar"
         );
         Ok(Self {
             hash: hex::encode(crate::crypto::md5(&bytes)),
@@ -60,17 +79,20 @@ impl AvatarUpload {
 
 impl NativeClient {
     /// Local size limit for one profile image, independent of the request chunk size.
-    pub const MAX_OWN_AVATAR_BYTES: usize = 256 * 1024;
+    pub const MAX_OWN_AVATAR_BYTES: usize = 8 * 1024 * 1024;
 
     /// Check the local image policy before starting an upload.
     pub fn valid_own_avatar(bytes: &[u8]) -> bool {
         bytes.len() <= Self::MAX_OWN_AVATAR_BYTES
             && wechat_media::inspect_image(bytes).is_ok_and(|info| {
-                info.content_type == "image/jpeg" && info.width == info.height && info.width <= 2048
+                info.width == info.height
+                    && info.width <= 2560
+                    && (info.content_type == "image/jpeg"
+                        || (info.content_type == "image/png" && static_png(bytes)))
             })
     }
 
-    /// Submit a square JPEG, checking the guard once before the first piece.
+    /// Submit a square JPEG or still PNG, checking the guard once before the first piece.
     /// Any error may follow submission. Inspect the current picture before any further attempt.
     pub async fn upload_own_avatar_guarded<F>(&self, image: Vec<u8>, before_submit: F) -> Result<()>
     where
@@ -200,6 +222,31 @@ mod tests {
     }
 
     #[test]
+    fn avatar_png_preserves_bytes() {
+        let mut data = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(24, 24)
+            .write_to(&mut data, image::ImageFormat::Png)
+            .unwrap();
+        let mut image = data.into_inner();
+        let mut upload = AvatarUpload::new(image.clone()).unwrap();
+        let mut out = Vec::new();
+        for part in image.chunks(CHUNK) {
+            let encoded = upload.encode(b"base").unwrap();
+            let fields = p::decode(&encoded).unwrap();
+            let bytes = p::unbuffer(p::data(&fields, 5).unwrap()).unwrap();
+            assert_eq!(bytes, part);
+            out.extend_from_slice(&bytes);
+            upload.accept(&ack(image.len(), out.len())).unwrap();
+        }
+        assert_eq!(out, image);
+        image.push(0);
+        assert!(!NativeClient::valid_own_avatar(&image));
+        image.pop();
+        image.splice(33..33, *b"\0\0\0\0acTL\0\0\0\0");
+        assert!(!static_png(&image));
+    }
+
+    #[test]
     fn avatar_preserves_full_image_and_checks_each_offset() {
         let image = large_jpeg();
         let mut upload = AvatarUpload::new(image.clone()).unwrap();
@@ -218,7 +265,7 @@ mod tests {
             );
             assert_eq!(
                 upload.accept(&ack(image.len(), decoded.len())).unwrap(),
-                index == 7
+                index == 3
             );
         }
         assert_eq!(decoded, image);
@@ -237,7 +284,7 @@ mod tests {
             let initial = client().export_account_state().unwrap();
             let session = synthetic_short_session();
             let mut replies = std::collections::VecDeque::new();
-            for i in 1..=8 {
+            for i in 1..=4 {
                 let next = if fail_second && i == 2 {
                     CHUNK
                 } else {
@@ -284,7 +331,7 @@ mod tests {
             assert_eq!(result.is_err(), fail_second, "{result:?}");
             assert_eq!(
                 http.seen_packets.lock().unwrap().len(),
-                if fail_second { 2 } else { 8 }
+                if fail_second { 2 } else { 4 }
             );
         }
     }

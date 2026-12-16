@@ -124,9 +124,12 @@ async fn accounts(
     Ok(match command {
         AccountCommand::Avatar { output } => avatar_cli::backup(r, &output).await?,
         AccountCommand::PrepareAvatar { .. } => bail!("prepare-avatar is local only"),
-        AccountCommand::SetAvatar { file, confirm, fit } => {
-            avatar_cli::upload(r, &file, &confirm, fit.as_deref()).await?
-        }
+        AccountCommand::SetAvatar {
+            file,
+            confirm,
+            fit,
+            fast,
+        } => avatar_cli::upload(r, &file, &confirm, fit.as_deref(), fast).await?,
         AccountCommand::List => r.get("v1/accounts").await?,
         AccountCommand::Create { id, alias } => {
             if id.is_none() && alias.is_none() {

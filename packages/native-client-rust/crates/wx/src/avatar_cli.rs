@@ -27,21 +27,30 @@ pub(super) async fn upload(
     file: &Path,
     confirm: &str,
     fit: Option<&str>,
+    fast: bool,
 ) -> Result<Value> {
     anyhow::ensure!(
         r.account.as_deref() == Some(confirm) && !confirm.is_empty(),
         "confirm the selected account ID"
     );
-    let jpeg = avatar_fit::for_upload(file, fit)?;
-    anyhow::ensure!(
-        Core::valid_own_avatar(&jpeg),
-        "expected a square JPEG up to 2048 pixels and 256 KiB"
-    );
-    let body = json!({"jpeg":STANDARD.encode(jpeg)});
-    let result = r
-        .post(&r.path("profile/avatar")?, body)
+    let image = avatar_fit::for_upload(file, fit, fast)?;
+    let body = if image.starts_with(b"\x89PNG") {
+        json!({"png": STANDARD.encode(image)})
+    } else {
+        json!({"jpeg": STANDARD.encode(image)})
+    };
+    // A large picture needs many sequential acknowledgements.
+    let response = r
+        .response_with_timeout(
+            reqwest::Method::POST,
+            &r.path("profile/avatar")?,
+            Some(body),
+            None,
+            Duration::from_secs(300),
+        )
         .await
         .context("avatar update not confirmed; check the account before any further action")?;
+    let result = serde_json::from_slice(&bounded_bytes(response, 1024 * 1024).await?)?;
     verified(result)
 }
 

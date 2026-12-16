@@ -70,9 +70,26 @@ wx --account ACCOUNT_ID accounts avatar --output ./before.img
 
 An update affects the account in every chat. Large uploads require sequential acknowledgements.
 The download command is optional. Updating does not fetch or compare the current avatar.
-Use a private square JPEG of at most 2048 pixels and 256 KiB.
-The new file is uploaded as provided, including any embedded metadata.
-Each request carries up to 30,000 bytes. Any missing or unexpected acknowledgement
+Use an owner-only input file for updates. Square JPEGs and still PNGs up to
+2560 pixels per edge and 8 MiB pass through with embedded metadata when no
+fit mode is selected. WeChat may return a JPEG even for a PNG upload.
+Use --fast to fit a JPEG within 256 KiB for a shorter upload.
+
+The CLI can also prepare a JPEG from PNG, WebP, GIF, BMP, TIFF and other supported
+images. Conversion uses the first frame and a white background for transparency.
+Source files are limited to 32 MiB, 32 megapixels and 16384 pixels per edge.
+For a non-square image choose --fit pad to retain the whole frame, center,
+top or bottom for portraits, left or right for landscapes, or X,Y,SIZE in pixels
+from the top left after orientation. The CLI never guesses a crop.
+To inspect the result before uploading, prepare a new private JPEG locally.
+This removes source metadata. Set --edge and --max-kib to lower the output limits.
+
+```bash
+wx accounts prepare-avatar source.png --fit pad --max-kib 256 --output preview.jpg
+wx --account ACCOUNT_ID accounts set-avatar preview.jpg --confirm ACCOUNT_ID
+```
+
+Each request carries up to 60,000 bytes. Any missing or unexpected acknowledgement
 stops the upload without retrying.
 
 ```bash
@@ -81,7 +98,7 @@ wx --account ACCOUNT_ID accounts avatar --output ./after.img
 ```
 
 The admin routes are GET and POST on `/v1/accounts/{a}/profile/avatar`.
-POST accepts only `jpeg` (standard base64). A positive acknowledgement does not prove every client refreshed.
+POST takes exactly one of `jpeg` or `png` in standard base64. The API only accepts square, in-policy images. A positive acknowledgement does not prove every client refreshed.
 On any error or timeout, inspect the account directly and do not retry.
 
 ## Login and logout
@@ -376,9 +393,3 @@ The shared TypeScript wire types come from Rust contracts, including actual
 media serde types. Regenerate with `scripts/generate-types.sh`; CI rejects
 stale generated output. These checks do not establish compatibility with an
 arbitrary official client build or prove recipient playback.
-
-### Prepare a profile picture locally
-
-Use `wx accounts prepare-avatar source.png --fit pad --output preview.jpg` without a daemon. Inspect the private JPEG, then run `wx --account ACCOUNT_ID accounts set-avatar preview.jpg --confirm ACCOUNT_ID`. A valid in-policy square JPEG is sent byte-for-byte when no fit mode is given. Local preparation re-encodes and removes source metadata. Only the first frame is used for animated inputs. Transparency and padding use white.
-
-Non-square inputs require an explicit choice: pad, center, top/bottom (portrait), left/right (landscape), or X,Y,SIZE in pixels after orientation. Coordinates start at the top left. The source limit is 32 MiB and 32 megapixels. Preparation fits within 2048 pixels and 256 KiB by default. Set lower limits with --edge and --max-kib.

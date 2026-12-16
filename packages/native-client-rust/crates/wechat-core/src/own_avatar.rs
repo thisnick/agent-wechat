@@ -37,7 +37,7 @@ async fn original(core: &Core, client: &NativeClient) -> Result<Vec<u8>> {
 }
 
 impl Core {
-    /// Maximum decoded JPEG length accepted for a profile update.
+    /// Maximum decoded image length accepted for a profile update.
     pub const MAX_OWN_AVATAR_BYTES: usize = NativeClient::MAX_OWN_AVATAR_BYTES;
 
     /// Validate a candidate before making any contact request.

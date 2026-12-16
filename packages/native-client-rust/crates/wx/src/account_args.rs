@@ -17,18 +17,21 @@ pub(crate) enum AccountCommand {
         /// For non-square inputs choose pad, center, top, bottom, left, right or X,Y,SIZE.
         #[arg(long)]
         fit: Option<String>,
-        #[arg(long, default_value_t = 2048)]
+        #[arg(long, default_value_t = 2560)]
         edge: u32,
-        #[arg(long, default_value_t = 256)]
+        #[arg(long, default_value_t = 8192)]
         max_kib: u32,
     },
     /// Update the signed-in account's profile picture (admin).
     SetAvatar {
-        /// Private input file. Non-JPEG inputs are converted to a still JPEG on white.
+        /// Private input file. Eligible square JPEGs and still PNGs include original metadata.
         file: PathBuf,
         /// For non-square inputs choose pad, center, top, bottom, left, right or X,Y,SIZE.
         #[arg(long)]
         fit: Option<String>,
+        /// Reduce upload time by fitting a JPEG within 256 KiB.
+        #[arg(long)]
+        fast: bool,
         /// Repeat the selected account ID to confirm a real profile change.
         #[arg(long)]
         confirm: String,

@@ -52,11 +52,15 @@ export class NativeImageMethods extends NativeGroupMethods {
     return this.readBounded(response, 8 * 1024 * 1024);
   }
   /** Update the signed-in account’s profile picture (admin). Never replay a missing acknowledgement. */
-  async setOwnAvatar(accountId: string, input: { jpeg: string }): Promise<{ accepted: true }> {
-    const result = await this.request<{ accepted: boolean }>(`v1/accounts/${id(accountId)}/profile/avatar`, {
-      method: "POST",
-      body: JSON.stringify(input),
-    });
+  async setOwnAvatar(accountId: string, input: { jpeg: string; png?: never } | { png: string; jpeg?: never }): Promise<{ accepted: true }> {
+    const result = await this.request<{ accepted: boolean }>(
+      `v1/accounts/${id(accountId)}/profile/avatar`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+      this.mediaTimeoutMs,
+    );
     if (result?.accepted !== true) throw new Error("Avatar update unconfirmed");
     return { accepted: true };
   }

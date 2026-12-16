@@ -105,12 +105,21 @@ fn fit_image(
     }
 }
 
-pub(crate) fn for_upload(file: &Path, fit: Option<&str>) -> Result<Vec<u8>> {
+pub(crate) fn for_upload(file: &Path, fit: Option<&str>, fast: bool) -> Result<Vec<u8>> {
     let data = private_input(file, INPUT_BYTES)?;
-    if fit.is_none() && Core::valid_own_avatar(&data) {
+    let budget = if fast {
+        256 * 1024
+    } else {
+        Core::MAX_OWN_AVATAR_BYTES
+    };
+    if fit.is_none()
+        && data.len() <= budget
+        && (!fast || data.starts_with(b"\xff\xd8"))
+        && Core::valid_own_avatar(&data)
+    {
         return Ok(data);
     }
-    fit_image(file, &data, fit, 2048, 256 * 1024)
+    fit_image(file, &data, fit, 2560, budget)
 }
 
 pub(crate) fn preview(
@@ -121,7 +130,7 @@ pub(crate) fn preview(
     kib: u32,
 ) -> Result<Value> {
     anyhow::ensure!(
-        (1..=2048).contains(&edge) && (1..=256).contains(&kib),
+        (1..=2560).contains(&edge) && (1..=8192).contains(&kib),
         "invalid edge or max-kib"
     );
     let f = wechat_platform::OpenOptions::new()
@@ -163,6 +172,21 @@ mod tests {
     }
 
     #[test]
+    fn avatar_png_passthrough_and_fast_jpeg() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("image.bin");
+        let mut buf = Cursor::new(Vec::new());
+        RgbaImage::new(96, 96)
+            .write_to(&mut buf, ImageFormat::Png)
+            .unwrap();
+        private_output(&file, buf.get_ref()).unwrap();
+        assert_eq!(for_upload(&file, None, false).unwrap(), buf.into_inner());
+        let fast = for_upload(&file, None, true).unwrap();
+        assert!(fast.len() <= 256 * 1024 && fast.starts_with(b"\xff\xd8"));
+        assert!(Core::valid_own_avatar(&fast));
+    }
+
+    #[test]
     fn avatar_preview_is_local_private_and_upload_preserves_it() {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("source.png");
@@ -172,7 +196,7 @@ mod tests {
         assert!(!dst.exists());
         let info = preview(&src, &dst, Some("pad"), 128, 4).unwrap();
         assert_eq!(info["width"], 128);
-        let data = for_upload(&dst, None).unwrap();
+        let data = for_upload(&dst, None, false).unwrap();
         assert_eq!(data, std::fs::read(&dst).unwrap());
         assert!(data.len() <= 4096);
         assert!(
