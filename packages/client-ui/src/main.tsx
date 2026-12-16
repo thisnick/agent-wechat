@@ -7,6 +7,7 @@ import "./contact-details.css";
 import "./contact-labels.css";
 import { ChatsRail, ChatsSidebar } from "./chat-sidebar.tsx";
 import { conversationCategory, conversationUnreadCounts, savedConversationCategories } from "./conversation-filters.ts";
+import { useConversationVisible } from "./conversation-visibility.ts";
 import { minimizedThreads } from "./minimized-groups.ts";
 import { useMinimizedSidebar } from "./use-minimized-sidebar.ts";
 import { useTypingIndicator } from "./use-typing-indicator.ts";
@@ -636,19 +637,13 @@ function Chats({
     view.name === "favorite" ||
     view.name === "favorite-new" ||
     section === "moments";
-  const [narrowViewport, setNarrowViewport] = useState(() =>
-    typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 720px)").matches : false,
-  );
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia("(max-width: 720px)");
-    const update = () => setNarrowViewport(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
-  const canPeekChat =
-    section === "chats" && (!narrowViewport || mobile) && (!callStageOpen || callSplitActive) && Boolean(state.selected) && state.messages.length > 0;
+  const conversationVisible = useConversationVisible({
+    inChatsSection: section === "chats",
+    mobileConversationOpen: mobile,
+    callStageOpen,
+    callSplitActive,
+  });
+  const canPeekChat = conversationVisible && Boolean(state.selected) && state.messages.length > 0;
   const details = view.name === "info";
   const settings = route.name === "settings";
   useEffect(() => {
@@ -677,27 +672,18 @@ function Chats({
   }, [routeThread, synced, state.account, state.selected, state.loading, state.opening]);
   useEffect(() => {
     if (!desktop || !connection.desktopId) return;
-    const narrow = window.matchMedia("(max-width: 720px)");
-    const report = () => {
-      const focusedThread =
-        section === "chats" && (!narrow.matches || mobile) && !settings && !newChat && !accountMenu && (!callStageOpen || callSplitActive)
-          ? state.selected
-          : null;
-      void desktopInvoke("notifications_context", {
-        focus: {
-          connectionId: connection.desktopId,
-          accountId: state.account,
-          threadId: focusedThread,
-        },
-      });
-    };
-    report();
-    narrow.addEventListener("change", report);
+    const focusedThread = conversationVisible && !settings && !newChat && !accountMenu ? state.selected : null;
+    void desktopInvoke("notifications_context", {
+      focus: {
+        connectionId: connection.desktopId,
+        accountId: state.account,
+        threadId: focusedThread,
+      },
+    });
     return () => {
-      narrow.removeEventListener("change", report);
       void desktopInvoke("notifications_context", { focus: null });
     };
-  }, [connection, state.account, state.selected, section, mobile, settings, newChat, accountMenu, callStageOpen, callSplitActive]);
+  }, [connection, state.account, state.selected, conversationVisible, settings, newChat, accountMenu]);
   useEffect(() => {
     if (state.account) connection.cache.saveView(state.account, { section, categories });
   }, [connection, state.account, section, categories]);
