@@ -124,6 +124,8 @@ const CALLS = {
   setThreadPinned: (c) => c.setThreadPinned(A, "t", true),
   setThreadFolded: (c) => c.setThreadFolded(A, "t", true),
   setThreadTyping: (c) => [c.setThreadTyping(A, "t", true), c.setThreadTyping(A, "t", false, { mode: "recording" })],
+  getOwnAvatar: (c) => c.getOwnAvatar(A),
+  setOwnAvatar: (c) => c.setOwnAvatar(A, { jpeg: "YQ==" }),
   refreshAvatar: (c) => c.refreshAvatar(A, "u"),
   avatar: (c) => c.avatar(A, "u"),
   messageCardAvatar: (c) => c.messageCardAvatar(A, "m"),

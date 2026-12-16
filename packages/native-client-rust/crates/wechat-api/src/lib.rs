@@ -25,6 +25,7 @@ mod http_route_types;
 mod media;
 mod media_tickets;
 mod moments;
+mod own_avatar;
 mod read_state;
 mod red_packets;
 mod routing;

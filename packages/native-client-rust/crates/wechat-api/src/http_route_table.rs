@@ -19,6 +19,7 @@ pub(crate) fn all_routes() -> impl Iterator<Item = &'static Route> {
         .iter()
         .chain(groups::ROUTES)
         .chain(crate::contact_labels::ROUTES)
+        .chain(crate::own_avatar::ROUTES)
 }
 pub(crate) const ROUTES: &[Route] = &[
     Route {method:"POST",path:"/v1/accounts/{a}/search/contacts",id:"searchContacts",tag:"contacts",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::Type("NativeContactSearchRequest"),query:Body::None,response:Body::Type("NativeContactSearch"),status:200,sdk:&[("response","NativeContactSearch")],summary:"Discover a person on WeChat and return an opaque send reference."},

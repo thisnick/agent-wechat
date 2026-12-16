@@ -31,6 +31,7 @@ pub(super) fn routes() -> Router<App> {
             post(refresh_avatar),
         )
         .api_route("/v1/accounts/{a}/contact-sync", post(sync_contacts))
+        .merge(crate::own_avatar::routes())
         .merge(downloads::routes())
 }
 async fn recall_message(

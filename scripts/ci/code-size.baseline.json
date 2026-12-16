@@ -252,7 +252,7 @@
     "longLines": 1
   },
   "packages/native-client-rust/crates/wx/src/main.rs": {
-    "lines": 1949,
+    "lines": 1885,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wx/src/profile_cli.rs": {

@@ -28,6 +28,8 @@ wx accounts | - | Manage accounts and inspect or connect the selected account
 wx accounts alias | - | Rename an account's alias
 wx accounts alias <ALIAS> | position 2, required | New alias for the account
 wx accounts alias <ID> | position 1, required | Account ID or current alias from wx accounts list
+wx accounts avatar | - | Save the current account's large avatar to a new private file (admin)
+wx accounts avatar --output | required, takes <OUTPUT> | New backup file. Existing files are never overwritten
 wx accounts capabilities | - | Show features available to the selected account
 wx accounts connect | - | Reconnect the selected account using its saved WeChat session
 wx accounts connect --detach | switch | Return as soon as the work is queued instead of waiting for it
@@ -45,6 +47,9 @@ wx accounts remove --confirm | required, takes <CONFIRM> | Repeat the exact acco
 wx accounts remove <ID> | position 1, required | Account ID from wx accounts list
 wx accounts select | - | Save the default account for the selected named server
 wx accounts select <ID> | position 1, required | Account ID or alias from wx accounts list
+wx accounts set-avatar | - | Experimental one-shot update. Requires daemon opt-in and admin access
+wx accounts set-avatar --confirm | required, takes <CONFIRM> | Repeat the selected account ID to confirm a real profile change
+wx accounts set-avatar <FILE> | position 1, required | Private square JPEG file, up to 256 KiB and 2048 pixels
 wx accounts settings | - | Read or update this account's hub-side automatic download policy
 wx accounts settings --auto-download-max-mb | takes <AUTO_DOWNLOAD_MAX_MB> | Maximum automatic download size in MiB (0 keeps thumbnails and voice automatic)
 wx accounts status | - | Show authentication and connection state for the selected account

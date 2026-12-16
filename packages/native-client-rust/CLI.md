@@ -59,6 +59,31 @@ endpoint; a new URL cannot inherit an unrelated default. An omitted account is
 accepted only when exactly one account is available or a deliberate default
 exists. Aliases resolve to canonical daemon account IDs.
 
+## Account avatar
+
+An admin can fetch the signed-in account's large picture over HTTPS. The file is
+private and must not exist yet. The server may have resized or recompressed it.
+
+```bash
+wx --account ACCOUNT_ID accounts avatar --output ./before.img
+```
+
+An update affects the account in every chat. Large uploads require sequential acknowledgements.
+The download command is optional. Updating does not fetch or compare the current avatar.
+Use a private square JPEG of at most 2048 pixels and 256 KiB.
+The new file is uploaded as provided, including any embedded metadata.
+Each request carries up to 30,000 bytes. Any missing or unexpected acknowledgement
+stops the upload without retrying.
+
+```bash
+wx --account ACCOUNT_ID accounts set-avatar ./new.jpg --confirm ACCOUNT_ID
+wx --account ACCOUNT_ID accounts avatar --output ./after.img
+```
+
+The admin routes are GET and POST on `/v1/accounts/{a}/profile/avatar`.
+POST accepts only `jpeg` (standard base64). A positive acknowledgement does not prove every client refreshed.
+On any error or timeout, inspect the account directly and do not retry.
+
 ## Login and logout
 
 V1 takes over existing official files and continues supported writes in place.

@@ -42,6 +42,24 @@ export class NativeImageMethods extends NativeGroupMethods {
     if (options?.filename !== undefined) resolved.searchParams.set("filename", options.filename);
     return resolved.toString();
   }
+  /** Retrieve the large avatar of the signed-in account. Requires admin. */
+  async getOwnAvatar(accountId: string, signal?: AbortSignal): Promise<Uint8Array> {
+    const response = await this.response(`v1/accounts/${id(accountId)}/profile/avatar`, { signal });
+    if (response.headers.get("content-type") !== "application/octet-stream") {
+      await response.body?.cancel();
+      throw new Error("Unexpected avatar content type");
+    }
+    return this.readBounded(response, 8 * 1024 * 1024);
+  }
+  /** Update the signed-in account’s profile picture (admin). Never replay a missing acknowledgement. */
+  async setOwnAvatar(accountId: string, input: { jpeg: string }): Promise<{ accepted: true }> {
+    const result = await this.request<{ accepted: boolean }>(`v1/accounts/${id(accountId)}/profile/avatar`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    if (result?.accepted !== true) throw new Error("Avatar update unconfirmed");
+    return { accepted: true };
+  }
   refreshAvatar(accountId: string, username: string, options: { roomId?: string } = {}): Promise<NativeOperation> {
     return this.request(`v1/accounts/${id(accountId)}/avatars/${id(username)}/refresh`, { method: "POST", body: JSON.stringify(options) });
   }

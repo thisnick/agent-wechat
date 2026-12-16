@@ -10679,6 +10679,20 @@
         ],
         "type": "object"
       },
+      "OwnAvatarRequest": {
+        "additionalProperties": false,
+        "description": "A single opt-in profile update for the currently authenticated account.",
+        "properties": {
+          "jpeg": {
+            "description": "Square JPEG as standard base64, at most 256 KiB decoded.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jpeg"
+        ],
+        "type": "object"
+      },
       "OwnedMediaSource": {
         "description": "A file uploaded to the daemon, ready to be sent.",
         "properties": {
@@ -21039,6 +21053,104 @@
         "summary": "Deprecated alias of GET /v1/accounts/{a}/account-operations/{id}/qr. Get the current QR code of a login operation as a PNG image.",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/v1/accounts/{a}/profile/avatar": {
+      "get": {
+        "operationId": "getOwnAvatar",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Fetch the signed-in account's large avatar from WeChat without changing the contact cache.",
+        "tags": [
+          "accounts"
+        ]
+      },
+      "post": {
+        "operationId": "setOwnAvatar",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnAvatarRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {},
+                "x-agent-wechat-untyped": true
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Try one explicitly enabled self-avatar update. Never retry an unconfirmed write.",
+        "tags": [
+          "accounts"
         ]
       }
     },

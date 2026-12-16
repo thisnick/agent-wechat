@@ -100,6 +100,8 @@ payloads! {
     "OfficialProfileRequest" => wechat_core::OfficialProfileRequest,
     "OfficialProfileSelection" => wechat_core::OfficialProfileSelection,
     "LoginRequest" => wechat_core::LoginRequest,
+    "OwnAvatarReceipt" => crate::own_avatar::OwnAvatarReceipt,
+    "OwnAvatarRequest" => crate::own_avatar::OwnAvatarRequest,
     "RefreshAvatarRequest" => crate::actions::RefreshAvatarRequest,
     "MediaTransferRequest" => wechat_core::MediaTransferRequest,
     "FavoriteMediaTransferRequest" => wechat_core::FavoriteMediaTransferRequest,
