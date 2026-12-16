@@ -1,5 +1,24 @@
 # @agent-wechat/desktop
 
+## 4.10.0
+
+### Minor Changes
+
+- [#1305](https://github.com/thisnick/agent-wechat/pull/1305) [`a9ce706`](https://github.com/thisnick/agent-wechat/commit/a9ce70609779b747ed1b37d9c0690aa13f8e0c36) Thanks [@thisnick](https://github.com/thisnick)! - Add an adjustable six-level **Chat font size** slider (`Small` 12px through `Largest` 20px, preserving the `Default` 13px size) under **Settings → General → Display**. Changes apply immediately across direct and group conversations (messages, quotes, in-chat cards, notices, and composer) and persist per device across reloads and desktop restarts; when a conversation is open behind Settings, sliding yields the dialog chrome for a live peek-through preview (falling back to a compact sample bubble otherwise).
+
+- [#1313](https://github.com/thisnick/agent-wechat/pull/1313) [`f59bae7`](https://github.com/thisnick/agent-wechat/commit/f59bae7c2f0066e9488704ee75eb4fb956f39c23) Thanks [@thisnick](https://github.com/thisnick)! - Project incoming NewSync own-profile commands (`1` `ModUserInfo`, `35` `ModUserImg`, and `44` `UserInfoExt`) directly into `contact.db`, `head_image.db`, and `own-profile-ext`, and refresh open profile views and avatars live over SSE when profile, avatar, or Moments cover changes arrive from another device.
+
+- [#1309](https://github.com/thisnick/agent-wechat/pull/1309) [`cecfe4b`](https://github.com/thisnick/agent-wechat/commit/cecfe4b6da18466ddea66cc65394fa7d574af468) Thanks [@thisnick](https://github.com/thisnick)! - Add full personal profile management across `wechat-protocol`, `wechat-media`, `wechat-profile`, `wechat-core`, the HTTP API (`/v1/accounts/{account}/profile*`), the TypeScript SDK, the `wx me` CLI, and the client UI (unified **Me** hub and upgraded **My Moments** self album): view and edit nickname, gender, region, What's Up signature, Tickle suffix, own profile photo, Moments cover, and personal QR code (read and reset).
+
+### Patch Changes
+
+- [#1317](https://github.com/thisnick/agent-wechat/pull/1317) [`669acfc`](https://github.com/thisnick/agent-wechat/commit/669acfc67b1189cf935d81ab01f7e376d8f05de0) Thanks [@thisnick](https://github.com/thisnick)! - Switch between the pinned region-1 Hybrid ECDH business certificates (`10014` and `10001`) and retry once when WeChat returns service code `-305` during login QR, poll, saved-device push, manual authentication, or session renewal, and preserve `10001` across login steps.
+
+- [#1315](https://github.com/thisnick/agent-wechat/pull/1315) [`2a5f2ce`](https://github.com/thisnick/agent-wechat/commit/2a5f2ce925de6fb05c31ded9e250dd086e73926f) Thanks [@muzi-xiaoren](https://github.com/muzi-xiaoren)! - Preserve PNG avatars within the 10 MiB upload limit (stripping source metadata and falling back to JPEG if PNG output exceeds 10 MiB) and raise the prepared avatar edge limit to 2560 pixels across `wechat-media` and the desktop crop dialog without enlarging smaller crops. Lower CGI 157 avatar upload chunks to 192 KiB with mid-stream transport fallback to 60 KiB / 8 KiB (excluding server rejections), automatically retry once as a 1440 px JPEG if WeChat rejects a PNG or >1440 px upload with `ret = -2`, project validated server-returned PNG or JPEG avatars (within 2 MiB, with bounded JPEG fallback) into `head_image.db`, preserve explicit binary `Content-Type` headers in `@agent-wechat/shared`, and keep Moments covers on the existing JPEG path. Thanks @muzi-xiaoren!
+
+- Updated dependencies [[`a9ce706`](https://github.com/thisnick/agent-wechat/commit/a9ce70609779b747ed1b37d9c0690aa13f8e0c36)]:
+  - @agent-wechat/client-ui@0.18.0
+
 ## 4.9.0
 
 ### Minor Changes

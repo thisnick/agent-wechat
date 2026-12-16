@@ -1,5 +1,7 @@
 # @agent-wechat/wechat
 
+## 4.10.0
+
 ## 4.9.0
 
 ### Minor Changes
