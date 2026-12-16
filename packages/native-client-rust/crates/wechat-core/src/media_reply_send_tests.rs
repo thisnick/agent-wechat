@@ -175,6 +175,28 @@ impl MediaTransport for ReplyTestTransport {
         })
     }
 
+    fn upload_standard_image(
+        &self,
+        prepared: &wechat_protocol::media::PreparedStandardImageUpload,
+        _: crate::upstream::media::Progress<'_>,
+    ) -> Result<UploadedImage> {
+        Ok(UploadedImage {
+            original: None,
+            standard: self.0.store_object(
+                &prepared.standard,
+                MediaQuality::Standard,
+                None,
+                Some((prepared.width, prepared.height)),
+            )?,
+            thumbnail: self.0.store_object(
+                &prepared.standard,
+                MediaQuality::Thumbnail,
+                Some(&prepared.thumbnail),
+                Some((prepared.thumbnail.width, prepared.thumbnail.height)),
+            )?,
+        })
+    }
+
     fn upload_video(
         &self,
         prepared: &PreparedVideoUpload,
@@ -442,6 +464,26 @@ fn jpeg(size: u32) -> Vec<u8> {
     out.into_inner()
 }
 
+/// A send of `source_id` as `kind` to `PEER` that replies to `quote`.
+fn quoted_request(
+    kind: MediaKind,
+    source_id: String,
+    quote: QuoteSendReference,
+) -> MediaSendRequest {
+    MediaSendRequest {
+        thread_id: PEER.into(),
+        kind,
+        source_id,
+        standard_source_id: None,
+        thumbnail_source_id: None,
+        play_seconds: None,
+        duration_ms: None,
+        video_quality: None,
+        image_quality: None,
+        quote: Some(quote),
+    }
+}
+
 async fn wait_job_done(core: &Core, id: &str) -> MediaJob {
     for _ in 0..3000 {
         let job = core.media_job("one", id).unwrap();
@@ -517,18 +559,7 @@ async fn photo_and_video_replies_submit_media_quote_and_project_official_xml() {
         .send_media(
             "one",
             "photo-reply-1",
-            MediaSendRequest {
-                thread_id: PEER.into(),
-                kind: MediaKind::Image,
-                source_id: photo_src.id,
-                standard_source_id: None,
-                thumbnail_source_id: None,
-                play_seconds: None,
-                duration_ms: None,
-                video_quality: None,
-                image_quality: None,
-                quote: Some(target.clone()),
-            },
+            quoted_request(MediaKind::Image, photo_src.id, target.clone()),
         )
         .unwrap();
     let photo_done = wait_job_done(&core, &photo_job.id).await;
@@ -887,18 +918,7 @@ async fn media_reply_replays_after_original_recalled_and_detects_quote_conflicts
     let img_b = core
         .upload_source("one", "b.png", "image/png", &png(32))
         .unwrap();
-    let photo_req = MediaSendRequest {
-        thread_id: PEER.into(),
-        kind: MediaKind::Image,
-        source_id: img_a.id.clone(),
-        standard_source_id: None,
-        thumbnail_source_id: None,
-        play_seconds: None,
-        duration_ms: None,
-        video_quality: None,
-        image_quality: None,
-        quote: Some(target.clone()),
-    };
+    let photo_req = quoted_request(MediaKind::Image, img_a.id.clone(), target.clone());
     let photo_job = core
         .send_media("one", "replay-photo", photo_req.clone())
         .unwrap();
@@ -1067,18 +1087,7 @@ async fn media_reply_refuses_unsupported_kinds_and_invalid_or_recalled_targets()
         .send_media(
             "one",
             "refuse-kind-file",
-            MediaSendRequest {
-                thread_id: PEER.into(),
-                kind: MediaKind::File,
-                source_id: file_src.id.clone(),
-                standard_source_id: None,
-                thumbnail_source_id: None,
-                play_seconds: None,
-                duration_ms: None,
-                video_quality: None,
-                image_quality: None,
-                quote: Some(target.clone()),
-            },
+            quoted_request(MediaKind::File, file_src.id.clone(), target.clone()),
         )
         .unwrap_err();
     assert!(codes::UNSUPPORTED_QUOTE_SEND_KIND.is_in(&err), "{err:#}");
@@ -1087,18 +1096,7 @@ async fn media_reply_refuses_unsupported_kinds_and_invalid_or_recalled_targets()
         core.send_media(
             "one",
             key,
-            MediaSendRequest {
-                thread_id: PEER.into(),
-                kind: MediaKind::Image,
-                source_id: photo_src.id.clone(),
-                standard_source_id: None,
-                thumbnail_source_id: None,
-                play_seconds: None,
-                duration_ms: None,
-                video_quality: None,
-                image_quality: None,
-                quote: Some(quote),
-            },
+            quoted_request(MediaKind::Image, photo_src.id.clone(), quote),
         )
         .unwrap_err()
     };
@@ -1458,18 +1456,7 @@ async fn media_reply_refuses_announcement_and_invalid_create_time() {
         core.send_media(
             "one",
             key,
-            MediaSendRequest {
-                thread_id: PEER.into(),
-                kind: MediaKind::Image,
-                source_id: photo_src.id.clone(),
-                standard_source_id: None,
-                thumbnail_source_id: None,
-                play_seconds: None,
-                duration_ms: None,
-                video_quality: None,
-                image_quality: None,
-                quote: Some(quote),
-            },
+            quoted_request(MediaKind::Image, photo_src.id.clone(), quote),
         )
         .unwrap_err()
     };
