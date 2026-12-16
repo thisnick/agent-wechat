@@ -91,7 +91,10 @@ async fn send_text(
             .validate()
             .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_mentions"))?;
         if !request.thread_id.ends_with("@chatroom") {
-            return Err(ApiError::new(StatusCode::BAD_REQUEST, "mentions_require_group"));
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "mentions_require_group",
+            ));
         }
     }
     let send = if let Some(reference) = request.quote {
@@ -133,9 +136,9 @@ pub(super) async fn send(
         Some("contact_card") => {
             let request: wechat_core::ContactCardSendRequest = serde_json::from_value(input)
                 .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"))?;
-            request
-                .validate()
-                .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_contact_card_request"))?;
+            request.validate().map_err(|_| {
+                ApiError::new(StatusCode::BAD_REQUEST, "invalid_contact_card_request")
+            })?;
             accepted_json(app.core.send_contact_card(&a, key, request).await?)
         }
         Some("share" | "music") => {
