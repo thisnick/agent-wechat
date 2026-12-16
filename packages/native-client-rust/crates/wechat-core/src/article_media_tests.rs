@@ -99,7 +99,8 @@ fn distinguishes_direct_player_and_id_only_references_without_guessing_urls() {
     assert_eq!(media[2].title.as_deref(), Some("Episode 1"));
     assert_eq!(media[2].duration_seconds, Some(65));
 
-    // qqmusic without audiourl or http src stays Reference.
+    // qqmusic without audiourl or http src stays Reference, and bare numeric play_length is omitted
+    // rather than guessing seconds vs milliseconds.
     assert_eq!(media[3].kind, ArticleMediaKind::Audio);
     assert_eq!(media[3].source_kind, ArticleMediaSourceKind::Reference);
     assert_eq!(media[3].url, None);
@@ -109,7 +110,7 @@ fn distinguishes_direct_player_and_id_only_references_without_guessing_urls() {
         media[3].poster_url.as_deref(),
         Some("https://img.example.invalid/album.jpg")
     );
-    assert_eq!(media[3].duration_seconds, Some(210));
+    assert_eq!(media[3].duration_seconds, None);
 
     // qqmusic with audiourl is Direct.
     assert_eq!(media[4].kind, ArticleMediaKind::Audio);
@@ -199,12 +200,14 @@ fn handles_non_ascii_dimensions_important_css_non_media_mid_iframes_and_custom_v
             <iframe src="https://mp.weixin.qq.com/mp/newappmsgvote?action=show&amp;mid=2650012345&amp;idx=1"></iframe>
             <iframe class="audio_iframe" data-src="https://a.example.invalid/player?voice_encode_fileid=v_iframe_1" play_length="42000" name="Audio embed"></iframe>
             <iframe class="qqmusic_iframe" data-src="https://music.example.invalid/player?mid=song_9" play_length="185" music_name="Embedded Song"></iframe>
+            <iframe musicid="song_unclassed" play_length="270000" music_name="Unclassed Song"></iframe>
+            <qqmusic mid="song_mid_clock" play_length="03:30" music_name="Clock Song"></qqmusic>
             <mpvideo data-mpvid="mpvid_1" data-cover="{oversized_poster}" data-title="Ref video"></mpvideo>
             <mp-common-video data-src="https://v.example.invalid/clip.mp4" data-mpvid="mpvid_2" data-title="Direct mp video"></mp-common-video>
         </div>"#
     );
     let media = extract_from_html(&html);
-    assert_eq!(media.len(), 5);
+    assert_eq!(media.len(), 7);
 
     // Non-ASCII dimension attributes return None without panicking.
     assert_eq!(
@@ -220,27 +223,39 @@ fn handles_non_ascii_dimensions_important_css_non_media_mid_iframes_and_custom_v
     assert_eq!(media[1].duration_seconds, Some(42));
     assert_eq!(media[1].title.as_deref(), Some("Audio embed"));
 
-    // QQ Music iframe keeps `mid` and second-based `play_length`.
+    // QQ Music iframe keeps `mid` and omits ambiguous bare numeric `play_length`.
     assert_eq!(media[2].kind, ArticleMediaKind::Audio);
     assert_eq!(media[2].source_kind, ArticleMediaSourceKind::Player);
     assert_eq!(media[2].media_id.as_deref(), Some("song_9"));
-    assert_eq!(media[2].duration_seconds, Some(185));
+    assert_eq!(media[2].duration_seconds, None);
     assert_eq!(media[2].title.as_deref(), Some("Embedded Song"));
 
-    // mpvideo reference ignores oversized encoded poster without unbounded decode.
-    assert_eq!(media[3].kind, ArticleMediaKind::Video);
+    // Unclassed music iframe also omits bare numeric `play_length` instead of assuming ms.
+    assert_eq!(media[3].kind, ArticleMediaKind::Audio);
     assert_eq!(media[3].source_kind, ArticleMediaSourceKind::Reference);
-    assert_eq!(media[3].url, None);
-    assert_eq!(media[3].poster_url, None);
-    assert_eq!(media[3].media_id.as_deref(), Some("mpvid_1"));
+    assert_eq!(media[3].media_id.as_deref(), Some("song_unclassed"));
+    assert_eq!(media[3].duration_seconds, None);
+
+    // Unambiguous clock-formatted `play_length` on `<qqmusic>` is parsed as seconds.
+    assert_eq!(media[4].kind, ArticleMediaKind::Audio);
+    assert_eq!(media[4].source_kind, ArticleMediaSourceKind::Reference);
+    assert_eq!(media[4].media_id.as_deref(), Some("song_mid_clock"));
+    assert_eq!(media[4].duration_seconds, Some(210));
+
+    // mpvideo reference ignores oversized encoded poster without unbounded decode.
+    assert_eq!(media[5].kind, ArticleMediaKind::Video);
+    assert_eq!(media[5].source_kind, ArticleMediaSourceKind::Reference);
+    assert_eq!(media[5].url, None);
+    assert_eq!(media[5].poster_url, None);
+    assert_eq!(media[5].media_id.as_deref(), Some("mpvid_1"));
 
     // mp-common-video with direct .mp4 URL.
-    assert_eq!(media[4].kind, ArticleMediaKind::Video);
-    assert_eq!(media[4].source_kind, ArticleMediaSourceKind::Direct);
+    assert_eq!(media[6].kind, ArticleMediaKind::Video);
+    assert_eq!(media[6].source_kind, ArticleMediaSourceKind::Direct);
     assert_eq!(
-        media[4].url.as_deref(),
+        media[6].url.as_deref(),
         Some("https://v.example.invalid/clip.mp4")
     );
-    assert_eq!(media[4].format.as_deref(), Some("mp4"));
-    assert_eq!(media[4].media_id.as_deref(), Some("mpvid_2"));
+    assert_eq!(media[6].format.as_deref(), Some("mp4"));
+    assert_eq!(media[6].media_id.as_deref(), Some("mpvid_2"));
 }

@@ -7,9 +7,9 @@
 mod parse;
 
 use parse::{
-    attr_millis_or_clock_seconds, attr_pixels, attr_poster, attr_seconds, attr_text, attr_url,
-    detect_format, has_class_hint, has_known_extension, is_skipped_subtree, url_query_id,
-    visibility_hidden,
+    attr_clock_seconds, attr_millis_or_clock_seconds, attr_pixels, attr_poster, attr_seconds,
+    attr_text, attr_url, detect_format, has_class_hint, has_known_extension, is_skipped_subtree,
+    url_query_id, visibility_hidden,
 };
 use scraper::{ElementRef, Node};
 use serde::{Deserialize, Serialize};
@@ -222,15 +222,17 @@ fn extract_iframe(element: ElementRef<'_>) -> Option<ArticleMedia> {
     });
     // Classify audio iframes only on unambiguous audio/music signals: `?mid=` alone also
     // appears on non-media WeChat embeds such as polls (`newappmsgvote?mid=...`).
-    let explicit_audio_id = attr_text(
+    let voice_id = attr_text(
         element,
-        &["voice_encode_fileid", "data-voice-id", "musicid"],
+        &["voice_encode_fileid", "data-voice-id"],
         MAX_ID_CHARS,
     )
     .or_else(|| {
         url.as_deref()
             .and_then(|u| url_query_id(u, &["voice_encode_fileid"]))
     });
+    let has_voice_id = voice_id.is_some();
+    let explicit_audio_id = voice_id.or_else(|| attr_text(element, &["musicid"], MAX_ID_CHARS));
 
     let is_video = has_class_hint(element, &["video"]) || video_id.is_some();
     let is_audio = has_class_hint(element, &["audio", "voice", "music"])
@@ -281,13 +283,24 @@ fn extract_iframe(element: ElementRef<'_>) -> Option<ArticleMedia> {
         } else {
             return None;
         };
-        let duration_seconds = if has_class_hint(element, &["qqmusic", "music"]) {
-            attr_seconds(element, &["duration", "data-duration", "play_length"])
-        } else {
+        // Only WeChat voice embeds reliably encode bare numeric `play_length` in milliseconds;
+        // QQ Music and other embeds vary across templates, so require explicit `duration` or
+        // unambiguous `MM:SS` clock text there.
+        let is_music_embed = has_class_hint(element, &["qqmusic", "music"])
+            || element.value().attr("musicid").is_some()
+            || element.value().attr("songmid").is_some()
+            || element.value().attr("music_name").is_some()
+            || element.value().attr("albumurl").is_some();
+        let is_voice_embed =
+            !is_music_embed && (has_voice_id || has_class_hint(element, &["voice"]));
+        let duration_seconds =
             attr_seconds(element, &["duration", "data-duration"]).or_else(|| {
-                attr_millis_or_clock_seconds(element, &["play_length", "data-play-length"])
-            })
-        };
+                if is_voice_embed {
+                    attr_millis_or_clock_seconds(element, &["play_length", "data-play-length"])
+                } else {
+                    attr_clock_seconds(element, &["play_length", "data-play-length"])
+                }
+            });
         let format = detect_format(
             ArticleMediaKind::Audio,
             chosen_url.as_deref(),
@@ -471,7 +484,10 @@ fn extract_qqmusic(element: ElementRef<'_>) -> Option<ArticleMedia> {
         ),
         width: None,
         height: None,
-        duration_seconds: attr_seconds(element, &["duration", "data-duration", "play_length"]),
+        // Bare numeric `play_length` units on `<qqmusic>` vary across templates, so omit
+        // `duration_seconds` unless an explicit `duration` or unambiguous `MM:SS` value is given.
+        duration_seconds: attr_seconds(element, &["duration", "data-duration"])
+            .or_else(|| attr_clock_seconds(element, &["play_length", "data-play-length"])),
         media_id,
     })
 }

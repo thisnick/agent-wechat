@@ -307,6 +307,15 @@ pub(super) fn attr_seconds(element: ElementRef<'_>, attrs: &[&str]) -> Option<u3
         .find_map(|name| element.value().attr(name).and_then(parse_seconds))
 }
 
+pub(super) fn attr_clock_seconds(element: ElementRef<'_>, attrs: &[&str]) -> Option<u32> {
+    attrs.iter().find_map(|name| {
+        let raw = element.value().attr(name)?.trim();
+        raw.contains(':')
+            .then(|| parse_clock_seconds(raw))
+            .flatten()
+    })
+}
+
 pub(super) fn attr_millis_or_clock_seconds(element: ElementRef<'_>, attrs: &[&str]) -> Option<u32> {
     attrs.iter().find_map(|name| {
         let raw = element.value().attr(name)?.trim();
