@@ -146,25 +146,31 @@ export class NativeSocialMethods extends NativeImageMethods {
     return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}/comments/${id(commentId)}`, { method: "DELETE" });
   }
   /**
-   * Read the Official Account article a saved message links to, as Markdown. The daemon fetches the page
-   * with the account's web session and stores nothing. A message without an `mp.weixin.qq.com` link fails
-   * with `article_link_required`; a page that cannot be read fails with `article_unavailable`.
+   * Read the Official Account article a saved message links to, as Markdown and optional structured
+   * `media` metadata. The daemon fetches the page with the account's web session and stores nothing.
+   * A message without an `mp.weixin.qq.com` link fails with `article_link_required`; a page that
+   * cannot be read fails with `article_unavailable` (with a factual `reason` and, for non-200 HTTP
+   * responses, `upstreamStatus`).
    */
   messageArticle(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageArticle> {
     return this.readArticle(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/article`, signal);
   }
   /**
-   * Read the Official Account article a saved link favorite points to, as Markdown. The daemon fetches the page
-   * with the account's web session and stores nothing. A favorite without an `mp.weixin.qq.com` link fails
-   * with `article_link_required`; a page that cannot be read fails with `article_unavailable`.
+   * Read the Official Account article a saved link favorite points to, as Markdown and optional
+   * structured `media` metadata. The daemon fetches the page with the account's web session and
+   * stores nothing. A favorite without an `mp.weixin.qq.com` link fails with
+   * `article_link_required`; a page that cannot be read fails with `article_unavailable` (with a
+   * factual `reason` and, for non-200 HTTP responses, `upstreamStatus`).
    */
   favoriteArticle(accountId: string, favoriteId: number, signal?: AbortSignal): Promise<MessageArticle> {
     return this.readArticle(`v1/accounts/${id(accountId)}/favorites/${favoritePath(favoriteId)}/article`, signal);
   }
   /**
-   * Read the Official Account article a stored Moments post links to, as Markdown. The daemon fetches the page
-   * with the account's web session and stores nothing. A post without an `mp.weixin.qq.com` link fails
-   * with `article_link_required`; a page that cannot be read fails with `article_unavailable`.
+   * Read the Official Account article a stored Moments post links to, as Markdown and optional
+   * structured `media` metadata. The daemon fetches the page with the account's web session and
+   * stores nothing. A post without an `mp.weixin.qq.com` link fails with `article_link_required`;
+   * a page that cannot be read fails with `article_unavailable` (with a factual `reason` and, for
+   * non-200 HTTP responses, `upstreamStatus`).
    */
   momentArticle(accountId: string, momentId: string, signal?: AbortSignal): Promise<MessageArticle> {
     return this.readArticle(`v1/accounts/${id(accountId)}/moments/${id(momentId)}/article`, signal);

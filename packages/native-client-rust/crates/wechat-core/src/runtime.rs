@@ -1,6 +1,6 @@
 #[path = "article.rs"]
 mod article;
-pub use article::MessageArticle;
+pub use article::*;
 #[path = "contact_classification.rs"]
 mod contact_classification;
 #[path = "contact_privacy_state.rs"]

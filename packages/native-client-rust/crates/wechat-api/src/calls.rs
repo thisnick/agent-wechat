@@ -92,10 +92,10 @@ impl CallSocketTickets {
     ) -> ApiResult<CallTicketResponse> {
         match (socket, &call_id) {
             (CallTicketSocket::Control, Some(_)) => {
-                return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request"));
+                return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"));
             }
             (CallTicketSocket::Media, None) => {
-                return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request"));
+                return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"));
             }
             (CallTicketSocket::Media, Some(id))
                 if id.is_empty()
@@ -104,7 +104,7 @@ impl CallSocketTickets {
                         b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~')
                     }) =>
             {
-                return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request"));
+                return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"));
             }
             _ => {}
         }
@@ -112,10 +112,10 @@ impl CallSocketTickets {
         let mut entries = self
             .entries
             .lock()
-            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "operation_failed"))?;
+            .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "operation_failed"))?;
         entries.retain(|_, item| item.expires_at > now);
         if entries.len() >= MAX_PENDING_TICKETS {
-            return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "capacity"));
+            return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "capacity"));
         }
         let mut raw = [0u8; 32];
         rand::rngs::OsRng.fill_bytes(&mut raw);
@@ -280,7 +280,7 @@ fn service_error(error: CallServiceError) -> ApiError {
         "capacity" => StatusCode::TOO_MANY_REQUESTS,
         _ => StatusCode::CONFLICT,
     };
-    ApiError(status, code)
+    ApiError::new(status, code)
 }
 
 async fn current(
@@ -353,7 +353,10 @@ async fn media(
 
 async fn ensure_current(app: &App, claims: &Claims) -> ApiResult<()> {
     if app.core.stopping.load(std::sync::atomic::Ordering::Acquire) {
-        return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "daemon_stopping"));
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "daemon_stopping",
+        ));
     }
     if claims.grant.is_none() {
         return Ok(());
@@ -362,9 +365,9 @@ async fn ensure_current(app: &App, claims: &Claims) -> ApiResult<()> {
     let claims = claims.clone();
     let valid = tokio::task::spawn_blocking(move || claims.valid(&store))
         .await
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "operation_failed"))?;
+        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "operation_failed"))?;
     if !valid {
-        return Err(ApiError(StatusCode::UNAUTHORIZED, "unauthorized"));
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
     Ok(())
 }
@@ -374,17 +377,17 @@ fn check_origin(headers: &HeaderMap) -> ApiResult<()> {
         return Ok(());
     };
     if headers.get_all(header::ORIGIN).iter().count() != 1 {
-        return Err(ApiError(StatusCode::FORBIDDEN, "forbidden"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "forbidden"));
     }
     let origin: Uri = origin
         .to_str()
         .ok()
         .and_then(|v| v.parse().ok())
-        .ok_or(ApiError(StatusCode::FORBIDDEN, "forbidden"))?;
+        .ok_or(ApiError::new(StatusCode::FORBIDDEN, "forbidden"))?;
     let host = headers
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())
-        .ok_or(ApiError(StatusCode::FORBIDDEN, "forbidden"))?;
+        .ok_or(ApiError::new(StatusCode::FORBIDDEN, "forbidden"))?;
     if !matches!(origin.scheme_str(), Some("http" | "https"))
         || origin
             .authority()
@@ -392,7 +395,7 @@ fn check_origin(headers: &HeaderMap) -> ApiResult<()> {
         || !matches!(origin.path(), "" | "/")
         || origin.query().is_some()
     {
-        return Err(ApiError(StatusCode::FORBIDDEN, "forbidden"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "forbidden"));
     }
     Ok(())
 }

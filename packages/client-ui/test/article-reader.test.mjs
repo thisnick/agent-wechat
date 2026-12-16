@@ -37,6 +37,7 @@ test("only a saved link card on the article host offers reading", () => {
 test("each answer from the daemon maps to its reason by code", () => {
   assert.equal(articleProblem(new NativeApiError(409, "article_link_required")), "not_article");
   assert.equal(articleProblem(new NativeApiError(502, "article_unavailable")), "unavailable");
+  assert.equal(articleProblem(new NativeApiError(502, "article_unavailable", true, "http_status", 404)), "unavailable");
   assert.equal(articleProblem(new NativeApiError(502, "article_upstream_rejected")), "refused");
   assert.equal(articleProblem(new NativeApiError(409, "auth_required")), "signed_out");
   assert.equal(articleProblem(new NativeApiError(503, "session_superseded", true)), "offline");
@@ -184,4 +185,20 @@ test("isArticleUrl and ArticleReader support favorite and moment article sources
   await settle();
   assert.equal(reader.snapshot().status, "ready");
   assert.equal(reader.snapshot().article.title, "From Moment");
+});
+
+test("ArticleReader retains structured media on media-only articles", async () => {
+  const fake = client();
+  const reader = new ArticleReader(fake);
+  reader.open({ accountId: "a", messageId: "m-media" });
+  fake.calls[0].resolve({
+    url: "https://mp.weixin.qq.com/s/media-only",
+    title: "Clip",
+    markdown: "",
+    media: [{ kind: "video", sourceKind: "player", url: "https://v.example.invalid/player?vid=demo", mediaId: "demo" }],
+  });
+  await settle();
+  assert.equal(reader.snapshot().status, "ready");
+  assert.equal(reader.snapshot().article.markdown, "");
+  assert.equal(reader.snapshot().article.media?.length, 1);
 });

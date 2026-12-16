@@ -1542,13 +1542,7 @@ impl Remote {
                 let retry = self.response_with_revision(method, older, body, key, left, revision);
                 return Box::pin(retry).await;
             }
-            let error_code = error["error"]["code"].as_str().unwrap_or("request_failed");
-            let exit = outcome::daemon_failure_exit(code.as_u16(), error_code);
-            return Err(failure(
-                exit,
-                error_code,
-                &format!("daemon request failed ({code}): {error_code}"),
-            ));
+            return Err(outcome::daemon_failure(code, &error));
         }
         Ok(response)
     }

@@ -31,7 +31,7 @@ fn map_download_error(error: DownloadError) -> ApiError {
         | DownloadError::IntegrityFailed => StatusCode::CONFLICT,
         DownloadError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
-    ApiError(status, error.code())
+    ApiError::new(status, error.code())
 }
 
 async fn run_download<T: Send + 'static>(
@@ -39,7 +39,7 @@ async fn run_download<T: Send + 'static>(
 ) -> ApiResult<T> {
     tokio::task::spawn_blocking(f)
         .await
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "worker_failed"))?
+        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "worker_failed"))?
         .map_err(map_download_error)
 }
 
@@ -158,7 +158,7 @@ async fn download_content(
         .header("content-disposition", disposition)
         .body(media::streaming_body(content.body))
         .map_err(|_| {
-            ApiError(
+            ApiError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "invalid_download_response",
             )

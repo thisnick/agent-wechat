@@ -28,7 +28,7 @@ enum Failure {
     Unreadable,
 }
 
-/// Answers `geta8key` by adding a key to the address, and serves queued pages.
+/// Answers `geta8key` by adding a key to the address, and serves queued pages or transport errors.
 #[derive(Default)]
 struct Web {
     /// Reply with this address instead of the requested one plus a key.
@@ -36,7 +36,7 @@ struct Web {
     failure: Option<Failure>,
     authorized: Mutex<Vec<String>>,
     scenes: Mutex<Vec<u32>>,
-    pages: Mutex<VecDeque<HttpResponse>>,
+    pages: Mutex<VecDeque<Result<HttpResponse>>>,
     fetched: Mutex<Vec<HttpRequest>>,
 }
 
@@ -46,7 +46,10 @@ impl HttpTransport for Pages {
         Box::pin(async move {
             self.0.fetched.lock().unwrap().push(request);
             let next = self.0.pages.lock().unwrap().pop_front();
-            next.context("no page queued")
+            match next {
+                Some(result) => result,
+                None => Err(anyhow::anyhow!("no page queued")),
+            }
         })
     }
 }
@@ -142,7 +145,11 @@ fn fixture(kind: u32, content: &str, web: Web) -> (tempfile::TempDir, Arc<Core>,
 }
 
 fn queue(web: &Web, pages: impl IntoIterator<Item = HttpResponse>) {
-    web.pages.lock().unwrap().extend(pages);
+    web.pages.lock().unwrap().extend(pages.into_iter().map(Ok));
+}
+
+fn queue_error(web: &Web, error: anyhow::Error) {
+    web.pages.lock().unwrap().push_back(Err(error));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -162,8 +169,12 @@ async fn an_article_is_read_through_an_authorized_redirect() {
             account_name: Some("Synthetic Account".into()),
             published_at: Some("2026-01-01T00:00:00+00:00".into()),
             markdown: "Synthetic body.".into(),
+            media: Vec::new(),
         }
     );
+    // Empty `media` is omitted from serialized JSON.
+    let serialized = serde_json::to_value(&article).unwrap();
+    assert!(serialized.get("media").is_none());
     // Each hop is authorized, as https, before it is fetched.
     let https = LINK.replacen("http:", "https:", 1);
     assert_eq!(*web.scenes.lock().unwrap(), [SCENE_CHAT, SCENE_CHAT]);
@@ -195,41 +206,137 @@ async fn an_article_is_read_through_an_authorized_redirect() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_page_that_is_not_an_article_is_unavailable() {
+async fn a_page_that_is_not_an_article_reports_its_factual_reason() {
+    use ArticleUnavailableReason as Reason;
     let off_host = "https://other.invalid/s";
-    let cases: Vec<(Vec<HttpResponse>, usize)> = vec![
-        // A redirect that leaves the article host is not followed.
-        (vec![page(302, Some(off_host), "")], 1),
-        (vec![page(302, Some("http://mp.weixin.qq.com/s"), "")], 1),
+    let cases: Vec<(Vec<HttpResponse>, usize, Reason, Option<u16>)> = vec![
+        // A redirect that leaves the article host or has no valid target is refused.
+        (
+            vec![page(302, Some(off_host), "")],
+            1,
+            Reason::RedirectNotAllowed,
+            None,
+        ),
+        (
+            vec![page(302, Some("http://mp.weixin.qq.com/s"), "")],
+            1,
+            Reason::RedirectNotAllowed,
+            None,
+        ),
         (
             vec![page(302, Some("https://mp.weixin.qq.com:8443/s"), "")],
             1,
+            Reason::RedirectNotAllowed,
+            None,
         ),
-        (vec![page(302, None, "")], 1),
+        (
+            vec![page(302, None, "")],
+            1,
+            Reason::RedirectNotAllowed,
+            None,
+        ),
+        (
+            vec![page(302, Some("   "), "")],
+            1,
+            Reason::RedirectNotAllowed,
+            None,
+        ),
         // A redirect loop stops after the hop limit.
-        ((0..9).map(|_| page(302, Some("/s/again"), "")).collect(), 4),
-        (vec![page(404, None, PAGE)], 1),
-        (vec![page(200, None, "<html><body>Verify</body></html>")], 1),
+        (
+            (0..9).map(|_| page(302, Some("/s/again"), "")).collect(),
+            4,
+            Reason::TooManyRedirects,
+            None,
+        ),
+        (
+            vec![page(404, None, PAGE)],
+            1,
+            Reason::HttpStatus,
+            Some(404),
+        ),
+        (
+            vec![page(503, None, "<html><body>Busy</body></html>")],
+            1,
+            Reason::HttpStatus,
+            Some(503),
+        ),
+        (vec![page(999, None, "")], 1, Reason::FetchFailed, None),
+        (
+            vec![page(
+                200,
+                None,
+                "<html><body>Verify secret-html</body></html>",
+            )],
+            1,
+            Reason::BodyMissing,
+            None,
+        ),
+        (
+            vec![page(
+                200,
+                None,
+                r#"<html><body><div id="js_content">  <script>var secret = 1;</script> </div></body></html>"#,
+            )],
+            1,
+            Reason::BodyEmpty,
+            None,
+        ),
         // The article host could not be reached.
-        (Vec::new(), 1),
+        (Vec::new(), 1, Reason::FetchFailed, None),
     ];
     // One account for every case. The stand-in leaves the account state as it
     // was, so each case only needs empty page, authorization and fetch logs.
     let (_temporary, core, web, id) = fixture(49, &link_message(LINK), Web::default());
-    for (pages, fetches) in cases {
+    for (pages, fetches, expected_reason, expected_status) in cases {
         web.pages.lock().unwrap().clear();
         web.authorized.lock().unwrap().clear();
         web.fetched.lock().unwrap().clear();
         queue(&web, pages);
         let error = core.message_article("one", &id).await.unwrap_err();
         assert!(codes::ARTICLE_UNAVAILABLE.is(&error), "{error:#}");
+        let detail = ArticleUnavailable::find(&error).expect("typed ArticleUnavailable");
+        assert_eq!(detail.reason(), expected_reason);
+        assert_eq!(detail.upstream_status(), expected_status);
         assert_eq!(web.fetched.lock().unwrap().len(), fetches);
-        assert!(!format!("{error:#}").contains("secret"));
+        let rendered = format!("{error:#}");
+        assert!(!rendered.contains("secret"), "{rendered}");
+        assert!(!rendered.contains("header-secret"), "{rendered}");
+        assert!(!rendered.contains("Verify"), "{rendered}");
     }
-    // A reply that points away from the article host is not fetched at all.
+    // Simulated transport errors map to factual reasons and discard raw error details.
+    for (transport_err, expected_reason) in [
+        (
+            TransportError::DestinationNotAllowed,
+            Reason::DestinationNotAllowed,
+        ),
+        (TransportError::Timeout, Reason::Timeout),
+        (TransportError::ResponseTooLarge, Reason::ResponseTooLarge),
+        (TransportError::Disconnected, Reason::FetchFailed),
+        (TransportError::Interrupted, Reason::FetchFailed),
+    ] {
+        web.pages.lock().unwrap().clear();
+        web.authorized.lock().unwrap().clear();
+        web.fetched.lock().unwrap().clear();
+        queue_error(
+            &web,
+            anyhow::Error::new(transport_err).context(
+                "https://mp.weixin.qq.com/s?key=signed-secret exportkey=header-secret raw-detail",
+            ),
+        );
+        let error = core.message_article("one", &id).await.unwrap_err();
+        assert!(codes::ARTICLE_UNAVAILABLE.is(&error), "{error:#}");
+        let detail = ArticleUnavailable::find(&error).expect("typed ArticleUnavailable");
+        assert_eq!(detail.reason(), expected_reason);
+        assert_eq!(detail.upstream_status(), None);
+        let rendered = format!("{error:#}");
+        assert_eq!(rendered, "article_unavailable");
+        assert_eq!(error.chain().count(), 1);
+    }
+    // A reply that points away from the article host or is unparseable is not fetched at all.
     for full_url in [
         "https://other.invalid/s?key=k",
         "https://mp.weixin.qq.com.other.invalid/s",
+        "://not-a-url",
     ] {
         let web = Web {
             full_url: Some(full_url.into()),
@@ -238,6 +345,9 @@ async fn a_page_that_is_not_an_article_is_unavailable() {
         let (_temporary, core, web, id) = fixture(49, &link_message(LINK), web);
         let error = core.message_article("one", &id).await.unwrap_err();
         assert!(codes::ARTICLE_UNAVAILABLE.is(&error));
+        let detail = ArticleUnavailable::find(&error).expect("typed ArticleUnavailable");
+        assert_eq!(detail.reason(), Reason::AuthorizationInvalid);
+        assert_eq!(detail.upstream_status(), None);
         assert!(web.fetched.lock().unwrap().is_empty());
     }
 }
@@ -276,7 +386,13 @@ async fn only_a_refusal_of_the_page_is_reported_as_one() {
         error
     };
     assert!(codes::ARTICLE_UPSTREAM_REJECTED.is(&read(Failure::Refused).await));
-    assert!(codes::ARTICLE_UNAVAILABLE.is(&read(Failure::Unreadable).await));
+    let unreadable = read(Failure::Unreadable).await;
+    assert!(codes::ARTICLE_UNAVAILABLE.is(&unreadable));
+    assert_eq!(
+        ArticleUnavailable::find(&unreadable).map(ArticleUnavailable::reason),
+        Some(ArticleUnavailableReason::AuthorizationInvalid)
+    );
+    assert_eq!(unreadable.chain().count(), 1);
     // A rejection from elsewhere, such as the session, keeps its own meaning.
     let other = read(Failure::OtherService).await;
     assert!(!codes::ARTICLE_UPSTREAM_REJECTED.is_in(&other));
@@ -477,4 +593,38 @@ async fn moment_article_reads_shared_articles_with_moments_scene() {
     assert!(codes::INVALID_MOMENTS_REQUEST.is(&bad), "{bad:#}");
     assert_eq!(web.authorized.lock().unwrap().len(), 1);
     assert_eq!(web.fetched.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn media_only_and_mixed_articles_return_structured_media_without_leaking_secrets() {
+    let (_temporary, core, web, id) = fixture(49, &link_message(LINK), Web::default());
+    let media_only = r#"<html><body>
+        <h1 id="activity-name">Media Only</h1>
+        <div id="js_content" style="visibility: hidden; opacity: 0;">
+            <iframe class="video_iframe" data-src="https://v.example.invalid/player?vid=demo"></iframe>
+            <mpvoice voice_encode_fileid="voice_123" name="Voice clip" play_length="15000"></mpvoice>
+        </div>
+    </body></html>"#;
+    queue(&web, [page(200, None, media_only)]);
+    let article = core.message_article("one", &id).await.unwrap();
+    assert_eq!(article.title, "Media Only");
+    assert!(article.markdown.is_empty());
+    assert_eq!(article.media.len(), 2);
+    assert_eq!(article.media[0].kind, ArticleMediaKind::Video);
+    assert_eq!(article.media[0].source_kind, ArticleMediaSourceKind::Player);
+    assert_eq!(
+        article.media[0].url.as_deref(),
+        Some("https://v.example.invalid/player?vid=demo")
+    );
+    assert_eq!(article.media[0].media_id.as_deref(), Some("demo"));
+    assert_eq!(article.media[1].kind, ArticleMediaKind::Audio);
+    assert_eq!(
+        article.media[1].source_kind,
+        ArticleMediaSourceKind::Reference
+    );
+    assert_eq!(article.media[1].url, None);
+    assert_eq!(article.media[1].media_id.as_deref(), Some("voice_123"));
+    assert_eq!(article.media[1].duration_seconds, Some(15));
+    let returned = serde_json::to_string(&article).unwrap();
+    assert!(!returned.contains("secret") && !returned.contains("key="));
 }

@@ -128,7 +128,7 @@ impl Claims {
             if !grant.scopes.iter().any(|s| s == scope || s == "admin")
                 || account.is_some_and(|a| !grant.accounts.iter().any(|v| v == "*" || v == a))
             {
-                return Err(ApiError(StatusCode::FORBIDDEN, "forbidden"));
+                return Err(ApiError::new(StatusCode::FORBIDDEN, "forbidden"));
             }
         }
         Ok(())
@@ -147,20 +147,8 @@ impl Claims {
         }
     }
 }
-#[derive(Debug)]
-struct ApiError(StatusCode, &'static str);
+use error_map::ApiError;
 type ApiResult<T> = std::result::Result<T, ApiError>;
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (self.0, Json(json!({"error":{"code":self.1}}))).into_response()
-    }
-}
-impl From<anyhow::Error> for ApiError {
-    fn from(error: anyhow::Error) -> Self {
-        let (status, code) = error_map::classify(&error);
-        Self(status, code)
-    }
-}
 fn parse_call_socket_ticket_route(
     method: &axum::http::Method,
     uri: &axum::http::Uri,
@@ -226,7 +214,7 @@ async fn authorize(State(app): State<App>, mut request: Request, next: Next) -> 
         .and_then(|s| s.strip_prefix("Bearer "))
     {
         if token.len() > 1024 {
-            return ApiError(StatusCode::UNAUTHORIZED, "unauthorized").into_response();
+            return ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized").into_response();
         }
         let digest: [u8; 32] = Sha256::digest(token.as_bytes()).into();
         if bool::from(digest.ct_eq(&app.token_hash)) {
@@ -269,7 +257,7 @@ async fn authorize(State(app): State<App>, mut request: Request, next: Next) -> 
         None
     };
     let Some(claims) = claims else {
-        return ApiError(StatusCode::UNAUTHORIZED, "unauthorized").into_response();
+        return ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized").into_response();
     };
     request.extensions_mut().insert(claims);
     if let Some(rest) = request.uri().path().strip_prefix("/v1/accounts/") {
@@ -295,7 +283,7 @@ async fn authorize(State(app): State<App>, mut request: Request, next: Next) -> 
 async fn work<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> ApiResult<T> {
     tokio::task::spawn_blocking(f)
         .await
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "worker_failed"))?
+        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "worker_failed"))?
         .map_err(Into::into)
 }
 fn timed_response(response: impl IntoResponse, timing: wechat_core::ReadTimings) -> Response {
@@ -309,7 +297,7 @@ fn timed_response(response: impl IntoResponse, timing: wechat_core::ReadTimings)
 
 fn checked<T: serde::de::DeserializeOwned>(value: Value) -> ApiResult<Json<Value>> {
     Ok(Json(contracts::checked::<T>(value).map_err(|_| {
-        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "invalid_server_response")
+        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "invalid_server_response")
     })?))
 }
 // Lifecycle requests require the owner token and bind to the current store generation.
@@ -319,13 +307,16 @@ async fn shutdown_daemon(
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     if claims.grant.is_some() {
-        return Err(ApiError(StatusCode::FORBIDDEN, "owner_token_required"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "owner_token_required"));
     }
     if body["pid"].as_u64() != Some(std::process::id() as u64)
         || body["serverId"] != app.core.store.server_id
         || body["ownershipGeneration"] != app.core.ownership_generation
     {
-        return Err(ApiError(StatusCode::CONFLICT, "daemon_ownership_mismatch"));
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "daemon_ownership_mismatch",
+        ));
     }
     app.core.shutdown_gracefully().await;
     Ok(Json(json!({"state":"stopping","logout":false})))
@@ -383,7 +374,7 @@ async fn create_account(
         .as_ref()
         .is_some_and(|g| !g.accounts.iter().any(|s| s == "*"))
     {
-        return Err(ApiError(StatusCode::FORBIDDEN, "forbidden"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "forbidden"));
     }
     let id = input
         .id
@@ -404,7 +395,7 @@ async fn remove_account(
 ) -> ApiResult<Json<Value>> {
     c.require(Some(&a), "admin")?;
     if input.confirm_account_id != a {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "account_confirmation_mismatch",
         ));
@@ -425,7 +416,7 @@ async fn prepare_official_profile(
         .as_ref()
         .is_some_and(|g| !g.accounts.iter().any(|s| s == "*"))
     {
-        return Err(ApiError(StatusCode::FORBIDDEN, "forbidden"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "forbidden"));
     }
     Ok(Json(app.core.prepare_official_profile(input).await?))
 }
@@ -520,7 +511,10 @@ async fn qr(
             .and_then(|op| op.result["qrGeneration"].as_u64())
             .is_none_or(|current| current != expected)
     }) {
-        return Err(ApiError(StatusCode::CONFLICT, "login_challenge_superseded"));
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "login_challenge_superseded",
+        ));
     }
     Ok((
         [("content-type", "image/png"), ("cache-control", "no-store")],
@@ -600,7 +594,7 @@ impl PageQuery {
             .as_ref()
             .is_some_and(|k| !matches!(k.as_str(), "direct" | "group" | "system"))
         {
-            return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request"));
+            return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"));
         }
         Ok(wechat_core::CatalogQuery {
             limit: self.limit,
@@ -617,7 +611,7 @@ impl PageQuery {
             || self.cursor.as_ref().is_some_and(|v| v.len() > 8192)
             || self.search.as_ref().is_some_and(|v| v.len() > 256)
         {
-            return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request"));
+            return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"));
         }
         Ok(wechat_profile::ListQuery {
             limit: self.limit,
@@ -730,13 +724,16 @@ fn idempotency_key(headers: &HeaderMap) -> ApiResult<&str> {
     let key = headers
         .get("idempotency-key")
         .and_then(|v| v.to_str().ok())
-        .ok_or(ApiError(
+        .ok_or(ApiError::new(
             StatusCode::BAD_REQUEST,
             "idempotency_key_required",
         ))?;
     if key.is_empty() || key.len() > 200 || !key.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
     {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_idempotency_key"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_idempotency_key",
+        ));
     }
     Ok(key)
 }
@@ -773,7 +770,7 @@ struct EventQuery {
 impl EventQuery {
     fn checked(&self) -> ApiResult<()> {
         if self.newest && self.after.is_some() {
-            return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request"));
+            return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"));
         }
         Ok(())
     }
@@ -781,10 +778,10 @@ impl EventQuery {
 fn decimal(value: Option<&str>) -> ApiResult<i64> {
     let v = value.unwrap_or("0");
     if v.is_empty() || v.len() > 19 || !v.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_cursor"));
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_cursor"));
     }
     v.parse()
-        .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_cursor"))
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_cursor"))
 }
 async fn events(
     State(app): State<App>,
@@ -892,7 +889,7 @@ async fn issue_token(
     Json(input): Json<TokenRequest>,
 ) -> ApiResult<Json<Value>> {
     if c.grant.is_some() {
-        return Err(ApiError(StatusCode::FORBIDDEN, "owner_token_required"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "owner_token_required"));
     }
     use rand::RngCore;
     let mut bytes = [0; 32];
@@ -910,7 +907,7 @@ async fn issue_token(
 }
 async fn tokens(State(app): State<App>, Extension(c): Extension<Claims>) -> ApiResult<Json<Value>> {
     if c.grant.is_some() {
-        return Err(ApiError(StatusCode::FORBIDDEN, "owner_token_required"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "owner_token_required"));
     }
     Ok(Json(json!({"items":app.core.store.access_tokens()?})))
 }
@@ -920,7 +917,7 @@ async fn revoke_token(
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     if c.grant.is_some() {
-        return Err(ApiError(StatusCode::FORBIDDEN, "owner_token_required"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "owner_token_required"));
     }
     Ok(Json(json!({"revoked":app.core.store.revoke_token(&id)?})))
 }
@@ -1138,15 +1135,15 @@ mod tests {
             "sticker_source_not_allowed",
             "tp_media_source_not_allowed",
         ] {
-            let ApiError(status, actual) =
+            let error =
                 ApiError::from(anyhow::anyhow!("{code}").context("bounded media discovery"));
-            assert_eq!(status, StatusCode::CONFLICT);
-            assert_eq!(actual, code);
+            assert_eq!(error.status, StatusCode::CONFLICT);
+            assert_eq!(error.code, code);
         }
-        let ApiError(_, actual) = ApiError::from(anyhow::anyhow!(
+        let error = ApiError::from(anyhow::anyhow!(
             "unsupported_attachment_transport https://private.invalid/file"
         ));
-        assert_eq!(actual, "unsupported_profile");
+        assert_eq!(error.code, "unsupported_profile");
     }
     fn setup() -> (tempfile::TempDir, Arc<Core>, Router) {
         let t = tempfile::tempdir().unwrap();
@@ -2768,11 +2765,11 @@ mod tests {
     #[test]
     fn media_retry_errors_map_to_expected_http_statuses() {
         let not_retryable = ApiError::from(anyhow::anyhow!("media_job_not_retryable"));
-        assert_eq!(not_retryable.0, StatusCode::CONFLICT);
-        assert_eq!(not_retryable.1, "media_job_not_retryable");
+        assert_eq!(not_retryable.status, StatusCode::CONFLICT);
+        assert_eq!(not_retryable.code, "media_job_not_retryable");
         let queue_full = ApiError::from(anyhow::anyhow!("media_queue_full"));
-        assert_eq!(queue_full.0, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(queue_full.1, "media_queue_full");
+        assert_eq!(queue_full.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(queue_full.code, "media_queue_full");
     }
     #[tokio::test]
     async fn account_storage_route_reports_usage_and_enforces_read_scope() {

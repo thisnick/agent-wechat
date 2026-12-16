@@ -5747,6 +5747,57 @@ createdAt: string,
  * When the operation last changed, as an RFC 3339 time.
  */
 updatedAt: string, };
+export type ArticleUnavailableReason = "authorization_invalid" | "destination_not_allowed" | "timeout" | "response_too_large" | "fetch_failed" | "redirect_not_allowed" | "too_many_redirects" | "http_status" | "body_missing" | "body_empty";
+export type ArticleMediaKind = "image" | "video" | "audio";
+export type ArticleMediaSourceKind = "direct" | "player" | "reference";
+export type ArticleMedia = {
+/**
+ * Whether this item is an image, video, or audio entry.
+ */
+kind: ArticleMediaKind,
+/**
+ * Whether `url` is a direct media resource, an embedded player, or absent (`reference`).
+ */
+sourceKind: ArticleMediaSourceKind,
+/**
+ * Normalized `http://` or `https://` media or player URL declared on the element.
+ * Omitted when the page gives only a media ID.
+ */
+url?: string,
+/**
+ * Declared image or media format (for example `gif`, `png`, `jpeg`, `webp`, `mp4`, `mp3`),
+ * when the element or its URL declares one.
+ */
+format?: string,
+/**
+ * Normalized `http://` or `https://` poster or cover image URL declared on the element.
+ */
+posterUrl?: string,
+/**
+ * Alternative text declared on an image (`alt`), if non-empty.
+ */
+alt?: string,
+/**
+ * Title or name declared on the media element, if non-empty.
+ */
+title?: string,
+/**
+ * Declared pixel width, when the element specifies a positive integer pixel width.
+ */
+width?: number,
+/**
+ * Declared pixel height, when the element specifies a positive integer pixel height.
+ */
+height?: number,
+/**
+ * Declared playback duration in whole seconds, when the element specifies one.
+ */
+durationSeconds?: number,
+/**
+ * Media identifier declared on the element (such as `voice_encode_fileid`, `vid`, `mid`,
+ * or `data-mpvid`), if any.
+ */
+mediaId?: string, };
 export type MessageArticle = {
 /**
  * The article's address as the message carries it.
@@ -5773,9 +5824,14 @@ publishedAt?: string,
 /**
  * The article body as Markdown: headings, paragraphs, emphasis, links, lists, quotes,
  * code blocks, simple tables and images by address. Scripts, styles and embedded
- * players are left out.
+ * players are left out; may be empty for a media-only article (see `media`).
  */
-markdown: string, };
+markdown: string,
+/**
+ * Visible media items declared in `#js_content` in document order: images, videos,
+ * embedded players and ID-only media references. Omitted when the article has none.
+ */
+media?: Array<ArticleMedia>, };
 export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "moment_notice.read" | "account.push" | "projection.blocked" | "group.refresh_blocked";
 export type MessageDirection = "incoming" | "outgoing";
 export type MessageChange = "file_upload_completed" | "file_upload_removed" | "payment_status_changed" | "voice_note_finished" | "chat_history_expanded";

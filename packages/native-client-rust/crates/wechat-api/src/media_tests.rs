@@ -79,7 +79,7 @@ fn upload_chunk_limit_accepts_exact_maximum_and_rejects_overflow_without_allocat
         (usize::MAX, 1),
     ] {
         assert_eq!(
-            validate_upload_chunk(current, next).unwrap_err().0,
+            validate_upload_chunk(current, next).unwrap_err().status,
             StatusCode::PAYLOAD_TOO_LARGE
         );
     }
