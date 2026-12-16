@@ -126,7 +126,7 @@ impl MediaStreamTickets {
         let mut entries = self
             .entries
             .lock()
-            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "operation_failed"))?;
+            .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "operation_failed"))?;
         entries.retain(|_, item| item.expires_at > now);
         // Cap per-account active tickets by pruning the oldest issued entries.
         loop {
@@ -228,7 +228,7 @@ async fn create_ticket(
     })
     .await?;
     if !current {
-        return Err(ApiError(StatusCode::UNAUTHORIZED, "unauthorized"));
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
     let ticket = app.media_tickets.issue(&account, claims, body)?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(ticket)))
@@ -264,7 +264,7 @@ fn validate_ticket_request(
             representation,
         } => {
             if !is_safe_segment(&asset_id, 256) {
-                return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request"));
+                return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"));
             }
             let repr = representation.unwrap_or(crate::media::ContentRepresentation::Original);
             let url = match repr {
@@ -291,7 +291,7 @@ fn validate_ticket_request(
             variant,
         } => {
             if !is_valid_post_id(&post_id) || index >= 64 {
-                return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request"));
+                return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"));
             }
             let var = variant.unwrap_or(crate::moments::MomentMediaVariant::Full);
             let url = match var {
@@ -318,7 +318,7 @@ fn validate_ticket_request(
             variant,
         } => {
             if favorite_id == 0 {
-                return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request"));
+                return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"));
             }
             let var = variant.unwrap_or(crate::moments::MomentMediaVariant::Full);
             let url = match var {
@@ -563,7 +563,7 @@ pub(crate) fn validate_download_filename(raw: &str) -> ApiResult<&str> {
             .chars()
             .any(|c| c.is_control() || matches!(c, '/' | '\\' | '\0'))
     {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request"));
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"));
     }
     Ok(raw)
 }

@@ -71,6 +71,7 @@ payloads! {
     "MomentMediaQuery" => crate::moments::MomentMediaQuery,
     "MomentPage" => wechat_core::MomentPage,
     "MessageArticle" => wechat_core::MessageArticle,
+    "ArticleUnavailableReason" => wechat_core::ArticleUnavailableReason,
     "Moment" => wechat_core::Moment,
     "MomentNoticesQuery" => crate::moments::MomentNoticesQuery,
     "MomentNoticePage" => wechat_core::MomentNoticePage,
@@ -626,6 +627,11 @@ fn openapi() -> Value {
             components.add(direction, name, &payload_schema(name, direction));
         }
     }
+    components.add(
+        Direction::Server,
+        "ArticleUnavailableReason",
+        &payload_schema("ArticleUnavailableReason", Direction::Server),
+    );
     let mut schemas = components.schemas("#/components/schemas/");
     for schema in schemas.values_mut() {
         collapse_single_alternatives(schema);
@@ -639,7 +645,11 @@ fn openapi() -> Value {
             "properties": {"error": {
                 "type": "object",
                 "required": ["code"],
-                "properties": {"code": {"type": "string", "description": "A stable, machine-readable error code."}},
+                "properties": {
+                    "code": {"type": "string", "description": "A stable, machine-readable error code."},
+                    "reason": {"type": "string", "description": "Optional machine-readable factual reason narrowing `code`, such as an `ArticleUnavailableReason` for `article_unavailable`."},
+                    "upstreamStatus": {"type": "integer", "minimum": 100, "maximum": 599, "description": "Optional upstream HTTP status code when the failure was a non-success HTTP response (set for `article_unavailable` with `reason: \"http_status\"`)."},
+                },
             }},
         }),
     );

@@ -140,6 +140,35 @@ fn an_article_page_becomes_markdown_with_its_details() {
     assert_eq!(page.author, None);
     assert_eq!(page.published_at, Some(1_767_225_600));
     assert_eq!(page.markdown, MARKDOWN);
+    assert_eq!(page.media.len(), 4);
+    assert_eq!(
+        page.media[0].url.as_deref(),
+        Some("https://img.example.invalid/cover/640?wx_fmt=png&from=appmsg")
+    );
+    assert_eq!(page.media[0].format.as_deref(), Some("png"));
+    assert_eq!(
+        page.media[1].url.as_deref(),
+        Some("https://v.example.invalid/player?vid=synthetic")
+    );
+    assert_eq!(
+        page.media[1].kind,
+        crate::article_media::ArticleMediaKind::Video
+    );
+    assert_eq!(
+        page.media[1].source_kind,
+        crate::article_media::ArticleMediaSourceKind::Player
+    );
+    assert_eq!(page.media[1].media_id.as_deref(), Some("synthetic"));
+    assert_eq!(
+        page.media[2].url.as_deref(),
+        Some("https://img.example.invalid/body/1?wx_fmt=jpeg")
+    );
+    assert_eq!(page.media[2].format.as_deref(), Some("jpeg"));
+    assert_eq!(page.media[2].alt.as_deref(), Some("A [chart]"));
+    assert_eq!(
+        page.media[3].url.as_deref(),
+        Some("https://img.example.invalid/layout/1")
+    );
 }
 
 #[test]
@@ -180,10 +209,65 @@ fn a_page_without_an_article_body_is_not_an_article() {
     for page in [
         "",
         "<html><body><h1 id=\"activity-name\">Title</h1></body></html>",
-        "<html><body><div id=\"js_content\">  <script>var a = 1;</script> </div></body></html>",
         "<html><body><div class=\"weui-msg\">Verify to continue</div></body></html>",
     ] {
-        assert_eq!(convert(page), None, "{page}");
+        assert_eq!(convert(page), Err(ArticleParseError::BodyMissing), "{page}");
+    }
+    for page in [
+        "<html><body><div id=\"js_content\">  <script>var a = 1;</script> </div></body></html>",
+        "<html><body><div id=\"js_content\"><p style=\"display: none;\">hidden</p></div></body></html>",
+        "<html><body><div id=\"js_content\"><div style=\"display: none;\"><iframe class=\"video_iframe\" data-src=\"https://v.example.invalid/player?vid=hidden\"></iframe></div></div></body></html>",
+    ] {
+        assert_eq!(convert(page), Err(ArticleParseError::BodyEmpty), "{page}");
+    }
+}
+
+#[test]
+fn mpvideo_fallback_content_does_not_leak_into_markdown() {
+    let html = r#"<div id="js_content"><p>Intro</p><mpvideo data-mpvid="vid_1"><p>Fallback text</p><img data-src="https://img.example.invalid/fallback.png" /></mpvideo></div>"#;
+    let page = convert(html).unwrap();
+    assert_eq!(page.markdown, "Intro");
+    assert_eq!(page.media.len(), 1);
+    assert_eq!(
+        page.media[0].kind,
+        crate::article_media::ArticleMediaKind::Video
+    );
+    assert_eq!(
+        page.media[0].source_kind,
+        crate::article_media::ArticleMediaSourceKind::Reference
+    );
+    assert_eq!(page.media[0].media_id.as_deref(), Some("vid_1"));
+}
+
+#[test]
+fn media_only_articles_succeed_with_empty_markdown_and_structured_media() {
+    for (html, expected_kind, expected_source) in [
+        (
+            r#"<h1 id="activity-name">Video post</h1><div id="js_content"><iframe class="video_iframe" data-src="https://v.example.invalid/player?vid=demo"></iframe></div>"#,
+            crate::article_media::ArticleMediaKind::Video,
+            crate::article_media::ArticleMediaSourceKind::Player,
+        ),
+        (
+            r#"<h1 id="activity-name">Voice post</h1><div id="js_content"><mpvoice voice_encode_fileid="voice_1" name="Clip" play_length="45000"></mpvoice></div>"#,
+            crate::article_media::ArticleMediaKind::Audio,
+            crate::article_media::ArticleMediaSourceKind::Reference,
+        ),
+        (
+            r#"<h1 id="activity-name">Direct video</h1><div id="js_content"><video src="https://v.example.invalid/a.mp4"></video></div>"#,
+            crate::article_media::ArticleMediaKind::Video,
+            crate::article_media::ArticleMediaSourceKind::Direct,
+        ),
+        (
+            r#"<h1 id="activity-name">Direct audio</h1><div id="js_content"><audio src="https://a.example.invalid/a.mp3"></audio></div>"#,
+            crate::article_media::ArticleMediaKind::Audio,
+            crate::article_media::ArticleMediaSourceKind::Direct,
+        ),
+    ] {
+        let page = convert(html).expect(html);
+        assert!(page.markdown.is_empty(), "{html}");
+        assert_eq!(page.media.len(), 1, "{html}");
+        assert_eq!(page.media[0].kind, expected_kind, "{html}");
+        assert_eq!(page.media[0].source_kind, expected_source, "{html}");
     }
 }
 

@@ -1,7 +1,7 @@
 //! `wx messages article`, `wx favorites article`, and `wx moments article`, which print
 //! the Official Account article a message, favorite, or Moments post links to.
 use super::*;
-use wechat_core::MessageArticle;
+use wechat_core::{ArticleMedia, ArticleMediaKind, ArticleMediaSourceKind, MessageArticle};
 
 /// Fetch the article at account-relative `path`.
 pub(crate) async fn fetch_path(r: &Remote, path: &str) -> Result<MessageArticle> {
@@ -54,6 +54,34 @@ fn printable(text: &str) -> String {
     safe
 }
 
+fn media_line(item: &ArticleMedia) -> String {
+    let one_line = |text: &str| printable(text).replace('\n', " ");
+    let kind = match item.kind {
+        ArticleMediaKind::Image => "image",
+        ArticleMediaKind::Video => "video",
+        ArticleMediaKind::Audio => "audio",
+    };
+    let label = match item.source_kind {
+        ArticleMediaSourceKind::Direct => kind.to_owned(),
+        ArticleMediaSourceKind::Player => format!("{kind} player"),
+        ArticleMediaSourceKind::Reference => format!("{kind} reference"),
+    };
+    let mut parts = Vec::new();
+    if let Some(title) = item.title.as_deref().or(item.alt.as_deref()) {
+        parts.push(one_line(title));
+    }
+    if let Some(url) = &item.url {
+        parts.push(one_line(url));
+    } else if let Some(media_id) = &item.media_id {
+        parts.push(format!("id: {}", one_line(media_id)));
+    }
+    if parts.is_empty() {
+        format!("- [{label}]")
+    } else {
+        format!("- [{label}] {}", parts.join(" — "))
+    }
+}
+
 fn document(article: &MessageArticle) -> String {
     let one_line = |text: &str| printable(text).replace('\n', " ");
     let mut text = String::new();
@@ -72,8 +100,17 @@ fn document(article: &MessageArticle) -> String {
     if !details.is_empty() {
         text.push_str(&format!("{}\n\n", details.join(" · ")));
     }
-    text.push_str(&printable(&article.markdown));
-    text.push('\n');
+    if !article.markdown.is_empty() {
+        text.push_str(&printable(&article.markdown));
+        text.push('\n');
+    } else if !article.media.is_empty() {
+        for item in &article.media {
+            text.push_str(&media_line(item));
+            text.push('\n');
+        }
+    } else if text.ends_with("\n\n") {
+        text.pop();
+    }
     text
 }
 
@@ -89,6 +126,7 @@ mod tests {
             account_name: None,
             published_at: None,
             markdown: markdown.into(),
+            media: Vec::new(),
         }
     }
 
@@ -104,6 +142,46 @@ mod tests {
             "# Synthetic title\n\nSynthetic Account · 2026-01-01T00:00:00+00:00\n\nFirst.\n\nSecond.\n"
         );
         assert_eq!(document(&article("", "Only.")), "Only.\n");
+    }
+
+    #[test]
+    fn media_only_articles_print_media_lines_safely() {
+        let media_only = MessageArticle {
+            account_name: Some("Synthetic Account".into()),
+            media: vec![
+                ArticleMedia {
+                    kind: ArticleMediaKind::Video,
+                    source_kind: ArticleMediaSourceKind::Player,
+                    url: Some("https://v.example.invalid/player?vid=demo".into()),
+                    format: None,
+                    poster_url: None,
+                    alt: None,
+                    title: Some("Clip\u{1b}[2J".into()),
+                    width: None,
+                    height: None,
+                    duration_seconds: None,
+                    media_id: Some("demo".into()),
+                },
+                ArticleMedia {
+                    kind: ArticleMediaKind::Audio,
+                    source_kind: ArticleMediaSourceKind::Reference,
+                    url: None,
+                    format: None,
+                    poster_url: None,
+                    alt: None,
+                    title: Some("Episode 1".into()),
+                    width: None,
+                    height: None,
+                    duration_seconds: Some(65),
+                    media_id: Some("voice_1".into()),
+                },
+            ],
+            ..article("Video post", "")
+        };
+        assert_eq!(
+            document(&media_only),
+            "# Video post\n\nSynthetic Account\n\n- [video player] Clip\\u{1b}[2J — https://v.example.invalid/player?vid=demo\n- [audio reference] Episode 1 — id: voice_1\n"
+        );
     }
 
     #[test]

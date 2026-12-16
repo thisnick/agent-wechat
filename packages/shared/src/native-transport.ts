@@ -14,12 +14,19 @@ export class NativeApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly retryable: boolean;
-  constructor(status: number, code: string, retryable = false) {
-    super(`Native API request failed (${status}, ${code})`);
+  readonly reason?: string;
+  readonly upstreamStatus?: number;
+  constructor(status: number, code: string, retryable = false, reason?: string, upstreamStatus?: number) {
+    const parts = [String(status), code];
+    if (reason !== undefined) parts.push(reason);
+    if (upstreamStatus !== undefined) parts.push(`upstream ${upstreamStatus}`);
+    super(`Native API request failed (${parts.join(", ")})`);
     this.name = "NativeApiError";
     this.status = status;
     this.code = code;
     this.retryable = retryable;
+    if (reason !== undefined) this.reason = reason;
+    if (upstreamStatus !== undefined) this.upstreamStatus = upstreamStatus;
   }
 }
 export function validateNativeBaseUrl(input: string): URL {
@@ -85,6 +92,8 @@ export class NativeTransport {
     if (!response.ok) {
       let code = "request_failed";
       let retryable = response.status >= 500;
+      let reason: string | undefined;
+      let upstreamStatus: number | undefined;
       let json = false;
       try {
         const bytes = await this.readBounded(response, 64 * 1024);
@@ -92,6 +101,15 @@ export class NativeTransport {
         json = true;
         if (typeof body.error?.code === "string" && /^[a-z0-9_]{1,80}$/.test(body.error.code)) code = body.error.code;
         if (typeof body.error?.retryable === "boolean") retryable = body.error.retryable;
+        if (typeof body.error?.reason === "string" && /^[a-z0-9_]{1,80}$/.test(body.error.reason)) reason = body.error.reason;
+        if (
+          typeof body.error?.upstreamStatus === "number" &&
+          Number.isInteger(body.error.upstreamStatus) &&
+          body.error.upstreamStatus >= 100 &&
+          body.error.upstreamStatus <= 599
+        ) {
+          upstreamStatus = body.error.upstreamStatus;
+        }
       } catch {
         /* Do not expose response content or token-bearing URLs. */
       }
@@ -101,7 +119,7 @@ export class NativeTransport {
         this.renamedRoutesSupported = false;
         return this.response(older, init, stream, Math.max(1, timeoutMs - (Date.now() - started)));
       }
-      throw new NativeApiError(response.status, code, retryable);
+      throw new NativeApiError(response.status, code, retryable, reason, upstreamStatus);
     }
     return response;
   }

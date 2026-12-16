@@ -11,6 +11,8 @@ pub fn exit() -> i32 {
 struct Error {
     exit: i32,
     code: String,
+    reason: Option<String>,
+    upstream_status: Option<u16>,
     message: String,
     retryable: Option<bool>,
     next: Vec<String>,
@@ -28,15 +30,53 @@ impl std::error::Error for Error {}
 pub struct ClassifiedError {
     pub exit: i32,
     pub code: String,
+    pub reason: Option<String>,
+    pub upstream_status: Option<u16>,
     pub message: String,
     pub retryable: bool,
     pub next: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DaemonErrorEnvelope {
+    error: Option<DaemonErrorBody>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DaemonErrorBody {
+    #[serde(default)]
+    code: Option<Value>,
+    #[serde(default)]
+    reason: Option<Value>,
+    #[serde(default)]
+    upstream_status: Option<Value>,
+}
+
+fn safe_error_token(value: Option<&Value>) -> Option<String> {
+    let value = value?.as_str()?;
+    let ok = !value.is_empty()
+        && value.len() <= 80
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
+    ok.then(|| value.to_owned())
+}
+
+fn valid_upstream_status(value: Option<&Value>) -> Option<u16> {
+    value?
+        .as_u64()
+        .and_then(|status| u16::try_from(status).ok())
+        .filter(|status| (100..=599).contains(status))
 }
 
 pub fn failure(exit: i32, code: &str, message: &str) -> anyhow::Error {
     Error {
         exit,
         code: code.into(),
+        reason: None,
+        upstream_status: None,
         message: message.into(),
         retryable: None,
         next: Vec::new(),
@@ -54,9 +94,44 @@ pub fn failure_with_next(
     Error {
         exit,
         code: code.into(),
+        reason: None,
+        upstream_status: None,
         message: message.into(),
         retryable: Some(retryable),
         next,
+    }
+    .into()
+}
+
+/// Build a structured CLI error from a non-success daemon HTTP response.
+pub fn daemon_failure(status: reqwest::StatusCode, body: &Value) -> anyhow::Error {
+    let parsed = serde_json::from_value::<DaemonErrorEnvelope>(body.clone())
+        .ok()
+        .and_then(|envelope| envelope.error);
+    let code = safe_error_token(parsed.as_ref().and_then(|err| err.code.as_ref()))
+        .unwrap_or_else(|| "request_failed".into());
+    let reason = safe_error_token(parsed.as_ref().and_then(|err| err.reason.as_ref()));
+    let upstream_status =
+        valid_upstream_status(parsed.as_ref().and_then(|err| err.upstream_status.as_ref()));
+    let exit = daemon_failure_exit(status.as_u16(), &code);
+    let message = match (&reason, upstream_status) {
+        (Some(reason), Some(upstream)) => {
+            format!("daemon request failed ({status}): {code} ({reason}, upstream HTTP {upstream})")
+        }
+        (Some(reason), None) => format!("daemon request failed ({status}): {code} ({reason})"),
+        (None, Some(upstream)) => {
+            format!("daemon request failed ({status}): {code} (upstream HTTP {upstream})")
+        }
+        (None, None) => format!("daemon request failed ({status}): {code}"),
+    };
+    Error {
+        exit,
+        code,
+        reason,
+        upstream_status,
+        message,
+        retryable: None,
+        next: Vec::new(),
     }
     .into()
 }
@@ -83,6 +158,8 @@ pub fn describe(error: &anyhow::Error) -> ClassifiedError {
         return ClassifiedError {
             exit: structured.exit,
             code: structured.code.clone(),
+            reason: structured.reason.clone(),
+            upstream_status: structured.upstream_status,
             message,
             retryable: structured.retryable.unwrap_or(structured.exit == 3),
             next: structured.next.clone(),
@@ -92,6 +169,8 @@ pub fn describe(error: &anyhow::Error) -> ClassifiedError {
         return ClassifiedError {
             exit: 3,
             code: "endpoint_unavailable".into(),
+            reason: None,
+            upstream_status: None,
             message: format!("{error:#}"),
             retryable: true,
             next: Vec::new(),
@@ -133,6 +212,8 @@ pub fn describe(error: &anyhow::Error) -> ClassifiedError {
     ClassifiedError {
         exit,
         code: code.into(),
+        reason: None,
+        upstream_status: None,
         message: full,
         retryable: exit == 3,
         next: Vec::new(),
@@ -186,6 +267,12 @@ pub fn json_error(described: &ClassifiedError) -> Value {
         "message": described.message,
         "retryable": described.retryable,
     });
+    if let Some(reason) = &described.reason {
+        error["reason"] = json!(reason);
+    }
+    if let Some(upstream_status) = described.upstream_status {
+        error["upstreamStatus"] = json!(upstream_status);
+    }
     if !described.next.is_empty() {
         error["next"] = json!(described.next);
     }
@@ -301,5 +388,97 @@ mod tests {
             assert_eq!(payload["error"]["retryable"], classified_exit == 3);
             assert!(human_error_hint(&classified).is_none());
         }
+    }
+
+    #[test]
+    fn daemon_failure_surfaces_safe_reason_and_upstream_status() {
+        let http_err = daemon_failure(
+            reqwest::StatusCode::BAD_GATEWAY,
+            &json!({
+                "error": {
+                    "code": "article_unavailable",
+                    "reason": "http_status",
+                    "upstreamStatus": 404,
+                }
+            }),
+        );
+        let described = describe(&http_err);
+        assert_eq!(described.exit, 3);
+        assert_eq!(described.code, "article_unavailable");
+        assert_eq!(described.reason.as_deref(), Some("http_status"));
+        assert_eq!(described.upstream_status, Some(404));
+        assert_eq!(
+            described.message,
+            "daemon request failed (502 Bad Gateway): article_unavailable (http_status, upstream HTTP 404)"
+        );
+        assert_eq!(
+            json_error(&described),
+            json!({
+                "error": {
+                    "code": "article_unavailable",
+                    "reason": "http_status",
+                    "upstreamStatus": 404,
+                    "message": "daemon request failed (502 Bad Gateway): article_unavailable (http_status, upstream HTTP 404)",
+                    "retryable": true,
+                }
+            })
+        );
+
+        let timeout_err = daemon_failure(
+            reqwest::StatusCode::BAD_GATEWAY,
+            &json!({
+                "error": {
+                    "code": "article_unavailable",
+                    "reason": "timeout",
+                }
+            }),
+        );
+        let described = describe(&timeout_err);
+        assert_eq!(described.reason.as_deref(), Some("timeout"));
+        assert_eq!(described.upstream_status, None);
+        assert_eq!(
+            described.message,
+            "daemon request failed (502 Bad Gateway): article_unavailable (timeout)"
+        );
+        assert!(json_error(&described)["error"]
+            .get("upstreamStatus")
+            .is_none());
+
+        // Unsafe reason text and out-of-range statuses are dropped instead of echoed.
+        let unsafe_err = daemon_failure(
+            reqwest::StatusCode::BAD_GATEWAY,
+            &json!({
+                "error": {
+                    "code": "article_unavailable",
+                    "reason": "https://mp.weixin.qq.com/s?key=signed-secret",
+                    "upstreamStatus": 999,
+                }
+            }),
+        );
+        let described = describe(&unsafe_err);
+        assert_eq!(described.code, "article_unavailable");
+        assert_eq!(described.reason, None);
+        assert_eq!(described.upstream_status, None);
+        assert!(!described.message.contains("secret"));
+        assert_eq!(
+            described.message,
+            "daemon request failed (502 Bad Gateway): article_unavailable"
+        );
+
+        // Invalid field types in one optional field must not drop valid sibling fields.
+        let malformed_status = daemon_failure(
+            reqwest::StatusCode::BAD_GATEWAY,
+            &json!({
+                "error": {
+                    "code": "article_unavailable",
+                    "reason": "http_status",
+                    "upstreamStatus": "404",
+                }
+            }),
+        );
+        let described = describe(&malformed_status);
+        assert_eq!(described.code, "article_unavailable");
+        assert_eq!(described.reason.as_deref(), Some("http_status"));
+        assert_eq!(described.upstream_status, None);
     }
 }

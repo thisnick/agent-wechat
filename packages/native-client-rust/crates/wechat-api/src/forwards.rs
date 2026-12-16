@@ -52,7 +52,10 @@ async fn forward_by_key(
     c.require(Some(&a), "read")?;
     c.require(Some(&a), "send")?;
     if q.key.is_empty() || q.key.len() > 200 || q.key.chars().any(char::is_control) {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_idempotency_key"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_idempotency_key",
+        ));
     }
     let operation = app.core.forwards(&a).by_key(&q.key).await?;
     checked::<contracts::NativeOperation>(
