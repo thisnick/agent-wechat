@@ -73,6 +73,16 @@ pub enum PostContent {
     LiteApp(PostLiteApp),
     /// A note shared from Favorites (`contentStyle` 26).
     Note(PostNote),
+    /// A Moments album cover photo (`contentStyle` 7, `postFrom` 1, two
+    /// `<media>` entries: preview thumb first and full cover second).
+    Cover {
+        /// Preview/banner image (`media[0]`, referenced by `SnsBGImgID`).
+        thumb: PostMedia,
+        /// Full-resolution cover image (`media[1]`).
+        cover: PostMedia,
+        /// Vertical crop offset scaled by 10,000 (`<snsCoverOffset>`).
+        offset: i32,
+    },
 }
 
 impl PostContent {
@@ -87,6 +97,7 @@ impl PostContent {
             Self::ChannelsLive(_) => 34,
             Self::LiteApp(_) => 41,
             Self::Note(_) => 26,
+            Self::Cover { .. } => 7,
         }
     }
 
@@ -97,7 +108,7 @@ impl PostContent {
     pub fn ui_type(&self) -> u32 {
         match self {
             Self::Text => 1,
-            Self::Photos(_) | Self::Video(_) => 0,
+            Self::Photos(_) | Self::Video(_) | Self::Cover { .. } => 0,
             Self::Link(_) | Self::LiteApp(_) | Self::Note(_) => 2,
             Self::ChannelsVideo(_) => 3,
             Self::ChannelsLive(_) => 4,
@@ -107,7 +118,7 @@ impl PostContent {
 
     fn card(&self) -> Option<Card<'_>> {
         Some(match self {
-            Self::Text | Self::Photos(_) | Self::Video(_) => return None,
+            Self::Text | Self::Photos(_) | Self::Video(_) | Self::Cover { .. } => return None,
             Self::Link(link) => Card::Link(link),
             Self::PhotoArticle(article) => Card::PhotoArticle(article),
             Self::ChannelsVideo(feed) => Card::ChannelsVideo(feed),
@@ -124,6 +135,7 @@ impl PostContent {
             Self::Text => (0, vec![]),
             Self::Photos(media) => (POST_MEDIA_PHOTO, media.iter().collect()),
             Self::Video(media) => (POST_MEDIA_VIDEO, vec![media]),
+            Self::Cover { thumb, cover, .. } => (POST_MEDIA_PHOTO, vec![thumb, cover]),
             _ => (
                 POST_MEDIA_PHOTO,
                 self.card().map(Card::covers).unwrap_or_default(),
@@ -469,6 +481,9 @@ pub fn post_timeline_object(object: &PostObject, visibility: &PostVisibility) ->
     if brand != 0 {
         x.element("publicBrandContactType", &[], &brand.to_string());
     }
+    if let PostContent::Cover { offset, .. } = &object.content {
+        x.element("snsCoverOffset", &[], &offset.to_string());
+    }
     x.out.push_str("<ContentObject>");
     if let Some(card) = card {
         card.write_before_style(&mut x);
@@ -583,8 +598,11 @@ pub fn post_request(state: &AccountState, request: &PostRequest) -> Result<Vec<u
         p::uint(5, u64::from(request.visibility.private())),
         p::uint(6, 0),
         p::bytes(7, request.client_id.as_bytes()),
-        p::uint(9, 0),
     ]);
+    if matches!(request.object.content, PostContent::Cover { .. }) {
+        parts.push(p::uint(8, 1));
+    }
+    parts.push(p::uint(9, 0));
     match &request.visibility {
         PostVisibility::Everyone | PostVisibility::OnlyMe => {}
         PostVisibility::HiddenFrom { users, tags } => {

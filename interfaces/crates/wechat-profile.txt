@@ -751,6 +751,16 @@ field wechat_profile::OpenedFavoriteMedia::file_length | u64 | Underlying encryp
 field wechat_profile::OpenedFavoriteMedia::modified | std::time::SystemTime | Underlying file modification time.
 field wechat_profile::OpenedFavoriteMedia::reader | wechat_profile::favorites::media::FavoriteMediaReader | Streaming V2 decryptor reading only the selected byte range.
 field wechat_profile::OpenedFavoriteMedia::relative_path | alloc::string::String | Relative path under the account directory.
+field wechat_profile::OwnProfileProjection::alias | alloc::string::String | Custom WeChat ID (`alias` column), empty when unset.
+field wechat_profile::OwnProfileProjection::big_head_url | alloc::string::String | Full-size avatar URL (`big_head_url` column).
+field wechat_profile::OwnProfileProjection::city | alloc::string::String | City (`extra_buffer` field 7).
+field wechat_profile::OwnProfileProjection::country | alloc::string::String | Country code or label (`extra_buffer` field 5).
+field wechat_profile::OwnProfileProjection::nickname | alloc::string::String | Display nickname (`nick_name` column).
+field wechat_profile::OwnProfileProjection::province | alloc::string::String | Province or state (`extra_buffer` field 6).
+field wechat_profile::OwnProfileProjection::sex | u32 | Gender integer (`extra_buffer` field 2): `0` unspecified, `1` male, `2` female.
+field wechat_profile::OwnProfileProjection::signature | alloc::string::String | Personal signature / "What's Up" (`extra_buffer` field 4).
+field wechat_profile::OwnProfileProjection::small_head_url | alloc::string::String | Small avatar URL (`small_head_url` column).
+field wechat_profile::OwnProfileProjection::username | alloc::string::String | Account's own WeChat username (`wxid_...`).
 field wechat_profile::Page::coverage | wechat_profile::model::Coverage | MISSING DOC
 field wechat_profile::Page::items | alloc::vec::Vec<T> | MISSING DOC
 field wechat_profile::Page::next_cursor | core::option::Option<alloc::string::String> | MISSING DOC
@@ -1017,6 +1027,7 @@ fn wechat_profile::ProfileLocation::account_directory | fn(&self) -> &str | MISS
 fn wechat_profile::ProfileLocation::new | fn(path: impl core::convert::AsRef<std::path::Path>) -> wechat_profile::Result<Self> | Select one account root containing db_storage, or db_storage itself. A whole WeChat home with multiple accounts is never resolved implicitly.
 fn wechat_profile::ProfileLocation::root | fn(&self) -> &std::path::Path | MISSING DOC
 fn wechat_profile::ProfileReader::avatar | fn(&self, username: &str) -> wechat_profile::Result<wechat_profile::model::CachedBytes> | MISSING DOC
+fn wechat_profile::ProfileReader::avatar_with_md5 | fn(&self, username: &str) -> wechat_profile::Result<(alloc::string::String, wechat_profile::model::CachedBytes)> | Read the cached avatar's source-URL MD5 and image bytes from `head_image.db` for `username`, returning `(source_md5, CachedBytes)`.
 fn wechat_profile::ProfileReader::cached_hardlink_file | fn(&self, kind: wechat_profile::media::HardlinkKind, md5: &str) -> wechat_profile::Result<wechat_profile::model::CachedBytes> | File/video hardlinks use one month directory and the observed zero second directory sentinel. Every candidate is content-MD5 verified; ambiguous bytes or unknown path layouts are refused rather than guessed.
 fn wechat_profile::ProfileReader::cached_image | fn(&self, id: &wechat_profile::model::SourceMessageId, quality: wechat_profile::model::ImageQuality) -> wechat_profile::Result<wechat_profile::model::CachedImage> | Resolve one exact local message through its message-resource binding or advertised original hash and hardlink namespace. Ambiguous groups are rejected. Standard and Thumbnail require the exact resource basename/type/status/encoded-size join; Original accepts either that exact resource join (type 65537, including server-transcoded JPEG copies) or the XML content MD5. A filename suffix alone is not a quality proof.
 fn wechat_profile::ProfileReader::cached_voice | fn(&self, database: &str, chat: &str, local_id: &str, server_id: core::option::Option<&str>) -> wechat_profile::Result<wechat_profile::model::CachedBytes> | Read one exact cached voice record. The supplied media-shard namespace is explicit; its Name2Id is not interchangeable with the message shard.
@@ -1149,6 +1160,7 @@ fn wechat_profile::apply_native_roster_patch | fn(location: &wechat_profile::sna
 fn wechat_profile::apply_openim_chatroom | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, row: &wechat_profile::openim::OpenImChatroomRow, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::projection::AppliedContact> | Replace one WeCom group's whole `contact` row, as command 403 and CGI 407 replies do. `extra_buffer` is a fresh `ContactExtData` holding only field 10 = `ext_flag`; every column the record does not set is reset to `''` or 0. `chat_room` and `chatroom_member` are not written. Accepts only `@im.chatroom` names with `local_type` 1 or 2.
 fn wechat_profile::apply_openim_contact | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, row: &wechat_profile::openim::OpenImContactRow, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::projection::AppliedContact> | Replace one WeCom contact's whole `contact` row, as Linux does for command 400 and CGI 881 replies: `id` from `name2id`, the row's own columns, and every other column reset to `''` or 0. Accepts only `@openim` and `@kefu.openim` names with `local_type` 5 or 6. One `contact.db` transaction; replaying the same row changes nothing and reports `changed: false`.
 fn wechat_profile::apply_openim_pin_transition | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, username: &str, sort_timestamp: u32, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Move a WeCom chat in the chat list after a synced pin or unpin, as Linux's command 400 and CGI 881 paths do: `SessionTable.sort_timestamp` becomes `sort_timestamp` when the chat exists and sorts earlier. The pin itself is the contact row's flag bit `0x800`. Returns whether the session changed.
+fn wechat_profile::apply_own_profile_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::own_profile::OwnProfileProjection, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Apply refreshed `getprofile` fields to the account's own row in `contact.db`, keeping every unrelated column and `extra_buffer` field intact. Returns `true` when the stored row changed.
 fn wechat_profile::apply_payment_notice_update | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, source: &wechat_profile::model::SourceMessageId, peer: &str, server_seq: i64, content: &str, summary: &str, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Replace a stored payment notice's text with a later one that arrived under the same server ID, keeping the row's identity, time and position. The official client refuses the later notice instead.
 fn wechat_profile::apply_recall_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, peer: &str, server_id: &str, recalled_at: core::option::Option<i64>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::model::SourceMessageId>> | Replace the live row while preserving its source/server identity and ordering. Media cache files and unknown official files have independent lifetimes.
 fn wechat_profile::apply_recall_projection_with_notice | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, peer: &str, server_id: &str, recalled_at: core::option::Option<i64>, replacement_text: core::option::Option<&str>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::model::SourceMessageId>> | Preserve the server's replacement text as XML text, never as markup.
@@ -1369,6 +1381,7 @@ impl core::clone::Clone for wechat_profile::OpenImCustomLine | impl | -
 impl core::clone::Clone for wechat_profile::OpenImExtData | impl | -
 impl core::clone::Clone for wechat_profile::OpenImResourceRows | impl | -
 impl core::clone::Clone for wechat_profile::OpenImWordingRow | impl | -
+impl core::clone::Clone for wechat_profile::OwnProfileProjection | impl | -
 impl core::clone::Clone for wechat_profile::Page | impl<T: core::clone::Clone> | -
 impl core::clone::Clone for wechat_profile::PeerBusinessMetadata | impl | -
 impl core::clone::Clone for wechat_profile::PeerMetadata | impl | -
@@ -1486,6 +1499,7 @@ impl core::cmp::Eq for wechat_profile::OpenImCustomLine | impl | -
 impl core::cmp::Eq for wechat_profile::OpenImExtData | impl | -
 impl core::cmp::Eq for wechat_profile::OpenImResourceRows | impl | -
 impl core::cmp::Eq for wechat_profile::OpenImWordingRow | impl | -
+impl core::cmp::Eq for wechat_profile::OwnProfileProjection | impl | -
 impl core::cmp::Eq for wechat_profile::PeerOpenImApplication | impl | -
 impl core::cmp::Eq for wechat_profile::PeerOpenImWording | impl | -
 impl core::cmp::Eq for wechat_profile::ProfileContactLabel | impl | -
@@ -1580,6 +1594,7 @@ impl core::cmp::PartialEq for wechat_profile::OpenImCustomLine | impl | -
 impl core::cmp::PartialEq for wechat_profile::OpenImExtData | impl | -
 impl core::cmp::PartialEq for wechat_profile::OpenImResourceRows | impl | -
 impl core::cmp::PartialEq for wechat_profile::OpenImWordingRow | impl | -
+impl core::cmp::PartialEq for wechat_profile::OwnProfileProjection | impl | -
 impl core::cmp::PartialEq for wechat_profile::PeerOpenImApplication | impl | -
 impl core::cmp::PartialEq for wechat_profile::PeerOpenImWording | impl | -
 impl core::cmp::PartialEq for wechat_profile::ProfileContactLabel | impl | -
@@ -1754,6 +1769,7 @@ impl core::fmt::Debug for wechat_profile::OpenImCustomLine | impl | -
 impl core::fmt::Debug for wechat_profile::OpenImExtData | impl | -
 impl core::fmt::Debug for wechat_profile::OpenImResourceRows | impl | -
 impl core::fmt::Debug for wechat_profile::OpenImWordingRow | impl | -
+impl core::fmt::Debug for wechat_profile::OwnProfileProjection | impl | -
 impl core::fmt::Debug for wechat_profile::Page | impl<T: core::fmt::Debug> | -
 impl core::fmt::Debug for wechat_profile::PeerBusinessMetadata | impl | -
 impl core::fmt::Debug for wechat_profile::PeerMetadata | impl | -
@@ -1898,6 +1914,7 @@ impl core::marker::StructuralPartialEq for wechat_profile::OpenImCustomLine | im
 impl core::marker::StructuralPartialEq for wechat_profile::OpenImExtData | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::OpenImResourceRows | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::OpenImWordingRow | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::OwnProfileProjection | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::PeerOpenImApplication | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::PeerOpenImWording | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ProfileContactLabel | impl | -
@@ -2148,6 +2165,7 @@ struct wechat_profile::OpenImExtData | struct { public fields } | `OpenIMContact
 struct wechat_profile::OpenImResourceRows | struct { public fields } | The rows one company-label reply (CGI 453) writes for one application and language.
 struct wechat_profile::OpenImWordingRow | struct { public fields } | One `openim_wording` row.
 struct wechat_profile::OpenedFavoriteMedia | struct { public fields } | An opened Favorites cache entry positioned for streaming decryption of the whole file or one inclusive byte range.
+struct wechat_profile::OwnProfileProjection | struct { public fields } | Settled self-profile fields owned by the official `contact.db` row.
 struct wechat_profile::OwnedReaderCache | struct { private fields } | MISSING DOC
 struct wechat_profile::Page | struct<T> { public fields } | MISSING DOC
 struct wechat_profile::PeerBusinessMetadata | struct { public fields } | MISSING DOC

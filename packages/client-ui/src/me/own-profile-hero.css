@@ -1,0 +1,306 @@
+/* Shared personal-profile hero banner rendered on both Me Hub and My Moments self album. */
+.own-hero {
+  position: relative;
+  border-radius: 18px;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.04), 0 6px 24px rgba(24, 24, 27, 0.03);
+  margin-bottom: 20px;
+}
+
+.dark .own-hero {
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 10px 28px rgba(0, 0, 0, 0.22);
+}
+
+.own-hero-cover {
+  position: relative;
+  height: 186px;
+  background: linear-gradient(135deg, #2d2624 0%, #5c3a2d 55%, #8b5a42 100%);
+  overflow: hidden;
+}
+
+.dark .own-hero-cover {
+  background: linear-gradient(135deg, #262322 0%, #463128 55%, #654537 100%);
+}
+
+.own-hero-cover-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.own-hero-cover-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(16, 17, 20, 0.22) 0%,
+    rgba(16, 17, 20, 0.06) 44%,
+    rgba(16, 17, 20, 0.52) 100%
+  );
+  pointer-events: none;
+}
+
+.own-hero-cover-btn {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: rgba(20, 21, 24, 0.56);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.own-hero-cover-btn:hover:not(:disabled) {
+  background: rgba(20, 21, 24, 0.78);
+  border-color: rgba(255, 255, 255, 0.42);
+}
+
+.own-hero-cover-btn:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.own-hero-body {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 22px 18px;
+}
+
+.own-hero-identity {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  min-width: 0;
+}
+
+.own-hero-avatar-btn {
+  position: relative;
+  width: 78px;
+  height: 78px;
+  margin-top: -36px;
+  padding: 0;
+  flex-shrink: 0;
+  border-radius: 20px;
+  border: 3px solid var(--surface);
+  background: var(--surface);
+  box-shadow: 0 4px 14px rgba(15, 16, 20, 0.16);
+  cursor: pointer;
+  z-index: 2;
+}
+
+.own-hero-avatar-clip {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 17px;
+  overflow: hidden;
+}
+
+.own-hero-avatar-clip .avatar {
+  width: 100%;
+  height: 100%;
+  border-radius: 17px;
+  font-size: 26px;
+}
+
+.own-hero-avatar-badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 2px solid var(--surface);
+  background: var(--ink);
+  color: var(--surface);
+  display: grid;
+  place-items: center;
+  transition: transform 140ms ease, background-color 140ms ease;
+}
+
+.own-hero-avatar-btn:hover:not(:disabled) .own-hero-avatar-badge {
+  background: var(--accent);
+  color: #ffffff;
+  transform: scale(1.06);
+}
+
+.own-hero-avatar-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.own-hero-copy {
+  min-width: 0;
+  padding-top: 12px;
+}
+
+.own-hero-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.own-hero-name {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.own-hero-id {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.own-hero-sub {
+  margin: 5px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.own-hero-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  flex-shrink: 0;
+}
+
+.own-hero-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.own-hero-action-btn:hover:not(:disabled) {
+  background: var(--canvas);
+}
+
+.own-hero-action-btn.is-primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.own-hero-action-btn.is-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.own-hero-segmented {
+  display: inline-flex;
+  border: 0;
+  margin: 0;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+}
+
+.own-hero-segmented-btn {
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.own-hero-segmented-btn.is-active {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.own-hero-footer {
+  border-top: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
+  padding: 0 22px;
+}
+
+@media (max-width: 720px) {
+  .own-hero {
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    box-shadow: none;
+    margin-bottom: 12px;
+  }
+
+  .own-hero-cover {
+    height: 156px;
+  }
+
+  .own-hero-body {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 0 16px 16px;
+    gap: 12px;
+  }
+
+  .own-hero-avatar-btn {
+    width: 68px;
+    height: 68px;
+    margin-top: -30px;
+  }
+
+  .own-hero-actions {
+    width: 100%;
+    padding-top: 0;
+  }
+
+  .own-hero-footer {
+    padding: 0 16px;
+  }
+}
+
+@media (pointer: coarse) {
+  .own-hero-cover-btn,
+  .own-hero-action-btn {
+    min-height: 40px;
+  }
+}

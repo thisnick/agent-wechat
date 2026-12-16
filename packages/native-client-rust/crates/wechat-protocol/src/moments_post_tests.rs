@@ -407,5 +407,47 @@ fn deleting_a_post_sends_op_type_one_without_ext() {
     assert!(decode_object_op(&hex("ff")).is_err());
 }
 
+#[test]
+fn cover_post_sets_content_style_7_offset_and_post_from_1() {
+    let thumb = PostMedia::new(
+        "https://example.invalid/thumb".into(),
+        "https://example.invalid/thumb-s".into(),
+        "0123456789abcdef0123456789abcdef".into(),
+        (1080, 810),
+        12_345,
+    );
+    let cover = PostMedia::new(
+        "https://example.invalid/cover".into(),
+        "https://example.invalid/cover-s".into(),
+        "fedcba9876543210fedcba9876543210".into(),
+        (1440, 1080),
+        54_321,
+    );
+    let object = PostObject::new(
+        "wxid_example".into(),
+        1_700_000_000,
+        String::new(),
+        PostContent::Cover {
+            thumb,
+            cover,
+            offset: 1250,
+        },
+    );
+    let xml = post_timeline_object(&object, &PostVisibility::Everyone).unwrap();
+    assert!(xml.contains("<snsCoverOffset>1250</snsCoverOffset>"));
+    assert!(xml.contains("<contentStyle>7</contentStyle>"));
+    assert_eq!(xml.matches("<media>").count(), 2);
+
+    let req = PostRequest::new(
+        object,
+        "0123456789abcdef0123456789abcdef".into(),
+        PostVisibility::Everyone,
+        vec![],
+    );
+    let raw = post_request(&state(), &req).unwrap();
+    let fields = p::decode(&raw).unwrap();
+    assert_eq!(p::scalar(&fields, 8).unwrap(), 1);
+}
+
 #[path = "moments_post_cards_tests.rs"]
 mod cards;

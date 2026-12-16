@@ -16,6 +16,7 @@ route /{server}/{account}/favorites | params server, account | Saved favorites a
 route /{server}/{account}/favorites/new | params server, account | The editor for creating a new favorite note or text snippet.
 route /{server}/{account}/favorites/{favorite} | params server, account, favorite | One saved favorite with its details and tags.
 route /{server}/{account}/login | params server, account | Sign in to one account with a QR code.
+route /{server}/{account}/me | params server, account | The account's personal profile, avatar, Moments cover, personal QR code and own Moments.
 route /{server}/{account}/minimized | params server, account | Folded chats inside Minimized Groups for one account.
 route /{server}/{account}/moments | params server, account | The Moments feed for an account.
 route /{server}/{account}/moments/album/{username} | params server, account, username | One person's Moments album, including the account's own album.

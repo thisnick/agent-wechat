@@ -27,6 +27,16 @@ export function AccountMenu({
 }) {
   return (
     <div className="account-menu" role="dialog" aria-label={t("main.switchAccount")}>
+      <button
+        type="button"
+        className="account-option account-action"
+        onClick={() => {
+          setAccountMenu(false);
+          router.push({ name: "me", ...here });
+        }}
+      >
+        <Icon name="user" /> <span>{t("me.personalProfileTab")}</span>
+      </button>
       <div className="eyebrow">{t("main.wechatAccounts")}</div>
       {state.accounts.map((a) => (
         <button

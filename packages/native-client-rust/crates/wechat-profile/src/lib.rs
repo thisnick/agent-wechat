@@ -62,6 +62,8 @@ mod mmkv;
 mod model;
 mod openim;
 pub use openim::*;
+mod own_profile;
+pub use own_profile::*;
 mod contact_flags;
 mod contact_fold;
 mod message_session;

@@ -114,8 +114,58 @@ Reading needs the `read` scope. Changing the setting needs `media`.
 Changes apply to new attachments. Running transfers and files already downloaded are
 not affected.
 
+## Personal profile
+
+Your account's identity — profile photo, Moments cover, name, gender, region, What's Up
+(signature), Tickle (pat suffix) and personal QR code — lives under **Me** rather than
+Settings.
+
+<Tabs syncKey="client">
+<TabItem label="App">
+
+Click your avatar at the top of the left rail to open **Me**. Edit profile fields inline,
+select **Change profile photo** or **Change cover** to crop and upload a new image, or
+open **My QR Code** to copy, save or reset your personal QR code. Your **My Moments**
+album shows the same live cover and avatar and lets you update both directly there.
+
+</TabItem>
+<TabItem label="CLI">
+
+```sh
+wx --account personal me get --refresh
+wx --account personal me set --nickname "Alex" --signature "Hello" --pat-suffix "hat"
+wx --account personal me avatar set ./avatar.png
+wx --account personal me cover set ./cover.jpg --offset 0
+wx --account personal me qr-code --output ./my-qr.png
+```
+
+See the [`wx me` reference](/reference/cli/me/) for every subcommand and flag.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```sh
+curl -X PATCH "$BASE/v1/accounts/$ACCOUNT/profile" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"nickname": "Alex", "signature": "Hello"}'
+```
+
+Reading profile fields needs `read`, reading avatar or cover bytes needs `media`, and
+editing fields, uploading images, or reading and resetting the personal QR code needs
+`admin`. See the [profile HTTP reference](/reference/http/profile/) for every route and
+field.
+
+</TabItem>
+</Tabs>
+
 <Aside title="Good to know">
-- The limit is checked against the size the sender advertised, before the transfer
+- Changing your WeChat ID requires WeChat on your phone.
+- Once gender is set to Male or Female, WeChat allows switching between them but does not
+  allow clearing it back to unset.
+- Uploaded avatars and Moments covers accept JPEG, PNG, WebP or GIF up to 10 MiB and are
+  converted to metadata-free JPEG before upload.
+- The automatic-download limit is checked against the size the sender advertised, before the transfer
   starts. Checks on the downloaded bytes still apply.
 - Changing the limit doesn't scan old history. Use [attachment downloads](/use/media/#download-files)
   for files above the limit or with unknown size.

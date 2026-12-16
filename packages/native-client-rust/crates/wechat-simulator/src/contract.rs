@@ -147,6 +147,29 @@ pub enum Request {
         session: Session,
         room: String,
     },
+    OwnProfile {
+        session: Session,
+    },
+    OwnProfileOplog {
+        session: Session,
+        ops: Vec<wechat_protocol::own_profile::OwnProfileOplog>,
+    },
+    UploadOwnAvatar {
+        session: Session,
+        jpeg_bytes: Vec<u8>,
+    },
+    OwnQrCode {
+        session: Session,
+        style: wechat_protocol::own_profile::OwnQrCodeStyle,
+        reset: bool,
+    },
+    DownloadOwnCover {
+        session: Session,
+    },
+    UploadOwnCover {
+        session: Session,
+        cover_bytes: Vec<u8>,
+    },
     Room {
         session: Session,
         room: String,
@@ -205,6 +228,12 @@ impl Request {
             Self::ContactMutation { .. } => "contact_mutation",
             Self::GroupDetail { .. } => "group_detail",
             Self::GroupQrCode { .. } => "group_qr_code",
+            Self::OwnProfile { .. } => "own_profile",
+            Self::OwnProfileOplog { .. } => "own_profile_oplog",
+            Self::UploadOwnAvatar { .. } => "upload_own_avatar",
+            Self::OwnQrCode { .. } => "own_qr_code",
+            Self::DownloadOwnCover { .. } => "download_own_cover",
+            Self::UploadOwnCover { .. } => "upload_own_cover",
             Self::Room { .. } => "room",
             Self::Moments { request, .. } => request.op(),
             Self::Favorites { request, .. } => request.op(),

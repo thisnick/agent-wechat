@@ -1,0 +1,173 @@
+/* Personal QR code dialog: Classic/Colorful style switcher, copy link, save PNG, and confirmed reset. */
+dialog.ui-dialog.own-qr-dialog {
+  width: min(460px, calc(100vw - 32px));
+  overflow: visible;
+}
+
+.own-qr-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.own-qr-styles {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+}
+
+.own-qr-style-btn {
+  min-height: 28px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.own-qr-style-btn.is-active {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.own-qr-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 200px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.own-qr-frame {
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+}
+
+.own-qr-img {
+  display: block;
+  width: 196px;
+  height: 196px;
+  object-fit: contain;
+}
+
+.own-qr-url-card {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  font-size: 12.5px;
+  color: var(--muted);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.own-qr-caption {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  text-align: center;
+  line-height: 1.45;
+}
+
+.own-qr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.own-qr-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 13px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.own-qr-action:hover:not(:disabled) {
+  background: var(--canvas);
+}
+
+.own-qr-action.is-danger {
+  border-color: color-mix(in srgb, #c0392b 40%, var(--line));
+  background: color-mix(in srgb, #c0392b 10%, var(--surface));
+  color: #b42318;
+}
+
+.dark .own-qr-action.is-danger {
+  border-color: rgba(243, 157, 148, 0.35);
+  background: rgba(217, 72, 56, 0.16);
+  color: #f39d94;
+}
+
+.own-qr-action.is-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, #c0392b 18%, var(--surface));
+}
+
+.own-qr-reset-confirm {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, #c0392b 32%, var(--line));
+  background: color-mix(in srgb, #c0392b 8%, var(--surface));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dark .own-qr-reset-confirm {
+  border-color: rgba(243, 157, 148, 0.3);
+  background: rgba(217, 72, 56, 0.14);
+}
+
+.own-qr-reset-confirm p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.own-qr-reset-btns {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.own-qr-error {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, #c0392b 12%, var(--surface));
+  color: #b42318;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.dark .own-qr-error {
+  background: rgba(217, 72, 56, 0.16);
+  color: #f39d94;
+}

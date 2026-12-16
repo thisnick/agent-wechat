@@ -103,6 +103,7 @@ pub mod moments;
 pub mod music_card;
 mod notice;
 pub mod openim;
+pub mod own_profile;
 pub mod pat;
 pub mod payments;
 pub use openim::{OpenImContact, OpenImServiceError};

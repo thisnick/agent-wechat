@@ -17,7 +17,7 @@
     "a11y/useAriaActivedescendantWithTabindex": 1,
     "a11y/useAriaPropsForRole": 1,
     "a11y/useAriaPropsSupportedByRole": 10,
-    "a11y/useButtonType": 95,
+    "a11y/useButtonType": 94,
     "a11y/useFocusableInteractive": 1,
     "a11y/useKeyWithClickEvents": 1,
     "a11y/useMediaCaption": 1,

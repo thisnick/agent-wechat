@@ -80,6 +80,9 @@ impl From<anyhow::Error> for ApiError {
 #[cfg(test)]
 #[path = "error_map_recorded.rs"]
 mod recorded;
+#[cfg(test)]
+#[path = "error_map_recorded_tail.rs"]
+mod recorded_tail;
 
 /// The error's own message is exactly this code.
 const BY_MESSAGE: &[(&str, StatusCode)] = &[
@@ -92,6 +95,14 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("contact_card_avatar_unavailable", StatusCode::NOT_FOUND),
     ("contact_discovery_rejected", StatusCode::BAD_GATEWAY),
     ("group_qr_code_unavailable", StatusCode::BAD_GATEWAY),
+    ("no_own_profile_change", StatusCode::BAD_REQUEST),
+    ("own_avatar_not_set", StatusCode::NOT_FOUND),
+    ("own_avatar_upload_failed", StatusCode::BAD_GATEWAY),
+    ("own_cover_not_set", StatusCode::NOT_FOUND),
+    ("own_cover_upload_failed", StatusCode::BAD_GATEWAY),
+    ("own_profile_unavailable", StatusCode::BAD_GATEWAY),
+    ("own_profile_update_rejected", StatusCode::BAD_GATEWAY),
+    ("own_qr_code_unavailable", StatusCode::BAD_GATEWAY),
     ("contact_flags_unresolved", StatusCode::CONFLICT),
     ("contact_identity_mismatch", StatusCode::CONFLICT),
     ("contact_label_id_invalid", StatusCode::BAD_REQUEST),
@@ -147,6 +158,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("forward_not_found", StatusCode::NOT_FOUND),
     ("forward_payload_too_large", StatusCode::PAYLOAD_TOO_LARGE),
     ("forward_source_thread_mismatch", StatusCode::BAD_REQUEST),
+    ("gender_cannot_be_cleared", StatusCode::BAD_REQUEST),
     ("group_note_send_pending", StatusCode::CONFLICT),
     ("group_note_unavailable", StatusCode::NOT_FOUND),
     ("image_size_limit", StatusCode::PAYLOAD_TOO_LARGE),
@@ -166,6 +178,8 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_moment_cover_url", StatusCode::BAD_REQUEST),
     ("invalid_moment_post", StatusCode::BAD_REQUEST),
     ("invalid_moments_request", StatusCode::BAD_REQUEST),
+    ("invalid_own_profile_field", StatusCode::BAD_REQUEST),
+    ("invalid_own_profile_image", StatusCode::BAD_REQUEST),
     ("invalid_pat_request", StatusCode::BAD_REQUEST),
     ("invalid_recipient_reference", StatusCode::BAD_REQUEST),
     ("invalid_sticker_download", StatusCode::BAD_REQUEST),
@@ -694,21 +708,25 @@ mod tests {
     /// is checked raised on its own, not below a message or another code.
     #[test]
     fn every_declared_code_has_its_recorded_status() {
-        use super::recorded::RECORDED;
+        let recorded_rows: Vec<_> = super::recorded::RECORDED
+            .iter()
+            .chain(super::recorded_tail::RECORDED.iter())
+            .copied()
+            .collect();
         let declared: Vec<_> = wechat_error::codes::ALL
             .iter()
             .map(|(_, code)| *code)
             .collect();
-        let recorded: Vec<_> = RECORDED.iter().map(|(code, _, _)| *code).collect();
+        let recorded: Vec<_> = recorded_rows.iter().map(|(code, _, _)| *code).collect();
         assert_eq!(
             declared, recorded,
-            "error_map_recorded.rs must list every code in order"
+            "error_map_recorded.rs + error_map_recorded_tail.rs must list every code in order"
         );
-        for (code, status, public) in RECORDED {
-            let (got_status, got_public) = classify(&anyhow!(*code));
+        for (code, status, public) in recorded_rows {
+            let (got_status, got_public) = classify(&anyhow!(code));
             assert_eq!(
                 (got_status.as_u16(), got_public),
-                (*status, *public),
+                (status, public),
                 "{code}"
             );
             // A code raised as a plain message, as the published crates do, maps the same.

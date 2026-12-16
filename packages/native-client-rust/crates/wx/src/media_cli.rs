@@ -301,6 +301,31 @@ pub(crate) async fn private_media_output(
     downloads_cli::persist_tempfile_noclobber(temp, path, parent)
 }
 
+impl Remote {
+    pub(crate) async fn upload(&self, bytes: Vec<u8>, name: &str) -> Result<Value> {
+        let part = reqwest::multipart::Part::bytes(bytes)
+            .file_name(name.to_string())
+            .mime_str("application/octet-stream")?;
+        let response = self
+            .http
+            .post(self.base.join(&self.path("uploads")?)?)
+            .bearer_auth(self.bearer_token())
+            .timeout(std::time::Duration::from_secs(3600))
+            .multipart(reqwest::multipart::Form::new().part("file", part))
+            .send()
+            .await?;
+        if !response.status().is_success() {
+            let status = response.status();
+            let value: Value = response.json().await.unwrap_or(Value::Null);
+            bail!(
+                "upload failed({status}): {}",
+                value["error"]["code"].as_str().unwrap_or("request_failed")
+            );
+        }
+        Ok(response.json().await?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

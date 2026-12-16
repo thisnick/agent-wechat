@@ -72,10 +72,11 @@ export type * from "./native.generated.js";
 export { NATIVE_MAX_SOURCE_BYTES, NATIVE_MAX_ORDINARY_SOURCE_BYTES, NATIVE_MAX_VIDEO_SOURCE_BYTES } from "./native.generated.ts";
 import { NATIVE_MAX_SOURCE_BYTES } from "./native.generated.ts";
 import { decimal, id, listQuery, NativeApiError } from "./native-transport.ts";
-import { NativeSocialMethods } from "./native-social.ts";
+import { NativeProfileMethods } from "./native-profile.ts";
 export { NativeApiError, validateNativeBaseUrl } from "./native-transport.ts";
 export type { NativeClientOptions, NativeListOptions } from "./native-transport.ts";
 export type { NativeBinaryContent, NativeImageQuality } from "./native-images.ts";
+export type { NativeOwnImage, NativeOwnQrCode } from "./native-profile.ts";
 /** Contact lists default to confirmed saved friends; all includes other cached people. */
 export type NativeContactListOptions = NativeListOptions & { relation?: "friend" | "non_contact" | "unknown" | "all"; blocked?: boolean };
 /** Chat lists can keep only folded chats (in "Minimized Groups") or only the others. */
@@ -115,7 +116,7 @@ export type NativeDownloadContentStream = {
   contentLength: number | null;
   status: number;
 };
-export class NativeWeChatClient extends NativeSocialMethods {
+export class NativeWeChatClient extends NativeProfileMethods {
   private mediaBatchSupported = true;
   calls(
     accountId: string,

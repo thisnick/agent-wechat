@@ -66,6 +66,12 @@ pub enum Service {
     WebView,
     /// Per-contact typing ticket sync (`bypinfosynctypingcontactticket`).
     TypingTicketSync,
+    /// Logged-in account's personal profile (`getprofile` and self oplogs).
+    OwnProfile,
+    /// Logged-in account's avatar upload (`uploadhdheadimg`).
+    UploadAvatar,
+    /// Logged-in account's personal QR code (`getqrcode`).
+    OwnQrCode,
 }
 
 impl Service {
@@ -102,6 +108,9 @@ impl Service {
             Self::GroupQrCode => "Group QR code",
             Self::WebView => "Web page authorization",
             Self::TypingTicketSync => "Typing ticket sync service",
+            Self::OwnProfile => "Own profile service",
+            Self::UploadAvatar => "Avatar upload service",
+            Self::OwnQrCode => "Own QR code",
         }
     }
 }
@@ -166,6 +175,9 @@ impl ServiceRejected {
                     | Service::SavedDeviceLogin
                     | Service::AccountAuthentication
                     | Service::AutomaticAuthentication
+                    | Service::OwnProfile
+                    | Service::UploadAvatar
+                    | Service::OwnQrCode
             )
     }
 }
@@ -281,6 +293,9 @@ mod tests {
             Service::SavedDeviceLogin,
             Service::AccountAuthentication,
             Service::AutomaticAuthentication,
+            Service::OwnProfile,
+            Service::UploadAvatar,
+            Service::OwnQrCode,
         ] {
             assert!(is_session_rejected(
                 &ServiceRejected::new(service, -13).into()

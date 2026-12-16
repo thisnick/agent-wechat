@@ -81,6 +81,11 @@ payloads! {
     "MomentPostRequest" => wechat_core::MomentPostRequest,
     "MomentPostJob" => wechat_store::MomentPostJob,
     "MomentDeletion" => wechat_core::MomentDeletion,
+    "OwnProfileQuery" => crate::own_profile::OwnProfileQuery,
+    "OwnCoverUploadQuery" => crate::own_profile::OwnCoverUploadQuery,
+    "OwnQrCodeQuery" => crate::own_profile::OwnQrCodeQuery,
+    "OwnProfileView" => wechat_core::OwnProfileView,
+    "OwnProfilePatchInput" => wechat_core::OwnProfilePatchInput,
     "CustomSticker" => wechat_core::CustomSticker,
     "CustomStickerList" => wechat_core::CustomStickerList,
     "StickerPreparationRequest" => wechat_core::StickerPreparationRequest,
@@ -449,6 +454,10 @@ fn request_body(components: &Components, route: &Route) -> Option<Value> {
                 }},
             }}}),
         ),
+        Body::Bytes(mime) => (
+            true,
+            json!({*mime: {"schema": {"type": "string", "format": "binary"}}}),
+        ),
         other => panic!(
             "{} cannot be a request body: {}",
             route.path,
@@ -607,6 +616,10 @@ const TAGS: &[(&str, &str)] = &[
     (
         "moments",
         "Moments: the feed, albums, posts, their photos and videos, notices, likes and comments.",
+    ),
+    (
+        "profile",
+        "Logged-in account personal profile: profile fields, own avatar, Moments cover and personal QR code.",
     ),
     ("system", "Daemon health, status and shutdown."),
     ("threads", "Chats, read state and chat settings."),

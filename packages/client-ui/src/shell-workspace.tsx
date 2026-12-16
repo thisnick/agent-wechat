@@ -20,6 +20,7 @@ import { FavoritesWorkspace } from "./favorites/favorites-workspace.tsx";
 import type { FavoritesState } from "./favorites/use-favorites.ts";
 import { ForwardContext } from "./forward-context.ts";
 import { t } from "./i18n.ts";
+import { MeWorkspace } from "./me/me-workspace.tsx";
 import type { MentionToken } from "./mentions.ts";
 import type { useMessageSelection } from "./message-selection.ts";
 import { MomentsWorkspace } from "./moments/moments-workspace.tsx";
@@ -196,6 +197,10 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
     openContactCard,
     openMessageSenderCard,
   } = props;
+
+  if (view.name === "me" && state.account) {
+    return <MeWorkspace connection={connection} state={state} account={account} here={here} />;
+  }
 
   if (view.name === "moments" || view.name === "moment-album" || view.name === "moment-notices" || view.name === "moment-detail") {
     return (

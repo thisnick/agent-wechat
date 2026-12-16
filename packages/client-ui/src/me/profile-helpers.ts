@@ -1,0 +1,131 @@
+import { NativeApiError, type OwnProfileRegion } from "@agent-wechat/shared";
+import { t } from "../i18n.ts";
+import { readableError } from "../session.ts";
+
+export const MAX_PROFILE_IMAGE_BYTES = 10 * 1024 * 1024;
+export const MAX_NICKNAME_BYTES = 64;
+export const MAX_REGION_PART_BYTES = 64;
+export const MAX_SIGNATURE_UNITS = 60;
+export const MAX_PAT_SUFFIX_BYTES = 16;
+
+const encoder = new TextEncoder();
+
+/** UTF-8 byte length of a string (used for nickname and Tickle limits). */
+export function utf8ByteLength(value: string): number {
+  return encoder.encode(value).byteLength;
+}
+
+/** Half-width character units (ASCII = 1, non-ASCII = 2; WeChat signature limit is 60). */
+export function halfWidthUnits(value: string): number {
+  let units = 0;
+  for (const ch of value) {
+    units += (ch.codePointAt(0) ?? 0) > 127 ? 2 : 1;
+  }
+  return units;
+}
+
+/** Joins non-empty region parts with a middle dot. */
+export function formatProfileRegion(region: OwnProfileRegion): string {
+  return [region.country, region.province, region.city]
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** Maps a stored WeChat cover offset (-10000..10000) to CSS object-position vertical percentage (0..100). */
+export function coverOffsetPercent(offset: number): number {
+  const clamped = Math.max(-10000, Math.min(10000, Number.isFinite(offset) ? offset : 0));
+  return Math.round(((clamped / 10000) * 0.5 + 0.5) * 100);
+}
+
+/** Human-readable error text for personal profile reads, edits, uploads and QR code actions. */
+export function readableProfileError(error: unknown): string {
+  if (error instanceof NativeApiError) {
+    switch (error.code) {
+      case "gender_cannot_be_cleared":
+        return t("me.errGenderCannotClear");
+      case "invalid_own_profile_field":
+        return t("me.errInvalidField");
+      case "invalid_own_profile_image":
+        return t("me.errInvalidImage");
+      case "image_size_limit":
+        return t("me.errImageTooLarge");
+      case "no_own_profile_change":
+        return t("me.errNoChange");
+      case "own_avatar_not_set":
+        return t("me.errAvatarNotSet");
+      case "own_avatar_upload_failed":
+        return t("me.errAvatarUploadFailed");
+      case "own_cover_not_set":
+        return t("me.errCoverNotSet");
+      case "own_cover_upload_failed":
+        return t("me.errCoverUploadFailed");
+      case "own_profile_unavailable":
+        return t("me.errProfileUnavailable");
+      case "own_profile_update_rejected":
+        return t("me.errUpdateRejected");
+      case "own_qr_code_unavailable":
+        return t("me.errQrUnavailable");
+      default:
+        break;
+    }
+  }
+  return readableError(error);
+}
+
+/** Download filename for the account's own QR code image. */
+export function ownQrFilename(name: string, contentType: string): string {
+  const safe = name
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  const ext = contentType.includes("jpeg") || contentType.includes("jpg") ? "jpg" : "png";
+  return `wechat-qr-${safe || "me"}.${ext}`;
+}
+
+/**
+ * Renders the currently framed portion of `image` onto an offscreen canvas and encodes a clean JPEG.
+ * `panX` and `panY` are stage-pixel offsets from center; `stageWidth`/`stageHeight` are the viewport dimensions.
+ */
+export async function renderCroppedJpeg(
+  image: HTMLImageElement,
+  options: {
+    stageWidth: number;
+    stageHeight: number;
+    outputWidth: number;
+    outputHeight: number;
+    zoom: number;
+    panX: number;
+    panY: number;
+  },
+): Promise<Uint8Array> {
+  const { stageWidth, stageHeight, outputWidth, outputHeight, zoom, panX, panY } = options;
+  const natW = image.naturalWidth;
+  const natH = image.naturalHeight;
+  if (!natW || !natH) throw new Error(t("me.errInvalidImage"));
+
+  const baseScale = Math.max(stageWidth / natW, stageHeight / natH);
+  const displayScale = baseScale * zoom;
+  const drawnW = natW * displayScale;
+  const drawnH = natH * displayScale;
+
+  const leftInStage = (stageWidth - drawnW) / 2 + panX;
+  const topInStage = (stageHeight - drawnH) / 2 + panY;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = outputWidth;
+  canvas.height = outputHeight;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error(t("me.errInvalidImage"));
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, outputWidth, outputHeight);
+  const scaleX = outputWidth / stageWidth;
+  const scaleY = outputHeight / stageHeight;
+  ctx.drawImage(image, leftInStage * scaleX, topInStage * scaleY, drawnW * scaleX, drawnH * scaleY);
+
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+  if (!blob) throw new Error(t("me.errInvalidImage"));
+  return new Uint8Array(await blob.arrayBuffer());
+}

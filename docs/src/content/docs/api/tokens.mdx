@@ -37,11 +37,11 @@ The same operations are available over HTTP. The owner token creates tokens with
 | Scope | Allows |
 | --- | --- |
 | `read` | Chats, messages, contacts, groups, events |
-| `media` | Downloading attachments |
+| `media` | Downloading attachments, avatars and the account's Moments cover |
 | `send` | Sending and recalling messages |
 | `read-state` | Marking chats and Moments notices read |
 | `login` | Logging in, connecting and disconnecting |
-| `admin` | Changing things: adding, renaming or removing accounts, editing groups (create, rename, members, leave), changing contacts, friend requests, and pinning or muting chats. Reads use `read`. Managing tokens is not included: only the owner token can do that. |
+| `admin` | Changing things: adding, renaming or removing accounts, editing your personal profile (name, gender, region, signature, tickle, avatar, Moments cover), reading or resetting your personal QR code, editing groups (create, rename, members, leave), changing contacts, friend requests, and pinning or muting chats. Reads of other resources use `read` (or `media` for avatars and covers); reading the personal QR code also needs `admin`. Managing tokens is not included: only the owner token can do that. |
 | `calls` | Reading [call state and events](/use/calls/), registering readiness, controlling calls and exchanging the owner's call audio |
 
 OpenClaw needs `read`, `media`, `send` and `login`, plus `read-state` unless

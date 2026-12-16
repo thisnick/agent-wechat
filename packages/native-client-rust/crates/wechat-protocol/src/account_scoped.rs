@@ -428,6 +428,22 @@ impl AsyncAccountRequest {
         /// Fetch one joined group's invite QR code as raw reply bytes.
         group_qr_code_raw(group: &str) -> Vec<u8>);
     scoped!(
+        /// Fetch the logged-in account's own profile (`getprofile`, CGI 302) as raw reply bytes.
+        own_profile_raw() -> Vec<u8>);
+    scoped!(
+        /// Submit one or more self-profile oplog mutations (`oplog`, CGI 681) as raw reply bytes.
+        own_profile_oplog_raw(ops: &[crate::own_profile::OwnProfileOplog]) -> Vec<u8>);
+    scoped!(
+        /// Upload a JPEG own-account profile avatar (`uploadhdheadimg`, CGI 157).
+        upload_own_avatar(jpeg_bytes: &[u8]) -> crate::own_profile::UploadedAvatar);
+    scoped!(
+        /// Fetch or reset the logged-in account's personal QR code (`getqrcode`, CGI 168) as raw reply bytes.
+        own_qr_code_raw(
+            style: crate::own_profile::OwnQrCodeStyle,
+            reset: bool,
+            current_url: Option<&str>
+        ) -> Vec<u8>);
+    scoped!(
         /// Submit one group mutation and return the raw reply bytes.
         group_mutation_raw(request: &crate::GroupRpc) -> Vec<u8>);
     scoped!(

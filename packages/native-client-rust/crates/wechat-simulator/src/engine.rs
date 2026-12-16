@@ -24,6 +24,8 @@ mod groups;
 mod media;
 #[path = "moments_engine.rs"]
 mod moments;
+#[path = "own_profile_engine.rs"]
+mod own_profile;
 #[path = "pat_engine.rs"]
 mod pats;
 #[path = "red_packet_engine.rs"]
@@ -94,6 +96,7 @@ impl Engine {
         CREATE TABLE IF NOT EXISTS typing_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT, account TEXT NOT NULL, receiver TEXT NOT NULL, status TEXT NOT NULL);
         INSERT OR IGNORE INTO groups(account,room,name,members) SELECT account,room,name,members FROM group_creations;")?;
         moments::create(&db)?;
+        own_profile::create(&db)?;
         contacts::openim::create(&db)?;
         favorites::create(&db)?;
         red_packets::init(&db)?;
@@ -213,6 +216,63 @@ impl Engine {
                 validate_destination(&db, &session.account, &room)?;
                 Ok(serde_json::to_value(groups::qr_code(&room)?)?)
             }
+            Request::OwnProfile { session } => {
+                check_session(&db, &session)?;
+                Ok(serde_json::to_value(own_profile::get_profile_raw(
+                    &db,
+                    &session.account,
+                )?)?)
+            }
+            Request::OwnProfileOplog { session, ops } => {
+                check_session(&db, &session)?;
+                Ok(serde_json::to_value(own_profile::apply_oplogs_raw(
+                    &db,
+                    &session.account,
+                    &ops,
+                )?)?)
+            }
+            Request::UploadOwnAvatar {
+                session,
+                jpeg_bytes,
+            } => {
+                check_session(&db, &session)?;
+                Ok(serde_json::to_value(own_profile::upload_avatar(
+                    &db,
+                    &session.account,
+                    &jpeg_bytes,
+                )?)?)
+            }
+            Request::OwnQrCode {
+                session,
+                style,
+                reset,
+            } => {
+                check_session(&db, &session)?;
+                Ok(serde_json::to_value(own_profile::qr_code_raw(
+                    &db,
+                    &session.account,
+                    style,
+                    reset,
+                )?)?)
+            }
+            Request::DownloadOwnCover { session } => {
+                check_session(&db, &session)?;
+                Ok(serde_json::to_value(own_profile::download_cover(
+                    &db,
+                    &session.account,
+                )?)?)
+            }
+            Request::UploadOwnCover {
+                session,
+                cover_bytes,
+            } => {
+                check_session(&db, &session)?;
+                Ok(serde_json::to_value(own_profile::upload_cover(
+                    &db,
+                    &session.account,
+                    &cover_bytes,
+                )?)?)
+            }
             Request::Room { session, room } => {
                 check_session(&db, &session)?;
                 validate_destination(&db, &session.account, &room)?;
@@ -292,6 +352,11 @@ impl Engine {
             Request::Avatar { session, username } => {
                 check_session(&db, &session)?;
                 validate_destination(&db, &session.account, &username)?;
+                if let Some(custom) =
+                    own_profile::avatar_bytes_if_own(&db, &session.account, &username)?
+                {
+                    return Ok(serde_json::to_value(custom)?);
+                }
                 let color = Sha256::digest(username.as_bytes());
                 let image = image::RgbImage::from_fn(64, 64, |x, y| {
                     if (x / 12 + y / 12) % 2 == 0 {
