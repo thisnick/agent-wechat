@@ -22,10 +22,11 @@ The desktop app is the quickest way to start. It runs its own local hub on your 
 
 ## Connect wx to the app
 
-The desktop app keeps its access key in your system keyring, and a separately installed `wx` can't read it. To connect `wx` to the app's hub:
+The desktop app keeps its owner access key in your system keyring, and a separately installed `wx` can't read it. To connect `wx` or a script to the app's hub:
 
-1. In the app, open **Settings** and choose **Export key for CLI**. The app saves a protected token file.
-2. Register the hub with that file. Use the address the app shows if you changed its port.
+1. In the app, open **Settings → Access keys**.
+2. For scripts, agents, or read-only tools, choose **New access key**, pick the accounts and permissions it needs, and choose **Save protected token file…**. If `wx` needs full hub administration (such as managing accounts or `wx tokens`), use **Owner access key → Export key for CLI** at the bottom of **Access keys** instead.
+3. Register the hub with that file. Use the address the app shows if you changed its port.
 
    ```bash
    wx config servers add desktop --url http://127.0.0.1:6174 --token-file /path/to/exported-key
@@ -42,5 +43,5 @@ Message notifications and notification sound are set in [Settings](/use/settings
 - If another hub, such as one from `wx daemon install`, already uses port 6174, the app leaves it alone. Pick a different port or connect to that hub instead
 - Quitting does not sign out of WeChat or delete profiles.
 - Linux desktops need an unlocked Secret Service keyring.
-- A separately installed CLI does not read the desktop keyring. Use **Settings → Export key for CLI** as above; `wx tokens create` needs the owner token, which stays in the keyring.
+- A separately installed CLI does not read the desktop keyring. Create a scoped access key under **Settings → Access keys**, or use **Owner access key → Export key for CLI** there when you need the owner token (`wx tokens create` requires the owner token).
 </Aside>

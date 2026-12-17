@@ -1,5 +1,6 @@
 import {
   NativeWeChatClient,
+  type NativeAuthContext,
   type NativeCallWebSocketFactory,
   type NativeIdentity,
   type NativeOperation,
@@ -48,6 +49,8 @@ export type Connection = {
   serverId: string;
   /** Daemon version and build target reported by `/v1/status`. */
   hubVersion?: NativeIdentity;
+  /** Active bearer token capabilities reported by `/v1/status`, when supported by the hub. */
+  auth?: NativeAuthContext;
   loginAttempt: (account: string) => LoginAttempt;
   mediaOutbox: (account: string) => MediaOutbox;
   attachmentDrafts: AttachmentDrafts;
@@ -316,6 +319,7 @@ export async function connect(
       }),
     serverId: status.serverId,
     hubVersion: status.version,
+    auth: status.auth,
     close() {
       stopSignOut();
       stopCache();

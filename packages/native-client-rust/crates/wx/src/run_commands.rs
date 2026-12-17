@@ -552,30 +552,34 @@ async fn messages(
     }))
 }
 
-async fn tokens(r: &Remote, command: TokenCommand) -> Result<Value> {
+async fn tokens(r: &Remote, command: TokenCommand, output: Output) -> Result<Option<Value>> {
     match command {
-        TokenCommand::List => r.get("v1/tokens").await,
+        TokenCommand::List => {
+            let value = r.get("v1/tokens").await?;
+            output.tokens(&value)?;
+            Ok(None)
+        }
         TokenCommand::Create {
             name,
             accounts,
             scopes,
             expires_at,
-        } => {
+        } => Ok(Some(
             r.post(
                 "v1/tokens",
                 json!({"name":name,"accounts":accounts,"scopes":scopes,"expiresAt":expires_at}),
             )
-            .await
-        }
-        TokenCommand::Revoke { id } => {
+            .await?,
+        )),
+        TokenCommand::Revoke { id } => Ok(Some(
             r.request(
                 Method::DELETE,
                 &format!("v1/tokens/{}", encode(&id)),
                 None,
                 None,
             )
-            .await
-        }
+            .await?,
+        )),
     }
 }
 
@@ -692,7 +696,7 @@ pub(crate) async fn dispatch(
         Command::Messages { command } => {
             return messages(r, settings, command, output, count_send).await
         }
-        Command::Tokens { command } => tokens(r, command).await?,
+        Command::Tokens { command } => return tokens(r, command, output).await,
         Command::Events {
             command,
             after,

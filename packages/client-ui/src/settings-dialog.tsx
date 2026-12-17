@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { Connection } from "./connection.ts";
 import { desktop, type LocalHubStatus } from "./desktop.ts";
 import { t } from "./i18n.ts";
 import { Dialog } from "./primitives/dialog.tsx";
 import { ModalHeader } from "./primitives/modal-header.tsx";
 import type { Account, HubSession, SessionState } from "./session.ts";
+import { SettingsAccessKeysTab } from "./settings-access-keys-tab.tsx";
 import { SettingsAccountsTab } from "./settings-accounts-tab.tsx";
 import { useDesktopSettingsStore } from "./settings-desktop-store.ts";
 import { SettingsGeneralTab } from "./settings-general-tab.tsx";
@@ -12,12 +13,14 @@ import { SettingsHubsTab } from "./settings-hubs-tab.tsx";
 import { Icon, type IconName } from "./ui.tsx";
 import "./settings-dialog.css";
 import "./settings-sections.css";
+import "./settings-access-keys.css";
 
-export type SettingsSection = "general" | "accounts" | "hubs";
+export type SettingsSection = "general" | "accounts" | "access-keys" | "hubs";
 
 const SECTIONS: readonly { id: SettingsSection; icon: IconName }[] = [
   { id: "general", icon: "sliders" },
   { id: "accounts", icon: "people" },
+  { id: "access-keys", icon: "key" },
   { id: "hubs", icon: "server" },
 ];
 
@@ -27,12 +30,14 @@ function sectionLabel(section: SettingsSection): string {
       return t("settings.tabGeneral");
     case "accounts":
       return t("main.accounts");
+    case "access-keys":
+      return t("settings.tabAccessKeys");
     case "hubs":
       return t("settings.tabHubs");
   }
 }
 
-/** Unified Settings modal organized into three scope-aligned tabs: General, Accounts, and Hubs. */
+/** Unified Settings modal organized into four scope-aligned tabs: General, Accounts, Access keys, and Hubs. */
 export function SettingsDialog({
   connection,
   session,
@@ -84,6 +89,15 @@ export function SettingsDialog({
   const tabIdPrefix = useId();
   const [section, setSection] = useState<SettingsSection>(() => (focusTroubleshoot ? "hubs" : (initialSection ?? "general")));
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(() => initialAccountId ?? account?.id ?? state.accounts[0]?.id ?? null);
+  const hubKey = `${connection.endpoint}\0${connection.serverId}`;
+  const [keyCountState, setKeyCountState] = useState<{ hub: string; count: number | null }>({ hub: hubKey, count: null });
+  const activeKeyCount = keyCountState.hub === hubKey ? keyCountState.count : null;
+  const handleActiveKeyCountChange = useCallback(
+    (count: number | null) => {
+      setKeyCountState((prev) => (prev.hub === hubKey && prev.count === count ? prev : { hub: hubKey, count }));
+    },
+    [hubKey],
+  );
   const [peeking, setPeeking] = useState(false);
   const paneRef = useRef<HTMLDivElement | null>(null);
   const isPeeking = peeking && canPeekChat && section === "general";
@@ -154,9 +168,11 @@ export function SettingsDialog({
       const badge =
         item.id === "accounts" && state.accounts.length > 0
           ? String(state.accounts.length)
-          : item.id === "hubs" && desktop && desktopStore.settings && !localProblem
-            ? String(desktopStore.settings.connections.length)
-            : null;
+          : item.id === "access-keys" && activeKeyCount !== null && activeKeyCount > 0
+            ? String(activeKeyCount)
+            : item.id === "hubs" && desktop && desktopStore.settings && !localProblem
+              ? String(desktopStore.settings.connections.length)
+              : null;
       return (
         <button
           key={item.id}
@@ -249,6 +265,18 @@ export function SettingsDialog({
               onOpenGeneral={() => selectSection("general")}
             />
           )}
+          {section === "access-keys" && (
+            <SettingsAccessKeysTab
+              connection={connection}
+              state={state}
+              hubLabel={hubLabel}
+              activeAccountId={account?.id}
+              isLocalActive={isLocalActive}
+              desktopStore={desktopStore}
+              onSwitchToHubs={() => selectSection("hubs")}
+              onActiveCountChange={handleActiveKeyCountChange}
+            />
+          )}
           {section === "hubs" && (
             <SettingsHubsTab
               connection={connection}
@@ -260,6 +288,7 @@ export function SettingsDialog({
               desktopStore={desktopStore}
               onConnect={onConnect}
               onDisconnect={() => disconnect(false)}
+              onOpenAccessKeys={() => selectSection("access-keys")}
               supportIssueUrl={supportIssueUrl}
             />
           )}
