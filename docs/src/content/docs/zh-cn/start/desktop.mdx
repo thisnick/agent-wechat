@@ -1,7 +1,7 @@
 ---
 title: 桌面应用
 description: 下载桌面应用，扫描二维码登录，并发送第一条消息。
-sourceHash: "245dc00992eb"
+sourceHash: "7bb2f3e2836e"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -23,10 +23,11 @@ import { Aside } from '@astrojs/starlight/components';
 
 ## 将 wx 连接到应用 \{#connect-wx-to-the-app}
 
-桌面应用把访问密钥保存在系统密钥环中，单独安装的 `wx` 无法读取。要将 `wx` 连接到应用的 Hub：
+桌面应用把所有者访问密钥保存在系统密钥环中，单独安装的 `wx` 无法读取它。要将 `wx` 或脚本连接到应用的 Hub：
 
-1. 在应用中打开 **设置**，选择 **导出 CLI 密钥**。应用会保存一个受保护的令牌文件。
-2. 使用该文件注册 Hub。如果你修改过应用的端口，请使用应用显示的地址。
+1. 在应用中打开 **设置 → 访问密钥**。
+2. 对于脚本、智能体或只读工具，选择 **新建访问密钥**，选择它需要的账号和权限，然后选择 **保存受保护的令牌文件…**。如果 `wx` 需要完整的 Hub 管理权限（例如管理账号或 `wx tokens`），请改为在 **访问密钥** 底部使用 **所有者访问密钥 → 导出 CLI 密钥**。
+3. 使用该文件注册 Hub。如果你修改过端口，请使用应用显示的地址。
 
    ```bash
    wx config servers add desktop --url http://127.0.0.1:6174 --token-file /path/to/exported-key
@@ -43,5 +44,5 @@ import { Aside } from '@astrojs/starlight/components';
 - 如果其他 Hub（例如通过 `wx daemon install` 安装的）已占用端口 6174，应用不会去动它。你可以换一个端口，或改为连接那个 Hub。
 - 退出应用不会退出微信登录，也不会删除 Profile。
 - Linux 桌面需要已解锁的 Secret Service 密钥环。
-- 单独安装的 CLI 不会读取桌面应用的密钥环。请按上文使用 **设置 → 导出 CLI 密钥**；`wx tokens create` 需要所有者令牌，而它保存在密钥环中。
+- 单独安装的 CLI 无法读取桌面应用的密钥环。请在 **设置 → 访问密钥** 中创建受限访问密钥，或在需要所有者令牌时使用其中的 **所有者访问密钥 → 导出 CLI 密钥**（`wx tokens create` 需要所有者令牌）。
 </Aside>
