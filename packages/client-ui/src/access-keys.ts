@@ -158,15 +158,16 @@ export function buildCliSnippet(
   const account = exampleAccountId(grantAccounts, availableAccounts);
   const hasRead = scopes.includes("read") || scopes.includes("admin");
   const hasCalls = scopes.includes("calls");
-  const checkLine = hasRead
-    ? `wx --server-name ${shellQuote(serverName)} events watch --account ${shellQuote(account)} --json --cursor-file ./cursor.txt`
-    : hasCalls
-      ? `wx --server-name ${shellQuote(serverName)} calls status --account ${shellQuote(account)}`
-      : `wx --server-name ${shellQuote(serverName)} status`;
-  return [`wx config servers add ${shellQuote(serverName)} \\`, `  --url ${shellQuote(endpoint)} \\`, `  --token-file /path/to/${file}`, checkLine].join("\n");
+  const lines = [`wx config servers add ${shellQuote(serverName)} \\`, `  --url ${shellQuote(endpoint)} \\`, `  --token-file /path/to/${file}`];
+  if (hasRead) {
+    lines.push(`wx --server-name ${shellQuote(serverName)} events watch --account ${shellQuote(account)} --json --cursor-file ./cursor.txt`);
+  } else if (hasCalls) {
+    lines.push(`wx --server-name ${shellQuote(serverName)} calls status --account ${shellQuote(account)}`);
+  }
+  return lines.join("\n");
 }
 
-/** Ready-to-run curl snippet reading the bearer token from a protected file (never in URLs). */
+/** Ready-to-run curl snippet passing the bearer header via stdin config (never in URLs or curl argv). */
 export function buildCurlSnippet(
   endpoint: string,
   name: string,
@@ -179,12 +180,23 @@ export function buildCurlSnippet(
   const base = endpoint.replace(/\/+$/, "");
   const hasRead = scopes.includes("read") || scopes.includes("admin");
   const hasCalls = scopes.includes("calls");
-  const url = hasRead
-    ? `${base}/v1/accounts/${encodeURIComponent(account)}/events/stream?newest=true`
-    : hasCalls
-      ? `${base}/v1/accounts/${encodeURIComponent(account)}/calls/current`
-      : `${base}/v1/status`;
-  return [`WX_TOKEN=$(cat /path/to/${file})`, `curl -H "Authorization: Bearer $WX_TOKEN" \\`, `  "${url}"`].join("\n");
+  if (hasRead) {
+    return [
+      `printf 'header = "Authorization: Bearer %s"\\n' "$(cat /path/to/${file})" | \\`,
+      `  curl -K - "${base}/v1/accounts/${encodeURIComponent(account)}/events/stream?newest=true"`,
+    ].join("\n");
+  }
+  if (hasCalls) {
+    return [
+      `printf 'header = "Authorization: Bearer %s"\\n' "$(cat /path/to/${file})" | \\`,
+      `  curl -K - "${base}/v1/accounts/${encodeURIComponent(account)}/calls/current"`,
+    ].join("\n");
+  }
+  return [
+    "# Replace <endpoint> with a route allowed by this key's scopes",
+    `printf 'header = "Authorization: Bearer %s"\\n' "$(cat /path/to/${file})" | \\`,
+    `  curl -K - "${base}/v1/accounts/${encodeURIComponent(account)}/<endpoint>"`,
+  ].join("\n");
 }
 
 export function validateTokenNameInput(raw: string): string | null {

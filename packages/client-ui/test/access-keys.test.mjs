@@ -316,20 +316,23 @@ test("access-keys pure helpers classify status, match presets, compute expiry, v
   assert.doesNotMatch(cli, /wxk_/);
 
   const curl = buildCurlSnippet("https://hub.example:6174/", "Webhook Reader", ["acc-1"], ["read"], accounts);
-  assert.match(curl, /Authorization: Bearer \$WX_TOKEN/);
-  assert.match(curl, /\/v1\/accounts\/acc-1\/events\/stream\?newest=true/);
+  assert.match(curl, /printf 'header = "Authorization: Bearer %s"\\n'/);
+  assert.match(curl, /curl -K - "https:\/\/hub\.example:6174\/v1\/accounts\/acc-1\/events\/stream\?newest=true"/);
+  assert.doesNotMatch(curl, /curl -H/);
   assert.doesNotMatch(curl, /[?&]token=/i);
   assert.doesNotMatch(curl, /wxk_/);
 
   const callsCli = buildCliSnippet("https://hub.example:6174", "Calls Bot", ["acc-1"], ["calls"], accounts);
   assert.match(callsCli, /calls status --account acc-1/);
   const callsCurl = buildCurlSnippet("https://hub.example:6174", "Calls Bot", ["acc-1"], ["calls"], accounts);
-  assert.match(callsCurl, /\/v1\/accounts\/acc-1\/calls\/current/);
+  assert.match(callsCurl, /curl -K - "https:\/\/hub\.example:6174\/v1\/accounts\/acc-1\/calls\/current"/);
 
   const sendOnlyCli = buildCliSnippet("https://hub.example:6174", "Notifier", ["acc-1"], ["send"], accounts);
-  assert.match(sendOnlyCli, /wx --server-name notifier status$/);
+  assert.match(sendOnlyCli, /wx config servers add notifier/);
+  assert.doesNotMatch(sendOnlyCli, /\bstatus\b/);
   const sendOnlyCurl = buildCurlSnippet("https://hub.example:6174", "Notifier", ["acc-1"], ["send"], accounts);
-  assert.match(sendOnlyCurl, /\/v1\/status"/);
+  assert.doesNotMatch(sendOnlyCurl, /\/v1\/status/);
+  assert.match(sendOnlyCurl, /curl -K - "https:\/\/hub\.example:6174\/v1\/accounts\/acc-1\/<endpoint>"/);
 });
 
 test("SettingsAccessKeysTab lists active and collapsed inactive keys and revokes with inline confirmation", async () => {

@@ -224,6 +224,10 @@ export function SettingsAccessKeysTab({
   desktopStore,
   onSwitchToHubs,
   onActiveCountChange,
+  externalDismissPrompt = false,
+  onUnsavedSecretChange,
+  onCancelDismissPrompt,
+  onSecretDismissed,
 }: {
   connection: Connection;
   state: SessionState;
@@ -233,6 +237,10 @@ export function SettingsAccessKeysTab({
   desktopStore: DesktopSettingsStore;
   onSwitchToHubs: () => void;
   onActiveCountChange?: (count: number | null) => void;
+  externalDismissPrompt?: boolean;
+  onUnsavedSecretChange?: (unsaved: boolean) => void;
+  onCancelDismissPrompt?: () => void;
+  onSecretDismissed?: () => void;
 }) {
   const [ownerAccess, setOwnerAccess] = useState<OwnerAccessState>(() => initialOwnerAccess(connection, isLocalActive));
   const [tokens, setTokens] = useState<NativeAccessToken[]>([]);
@@ -241,6 +249,7 @@ export function SettingsAccessKeysTab({
   const [loadError, setLoadError] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [createdSecret, setCreatedSecret] = useState<NativeIssuedAccessToken | null>(null);
+  const [createdSecretSaved, setCreatedSecretSaved] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [revokeBusy, setRevokeBusy] = useState(false);
   const [revokeError, setRevokeError] = useState("");
@@ -248,6 +257,8 @@ export function SettingsAccessKeysTab({
   const [statusMessage, setStatusMessage] = useState("");
   const onActiveCountChangeRef = useRef(onActiveCountChange);
   onActiveCountChangeRef.current = onActiveCountChange;
+  const onUnsavedSecretChangeRef = useRef(onUnsavedSecretChange);
+  onUnsavedSecretChangeRef.current = onUnsavedSecretChange;
   const loadAbortRef = useRef<AbortController | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
@@ -294,6 +305,7 @@ export function SettingsAccessKeysTab({
     setLoaded(false);
     setShowInactive(false);
     setCreatedSecret(null);
+    setCreatedSecretSaved(false);
     setShowCreate(false);
     setRevokingId(null);
     setRevokeError("");
@@ -303,6 +315,8 @@ export function SettingsAccessKeysTab({
       loadAbortRef.current?.abort();
       loadAbortRef.current = null;
       setCreatedSecret(null);
+      setCreatedSecretSaved(false);
+      onUnsavedSecretChangeRef.current?.(false);
     };
   }, [connection, isLocalActive, loadTokens]);
 
@@ -310,6 +324,7 @@ export function SettingsAccessKeysTab({
     setShowCreate(false);
     setRevokingId(null);
     setRevokeError("");
+    setCreatedSecretSaved(false);
     setCreatedSecret(issued);
     setLoaded(true);
     setTokens((prev) => [issued.grant, ...prev.filter((item) => item.id !== issued.grant.id)]);
@@ -334,6 +349,10 @@ export function SettingsAccessKeysTab({
 
   const activeTokens = tokens.filter((item) => isTokenActive(item));
   const inactiveTokens = tokens.filter((item) => !isTokenActive(item));
+
+  useEffect(() => {
+    onUnsavedSecretChangeRef.current?.(Boolean(createdSecret && !createdSecretSaved));
+  }, [createdSecret, createdSecretSaved]);
 
   useEffect(() => {
     if (!createdSecret) return;
@@ -399,9 +418,15 @@ export function SettingsAccessKeysTab({
               issued={createdSecret}
               endpoint={connection.endpoint}
               accounts={state.accounts}
+              externalDismissPrompt={externalDismissPrompt}
+              onSavedStateChange={setCreatedSecretSaved}
+              onCancelDismissPrompt={onCancelDismissPrompt}
               onDone={() => {
                 setCreatedSecret(null);
+                setCreatedSecretSaved(false);
+                onUnsavedSecretChangeRef.current?.(false);
                 setStatusMessage(t("accessKeys.secretClearedNotice"));
+                onSecretDismissed?.();
               }}
               onStatus={setStatusMessage}
             />

@@ -98,6 +98,8 @@ export function SettingsDialog({
     },
     [hubKey],
   );
+  const [hasUnsavedKeySecret, setHasUnsavedKeySecret] = useState(false);
+  const [pendingLeaveAction, setPendingLeaveAction] = useState<null | { type: "close" } | { type: "section"; section: SettingsSection }>(null);
   const [peeking, setPeeking] = useState(false);
   const paneRef = useRef<HTMLDivElement | null>(null);
   const isPeeking = peeking && canPeekChat && section === "general";
@@ -142,11 +144,41 @@ export function SettingsDialog({
     ? t("settings.subtitleSignedIn", { account: account.alias || account.id, hub: hubLabel })
     : t("settings.subtitleHubOnly", { hub: hubLabel });
 
-  function selectSection(next: SettingsSection) {
+  function applySection(next: SettingsSection) {
     setSection(next);
     if (next !== "general") setPeeking(false);
     desktopStore.clearFeedback();
     paneRef.current?.scrollTo({ top: 0 });
+  }
+
+  function selectSection(next: SettingsSection): boolean {
+    if (next === section) return true;
+    if (section === "access-keys" && hasUnsavedKeySecret) {
+      setPendingLeaveAction({ type: "section", section: next });
+      return false;
+    }
+    applySection(next);
+    return true;
+  }
+
+  function requestClose() {
+    if (section === "access-keys" && hasUnsavedKeySecret) {
+      setPendingLeaveAction({ type: "close" });
+      return;
+    }
+    onClose();
+  }
+
+  function handleSecretDismissed() {
+    const pending = pendingLeaveAction;
+    setPendingLeaveAction(null);
+    setHasUnsavedKeySecret(false);
+    if (!pending) return;
+    if (pending.type === "close") {
+      onClose();
+    } else {
+      applySection(pending.section);
+    }
   }
 
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -158,8 +190,9 @@ export function SettingsDialog({
     if (nextIndex === null) return;
     event.preventDefault();
     const target = SECTIONS[nextIndex];
-    selectSection(target.id);
-    document.getElementById(`${tabIdPrefix}-tab-${target.id}`)?.focus();
+    if (selectSection(target.id)) {
+      document.getElementById(`${tabIdPrefix}-tab-${target.id}`)?.focus();
+    }
   }
 
   function renderTabs() {
@@ -219,8 +252,8 @@ export function SettingsDialog({
   }
 
   return (
-    <Dialog className="settings-dialog" size="xl" padded={false} peeking={isPeeking} labelledBy={titleId} closeOnBackdrop onClose={onClose}>
-      <ModalHeader title={t("main.settings")} titleId={titleId} subtitle={headerSubtitle} onClose={onClose} closeLabel={t("main.closeSettings")} />
+    <Dialog className="settings-dialog" size="xl" padded={false} peeking={isPeeking} labelledBy={titleId} closeOnBackdrop onClose={requestClose}>
+      <ModalHeader title={t("main.settings")} titleId={titleId} subtitle={headerSubtitle} onClose={requestClose} closeLabel={t("main.closeSettings")} />
       <div className="settings-layout">
         <nav className="settings-rail">
           <div className="settings-rail-tabs" role="tablist" aria-label={t("settings.sectionsLabel")}>
@@ -275,6 +308,10 @@ export function SettingsDialog({
               desktopStore={desktopStore}
               onSwitchToHubs={() => selectSection("hubs")}
               onActiveCountChange={handleActiveKeyCountChange}
+              externalDismissPrompt={pendingLeaveAction !== null}
+              onUnsavedSecretChange={setHasUnsavedKeySecret}
+              onCancelDismissPrompt={() => setPendingLeaveAction(null)}
+              onSecretDismissed={handleSecretDismissed}
             />
           )}
           {section === "hubs" && (

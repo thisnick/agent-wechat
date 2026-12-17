@@ -1,5 +1,5 @@
 import type { NativeIssuedAccessToken } from "@agent-wechat/shared";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { buildCliSnippet, buildCurlSnippet, describeTokenAccounts, formatTokenDate, maskTokenSecret, tokenFileName } from "./access-keys.ts";
 import { copyDesktopToken, desktop, saveDesktopTokenFile } from "./desktop.ts";
 import { richText, t } from "./i18n.ts";
@@ -42,12 +42,18 @@ export function AccessKeyRevealCard({
   issued,
   endpoint,
   accounts,
+  externalDismissPrompt = false,
+  onSavedStateChange,
+  onCancelDismissPrompt,
   onDone,
   onStatus,
 }: {
   issued: NativeIssuedAccessToken;
   endpoint: string;
   accounts: readonly Account[];
+  externalDismissPrompt?: boolean;
+  onSavedStateChange?: (saved: boolean) => void;
+  onCancelDismissPrompt?: () => void;
   onDone: () => void;
   onStatus: (message: string) => void;
 }) {
@@ -58,6 +64,20 @@ export function AccessKeyRevealCard({
   const [snippetTab, setSnippetTab] = useState<"cli" | "curl">("cli");
   const [confirmDismiss, setConfirmDismiss] = useState(false);
   const [actionError, setActionError] = useState("");
+  const confirmBoxRef = useRef<HTMLDivElement | null>(null);
+
+  const isSavedOrCopied = copied || saved;
+  const showingConfirm = confirmDismiss || (externalDismissPrompt && !isSavedOrCopied);
+
+  useEffect(() => {
+    onSavedStateChange?.(isSavedOrCopied);
+  }, [isSavedOrCopied, onSavedStateChange]);
+
+  useEffect(() => {
+    if (showingConfirm) {
+      confirmBoxRef.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [showingConfirm]);
 
   const filename = tokenFileName(issued.grant.name);
   const masked = maskTokenSecret(issued.token, issued.grant.tokenPrefix);
@@ -71,6 +91,7 @@ export function AccessKeyRevealCard({
       await copyText(issued.token, true);
       setCopied(true);
       setConfirmDismiss(false);
+      onCancelDismissPrompt?.();
       onStatus(t("accessKeys.copiedKeyNotice"));
     } catch (err) {
       setActionError(desktopErrorMessage(err));
@@ -86,12 +107,14 @@ export function AccessKeyRevealCard({
         if (wrote) {
           setSaved(true);
           setConfirmDismiss(false);
+          onCancelDismissPrompt?.();
           onStatus(t("accessKeys.savedProtectedFileNotice", { file: filename }));
         }
       } else {
         downloadWebTokenFile(issued.token, filename);
         setSaved(true);
         setConfirmDismiss(false);
+        onCancelDismissPrompt?.();
         onStatus(t("accessKeys.downloadedFileNotice", { file: filename }));
       }
     } catch (err) {
@@ -212,12 +235,19 @@ export function AccessKeyRevealCard({
 
       {actionError && <ErrorNotice>{actionError}</ErrorNotice>}
 
-      {confirmDismiss ? (
-        <div className="access-key-confirm-box" role="alert">
+      {showingConfirm ? (
+        <div ref={confirmBoxRef} className="access-key-confirm-box" role="alert">
           <strong>{t("accessKeys.unsavedDismissTitle")}</strong>
           <p>{t("accessKeys.unsavedDismissDesc")}</p>
           <div className="access-key-confirm-actions">
-            <button type="button" className="secondary" onClick={() => setConfirmDismiss(false)}>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setConfirmDismiss(false);
+                onCancelDismissPrompt?.();
+              }}
+            >
               {t("accessKeys.keepOpen")}
             </button>
             <button type="button" className="danger" onClick={onDone}>

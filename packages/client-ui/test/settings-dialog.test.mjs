@@ -269,6 +269,19 @@ function makeSettingsProps(overrides = {}) {
     },
     avatarUrl: () => "",
     tokens: async () => ({ items: [] }),
+    issueToken: async (body) => ({
+      token: `wxk_${"b".repeat(64)}`,
+      grant: {
+        id: "tok-settings-1",
+        name: body.name,
+        accounts: body.accounts,
+        scopes: body.scopes,
+        expiresAt: body.expiresAt ?? null,
+        revoked: false,
+        tokenPrefix: "wxk_bbbbbbbb",
+        createdAt: Math.floor(Date.now() / 1000),
+      },
+    }),
   };
   const session = {
     client,
@@ -280,6 +293,19 @@ function makeSettingsProps(overrides = {}) {
     },
     avatarUrl: () => "",
     tokens: async () => ({ items: [] }),
+    issueToken: async (body) => ({
+      token: `wxk_${"b".repeat(64)}`,
+      grant: {
+        id: "tok-settings-1",
+        name: body.name,
+        accounts: body.accounts,
+        scopes: body.scopes,
+        expiresAt: body.expiresAt ?? null,
+        revoked: false,
+        tokenPrefix: "wxk_bbbbbbbb",
+        createdAt: Math.floor(Date.now() / 1000),
+      },
+    }),
   };
   const connection = {
     endpoint: "http://127.0.0.1:6174",
@@ -826,4 +852,76 @@ test("Guardrail: ProfileDialog is retired, CLI tool lives in General, settings a
   assert.match(css, /@media \(prefers-reduced-motion:\s*reduce\)/);
   assert.match(sectionsCss, /\.settings-selectable-actions\.settings-hub-actions\s*\{[^}]*display:\s*grid;/);
   assert.match(sectionsCss, /\.settings-dialog\s+\.settings-hub-forget-btn\.icon-btn\s*\{[^}]*padding:\s*0;/);
+});
+
+test("SettingsDialog guards tab switching and dialog close while an unsaved new access key is revealed", async () => {
+  const harness = createSettingsHarness();
+  let closed = 0;
+  const { props } = makeSettingsProps({
+    initialSection: "access-keys",
+    onClose: () => {
+      closed += 1;
+    },
+  });
+  const reactProps = (node) => node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))];
+  try {
+    await harness.render(createElement(SettingsDialog, props));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const dialog = harness.findDialog();
+
+    const newKeyBtn = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.textContent.includes("New access key"))[0];
+    assert.ok(newKeyBtn);
+    await act(async () => {
+      harness.dispatch(newKeyBtn, "click");
+    });
+
+    const form = findNodes(dialog, (node) => node.tagName === "FORM")[0];
+    const nameInput = findNodes(form, (node) => node.tagName === "INPUT" && node.getAttribute("placeholder")?.includes("Webhook reader"))[0];
+    await act(async () => {
+      nameInput.value = "Guard test";
+      reactProps(nameInput).onChange({ target: nameInput });
+    });
+    await act(async () => {
+      reactProps(form).onSubmit({ preventDefault() {} });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.ok(dialog.textContent.includes("Save “Guard test” now"));
+
+    // Switching tabs intercepts and prompts without leaving Access keys.
+    const tabs = findNodes(dialog, (node) => node.getAttribute("role") === "tab");
+    await act(async () => {
+      harness.dispatch(tabs[0], "click");
+    });
+    assert.equal(tabs[2].getAttribute("aria-selected"), "true");
+    assert.ok(dialog.textContent.includes("Close without saving this key?"));
+
+    // Keep open clears prompt and stays on reveal card.
+    const keepOpenBtn = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.textContent.trim() === "Keep open")[0];
+    await act(async () => {
+      harness.dispatch(keepOpenBtn, "click");
+    });
+    assert.equal(dialog.textContent.includes("Close without saving this key?"), false);
+
+    // Closing Settings via header close button also prompts before closing.
+    const closeHeaderBtn = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.getAttribute("aria-label") === "Close settings")[0];
+    assert.ok(closeHeaderBtn);
+    await act(async () => {
+      harness.dispatch(closeHeaderBtn, "click");
+    });
+    assert.equal(closed, 0);
+    assert.ok(dialog.textContent.includes("Close without saving this key?"));
+
+    // Confirming "Close anyway" clears secret and completes the pending close.
+    const closeAnywayBtn = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.textContent.trim() === "Close anyway")[0];
+    await act(async () => {
+      harness.dispatch(closeAnywayBtn, "click");
+    });
+    assert.equal(closed, 1);
+  } finally {
+    await harness.unmount();
+  }
 });
