@@ -10957,7 +10957,7 @@
           "style": {
             "$ref": "#/components/schemas/OwnQrCodeStyle",
             "default": "classic",
-            "description": "Visual style to request from WeChat: `classic` (default) or `colorful`."
+            "description": "Visual style to render for the account's QR code: `classic` (default) or `colorful`."
           }
         },
         "type": "object"
@@ -10967,12 +10967,12 @@
         "oneOf": [
           {
             "const": "classic",
-            "description": "Classic style (`Style = 0`).",
+            "description": "Classic black-and-white QR code rendered locally from WeChat's `Style = 994` URL.",
             "type": "string"
           },
           {
             "const": "colorful",
-            "description": "Colorful style (`Style = 994`).",
+            "description": "Colorful gradient QR code rendered locally from WeChat's `Style = 994` URL.",
             "type": "string"
           }
         ]

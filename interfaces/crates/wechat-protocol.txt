@@ -249,7 +249,7 @@ enum wechat_protocol::openim::OpenImCommand | enum | One decoded WeCom sync comm
 enum wechat_protocol::openim::OpenImOplog | enum | One WeCom contact change. Settings are sent as 1 for on and 2 for off.
 enum wechat_protocol::own_profile::OwnProfileGender | enum | Gender reported by `ModUserInfo.Sex`.
 enum wechat_protocol::own_profile::OwnProfileOplog | #[non_exhaustive] enum | One self-profile oplog operation sent through CGI 681 (`oplog`).
-enum wechat_protocol::own_profile::OwnQrCodeStyle | enum | Visual style requested from CGI 168 (`getqrcode`) for the account's own QR code.
+enum wechat_protocol::own_profile::OwnQrCodeStyle | enum | Wire style constant requested from CGI 168 (`getqrcode`) for the account's own QR code.
 enum wechat_protocol::payments::TransferAction | enum | What to do with a received transfer.
 enum wechat_protocol::payments::TransferState | enum | A transfer's status in a query reply's `trans_status`.
 enum wechat_protocol::protobuf::Value | enum | MISSING DOC
@@ -5991,8 +5991,8 @@ variant wechat_protocol::own_profile::OwnProfileOplog::Nickname | (alloc::string
 variant wechat_protocol::own_profile::OwnProfileOplog::PatSuffix | (alloc::string::String) | Update pat suffix ("Tickle") via opcode 222 (`{1: suffix}`).
 variant wechat_protocol::own_profile::OwnProfileOplog::PersonCard | { public fields } | Update gender and/or region via opcode 1 (`ModUserInfo`, `BitFlag = 0x80`). Callers must merge unchanged fields from a fresh `getprofile` snapshot so untouched person-card fields are preserved.
 variant wechat_protocol::own_profile::OwnProfileOplog::Signature | (alloc::string::String) | Update signature via opcode 64 (`{1: 2, 2: signature}`).
-variant wechat_protocol::own_profile::OwnQrCodeStyle::Classic | - | Classic style (`Style = 0`); WeChat typically returns both image bytes and URL.
-variant wechat_protocol::own_profile::OwnQrCodeStyle::Colorful | - | Colorful/modern style (`Style = 994`); WeChat may return URL only so the client renders the QR image locally.
+variant wechat_protocol::own_profile::OwnQrCodeStyle::Classic | - | Legacy server-rendered style (`Style = 0`); WeChat returns a server-styled image in field 2.
+variant wechat_protocol::own_profile::OwnQrCodeStyle::Colorful | - | Client-rendered style sentinel (`Style = 994`); WeChat returns the QR URL in field 9 so the client renders monochrome or colorful QR styles locally.
 variant wechat_protocol::payments::TransferAction::Accept | - | Take the money (`op=confirm`).
 variant wechat_protocol::payments::TransferAction::Refuse | - | Send it back to the payer (`op=refuse`).
 variant wechat_protocol::payments::TransferState::Accepted | - | 2001: accepted.

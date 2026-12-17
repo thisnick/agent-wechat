@@ -187,3 +187,10 @@ test("Guardrail: chat-font-size.css defines every non-default preset and scopes 
   assert.match(css, /\.composer\s+textarea/);
   assert.match(css, /@media\s*\(max-width:\s*720px\)/);
 });
+
+test("Guardrail: font-size-setting.css reserves reset-button height on the header row", () => {
+  const css = readFileSync(resolve(SRC_ROOT, "font-size-setting.css"), "utf8");
+  assert.match(css, /\.font-size-head\s*\{[^}]*min-height:\s*24px;/s);
+  assert.match(css, /\.font-size-meta\s*\{[^}]*min-height:\s*24px;/s);
+  assert.match(css, /@media\s*\(pointer:\s*coarse\)\s*\{[^}]*\.font-size-head,\s*\.font-size-meta\s*\{[^}]*min-height:\s*32px;/s);
+});

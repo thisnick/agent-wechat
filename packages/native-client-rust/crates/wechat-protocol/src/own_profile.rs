@@ -238,15 +238,15 @@ impl UploadedAvatar {
     }
 }
 
-/// Visual style requested from CGI 168 (`getqrcode`) for the account's own QR code.
+/// Wire style constant requested from CGI 168 (`getqrcode`) for the account's own QR code.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OwnQrCodeStyle {
-    /// Classic style (`Style = 0`); WeChat typically returns both image bytes and URL.
+    /// Legacy server-rendered style (`Style = 0`); WeChat returns a server-styled image in field 2.
     #[default]
     Classic,
-    /// Colorful/modern style (`Style = 994`); WeChat may return URL only so the
-    /// client renders the QR image locally.
+    /// Client-rendered style sentinel (`Style = 994`); WeChat returns the QR URL in field 9 so the
+    /// client renders monochrome or colorful QR styles locally.
     Colorful,
 }
 

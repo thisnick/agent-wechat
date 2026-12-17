@@ -766,3 +766,18 @@ test("dismissed tips and favorites section preference persist across restarts", 
   assert.equal(second.isTipDismissed("other.tip"), false);
   assert.equal(second.view("a").section, "favorites");
 });
+
+test("deleteBlob removes a single cached blob and its metadata without touching sibling entries", async (t) => {
+  const { open } = setup(t);
+  const cache = open();
+  cache.saveBlob("media", "a", "own-cover", { blob: new Blob(["cover-bytes"], { type: "image/jpeg" }), checkedAt: 10, etag: "rev-1" });
+  cache.saveBlob("media", "a", "other-item", { blob: new Blob(["other"], { type: "image/png" }), checkedAt: 11, etag: "rev-2" });
+  await cache.flush();
+  assert.ok(await cache.blob("media", "a", "own-cover"));
+  assert.ok(await cache.blob("media", "a", "other-item"));
+
+  cache.deleteBlob("media", "a", "own-cover");
+  await cache.flush();
+  assert.equal(await cache.blob("media", "a", "own-cover"), undefined);
+  assert.ok(await cache.blob("media", "a", "other-item"));
+});

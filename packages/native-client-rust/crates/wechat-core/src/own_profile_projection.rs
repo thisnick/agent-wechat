@@ -3,9 +3,9 @@
 //! profile operations.
 use crate::own_profile_types::{
     avatar_matches_urls, build_own_profile_view, contact_head_urls, detect_image_media_type,
-    map_media_prep_error, md5_hex, short_bytes_hash, short_hash, OwnProfileCover,
+    map_media_prep_error, md5_hex, short_bytes_hash, short_hash, OwnCoverImage, OwnProfileCover,
     OwnProfileExtCache, OwnProfileGender, OwnProfilePatchInput, OwnProfileRegion, OwnProfileView,
-    OwnQrImage,
+    OwnQrCodeStyle, OwnQrImage,
 };
 use crate::Core;
 use anyhow::{Context, Result};
@@ -16,6 +16,8 @@ use wechat_profile::{AvatarProjection, CachedBytes, OwnProfileProjection};
 use wechat_protocol::own_profile::{self, OwnProfile, OwnProfileOplog};
 
 pub(super) const OWN_PROFILE_EXT_KEY: &str = "own-profile-ext";
+pub(super) const OWN_COVER_CACHE_KEY: &str = "own-cover-cache";
+const MAX_CACHED_OWN_COVER_BYTES: usize = 4 * 1024 * 1024;
 const PROJECTION_FALLBACK_MAX_EDGE: u32 = 1440;
 const PROJECTION_FALLBACK_TARGET_BYTES: usize = 512 * 1024;
 const PROJECTION_FALLBACK_PRIMARY_QUALITY: u8 = 85;
@@ -201,7 +203,83 @@ impl Core {
         ext: &OwnProfileExtCache,
     ) -> Result<()> {
         let bytes = serde_json::to_vec(ext)?;
-        self.store.put_runtime(account, OWN_PROFILE_EXT_KEY, &bytes)
+        self.store
+            .put_runtime(account, OWN_PROFILE_EXT_KEY, &bytes)?;
+        if ext.sns_bg_img_id.is_empty() {
+            let _ = self.clear_cached_own_cover(account);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn read_cached_own_cover(
+        &self,
+        account: &str,
+        expected_url: &str,
+    ) -> Result<Option<OwnCoverImage>> {
+        if expected_url.is_empty() {
+            return Ok(None);
+        }
+        let Some(sealed) = self.store.runtime(account, OWN_COVER_CACHE_KEY)? else {
+            return Ok(None);
+        };
+        let Ok(plain) = self
+            .vault
+            .open_record(account, OWN_COVER_CACHE_KEY, &sealed)
+        else {
+            return Ok(None);
+        };
+        if plain.len() < 4 {
+            return Ok(None);
+        }
+        let url_len = u32::from_be_bytes([plain[0], plain[1], plain[2], plain[3]]) as usize;
+        let body_start = match 4usize.checked_add(url_len) {
+            Some(end) if end < plain.len() => end,
+            _ => return Ok(None),
+        };
+        let Ok(url) = std::str::from_utf8(&plain[4..body_start]) else {
+            return Ok(None);
+        };
+        if url != expected_url {
+            return Ok(None);
+        }
+        let bytes = plain[body_start..].to_vec();
+        if bytes.is_empty() || bytes.len() > MAX_CACHED_OWN_COVER_BYTES {
+            return Ok(None);
+        }
+        let Ok(inspection) = wechat_media::inspect_image(&bytes) else {
+            return Ok(None);
+        };
+        let revision = short_bytes_hash(&bytes);
+        Ok(Some(OwnCoverImage {
+            bytes,
+            media_type: inspection.content_type,
+            revision,
+        }))
+    }
+
+    pub(crate) fn save_cached_own_cover(
+        &self,
+        account: &str,
+        source_url: &str,
+        bytes: &[u8],
+    ) -> Result<()> {
+        if source_url.is_empty() || bytes.is_empty() || bytes.len() > MAX_CACHED_OWN_COVER_BYTES {
+            return Ok(());
+        }
+        let Ok(url_len) = u32::try_from(source_url.len()) else {
+            return Ok(());
+        };
+        let mut plain = Vec::with_capacity(4 + source_url.len() + bytes.len());
+        plain.extend_from_slice(&url_len.to_be_bytes());
+        plain.extend_from_slice(source_url.as_bytes());
+        plain.extend_from_slice(bytes);
+        let sealed = self.vault.seal(account, OWN_COVER_CACHE_KEY, &plain)?;
+        self.store
+            .put_runtime(account, OWN_COVER_CACHE_KEY, &sealed)
+    }
+
+    pub(crate) fn clear_cached_own_cover(&self, account: &str) -> Result<()> {
+        self.store.clear_runtime(account, OWN_COVER_CACHE_KEY)
     }
 
     pub(crate) fn read_self_avatar_with_md5(
@@ -450,6 +528,9 @@ impl Core {
             || ext.sns_bg_object_id != prev_ext.sns_bg_object_id
             || ext.cover_offset != prev_ext.cover_offset;
         self.save_own_profile_ext(account, &ext)?;
+        if ext.sns_bg_img_id != prev_ext.sns_bg_img_id {
+            let _ = self.clear_cached_own_cover(account);
+        }
         if contact_changed || ext_changed {
             let _ = self
                 .store
@@ -590,15 +671,18 @@ pub(super) fn build_profile_oplogs(
     ops
 }
 
-pub(super) fn decode_own_qr_image(raw: &[u8]) -> Result<OwnQrImage> {
+pub(super) fn decode_own_qr_image(
+    raw: &[u8],
+    style: OwnQrCodeStyle,
+    avatar_bytes: Option<&[u8]>,
+) -> Result<OwnQrImage> {
     let code = own_profile::decode_own_qr_code(raw)
         .map_err(|error| wrap_if_unclassified(error, codes::OWN_QR_CODE_UNAVAILABLE))?;
-    let (bytes, media_type) = if code.image.is_empty() {
-        let url = code
-            .url
-            .as_deref()
-            .context(codes::OWN_QR_CODE_UNAVAILABLE)?;
-        (crate::qr_png(url)?, "image/png")
+    let (bytes, media_type) = if let Some(url) = code.url.as_deref() {
+        (
+            crate::qr_image::own_qr_png(url, style, avatar_bytes)?,
+            "image/png",
+        )
     } else {
         let media_type =
             detect_image_media_type(&code.image).context(codes::OWN_QR_CODE_UNAVAILABLE)?;

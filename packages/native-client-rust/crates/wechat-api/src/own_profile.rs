@@ -8,7 +8,8 @@
 use super::*;
 #[cfg(test)]
 use crate::http_route_table::{Body, Idempotency, Route, Scope};
-use axum::body::Bytes;
+use axum::body::{Body as HttpBody, Bytes};
+use axum::http::header;
 use wechat_core::{
     OwnProfilePatchInput, OwnProfileView, OwnQrCodeStyle, MAX_PROFILE_IMAGE_INPUT_BYTES,
 };
@@ -62,7 +63,7 @@ pub(crate) struct OwnCoverUploadQuery {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct OwnQrCodeQuery {
-    /// Visual style to request from WeChat: `classic` (default) or `colorful`.
+    /// Visual style to render for the account's QR code: `classic` (default) or `colorful`.
     #[serde(default)]
     pub style: OwnQrCodeStyle,
 }
@@ -246,22 +247,40 @@ async fn put_avatar(
     Ok(Json(app.core.update_own_avatar(&a, body.to_vec()).await?))
 }
 
-async fn get_cover(
-    State(app): State<App>,
-    Extension(c): Extension<Claims>,
-    Path(a): Path<String>,
-) -> ApiResult<Response> {
-    c.require(Some(&a), "media")?;
-    let cover = app.core.own_cover(&a).await?;
+fn cover_response(cover: wechat_core::OwnCoverImage, headers: &HeaderMap) -> ApiResult<Response> {
+    let etag = format!("\"{}\"", cover.revision);
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| wechat_core::etag_matches(value, &etag))
+    {
+        return Ok(Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header(header::CACHE_CONTROL, "private, no-cache")
+            .header(header::ETAG, etag)
+            .body(HttpBody::empty())
+            .map_err(anyhow::Error::from)?);
+    }
     Ok((
         [
             ("content-type", cover.media_type),
             ("cache-control", "private, no-cache".into()),
-            ("etag", format!("\"{}\"", cover.revision)),
+            ("etag", etag),
         ],
         cover.bytes,
     )
         .into_response())
+}
+
+async fn get_cover(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path(a): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    c.require(Some(&a), "media")?;
+    let cover = app.core.own_cover(&a).await?;
+    cover_response(cover, &headers)
 }
 
 async fn put_cover(

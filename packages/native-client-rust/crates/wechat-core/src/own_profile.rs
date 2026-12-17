@@ -115,6 +115,7 @@ impl Core {
                 // Mutation was accepted by WeChat: confirm via getprofile, but fall back
                 // to the patched view if confirmation or projection fails.
                 let confirmed = core.try_confirm_get_profile(&mut permit, &account, &fence);
+                let _ = core.session_state(&account, &fence)?;
                 let fresh = confirmed.unwrap_or_else(|| apply_patch_to_proto(&current, &patch));
                 let fallback_offset = core
                     .load_own_profile_ext(&account)
@@ -388,11 +389,24 @@ impl Core {
         .await
     }
 
-    /// Read the logged-in account's Moments cover image bytes. Returns
-    /// `OWN_COVER_NOT_SET` (404) when the account has no custom cover set.
+    /// Read the logged-in account's Moments cover image bytes, serving cached
+    /// bytes when the stored source URL still matches and fetching from WeChat
+    /// on cache miss. Returns `OWN_COVER_NOT_SET` (404) when no custom cover is
+    /// set.
     pub async fn own_cover(self: &Arc<Self>, account: &str) -> Result<OwnCoverImage> {
         let profile = self.own_profile(account, false).await?;
         ensure!(profile.cover.available, codes::OWN_COVER_NOT_SET);
+        let acc = account.to_owned();
+        let core = self.clone();
+        if let Some(cached) = blocking(move || -> Result<Option<OwnCoverImage>> {
+            let ext = core.load_own_profile_ext(&acc)?;
+            ensure!(!ext.sns_bg_img_id.is_empty(), codes::OWN_COVER_NOT_SET);
+            core.read_cached_own_cover(&acc, &ext.sns_bg_img_id)
+        })
+        .await?
+        {
+            return Ok(cached);
+        }
         self.session_request(account, "own_cover_fetch", |fence| async move {
             let guard = self.lock_account(account).await?;
             let core = self.clone();
@@ -404,6 +418,9 @@ impl Core {
                 };
                 let ext = core.load_own_profile_ext(&account)?;
                 ensure!(!ext.sns_bg_img_id.is_empty(), codes::OWN_COVER_NOT_SET);
+                if let Some(cached) = core.read_cached_own_cover(&account, &ext.sns_bg_img_id)? {
+                    return Ok(cached);
+                }
                 let (mut state, expected, desired) = core.load_network_inputs(&account, &fence)?;
                 let bytes = permit.transfer(&core, &account, || {
                     core.account_upstream(&account)?
@@ -412,6 +429,12 @@ impl Core {
                 core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
                 let inspection = wechat_media::inspect_image(&bytes)
                     .map_err(|err| err.context(codes::OWN_PROFILE_UNAVAILABLE))?;
+                if core
+                    .load_own_profile_ext(&account)
+                    .is_ok_and(|current| current.sns_bg_img_id == ext.sns_bg_img_id)
+                {
+                    let _ = core.save_cached_own_cover(&account, &ext.sns_bg_img_id, &bytes);
+                }
                 let revision = short_bytes_hash(&bytes);
                 Ok(OwnCoverImage {
                     bytes,
@@ -448,6 +471,7 @@ impl Core {
                 };
                 let mut ext = core.load_own_profile_ext(&account).unwrap_or_default();
                 let prev_obj_id = ext.sns_bg_object_id;
+                let prev_url = ext.sns_bg_img_id.clone();
                 let (mut state, expected, desired) = core.load_network_inputs(&account, &fence)?;
                 let own_username = state.own_username.clone();
                 let new_obj_id = permit
@@ -472,9 +496,11 @@ impl Core {
                 ext.cover_offset = offset_scaled;
                 ext.synced_at = None;
                 let _ = core.save_own_profile_ext(&account, &ext);
+                let _ = core.clear_cached_own_cover(&account);
 
-                if let Some(mut fresh) = core.try_confirm_get_profile(&mut permit, &account, &fence)
-                {
+                let confirmed = core.try_confirm_get_profile(&mut permit, &account, &fence);
+                let _ = core.session_state(&account, &fence)?;
+                if let Some(mut fresh) = confirmed {
                     let lagged = new_obj_id != 0
                         && (fresh.moments.sns_bg_object_id == 0
                             || fresh.moments.sns_bg_object_id == prev_obj_id);
@@ -511,6 +537,16 @@ impl Core {
                             lagged_ext.synced_at = None;
                             let _ = core.save_own_profile_ext(&account, &lagged_ext);
                         }
+                    } else if new_obj_id != 0
+                        && fresh.moments.sns_bg_object_id == new_obj_id
+                        && !fresh.moments.sns_bg_img_id.is_empty()
+                        && fresh.moments.sns_bg_img_id != prev_url
+                    {
+                        let _ = core.save_cached_own_cover(
+                            &account,
+                            &fresh.moments.sns_bg_img_id,
+                            &prepared.thumb.bytes,
+                        );
                     }
                     return Ok(view);
                 }
@@ -553,16 +589,30 @@ impl Core {
                     runtime: tokio::runtime::Handle::current(),
                 };
                 let (mut state, expected, desired) = core.load_network_inputs(&account, &fence)?;
+                let own_username = state.own_username.clone();
+                // Request `Style = 994` (WeChat's URL-only local-generation mode) for both
+                // `classic` and `colorful`, matching official mobile clients so we render
+                // monochrome and gradient styles locally instead of receiving WeChat's legacy
+                // server-styled JPEG for `Style = 0`.
                 let raw = permit.transfer(&core, &account, || {
                     core.account_upstream(&account)?.own_qr_code_raw(
                         &mut state,
-                        style.to_proto(),
+                        wechat_protocol::own_profile::OwnQrCodeStyle::Colorful,
                         reset,
                         None,
                     )
                 })?;
                 core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
-                decode_own_qr_image(&raw)
+                let avatar_bytes = if style == OwnQrCodeStyle::Colorful {
+                    core.read_self_avatar_with_md5(&account, &own_username)
+                        .ok()
+                        .flatten()
+                        .map(|(_, cached)| cached.bytes)
+                } else {
+                    None
+                };
+                drop(permit);
+                decode_own_qr_image(&raw, style, avatar_bytes.as_deref())
             })
             .await
         })

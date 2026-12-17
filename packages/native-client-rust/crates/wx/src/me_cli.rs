@@ -23,10 +23,10 @@ impl MeGenderArg {
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum MeQrStyleArg {
-    /// Classic style (usually includes a rendered image and URL).
+    /// Classic black-and-white QR code rendered locally from WeChat's URL.
     #[default]
     Classic,
-    /// Colorful style (returns the URL, rendered locally as PNG when no image bytes are sent).
+    /// Colorful gradient QR code rendered locally from WeChat's URL.
     Colorful,
 }
 
@@ -98,7 +98,7 @@ pub(crate) enum MeCommand {
     QrCode {
         #[command(subcommand)]
         command: Option<MeQrCommand>,
-        /// Visual style to request from WeChat: classic or colorful.
+        /// Visual style to render: classic or colorful.
         #[arg(long, value_enum, default_value_t = MeQrStyleArg::Classic)]
         style: MeQrStyleArg,
         /// Save the QR code image (PNG or JPEG) to this new file.
@@ -144,7 +144,7 @@ pub(crate) enum MeCoverCommand {
 pub(crate) enum MeQrCommand {
     /// Revoke the previous personal QR code link and issue a new one.
     Reset {
-        /// Visual style to request from WeChat: classic or colorful.
+        /// Visual style to render: classic or colorful.
         #[arg(long, value_enum, default_value_t = MeQrStyleArg::Classic)]
         style: MeQrStyleArg,
         /// Save the new QR code image (PNG or JPEG) to this new file.
