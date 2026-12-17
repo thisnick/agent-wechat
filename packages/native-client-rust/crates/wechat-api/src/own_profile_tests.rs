@@ -233,3 +233,45 @@ fn qr_response_percent_encodes_non_ascii_utf8_footer_header() {
     assert!(raw_footer.contains("%25"));
     assert!(raw_footer.starts_with("%E6%89%AB"));
 }
+
+#[test]
+fn cover_response_returns_304_when_if_none_match_matches_etag() {
+    let sample = || wechat_core::OwnCoverImage {
+        bytes: vec![0xff, 0xd8, 0xff, 0xd9],
+        media_type: "image/jpeg".into(),
+        revision: "deadbeef01234567".into(),
+    };
+
+    let fresh = cover_response(sample(), &HeaderMap::new()).unwrap();
+    assert_eq!(fresh.status(), StatusCode::OK);
+    assert_eq!(
+        fresh
+            .headers()
+            .get(header::ETAG)
+            .and_then(|v| v.to_str().ok()),
+        Some("\"deadbeef01234567\"")
+    );
+
+    let mut matching = HeaderMap::new();
+    matching.insert(
+        header::IF_NONE_MATCH,
+        "\"deadbeef01234567\"".parse().unwrap(),
+    );
+    let not_modified = cover_response(sample(), &matching).unwrap();
+    assert_eq!(not_modified.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        not_modified
+            .headers()
+            .get(header::ETAG)
+            .and_then(|v| v.to_str().ok()),
+        Some("\"deadbeef01234567\"")
+    );
+
+    let mut stale = HeaderMap::new();
+    stale.insert(
+        header::IF_NONE_MATCH,
+        "\"0000000000000000\"".parse().unwrap(),
+    );
+    let refreshed = cover_response(sample(), &stale).unwrap();
+    assert_eq!(refreshed.status(), StatusCode::OK);
+}

@@ -373,7 +373,7 @@ request OwnProfilePatchInput.signature | string, nullable, default null | New pe
 request OwnProfileQuery | object, rejects unknown fields | Query parameters for `GET /v1/accounts/{a}/profile`.
 request OwnProfileQuery.refresh | boolean, default false | When true, fetch fresh fields from WeChat via `getprofile` instead of returning the cached projection. Defaults to false.
 request OwnQrCodeQuery | object, rejects unknown fields | Query parameters for reading or resetting the account's own QR code.
-request OwnQrCodeQuery.style | string, values classic|colorful, default classic | Visual style to request from WeChat: `classic` (default) or `colorful`.
+request OwnQrCodeQuery.style | string, values classic|colorful, default classic | Visual style to render for the account's QR code: `classic` (default) or `colorful`.
 request PageQuery | object, rejects unknown fields | Paging and filter options for list routes.
 request PageQuery.blocked | boolean, nullable | Contact lists only: `true` lists only blocked friends, `false` only unblocked ones.
 request PageQuery.cursor | string, nullable | The `nextCursor` of the previous page, up to 8192 characters. Send it with the same query.

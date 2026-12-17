@@ -405,6 +405,9 @@ fn user_info_ext_preserves_unhydrated_state_and_ignores_status_or_privacy_only()
 fn user_info_ext_command_projects_cover_pat_suffix_and_avatar_url() {
     let (_temp, store, core) = setup_core();
     seed_hydrated_profile(&core);
+    let cover_png = test_png();
+    core.save_cached_own_cover("one", "https://cover.example/1", &cover_png)
+        .unwrap();
     let baseline_events = contact_updated_count(&store);
 
     // 1) Same cover ID + updated pat_suffix keeps cover_offset = 42.
@@ -438,8 +441,12 @@ fn user_info_ext_command_projects_cover_pat_suffix_and_avatar_url() {
     assert_eq!(view.pat_suffix, "bell");
     assert_eq!(view.pat_suffix_version, 3);
     assert_eq!(contact_updated_count(&store), baseline_events + 1);
+    assert!(core
+        .read_cached_own_cover("one", "https://cover.example/1")
+        .unwrap()
+        .is_some());
 
-    // 2) New cover ID resets cover_offset to 0 while omitted pat_suffix is preserved.
+    // 2) New cover ID resets cover_offset to 0, evicts own-cover-cache, and preserves pat_suffix.
     let new_cover_ext = p::message(&[p::bytes(
         1,
         &p::message(&[
@@ -465,6 +472,7 @@ fn user_info_ext_command_projects_cover_pat_suffix_and_avatar_url() {
     assert_eq!(view.cover.offset, 0);
     assert_eq!(view.pat_suffix, "bell");
     assert_eq!(contact_updated_count(&store), baseline_events + 2);
+    assert!(store.runtime("one", "own-cover-cache").unwrap().is_none());
 
     // 3) Explicit empty pat_suffix clears Tickle while omitted SnsUserInfo keeps cover 2002.
     let clear_pat_ext = p::message(&[p::bytes(38, b""), p::uint(39, 4)]).unwrap();

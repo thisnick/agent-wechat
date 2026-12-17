@@ -680,10 +680,10 @@ wx me get | - | Show the selected account's personal profile
 wx me get --refresh | switch | Fetch fresh profile fields from WeChat instead of using the cached projection
 wx me qr-code | - | Fetch or reset the account's personal QR code
 wx me qr-code --output | takes <OUTPUT>, short -o | Save the QR code image (PNG or JPEG) to this new file
-wx me qr-code --style | takes <STYLE>, default classic, values classic|colorful | Visual style to request from WeChat: classic or colorful
+wx me qr-code --style | takes <STYLE>, default classic, values classic|colorful | Visual style to render: classic or colorful
 wx me qr-code reset | - | Revoke the previous personal QR code link and issue a new one
 wx me qr-code reset --output | takes <OUTPUT>, short -o | Save the new QR code image (PNG or JPEG) to this new file
-wx me qr-code reset --style | takes <STYLE>, default classic, values classic|colorful | Visual style to request from WeChat: classic or colorful
+wx me qr-code reset --style | takes <STYLE>, default classic, values classic|colorful | Visual style to render: classic or colorful
 wx me set | - | Update one or more personal profile fields (nickname, gender, region, signature, pat suffix)
 wx me set --city | takes <CITY> | New region city
 wx me set --clear-pat-suffix | switch | Clear the pat / "Tickle" suffix

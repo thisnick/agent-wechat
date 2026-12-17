@@ -285,6 +285,9 @@ impl Core {
                     next.synced_at = Some(chrono::Utc::now().to_rfc3339());
                 }
                 self.save_own_profile_ext(step.account, &next)?;
+                if next.sns_bg_img_id != prev.sns_bg_img_id {
+                    let _ = self.clear_cached_own_cover(step.account);
+                }
                 ext_changed = true;
             }
         }

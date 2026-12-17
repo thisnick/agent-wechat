@@ -21,7 +21,9 @@ struct FakeOwnProfileUpstream {
     upload_attempts: Mutex<Vec<Vec<u8>>>,
     upload_reject_codes: Mutex<std::collections::VecDeque<i32>>,
     cover_bytes: Mutex<Option<Vec<u8>>>,
+    download_cover_calls: AtomicUsize,
     qr_counter: Mutex<u32>,
+    qr_wire_styles: Mutex<Vec<u32>>,
     last_ops: Mutex<Vec<OwnProfileOplog>>,
     get_profile_calls: AtomicUsize,
     fail_next_get_profile: AtomicBool,
@@ -33,6 +35,7 @@ struct FakeOwnProfileUpstream {
     avatar_by_url: Mutex<std::collections::HashMap<String, Result<Vec<u8>, String>>>,
     on_download_avatar: Mutex<Option<DownloadAvatarHook>>,
     on_upload_avatar: Mutex<Option<UploadAvatarHook>>,
+    on_get_profile: Mutex<Option<UploadAvatarHook>>,
 }
 
 impl FakeOwnProfileUpstream {
@@ -58,7 +61,9 @@ impl FakeOwnProfileUpstream {
             upload_attempts: Mutex::new(Vec::new()),
             upload_reject_codes: Mutex::new(std::collections::VecDeque::new()),
             cover_bytes: Mutex::new(None),
+            download_cover_calls: AtomicUsize::new(0),
             qr_counter: Mutex::new(1),
+            qr_wire_styles: Mutex::new(Vec::new()),
             last_ops: Mutex::new(Vec::new()),
             get_profile_calls: AtomicUsize::new(0),
             fail_next_get_profile: AtomicBool::new(false),
@@ -70,6 +75,7 @@ impl FakeOwnProfileUpstream {
             avatar_by_url: Mutex::new(std::collections::HashMap::new()),
             on_download_avatar: Mutex::new(None),
             on_upload_avatar: Mutex::new(None),
+            on_get_profile: Mutex::new(None),
         }
     }
 }
@@ -141,6 +147,9 @@ impl crate::upstream::Upstream for FakeOwnProfileUpstream {
 
     fn own_profile_raw(&self, _: &mut AccountState) -> Result<Vec<u8>> {
         self.get_profile_calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(hook) = self.on_get_profile.lock().unwrap().take() {
+            hook();
+        }
         if self.fail_next_get_profile.swap(false, Ordering::SeqCst) {
             anyhow::bail!("simulated getprofile network timeout");
         }
@@ -253,6 +262,7 @@ impl crate::upstream::Upstream for FakeOwnProfileUpstream {
         reset: bool,
         _: Option<&str>,
     ) -> Result<Vec<u8>> {
+        self.qr_wire_styles.lock().unwrap().push(style.as_wire());
         let mut count = self.qr_counter.lock().unwrap();
         if reset {
             *count += 1;
@@ -266,6 +276,7 @@ impl crate::upstream::Upstream for FakeOwnProfileUpstream {
     }
 
     fn download_own_cover(&self, _: &mut AccountState, _: &str) -> Result<Vec<u8>> {
+        self.download_cover_calls.fetch_add(1, Ordering::SeqCst);
         self.cover_bytes
             .lock()
             .unwrap()
@@ -840,4 +851,207 @@ async fn own_avatar_returns_404_code_when_account_has_no_avatar() {
         codes::OWN_AVATAR_NOT_SET.is(&err),
         "unexpected error: {err}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn own_qr_code_requests_style_994_and_renders_classic_monochrome_and_colorful_gradient() {
+    let fake = Arc::new(FakeOwnProfileUpstream::new());
+    let (_temp, core) = fixture(fake.clone());
+
+    let classic = core
+        .own_qr_code("one", OwnQrCodeStyle::Classic, false)
+        .await
+        .unwrap();
+    let colorful = core
+        .own_qr_code("one", OwnQrCodeStyle::Colorful, false)
+        .await
+        .unwrap();
+
+    assert_eq!(*fake.qr_wire_styles.lock().unwrap(), vec![994, 994]);
+    assert_eq!(classic.url, colorful.url);
+    assert_ne!(classic.bytes, colorful.bytes);
+
+    let classic_img = image::load_from_memory(&classic.bytes).unwrap().to_rgb8();
+    assert!(classic_img
+        .pixels()
+        .all(|p| p.0 == [0, 0, 0] || p.0 == [255, 255, 255]));
+
+    let colorful_img = image::load_from_memory(&colorful.bytes).unwrap().to_rgb8();
+    assert!(colorful_img
+        .pixels()
+        .any(|p| p.0 != [0, 0, 0] && p.0 != [255, 255, 255]));
+
+    // Caching a red/blue avatar adapts the colorful gradient instead of using the default palette.
+    let red_blue = image::RgbImage::from_fn(40, 40, |x, _| {
+        if x < 20 {
+            image::Rgb([255, 0, 0])
+        } else {
+            image::Rgb([0, 136, 255])
+        }
+    });
+    let mut avatar_png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(red_blue)
+        .write_to(&mut avatar_png, image::ImageFormat::Png)
+        .unwrap();
+    core.write_own_avatar_projection(
+        "one",
+        "wxid_self",
+        "https://wx.qlogo.cn/init/0",
+        &avatar_png.into_inner(),
+    )
+    .unwrap();
+    let adapted = core
+        .own_qr_code("one", OwnQrCodeStyle::Colorful, false)
+        .await
+        .unwrap();
+    assert_ne!(adapted.bytes, colorful.bytes);
+    assert_ne!(adapted.bytes, classic.bytes);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn own_cover_caches_bytes_by_source_url_and_invalidates_on_remote_change_or_clear() {
+    let fake = Arc::new(FakeOwnProfileUpstream::new());
+    let first_cover = make_server_jpeg(48, 32);
+    *fake.cover_bytes.lock().unwrap() = Some(first_cover.clone());
+    fake.profile.lock().unwrap().moments.sns_bg_img_id =
+        "https://mmsns.c2c.wechat.com/cover/initial".into();
+    fake.profile.lock().unwrap().moments.sns_bg_object_id = 100;
+    let (_temp, core) = fixture(fake.clone());
+
+    // First read downloads from WeChat CDN and caches locally.
+    let loaded = core.own_cover("one").await.unwrap();
+    assert_eq!(loaded.bytes, first_cover);
+    assert_eq!(fake.download_cover_calls.load(Ordering::SeqCst), 1);
+
+    // Second read serves cached bytes without hitting upstream.
+    let cached = core.own_cover("one").await.unwrap();
+    assert_eq!(cached.bytes, first_cover);
+    assert_eq!(cached.revision, loaded.revision);
+    assert_eq!(fake.download_cover_calls.load(Ordering::SeqCst), 1);
+
+    // Remote cover change (new sns_bg_img_id) invalidates cache and fetches new bytes.
+    let second_cover = make_server_jpeg(64, 40);
+    assert_ne!(second_cover, first_cover);
+    *fake.cover_bytes.lock().unwrap() = Some(second_cover.clone());
+    fake.profile.lock().unwrap().moments.sns_bg_img_id =
+        "https://mmsns.c2c.wechat.com/cover/updated".into();
+    fake.profile.lock().unwrap().moments.sns_bg_object_id = 101;
+    let _ = core.own_profile("one", true).await.unwrap();
+    assert!(core
+        .store
+        .runtime("one", projection::OWN_COVER_CACHE_KEY)
+        .unwrap()
+        .is_none());
+
+    let updated = core.own_cover("one").await.unwrap();
+    assert_eq!(updated.bytes, second_cover);
+    assert_eq!(fake.download_cover_calls.load(Ordering::SeqCst), 2);
+    // Subsequent read hits the updated cache.
+    assert_eq!(core.own_cover("one").await.unwrap().bytes, second_cover);
+    assert_eq!(fake.download_cover_calls.load(Ordering::SeqCst), 2);
+
+    // Uploading a new cover caches the prepared preview immediately once confirmed.
+    let uploaded_view = core
+        .update_own_cover("one", make_png(64, 48), Some(0.0))
+        .await
+        .unwrap();
+    assert!(uploaded_view.cover.available);
+    let uploaded_cover = core.own_cover("one").await.unwrap();
+    assert!(uploaded_cover.bytes.starts_with(&[0xff, 0xd8, 0xff]));
+    assert_eq!(fake.download_cover_calls.load(Ordering::SeqCst), 2);
+
+    // Clearing the cover removes the cached cover and reports OWN_COVER_NOT_SET.
+    fake.profile.lock().unwrap().moments.sns_bg_img_id.clear();
+    fake.profile.lock().unwrap().moments.sns_bg_object_id = 0;
+    let _ = core.own_profile("one", true).await.unwrap();
+    assert!(core
+        .store
+        .runtime("one", projection::OWN_COVER_CACHE_KEY)
+        .unwrap()
+        .is_none());
+    assert!(codes::OWN_COVER_NOT_SET.is(&core.own_cover("one").await.unwrap_err()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn update_own_cover_does_not_poison_cache_when_confirm_returns_different_object_id() {
+    let fake = Arc::new(FakeOwnProfileUpstream::new());
+    let initial_cover = make_server_jpeg(40, 28);
+    let remote_cover = make_server_jpeg(72, 44);
+    assert_ne!(initial_cover, remote_cover);
+    *fake.cover_bytes.lock().unwrap() = Some(initial_cover);
+    fake.profile.lock().unwrap().moments.sns_bg_img_id =
+        "https://mmsns.c2c.wechat.com/cover/500".into();
+    fake.profile.lock().unwrap().moments.sns_bg_object_id = 500;
+    let (_temp, core) = fixture(fake.clone());
+
+    // Hydrate initial profile and cache cover 500.
+    let _ = core.own_cover("one").await.unwrap();
+    assert_eq!(fake.download_cover_calls.load(Ordering::SeqCst), 1);
+
+    // During confirming getprofile after uploading 501, simulate another device publishing cover 700.
+    let fake_hook = fake.clone();
+    let remote_for_hook = remote_cover.clone();
+    *fake.on_get_profile.lock().unwrap() = Some(Box::new(move || {
+        let mut profile = fake_hook.profile.lock().unwrap();
+        profile.moments.sns_bg_object_id = 700;
+        profile.moments.sns_bg_img_id = "https://mmsns.c2c.wechat.com/cover/700".into();
+        *fake_hook.cover_bytes.lock().unwrap() = Some(remote_for_hook.clone());
+    }));
+
+    let view = core
+        .update_own_cover("one", make_png(64, 48), Some(0.0))
+        .await
+        .unwrap();
+    assert_eq!(view.cover.object_id.as_deref(), Some("700"));
+    // Cache must NOT have been primed with our uploaded 501 bytes under cover 700's URL.
+    assert!(core
+        .store
+        .runtime("one", projection::OWN_COVER_CACHE_KEY)
+        .unwrap()
+        .is_none());
+    let fetched = core.own_cover("one").await.unwrap();
+    assert_eq!(fetched.bytes, remote_cover);
+    assert_eq!(fake.download_cover_calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn update_own_cover_honors_logout_fence_during_confirm_get_profile() {
+    let fake = Arc::new(FakeOwnProfileUpstream::new());
+    let (_temp, core) = fixture(fake.clone());
+    let _ = core.own_profile("one", true).await.unwrap();
+    let events_before = core
+        .store
+        .events("one", 0, 100)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "contact.updated")
+        .count();
+
+    // Simulate logout committing while confirming getprofile is in flight.
+    let logout_core = core.clone();
+    *fake.on_get_profile.lock().unwrap() = Some(Box::new(move || {
+        logout_core.logout_local("one").unwrap();
+    }));
+
+    let err = core
+        .update_own_cover("one", make_png(64, 48), Some(0.0))
+        .await
+        .unwrap_err();
+    assert!(
+        codes::SESSION_SUPERSEDED.is(&err) || codes::AUTH_REQUIRED.is(&err),
+        "expected session fence error after logout during confirm, got: {err}"
+    );
+    assert!(core
+        .store
+        .runtime("one", projection::OWN_COVER_CACHE_KEY)
+        .unwrap()
+        .is_none());
+    let events_after = core
+        .store
+        .events("one", 0, 100)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "contact.updated")
+        .count();
+    assert_eq!(events_after, events_before);
 }

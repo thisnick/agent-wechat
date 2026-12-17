@@ -5,8 +5,8 @@ use sha2::{Digest, Sha256};
 use ts_rs::TS;
 use wechat_error::codes;
 use wechat_protocol::own_profile::{
-    self, OwnProfileGender as ProtoGender, OwnQrCodeStyle as ProtoQrStyle, MAX_NICKNAME_BYTES,
-    MAX_PAT_SUFFIX_BYTES, MAX_REGION_PART_BYTES, MAX_SIGNATURE_UNITS,
+    self, OwnProfileGender as ProtoGender, MAX_NICKNAME_BYTES, MAX_PAT_SUFFIX_BYTES,
+    MAX_REGION_PART_BYTES, MAX_SIGNATURE_UNITS,
 };
 
 /// Gender of the logged-in account's personal profile.
@@ -149,20 +149,11 @@ pub struct OwnProfilePatchInput {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum OwnQrCodeStyle {
-    /// Classic style (`Style = 0`).
+    /// Classic black-and-white QR code rendered locally from WeChat's `Style = 994` URL.
     #[default]
     Classic,
-    /// Colorful style (`Style = 994`).
+    /// Colorful gradient QR code rendered locally from WeChat's `Style = 994` URL.
     Colorful,
-}
-
-impl OwnQrCodeStyle {
-    pub(crate) fn to_proto(self) -> ProtoQrStyle {
-        match self {
-            Self::Classic => ProtoQrStyle::Classic,
-            Self::Colorful => ProtoQrStyle::Colorful,
-        }
-    }
 }
 
 /// Decoded own QR code ready to serve over HTTP or save from the CLI.
