@@ -1,6 +1,8 @@
-import { AlertCircle, Camera } from "lucide-react";
+import { AlertCircle, ArrowUp, Camera } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { HubAvatar } from "../avatars.tsx";
 import type { Connection } from "../connection.ts";
+import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
 import { InfiniteScrollSentinel } from "../infinite-scroll.tsx";
 import { PullToRefreshIndicator, usePullToRefresh } from "../pull-to-refresh.tsx";
@@ -10,6 +12,7 @@ import type { Account, SessionState } from "../session.ts";
 import { useMomentComposer } from "./moment-composer-context.tsx";
 import { MomentPostRecoveryBanner } from "./moment-composer-pickers.tsx";
 import { MomentComposerPrompt } from "./moment-composer-prompt.tsx";
+import { momentUnixSeconds, resolveMomentAuthor } from "./moment-helpers.ts";
 import { MomentPostCard } from "./moment-post-card.tsx";
 import type { MomentPostControllerSnapshot } from "./moment-post-store.ts";
 import { MomentsAlbum } from "./moments-album.tsx";
@@ -17,6 +20,7 @@ import { MomentsDetail } from "./moments-detail.tsx";
 import { MomentsNotices } from "./moments-notices.tsx";
 import { MomentsTopbar } from "./moments-topbar.tsx";
 import { MomentsWideAside } from "./moments-wide-aside.tsx";
+import type { MomentFeedStatusHandle } from "./use-moment-feed-status.ts";
 import type { MomentNoticesHandle } from "./use-moment-notices.ts";
 import { useMomentsList } from "./use-moments-data.ts";
 import "./moments-card.css";
@@ -37,6 +41,7 @@ export function MomentsWorkspace({
   here,
   view,
   notices,
+  feedStatus,
   onOpenChat,
 }: {
   connection: Connection;
@@ -45,6 +50,7 @@ export function MomentsWorkspace({
   here: { server: string; account: string };
   view: MomentsRoute;
   notices: MomentNoticesHandle;
+  feedStatus: MomentFeedStatusHandle;
   onOpenChat: (threadId: string) => void;
 }) {
   const accountId = state.account;
@@ -79,6 +85,7 @@ export function MomentsWorkspace({
           contacts={state.contacts}
           account={account}
           notices={notices}
+          feedStatus={feedStatus}
           onOpenFeed={openFeed}
           onOpenOwnAlbum={openOwnAlbum}
           onOpenNotices={openNotices}
@@ -99,6 +106,7 @@ export function MomentsWorkspace({
           onOpenNotices={openNotices}
           unreadCount={notices.unreadCount}
           unreadHasMore={notices.unreadHasMore}
+          feedHasUnread={feedStatus.hasUnread}
           onOpenAlbum={openAlbum}
           onOpenDetail={openDetail}
           onOpenChat={onOpenChat}
@@ -113,6 +121,7 @@ export function MomentsWorkspace({
           contacts={state.contacts}
           account={account}
           notices={notices}
+          feedHasUnread={feedStatus.hasUnread}
           onOpenFeed={openFeed}
           onOpenOwnAlbum={openOwnAlbum}
           onOpenNotices={openNotices}
@@ -142,6 +151,7 @@ function MomentsFeed({
   contacts,
   account,
   notices,
+  feedStatus,
   onOpenFeed,
   onOpenOwnAlbum,
   onOpenNotices,
@@ -153,6 +163,7 @@ function MomentsFeed({
   contacts: SessionState["contacts"];
   account: Account | undefined;
   notices: MomentNoticesHandle;
+  feedStatus: MomentFeedStatusHandle;
   onOpenFeed: () => void;
   onOpenOwnAlbum: () => void;
   onOpenNotices: () => void;
@@ -161,11 +172,16 @@ function MomentsFeed({
 }) {
   const feed = useMomentsList(connection, accountId);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const markReadRef = useRef(feedStatus.markRead);
+  markReadRef.current = feedStatus.markRead;
+  const refreshAndClear = async () => {
+    if (await feed.refresh()) void markReadRef.current();
+  };
   const pull = usePullToRefresh({
     containerRef: scrollRef,
     refreshing: feed.refreshing,
     disabled: feed.loading && feed.items.length === 0,
-    onRefresh: feed.refresh,
+    onRefresh: refreshAndClear,
   });
   const composer = useMomentComposer();
   const postState = useSyncExternalStore(
@@ -198,7 +214,28 @@ function MomentsFeed({
   }, [composer]);
 
   const handleRefreshClick = () => {
-    void feed.refresh();
+    void refreshAndClear();
+  };
+
+  const latestAlreadyShown =
+    feedStatus.hasUnread &&
+    !feed.loading &&
+    !feed.error &&
+    feed.items.length > 0 &&
+    ((feedStatus.latestMomentId !== null && feed.items.some((post) => post.id === feedStatus.latestMomentId)) ||
+      (feedStatus.createdAt !== null && momentUnixSeconds(feed.items[0].createdAt) > feedStatus.createdAt));
+
+  // Automatically clear the feed indicator once page 1 already displays the latest observed post.
+  useEffect(() => {
+    if (latestAlreadyShown) void markReadRef.current();
+  }, [latestAlreadyShown]);
+
+  const showWakeupPill = feedStatus.hasUnread && !latestAlreadyShown && !feed.loading && feed.items.length > 0;
+  const wakeupAuthorName = feedStatus.author ? resolveMomentAuthor(feedStatus.author, feedStatus.authorName, contacts, account) : "";
+
+  const handleWakeupClick = () => {
+    scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+    void refreshAndClear();
   };
 
   return (
@@ -210,6 +247,7 @@ function MomentsFeed({
           canOpenAlbum: Boolean(ownUsername),
           unreadCount: notices.unreadCount,
           unreadHasMore: notices.unreadHasMore,
+          feedHasUnread: feedStatus.hasUnread,
           onOpenFeed,
           onOpenOwnAlbum,
           onOpenNotices,
@@ -241,6 +279,37 @@ function MomentsFeed({
                 account={account}
                 onOpen={(kind) => composer.openComposer(kind ? { kind } : undefined)}
               />
+            )}
+
+            {showWakeupPill && (
+              <div className="moments-feed-wakeup-wrap">
+                <button
+                  type="button"
+                  className="moments-feed-wakeup-pill"
+                  aria-label={t("moments.newPostsBannerLabel")}
+                  disabled={feed.refreshing}
+                  onClick={handleWakeupClick}
+                >
+                  {feedStatus.author && (
+                    <span className="moments-feed-wakeup-avatar" aria-hidden="true">
+                      <HubAvatar connection={connection} account={accountId} username={feedStatus.author} name={wakeupAuthorName || feedStatus.author} />
+                    </span>
+                  )}
+                  <span>{t("moments.newPostsAvailable")}</span>
+                  {wakeupAuthorName && (
+                    <>
+                      <span className="moments-feed-wakeup-sep" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="moments-feed-wakeup-author">{emojiText(t("moments.newPostsFromAuthor", { name: wakeupAuthorName }))}</span>
+                    </>
+                  )}
+                  <span className="moments-feed-wakeup-action">
+                    <ArrowUp size={13} strokeWidth={2.2} aria-hidden="true" />
+                    <span>{t("moments.refresh")}</span>
+                  </span>
+                </button>
+              </div>
             )}
 
             {feed.error && feed.items.length > 0 && (

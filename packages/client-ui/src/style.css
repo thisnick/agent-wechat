@@ -112,6 +112,20 @@ svg.icon {
   border: 2px solid var(--rail);
   border-radius: 50%;
 }
+.nav-btn .moments-rail-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 8px;
+  height: 8px;
+  background: var(--accent);
+  border: 2px solid var(--rail);
+  border-radius: 50%;
+  box-sizing: content-box;
+}
+.nav-btn.active .moments-rail-dot {
+  border-color: color-mix(in srgb, #fff 9%, var(--rail));
+}
 .rail-spacer {
   flex: 1;
 }

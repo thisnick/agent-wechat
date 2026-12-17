@@ -459,6 +459,57 @@ impl EventPayload for MomentNoticeReadEvent {
     const KIND: EventKind = EventKind::MomentNoticeRead;
 }
 
+/// Data of `moment_feed.updated`: Moments sync observed a newer unread friend
+/// post (`SnsTopItem_1`). WeChat coalesces multiple friend posts between syncs
+/// into only the latest post and does not deliver them into `SnsTimeLine`, so
+/// consumers should call `GET /v1/accounts/{a}/moments` to fetch page 1.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentFeedUpdatedEvent {
+    /// Latest friend post ID observed in Moments sync, an unsigned 64-bit
+    /// number written in decimal.
+    pub latest_moment_id: String,
+    /// Author's WeChat ID.
+    pub author: String,
+    /// Author's display name from the sync object, when given.
+    pub author_name: Option<String>,
+    /// Creation time of that latest post in Unix seconds.
+    pub created_at: i64,
+}
+impl EventPayload for MomentFeedUpdatedEvent {
+    const KIND: EventKind = EventKind::MomentFeedUpdated;
+}
+
+/// Where a `moment_feed.read` change came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MomentFeedReadOrigin {
+    /// Marked read locally through this daemon.
+    Local,
+    /// Marked read on another device of this account (`MomentsTimelineStatus`).
+    Remote,
+}
+
+/// Data of `moment_feed.read`. Local reads emit when the stored feed indicator
+/// changed from unread to read; remote controls emit once per receipt even when
+/// `cleared` is false.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentFeedReadEvent {
+    /// Where the read came from: `local` or `remote`.
+    pub origin: MomentFeedReadOrigin,
+    /// Read-through cutoff in Unix seconds: for `local` reads, the value
+    /// stored in `SnsTopItem_1` (or null when no feed indicator row is
+    /// stored); for `remote` reads, the cutoff sent by the other device (or
+    /// the outer status notification timestamp when `<arg>` carried none).
+    pub up_to: Option<u32>,
+    /// Whether the stored feed indicator changed from unread to read.
+    pub cleared: bool,
+}
+impl EventPayload for MomentFeedReadEvent {
+    const KIND: EventKind = EventKind::MomentFeedRead;
+}
+
 /// What marking a chat read changed, as `thread.read-state` reports it.
 pub(crate) fn read_effect(
     projection: &wechat_profile::ThreadReadProjection,

@@ -4,6 +4,8 @@ import type {
   MomentCommentBody,
   MomentCommentOperation,
   MomentDeletion,
+  MomentFeedRead,
+  MomentFeedReadRequest,
   MomentMediaQuery,
   MomentMediaVariant,
   MomentNoticePage,
@@ -14,6 +16,7 @@ import type {
   MomentPostRequest,
   MomentQuery,
   MomentsQuery,
+  MomentsStatus,
   NativeContactLabelList,
   NativeOperation,
   RedPacketOpenResult,
@@ -101,6 +104,18 @@ export class NativeSocialMethods extends NativeImageMethods {
   /** Delete one of the account's own posts. Deleting it again leaves it deleted. */
   deleteMoment(accountId: string, postId: string): Promise<MomentDeletion> {
     return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}`, { method: "DELETE" });
+  }
+  /** Read the local Moments feed indicator and unread interaction notice count from sns.db without querying WeChat. */
+  momentsStatus(accountId: string, signal?: AbortSignal): Promise<MomentsStatus> {
+    return this.request(`v1/accounts/${id(accountId)}/moments/status`, { signal });
+  }
+  /** Mark the stored Moments feed indicator read locally in the profile. Repeating it is safe. */
+  markMomentsRead(accountId: string, request?: MomentFeedReadRequest, signal?: AbortSignal): Promise<MomentFeedRead> {
+    return this.request(`v1/accounts/${id(accountId)}/moments/read`, {
+      method: "POST",
+      body: request !== undefined ? JSON.stringify(request) : undefined,
+      signal,
+    });
   }
   /**
    * List the likes, comments, replies and mentions on this account's posts and comments that the Moments sync

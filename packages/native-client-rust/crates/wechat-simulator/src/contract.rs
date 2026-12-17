@@ -732,6 +732,17 @@ pub enum Control {
         #[serde(default = "yes")]
         notify: bool,
     },
+    /// Another device of this account marked the Moments feed indicator read.
+    /// Delivered as incoming `AddMsg` type 51 (`StatusNotify` opcode 9,
+    /// `MomentsTimelineStatus`).
+    MomentFeedRead {
+        account: String,
+        /// Cutoff in Unix seconds (`<arg>`), or omitted/0 to use the message clock.
+        #[serde(default)]
+        up_to: Option<u32>,
+        #[serde(default = "yes")]
+        notify: bool,
+    },
     /// Seed realistic synthetic Favorites items (note, chat history, link,
     /// photo, file, location), tags and storage usage for an account. When
     /// `include_media` is true, also attaches downloadable synthetic CDN blobs

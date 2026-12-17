@@ -116,6 +116,15 @@ event metadata.changed.kind | string, required, values contacts|group_catalog|co
 event metadata.changed.profileProjection | string, required, values complete|partial | Whether everything fetched was saved.
 event metadata.changed.receiptId | string, required | ID of the fetch.
 event metadata.changed.recordCount | integer, required, min 0, format uint | How many records were saved.
+event moment_feed.read | consumer, data MomentFeedReadEvent | The Moments feed indicator was marked read, here or on another device.
+event moment_feed.read.cleared | boolean, required | Whether the stored feed indicator changed from unread to read.
+event moment_feed.read.origin | string, required, values local|remote | Where the read came from: `local` or `remote`.
+event moment_feed.read.upTo | integer, required, nullable, min 0, format uint32 | Read-through cutoff in Unix seconds: for `local` reads, the value stored in `SnsTopItem_1` (or null when no feed indicator row is stored); for `remote` reads, the cutoff sent by the other device (or the outer status notification timestamp when `<arg>` carried none).
+event moment_feed.updated | consumer, data MomentFeedUpdatedEvent | A newer friend Moments post was observed in Moments sync; multiple posts between syncs coalesce to only the latest post.
+event moment_feed.updated.author | string, required | Author's WeChat ID.
+event moment_feed.updated.authorName | string, required, nullable | Author's display name from the sync object, when given.
+event moment_feed.updated.createdAt | integer, required, format int64 | Creation time of that latest post in Unix seconds.
+event moment_feed.updated.latestMomentId | string, required | Latest friend post ID observed in Moments sync, an unsigned 64-bit number written in decimal.
 event moment_notice.committed | consumer, data MomentNotice | A Moments notice (a like, comment or reply on a post) was saved.
 event moment_notice.committed.at | integer, required, format int64 | When, in Unix seconds.
 event moment_notice.committed.commentId | string, required, nullable | The comment's ID, written in decimal, for a comment, reply or mention.

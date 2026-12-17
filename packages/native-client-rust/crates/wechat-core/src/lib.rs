@@ -69,6 +69,7 @@ pub use moments_media::{
     etag_matches, parse_byte_range_u64, MomentMediaRangeRequest, MomentMediaStream,
     MomentStreamBody,
 };
+mod moments_feed_status;
 mod moments_notices;
 mod moments_video_stream;
 pub use moments_notices::MomentNoticeQuery;

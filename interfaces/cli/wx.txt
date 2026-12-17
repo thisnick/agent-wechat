@@ -900,6 +900,9 @@ wx moments post --video | takes <FILE> | Post this video (MP4, MOV or 3GP, more 
 wx moments post --visible-to | takes <WXID>, repeatable | Show the post only to this WeChat ID; repeat for more people
 wx moments post --visible-to-label | takes <ID>, repeatable | Show the post only to contacts with this label ID (from wx labels); repeat for more labels
 wx moments post --wait | takes <SECONDS>, default 60 | Seconds to wait for the post job; it keeps running after the wait ends
+wx moments read | - | Mark the Moments feed indicator read locally in the profile
+wx moments read --up-to | takes <UNIX_SECONDS> | Optional read-through cutoff in Unix seconds; omit to mark up to the latest observed friend post
+wx moments status | - | Show local Moments feed update indicator and unread interaction notice count from the profile without querying WeChat
 wx moments uncomment | - | Delete one of your comments on a post
 wx moments uncomment <COMMENT> | position 2, required | Comment ID, from the post's comments
 wx moments uncomment <ID> | position 1, required | Post ID from wx moments list

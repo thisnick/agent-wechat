@@ -1152,3 +1152,111 @@ async fn simulator_channels_video_and_live_posts_round_trip_through_hub() {
     assert!(!hub.location.root().join("cache").exists());
     hub.core.shutdown();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn moments_feed_status_and_remote_timeline_read_sync_through_http_and_simulator() {
+    let hub = setup_e2e_hub().await;
+    // Seed SnsTopItem_1 via profile sync write (mirroring a received CmdId 45).
+    let options = wechat_profile::WriteOptions {
+        exclusive_ownership_confirmed: true,
+        allow_plaintext: false,
+        durable_intent_id: "sim-moment-feed-seed".into(),
+    };
+    wechat_profile::apply_moments_sync(
+        &hub.location,
+        &hub.keys,
+        &[wechat_profile::MomentSyncWrite::TopItem {
+            tid: 9_000_000_000_000_000_101,
+            username: "sim_mei".into(),
+            create_time: 1_700_000_500,
+        }],
+        &options,
+    )
+    .unwrap();
+
+    // GET /moments/status reports unread feed indicator.
+    let status: Value = hub
+        .client
+        .get(format!("{}/moments/status", hub.base))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status["feed"]["hasUnread"], true);
+    assert_eq!(status["feed"]["latestMomentId"], "9000000000000000101");
+    assert_eq!(status["feed"]["author"], "sim_mei");
+
+    // Delayed older remote MomentsTimelineStatus (opcode 9) must NOT clear newer post.
+    hub.engine
+        .control(Control::MomentFeedRead {
+            account: "personal".into(),
+            up_to: Some(1_700_000_400),
+            notify: false,
+        })
+        .unwrap();
+    hub.sync().await;
+    let status_after_older: Value = hub
+        .client
+        .get(format!("{}/moments/status", hub.base))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status_after_older["feed"]["hasUnread"], true);
+    assert_eq!(status_after_older["feed"]["lastReadAt"], 1_700_000_400);
+
+    // Remote MomentsTimelineStatus covering the post clears SnsTopItem_1 and emits moment_feed.read.
+    hub.engine
+        .control(Control::MomentFeedRead {
+            account: "personal".into(),
+            up_to: Some(1_700_000_500),
+            notify: false,
+        })
+        .unwrap();
+    hub.sync().await;
+    let status_after_clear: Value = hub
+        .client
+        .get(format!("{}/moments/status", hub.base))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status_after_clear["feed"]["hasUnread"], false);
+    assert_eq!(status_after_clear["feed"]["lastReadAt"], 1_700_000_500);
+
+    let events: Value = hub
+        .client
+        .get(format!("{}/events", hub.base))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let feed_read_events: Vec<&Value> = events["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "moment_feed.read")
+        .collect();
+    assert_eq!(feed_read_events.len(), 2);
+    assert_eq!(feed_read_events[0]["data"]["origin"], "remote");
+    assert_eq!(feed_read_events[0]["data"]["upTo"], 1_700_000_400);
+    assert_eq!(feed_read_events[0]["data"]["cleared"], false);
+    assert_eq!(feed_read_events[1]["data"]["origin"], "remote");
+    assert_eq!(feed_read_events[1]["data"]["upTo"], 1_700_000_500);
+    assert_eq!(feed_read_events[1]["data"]["cleared"], true);
+    hub.core.shutdown();
+}

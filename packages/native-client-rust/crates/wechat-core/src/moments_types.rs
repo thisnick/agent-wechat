@@ -387,6 +387,72 @@ pub struct MomentNoticesRead {
     pub service_code: Option<i32>,
 }
 
+/// The Moments feed's latest observed friend-post indicator from `SnsTopItem_1`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentFeedIndicator {
+    /// Whether the latest observed friend post has not been marked read yet.
+    pub has_unread: bool,
+    /// Latest friend post ID observed in Moments sync, an unsigned 64-bit
+    /// number written in decimal. Multiple posts between syncs coalesce to this
+    /// latest ID.
+    pub latest_moment_id: String,
+    /// Author's WeChat ID.
+    pub author: String,
+    /// Creation time of that latest post in Unix seconds.
+    pub created_at: i64,
+    /// Read-through cutoff in Unix seconds, or null when never marked read.
+    pub last_read_at: Option<i64>,
+}
+
+/// Local Moments feed and notice status read from `sns/sns.db` without
+/// querying WeChat (`GET /v1/accounts/{a}/moments/status`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentsStatus {
+    /// Latest friend-post feed indicator from `SnsTopItem_1`, or null when
+    /// none has been observed yet.
+    pub feed: Option<MomentFeedIndicator>,
+    /// Number of unread interaction notices in `SnsMessage_tmp3`.
+    #[ts(type = "number")]
+    pub unread_notice_count: usize,
+}
+
+/// Outcome of cross-device notification after marking the Moments feed
+/// indicator read (`POST /v1/accounts/{a}/moments/read`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MomentFeedReadSyncState {
+    /// No notification was needed because no feed indicator is stored.
+    NotNeeded,
+    /// Outbound cross-device `MomentsTimelineStatus` notification is not sent
+    /// by this build; the local profile was updated.
+    NotSupported,
+    /// WeChat accepted the outbound notification.
+    Accepted,
+    /// WeChat rejected the outbound notification (see `serviceCode`).
+    Rejected,
+    /// Sending the outbound notification failed in transport.
+    Failed,
+}
+
+/// Result of marking the stored Moments feed indicator read
+/// (`POST /v1/accounts/{a}/moments/read`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentFeedRead {
+    /// Whether the stored feed indicator changed from unread to read.
+    pub cleared: bool,
+    /// Stored read-through cutoff in Unix seconds, or null when no feed
+    /// indicator is stored.
+    pub up_to: Option<u32>,
+    /// Whether other devices were notified.
+    pub remote_sync: MomentFeedReadSyncState,
+    /// WeChat's `BaseResponse` status code when a remote notification received
+    /// a service reply, or null otherwise.
+    pub service_code: Option<i32>,
+}
+
 /// The `result` of a `moment_comment` operation.
 #[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]

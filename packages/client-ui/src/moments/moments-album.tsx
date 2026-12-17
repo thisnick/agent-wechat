@@ -29,6 +29,7 @@ export function MomentsAlbum({
   onOpenNotices,
   unreadCount,
   unreadHasMore,
+  feedHasUnread = false,
   onOpenAlbum,
   onOpenDetail,
   onOpenChat,
@@ -44,6 +45,7 @@ export function MomentsAlbum({
   onOpenNotices: () => void;
   unreadCount: number;
   unreadHasMore: boolean;
+  feedHasUnread?: boolean;
   onOpenAlbum: (author: string) => void;
   onOpenDetail: (postId: string) => void;
   onOpenChat: (threadId: string) => void;
@@ -58,7 +60,9 @@ export function MomentsAlbum({
     containerRef: scrollRef,
     refreshing: list.refreshing,
     disabled: list.loading && list.items.length === 0,
-    onRefresh: list.refresh,
+    onRefresh: async () => {
+      await list.refresh();
+    },
   });
   const composer = useMomentComposer();
   const refreshRef = useRef(list.refresh);
@@ -106,6 +110,7 @@ export function MomentsAlbum({
                 canOpenAlbum: Boolean(account?.ownUsername),
                 unreadCount,
                 unreadHasMore,
+                feedHasUnread,
                 onOpenFeed,
                 onOpenOwnAlbum,
                 onOpenNotices,

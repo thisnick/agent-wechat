@@ -255,7 +255,21 @@ pub(crate) fn check_notice_message_table_if_present(
     db: &Connection,
     relative: &str,
 ) -> Result<bool> {
-    let (name, expected) = NOTICE_COLUMNS[0];
+    check_notice_table_if_present(db, relative, "SnsMessage_tmp3")
+}
+
+/// Check `SnsTopItem_1` when present in `sns.db`. Returns `Ok(false)` when the
+/// table does not exist yet, `Ok(true)` when it matches the inspected official
+/// layout, and `UnsupportedSchema` when its columns or triggers differ.
+pub(crate) fn check_top_item_table_if_present(db: &Connection, relative: &str) -> Result<bool> {
+    check_notice_table_if_present(db, relative, "SnsTopItem_1")
+}
+
+fn check_notice_table_if_present(db: &Connection, relative: &str, name: &str) -> Result<bool> {
+    let (_, expected) = NOTICE_COLUMNS
+        .iter()
+        .find(|(table, _)| *table == name)
+        .ok_or_else(|| ProfileError::UnsupportedSchema(relative.into()))?;
     let Some(table) = crate::schema::inspect_named_table(db, name)? else {
         return Ok(false);
     };

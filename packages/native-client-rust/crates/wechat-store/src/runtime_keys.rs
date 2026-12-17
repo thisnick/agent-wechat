@@ -348,6 +348,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     event("event:message:", MESSAGE),
     event("event:message-expanded:", MESSAGE),
     // Keyed by a digest of the notice's content, not its profile row ID.
+    kind("event:moment-feed:", Tail::Text, 18 + 24, R30, Growth::PerTraffic, "Once-only receipt of a Moments feed update wakeup keyed by the latest post ID, so re-delivered top items do not re-emit."),
     kind("event:moment-notice:", Tail::Sha256, 20 + 64, KEEP, Growth::Archive, "Once-only receipt of a Moments notice event, kept for the notice's life, one per notice like its profile row, so a notice the Moments sync names again is never announced twice."),
     kind("event:moment-notice-removed:", Tail::Sha256, 28 + 64, KEEP, Growth::Archive, "Once-only receipt of a removed Moments notice event, kept like the notice's own receipt."),
     event("event:openim-contact:", 21 + RECEIPT),
@@ -358,6 +359,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     event("event:push:", 64),
     event("event:read-thread:", 18 + 64),
     retired_event("event:received:", 15 + RECEIPT),
+    event("event:remote-moment-feed-read:", 30 + RECEIPT),
     event("event:remote-moment-notices-read:", 33 + RECEIPT),
     event("event:remote-thread-read:", 25 + RECEIPT),
     event("event:thread-fold:", 18 + ID),

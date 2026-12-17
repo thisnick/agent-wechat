@@ -144,6 +144,8 @@ request MessageForwardRequest.title | string, nullable | Optional chat-history t
 request MomentCommentBody | object, rejects unknown fields | A comment to post on a Moments post.
 request MomentCommentBody.replyTo | string, nullable | Reply to this comment of the post, by the ID the post's comments give it. Replying to the comment of someone who is not a friend is refused.
 request MomentCommentBody.text | string, required | Comment text.
+request MomentFeedReadRequest | object, rejects unknown fields | Optional body for marking the Moments feed indicator read (`POST /v1/accounts/{a}/moments/read`).
+request MomentFeedReadRequest.upTo | integer, nullable, min 0, format uint32, default null | Positive read-through cutoff in Unix seconds; omit to mark the stored feed indicator read up to its latest post time.
 request MomentMediaQuery | object, rejects unknown fields | Which file of a post's photo or video, or a Channels favorite's cover or video.
 request MomentMediaQuery.download | boolean, nullable, default null | When true or `1`, respond with `Content-Disposition: attachment` for saving to disk.
 request MomentMediaQuery.filename | string, nullable, default null | Optional safe attachment basename used when `download` is enabled.
@@ -1007,6 +1009,11 @@ response MomentCommentOperation.updatedAt | string, required | When the operatio
 response MomentDeletion | object | The outcome of deleting this account's own post.
 response MomentDeletion.id | string, required | The deleted post's ID.
 response MomentDeletion.profileError | string, required, nullable | Why the profile could not be updated after WeChat deleted the post; null when it was. The next album read updates it.
+response MomentFeedRead | object | Result of marking the stored Moments feed indicator read (`POST /v1/accounts/{a}/moments/read`).
+response MomentFeedRead.cleared | boolean, required | Whether the stored feed indicator changed from unread to read.
+response MomentFeedRead.remoteSync | string, required, values not_needed|not_supported|accepted|rejected|failed | Whether other devices were notified.
+response MomentFeedRead.serviceCode | integer, required, nullable, format int32 | WeChat's `BaseResponse` status code when a remote notification received a service reply, or null otherwise.
+response MomentFeedRead.upTo | integer, required, nullable, min 0, format uint32 | Stored read-through cutoff in Unix seconds, or null when no feed indicator is stored.
 response MomentNoticePage | object | A page of Moments notices, newest first.
 response MomentNoticePage.items | array of object, required | Notices, newest first.
 response MomentNoticePage.items[] | object | A like, comment, reply or mention on this account's posts or comments, as the profile's interaction notices hold it.
@@ -1107,6 +1114,14 @@ response MomentPostJob.result.serviceCode | integer, nullable, format int32 | We
 response MomentPostJob.result.uploaded | integer, required, min 0, format uint32 | Photos or video uploaded so far.
 response MomentPostJob.state | string, required, values queued|running|succeeded|failed|needs_review|expired | Where the job stands.
 response MomentPostJob.updatedAt | string, required | When it last changed, as an RFC 3339 time.
+response MomentsStatus | object | Local Moments feed and notice status read from `sns/sns.db` without querying WeChat (`GET /v1/accounts/{a}/moments/status`).
+response MomentsStatus.feed | object, required, nullable | Latest friend-post feed indicator from `SnsTopItem_1`, or null when none has been observed yet.
+response MomentsStatus.feed.author | string, required | Author's WeChat ID.
+response MomentsStatus.feed.createdAt | integer, required, format int64 | Creation time of that latest post in Unix seconds.
+response MomentsStatus.feed.hasUnread | boolean, required | Whether the latest observed friend post has not been marked read yet.
+response MomentsStatus.feed.lastReadAt | integer, required, nullable, format int64 | Read-through cutoff in Unix seconds, or null when never marked read.
+response MomentsStatus.feed.latestMomentId | string, required | Latest friend post ID observed in Moments sync, an unsigned 64-bit number written in decimal. Multiple posts between syncs coalesce to this latest ID.
+response MomentsStatus.unreadNoticeCount | integer, required, min 0, format uint | Number of unread interaction notices in `SnsMessage_tmp3`.
 response NativeAccountRemoval | object | Result of removing an account.
 response NativeAccountRemoval.accountId | string, required | ID of the account that was removed.
 response NativeAccountRemoval.filesRetained | boolean, required | True when the account's local files were kept. They are always kept.
@@ -3083,6 +3098,7 @@ route GET /v1/accounts/{a}/messages/{id}/media | scope media, response untyped, 
 route GET /v1/accounts/{a}/messages/{id}/red-packet | scope read, query RedPacketQuery, response RedPacketView, sdk response RedPacketView | Inspect an ordinary red packet's cover status (`receivewxhb`) or receipt details (`qrydetailwxhb`) without opening it. Moves no money and updates the official profile's red-packet status.
 route GET /v1/accounts/{a}/moment-notices | scope read, query MomentNoticesQuery, response MomentNoticePage, sdk response MomentNoticePage | List the likes, comments, replies and mentions on this account's posts and comments that the Moments sync stored in the profile, newest first.
 route GET /v1/accounts/{a}/moments | scope read, query MomentsQuery, response MomentPage, sdk response MomentPage | List the feed, or one person's album, newest first; the first page is read from WeChat and stored in the profile.
+route GET /v1/accounts/{a}/moments/status | scope read, response MomentsStatus, sdk response MomentsStatus | Read the local Moments feed indicator (latest observed friend post) and unread interaction notice count from sns.db without querying WeChat.
 route GET /v1/accounts/{a}/moments/{id} | scope read, query MomentQuery, response Moment, sdk response Moment | Read one post from the profile, or from WeChat when it is not stored or refresh is set.
 route GET /v1/accounts/{a}/moments/{id}/article | scope read, response MessageArticle, sdk response MessageArticle | Read the Official Account article a stored Moments post links to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.
 route GET /v1/accounts/{a}/moments/{id}/media/{index}/content | scope media, query MomentMediaQuery, response image/* or video/mp4 | Read or stream a post's photo, video or thumbnail with Range and If-None-Match support. Accepts an Authorization: Bearer header or a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets.
@@ -3165,6 +3181,7 @@ route POST /v1/accounts/{a}/messages/{id}/transfer/accept | scope admin, respons
 route POST /v1/accounts/{a}/messages/{id}/transfer/refuse | scope admin, response TransferActionResult, sdk response TransferActionResult | Send back the transfer in a message you received. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.
 route POST /v1/accounts/{a}/moment-notices/read | scope read-state, response MomentNoticesRead, sdk response MomentNoticesRead | Mark stored Moments notices read in the profile and notify other devices when notices exist. Takes no idempotency key: repeating it leaves the same state.
 route POST /v1/accounts/{a}/moments | scope send, idempotency key optional, request MomentPostRequest, response MomentPostJob, status 202, sdk response MomentPostJob | Publish a post as a job; a post whose outcome is unknown is never sent again. The Idempotency-Key is optional: the same key and body return the same job, and each request without one starts a new post.
+route POST /v1/accounts/{a}/moments/read | scope read-state, request MomentFeedReadRequest (optional), response MomentFeedRead, sdk request MomentFeedReadRequest, sdk response MomentFeedRead | Mark the stored Moments feed indicator read locally in the profile. Takes no idempotency key: repeating it leaves the same state.
 route POST /v1/accounts/{a}/moments/{id}/comments | scope send, idempotency key optional, request MomentCommentBody, response MomentCommentOperation, status 202, sdk request MomentCommentBody, sdk response MomentCommentOperation | Comment on a post or reply to one of its comments, once; poll the returned operation. When the outcome is unknown it stops at needs_review and is never sent again. An Idempotency-Key is optional: the same key returns the same operation for 7 days, when the operation and its key are removed. Without a key, or with one reused after that, a repeated request may post the comment twice.
 route POST /v1/accounts/{a}/profile/qr-code/reset | scope admin, query OwnQrCodeQuery, response image/* | Revoke the logged-in account's previous personal QR code link and return the newly issued QR code image with updated x-qr-code-url header.
 route POST /v1/accounts/{a}/projection/recover | scope admin, response untyped | Repair the account profile from records the daemon already holds. It never resends messages or starts transfers.
