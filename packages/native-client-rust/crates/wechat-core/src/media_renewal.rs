@@ -17,6 +17,47 @@ pub(crate) enum TransferAdmission {
     Automatic,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RenewalJobKind {
+    Download,
+}
+
+impl RenewalJobKind {
+    fn of(kind: &str) -> Option<Self> {
+        serde_json::from_value(serde_json::Value::String(kind.into())).ok()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RenewalJobState {
+    Available,
+    Failed,
+    Cancelled,
+    Expired,
+}
+
+impl RenewalJobState {
+    fn of(state: &str) -> Option<Self> {
+        serde_json::from_value(serde_json::Value::String(state.into())).ok()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecordedDownloadJobData {
+    asset_id: Option<String>,
+    result: Option<RecordedJobResult>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecordedJobResult {
+    service_stage: Option<String>,
+    service_code: Option<i32>,
+}
+
 /// Kinds whose failed download is always replaced by a fresh job when requested
 /// again. A failed asset of these kinds reports `retryable`.
 fn renews_failed_download(kind: MediaKind) -> bool {
@@ -51,45 +92,38 @@ fn is_non_renewable_video_error_code(code: Option<&str>) -> bool {
 
 /// Whether a job's recorded `serviceStage`/`serviceCode` reflects a permanent
 /// upstream rejection rather than a transient HTTP (408/429/5xx) or session
-/// auth (`-13`) failure.
-fn has_permanent_service_rejection(previous: &MediaJobRecord) -> bool {
-    let result = &previous.data["result"];
-    let stage = &result["serviceStage"];
-    let code = &result["serviceCode"];
-    if stage.is_null() && code.is_null() {
+/// auth (`-13`) failure. Keeps legacy rows that stored service diagnostics under
+/// `media_processing_failed` non-renewable using the shared classifiers.
+fn has_permanent_service_rejection(result: Option<&RecordedJobResult>) -> bool {
+    let Some(result) = result else {
         return false;
+    };
+    match (result.service_stage.as_deref(), result.service_code) {
+        (None, None) => false,
+        (Some(stage), Some(code)) => {
+            !(is_transient_http_service_diagnostic(stage, code)
+                || is_auth_rejected_service_diagnostic(stage, code))
+        }
+        _ => true,
     }
-    let transient_http = stage.as_str() == Some("http")
-        && code
-            .as_i64()
-            .is_some_and(|c| matches!(c, 408 | 429 | 500..=599));
-    let transient_auth = matches!(
-        stage.as_str(),
-        Some(
-            "bootstrap"
-                | "authentication"
-                | "voice"
-                | "native_envelope"
-                | "channels_authorization"
-                | "channels_page"
-        )
-    ) && code.as_i64()
-        == Some(i64::from(
-            wechat_protocol::ServiceRejected::SESSION_REJECTED,
-        ));
-    !(transient_http || transient_auth)
 }
 
 /// Whether a prior failed video download job may be replaced by a fresh job on
 /// an explicit transfer request. Respects cancelled, expired, unsupported,
 /// permanent local-verdict, and upstream service-rejected failures.
 pub(super) fn renewable_failed_video_job(previous: &MediaJobRecord, asset_id: &str) -> bool {
-    previous.kind == "download"
-        && previous.state == "failed"
-        && !previous.cancel_requested
-        && previous.data["assetId"].as_str() == Some(asset_id)
-        && !is_non_renewable_video_error_code(previous.error_code.as_deref())
-        && !has_permanent_service_rejection(previous)
+    if RenewalJobKind::of(&previous.kind) != Some(RenewalJobKind::Download)
+        || RenewalJobState::of(&previous.state) != Some(RenewalJobState::Failed)
+        || previous.cancel_requested
+        || is_non_renewable_video_error_code(previous.error_code.as_deref())
+    {
+        return false;
+    }
+    let Ok(data) = serde_json::from_value::<RecordedDownloadJobData>(previous.data.clone()) else {
+        return false;
+    };
+    data.asset_id.as_deref() == Some(asset_id)
+        && !has_permanent_service_rejection(data.result.as_ref())
 }
 
 impl Core {
@@ -119,18 +153,23 @@ impl Core {
         let renews_video = !is_channels
             && asset.kind == MediaKind::Video
             && admission == TransferAdmission::Explicit;
+        let state = RenewalJobState::of(&last.state);
         let renewable = if is_channels {
-            match last.state.as_str() {
-                "available" => asset.state != "available",
-                "failed" | "cancelled" | "expired" => true,
-                _ => false,
+            match state {
+                Some(RenewalJobState::Available) => {
+                    RenewalJobState::of(&asset.state) != Some(RenewalJobState::Available)
+                }
+                Some(
+                    RenewalJobState::Failed | RenewalJobState::Cancelled | RenewalJobState::Expired,
+                ) => true,
+                None => false,
             }
         } else if renews_failed_download(asset.kind) {
             // Voice, image, or sticker re-download starts a fresh job when the
             // prior attempt failed (e.g. after upgrading past a strict HEIC original
             // failure, a DNS fix, or transient server drift), while keeping cancelled
             // jobs respected so automatic downloads do not restart them.
-            last.state == "failed"
+            state == Some(RenewalJobState::Failed)
         } else if renews_video {
             renewable_failed_video_job(&last, &asset.id)
         } else {
@@ -147,7 +186,7 @@ impl Core {
     /// request can renew a failed download, the API reports the asset as
     /// `retryable` while leaving the historical failed job itself non-retryable.
     pub(super) fn report_renewal(&self, account: &str, asset: &mut MediaAsset) {
-        if asset.state != "failed" {
+        if RenewalJobState::of(&asset.state) != Some(RenewalJobState::Failed) {
             return;
         }
         if asset.favorite_id.is_some() {

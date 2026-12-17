@@ -151,10 +151,10 @@ pub(crate) fn classify_error(error: &anyhow::Error) -> String {
         return wechat_error::codes::TRANSPORT_UNAVAILABLE.as_str().into();
     }
     if let Some((stage, code)) = service_diagnostic(error) {
-        if is_media_auth_rejected(error) {
+        if is_auth_rejected_service_diagnostic(stage, code) {
             return "auth_required".into();
         }
-        if stage == "http" && matches!(code, 408 | 429 | 500..=599) {
+        if is_transient_http_service_diagnostic(stage, code) {
             return "transport_unavailable".into();
         }
         if stage.starts_with("channels") {

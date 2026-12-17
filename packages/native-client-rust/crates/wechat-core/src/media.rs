@@ -2219,19 +2219,24 @@ fn service_diagnostic(error: &anyhow::Error) -> Option<(&'static str, i32)> {
     }
     None
 }
-pub(crate) fn is_media_auth_rejected(error: &anyhow::Error) -> bool {
-    matches!(
-        service_diagnostic(error),
-        Some((
+pub(super) fn is_auth_rejected_service_diagnostic(stage: &str, code: i32) -> bool {
+    code == wechat_protocol::ServiceRejected::SESSION_REJECTED
+        && matches!(
+            stage,
             "bootstrap"
                 | "authentication"
                 | "voice"
                 | "native_envelope"
                 | "channels_authorization"
-                | "channels_page",
-            -13
-        ))
-    )
+                | "channels_page"
+        )
+}
+pub(super) fn is_transient_http_service_diagnostic(stage: &str, code: i32) -> bool {
+    stage == "http" && matches!(code, 408 | 429 | 500..=599)
+}
+pub(crate) fn is_media_auth_rejected(error: &anyhow::Error) -> bool {
+    service_diagnostic(error)
+        .is_some_and(|(stage, code)| is_auth_rejected_service_diagnostic(stage, code))
 }
 /// Fixed stage and numeric `BaseResponse.Ret` from a sticker RPC rejection.
 /// Never carries raw response bodies, URLs, keys, or account text.
