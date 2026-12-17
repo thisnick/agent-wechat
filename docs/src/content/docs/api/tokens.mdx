@@ -3,11 +3,20 @@ title: API tokens
 description: Create a token with the scopes one client needs, and revoke it when you are done.
 ---
 
-import { Aside } from '@astrojs/starlight/components';
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
-The daemon creates an owner token on first start, in `dataDir/api-token`. The CLI
-on the same machine uses it automatically. Give every other client its own token,
-limited to the accounts and scopes it needs.
+The daemon creates an owner token on first start, in `dataDir/api-token` (or in your system keyring when running the desktop app). The CLI on the same machine uses `dataDir/api-token` automatically. Give every other client, script, or agent its own scoped access key, limited to the accounts and scopes it needs.
+
+<Tabs syncKey="client">
+<TabItem label="App">
+
+1. Open **Settings → Access keys** (requires a connection authenticated with the hub's owner key).
+2. Choose **New access key**, enter a name, select specific accounts or **All accounts (`*`)**, pick a permission preset or individual scopes, and optionally set an expiration date.
+3. Choose **Create access key**. The secret value (starting with `wxk_`) is shown once — copy it or choose **Save protected token file…** (on desktop, saved with `0600` permissions) before closing the reveal panel.
+4. To revoke a key later, open **Settings → Access keys** and choose **Revoke** next to it.
+
+</TabItem>
+<TabItem label="CLI">
 
 1. Create the token:
 
@@ -16,7 +25,7 @@ limited to the accounts and scopes it needs.
    ```
 
    The token is printed once, in the `token` field of the response. Store it then.
-2. List tokens to find the ID. The list never shows secret values:
+2. List tokens to inspect their prefix, scopes, last-used time, and ID. The list never shows secret values:
 
    ```bash
    wx tokens list
@@ -28,9 +37,19 @@ limited to the accounts and scopes it needs.
    wx tokens revoke TOKEN_ID
    ```
 
-The same operations are available over HTTP. The owner token creates tokens with
-`POST /v1/tokens` and revokes them with `DELETE /v1/tokens/{id}`. See the
-[tokens reference](/reference/http/tokens/).
+</TabItem>
+<TabItem label="HTTP API">
+
+The owner token manages tokens over HTTP:
+
+- `GET /v1/tokens` lists issued tokens and their non-secret metadata (`tokenPrefix`, `accounts`, `scopes`, `createdAt`, `lastUsedAt`, `expiresAt`, `revokedAt`).
+- `POST /v1/tokens` creates a scoped token and returns the secret once alongside its grant metadata.
+- `DELETE /v1/tokens/{id}` revokes a token immediately.
+
+See the [tokens reference](/reference/http/tokens/) for request and response schemas.
+
+</TabItem>
+</Tabs>
 
 ## Scopes
 

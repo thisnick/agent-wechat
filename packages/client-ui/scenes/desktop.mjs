@@ -90,6 +90,7 @@ export async function desktopBridge(page, { bootstrapError = null, settings }) {
             return null;
           }
           if (command === "desktop_settings") return settings;
+          if (command === "desktop_save_token_file") return true;
           if (command === "plugin:autostart|is_enabled") return false;
           return null;
         },

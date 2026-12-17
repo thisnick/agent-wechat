@@ -42,7 +42,9 @@ pub use reliable_sync::ReliableStream;
 mod retention;
 pub mod runtime_keys;
 mod storage_usage;
+mod tokens;
 pub use runtime_keys::{audit_runtime, RuntimeAudit, MAX_RUNTIME_KEY};
+pub use tokens::*;
 mod queries;
 pub mod query_plan_guard;
 pub(crate) use queries as prefix_sql;
@@ -251,7 +253,7 @@ pub struct Account {
 }
 
 /// The `registry.sqlite` schema version after every migration.
-pub const REGISTRY_SCHEMA_VERSION: i64 = 4;
+pub const REGISTRY_SCHEMA_VERSION: i64 = 5;
 
 /// An open `control.sqlite` SQLite connection paired with the pinned admission
 /// descriptors that must outlive it on Unix (field order closes `db` first).
@@ -500,6 +502,11 @@ impl Store {
         if version < 4 {
             db.execute_batch(include_str!(
                 "../migrations/registry/V004__media_download_settings.sql"
+            ))?;
+        }
+        if version < 5 {
+            db.execute_batch(include_str!(
+                "../migrations/registry/V005__access_token_metadata.sql"
             ))?;
         }
         let server_id = db.query_row(

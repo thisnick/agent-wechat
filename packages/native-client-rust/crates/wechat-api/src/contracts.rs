@@ -673,6 +673,10 @@ pub struct NativeStatus {
     pub version: NativeIdentity,
     /// Daemon state. It is `ready` while the daemon is serving requests.
     pub state: String,
+    /// Capabilities and identity of the bearer token authenticating this request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub auth: Option<crate::tokens::NativeAuthContext>,
 }
 /// Request to send a text message, optionally as a quote reply or with mentions.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -972,7 +976,14 @@ pub fn typescript() -> String {
         NativeStatus::decl(),
         wechat_store::AccountSettings::decl(),
         wechat_store::StorageUsage::decl(),
-        crate::TokenRequest::decl(),
+        wechat_store::TokenScope::decl(),
+        crate::tokens::NativeTokenKind::decl(),
+        crate::tokens::NativeAuthContext::decl(),
+        crate::tokens::TokenRequest::decl(),
+        crate::tokens::NativeAccessToken::decl(),
+        crate::tokens::NativeAccessTokenList::decl(),
+        crate::tokens::NativeIssuedAccessToken::decl(),
+        crate::tokens::NativeRevokedAccessToken::decl(),
         crate::moments::MomentsQuery::decl(),
         crate::moments::MomentQuery::decl(),
         crate::moments::MomentMediaQuery::decl(),

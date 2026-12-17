@@ -196,6 +196,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         502,
         "own_qr_code_unavailable",
     ),
+    (codes::OWNER_TOKEN_REQUIRED, 403, "owner_token_required"),
     (
         codes::PAGINATION_CAPACITY_EXCEEDED,
         503,
@@ -543,6 +544,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "thread_session_unavailable",
     ),
+    (codes::TOKEN_LIMIT_REACHED, 409, "token_limit_reached"),
     (
         codes::TRANSFER_STATUS_UNAVAILABLE,
         502,

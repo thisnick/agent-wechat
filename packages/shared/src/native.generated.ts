@@ -3379,7 +3379,11 @@ version: NativeIdentity,
 /**
  * Daemon state. It is `ready` while the daemon is serving requests.
  */
-state: string, };
+state: string,
+/**
+ * Capabilities and identity of the bearer token authenticating this request.
+ */
+auth?: NativeAuthContext, };
 export type AccountSettings = {
 /**
  * Largest advertised size in bytes that the daemon downloads automatically for this account,
@@ -3426,23 +3430,114 @@ skippedControls: Array<SkippedControlCount>,
  * Number of retired idempotency key and operation ID digests kept to prevent replay.
  */
 retiredKeys: number, };
-export type TokenRequest = {
+export type TokenScope = "read" | "media" | "send" | "read-state" | "login" | "calls" | "admin";
+export type NativeTokenKind = "owner" | "scoped";
+export type NativeAuthContext = {
 /**
- * A label for the token.
+ * Whether this request uses the hub's owner token or a scoped API token.
  */
-name: string,
+kind: NativeTokenKind,
 /**
- * Account IDs the token can use, or `*` for every account.
+ * True when this token may list, create and revoke API tokens (`/v1/tokens`).
+ */
+canManageTokens: boolean,
+/**
+ * Stable ID of the scoped token. Omitted for the owner token.
+ */
+tokenId?: string,
+/**
+ * Human-readable label of the scoped token. Omitted for the owner token.
+ */
+tokenName?: string,
+/**
+ * Account IDs this token may access, or `["*"]` for every account.
  */
 accounts: Array<string>,
 /**
- * Scopes the token grants: `read`, `send`, `media`, `login`, `calls`, `admin` and so on.
+ * Permission scopes granted to this token (all scopes for the owner token).
  */
-scopes: Array<string>,
+scopes: Array<TokenScope>,
+/**
+ * Unix time in seconds when this token expires. Omitted when it does not expire.
+ */
+expiresAt?: number, };
+export type TokenRequest = {
+/**
+ * A label for the token (1 to 128 UTF-8 bytes, trimmed, no control characters).
+ */
+name: string,
+/**
+ * Account IDs the token can use, or `["*"]` for every account.
+ */
+accounts: Array<string>,
+/**
+ * Scopes the token grants: `read`, `media`, `send`, `read-state`, `login`, `calls` or `admin`.
+ */
+scopes: Array<TokenScope>,
 /**
  * Unix time in seconds when the token stops working. Omit it for no expiry.
  */
 expiresAt?: number, };
+export type NativeAccessToken = {
+/**
+ * Stable token identifier (UUID).
+ */
+id: string,
+/**
+ * Human-readable label for the token.
+ */
+name: string,
+/**
+ * Non-secret leading characters of the token for identification, when recorded.
+ */
+tokenPrefix?: string,
+/**
+ * Account IDs the token may access, or `["*"]` for every account.
+ */
+accounts: Array<string>,
+/**
+ * Permission scopes granted to this token.
+ */
+scopes: Array<TokenScope>,
+/**
+ * Unix time in seconds when the token was created, when recorded.
+ */
+createdAt?: number,
+/**
+ * Unix time in seconds when the token expires, or null if it does not expire.
+ */
+expiresAt: number | null,
+/**
+ * Unix time in seconds when the token was last accepted by the hub, when recorded.
+ */
+lastUsedAt?: number,
+/**
+ * True once the token has been revoked.
+ */
+revoked: boolean,
+/**
+ * Unix time in seconds when the token was revoked, when recorded.
+ */
+revokedAt?: number, };
+export type NativeAccessTokenList = {
+/**
+ * Issued API tokens, active newest first.
+ */
+items: Array<NativeAccessToken>, };
+export type NativeIssuedAccessToken = {
+/**
+ * Secret bearer token value. Returned only in this response and never stored in plaintext.
+ */
+token: string,
+/**
+ * Metadata for the newly created token.
+ */
+grant: NativeAccessToken, };
+export type NativeRevokedAccessToken = {
+/**
+ * True when a token with this ID existed and is now revoked; false when no token matched.
+ */
+revoked: boolean, };
 export type MomentsQuery = {
 /**
  * List this WeChat ID's album (the account's own included) instead of the feed.
