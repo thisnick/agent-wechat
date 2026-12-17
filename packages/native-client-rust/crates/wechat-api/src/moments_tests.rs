@@ -673,7 +673,6 @@ async fn moments_status_and_feed_read_enforce_account_auth_and_scopes() {
             cleared: false,
             up_to: None,
             remote_sync: wechat_core::MomentFeedReadSyncState::NotNeeded,
-            service_code: None,
         }
     );
 }
@@ -731,14 +730,27 @@ async fn moments_status_and_feed_read_validate_body_and_stay_idempotent() {
         })
     );
 
-    // Invalid body (upTo: 0 or unknown field) returns 400 invalid_moments_request.
-    for invalid in [json!({"upTo": 0}), json!({"extra": 1})] {
+    // Invalid body (upTo: 0, above 0x7fff_fffe, or unknown field) returns 400.
+    for invalid in [
+        json!({"upTo": 0}),
+        json!({"upTo": 0x7fff_ffff_u32}),
+        json!({"upTo": 4_000_000_000_u32}),
+        json!({"extra": 1}),
+    ] {
         let (status, body) = send(&app, "POST", "one/moments/read", None, Some(invalid)).await;
         assert_eq!((status, code(&body)), (400, "invalid_moments_request"));
     }
 
-    // Mark read with empty body clears indicator, emits one event, and stays idempotent.
-    let (status, body) = send(&app, "POST", "one/moments/read", None, None).await;
+    // A future client cutoff is clamped locally to the stored post's create_time,
+    // emits one event, and stays idempotent on repeat.
+    let (status, body) = send(
+        &app,
+        "POST",
+        "one/moments/read",
+        None,
+        Some(json!({"upTo": 1_790_090_000})),
+    )
+    .await;
     assert_eq!(status, 200, "{body}");
     let cleared: wechat_core::MomentFeedRead = serde_json::from_value(body).unwrap();
     assert_eq!(
@@ -747,7 +759,6 @@ async fn moments_status_and_feed_read_validate_body_and_stay_idempotent() {
             cleared: true,
             up_to: Some(1_790_000_500),
             remote_sync: wechat_core::MomentFeedReadSyncState::NotSupported,
-            service_code: None,
         }
     );
     let (status, body) = send(&app, "POST", "one/moments/read", None, None).await;

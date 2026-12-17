@@ -966,20 +966,27 @@ export const momentsScenes = [
       const world = await momentsWorld(sim);
       await sim.client.markMomentNoticesRead(ACCOUNT.id);
       await sim.client.markMomentsRead(ACCOUNT.id);
-      return world;
+      return {
+        ...world,
+        publishFriendPost: async () => {
+          await sim.advance(60);
+          const id = await sim.momentPost({
+            author: "sim_mei",
+            text: "Evening breeze along the bay — catching the last ferry home.",
+            notify: true,
+          });
+          await sim.momentFeedSettled(id);
+          return id;
+        },
+      };
     },
     target: () => ({ account: ACCOUNT.id }),
     ready: async ({ page, expect }) => {
       await expect(page.getByRole("heading", { name: "Moments" })).toBeVisible();
       await expect(page.getByText("Golden hour over the ridge before the fog rolled back in.", { exact: false })).toBeVisible();
     },
-    actions: async ({ page, expect, sim }) => {
-      await sim.advance(60);
-      await sim.momentPost({
-        author: "sim_mei",
-        text: "Evening breeze along the bay — catching the last ferry home.",
-        notify: true,
-      });
+    actions: async ({ page, expect, world }) => {
+      await world.publishFriendPost();
       const wakeup = page.getByRole("button", { name: "New posts available, refresh feed" });
       await expect(wakeup).toBeVisible();
       await expect(wakeup).toContainText("New posts");

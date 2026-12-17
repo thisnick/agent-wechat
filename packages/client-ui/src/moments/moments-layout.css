@@ -127,6 +127,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
   padding: 6px 14px 6px 8px;
   border-radius: 999px;
   background: var(--accent-soft);
@@ -135,6 +136,7 @@
   font-size: 13px;
   font-weight: 600;
   line-height: 1.25;
+  white-space: nowrap;
   box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 14%, transparent);
   transition: background 140ms ease, transform 140ms ease, box-shadow 140ms ease;
 }
@@ -164,16 +166,21 @@
 .moments-feed-wakeup-sep {
   opacity: 0.5;
   font-weight: 400;
+  flex-shrink: 0;
 }
 
 .moments-feed-wakeup-author {
   font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .moments-feed-wakeup-action {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
   margin-left: 2px;
   padding-left: 8px;
   border-left: 1px solid color-mix(in srgb, var(--accent-ink) 24%, transparent);

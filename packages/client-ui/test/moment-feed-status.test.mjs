@@ -47,7 +47,7 @@ test("hydrates from GET /moments/status, reacts to moment_feed.* events, and cle
     },
     async markMomentsRead(_account, request) {
       markReadCalls.push(request);
-      return { cleared: true, upTo: 1_790_000_500, remoteSync: "not_supported", serviceCode: null };
+      return { cleared: true, upTo: 1_790_000_500, remoteSync: "not_supported" };
     },
   };
 
@@ -149,7 +149,7 @@ test("buffers live moment_feed.updated while refresh is in flight and re-hydrate
       });
     },
     async markMomentsRead() {
-      return { cleared: false, upTo: null, remoteSync: "not_needed", serviceCode: null };
+      return { cleared: false, upTo: null, remoteSync: "not_needed" };
     },
   };
 
@@ -211,7 +211,7 @@ test("markRead does not falsely clear newer SSE posts, fences stale refresh, and
   const bus = makeEventBus();
   let resolveRefresh;
   let resolveMarkRead;
-  let markReadResponse = { cleared: false, upTo: null, remoteSync: "not_needed", serviceCode: null };
+  let markReadResponse = { cleared: false, upTo: null, remoteSync: "not_needed" };
   let refreshCount = 0;
   const client = {
     momentsStatus(_account, signal) {
@@ -258,7 +258,7 @@ test("markRead does not falsely clear newer SSE posts, fences stale refresh, and
 
   // Case B: markRead clearing post A (upTo=1000) does not clear a newer post B (createdAt=2000)
   // that arrived via SSE while POST /moments/read was in flight.
-  markReadResponse = { cleared: true, upTo: 1_000, remoteSync: "not_supported", serviceCode: null };
+  markReadResponse = { cleared: true, upTo: 1_000, remoteSync: "not_supported" };
   const markA = ctrl.markRead();
   bus.emit(
     makeEvent("moment_feed.updated", {
@@ -277,7 +277,7 @@ test("markRead does not falsely clear newer SSE posts, fences stale refresh, and
   // Case C: markRead fences a pre-existing in-flight refresh() while replaying buffered SSE events.
   const staleRefresh = ctrl.refresh();
   assert.equal(refreshCount, 1);
-  markReadResponse = { cleared: true, upTo: 2_000, remoteSync: "not_supported", serviceCode: null };
+  markReadResponse = { cleared: true, upTo: 2_000, remoteSync: "not_supported" };
   const markB = ctrl.markRead();
   bus.emit(
     makeEvent("moment_feed.updated", {

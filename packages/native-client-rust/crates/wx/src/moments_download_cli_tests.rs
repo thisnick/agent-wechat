@@ -84,7 +84,6 @@ impl Default for MockMomentsServer {
                 cleared: false,
                 up_to: None,
                 remote_sync: MomentFeedReadSyncState::NotNeeded,
-                service_code: None,
             },
             seen_feed_read_bodies: Arc::new(Mutex::new(Vec::new())),
             post_get_calls: Arc::new(AtomicUsize::new(0)),
@@ -1153,7 +1152,6 @@ async fn moments_status_and_feed_read_cli_commands_work_and_validate_up_to() {
             cleared: true,
             up_to: Some(1_790_000_500),
             remote_sync: MomentFeedReadSyncState::NotSupported,
-            service_code: None,
         },
         ..MockMomentsServer::default()
     };
@@ -1182,8 +1180,12 @@ async fn moments_status_and_feed_read_cli_commands_work_and_validate_up_to() {
         );
     }
 
-    let err = moments_cli::read_feed(&remote, Some(0)).await.unwrap_err();
-    assert_eq!(outcome::classify(&err).0, 2);
+    for bad in [0, 0x7fff_ffff, 4_000_000_000] {
+        let err = moments_cli::read_feed(&remote, Some(bad))
+            .await
+            .unwrap_err();
+        assert_eq!(outcome::classify(&err).0, 2);
+    }
 
     server.abort();
 }

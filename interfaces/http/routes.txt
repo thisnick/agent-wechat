@@ -145,7 +145,7 @@ request MomentCommentBody | object, rejects unknown fields | A comment to post o
 request MomentCommentBody.replyTo | string, nullable | Reply to this comment of the post, by the ID the post's comments give it. Replying to the comment of someone who is not a friend is refused.
 request MomentCommentBody.text | string, required | Comment text.
 request MomentFeedReadRequest | object, rejects unknown fields | Optional body for marking the Moments feed indicator read (`POST /v1/accounts/{a}/moments/read`).
-request MomentFeedReadRequest.upTo | integer, nullable, min 0, format uint32, default null | Positive read-through cutoff in Unix seconds; omit to mark the stored feed indicator read up to its latest post time.
+request MomentFeedReadRequest.upTo | integer, nullable, min 0, format uint32, default null | Positive read-through cutoff in Unix seconds (`1..=2147483646`), clamped locally to the stored feed indicator's post timestamp so a fast client clock cannot hide later posts; omit to mark up to the latest observed friend post time.
 request MomentMediaQuery | object, rejects unknown fields | Which file of a post's photo or video, or a Channels favorite's cover or video.
 request MomentMediaQuery.download | boolean, nullable, default null | When true or `1`, respond with `Content-Disposition: attachment` for saving to disk.
 request MomentMediaQuery.filename | string, nullable, default null | Optional safe attachment basename used when `download` is enabled.
@@ -1011,8 +1011,7 @@ response MomentDeletion.id | string, required | The deleted post's ID.
 response MomentDeletion.profileError | string, required, nullable | Why the profile could not be updated after WeChat deleted the post; null when it was. The next album read updates it.
 response MomentFeedRead | object | Result of marking the stored Moments feed indicator read (`POST /v1/accounts/{a}/moments/read`).
 response MomentFeedRead.cleared | boolean, required | Whether the stored feed indicator changed from unread to read.
-response MomentFeedRead.remoteSync | string, required, values not_needed|not_supported|accepted|rejected|failed | Whether other devices were notified.
-response MomentFeedRead.serviceCode | integer, required, nullable, format int32 | WeChat's `BaseResponse` status code when a remote notification received a service reply, or null otherwise.
+response MomentFeedRead.remoteSync | string, required, values not_needed|not_supported | Whether other devices were notified.
 response MomentFeedRead.upTo | integer, required, nullable, min 0, format uint32 | Stored read-through cutoff in Unix seconds, or null when no feed indicator is stored.
 response MomentNoticePage | object | A page of Moments notices, newest first.
 response MomentNoticePage.items | array of object, required | Notices, newest first.

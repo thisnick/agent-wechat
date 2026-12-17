@@ -3,6 +3,7 @@
 use crate::moments::coded;
 use crate::moments_types::{
     MomentFeedIndicator, MomentFeedRead, MomentFeedReadSyncState, MomentsStatus,
+    MAX_MOMENT_FEED_READ_UP_TO,
 };
 use crate::{Core, MomentFeedReadEvent, MomentFeedReadOrigin, MomentFeedUpdatedEvent};
 use anyhow::{Context, Result};
@@ -51,6 +52,11 @@ impl Core {
         account: &str,
         up_to: Option<u32>,
     ) -> Result<MomentFeedRead> {
+        if let Some(cutoff) = up_to {
+            if cutoff == 0 || cutoff > MAX_MOMENT_FEED_READ_UP_TO {
+                anyhow::bail!(wechat_error::codes::INVALID_MOMENTS_REQUEST);
+            }
+        }
         let store = self.store.clone();
         let account_check = account.to_owned();
         tokio::task::spawn_blocking(move || store.account(&account_check).map(|_| ()))
@@ -64,8 +70,27 @@ impl Core {
             let _fence = core.session_fence(&account)?;
             let options = core.write_options(&account, FEED_READ_INTENT)?;
             let (location, keys) = core.profile_location_keys(&account)?;
-            let applied =
-                wechat_profile::apply_moment_feed_read(&location, &keys, up_to, &options)?;
+            // Clamp an explicit local cutoff to the stored post's server
+            // create_time so a fast client clock cannot advance last_read_time
+            // into the future and hide subsequent friend posts.
+            let effective_up_to = match up_to {
+                Some(cutoff) => match core
+                    .profile_reader_owned(&account)?
+                    .moment_feed_indicator()?
+                {
+                    Some(indicator) if indicator.create_time > 0 => {
+                        Some(cutoff.min(indicator.create_time))
+                    }
+                    _ => Some(cutoff),
+                },
+                None => None,
+            };
+            let applied = wechat_profile::apply_moment_feed_read(
+                &location,
+                &keys,
+                effective_up_to,
+                &options,
+            )?;
             let stored_up_to = (applied.last_read_time > 0).then_some(applied.last_read_time);
             if applied.cleared {
                 core.store.append_event(
@@ -86,7 +111,6 @@ impl Core {
                 cleared: applied.cleared,
                 up_to: stored_up_to,
                 remote_sync,
-                service_code: None,
             })
         })
         .await

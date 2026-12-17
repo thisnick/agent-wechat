@@ -1155,7 +1155,6 @@ async fn friend_top_item_announces_moment_feed_updated_once_and_respects_read_st
             cleared: true,
             up_to: Some(1_790_000_500),
             remote_sync: crate::MomentFeedReadSyncState::NotSupported,
-            service_code: None,
         }
     );
     let repeat = core.mark_moments_read("one", None).await.unwrap();

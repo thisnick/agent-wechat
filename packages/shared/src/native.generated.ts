@@ -5816,7 +5816,7 @@ feed: MomentFeedIndicator | null,
  * Number of unread interaction notices in `SnsMessage_tmp3`.
  */
 unreadNoticeCount: number, };
-export type MomentFeedReadSyncState = "not_needed" | "not_supported" | "accepted" | "rejected" | "failed";
+export type MomentFeedReadSyncState = "not_needed" | "not_supported";
 export type MomentFeedRead = {
 /**
  * Whether the stored feed indicator changed from unread to read.
@@ -5830,12 +5830,7 @@ upTo: number | null,
 /**
  * Whether other devices were notified.
  */
-remoteSync: MomentFeedReadSyncState,
-/**
- * WeChat's `BaseResponse` status code when a remote notification received
- * a service reply, or null otherwise.
- */
-serviceCode: number | null, };
+remoteSync: MomentFeedReadSyncState, };
 export type MomentCommentResult = {
 /**
  * The post's ID, written in decimal.
@@ -5882,8 +5877,10 @@ limit?: number,
 unread?: boolean, };
 export type MomentFeedReadRequest = {
 /**
- * Positive read-through cutoff in Unix seconds; omit to mark the stored
- * feed indicator read up to its latest post time.
+ * Positive read-through cutoff in Unix seconds (`1..=2147483646`),
+ * clamped locally to the stored feed indicator's post timestamp so a fast
+ * client clock cannot hide later posts; omit to mark up to the latest
+ * observed friend post time.
  */
 upTo?: number, };
 export type MomentCommentBody = {

@@ -470,11 +470,11 @@ pub(crate) async fn status(r: &Remote) -> Result<Value> {
 }
 
 pub(crate) async fn read_feed(r: &Remote, up_to: Option<u32>) -> Result<Value> {
-    if up_to == Some(0) {
+    if up_to.is_some_and(|cutoff| cutoff == 0 || cutoff > wechat_core::MAX_MOMENT_FEED_READ_UP_TO) {
         return Err(outcome::failure(
             2,
             "invalid_configuration_or_input",
-            "--up-to must be a positive Unix timestamp in seconds",
+            "--up-to must be a Unix timestamp in seconds between 1 and 2147483646",
         ));
     }
     let body = up_to.map(|value| json!({"upTo": value}));

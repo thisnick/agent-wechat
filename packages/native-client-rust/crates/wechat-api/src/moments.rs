@@ -518,8 +518,10 @@ pub(crate) struct MomentCommentOperation {
 #[derive(Default, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct MomentFeedReadRequest {
-    /// Positive read-through cutoff in Unix seconds; omit to mark the stored
-    /// feed indicator read up to its latest post time.
+    /// Positive read-through cutoff in Unix seconds (`1..=2147483646`),
+    /// clamped locally to the stored feed indicator's post timestamp so a fast
+    /// client clock cannot hide later posts; omit to mark up to the latest
+    /// observed friend post time.
     #[serde(default)]
     #[ts(optional)]
     up_to: Option<u32>,
@@ -558,7 +560,10 @@ async fn read_feed(
     c.require(Some(&a), "read-state")?;
     let input = MomentFeedReadRequest::from_body(&body)
         .map_err(|_| anyhow::Error::from(wechat_error::codes::INVALID_MOMENTS_REQUEST))?;
-    if input.up_to == Some(0) {
+    if input
+        .up_to
+        .is_some_and(|cutoff| cutoff == 0 || cutoff > wechat_core::MAX_MOMENT_FEED_READ_UP_TO)
+    {
         return Err(anyhow::Error::from(wechat_error::codes::INVALID_MOMENTS_REQUEST).into());
     }
     Ok(Json(

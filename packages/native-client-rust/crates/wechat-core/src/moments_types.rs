@@ -418,6 +418,10 @@ pub struct MomentsStatus {
     pub unread_notice_count: usize,
 }
 
+/// Maximum valid Unix-second read-through cutoff for Moments feed reads,
+/// matching the official client's `MomentsTimelineStatus` upper bound.
+pub const MAX_MOMENT_FEED_READ_UP_TO: u32 = 0x7fff_fffe;
+
 /// Outcome of cross-device notification after marking the Moments feed
 /// indicator read (`POST /v1/accounts/{a}/moments/read`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -428,12 +432,6 @@ pub enum MomentFeedReadSyncState {
     /// Outbound cross-device `MomentsTimelineStatus` notification is not sent
     /// by this build; the local profile was updated.
     NotSupported,
-    /// WeChat accepted the outbound notification.
-    Accepted,
-    /// WeChat rejected the outbound notification (see `serviceCode`).
-    Rejected,
-    /// Sending the outbound notification failed in transport.
-    Failed,
 }
 
 /// Result of marking the stored Moments feed indicator read
@@ -448,9 +446,6 @@ pub struct MomentFeedRead {
     pub up_to: Option<u32>,
     /// Whether other devices were notified.
     pub remote_sync: MomentFeedReadSyncState,
-    /// WeChat's `BaseResponse` status code when a remote notification received
-    /// a service reply, or null otherwise.
-    pub service_code: Option<i32>,
 }
 
 /// The `result` of a `moment_comment` operation.
