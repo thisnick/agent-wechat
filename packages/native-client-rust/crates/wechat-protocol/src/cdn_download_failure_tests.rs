@@ -540,3 +540,303 @@ fn range_zero_failure_leaves_established_server_selected_unset() {
     assert_eq!(f.established_server_selected, None);
     assert_eq!(f.reply_server_selected, Some(true));
 }
+
+fn delayed_selection_download(
+    raw: &[u8],
+    change: impl Fn(usize, &mut CdnFields) + Send,
+) -> Result<DownloadedMedia> {
+    normal_selection_download(raw, false, false, Some(80_000), change)
+}
+
+fn normal_selection_download(
+    raw: &[u8],
+    bound: bool,
+    strict: bool,
+    expected_bytes: Option<u64>,
+    change: impl Fn(usize, &mut CdnFields) + Send,
+) -> Result<DownloadedMedia> {
+    let (mut descriptor, _, _, _) = make_selected_video_fixture(1, 80_000);
+    descriptor.expected_bytes = expected_bytes;
+    if bound {
+        descriptor.expected_md5 = Some("1".repeat(32));
+    }
+    descriptor.strict_size = strict;
+    let plan = descriptor.clone();
+    let ciphertext = ecb_encrypt(raw, &descriptor.aes_key)?;
+    let digest = hex::encode(md5(raw));
+    let http = ScriptHttp::new(move |request: &HttpRequest| {
+        let fields = unpack_cdn(&request.body)?;
+        let start = integer(&fields, "rangestart")? as usize;
+        let mut reply = build_selected_reply(&fields, &descriptor, &ciphertext, &digest, Some(9));
+        put(&mut reply, "rawfilesize", raw.len());
+        put(&mut reply, "rsppicformat", 0);
+        if start == 0 {
+            reply.remove("istrans");
+            reply.remove("videoformat");
+        }
+        change(start, &mut reply);
+        Ok(ok_cdn_response(&reply))
+    });
+    block_on(test_client().download_async(&plan, &http, &test_clock()))
+}
+
+#[test]
+fn delayed_selection_verifies_the_entire_plaintext() {
+    let (_, raw, _, _) = make_selected_video_fixture(150_000, 80_000);
+    for omit_initial_metadata in [false, true] {
+        let download = delayed_selection_download(&raw, |start, reply| {
+            if start == 0 && omit_initial_metadata {
+                for key in ["rawfilemd5", "rawfilesize", "substituteftype"] {
+                    reply.remove(key);
+                }
+                put(reply, "istrans", 0);
+                put(reply, "videoformat", 0);
+            }
+        })
+        .unwrap();
+        assert_eq!(download.bytes, raw);
+        assert_eq!(download.md5, hex::encode(md5(&raw)));
+        assert_eq!(download.substituted_filetype, Some(9));
+        assert_eq!(download.advertised_size_matches, Some(false));
+    }
+}
+
+#[test]
+fn delayed_selection_rejects_invalid_or_conflicting_metadata() {
+    let (_, raw, _, _) = make_selected_video_fixture(150_000, 80_000);
+    for case in 0..16 {
+        let result = delayed_selection_download(&raw, |start, reply| match (case, start) {
+            (0, 0) => put(reply, "istrans", 42),
+            (1, 0) => put(reply, "rawfilemd5", "00000000000000000000000000000000"),
+            (2, 0) => put(reply, "rawfilesize", 140_000),
+            (3, 0) => put(reply, "substituteftype", 4),
+            (4, 0) => put(reply, "isretry", 1),
+            (5, 65_536) => {
+                reply.remove("rawfilemd5");
+            }
+            (6, 65_536) => put(reply, "totalsize", 160_000),
+            (7, 65_536) => put(reply, "rangestart", 65_535),
+            (8, 131_072) => put(reply, "istrans", 0),
+            (9, 0) => put(reply, "videoformat", "bad"),
+            (10, 0) => put(reply, "rawfilemd5", "bad"),
+            (11, 0) => {
+                reply.remove("rawfilemd5");
+                reply.get_mut("filedata").unwrap()[7] ^= 1;
+            }
+            (12, 65_536) => put(reply, "istrans", 0),
+            (13, 0) => put(reply, "ver", 2),
+            (14, 0) => {
+                put(reply, "istrans", 13);
+                put(reply, "videoformat", 0);
+            }
+            (15, 0) => {
+                put(reply, "istrans", 12);
+                put(reply, "videoformat", 1);
+                put(reply, "substituteftype", 0);
+            }
+            _ => {}
+        });
+        assert!(result.is_err(), "accepted invalid case {case}");
+        if case == 11 {
+            let err = result.err().unwrap();
+            assert!(
+                format!("{err:#}").contains("video response checksum mismatch"),
+                "{err:#}"
+            );
+        }
+    }
+}
+
+// Synthetic 64 KiB chunks mirroring live WeChat CDN traces where a type-9
+// normal video alternates `istrans=12` and `istrans=13` with a stable digest.
+#[test]
+fn type9_video_controls_across_ranges() {
+    let (_, raw, _, _) = make_selected_video_fixture(1_110_007, 80_000);
+    for (first, expected_bytes) in [
+        (Some(12), Some(80_000)),
+        (Some(13), Some(80_000)),
+        (None, Some(80_000)),
+        (Some(12), None),
+    ] {
+        let out = normal_selection_download(&raw, false, false, expected_bytes, |start, reply| {
+            let control = match start {
+                0 => first,
+                524_288 | 589_824 | 983_040 => Some(12),
+                _ => Some(13),
+            };
+            if let Some(value) = control {
+                put(reply, "istrans", value);
+                put(reply, "videoformat", 1);
+            }
+        })
+        .unwrap_or_else(|e| {
+            let f = CdnDownloadFailure::find(&e).unwrap();
+            panic!(
+                "first {first:?}: {:?} at {} (istrans {:?})",
+                f.cause, f.position, f.istrans
+            )
+        });
+        assert_eq!(out.bytes, raw);
+        assert_eq!(out.md5, hex::encode(md5(&raw)));
+        assert_eq!(out.substituted_filetype, Some(9));
+        assert_eq!(out.advertised_size_matches, expected_bytes.map(|_| false));
+    }
+}
+
+#[test]
+fn type9_video_alternate_control_still_requires_consistent_data() {
+    let (_, raw, _, _) = make_selected_video_fixture(730_099, 80_000);
+    for fault in [
+        "digest",
+        "no_digest",
+        "size",
+        "control",
+        "filetype",
+        "format",
+        "sequence",
+        "payload",
+        "version",
+        "bounds",
+        "unknown",
+    ] {
+        let result = delayed_selection_download(&raw, |start, reply| {
+            put(reply, "videoformat", 1);
+            put(reply, "istrans", if start == 524_288 { 12 } else { 13 });
+            if start != 524_288 {
+                return;
+            }
+            match fault {
+                "digest" => put(reply, "rawfilemd5", "00000000000000000000000000000000"),
+                "no_digest" => {
+                    reply.remove("rawfilemd5");
+                }
+                "size" => put(reply, "rawfilesize", 750_000),
+                "control" => put(reply, "isoverload", 1),
+                "filetype" => put(reply, "substituteftype", 4),
+                "format" => put(reply, "videoformat", 0),
+                "sequence" => put(reply, "seq", 1),
+                "payload" => reply.get_mut("filedata").unwrap()[99] ^= 1,
+                "version" => put(reply, "ver", 1),
+                "bounds" => put(reply, "rangeend", 600_000),
+                "unknown" => put(reply, "istrans", 14),
+                _ => unreachable!(),
+            }
+        });
+        assert!(result.is_err(), "accepted {fault}");
+    }
+}
+
+// Standalone type-43 normal videos carry an advertised MD5 alongside `strict_size=false`.
+// `istrans=12` with explicit type 9, format 1, ver 0, and a verified `rawfilemd5`
+// is accepted across single-chunk, all-12, and alternating 12/13 transfers.
+#[test]
+fn normal_message_video_accepts_type9_istrans_12_and_alternating_12_13() {
+    let (_, raw, _, _) = make_selected_video_fixture(650_001, 80_000);
+    for mode in ["12_then_13", "13_then_12", "all_12"] {
+        let out = normal_selection_download(&raw, true, false, Some(80_000), |start, reply| {
+            let control = match (mode, start) {
+                ("all_12", _) => 12,
+                ("12_then_13", 0 | 524_288) => 12,
+                ("13_then_12", 524_288) => 12,
+                _ => 13,
+            };
+            put(reply, "istrans", control);
+            put(reply, "videoformat", 1);
+        })
+        .unwrap_or_else(|e| panic!("mode {mode} failed: {e:#}"));
+        assert_eq!(out.bytes, raw);
+        assert_eq!(out.md5, hex::encode(md5(&raw)));
+        assert_eq!(out.substituted_filetype, Some(9));
+        assert_eq!(out.advertised_size_matches, Some(false));
+    }
+
+    // Short single-chunk (<= 64 KiB) normal type-43 video with `istrans=12`.
+    let (_, short_raw, _, _) = make_selected_video_fixture(32_000, 28_000);
+    let short = normal_selection_download(&short_raw, true, false, Some(28_000), |_, reply| {
+        put(reply, "istrans", 12);
+        put(reply, "videoformat", 1);
+    })
+    .unwrap();
+    assert_eq!(short.bytes, short_raw);
+    assert_eq!(short.md5, hex::encode(md5(&short_raw)));
+    assert_eq!(short.substituted_filetype, Some(9));
+}
+
+#[test]
+fn normal_message_video_rejects_invalid_or_strict_istrans_12() {
+    let (_, raw, _, _) = make_selected_video_fixture(650_001, 80_000);
+    for fault in [
+        "strict",
+        "zero_expected_bytes",
+        "corrupt",
+        "changed",
+        "missing",
+        "wrong_type",
+        "wrong_format",
+        "wrong_version",
+        "first_missing",
+        "unmarked",
+        "first_shape",
+        "bad_range",
+    ] {
+        let expected_bytes = if fault == "zero_expected_bytes" {
+            Some(0)
+        } else {
+            Some(80_000)
+        };
+        let out = normal_selection_download(
+            &raw,
+            true,
+            fault == "strict",
+            expected_bytes,
+            |start, reply| {
+                put(
+                    reply,
+                    "istrans",
+                    if start == 0 || start == 524_288 {
+                        12
+                    } else {
+                        13
+                    },
+                );
+                put(reply, "videoformat", 1);
+                match (fault, start) {
+                    ("corrupt", 524_288) => reply.get_mut("filedata").unwrap()[19] ^= 1,
+                    ("changed", 524_288) => {
+                        put(reply, "rawfilemd5", "11111111111111111111111111111111")
+                    }
+                    ("missing", 524_288) | ("first_missing", 0) => {
+                        reply.remove("rawfilemd5");
+                    }
+                    ("wrong_type", 524_288) => put(reply, "substituteftype", 4),
+                    ("wrong_format", 524_288) => put(reply, "videoformat", 0),
+                    ("wrong_version", 524_288) => put(reply, "ver", 1),
+                    ("unmarked", 0) => {
+                        reply.remove("istrans");
+                    }
+                    ("first_shape", 0) => put(reply, "substituteftype", 0),
+                    ("bad_range", 524_288) => put(reply, "rangestart", 524_287),
+                    _ => {}
+                }
+            },
+        );
+        assert!(out.is_err(), "accepted {fault}");
+    }
+
+    // Large (> 25 MiB) video transfers remain strict_transfer and reject `istrans=12`.
+    let (mut large_desc, _, _, _) =
+        make_selected_video_fixture(1, MAX_CDN_TRANSFER_BYTES as u64 + 16);
+    large_desc.expected_md5 = Some("1".repeat(32));
+    large_desc.strict_size = false;
+    let state = DownloadState::new(&large_desc, DownloadRoute::Standard, None).unwrap();
+    let mut reply = CdnFields::new();
+    put(&mut reply, "istrans", 12);
+    put(&mut reply, "substituteftype", 9);
+    put(&mut reply, "videoformat", 1);
+    put(&mut reply, "ver", 0);
+    reply.insert("rawfilemd5".into(), "2".repeat(32).into_bytes());
+    let checked = state
+        .validate_video_selection_reply(&reply, 512 * 1024 - 1)
+        .unwrap();
+    assert!(!checked.server_selected);
+}

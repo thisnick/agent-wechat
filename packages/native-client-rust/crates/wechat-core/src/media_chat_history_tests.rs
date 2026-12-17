@@ -1,4 +1,4 @@
-use super::super::concurrency_tests::{fixture, release, wait_for_job};
+use super::super::concurrency_tests::{channels_mp4, fixture, release, wait_for_job};
 use super::*;
 
 const KEY: &str = "0123456789abcdef0123456789abcdef";
@@ -12,8 +12,13 @@ fn escape(value: &str) -> String {
 }
 
 /// Store one received chat history in the fixture profile and return its message ID. Item 0 is
-/// an image with a thumbnail, item 1 text, item 2 a history whose item `2_0` is a file.
+/// an image with a thumbnail, item 1 text, item 2 a history whose item `2_0` is a file, and item 3
+/// a video.
 fn insert_chat_history(tmp: &tempfile::TempDir) -> String {
+    insert_video_fixture(tmp, false)
+}
+
+fn insert_video_fixture(tmp: &tempfile::TempDir, direct: bool) -> String {
     use md5::Digest;
     let db = rusqlite::Connection::open(tmp.path().join("account/db_storage/message/message_0.db"))
         .unwrap();
@@ -36,6 +41,7 @@ fn insert_chat_history(tmp: &tempfile::TempDir) -> String {
          <cdndatakey>{KEY}</cdndatakey><cdnthumburl>synthetic-thumb</cdnthumburl><cdnthumbkey>{KEY}</cdnthumbkey></dataitem>\
          <dataitem datatype=\"1\"><datadesc>see these</datadesc><sourcename>Alice</sourcename></dataitem>\
          <dataitem datatype=\"17\"><datatitle>Team</datatitle><recordxml>{}</recordxml></dataitem>\
+         <dataitem datatype=\"4\"><cdndataurl>synthetic-normal</cdndataurl><cdndatakey>{KEY}</cdndatakey><datasize>82000</datasize></dataitem>\
          </datalist></recordinfo>",
         escape(&inner)
     );
@@ -43,9 +49,19 @@ fn insert_chat_history(tmp: &tempfile::TempDir) -> String {
         "<msg><appmsg><title>Chat history</title><type>19</type><recorditem>{}</recorditem></appmsg></msg>",
         escape(&record)
     );
+    let (kind, content) = if direct {
+        (
+            43_i64,
+            format!(
+                r#"<msg><videomsg cdnvideourl="synthetic-normal" aeskey="{KEY}" length="82000" md5="11111111111111111111111111111111" playlength="1"/></msg>"#
+            ),
+        )
+    } else {
+        ((19i64 << 32) | 49, xml)
+    };
     db.execute(
         &format!("INSERT INTO {table} VALUES(1,7,?1,1,1,?2,'',0,0)"),
-        rusqlite::params![(19i64 << 32) | 49, xml],
+        rusqlite::params![kind, content],
     )
     .unwrap();
     crate::message_id(&wechat_profile::SourceMessageId {
@@ -395,4 +411,325 @@ fn wecom_items_download_from_their_https_addresses() {
     let off_host = content.replace("wwfile.work.weixin.qq.com", "files.example.com");
     let (item, media) = crate::chat_history::item_media(&off_host, "0").unwrap();
     assert!(discovery::chat_history_item_media(&item, &media).is_err());
+}
+
+fn selection_failure(at: u64) -> serde_json::Value {
+    let first = at == 65_536;
+    json!({"cdnDownloadFailure":{
+        "cause":"video_selection_changed",
+        "position":at,
+        "hasResponseDigest":true,
+        "establishedServerSelected":!first,
+        "replyServerSelected":first,
+        "istrans":if first {13} else {12},
+        "videoformat":1,
+        "ver":0,
+        "substituteftype":9
+    }})
+}
+
+fn seed_failed_video_job(
+    core: &Core,
+    asset: &MediaAsset,
+    job_id: &str,
+    key: &str,
+    error_code: &str,
+    completed_bytes: u64,
+    result: Option<serde_json::Value>,
+) -> MediaJobRecord {
+    let (mut row, created) = core
+        .store
+        .create_media_job(
+            "one",
+            job_id,
+            key,
+            &digest(asset.id.as_bytes()),
+            "download",
+            &json!({"assetId": asset.id, "completedBytes": completed_bytes}),
+            b"",
+        )
+        .unwrap();
+    assert!(created);
+    row.state = "failed".into();
+    row.phase = "downloading".into();
+    row.retryable = false;
+    row.error_code = Some(error_code.into());
+    if let Some(res) = result {
+        row.data["result"] = res;
+    }
+    let saved = core.store.save_media_job("one", &row).unwrap();
+    let mut failed = asset.clone();
+    failed.state = "failed".into();
+    failed.reason = Some(error_code.into());
+    failed.retryable = false;
+    failed.job_id = Some(saved.id.clone());
+    core.store
+        .save_media_asset(
+            "one",
+            &asset.id,
+            &serde_json::to_value(failed).unwrap(),
+            None,
+        )
+        .unwrap();
+    saved
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_forwarded_video_renews_on_explicit_request() {
+    check_explicit_video_renewal(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_message_video_renews_on_explicit_request_not_automatic() {
+    check_explicit_video_renewal(true).await;
+}
+
+async fn check_explicit_video_renewal(direct: bool) {
+    for (code, with_asset_id, prior_stop) in [
+        ("media_processing_failed", false, None),
+        ("media_processing_failed", true, None),
+        ("media_integrity_failed", true, None),
+        ("media_integrity_failed", false, Some(524_288)),
+    ] {
+        let (tmp, core, upstream, received) = fixture();
+        let message = insert_video_fixture(&tmp, direct);
+        let asset = if direct {
+            core.media_assets("one", &message)
+        } else {
+            core.chat_history_item_assets("one", &message, "3")
+        }
+        .unwrap()
+        .remove(0);
+        assert_eq!(asset.kind, MediaKind::Video);
+
+        let key = format!("download:{}", asset.id);
+        let old = seed_failed_video_job(
+            &core,
+            &asset,
+            "job_old",
+            &key,
+            code,
+            65_536,
+            (code == "media_integrity_failed").then(|| selection_failure(65_536)),
+        );
+        let latest = if let Some(stop) = prior_stop {
+            seed_failed_video_job(
+                &core,
+                &asset,
+                "job_prior_replacement",
+                &format!("{key}:after:{}", old.id),
+                "media_integrity_failed",
+                stop,
+                Some(selection_failure(stop)),
+            )
+        } else {
+            old.clone()
+        };
+
+        // The asset reports retryable via renewal while the historical job stays non-retryable.
+        let reported = core.media_asset("one", &asset.id).unwrap();
+        assert_eq!(reported.state, "failed");
+        assert!(reported.retryable);
+        assert!(!core.store.media_job("one", &latest.id).unwrap().retryable);
+
+        let bytes = channels_mp4(7);
+        *upstream.video_reply.lock().unwrap() = Some(bytes.clone());
+
+        // Automatic background admission never renews a failed video job, and
+        // deduplicates onto the current tail of any existing renewal chain.
+        let auto_req = MediaTransferRequest {
+            message_id: message.clone(),
+            asset_id: Some(asset.id.clone()),
+            quality: MediaVariant::Normal,
+        };
+        assert_eq!(
+            core.start_automatic_media_transfer("one", auto_req)
+                .unwrap()
+                .id,
+            latest.id
+        );
+
+        let renew = || {
+            let req = MediaTransferRequest {
+                message_id: message.clone(),
+                asset_id: with_asset_id.then(|| asset.id.clone()),
+                quality: MediaVariant::Normal,
+            };
+            if direct {
+                core.start_media_transfer("one", req).unwrap()
+            } else {
+                core.start_chat_history_item_transfer("one", "3", req)
+                    .unwrap()
+            }
+        };
+        let next = renew();
+        assert_ne!(next.id, old.id);
+        assert_ne!(next.id, latest.id);
+        assert_eq!(
+            received.recv_timeout(Duration::from_secs(5)).unwrap(),
+            "synthetic-normal"
+        );
+        // Repeating while in flight deduplicates onto the renewed job.
+        assert_eq!(renew().id, next.id);
+        release(&upstream);
+        assert_eq!(wait_for_job(&core, &next.id).await, "available");
+        assert_eq!(core.media_content("one", &asset.id).unwrap().bytes, bytes);
+        let done = core.media_asset("one", &asset.id).unwrap();
+        assert_eq!(done.state, "available");
+        assert!(!done.retryable);
+        // Repeating after completion reuses the renewed job.
+        assert_eq!(renew().id, next.id);
+        // Previous failed jobs remain preserved in the store.
+        assert_eq!(
+            core.store.media_job("one", &old.id).unwrap().state,
+            "failed"
+        );
+        assert_eq!(
+            core.store.media_job("one", &latest.id).unwrap().state,
+            "failed"
+        );
+        assert_eq!(*upstream.qualities.lock().unwrap(), [MediaQuality::Video]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn video_renewal_respects_service_rejections_and_terminal_states() {
+    for direct in [false, true] {
+        let (tmp, core, _upstream, _received) = fixture();
+        let message = insert_video_fixture(&tmp, direct);
+        let asset = if direct {
+            core.media_assets("one", &message)
+        } else {
+            core.chat_history_item_assets("one", &message, "3")
+        }
+        .unwrap()
+        .remove(0);
+
+        // 1. A recorded upstream service rejection stays non-renewable and non-retryable.
+        let rejected = seed_failed_video_job(
+            &core,
+            &asset,
+            "job_service_rejected",
+            &format!("download:{}", asset.id),
+            "media_processing_failed",
+            0,
+            Some(json!({"serviceStage": "download", "serviceCode": -5103059})),
+        );
+        let reported = core.media_asset("one", &asset.id).unwrap();
+        assert_eq!(reported.state, "failed");
+        assert!(!reported.retryable);
+        let req = MediaTransferRequest {
+            message_id: message.clone(),
+            asset_id: Some(asset.id.clone()),
+            quality: MediaVariant::Normal,
+        };
+        let returned = if direct {
+            core.start_media_transfer("one", req).unwrap()
+        } else {
+            core.start_chat_history_item_transfer("one", "3", req)
+                .unwrap()
+        };
+        assert_eq!(returned.id, rejected.id);
+    }
+
+    // 2. Unit coverage of every non-renewable video job shape.
+    let (_tmp, core, _upstream, _received) = fixture();
+    let (mut row, _) = core
+        .store
+        .create_media_job(
+            "one",
+            "job_test",
+            "download:video",
+            &digest(b"video"),
+            "download",
+            &json!({"assetId": "video", "completedBytes": 65_536}),
+            b"",
+        )
+        .unwrap();
+    row.phase = "downloading".into();
+    row.state = "failed".into();
+    row.error_code = Some("media_processing_failed".into());
+    assert!(renewal::renewable_failed_video_job(&row, "video"));
+    assert!(!renewal::renewable_failed_video_job(&row, "other"));
+
+    for mutate in [
+        (|r: &mut MediaJobRecord| r.cancel_requested = true) as fn(&mut MediaJobRecord),
+        |r| r.state = "cancelled".into(),
+        |r| r.state = "expired".into(),
+        |r| r.state = "unsupported".into(),
+        |r| r.state = "running".into(),
+        |r| r.state = "available".into(),
+        |r| r.kind = "send".into(),
+        |r| r.error_code = Some("media_service_rejected".into()),
+        |r| r.error_code = Some("media_expired".into()),
+        |r| r.error_code = Some("media_metadata_invalid".into()),
+        |r| r.error_code = Some("media_source_changed".into()),
+        |r| r.error_code = Some("message_recalled".into()),
+        |r| r.error_code = Some("tp_media_source_not_allowed".into()),
+        |r| r.error_code = Some("unsupported_media".into()),
+        |r| r.error_code = Some("media_range_unsupported".into()),
+        |r| r.data["result"] = json!({"serviceStage": "download"}),
+        |r| r.data["result"] = json!({"serviceCode": -5103059}),
+        |r| r.data["result"] = json!({"serviceStage": "http", "serviceCode": 404}),
+    ] {
+        let mut copy = row.clone();
+        mutate(&mut copy);
+        assert!(!renewal::renewable_failed_video_job(&copy, "video"));
+    }
+
+    // 3. Transient HTTP (408/429/5xx) and session-expired auth (-13) diagnostics
+    // remain renewable (including when stale from an earlier retry attempt).
+    for (error_code, result) in [
+        (
+            "transport_unavailable",
+            json!({"serviceStage": "http", "serviceCode": 503}),
+        ),
+        (
+            "transport_unavailable",
+            json!({"serviceStage": "http", "serviceCode": 429}),
+        ),
+        (
+            "auth_required",
+            json!({"serviceStage": "bootstrap", "serviceCode": -13}),
+        ),
+        (
+            "media_integrity_failed",
+            json!({"serviceStage": "http", "serviceCode": 503}),
+        ),
+    ] {
+        let mut copy = row.clone();
+        copy.error_code = Some(error_code.into());
+        copy.data["result"] = result;
+        assert!(
+            renewal::renewable_failed_video_job(&copy, "video"),
+            "expected transient {error_code} to remain renewable"
+        );
+    }
+
+    // 4. A video whose failed job row was pruned by retention still reports
+    // retryable for local failures and stays non-retryable for permanent codes.
+    let (tmp, core, _upstream, _received) = fixture();
+    let message = insert_video_fixture(&tmp, true);
+    let asset = core.media_assets("one", &message).unwrap().remove(0);
+    for (reason, expected_retryable) in [
+        ("media_processing_failed", true),
+        ("media_service_rejected", false),
+        ("media_metadata_invalid", false),
+    ] {
+        let mut failed = asset.clone();
+        failed.state = "failed".into();
+        failed.reason = Some(reason.into());
+        failed.retryable = false;
+        failed.job_id = Some("job_pruned_by_retention".into());
+        core.store
+            .save_media_asset(
+                "one",
+                &asset.id,
+                &serde_json::to_value(failed).unwrap(),
+                None,
+            )
+            .unwrap();
+        let reported = core.media_asset("one", &asset.id).unwrap();
+        assert_eq!(reported.retryable, expected_retryable, "reason={reason}");
+    }
 }

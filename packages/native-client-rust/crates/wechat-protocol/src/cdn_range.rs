@@ -220,16 +220,8 @@ fn parse_media_reply_meta(
     spec: &MediaRangeSpec,
     reply: &CdnFields,
 ) -> Result<ParsedCdnMeta> {
-    let response_digest = reply
-        .get("rawfilemd5")
-        .and_then(|v| std::str::from_utf8(v).ok())
-        .filter(|v| v.len() == 32 && v.bytes().all(|b| b.is_ascii_hexdigit()))
-        .map(|v| v.to_ascii_lowercase());
-    let server_selected = descriptor.quality == MediaQuality::Video
-        && !descriptor.strict_size
-        && matches!(integer(reply, "istrans").ok(), Some(13 | 999))
-        && integer(reply, "videoformat").ok() == Some(1)
-        && integer(reply, "ver").ok() == Some(0);
+    let response_digest = parse_response_digest(reply);
+    let server_selected = is_server_selected_video_reply(descriptor, spec.strict_transfer, reply);
     let mut raw_file_size = None;
     if server_selected {
         ensure!(response_digest.is_some(), "media_integrity_failed");
@@ -377,7 +369,28 @@ pub(super) fn validate_requested_range(
     Ok(())
 }
 
-fn check_meta_consistency(probe: &CdnRangeProbe, meta: &ParsedCdnMeta) -> Result<()> {
+fn check_meta_consistency(
+    descriptor: &MediaDescriptor,
+    spec: &MediaRangeSpec,
+    probe: &CdnRangeProbe,
+    meta: &ParsedCdnMeta,
+) -> Result<()> {
+    if !probe.server_selected
+        && meta.server_selected
+        && allows_normal_type9_selection(descriptor, spec.strict_transfer)
+        && descriptor.expected_md5.is_none()
+        && meta.substituted_filetype == Some(9)
+    {
+        return Err(RangeUnsupported::new(
+            "delayed type-9 video selection requires full verified download",
+        )
+        .into());
+    }
+    ensure!(
+        meta.raw_file_size
+            .is_none_or(|raw| raw == probe.total_plaintext_bytes),
+        "Invalid video response size"
+    );
     ensure!(
         probe.server_selected == meta.server_selected
             && meta
@@ -450,7 +463,7 @@ impl CdnClient {
                 RANGE_HEAD_PROBE_BYTES - 1,
             )
             .await?;
-        let meta = parse_media_reply_meta(descriptor, &spec, &reply0)?;
+        let mut meta = parse_media_reply_meta(descriptor, &spec, &reply0)?;
         let (total_cipher, data0) = check_cdn_chunk_bounds(
             &reply0,
             seq0,
@@ -468,6 +481,11 @@ impl CdnClient {
 
         let (total_plain, head_bytes) = if data0.len() as u64 == total_cipher {
             let plain = aes_128_ecb_decrypt(&descriptor.aes_key, data0)?;
+            ensure!(
+                meta.raw_file_size
+                    .is_none_or(|raw| raw == plain.len() as u64),
+                "Invalid video response size"
+            );
             (plain.len() as u64, plain)
         } else {
             let head = aes_128_ecb_decrypt_no_pad(&descriptor.aes_key, data0)?.to_vec();
@@ -489,6 +507,17 @@ impl CdnClient {
                     )
                     .await?;
                 let meta1 = parse_media_reply_meta(descriptor, &spec, &reply1)?;
+                if !meta.server_selected
+                    && meta1.server_selected
+                    && allows_normal_type9_selection(descriptor, spec.strict_transfer)
+                    && descriptor.expected_md5.is_none()
+                    && meta1.substituted_filetype == Some(9)
+                {
+                    return Err(RangeUnsupported::new(
+                        "delayed type-9 video selection requires full verified download",
+                    )
+                    .into());
+                }
                 ensure!(
                     meta1.server_selected == meta.server_selected
                         && meta1
@@ -500,6 +529,9 @@ impl CdnClient {
                             .is_none_or(|v| meta.server_md5.as_deref().is_none_or(|p| p == v)),
                     "CDN representation changed during transfer"
                 );
+                meta.substituted_filetype =
+                    meta.substituted_filetype.or(meta1.substituted_filetype);
+                meta.server_md5 = meta.server_md5.or(meta1.server_md5);
                 let (_, eof_ct) = check_cdn_chunk_bounds(
                     &reply1,
                     seq1,
@@ -510,7 +542,12 @@ impl CdnClient {
                     spec.strict_transfer,
                 )?;
                 let unpadded = aes_128_ecb_decrypt(&descriptor.aes_key, eof_ct)?;
-                eof_start + unpadded.len() as u64
+                let total_plain = eof_start + unpadded.len() as u64;
+                ensure!(
+                    meta1.raw_file_size.is_none_or(|raw| raw == total_plain),
+                    "Invalid video response size"
+                );
+                total_plain
             };
             (total_plain, head)
         };
@@ -581,7 +618,7 @@ impl CdnClient {
             |seq, s, e| Ok(spec.build_fields(&self.config, descriptor, seq, s, e)),
             |reply| {
                 let meta = parse_media_reply_meta(descriptor, &spec, reply)?;
-                check_meta_consistency(probe, &meta)
+                check_meta_consistency(descriptor, &spec, probe, &meta)
             },
         )
         .await

@@ -278,7 +278,7 @@ impl Core {
         self.authorize_media_record(account, &self.store.media_asset(account, &id)?)?;
         asset.advertised_byte_length = copy.expected_bytes;
         asset.auto_download_allowed = Some(automatic::allowed(&asset, 0));
-        report_renewal(&mut asset);
+        self.report_renewal(account, &mut asset);
         Ok(asset)
     }
 

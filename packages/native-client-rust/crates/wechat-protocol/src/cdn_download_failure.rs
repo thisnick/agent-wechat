@@ -243,6 +243,7 @@ pub(super) fn wrap_download_post_error(
 
 pub(super) struct VerifiedVideoReply {
     pub(super) server_selected: bool,
+    pub(super) may_select_next: bool,
     pub(super) response_md5: Option<String>,
     pub(super) response_bytes: Option<u64>,
 }
@@ -250,6 +251,48 @@ pub(super) struct VerifiedVideoReply {
 pub(super) struct VerifiedRepresentation {
     pub(super) substituted_filetype: Option<u32>,
     pub(super) picture_format: Option<u32>,
+}
+
+/// Whether `descriptor` is an eligible small, non-strict normal video whose CDN
+/// transfer may alternate `istrans=12` and `istrans=13` on `substituteftype=9`.
+/// Strict originals and large (> 25 MiB) transfers keep their stricter checks.
+pub(super) fn allows_normal_type9_selection(
+    descriptor: &MediaDescriptor,
+    strict_transfer: bool,
+) -> bool {
+    descriptor.quality == MediaQuality::Video
+        && !strict_transfer
+        && !descriptor.strict_size
+        && descriptor.expected_bytes.is_none_or(|size| size > 0)
+        && descriptor
+            .expected_md5
+            .as_ref()
+            .is_none_or(|hash| hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Whether `reply` carries a verified server-selected video representation
+/// marker (`istrans=13|999`, or `istrans=12` with explicit `substituteftype=9`
+/// on eligible small non-strict normal videos), alongside `videoformat=1` and
+/// `ver=0`. Shared between sequential downloads and HTTP range streaming.
+pub(super) fn is_server_selected_video_reply(
+    descriptor: &MediaDescriptor,
+    strict_transfer: bool,
+    reply: &CdnFields,
+) -> bool {
+    if descriptor.quality != MediaQuality::Video || descriptor.strict_size {
+        return false;
+    }
+    let selected_control = match integer(reply, "istrans").ok() {
+        Some(13 | 999) => true,
+        Some(12) => {
+            allows_normal_type9_selection(descriptor, strict_transfer)
+                && integer(reply, "substituteftype").ok() == Some(9)
+        }
+        _ => false,
+    };
+    selected_control
+        && integer(reply, "videoformat").ok() == Some(1)
+        && integer(reply, "ver").ok() == Some(0)
 }
 
 pub(super) fn parse_response_digest(reply: &CdnFields) -> Option<String> {
@@ -357,18 +400,49 @@ impl<'a> DownloadState<'a> {
         })
     }
 
+    /// An unmarked range 0 of a forwarded normal video (`expected_md5` absent)
+    /// may provisionally precede a type-9 server-selected range 1 only when
+    /// range 0 is a full chunk with valid `ver=0`, no conflicting selection
+    /// markers, and clean video controls. Any digest or size present on range 0
+    /// still binds later ranges.
+    fn provisional_video_range(
+        &self,
+        reply: &CdnFields,
+        requested_end: usize,
+        digest: Option<&str>,
+    ) -> Option<Option<u64>> {
+        let marker = |key, allowed: &[i64]| {
+            !reply.contains_key(key) || integer(reply, key).is_ok_and(|v| allowed.contains(&v))
+        };
+        if self.position != 0
+            || self.descriptor.expected_md5.is_some()
+            || !allows_normal_type9_selection(self.descriptor, self.strict_transfer)
+            || reply.get("filedata")?.len() != self.chunk_bytes
+            || integer(reply, "ver").ok()? != 0
+            || !marker("istrans", &[0])
+            || !marker("videoformat", &[0, 1])
+            || !marker("substituteftype", &[0, 9])
+            || (reply.contains_key("rawfilemd5") && digest.is_none())
+        {
+            return None;
+        }
+        self.validate_video_controls(reply, requested_end).ok()
+    }
+
     pub(super) fn validate_video_selection_reply(
         &self,
         reply: &CdnFields,
         requested_end: usize,
     ) -> Result<VerifiedVideoReply> {
         let response_digest = parse_response_digest(reply);
-        let server_selected = self.descriptor.quality == MediaQuality::Video
-            && !self.descriptor.strict_size
-            && matches!(integer(reply, "istrans").ok(), Some(13 | 999))
-            && integer(reply, "videoformat").ok() == Some(1)
-            && integer(reply, "ver").ok() == Some(0);
+        let server_selected =
+            is_server_selected_video_reply(self.descriptor, self.strict_transfer, reply);
+        let late_selection = self.first_range_allows_selection
+            && self.position == self.chunk_bytes
+            && server_selected
+            && integer(reply, "substituteftype").ok() == Some(9);
         if self.descriptor.quality == MediaQuality::Video
+            && !late_selection
             && self
                 .video_selected_response
                 .is_some_and(|prev| prev != server_selected)
@@ -382,10 +456,25 @@ impl<'a> DownloadState<'a> {
                 .with_reply_selected(server_selected)
                 .into());
         }
-        let response_bytes = if server_selected {
-            self.validate_server_selected_fields(reply, requested_end, response_digest.is_some())?
+        let (may_select_next, response_bytes) = if server_selected {
+            if response_digest.is_none() {
+                return Err(self
+                    .failure_from_reply(
+                        CdnDownloadFailureCause::MissingResponseDigest,
+                        requested_end,
+                        reply,
+                    )
+                    .with_field("rawfilemd5")
+                    .with_reply_selected(true)
+                    .into());
+            }
+            (false, self.validate_video_controls(reply, requested_end)?)
+        } else if let Some(size) =
+            self.provisional_video_range(reply, requested_end, response_digest.as_deref())
+        {
+            (true, size)
         } else {
-            None
+            (false, None)
         };
         let mut response_md5 = None;
         if self.descriptor.quality == MediaQuality::Video {
@@ -406,42 +495,21 @@ impl<'a> DownloadState<'a> {
                         .into());
                 }
                 response_md5 = Some(value);
-            } else if server_selected {
-                return Err(self
-                    .failure_from_reply(
-                        CdnDownloadFailureCause::MissingResponseDigest,
-                        requested_end,
-                        reply,
-                    )
-                    .with_field("rawfilemd5")
-                    .with_reply_selected(true)
-                    .into());
             }
         }
         Ok(VerifiedVideoReply {
             server_selected,
+            may_select_next,
             response_md5,
             response_bytes,
         })
     }
 
-    fn validate_server_selected_fields(
+    fn validate_video_controls(
         &self,
         reply: &CdnFields,
         requested_end: usize,
-        has_digest: bool,
     ) -> Result<Option<u64>> {
-        if !has_digest {
-            return Err(self
-                .failure_from_reply(
-                    CdnDownloadFailureCause::MissingResponseDigest,
-                    requested_end,
-                    reply,
-                )
-                .with_field("rawfilemd5")
-                .with_reply_selected(true)
-                .into());
-        }
         if validate_large_video_reply_fields(reply).is_err() {
             return Err(self
                 .failure_from_reply(
