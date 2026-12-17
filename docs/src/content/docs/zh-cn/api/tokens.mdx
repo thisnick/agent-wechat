@@ -1,12 +1,23 @@
 ---
 title: API 令牌
 description: 为每个客户端创建只包含其所需权限范围的令牌，并在不再需要时撤销。
-sourceHash: "d2f41ea8c2c9"
+sourceHash: "944dcb7ea39c"
 ---
 
-import { Aside } from '@astrojs/starlight/components';
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
-Daemon 首次启动时，会在 `dataDir/api-token` 中创建一个所有者令牌。同一台机器上的 CLI 会自动使用它。请为其他每个客户端分配各自的令牌，并将其限制在所需的账号和权限范围之内。
+Daemon 首次启动时，会在 `dataDir/api-token` 中创建一个所有者令牌（运行桌面应用时则保存在系统密钥环中）。同一台机器上的 CLI 会自动使用 `dataDir/api-token`。请为其他每个客户端、脚本或智能体分配各自的受限访问密钥，并将其限制在所需的账号和权限范围之内。
+
+<Tabs syncKey="client">
+<TabItem label="应用">
+
+1. 打开 **设置 → 访问密钥**（需要使用 Hub 所有者密钥进行身份验证的连接）。
+2. 选择 **新建访问密钥**，输入名称，选择特定账号或 **全部账号（`*`）**，选择权限预设或单独的权限范围，并可选择设置过期日期。
+3. 选择 **创建访问密钥**。密钥值（以 `wxk_` 开头）只显示一次。关闭显示面板前，请复制它，或选择 **保存受保护的令牌文件…**（在桌面端，文件以 `0600` 权限保存）。
+4. 之后如需撤销密钥，请打开 **设置 → 访问密钥**，然后点击其旁边的 **撤销**。
+
+</TabItem>
+<TabItem label="CLI">
 
 1. 创建令牌：
 
@@ -15,7 +26,7 @@ Daemon 首次启动时，会在 `dataDir/api-token` 中创建一个所有者令�
    ```
 
    令牌只会在响应的 `token` 字段中显示一次，请立即保存。
-2. 列出令牌以找到其 ID。列表从不显示密钥值：
+2. 列出令牌，查看其前缀、权限范围、上次使用时间和 ID。列表从不显示密钥值：
 
    ```bash
    wx tokens list
@@ -27,7 +38,19 @@ Daemon 首次启动时，会在 `dataDir/api-token` 中创建一个所有者令�
    wx tokens revoke TOKEN_ID
    ```
 
-同样的操作也可以通过 HTTP 完成。所有者令牌使用 `POST /v1/tokens` 创建令牌，并使用 `DELETE /v1/tokens/{id}` 撤销令牌。参见[令牌参考](/reference/http/tokens/)。
+</TabItem>
+<TabItem label="HTTP API">
+
+所有者令牌通过 HTTP 管理令牌：
+
+- `GET /v1/tokens` 列出已签发的令牌及其非密钥元数据（`tokenPrefix`、`accounts`、`scopes`、`createdAt`、`lastUsedAt`、`expiresAt`、`revokedAt`）。
+- `POST /v1/tokens` 创建受限令牌，并在返回授权元数据的同时一次性返回密钥。
+- `DELETE /v1/tokens/{id}` 立即撤销令牌。
+
+参见[令牌参考](/reference/http/tokens/)，了解请求和响应结构。
+
+</TabItem>
+</Tabs>
 
 ## 权限范围 \{#scopes}
 
