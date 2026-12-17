@@ -30,7 +30,6 @@ use std::{
     },
 };
 use tauri::{Emitter, Manager, State};
-use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::{watch, Mutex};
 use tokio_util::sync::CancellationToken;
@@ -1288,28 +1287,6 @@ async fn desktop_save_local(
     result.map_err(|error: anyhow::Error| error.to_string())
 }
 #[tauri::command]
-async fn desktop_copy_key(
-    app: tauri::AppHandle,
-    state: State<'_, Desktop>,
-    id: String,
-) -> Result<(), String> {
-    let inner = state.inner.lock().await;
-    if !inner
-        .config
-        .connections
-        .iter()
-        .any(|connection| connection.id == id)
-    {
-        return Err("Saved hub was not found".into());
-    }
-    let key = credentials::read(&inner.config.installation_id, &id)
-        .map_err(|error| error.to_string())?
-        .ok_or("The saved access key is missing")?;
-    app.clipboard()
-        .write_text(key.to_string())
-        .map_err(|_| "Cannot copy the access key".into())
-}
-#[tauri::command]
 async fn desktop_forget(state: State<'_, Desktop>, id: String) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     if id == "local" {
@@ -1631,7 +1608,8 @@ fn main() {
             desktop_stop_local,
             desktop_cancel_local_start,
             files::desktop_reveal,
-            desktop_copy_key,
+            files::desktop_copy_key,
+            files::desktop_copy_token,
             desktop_forget,
             desktop_install_cli,
             desktop_quit,
@@ -1673,6 +1651,7 @@ fn main() {
             files::desktop_save_download,
             files::desktop_save_file,
             files::desktop_export_key,
+            files::desktop_save_token_file,
             transport::http_body_begin,
             transport::http_body_chunk,
             transport::http_request,

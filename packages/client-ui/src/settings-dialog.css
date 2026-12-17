@@ -190,9 +190,12 @@ dialog.ui-dialog.settings-dialog > .modal-header {
   background: var(--canvas);
 }
 
-.settings-dialog .secondary.settings-head-btn > .icon {
+.settings-dialog .primary > .icon,
+.settings-dialog .secondary > .icon,
+.settings-dialog .text-button > .icon {
   width: 14px;
   height: 14px;
+  flex-shrink: 0;
 }
 
 .settings-dialog .secondary.settings-danger-btn {
@@ -219,6 +222,7 @@ dialog.ui-dialog.settings-dialog > .modal-header {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   height: 32px;
   padding: 0 10px;
   border-radius: 8px;

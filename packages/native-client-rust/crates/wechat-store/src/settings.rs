@@ -162,7 +162,18 @@ mod tests {
         let store = Store::open(&path).unwrap();
         store.create_account("a").unwrap();
         store.set_account_alias("a", "personal").unwrap();
-        store.registry().unwrap().execute_batch("ALTER TABLE account_settings DROP COLUMN auto_download_max_bytes; PRAGMA user_version=3;").unwrap();
+        store
+            .registry()
+            .unwrap()
+            .execute_batch(
+                "ALTER TABLE account_settings DROP COLUMN auto_download_max_bytes;
+                 ALTER TABLE access_tokens DROP COLUMN token_prefix;
+                 ALTER TABLE access_tokens DROP COLUMN created_at;
+                 ALTER TABLE access_tokens DROP COLUMN last_used_at;
+                 ALTER TABLE access_tokens DROP COLUMN revoked_at;
+                 PRAGMA user_version=3;",
+            )
+            .unwrap();
         drop(store);
         let store = Store::open(&path).unwrap();
         assert_eq!(store.resolve_account("personal").unwrap(), "a");

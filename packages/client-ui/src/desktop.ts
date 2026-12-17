@@ -430,3 +430,19 @@ export async function saveDesktopDownload(connectionId: string, account: string,
   const path = `/v1/accounts/${encodeURIComponent(account)}/downloads/${encodeURIComponent(downloadId)}/content`;
   return saveDesktopContent(connectionId, path, name);
 }
+
+/**
+ * Saves a newly minted scoped access key into an owner-only (0600) file via the
+ * native Save dialog. Returns `true` when saved and `false` if cancelled.
+ */
+export async function saveDesktopTokenFile(token: string, suggestedName?: string): Promise<boolean> {
+  return invoke<boolean>("desktop_save_token_file", {
+    token,
+    suggestedName,
+  });
+}
+
+/** Copies a newly minted scoped access key using the native desktop clipboard plugin. */
+export async function copyDesktopToken(token: string): Promise<void> {
+  await invoke("desktop_copy_token", { token });
+}

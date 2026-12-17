@@ -99,6 +99,96 @@ impl Output {
         }
         Ok(())
     }
+
+    pub(crate) fn tokens(self, value: &Value) -> Result<()> {
+        if self.json {
+            return self.print(value);
+        }
+        let Some(items) = value["items"].as_array() else {
+            return self.print(value);
+        };
+        super::outcome::record(value);
+        if items.is_empty() {
+            println!("No access keys found.");
+        } else {
+            let now = wechat_store::unix_seconds();
+            print_table(
+                [
+                    "Name",
+                    "Prefix",
+                    "Accounts",
+                    "Scopes",
+                    "Status",
+                    "Last used",
+                    "Expires",
+                    "ID",
+                ],
+                items.iter().map(|item| token_row(item, now)),
+            );
+        }
+        Ok(())
+    }
+}
+
+fn format_unix_time(seconds: Option<i64>) -> String {
+    seconds
+        .and_then(|value| chrono::DateTime::from_timestamp(value, 0))
+        .map(|dt| dt.format("%Y-%m-%d %H:%MZ").to_string())
+        .unwrap_or_else(|| "—".into())
+}
+
+fn token_row(token: &Value, now: i64) -> [String; 8] {
+    let name = token["name"].as_str().unwrap_or("—");
+    let prefix = token["tokenPrefix"]
+        .as_str()
+        .map(|p| format!("{p}…"))
+        .unwrap_or_else(|| "—".into());
+    let accounts = token["accounts"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "—".into());
+    let scopes = token["scopes"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "—".into());
+    let expires_at = token["expiresAt"].as_i64();
+    let status = if token["revoked"].as_bool() == Some(true) {
+        "revoked"
+    } else if expires_at.is_some_and(|ts| ts <= now) {
+        "expired"
+    } else {
+        "active"
+    };
+    let last_used = token["lastUsedAt"]
+        .as_i64()
+        .map(|ts| format_unix_time(Some(ts)))
+        .unwrap_or_else(|| "never".into());
+    let expires = expires_at
+        .map(|ts| format_unix_time(Some(ts)))
+        .unwrap_or_else(|| "never".into());
+    let id = token["id"].as_str().unwrap_or("—");
+    [
+        shortened(name, 24),
+        one_line(&prefix),
+        shortened(&accounts, 20),
+        shortened(&scopes, 28),
+        status.into(),
+        last_used,
+        expires,
+        one_line(id),
+    ]
 }
 
 fn print_table<const N: usize>(headers: [&str; N], items: impl Iterator<Item = [String; N]>) {

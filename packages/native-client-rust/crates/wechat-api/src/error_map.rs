@@ -103,6 +103,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("own_profile_unavailable", StatusCode::BAD_GATEWAY),
     ("own_profile_update_rejected", StatusCode::BAD_GATEWAY),
     ("own_qr_code_unavailable", StatusCode::BAD_GATEWAY),
+    ("owner_token_required", StatusCode::FORBIDDEN),
     ("contact_flags_unresolved", StatusCode::CONFLICT),
     ("contact_identity_mismatch", StatusCode::CONFLICT),
     ("contact_label_id_invalid", StatusCode::BAD_REQUEST),
@@ -187,6 +188,10 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_sticker_pack_id", StatusCode::BAD_REQUEST),
     ("invalid_sticker_placement", StatusCode::BAD_REQUEST),
     ("invalid_sticker_source", StatusCode::BAD_REQUEST),
+    ("invalid_token_accounts", StatusCode::BAD_REQUEST),
+    ("invalid_token_expiry", StatusCode::BAD_REQUEST),
+    ("invalid_token_name", StatusCode::BAD_REQUEST),
+    ("invalid_token_scopes", StatusCode::BAD_REQUEST),
     ("media_expired", StatusCode::GONE),
     ("media_set_too_small", StatusCode::BAD_REQUEST),
     ("message_not_found", StatusCode::NOT_FOUND),
@@ -300,6 +305,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // The official client offers folding only for a muted chat.
     ("fold_requires_mute", StatusCode::CONFLICT),
     ("thread_session_unavailable", StatusCode::CONFLICT),
+    ("token_limit_reached", StatusCode::CONFLICT),
     ("quote_target_unavailable", StatusCode::NOT_FOUND),
     // The job is not a send that may reuse its finished upload, or the account
     // is disconnected; the downloads route reports `media_disconnected` as 409.

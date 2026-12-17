@@ -5,8 +5,7 @@ import { t } from "./i18n.ts";
 import { readableError, type SessionState } from "./session.ts";
 import { ConnectHubForm } from "./settings-connect-hub-form.tsx";
 import type { DesktopSettingsStore } from "./settings-desktop-store.ts";
-import { HubAccessKeyCard, LocalHubDaemonSection } from "./settings-local-daemon-card.tsx";
-import { DOCS_TOKENS_URL } from "./support-prompt.ts";
+import { LocalHubDaemonSection } from "./settings-local-daemon-card.tsx";
 import { ErrorNotice, Icon, IconButton } from "./ui.tsx";
 
 function hubStatusLabel({
@@ -43,6 +42,7 @@ export function SettingsHubsTab({
   desktopStore,
   onConnect,
   onDisconnect,
+  onOpenAccessKeys,
   supportIssueUrl,
 }: {
   connection: Connection;
@@ -54,6 +54,7 @@ export function SettingsHubsTab({
   desktopStore: DesktopSettingsStore;
   onConnect: (connection: Connection) => void;
   onDisconnect: () => void;
+  onOpenAccessKeys: () => void;
   supportIssueUrl: string;
 }) {
   const [showAddForm, setShowAddForm] = useState(false);
@@ -228,14 +229,15 @@ export function SettingsHubsTab({
             <span className="settings-group-eyebrow">{t("settings.remoteCredentialsTitle", { hub: activeConnection.name })}</span>
           </div>
           <div className="settings-card">
-            <HubAccessKeyCard
-              credentialId={activeConnection.id}
-              title={t("desktopUi.accessKey")}
-              helpText={t("settings.remoteKeyHelp")}
-              docsUrl={DOCS_TOKENS_URL}
-              docsLabel={t("desktopUi.tokenDocs")}
-              desktopStore={desktopStore}
-            />
+            <div className="setting">
+              <span>
+                <strong>{t("settings.tabAccessKeys")}</strong>
+                <small>{t("settings.hubsAccessKeysHelp")}</small>
+              </span>
+              <button type="button" className="secondary" onClick={onOpenAccessKeys}>
+                {t("settings.manageAccessKeys")}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -246,6 +248,7 @@ export function SettingsHubsTab({
           isLocalActive={isLocalActive}
           focusTroubleshoot={focusTroubleshoot}
           supportIssueUrl={supportIssueUrl}
+          onOpenAccessKeys={onOpenAccessKeys}
         />
       )}
 

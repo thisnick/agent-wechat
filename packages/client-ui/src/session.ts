@@ -111,6 +111,12 @@ export function readableError(error: unknown): string {
         {
           unauthorized: t("session.agentWechatHubAccessKey"),
           forbidden: t("session.accessKeyDoesnTAllow"),
+          owner_token_required: t("session.ownerTokenRequired"),
+          invalid_token_name: t("session.invalidTokenName"),
+          invalid_token_accounts: t("session.invalidTokenAccounts"),
+          invalid_token_scopes: t("session.invalidTokenScopes"),
+          invalid_token_expiry: t("session.invalidTokenExpiry"),
+          token_limit_reached: t("session.tokenLimitReached"),
           auth_required: t("session.signWechatAgain"),
           operation_in_progress: t("session.profileHasOperationProgressWait"),
           account_sign_out_required: t("session.signOutBeforeRemovingProfile"),

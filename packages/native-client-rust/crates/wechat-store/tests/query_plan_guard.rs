@@ -30,6 +30,9 @@ fn executed_sql_across_store_operations_has_no_disallowed_plans() {
         )
         .unwrap();
     let _ = store.access_tokens().unwrap();
+    store
+        .touch_token_last_used(&tok.id, unix_seconds())
+        .unwrap();
     let _ = store.revoke_token(&tok.id).unwrap();
     let _ = store.account_settings("a").unwrap();
 

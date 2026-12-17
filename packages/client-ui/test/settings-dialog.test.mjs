@@ -268,6 +268,20 @@ function makeSettingsProps(overrides = {}) {
       return {};
     },
     avatarUrl: () => "",
+    tokens: async () => ({ items: [] }),
+    issueToken: async (body) => ({
+      token: `wxk_${"b".repeat(64)}`,
+      grant: {
+        id: "tok-settings-1",
+        name: body.name,
+        accounts: body.accounts,
+        scopes: body.scopes,
+        expiresAt: body.expiresAt ?? null,
+        revoked: false,
+        tokenPrefix: "wxk_bbbbbbbb",
+        createdAt: Math.floor(Date.now() / 1000),
+      },
+    }),
   };
   const session = {
     client,
@@ -278,6 +292,20 @@ function makeSettingsProps(overrides = {}) {
       calls.deactivate.push(id);
     },
     avatarUrl: () => "",
+    tokens: async () => ({ items: [] }),
+    issueToken: async (body) => ({
+      token: `wxk_${"b".repeat(64)}`,
+      grant: {
+        id: "tok-settings-1",
+        name: body.name,
+        accounts: body.accounts,
+        scopes: body.scopes,
+        expiresAt: body.expiresAt ?? null,
+        revoked: false,
+        tokenPrefix: "wxk_bbbbbbbb",
+        createdAt: Math.floor(Date.now() / 1000),
+      },
+    }),
   };
   const connection = {
     endpoint: "http://127.0.0.1:6174",
@@ -333,7 +361,7 @@ function makeSettingsProps(overrides = {}) {
   };
 }
 
-test("SettingsDialog renders a single 3-tab tablist, defaults to General with Calls preview switch, and supports arrow navigation", async () => {
+test("SettingsDialog renders a single 4-tab tablist, defaults to General with Calls preview switch, and supports arrow navigation", async () => {
   const harness = createSettingsHarness();
   try {
     await harness.render(createElement(SettingsDialog, makeSettingsProps().props));
@@ -347,10 +375,11 @@ test("SettingsDialog renders a single 3-tab tablist, defaults to General with Ca
     assert.equal(tablists.length, 1, "SettingsDialog must render exactly one role=tablist");
 
     const tabs = findNodes(tablists[0], (node) => node.getAttribute("role") === "tab");
-    assert.equal(tabs.length, 3);
+    assert.equal(tabs.length, 4);
     assert.equal(tabs[0].getAttribute("aria-selected"), "true");
     assert.equal(tabs[1].getAttribute("aria-selected"), "false");
     assert.equal(tabs[2].getAttribute("aria-selected"), "false");
+    assert.equal(tabs[3].getAttribute("aria-selected"), "false");
 
     // Calls preview switch defaults to ON (skipVideoPreview === false) and toggles localStorage.
     const previewSwitch = findNodes(
@@ -386,8 +415,8 @@ test("SettingsDialog renders a single 3-tab tablist, defaults to General with Ca
     await act(async () => {
       harness.dispatch(tabs[1], "keydown", { key: "End" });
     });
-    assert.equal(tabs[2].getAttribute("aria-selected"), "true");
-    assert.equal(harness.doc.activeElement, tabs[2]);
+    assert.equal(tabs[3].getAttribute("aria-selected"), "true");
+    assert.equal(harness.doc.activeElement, tabs[3]);
     // Web Hubs tab always exposes Switch hub and a valid Connect hub form without nested buttons inside labels.
     assert.ok(dialog.textContent.includes("Switch hub"));
     const connectBtn = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.textContent.includes("Connect hub"))[0];
@@ -458,7 +487,7 @@ test("SettingsDialog focusTroubleshoot opens directly on Hubs tab", async () => 
 
     const dialog = harness.findDialog();
     const tabs = findNodes(dialog, (node) => node.getAttribute("role") === "tab");
-    assert.equal(tabs[2].getAttribute("aria-selected"), "true");
+    assert.equal(tabs[3].getAttribute("aria-selected"), "true");
   } finally {
     await harness.unmount();
   }
@@ -617,7 +646,8 @@ test("HubAccessKeyCard renders documentation link and LocalHubTroubleshootBlock 
         createElement(HubAccessKeyCard, {
           key: "key",
           credentialId: "remote-1",
-          title: "Access key",
+          title: "Owner access key",
+          badge: "Full access",
           helpText: "The API token this app uses to authenticate with this hub.",
           docsUrl: "https://thisnick.github.io/agent-wechat/api/tokens/",
           docsLabel: "Token docs",
@@ -635,6 +665,8 @@ test("HubAccessKeyCard renders documentation link and LocalHubTroubleshootBlock 
     assert.equal(links.length, 1);
     assert.equal(links[0].getAttribute("href"), "https://thisnick.github.io/agent-wechat/api/tokens/");
     assert.ok(links[0].textContent.includes("Token docs"));
+    const keyRow = findNodes(harness.doc.body, (node) => node.getAttribute("class")?.includes("settings-key-row"))[0];
+    assert.ok(keyRow?.textContent.includes("Full access"));
     const healthyBlock = findNodes(harness.doc.body, (node) => node.getAttribute("class")?.includes("settings-local-troubleshoot"))[0];
     assert.ok(healthyBlock);
     assert.ok(healthyBlock.textContent.includes("Status"));
@@ -820,4 +852,76 @@ test("Guardrail: ProfileDialog is retired, CLI tool lives in General, settings a
   assert.match(css, /@media \(prefers-reduced-motion:\s*reduce\)/);
   assert.match(sectionsCss, /\.settings-selectable-actions\.settings-hub-actions\s*\{[^}]*display:\s*grid;/);
   assert.match(sectionsCss, /\.settings-dialog\s+\.settings-hub-forget-btn\.icon-btn\s*\{[^}]*padding:\s*0;/);
+});
+
+test("SettingsDialog guards tab switching and dialog close while an unsaved new access key is revealed", async () => {
+  const harness = createSettingsHarness();
+  let closed = 0;
+  const { props } = makeSettingsProps({
+    initialSection: "access-keys",
+    onClose: () => {
+      closed += 1;
+    },
+  });
+  const reactProps = (node) => node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))];
+  try {
+    await harness.render(createElement(SettingsDialog, props));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const dialog = harness.findDialog();
+
+    const newKeyBtn = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.textContent.includes("New access key"))[0];
+    assert.ok(newKeyBtn);
+    await act(async () => {
+      harness.dispatch(newKeyBtn, "click");
+    });
+
+    const form = findNodes(dialog, (node) => node.tagName === "FORM")[0];
+    const nameInput = findNodes(form, (node) => node.tagName === "INPUT" && node.getAttribute("placeholder")?.includes("Webhook reader"))[0];
+    await act(async () => {
+      nameInput.value = "Guard test";
+      reactProps(nameInput).onChange({ target: nameInput });
+    });
+    await act(async () => {
+      reactProps(form).onSubmit({ preventDefault() {} });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.ok(dialog.textContent.includes("Save “Guard test” now"));
+
+    // Switching tabs intercepts and prompts without leaving Access keys.
+    const tabs = findNodes(dialog, (node) => node.getAttribute("role") === "tab");
+    await act(async () => {
+      harness.dispatch(tabs[0], "click");
+    });
+    assert.equal(tabs[2].getAttribute("aria-selected"), "true");
+    assert.ok(dialog.textContent.includes("Close without saving this key?"));
+
+    // Keep open clears prompt and stays on reveal card.
+    const keepOpenBtn = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.textContent.trim() === "Keep open")[0];
+    await act(async () => {
+      harness.dispatch(keepOpenBtn, "click");
+    });
+    assert.equal(dialog.textContent.includes("Close without saving this key?"), false);
+
+    // Closing Settings via header close button also prompts before closing.
+    const closeHeaderBtn = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.getAttribute("aria-label") === "Close settings")[0];
+    assert.ok(closeHeaderBtn);
+    await act(async () => {
+      harness.dispatch(closeHeaderBtn, "click");
+    });
+    assert.equal(closed, 0);
+    assert.ok(dialog.textContent.includes("Close without saving this key?"));
+
+    // Confirming "Close anyway" clears secret and completes the pending close.
+    const closeAnywayBtn = findNodes(dialog, (node) => node.tagName === "BUTTON" && node.textContent.trim() === "Close anyway")[0];
+    await act(async () => {
+      harness.dispatch(closeAnywayBtn, "click");
+    });
+    assert.equal(closed, 1);
+  } finally {
+    await harness.unmount();
+  }
 });

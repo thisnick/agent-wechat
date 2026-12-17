@@ -8028,6 +8028,101 @@
         ],
         "type": "object"
       },
+      "NativeAccessToken": {
+        "description": "Metadata for one issued API token, without its secret value or digest.",
+        "properties": {
+          "accounts": {
+            "description": "Account IDs the token may access, or `[\"*\"]` for every account.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "createdAt": {
+            "description": "Unix time in seconds when the token was created, when recorded.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "expiresAt": {
+            "description": "Unix time in seconds when the token expires, or null if it does not expire.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Stable token identifier (UUID).",
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "description": "Unix time in seconds when the token was last accepted by the hub, when recorded.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Human-readable label for the token.",
+            "type": "string"
+          },
+          "revoked": {
+            "description": "True once the token has been revoked.",
+            "type": "boolean"
+          },
+          "revokedAt": {
+            "description": "Unix time in seconds when the token was revoked, when recorded.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scopes": {
+            "description": "Permission scopes granted to this token.",
+            "items": {
+              "$ref": "#/components/schemas/TokenScope"
+            },
+            "type": "array"
+          },
+          "tokenPrefix": {
+            "description": "Non-secret leading characters of the token for identification, when recorded.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "accounts",
+          "scopes",
+          "expiresAt",
+          "revoked"
+        ],
+        "type": "object"
+      },
+      "NativeAccessTokenList": {
+        "description": "All issued API tokens on this hub, without their secret values.",
+        "properties": {
+          "items": {
+            "description": "Issued API tokens, active newest first.",
+            "items": {
+              "$ref": "#/components/schemas/NativeAccessToken"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "NativeAccountRemoval": {
         "description": "Result of removing an account.",
         "properties": {
@@ -8062,6 +8157,62 @@
         },
         "required": [
           "confirmAccountId"
+        ],
+        "type": "object"
+      },
+      "NativeAuthContext": {
+        "description": "Capabilities and identity of the bearer token authenticating the current request.",
+        "properties": {
+          "accounts": {
+            "description": "Account IDs this token may access, or `[\"*\"]` for every account.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "canManageTokens": {
+            "description": "True when this token may list, create and revoke API tokens (`/v1/tokens`).",
+            "type": "boolean"
+          },
+          "expiresAt": {
+            "description": "Unix time in seconds when this token expires. Omitted when it does not expire.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NativeTokenKind",
+            "description": "Whether this request uses the hub's owner token or a scoped API token."
+          },
+          "scopes": {
+            "description": "Permission scopes granted to this token (all scopes for the owner token).",
+            "items": {
+              "$ref": "#/components/schemas/TokenScope"
+            },
+            "type": "array"
+          },
+          "tokenId": {
+            "description": "Stable ID of the scoped token. Omitted for the owner token.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tokenName": {
+            "description": "Human-readable label of the scoped token. Omitted for the owner token.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "canManageTokens",
+          "accounts",
+          "scopes"
         ],
         "type": "object"
       },
@@ -9301,6 +9452,24 @@
         ],
         "type": "object"
       },
+      "NativeIssuedAccessToken": {
+        "description": "Response from issuing a new scoped API token.",
+        "properties": {
+          "grant": {
+            "$ref": "#/components/schemas/NativeAccessToken",
+            "description": "Metadata for the newly created token."
+          },
+          "token": {
+            "description": "Secret bearer token value. Returned only in this response and never stored in plaintext.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "grant"
+        ],
+        "type": "object"
+      },
       "NativeMediaAssets": {
         "description": "The copies of one attachment, such as a forwarded chat-history item's image.",
         "properties": {
@@ -10102,6 +10271,19 @@
         ],
         "type": "object"
       },
+      "NativeRevokedAccessToken": {
+        "description": "Result of revoking an issued API token.",
+        "properties": {
+          "revoked": {
+            "description": "True when a token with this ID existed and is now revoked; false when no token matched.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "revoked"
+        ],
+        "type": "object"
+      },
       "NativeSendIntent": {
         "description": "A text or share-card send and how far it got. Media sends are reported as media jobs instead.",
         "properties": {
@@ -10171,6 +10353,17 @@
       "NativeStatus": {
         "description": "Identity and state of the running daemon.",
         "properties": {
+          "auth": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NativeAuthContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Capabilities and identity of the bearer token authenticating this request."
+          },
           "dataDir": {
             "description": "Path of the data directory on the daemon's host.",
             "type": "string"
@@ -10531,6 +10724,21 @@
           "pinned"
         ],
         "type": "object"
+      },
+      "NativeTokenKind": {
+        "description": "Whether the active bearer token is the hub's owner token or an issued scoped token.",
+        "oneOf": [
+          {
+            "const": "owner",
+            "description": "Full-privilege hub owner token, which can also manage API tokens and stop the daemon.",
+            "type": "string"
+          },
+          {
+            "const": "scoped",
+            "description": "Issued least-privilege API token limited to chosen accounts and scopes.",
+            "type": "string"
+          }
+        ]
       },
       "NativeTombstone": {
         "description": "Stands in for a resource that was in the list when it was first read but is no longer in the\nsaved profile. It keeps the resource's place in the list.",
@@ -13079,10 +13287,10 @@
       },
       "TokenRequest": {
         "additionalProperties": false,
-        "description": "Request to issue an API token.",
+        "description": "Request to issue a scoped API token.",
         "properties": {
           "accounts": {
-            "description": "Account IDs the token can use, or `*` for every account.",
+            "description": "Account IDs the token can use, or `[\"*\"]` for every account.",
             "items": {
               "type": "string"
             },
@@ -13097,11 +13305,11 @@
             ]
           },
           "name": {
-            "description": "A label for the token.",
+            "description": "A label for the token (1 to 128 UTF-8 bytes, trimmed, no control characters).",
             "type": "string"
           },
           "scopes": {
-            "description": "Scopes the token grants: `read`, `send`, `media`, `login`, `calls`, `admin` and so on.",
+            "description": "Scopes the token grants: `read`, `media`, `send`, `read-state`, `login`, `calls` or `admin`.",
             "items": {
               "type": "string"
             },
@@ -13114,6 +13322,46 @@
           "scopes"
         ],
         "type": "object"
+      },
+      "TokenScope": {
+        "description": "Permission scope granted to a scoped API token.",
+        "oneOf": [
+          {
+            "const": "read",
+            "description": "Read chats, messages, contacts, groups and events.",
+            "type": "string"
+          },
+          {
+            "const": "media",
+            "description": "Download attachments, avatars and Moments media, and configure auto-download limits.",
+            "type": "string"
+          },
+          {
+            "const": "send",
+            "description": "Send and recall messages.",
+            "type": "string"
+          },
+          {
+            "const": "read-state",
+            "description": "Mark chats and Moments notices as read.",
+            "type": "string"
+          },
+          {
+            "const": "login",
+            "description": "Sign in, connect and disconnect accounts.",
+            "type": "string"
+          },
+          {
+            "const": "calls",
+            "description": "Read call state and events, control calls and exchange call audio.",
+            "type": "string"
+          },
+          {
+            "const": "admin",
+            "description": "Manage accounts, profile, groups, contacts, pins and mutes. Grants all other\naccount scopes on allowed accounts, but never managing tokens or stopping the daemon.",
+            "type": "string"
+          }
+        ]
       },
       "TransferActionOutcome": {
         "description": "How an accept or refuse ended.",
@@ -24049,8 +24297,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {},
-                "x-agent-wechat-untyped": true
+                "schema": {
+                  "$ref": "#/components/schemas/NativeAccessTokenList"
+                }
               }
             },
             "description": "Success."
@@ -24072,6 +24321,11 @@
         "summary": "List the API tokens that have been issued, without their secret values.",
         "tags": [
           "tokens"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeAccessTokenList"
+          }
         ]
       },
       "post": {
@@ -24090,8 +24344,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {},
-                "x-agent-wechat-untyped": true
+                "schema": {
+                  "$ref": "#/components/schemas/NativeIssuedAccessToken"
+                }
               }
             },
             "description": "Success."
@@ -24118,6 +24373,11 @@
           {
             "$ref": "#/components/schemas/TokenRequest"
           }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeIssuedAccessToken"
+          }
         ]
       }
     },
@@ -24139,8 +24399,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {},
-                "x-agent-wechat-untyped": true
+                "schema": {
+                  "$ref": "#/components/schemas/NativeRevokedAccessToken"
+                }
               }
             },
             "description": "Success."
@@ -24162,6 +24423,11 @@
         "summary": "Revoke an API token so it stops working.",
         "tags": [
           "tokens"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeRevokedAccessToken"
+          }
         ]
       }
     }

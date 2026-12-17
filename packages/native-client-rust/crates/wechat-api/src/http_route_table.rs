@@ -286,9 +286,9 @@ pub(crate) const ROUTES: &[Route] = &[
         idempotency: Idempotency::No,
         request: Body::None,
         query: Body::None,
-        response: Body::Untyped,
+        response: Body::Type("NativeAccessTokenList"),
         status: 200,
-        sdk: &[],
+        sdk: &[("response", "NativeAccessTokenList")],
         summary: "List the API tokens that have been issued, without their secret values.",
     },
     Route {
@@ -300,9 +300,12 @@ pub(crate) const ROUTES: &[Route] = &[
         idempotency: Idempotency::No,
         request: Body::Type("TokenRequest"),
         query: Body::None,
-        response: Body::Untyped,
+        response: Body::Type("NativeIssuedAccessToken"),
         status: 200,
-        sdk: &[("request", "TokenRequest")],
+        sdk: &[
+            ("request", "TokenRequest"),
+            ("response", "NativeIssuedAccessToken"),
+        ],
         summary: "Create an API token limited to chosen accounts and scopes. The secret token value is returned only in this response.",
     },
     Route {
@@ -314,9 +317,9 @@ pub(crate) const ROUTES: &[Route] = &[
         idempotency: Idempotency::No,
         request: Body::None,
         query: Body::None,
-        response: Body::Untyped,
+        response: Body::Type("NativeRevokedAccessToken"),
         status: 200,
-        sdk: &[],
+        sdk: &[("response", "NativeRevokedAccessToken")],
         summary: "Revoke an API token so it stops working.",
     },
     Route {

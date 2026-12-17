@@ -2,7 +2,6 @@ import { useEffect, useRef, type FormEvent } from "react";
 import { richText, t } from "./i18n.ts";
 import { Switch } from "./primitives/switch.tsx";
 import { localHubNoticeTitle, localHubSummary, type DesktopSettingsStore } from "./settings-desktop-store.ts";
-import { DOCS_CONNECT_WX_URL } from "./support-prompt.ts";
 import { Icon, Notice, NoticeAction, NoticeDescription, NoticeTitle } from "./ui.tsx";
 
 /**
@@ -43,6 +42,7 @@ export function LocalHubNotice({
 export function HubAccessKeyCard({
   credentialId,
   title,
+  badge,
   helpText,
   docsUrl,
   docsLabel,
@@ -50,6 +50,7 @@ export function HubAccessKeyCard({
 }: {
   credentialId: string;
   title: string;
+  badge?: string;
   helpText: string;
   docsUrl?: string;
   docsLabel?: string;
@@ -59,7 +60,10 @@ export function HubAccessKeyCard({
   return (
     <div className="setting settings-key-row">
       <span>
-        <strong>{title}</strong>
+        <span className="settings-owner-key-title">
+          <strong>{title}</strong>
+          {badge && <span className="settings-badge settings-badge--warn">{badge}</span>}
+        </span>
         <small>
           {helpText}
           {docsUrl && docsLabel && (
@@ -177,11 +181,13 @@ export function LocalHubDaemonSection({
   isLocalActive,
   focusTroubleshoot,
   supportIssueUrl,
+  onOpenAccessKeys,
 }: {
   desktopStore: DesktopSettingsStore;
   isLocalActive: boolean;
   focusTroubleshoot: boolean;
   supportIssueUrl: string;
+  onOpenAccessKeys: () => void;
 }) {
   const troubleshootRef = useRef<HTMLElement>(null);
   const scrolledRef = useRef(false);
@@ -283,14 +289,15 @@ export function LocalHubDaemonSection({
               </div>
             )}
 
-            <HubAccessKeyCard
-              credentialId={localConnection.id}
-              title={t("desktopUi.accessKey")}
-              helpText={t("settings.localKeyHelp")}
-              docsUrl={DOCS_CONNECT_WX_URL}
-              docsLabel={t("desktopUi.setupGuide")}
-              desktopStore={desktopStore}
-            />
+            <div className="setting">
+              <span>
+                <strong>{t("settings.tabAccessKeys")}</strong>
+                <small>{t("settings.hubsAccessKeysHelp")}</small>
+              </span>
+              <button type="button" className="secondary" onClick={onOpenAccessKeys}>
+                {t("settings.manageAccessKeys")}
+              </button>
+            </div>
           </>
         )}
       </div>

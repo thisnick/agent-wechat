@@ -2,8 +2,10 @@ use crate::Desktop;
 use std::io::{Seek, Write};
 use std::path::Path;
 use tauri::State;
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tokio::io::AsyncWriteExt;
+use zeroize::Zeroizing;
 
 fn safe_save_name(name: &str) -> String {
     Path::new(name)
@@ -298,6 +300,40 @@ pub async fn desktop_save_file(
     .map_err(|_| "Cannot open the save dialog")?
 }
 
+fn safe_token_file_name(suggested: Option<&str>) -> String {
+    let Some(raw) = suggested else {
+        return "agent-wechat-token".to_owned();
+    };
+    let candidate = Path::new(raw)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    let cleaned: String = candidate
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .take(120)
+        .collect();
+    let trimmed = cleaned.trim_matches('.');
+    if trimmed.is_empty() {
+        "agent-wechat-token".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn write_protected_token_file(path: &Path, key: &str) -> Result<(), String> {
+    let parent = path.parent().ok_or("Choose a valid destination")?;
+    let mut file = wechat_platform::private_tempfile_in(parent, ".agent-wechat-token-")
+        .map_err(|_| "Cannot create the protected token file")?;
+    writeln!(file, "{key}").map_err(|_| "Cannot save the token file")?;
+    file.as_file()
+        .sync_all()
+        .map_err(|_| "Cannot save the token file")?;
+    file.persist(path)
+        .map_err(|_| "Cannot replace the token file")?;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn desktop_export_key(
     app: tauri::AppHandle,
@@ -327,15 +363,65 @@ pub async fn desktop_export_key(
             return Ok(false);
         };
         let path = selected.into_path().map_err(|_| "Choose a local file")?;
-        let parent = path.parent().ok_or("Choose a valid destination")?;
-        let mut file = wechat_platform::private_tempfile_in(parent, ".agent-wechat-token-")
-            .map_err(|_| "Cannot create the protected token file")?;
-        writeln!(file, "{}", key.as_str()).map_err(|_| "Cannot save the token file")?;
-        file.as_file()
-            .sync_all()
-            .map_err(|_| "Cannot save the token file")?;
-        file.persist(path)
-            .map_err(|_| "Cannot replace the token file")?;
+        write_protected_token_file(&path, key.as_str())?;
+        Ok(true)
+    })
+    .await
+    .map_err(|_| "Cannot open the save dialog")?
+}
+
+#[tauri::command]
+pub async fn desktop_copy_key(
+    app: tauri::AppHandle,
+    state: State<'_, Desktop>,
+    id: String,
+) -> Result<(), String> {
+    let inner = state.inner.lock().await;
+    if !inner
+        .config
+        .connections
+        .iter()
+        .any(|connection| connection.id == id)
+    {
+        return Err("Saved hub was not found".into());
+    }
+    let key = crate::credentials::read(&inner.config.installation_id, &id)
+        .map_err(|error| error.to_string())?
+        .ok_or("The saved access key is missing")?;
+    app.clipboard()
+        .write_text(key.as_str())
+        .map_err(|_| "Cannot copy the access key".into())
+}
+
+#[tauri::command]
+pub async fn desktop_copy_token(app: tauri::AppHandle, token: String) -> Result<(), String> {
+    let token = Zeroizing::new(token);
+    crate::config::token(token.as_str()).map_err(|error| error.to_string())?;
+    app.clipboard()
+        .write_text(token.as_str())
+        .map_err(|_| "Cannot copy the access key".into())
+}
+
+#[tauri::command]
+pub async fn desktop_save_token_file(
+    app: tauri::AppHandle,
+    token: String,
+    suggested_name: Option<String>,
+) -> Result<bool, String> {
+    let token = Zeroizing::new(token);
+    crate::config::token(token.as_str()).map_err(|error| error.to_string())?;
+    let filename = safe_token_file_name(suggested_name.as_deref());
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(selected) = app
+            .dialog()
+            .file()
+            .set_file_name(filename)
+            .blocking_save_file()
+        else {
+            return Ok(false);
+        };
+        let path = selected.into_path().map_err(|_| "Choose a local file")?;
+        write_protected_token_file(&path, token.as_str())?;
         Ok(true)
     })
     .await
@@ -458,5 +544,28 @@ mod tests {
         let entries: Vec<_> = std::fs::read_dir(tmp.path()).unwrap().collect();
         assert_eq!(entries.len(), 1);
         server.await.unwrap();
+    }
+
+    #[test]
+    fn write_protected_token_file_writes_private_file_and_sanitizes_names() {
+        let tmp = wechat_platform::private_tempdir("token-export-").unwrap();
+        let dest = tmp.path().join("scoped.token");
+        let secret = "wxk_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        write_protected_token_file(&dest, secret).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&dest).unwrap(),
+            format!("{secret}\n")
+        );
+        assert!(wechat_platform::private_path(&dest).unwrap());
+
+        assert_eq!(safe_token_file_name(None), "agent-wechat-token");
+        assert_eq!(
+            safe_token_file_name(Some("../evil/../../..")),
+            "agent-wechat-token"
+        );
+        assert_eq!(
+            safe_token_file_name(Some("agent-wechat-archiver.token")),
+            "agent-wechat-archiver.token"
+        );
     }
 }

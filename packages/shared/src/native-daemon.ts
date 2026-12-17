@@ -1,4 +1,4 @@
-import type { NativeStatus, StorageUsage, TokenRequest } from "./native.generated.js";
+import type { NativeAccessTokenList, NativeIssuedAccessToken, NativeRevokedAccessToken, NativeStatus, StorageUsage, TokenRequest } from "./native.generated.js";
 import { id, NativeTransport } from "./native-transport.ts";
 
 /** Daemon administration: health, API tokens, shutdown and an account's stored records. */
@@ -9,15 +9,15 @@ export class NativeDaemonMethods extends NativeTransport {
     return JSON.parse(new TextDecoder().decode(await this.readBounded(response, 64 * 1024)));
   }
   /** List the API tokens that have been issued, without their secret values. Needs the owner token. */
-  tokens(): Promise<{ items: Record<string, unknown>[] }> {
-    return this.request("v1/tokens");
+  tokens(signal?: AbortSignal): Promise<NativeAccessTokenList> {
+    return this.request("v1/tokens", { signal });
   }
   /** Create an API token limited to chosen accounts and scopes. The secret value is returned only here. Needs the owner token. */
-  issueToken(input: TokenRequest): Promise<{ token: string; grant: Record<string, unknown> }> {
+  issueToken(input: TokenRequest): Promise<NativeIssuedAccessToken> {
     return this.request("v1/tokens", { method: "POST", body: JSON.stringify(input) });
   }
   /** Revoke an API token so it stops working. `revoked` is false when no token has the ID. Needs the owner token. */
-  revokeToken(tokenId: string): Promise<{ revoked: boolean }> {
+  revokeToken(tokenId: string): Promise<NativeRevokedAccessToken> {
     return this.request(`v1/tokens/${id(tokenId)}`, { method: "DELETE" });
   }
   /**

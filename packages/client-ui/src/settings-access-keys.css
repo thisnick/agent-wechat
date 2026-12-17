@@ -1,0 +1,638 @@
+/* Access keys settings tab: key list, create form, one-time reveal card, and inline revoke confirmation. */
+.settings-dialog .access-keys-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-dialog .access-key-row {
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-dialog .access-key-row:last-child {
+  border-bottom: 0;
+}
+
+.settings-dialog .access-key-row.is-inactive {
+  opacity: 0.74;
+}
+
+.access-key-row-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.access-key-row-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.access-key-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.access-key-title-line strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.access-key-prefix {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  padding: 1px 6px;
+  border-radius: 5px;
+}
+
+.access-key-grants-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.access-key-meta-line {
+  font-size: 11px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.access-key-dot {
+  opacity: 0.6;
+}
+
+.access-key-scope-pill {
+  display: inline-flex;
+  align-items: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  font-weight: 550;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+
+.access-key-scope-pill--admin {
+  background: color-mix(in srgb, #d9822b 14%, transparent);
+  border-color: color-mix(in srgb, #d9822b 32%, transparent);
+  color: #9a5b13;
+}
+
+.dark .access-key-scope-pill--admin {
+  color: #f0b765;
+  border-color: color-mix(in srgb, #f0b765 34%, transparent);
+}
+
+.settings-badge--warn {
+  background: color-mix(in srgb, #d9822b 14%, transparent);
+  color: #9a5b13;
+  border-color: color-mix(in srgb, #d9822b 30%, transparent);
+}
+
+.dark .settings-badge--warn {
+  color: #f0b765;
+  border-color: color-mix(in srgb, #f0b765 32%, transparent);
+}
+
+/* Inline revoke confirmation inside a key row */
+.access-key-confirm-box {
+  margin-top: 2px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: #faeee9;
+  border: 1px solid #ecd1c5;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dark .access-key-confirm-box {
+  background: #3e2825;
+  border-color: #633b36;
+}
+
+.access-key-confirm-box strong {
+  font-size: 12.5px;
+  color: #a54436;
+}
+
+.dark .access-key-confirm-box strong {
+  color: #f09b8e;
+}
+
+.access-key-confirm-box p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #8f4a3e;
+}
+
+.dark .access-key-confirm-box p {
+  color: #d79c92;
+}
+
+.access-key-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Empty state icon */
+.access-keys-empty-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+
+.access-keys-empty-icon > .icon {
+  width: 17px;
+  height: 17px;
+}
+
+/* Inactive disclosure button */
+.settings-dialog .access-keys-inactive-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 2px 2px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+}
+
+.settings-dialog .access-keys-inactive-toggle:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.settings-dialog .access-keys-inactive-toggle > .icon {
+  width: 15px;
+  height: 15px;
+}
+
+/* Create access key form */
+.access-key-create-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--canvas);
+}
+
+.access-key-create-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.access-key-create-head h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.access-key-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.access-key-field-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.access-key-hint {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.access-key-create-form input[type="text"],
+.access-key-create-form input[type="date"],
+.access-key-create-form select {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.access-key-account-mode {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.settings-dialog .access-key-mode-btn {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--ink);
+}
+
+.settings-dialog .access-key-mode-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+}
+
+.settings-dialog .access-key-mode-btn.is-selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 60%, var(--surface));
+}
+
+.access-key-mode-btn strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.access-key-mode-btn small {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.access-key-check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.access-key-account-check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.access-key-account-check input[type="checkbox"],
+.access-key-scope-check input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.access-key-account-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.access-key-account-meta strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.access-key-account-meta code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.access-key-preset-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.settings-dialog .access-key-preset-pill {
+  padding: 4px 9px;
+  min-height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--muted);
+}
+
+.settings-dialog .access-key-preset-pill:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--canvas);
+}
+
+.settings-dialog .access-key-preset-pill.is-active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.access-key-preset-custom {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  min-height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--muted);
+}
+
+.access-key-preset-custom.is-active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.access-key-scope-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.access-key-scope-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.access-key-scope-check--full {
+  grid-column: 1 / -1;
+}
+
+.access-key-scope-check.is-admin-selected {
+  border-color: color-mix(in srgb, #d9822b 42%, var(--line));
+  background: color-mix(in srgb, #d9822b 8%, var(--surface));
+}
+
+.access-key-scope-check input[type="checkbox"] {
+  margin-top: 2px;
+}
+
+.access-key-scope-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.access-key-scope-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.access-key-scope-copy strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.access-key-scope-copy small {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.access-key-expiry-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.access-key-expiry-row > select,
+.access-key-expiry-row > input[type="date"] {
+  flex: 1 1 160px;
+}
+
+/* One-time secret reveal card */
+.access-key-reveal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 15px;
+  border: 1px solid color-mix(in srgb, var(--accent) 44%, var(--line));
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.settings-dialog .notice.access-key-reveal-notice {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+}
+
+.settings-dialog .notice.access-key-reveal-notice > .icon {
+  color: var(--accent-ink);
+}
+
+.access-key-secret-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+}
+
+.access-key-secret-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.access-key-secret-input-row input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+}
+
+.access-key-secret-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.access-key-snippet-box {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--canvas);
+}
+
+.access-key-snippet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.access-key-snippet-tabs {
+  display: flex;
+  gap: 4px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.settings-dialog .access-key-snippet-tab {
+  padding: 4px 8px;
+  min-height: 26px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--muted);
+}
+
+.settings-dialog .access-key-snippet-tab:hover:not(:disabled) {
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.settings-dialog .access-key-snippet-tab.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.access-key-snippet-code {
+  margin: 0;
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.access-keys-status-banner {
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: color-mix(in srgb, #2f9e64 12%, transparent);
+  border: 1px solid color-mix(in srgb, #2f9e64 26%, transparent);
+  color: #217a4b;
+  font-size: 12px;
+  font-weight: 550;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.dark .access-keys-status-banner {
+  color: #6bd39b;
+}
+
+.access-keys-status-banner > .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.access-keys-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.settings-owner-key-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 720px) {
+  .access-key-account-mode,
+  .access-key-scope-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .access-key-row-top {
+    flex-wrap: wrap;
+  }
+}
+
+@media (pointer: coarse) {
+  .settings-dialog .access-key-preset-pill,
+  .settings-dialog .access-key-snippet-tab,
+  .settings-dialog .access-keys-inactive-toggle {
+    min-height: 36px;
+  }
+}
