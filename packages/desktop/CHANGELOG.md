@@ -1,5 +1,15 @@
 # @agent-wechat/desktop
 
+## 4.10.1
+
+### Patch Changes
+
+- [#1320](https://github.com/thisnick/agent-wechat/pull/1320) [`ead5cd1`](https://github.com/thisnick/agent-wechat/commit/ead5cd16d7f45f67d7961af51c33c2e77e7b86e8) Thanks [@thisnick](https://github.com/thisnick)! - Fix three personal-profile and settings polish issues:
+
+  - Render personal QR codes locally from WeChat's `Style = 994` URL for both `classic` (monochrome black-on-white) and `colorful` (high-contrast diagonal foreground gradient, adapting to the cached avatar's dominant colors with a WeChat green-to-cyan fallback), instead of requesting legacy server-styled `Style = 0` for Classic and drawing plain B&W for Colorful.
+  - Cache the account's Moments cover photo on both the daemon (`own-cover-cache` sealed runtime entry keyed by source URL, invalidated on cover upload/change/clear, with `If-None-Match` -> `304 Not Modified` on `GET /v1/accounts/{account}/profile/cover`) and the client UI (`OwnCoverCache` in memory and `BrowserCache` IndexedDB across views and reloads).
+  - Reserve the "Restore to default" button height on `.font-size-head` / `.font-size-meta` so the Chat Font Size settings card no longer changes height when switching between Default and non-default levels.
+
 ## 4.10.0
 
 ### Minor Changes
