@@ -154,7 +154,7 @@ impl Core {
                 if asset.auto_download_allowed != Some(true) {
                     return Ok(None);
                 }
-                self.start_media_transfer(account, pending.request.clone())
+                self.start_automatic_media_transfer(account, pending.request.clone())
                     .map(Some)
             })();
             match outcome {

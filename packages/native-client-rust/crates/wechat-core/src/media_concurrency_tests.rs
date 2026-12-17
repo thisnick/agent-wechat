@@ -7,7 +7,7 @@ pub(super) struct PausedDownloads {
     starts: std::sync::mpsc::Sender<String>,
     release: Arc<(Mutex<bool>, Condvar)>,
     count: Arc<AtomicUsize>,
-    video_reply: Mutex<Option<Vec<u8>>>,
+    pub(super) video_reply: Mutex<Option<Vec<u8>>>,
     channels_count: AtomicUsize,
     channels_replies: Mutex<Vec<std::result::Result<Vec<u8>, String>>>,
     channels_stream_body: Mutex<Option<Vec<u8>>>,

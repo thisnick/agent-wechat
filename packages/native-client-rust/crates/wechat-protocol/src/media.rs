@@ -1668,6 +1668,7 @@ struct DownloadState<'a> {
     observe_video: bool,
     video_reply: VideoReplyMetadata,
     video_selected_response: Option<bool>,
+    first_range_allows_selection: bool,
     video_response_md5: Option<String>,
     video_response_bytes: Option<u64>,
 }
@@ -1777,6 +1778,7 @@ impl<'a> DownloadState<'a> {
             observe_video: descriptor.quality == MediaQuality::Video && !strict_transfer,
             video_reply: VideoReplyMetadata::default(),
             video_selected_response: None,
+            first_range_allows_selection: false,
             video_response_md5: None,
             video_response_bytes: None,
         })
@@ -1904,6 +1906,7 @@ impl<'a> DownloadState<'a> {
         self.plaintext_md5.update(&self.plain[..count])?;
         self.plaintext_sha256.update(&self.plain[..count])?;
         if self.descriptor.quality == MediaQuality::Video {
+            self.first_range_allows_selection = video.may_select_next;
             self.video_selected_response = Some(server_selected);
             if let Some(md5) = video.response_md5 {
                 self.video_response_md5 = Some(md5);

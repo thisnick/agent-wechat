@@ -42,9 +42,12 @@ use discovery::discover;
 mod download;
 #[path = "media_image.rs"]
 pub(crate) mod images;
+#[path = "media_renewal.rs"]
+mod renewal;
 #[cfg(test)]
 use images::{decode_send_image, image_decode_error};
 pub(crate) use images::{fit_jpeg, image_variants, ImageVariantSizing};
+use renewal::TransferAdmission;
 #[path = "media_identity.rs"]
 mod identity;
 #[path = "media_listing.rs"]
@@ -668,7 +671,7 @@ impl Core {
                 .account_settings(account)?
                 .auto_download_max_bytes,
         ));
-        report_renewal(&mut asset);
+        self.report_renewal(account, &mut asset);
         Ok(asset)
     }
     pub fn media_content(&self, account: &str, id: &str) -> Result<MediaContent> {
@@ -1149,10 +1152,27 @@ impl Core {
     ) -> Result<MediaJob> {
         Ok(self.start_media_transfer_owned(account, request)?.0)
     }
+    pub(crate) fn start_automatic_media_transfer(
+        self: &Arc<Self>,
+        account: &str,
+        request: MediaTransferRequest,
+    ) -> Result<MediaJob> {
+        Ok(self
+            .start_media_transfer_inner(account, request, TransferAdmission::Automatic)?
+            .0)
+    }
     pub(crate) fn start_media_transfer_owned(
         self: &Arc<Self>,
         account: &str,
         request: MediaTransferRequest,
+    ) -> Result<(MediaJob, bool)> {
+        self.start_media_transfer_inner(account, request, TransferAdmission::Explicit)
+    }
+    fn start_media_transfer_inner(
+        self: &Arc<Self>,
+        account: &str,
+        request: MediaTransferRequest,
+        admission: TransferAdmission,
     ) -> Result<(MediaJob, bool)> {
         let mut item = None;
         if let Some(id) = &request.asset_id {
@@ -1189,7 +1209,6 @@ impl Core {
             );
         }
         let mut asset = asset;
-        let mut key = format!("download:{}", asset.id);
         let is_channels = self.channels_asset(account, &asset.id)?;
         if is_channels {
             // A Channels video is renewable: when its cached file is gone, or its last transfer
@@ -1212,27 +1231,7 @@ impl Core {
                 )?;
             }
         }
-        if is_channels || renews_failed_download(asset.kind) {
-            while let Ok(previous) = self.store.media_job_by_key(account, &key) {
-                let renewable = if is_channels {
-                    match previous.state.as_str() {
-                        "available" => asset.state != "available",
-                        "failed" | "cancelled" | "expired" => true,
-                        _ => false,
-                    }
-                } else {
-                    // Explicit voice, image or sticker re-download starts a fresh job when the
-                    // prior attempt failed (e.g. after upgrading past a strict HEIC original
-                    // failure, a DNS fix or transient server drift), while keeping cancelled
-                    // jobs respected so automatic downloads do not restart them.
-                    previous.state == "failed"
-                };
-                if !renewable {
-                    break;
-                }
-                key = format!("download:{}:after:{}", asset.id, previous.id);
-            }
-        }
+        let key = self.resolve_download_job_key(account, &asset, is_channels, admission);
         let id = format!("job_{}", uuid::Uuid::new_v4());
         let hash = digest(asset.id.as_bytes());
         let (row, created) = self.store.create_media_job(
@@ -2220,19 +2219,24 @@ fn service_diagnostic(error: &anyhow::Error) -> Option<(&'static str, i32)> {
     }
     None
 }
-pub(crate) fn is_media_auth_rejected(error: &anyhow::Error) -> bool {
-    matches!(
-        service_diagnostic(error),
-        Some((
+pub(super) fn is_auth_rejected_service_diagnostic(stage: &str, code: i32) -> bool {
+    code == wechat_protocol::ServiceRejected::SESSION_REJECTED
+        && matches!(
+            stage,
             "bootstrap"
                 | "authentication"
                 | "voice"
                 | "native_envelope"
                 | "channels_authorization"
-                | "channels_page",
-            -13
-        ))
-    )
+                | "channels_page"
+        )
+}
+pub(super) fn is_transient_http_service_diagnostic(stage: &str, code: i32) -> bool {
+    stage == "http" && matches!(code, 408 | 429 | 500..=599)
+}
+pub(crate) fn is_media_auth_rejected(error: &anyhow::Error) -> bool {
+    service_diagnostic(error)
+        .is_some_and(|(stage, code)| is_auth_rejected_service_diagnostic(stage, code))
 }
 /// Fixed stage and numeric `BaseResponse.Ret` from a sticker RPC rejection.
 /// Never carries raw response bodies, URLs, keys, or account text.
@@ -2361,26 +2365,6 @@ fn received_video_variant(
     (ordinary || observed_normal).then_some(variant)
 }
 
-/// Kinds whose failed download is replaced by a fresh job when the download is requested again
-/// (see `start_media_transfer`). A failed asset of these kinds reports `retryable`.
-fn renews_failed_download(kind: MediaKind) -> bool {
-    matches!(
-        kind,
-        MediaKind::Image | MediaKind::Voice | MediaKind::Sticker
-    )
-}
-/// The stored asset mirrors its job's retryability. A new request can still renew a failed
-/// download of a renewable kind, so the API reports it as retryable.
-fn report_renewal(asset: &mut MediaAsset) {
-    if asset.state != "failed" {
-        return;
-    }
-    if asset.favorite_id.is_some() {
-        asset.retryable = favorites::favorite_failure_retryable(asset.reason.as_deref());
-    } else if renews_failed_download(asset.kind) {
-        asset.retryable = true;
-    }
-}
 fn select_asset(mut assets: Vec<MediaAsset>, quality: MediaVariant) -> Result<MediaAsset> {
     if quality != MediaVariant::Best {
         return assets

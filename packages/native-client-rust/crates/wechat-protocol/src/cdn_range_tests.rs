@@ -1001,3 +1001,311 @@ async fn stream_media_range_unaligned_start_and_mid_pipeline_error_fail_closed()
     assert!(RangeUnsupported::find(&err).is_some(), "got {err:#}");
     assert_eq!(partial_out, &plain[65_536..65_536 * 2]);
 }
+
+#[tokio::test]
+async fn type9_video_range_probe_and_stream_handle_istrans_12_and_13_transitions() {
+    let (plain, ct) = large_nonfaststart_fixture(false);
+    let plain_len = plain.len() as u64;
+    let md5_hex = hex::encode(crate::crypto::md5(&plain));
+    let client = test_cdn_client();
+    let clock = FixedClock(1_700_000_000);
+
+    // 1. Range 0 carries `istrans=12` (with or without `rawfilesize`), EOF and
+    // streamed chunks alternate `12` and `13`, for both forwarded (expected_md5=None)
+    // and standalone type-43 (expected_md5=Some) normal videos.
+    for (include_rawfilesize, expected_md5) in [
+        (true, None),
+        (false, None),
+        (true, Some("1".repeat(32))),
+        (false, Some("1".repeat(32))),
+    ] {
+        let md5_server = md5_hex.clone();
+        let http = ScriptedHttp::cdn("/download", ct.clone(), move |_, start, _| {
+            let mut f = CdnFields::new();
+            f.insert("ver".into(), b"0".to_vec());
+            let istrans = if start == 0 || start == 65_536 * 2 {
+                b"12".to_vec()
+            } else {
+                b"13".to_vec()
+            };
+            f.insert("istrans".into(), istrans);
+            f.insert("videoformat".into(), b"1".to_vec());
+            f.insert("substituteftype".into(), b"9".to_vec());
+            if include_rawfilesize {
+                f.insert("rawfilesize".into(), plain_len.to_string().into_bytes());
+            }
+            f.insert("rawfilemd5".into(), md5_server.as_bytes().to_vec());
+            f
+        });
+        let mut desc = video_descriptor(Some(plain_len - 12_345), false);
+        desc.expected_md5 = expected_md5;
+
+        let probe = client
+            .probe_media_range_async(&desc, http.as_ref(), &clock)
+            .await
+            .unwrap();
+        assert!(probe.server_selected);
+        assert_eq!(probe.substituted_filetype, Some(9));
+        assert_eq!(probe.server_md5.as_deref(), Some(md5_hex.as_str()));
+        assert_eq!(probe.total_plaintext_bytes, plain_len);
+        assert_eq!(
+            http.ranges.lock().unwrap().len(),
+            if include_rawfilesize { 1 } else { 2 }
+        );
+
+        let mut streamed = Vec::new();
+        let start = 65_536u64 + 7;
+        let end = plain_len - 1;
+        let written = client
+            .stream_media_range_async(
+                &desc,
+                &probe,
+                start,
+                end,
+                http.as_ref(),
+                &clock,
+                &mut streamed,
+            )
+            .await
+            .unwrap();
+        assert_eq!(written, end - start + 1);
+        assert_eq!(streamed, &plain[start as usize..=end as usize]);
+    }
+}
+
+#[tokio::test]
+async fn type9_video_range_rejects_invalid_strict_and_mismatched_istrans_12() {
+    let (plain, ct) = large_nonfaststart_fixture(false);
+    let plain_len = plain.len() as u64;
+    let md5_hex = hex::encode(crate::crypto::md5(&plain));
+    let client = test_cdn_client();
+    let clock = FixedClock(1_700_000_000);
+
+    // 1. Negative checks: `istrans=12` must fail closed without `substituteftype=9`,
+    // without `rawfilemd5`, on strict_size descriptors, or on mid-stream digest drift.
+    for fault in ["wrong_sub", "no_digest", "strict", "drift_digest"] {
+        let md5_server = md5_hex.clone();
+        let http = ScriptedHttp::cdn("/download", ct.clone(), move |_, start, _| {
+            let mut f = CdnFields::new();
+            f.insert("ver".into(), b"0".to_vec());
+            f.insert("istrans".into(), b"12".to_vec());
+            f.insert("videoformat".into(), b"1".to_vec());
+            let sub = if fault == "wrong_sub" { "4" } else { "9" };
+            f.insert("substituteftype".into(), sub.as_bytes().to_vec());
+            f.insert("rawfilesize".into(), plain_len.to_string().into_bytes());
+            if fault != "no_digest" {
+                let digest = if fault == "drift_digest" && start > 0 {
+                    "00000000000000000000000000000000"
+                } else {
+                    md5_server.as_str()
+                };
+                f.insert("rawfilemd5".into(), digest.as_bytes().to_vec());
+            }
+            f
+        });
+        let desc = video_descriptor(Some(plain_len - 12_345), fault == "strict");
+        let probe_res = client
+            .probe_media_range_async(&desc, http.as_ref(), &clock)
+            .await;
+        if fault == "drift_digest" {
+            let probe = probe_res.unwrap();
+            let mut out = Vec::new();
+            let err = client
+                .stream_media_range_async(
+                    &desc,
+                    &probe,
+                    80_000,
+                    80_511,
+                    http.as_ref(),
+                    &clock,
+                    &mut out,
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().contains("representation changed"),
+                "unexpected error for {fault}: {err:#}"
+            );
+        } else {
+            assert!(probe_res.is_err(), "probe unexpectedly accepted {fault}");
+        }
+    }
+
+    // 3. Large (> 25 MiB) video descriptors stay strict_transfer and reject `istrans=12`.
+    let md5_large = md5_hex.clone();
+    let http_large = ScriptedHttp::cdn("/download", ct.clone(), move |_, _, _| {
+        let mut f = CdnFields::new();
+        f.insert("ver".into(), b"0".to_vec());
+        f.insert("istrans".into(), b"12".to_vec());
+        f.insert("videoformat".into(), b"1".to_vec());
+        f.insert("substituteftype".into(), b"9".to_vec());
+        f.insert("rawfilesize".into(), plain_len.to_string().into_bytes());
+        f.insert("rawfilemd5".into(), md5_large.as_bytes().to_vec());
+        f
+    });
+    let mut large_desc = video_descriptor(Some(MAX_CDN_TRANSFER_BYTES as u64 + 16), false);
+    large_desc.expected_md5 = Some("1".repeat(32));
+    let err = client
+        .probe_media_range_async(&large_desc, http_large.as_ref(), &clock)
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("Unsupported large-video download control"),
+        "expected strict large_video rejection of istrans=12, got: {err:#}"
+    );
+
+    // 4. Mismatched `rawfilesize` on EOF probe or streamed chunk fails closed.
+    let md5_eof = md5_hex.clone();
+    let http_bad_eof_size = ScriptedHttp::cdn("/download", ct.clone(), move |_, start, _| {
+        let mut f = CdnFields::new();
+        f.insert("ver".into(), b"0".to_vec());
+        f.insert("istrans".into(), b"12".to_vec());
+        f.insert("videoformat".into(), b"1".to_vec());
+        f.insert("substituteftype".into(), b"9".to_vec());
+        f.insert("rawfilemd5".into(), md5_eof.as_bytes().to_vec());
+        if start > 0 {
+            f.insert(
+                "rawfilesize".into(),
+                (plain_len - 16).to_string().into_bytes(),
+            );
+        }
+        f
+    });
+    let desc = video_descriptor(Some(plain_len - 12_345), false);
+    let err = client
+        .probe_media_range_async(&desc, http_bad_eof_size.as_ref(), &clock)
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("Invalid video response size"),
+        "unexpected EOF size error: {err:#}"
+    );
+
+    let md5_stream = md5_hex.clone();
+    let http_bad_stream_size = ScriptedHttp::cdn("/download", ct.clone(), move |_, start, _| {
+        let mut f = CdnFields::new();
+        f.insert("ver".into(), b"0".to_vec());
+        f.insert("istrans".into(), b"12".to_vec());
+        f.insert("videoformat".into(), b"1".to_vec());
+        f.insert("substituteftype".into(), b"9".to_vec());
+        f.insert("rawfilemd5".into(), md5_stream.as_bytes().to_vec());
+        let reported = if start == 0 {
+            plain_len
+        } else {
+            plain_len - 16
+        };
+        f.insert("rawfilesize".into(), reported.to_string().into_bytes());
+        f
+    });
+    let probe = client
+        .probe_media_range_async(&desc, http_bad_stream_size.as_ref(), &clock)
+        .await
+        .unwrap();
+    let mut out = Vec::new();
+    let err = client
+        .stream_media_range_async(
+            &desc,
+            &probe,
+            80_000,
+            80_511,
+            http_bad_stream_size.as_ref(),
+            &clock,
+            &mut out,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("Invalid video response size"),
+        "unexpected stream size error: {err:#}"
+    );
+}
+
+#[tokio::test]
+async fn delayed_type9_selection_after_unmarked_range_zero_signals_range_unsupported() {
+    let (plain, ct) = large_nonfaststart_fixture(false);
+    let plain_len = plain.len() as u64;
+    let md5_hex = hex::encode(crate::crypto::md5(&plain));
+    let client = test_cdn_client();
+    let clock = FixedClock(1_700_000_000);
+
+    // 1. Unmarked range 0 followed by type-9 selected EOF probe returns RangeUnsupported
+    // so video streaming falls back to the full MD5-verified sequential download.
+    let md5_eof = md5_hex.clone();
+    let http_eof = ScriptedHttp::cdn("/download", ct.clone(), move |_, start, _| {
+        let mut f = CdnFields::new();
+        f.insert("ver".into(), b"0".to_vec());
+        if start > 0 {
+            f.insert("istrans".into(), b"13".to_vec());
+            f.insert("videoformat".into(), b"1".to_vec());
+            f.insert("substituteftype".into(), b"9".to_vec());
+            f.insert("rawfilemd5".into(), md5_eof.as_bytes().to_vec());
+        }
+        f
+    });
+    let forwarded = video_descriptor(Some(plain_len - 12_345), false);
+    let err = client
+        .probe_media_range_async(&forwarded, http_eof.as_ref(), &clock)
+        .await
+        .unwrap_err();
+    assert!(
+        RangeUnsupported::find(&err).is_some(),
+        "expected RangeUnsupported fallback, got: {err:#}"
+    );
+
+    // 2. When expected_md5 is present (type-43), unmarked range 0 -> type-9 EOF still
+    // fails as representation drift rather than falling back as delayed selection.
+    let mut bound = forwarded.clone();
+    bound.expected_md5 = Some("1".repeat(32));
+    let err = client
+        .probe_media_range_async(&bound, http_eof.as_ref(), &clock)
+        .await
+        .unwrap_err();
+    assert!(
+        RangeUnsupported::find(&err).is_none(),
+        "unexpected fallback: {err:#}"
+    );
+    assert!(
+        err.to_string().contains("representation changed"),
+        "unexpected error: {err:#}"
+    );
+
+    // 3. Unmarked probe (expected_bytes=None) followed by type-9 streamed chunk also
+    // returns RangeUnsupported for full verified fallback.
+    let md5_chunk = md5_hex.clone();
+    let ct_len = ct.len() as u64;
+    let http_stream = ScriptedHttp::cdn("/download", ct, move |_, start, _| {
+        let mut f = CdnFields::new();
+        f.insert("ver".into(), b"0".to_vec());
+        if start > 0 && start < ct_len - 16 {
+            f.insert("istrans".into(), b"12".to_vec());
+            f.insert("videoformat".into(), b"1".to_vec());
+            f.insert("substituteftype".into(), b"9".to_vec());
+            f.insert("rawfilemd5".into(), md5_chunk.as_bytes().to_vec());
+        }
+        f
+    });
+    let unsized_forwarded = video_descriptor(None, false);
+    let probe = client
+        .probe_media_range_async(&unsized_forwarded, http_stream.as_ref(), &clock)
+        .await
+        .unwrap();
+    assert!(!probe.server_selected);
+    let mut out = Vec::new();
+    let err = client
+        .stream_media_range_async(
+            &unsized_forwarded,
+            &probe,
+            80_000,
+            80_511,
+            http_stream.as_ref(),
+            &clock,
+            &mut out,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        RangeUnsupported::find(&err).is_some(),
+        "expected RangeUnsupported fallback on streamed chunk, got: {err:#}"
+    );
+}
