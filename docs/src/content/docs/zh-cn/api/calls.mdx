@@ -1,7 +1,7 @@
 ---
 title: 通过 WebSocket 控制通话
 description: 打开控制 Socket，先声明协议版本，然后用 JSON 命令发起、接听和结束通话。
-sourceHash: "d5c44b3ed05f"
+sourceHash: "e42f9a6e35a2"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -49,6 +49,15 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
 ## 就绪状态 \{#readiness}
 
 通话要承载音频之前，请先准备好音频通路，然后用你将使用的 PCM 格式发送 `call.ready`（快照的 `audioFormat` 中为 16 kHz、单声道、20 ms 帧）。在完成这一步之前，新连接保持被动。发送 `ready: false` 可撤回就绪状态。[参考](/reference/calls-websocket/#messages-you-send)列出了 `scope` 选项。
+
+### 在单聊中发送高清视频 \{#send-hd-video-in-a-direct-call}
+
+桌面应用会自动请求最高 1920×1080、15 fps 的视频。如果你使用自己的客户端，请采用 Daemon 在 `hello` 中公布的限制。
+
+1. 在 `call.ready` 的 `video` 对象中同时包含宽度和高度。720p 使用 `"maxWidth": 1280, "maxHeight": 720, "maxFps": 15`；1080p 使用 `1920` 和 `1080`。保留你的客户端支持的编解码器列表。
+2. 检查[媒体会话](/api/call-media/)中的视频发送音轨，并在其限制内编码。竖屏视频旋转后，较长的一边可能呈纵向。
+
+缺少任一尺寸，发送音轨会被限制为 640×480、15 fps。接收音轨和会议通话保持原有限制。协商得到的尺寸只是上限，对方设备可能会显示较小的画面。
 
 ## 发起、接听与结束通话 \{#place-answer-and-end-a-call}
 
