@@ -1203,8 +1203,7 @@ impl CameraTasks {
                 }
                 return;
             }
-            // If Stage 1 is already alive on the same camera, swap only Stage 2's
-            // wire encoder off the actor thread so mid-call renegotiations never reopen the webcam.
+            // Reuse the camera when the size matches. Resize and encode off the actor thread.
             if state.active_camera_id == desired_camera_id
                 && state
                     .local_video
@@ -1247,12 +1246,11 @@ impl CameraTasks {
         });
     }
 
-    /// Seamlessly hand off an active or booting Stage 1 `EarlyCamera` into a newly
-    /// attached connected call, attaching Stage 2 without reopening the webcam.
+    /// Hand off the ringing preview and resize capture for the negotiated track.
     /// When `state.camera_enabled` is true on a video call whose send track is not active
     /// yet (for example, dialed camera-off and toggled on while ringing before
     /// `syncCameraAfterConnect` activates the server track), a matching `EarlyCamera` is
-    /// retained in `early_slot` so track activation can adopt it without reopening the webcam.
+    /// retained in `early_slot` until track activation.
     fn adopt_early_or_start(
         &mut self,
         state: &mut ActiveMediaState,

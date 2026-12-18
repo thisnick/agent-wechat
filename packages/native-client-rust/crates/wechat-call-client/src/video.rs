@@ -1551,16 +1551,7 @@ impl LocalCameraCapture {
         let (capture_width, capture_height) = dimensions(max_width, max_height);
         let capture_fps = max_fps.clamp(1, 30);
         let started_at = Instant::now();
-        let stage1 = spawn_camera_stage(
-            &ffmpeg,
-            source,
-            capture_width,
-            capture_height,
-            capture_fps,
-            started_at,
-            false,
-        )?;
-        Ok(Self {
+        let mut capture = Self {
             source: source.clone(),
             capture_width,
             capture_height,
@@ -1568,10 +1559,12 @@ impl LocalCameraCapture {
             ffmpeg_path: ffmpeg,
             allow_videotoolbox,
             started_at,
-            stage1: Some(stage1),
+            stage1: None,
             desired_encoder_format: None,
             encoder: None,
-        })
+        };
+        capture.open_capture()?;
+        Ok(capture)
     }
 
     /// Return the latest unrotated self-view JPEG without blocking.
@@ -3330,14 +3323,14 @@ mod tests {
     }
 
     #[cfg(unix)]
-    struct TempFakeFfmpeg {
+    pub(super) struct TempFakeFfmpeg {
         dir: PathBuf,
-        bin: PathBuf,
+        pub(super) bin: PathBuf,
     }
 
     #[cfg(unix)]
     impl TempFakeFfmpeg {
-        fn new(name: &str, script: &str) -> Self {
+        pub(super) fn new(name: &str, script: &str) -> Self {
             use std::os::unix::fs::PermissionsExt;
             let dir = std::env::temp_dir().join(format!(
                 "wx-video-test-{}-{}-{}",

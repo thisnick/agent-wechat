@@ -30,7 +30,8 @@ pub(super) fn spawn_stage1_camera(
             let source = resolve_verified_camera_source(camera_id.as_deref(), ffmpeg.as_deref())
                 .map_err(|message| anyhow::anyhow!(message))?;
             anyhow::ensure!(!cancel.is_cancelled(), "camera startup superseded");
-            LocalCameraCapture::start(&source, MAX_WIDTH, MAX_HEIGHT, 15, ffmpeg.as_deref())
+            // The send track is unknown while ringing. Upgrade when attaching it.
+            LocalCameraCapture::start(&source, 640, 480, 15, ffmpeg.as_deref())
         })
         .await
         .context("camera capture task panicked")?

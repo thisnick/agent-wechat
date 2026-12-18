@@ -37,24 +37,51 @@ pub(super) fn camera_input(
 impl LocalCameraCapture {
     pub(super) fn fit_capture(&mut self, format: CallVideoFormat) -> Result<()> {
         let (width, height) = dimensions(format.max_width, format.max_height);
-        // H.26x encoders can scale down. JPEG is forwarded straight from the camera stage.
-        let current = (self.capture_width, self.capture_height);
-        if width > current.0
-            || height > current.1
-            || (format.codec == CallVideoCodec::Jpeg && current != (width, height))
-        {
+        if (self.capture_width, self.capture_height) != (width, height) {
             self.capture_width = width;
             self.capture_height = height;
-            self.restart_capture(false)?;
+            self.open_capture()?;
         }
         Ok(())
     }
 
+    pub(super) fn open_capture(&mut self) -> Result<()> {
+        self.restart_capture(false)?;
+        let size = (self.capture_width, self.capture_height);
+        if camera_input(&self.source, size.0, size.1, true) == size {
+            return Ok(());
+        }
+        // FFmpeg may start successfully and then reject the requested device mode.
+        // This runs on the blocking camera worker, before attaching the encoder.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            let stage = self.stage1.as_ref().context("camera stage missing")?;
+            let (ready, closed) = {
+                let state = stage
+                    .self_view
+                    .state
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("camera preview unavailable"))?;
+                (state.0.is_some(), state.1)
+            };
+            if closed {
+                break;
+            }
+            if ready {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(15));
+        }
+        self.restart_capture(true)
+    }
+
     pub(super) fn restart_capture(&mut self, recovering: bool) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        let reopening = self.stage1.is_some() || recovering;
         self.stop_stage1();
         #[cfg(target_os = "macos")]
         if let CameraSource::Device(id) = &self.source {
-            if id.bytes().all(|byte| byte.is_ascii_digit()) {
+            if reopening && id.bytes().all(|byte| byte.is_ascii_digit()) {
                 ensure!(
                     list_cameras_fresh_with_ffmpeg(Some(&self.ffmpeg_path))
                         .iter()
@@ -80,6 +107,42 @@ impl LocalCameraCapture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn rejected_hd_device_mode_retries_before_any_keyframe_request() {
+        let fake = crate::video::tests::TempFakeFfmpeg::new(
+            "hd-retry",
+            r#"#!/bin/sh
+case "$*" in
+  *"-video_size 1920x1080"*) echo hd >> "$0.opens"; exit 1 ;;
+  *"mjpeg pipe:1"*)
+    echo default >> "$0.opens"
+    while true; do
+      printf '\377\330\377\332\000\004\001\002\021\377\331'
+      sleep 0.03
+    done ;;
+esac
+exit 1
+"#,
+        );
+        let source = CameraSource::Device("test-camera".into());
+        let mut camera =
+            LocalCameraCapture::start_inner(&source, 1920, 1080, 15, Some(&fake.bin), false)
+                .unwrap();
+        camera
+            .attach_encoder(format(CallVideoCodec::Jpeg, 1920, 1080))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while camera.try_recv_encoded().is_none() {
+            assert!(Instant::now() < deadline, "no frame after fallback");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            std::fs::read_to_string(fake.bin.with_extension("opens")).unwrap(),
+            "hd\ndefault\n"
+        );
+    }
 
     #[test]
     fn hd_camera_retry_only_changes_device_input() {
@@ -149,8 +212,8 @@ mod tests {
         }
         let mut camera = LocalCameraCapture::start_inner(
             &CameraSource::Smpte,
-            1920,
-            1080,
+            640,
+            480,
             15,
             Some(&ffmpeg),
             false,
