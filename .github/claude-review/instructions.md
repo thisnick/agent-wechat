@@ -191,7 +191,7 @@ What a failure looks like differs by kind of file:
 | UI scenes (`packages/client-ui/scenes/`) | A new scene, or a variant added to a `.map()` list, ends on a screen another scene already captures (the UI screenshots comment lists possible duplicates) and takes its own screenshot instead of `coveredBy`; or `coveredBy` hides a scene whose point is how a state looks; or a change to a route the client calls leaves a scene's or journey's `page.route` pattern matching only the old path, so the request reaches the simulator and the screenshot depends on timing |
 | Protocol code | A field number, wire type or presence rule without independent evidence; or a record decoder shared between messages (a sync command and a CGI reply) whose field means something different in one of them, for example a flag that is a deletion in one and "newly created" in the other; check each reply's test fixture against the captured shape, not our own encoder |
 
-Check any change that touches these invariants (all from `AGENTS.md`):
+Check these cases alongside the invariants in `AGENTS.md`:
 
 - For direct video signaling, check both call directions through media
   attachment. A ringing or acknowledged invite can still fail when the peer
