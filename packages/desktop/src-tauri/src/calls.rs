@@ -50,6 +50,9 @@ use wechat_calls::audio::AudioFormat;
 
 #[path = "calls_actor.rs"]
 mod actor;
+#[path = "calls_camera.rs"]
+mod camera;
+use camera::{spawn_stage1_and_encoder, spawn_stage1_camera};
 
 const MAX_ID_LEN: usize = 256;
 const MAX_REQUEST_ID_LEN: usize = 128;
@@ -992,57 +995,6 @@ impl EarlyCamera {
     }
 }
 
-fn spawn_stage1_camera(
-    camera_id: Option<String>,
-    ffmpeg: Option<PathBuf>,
-    retire: Option<tokio::task::JoinHandle<()>>,
-    cancel: CancellationToken,
-) -> tokio::task::JoinHandle<Result<LocalCameraCapture>> {
-    tokio::spawn(async move {
-        if let Some(retire) = retire {
-            let _ = retire.await;
-        }
-        tokio::task::spawn_blocking(move || {
-            anyhow::ensure!(!cancel.is_cancelled(), "camera startup superseded");
-            let source = resolve_verified_camera_source(camera_id.as_deref(), ffmpeg.as_deref())
-                .map_err(|message| anyhow::anyhow!(message))?;
-            anyhow::ensure!(!cancel.is_cancelled(), "camera startup superseded");
-            LocalCameraCapture::start(&source, 640, 480, 15, ffmpeg.as_deref())
-        })
-        .await
-        .context("camera capture task panicked")?
-    })
-}
-
-fn spawn_stage1_and_encoder(
-    camera_id: Option<String>,
-    format: CallVideoFormat,
-    ffmpeg: Option<PathBuf>,
-    retire: Option<tokio::task::JoinHandle<()>>,
-    cancel: CancellationToken,
-) -> tokio::task::JoinHandle<Result<LocalCameraCapture>> {
-    tokio::spawn(async move {
-        if let Some(retire) = retire {
-            let _ = retire.await;
-        }
-        tokio::task::spawn_blocking(move || {
-            anyhow::ensure!(!cancel.is_cancelled(), "camera startup superseded");
-            let source = resolve_verified_camera_source(camera_id.as_deref(), ffmpeg.as_deref())
-                .map_err(|message| anyhow::anyhow!(message))?;
-            anyhow::ensure!(!cancel.is_cancelled(), "camera startup superseded");
-            let mut capture = LocalCameraCapture::start(&source, 640, 480, 15, ffmpeg.as_deref())?;
-            if cancel.is_cancelled() {
-                drop(capture);
-                anyhow::bail!("camera startup superseded");
-            }
-            capture.attach_encoder(format)?;
-            Ok(capture)
-        })
-        .await
-        .context("camera capture task panicked")?
-    })
-}
-
 fn spawn_attach_encoder_on_capture(
     mut capture: LocalCameraCapture,
     format: CallVideoFormat,
@@ -1980,6 +1932,7 @@ pub async fn call_connect(
         || control.video_capabilities.is_some();
     let client_video_caps = if daemon_supports_video {
         probed_video_caps
+            .map(|caps| camera::desktop_video(caps, control.video_capabilities.as_ref()))
     } else {
         None
     };

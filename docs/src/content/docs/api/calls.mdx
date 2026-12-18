@@ -70,16 +70,17 @@ lists the `scope` options.
 
 ### Send HD video in a direct call
 
-1. Start the daemon with `WX_CALL_HD_VIDEO_SEND=1`.
-2. Include both dimensions in the `video` object of `call.ready`. For 720p, use
+Desktop requests up to 1920×1080 at 15 fps automatically. For your own client,
+use the limits the daemon advertises in `hello`.
+
+1. Include both dimensions in the `video` object of `call.ready`. For 720p, use
    `"maxWidth": 1280, "maxHeight": 720, "maxFps": 15`. For 1080p, use
    `1920` and `1080`. Keep the codec lists your client supports.
-3. Check the video send track in [the media session](/api/call-media/) and
+2. Check the video send track in [the media session](/api/call-media/) and
    encode within its limits. For portrait video, the longer edge can run
    vertically after rotation.
 
-The default is up to 640×480 at 15 fps. Omitting either dimension keeps
-that limit. Receive tracks and group calls keep their existing limits.
+Omitting either dimension limits the send track to 640×480 at 15 fps. Receive tracks and group calls keep their existing limits.
 The negotiated dimensions are ceilings. The other device may display
 a smaller picture.
 

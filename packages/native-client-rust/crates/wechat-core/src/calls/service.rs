@@ -757,7 +757,6 @@ pub struct CallService {
     control_serial: tokio::sync::Mutex<()>,
     backend: Arc<dyn CallBackend>,
     started: Instant,
-    hd_video_send: bool,
     maintenance_started: AtomicBool,
     self_weak: OnceLock<Weak<CallService>>,
     shutdown_state: AtomicU8,
@@ -766,11 +765,6 @@ pub struct CallService {
     incoming_cancellations: mpsc::Sender<ingress::IncomingCancel>,
     incoming_receiver: Mutex<Option<ingress::IncomingReceivers>>,
 }
-// Keep the SD budget and scale with the pixel count at the same frame rate.
-pub(super) fn video_send_kbps(width: u16, height: u16) -> u32 {
-    (u32::from(width) * u32::from(height) * 500 / (640 * 480)).clamp(500, 3400)
-}
-
 impl CallService {
     pub(crate) fn observe_conference(
         &self,
@@ -855,7 +849,6 @@ impl CallService {
             control_serial: tokio::sync::Mutex::new(()),
             backend,
             started: Instant::now(),
-            hd_video_send: std::env::var("WX_CALL_HD_VIDEO_SEND").as_deref() == Ok("1"),
             maintenance_started: AtomicBool::new(false),
             self_weak: OnceLock::new(),
             shutdown_state: AtomicU8::new(0),

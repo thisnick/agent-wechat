@@ -23,7 +23,7 @@ impl CallService {
             return None;
         }
         let host = wechat_calls::video_codec::probe_video_capabilities();
-        let hd = self.hd_video_send && capabilities.direct_video;
+        let hd = capabilities.direct_video;
         Some(CallVideoCapabilities {
             send_codecs: host
                 .supported_send_codecs()
@@ -65,7 +65,7 @@ impl CallService {
         video: Option<&CallVideoCapabilities>,
         peer: &str,
     ) -> (Option<CallVideoFormat>, Option<CallVideoFormat>) {
-        let hd = self.hd_video_send && !peer.ends_with("@chatroom");
+        let hd = !peer.ends_with("@chatroom");
         (
             Self::negotiate_video_format(wire, video, true, hd),
             Self::negotiate_video_format(wire, video, false, false),
@@ -95,7 +95,7 @@ impl CallService {
             is_send,
         )?;
         let codec = Self::from_codec(selected);
-        // Both dimensions are required to opt in. Partial requests retain the SD ceilings.
+        // HD requires both dimensions. Partial requests retain the SD ceilings.
         let hd = hd && is_send && video.max_width.is_some() && video.max_height.is_some();
         let max_width = video
             .max_width
@@ -117,7 +117,7 @@ impl CallService {
             max_height,
             max_fps,
             bitrate_kbps: (!passthrough && codec != CallVideoCodec::Jpeg)
-                .then(|| video_send_kbps(max_width, max_height)),
+                .then(|| wechat_call_contracts::video_send_kbps(max_width, max_height)),
         })
     }
 }

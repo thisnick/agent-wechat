@@ -197,7 +197,7 @@ Check these cases alongside the invariants in `AGENTS.md`:
   attachment. A ringing or acknowledged invite can still fail when the peer
   answers. Check member and AV updates independently, including opaque optional
   extensions, wire types, duplicate fields, and room and identity checks. Verify
-  default-size calls independently of any opt-in resolution changes.
+  both SD and HD calls, including fallback to an SD-only daemon.
 - Outgoing media and voice use durable jobs and idempotency keys, keep per-note
   IDs and partial results, and stop at `needs_review` rather than retry a send
   that may have been accepted.
