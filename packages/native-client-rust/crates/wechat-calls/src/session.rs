@@ -1381,7 +1381,9 @@ fn parse_roster_entries(
     let mut ids = BTreeSet::new();
     for raw in entries {
         let values = fields(raw)?;
-        only(&values, &[1, 2, 3, 4, 5, 6, 7, 8, 9])?;
+        only(&values, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10])?;
+        // Some direct-call answers carry an opaque length-delimited member extension.
+        p::optional_data(&values, 10)?;
         for tag in [4, 5, 9] {
             if let Some(Value::Varint(value)) = p::optional(&values, tag)? {
                 u32::try_from(*value)?;
@@ -1462,9 +1464,16 @@ fn av(raw: &[u8], own: u16, peer: u16) -> Result<(u32, AvSnapshot)> {
             [own, peer].contains(&member) && !members.contains_key(&member),
             "Unexpected AV member"
         );
-        for tag in [4, 5] {
-            u32::try_from(number(&values, tag, Some(0))?)?;
+        // Newer direct-call answers can carry an opaque length-delimited field 4
+        // instead of the scalar value accepted on older paths.
+        match p::optional(&values, 4)? {
+            None | Some(Value::Bytes(_)) => {}
+            Some(Value::Varint(value)) => {
+                u32::try_from(*value)?;
+            }
+            Some(_) => bail!("Invalid AV member field 4 wire type"),
         }
+        u32::try_from(number(&values, 5, Some(0))?)?;
         members.insert(
             member,
             (
@@ -1727,7 +1736,7 @@ mod tests {
             }
             CallHostRoute::Invite => {
                 assert_eq!(data(&body, 1)?, b"peer");
-                assert_eq!(number(&body, 2, None)?, 2);
+                assert_eq!(number(&body, 2, None)?, if expect_video { 1 } else { 2 });
                 assert!(number(&body, 5, None)? > 0);
                 assert!(p::optional(&body, 6)?.is_none());
                 assert_eq!(data(&body, 7)?, b"voip-2p");
@@ -1735,7 +1744,7 @@ mod tests {
                 assert_eq!(number(&client, 1, None)?, 0x050000cb);
                 assert_eq!(data(&client, 2)?, b"test");
                 assert_eq!(number(&client, 3, None)?, 0);
-                assert_eq!(number(&client, 4, None)?, 1);
+                assert_eq!(number(&client, 4, None)?, if expect_video { 3 } else { 1 });
                 let caps = fields(data(&client, 5)?)?;
                 assert_eq!(number(&fields(data(&caps, 1)?)?, 5, None)?, 0x40000);
                 assert_eq!(data(&caps, 2)?.len(), 12);
@@ -1900,6 +1909,8 @@ mod tests {
         ])
         .unwrap()
     }
+    mod video_answer;
+
     pub(super) fn av_status(sequence: u32, peer_status: u32) -> Vec<u8> {
         let own = p::message(&[p::uint(1, 0), p::uint(2, 1)]).unwrap();
         let peer = p::message(&[p::uint(1, 1), p::uint(2, u64::from(peer_status))]).unwrap();
@@ -3143,52 +3154,6 @@ mod tests {
             )
             .is_err());
         assert!(transport.0.borrow().is_empty());
-    }
-
-    #[test]
-    fn video_av_snapshot_accepts_room_key_and_video_type_fields_and_init_vcap() {
-        let raw_av = p::message(&[
-            p::uint(1, 0),
-            p::uint(1, 1),
-            p::uint(2, 0),
-            p::uint(2, 1),
-            p::uint(3, 2),
-            p::bytes(
-                4,
-                &p::message(&[p::uint(1, 0), p::uint(2, 3), p::uint(4, 1)]).unwrap(),
-            ),
-            p::bytes(4, &p::message(&[p::uint(1, 1), p::uint(2, 3)]).unwrap()),
-        ])
-        .unwrap();
-        let (seq, parsed) = av(&raw_av, 0, 1).unwrap();
-        assert_eq!(seq, 2);
-        assert_eq!(parsed.get(&0).map(|(s, _)| *s), Some(3));
-        assert_eq!(parsed.get(&1).map(|(s, _)| *s), Some(3));
-
-        for channel_flags in [2, 3] {
-            let engine = p::message(&[
-                p::uint(5, 17),
-                p::uint(6, 0x106),
-                p::uint(7, 0x482_0000),
-                p::uint(33, 0x8808_0800),
-                p::bytes(41, &[8, 1]),
-            ])
-            .unwrap();
-            let channel = p::message(&[p::uint(1, channel_flags), p::uint(2, 3)]).unwrap();
-            assert!(profile_for_mode(&engine, &channel, true).is_ok());
-
-            let voice_engine =
-                p::message(&[p::uint(5, 17), p::uint(6, 0x106), p::uint(7, 0x480_0000)]).unwrap();
-            assert!(profile_for_mode(&voice_engine, &channel, false).is_ok());
-        }
-        for bad_flags in [0, 1, 4, 6] {
-            let engine =
-                p::message(&[p::uint(5, 17), p::uint(6, 0x106), p::uint(7, 0x482_0000)]).unwrap();
-            let channel = p::message(&[p::uint(1, bad_flags), p::uint(2, 3)]).unwrap();
-            assert!(profile_for_mode(&engine, &channel, true)
-                .unwrap_err()
-                .is::<UnsupportedCallMedia>());
-        }
     }
 
     #[test]

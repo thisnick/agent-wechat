@@ -1208,11 +1208,22 @@ fn tx_wire_rotation(flags: u16) -> VideoRotation {
     }
 }
 
+fn exceeds_sd(format: CallVideoFormat) -> bool {
+    format.max_width > 640 || format.max_height > 480
+}
+
+fn direct_live98(configured: bool, send: Option<CallVideoFormat>) -> bool {
+    // At HD rates the 16-bit video sequence can run out in minutes. Select
+    // the 32-bit envelope before sending the first packet of this session.
+    configured || send.is_some_and(exceeds_sd)
+}
+
 fn tx_transcode_dimensions(format: CallVideoFormat) -> (u16, u16) {
-    // Outgoing wire frames are always rotated 90° CCW relative to the upright negotiated
-    // `(max_width, max_height)` regardless of whether the client or daemon performed the
-    // quarter turn, so preserve the negotiated long edge in both axes.
-    let max_edge = format.max_width.max(format.max_height).clamp(64, 1080);
+    if exceeds_sd(format) {
+        return (format.max_width, format.max_height);
+    }
+    // Preserve the existing SD rotation budget.
+    let max_edge = format.max_width.max(format.max_height);
     (max_edge, max_edge)
 }
 
@@ -1384,6 +1395,9 @@ pub(super) fn spawn_video_tx_bridge(
     runtime: tokio::runtime::Handle,
 ) -> Result<(Receiver<DirectVideoTx>, thread::JoinHandle<()>)> {
     let wire = call_to_wire_codec(wire_codec).context("Unsupported wire video codec")?;
+    let kbps = u16::try_from(send_format.bitrate_kbps.unwrap_or_else(|| {
+        crate::calls::service::video_send_kbps(send_format.max_width, send_format.max_height)
+    }))?;
     let (tx, rx) = mpsc::sync_channel::<DirectVideoTx>(8);
     let handle = thread::Builder::new()
         .name("wechat-video-tx".into())
@@ -1447,8 +1461,7 @@ pub(super) fn spawn_video_tx_bridge(
                             codec: wire,
                             timestamp_ms: ts_ms,
                             fps: send_format.max_fps,
-                            kbps: u16::try_from(send_format.bitrate_kbps.unwrap_or(500))
-                                .unwrap_or(500),
+                            kbps,
                             annexb: out.bytes,
                         });
                     }
@@ -1499,8 +1512,7 @@ pub(super) fn spawn_video_tx_bridge(
                                 codec: wire,
                                 timestamp_ms: ts_ms,
                                 fps: send_format.max_fps,
-                                kbps: u16::try_from(send_format.bitrate_kbps.unwrap_or(500))
-                                    .unwrap_or(500),
+                                kbps,
                                 annexb: payload,
                             });
                             continue;
@@ -1520,8 +1532,7 @@ pub(super) fn spawn_video_tx_bridge(
                                     codec: wire,
                                     timestamp_ms: ts_ms,
                                     fps: send_format.max_fps,
-                                    kbps: u16::try_from(send_format.bitrate_kbps.unwrap_or(500))
-                                        .unwrap_or(500),
+                                    kbps,
                                     annexb: item.request.payload,
                                 });
                             }
@@ -1570,13 +1581,13 @@ pub(super) fn spawn_video_tx_bridge(
                         }
                         if transcoder.is_none() {
                             let (width, height) = tx_transcode_dimensions(send_format);
-                            match VideoTranscoder::start(TranscodeConfig {
+                            match VideoTranscoder::start_with_edge_limits(TranscodeConfig {
                                 from: src_codec,
                                 to: dst_codec,
                                 width,
                                 height,
                                 fps: send_format.max_fps,
-                                bitrate_kbps: send_format.bitrate_kbps.unwrap_or(500),
+                                bitrate_kbps: u32::from(kbps),
                                 rotation: needed_rotation,
                             }) {
                                 Ok(enc) => {
@@ -1592,10 +1603,7 @@ pub(super) fn spawn_video_tx_bridge(
                                             codec: wire,
                                             timestamp_ms: ts_ms,
                                             fps: send_format.max_fps,
-                                            kbps: u16::try_from(
-                                                send_format.bitrate_kbps.unwrap_or(500),
-                                            )
-                                            .unwrap_or(500),
+                                            kbps,
                                             annexb: item.request.payload,
                                         });
                                     }
@@ -1625,8 +1633,7 @@ pub(super) fn spawn_video_tx_bridge(
                                     codec: wire,
                                     timestamp_ms: out_ts_ms,
                                     fps: send_format.max_fps,
-                                    kbps: u16::try_from(send_format.bitrate_kbps.unwrap_or(500))
-                                        .unwrap_or(500),
+                                    kbps,
                                     annexb: out.bytes,
                                 });
                             }
@@ -1797,7 +1804,7 @@ pub(super) fn run_with_preconnected_relay(
         tx_handle.is_some().then_some(peer_kf_tx),
         Some(worker.rx_video_packets_seen.clone()),
         Some(worker.rx_video_keyframe_seen.clone()),
-        config.prefer_live98,
+        direct_live98(config.prefer_live98, send_fmt),
         Some((sink.clone(), runtime.clone())),
     );
     let result = native_media::run_direct_media_with_preconnected_relay(
@@ -2063,6 +2070,25 @@ mod tests {
             bitrate_kbps: Some(500),
         };
         assert_eq!(tx_transcode_dimensions(fmt), (640, 640));
+        assert!(!direct_live98(false, None));
+        assert!(!direct_live98(false, Some(fmt)));
+        assert!(direct_live98(true, Some(fmt)));
+        for (max_width, max_height) in [(1280, 720), (1920, 1080)] {
+            let hd = CallVideoFormat {
+                max_width,
+                max_height,
+                ..fmt
+            };
+            assert_eq!(tx_transcode_dimensions(hd), (max_width, max_height));
+            assert!(direct_live98(false, Some(hd)));
+            assert!(direct_live98(
+                false,
+                Some(CallVideoFormat {
+                    mode: CallVideoMode::Passthrough,
+                    ..hd
+                })
+            ));
+        }
     }
 
     #[test]
