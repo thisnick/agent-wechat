@@ -433,9 +433,9 @@ impl Core {
                 self.skip_moments_command(account, id, index, item, skipped)?;
             }
         }
-        if let Some((position, top)) = newest_friend_post(&objects, &own) {
+        if let Some((position, tid, top, author_name)) = newest_friend_post(&objects, &own) {
             let index = object_commands[position];
-            self.write_commands(account, id, &reply, vec![(index, top)])
+            self.write_top_item(account, id, &reply, index, tid, top, author_name)
                 .await?;
         }
         groups.sort_by_key(|(_, group)| group.object_create_time);
@@ -538,6 +538,42 @@ impl Core {
         }
     }
 
+    /// Write the feed's top-item red-dot row under the account lock and
+    /// announce `moment_feed.updated` once if it committed as an unread post.
+    #[allow(clippy::too_many_arguments)]
+    async fn write_top_item(
+        self: &Arc<Self>,
+        account: &str,
+        batch: &str,
+        reply: &SyncReply,
+        index: usize,
+        tid: u64,
+        write: MomentSyncWrite,
+        author_name: Option<String>,
+    ) -> Result<()> {
+        let guard = self.lock_account(account).await?;
+        let core = self.clone();
+        let account_owned = account.to_owned();
+        let written = tokio::task::spawn_blocking(move || -> Result<bool> {
+            let _guard = guard;
+            let (location, keys) = core.profile_location_keys(&account_owned)?;
+            let options = core.write_options(&account_owned, INTENT)?;
+            match wechat_profile::apply_moments_sync(&location, &keys, &[write], &options) {
+                Err(error) if profile_refused(&error) => return Ok(false),
+                result => result?,
+            }
+            core.announce_moment_feed_update(&account_owned, tid, author_name)?;
+            Ok(true)
+        })
+        .await
+        .context("account worker stopped")??;
+        if !written {
+            let item = &reply.commands[index];
+            self.skip_moments_command(account, batch, index, item, Skipped::Unwritable)?;
+        }
+        Ok(())
+    }
+
     /// Apply Moments sync writes to the profile in one transaction, then
     /// announce the notices they name, both under the account lock. `false`
     /// when the profile refuses the writes for good and nothing was written.
@@ -615,9 +651,13 @@ impl Core {
 }
 
 /// The red-dot row for a reply's posts, with the post's position in
-/// `objects`: the newest by creation time among those another account wrote
-/// (the post XML's author), as the official client picks it.
-fn newest_friend_post(objects: &[SnsObject], own: &str) -> Option<(usize, MomentSyncWrite)> {
+/// `objects`, post ID, and display name when present: the newest by creation
+/// time among those another account wrote (the post XML's author), as the
+/// official client picks it.
+fn newest_friend_post(
+    objects: &[SnsObject],
+    own: &str,
+) -> Option<(usize, u64, MomentSyncWrite, Option<String>)> {
     let mut newest: Option<(usize, &SnsObject, String)> = None;
     for (position, object) in objects.iter().enumerate() {
         let author = wechat_profile::stage_moment(&moments_view::object_input(object), false)
@@ -639,7 +679,8 @@ fn newest_friend_post(objects: &[SnsObject], own: &str) -> Option<(usize, Moment
             username,
             create_time: object.create_time,
         };
-        (position, top)
+        let author_name = (!object.nickname.is_empty()).then(|| object.nickname.clone());
+        (position, object.id, top, author_name)
     })
 }
 

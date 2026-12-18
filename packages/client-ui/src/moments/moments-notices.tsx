@@ -104,6 +104,7 @@ export function MomentsNotices({
   contacts,
   account,
   notices,
+  feedHasUnread = false,
   onOpenFeed,
   onOpenOwnAlbum,
   onOpenNotices,
@@ -114,6 +115,7 @@ export function MomentsNotices({
   contacts: readonly NativeContact[];
   account: Account | undefined;
   notices: MomentNoticesHandle;
+  feedHasUnread?: boolean;
   onOpenFeed: () => void;
   onOpenOwnAlbum: () => void;
   onOpenNotices: () => void;
@@ -150,6 +152,7 @@ export function MomentsNotices({
           canOpenAlbum: Boolean(ownUsername),
           unreadCount: notices.unreadCount,
           unreadHasMore: notices.unreadHasMore,
+          feedHasUnread,
           onOpenFeed,
           onOpenOwnAlbum,
           onOpenNotices,

@@ -37,6 +37,7 @@ export function ChatsRail({
   requests,
   momentUnreadCount = 0,
   momentUnreadHasMore = false,
+  momentFeedHasUnread = false,
   accountMenu,
   setAccountMenu,
 }: {
@@ -50,6 +51,7 @@ export function ChatsRail({
   requests: ReturnType<typeof useContactRequests>;
   momentUnreadCount?: number;
   momentUnreadHasMore?: boolean;
+  momentFeedHasUnread?: boolean;
   accountMenu: boolean;
   setAccountMenu: (open: boolean) => void;
 }) {
@@ -100,16 +102,20 @@ export function ChatsRail({
             ? momentUnreadHasMore
               ? t("moments.navUnreadLabelMore", { count: momentUnreadCount })
               : t("moments.navUnreadLabel", { count: momentUnreadCount })
-            : t("moments.title")
+            : momentFeedHasUnread
+              ? t("moments.navNewPostsLabel")
+              : t("moments.title")
         }
         onClick={() => router.push({ name: "moments", ...here })}
       >
         <Icon name="moments" />
-        {momentUnreadCount > 0 && (
+        {momentUnreadCount > 0 ? (
           <span className="contact-request-badge" aria-hidden="true">
             {formatNoticeBadgeCount(momentUnreadCount, momentUnreadHasMore)}
           </span>
-        )}
+        ) : momentFeedHasUnread ? (
+          <span className="moments-rail-dot" aria-hidden="true" />
+        ) : null}
       </button>
       <div className="rail-spacer" />
       <button className="nav-btn" aria-label={t("main.settings")} onClick={() => router.push({ name: "settings", ...here })}>

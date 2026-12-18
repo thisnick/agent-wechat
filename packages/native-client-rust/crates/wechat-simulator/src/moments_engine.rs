@@ -462,13 +462,37 @@ pub(super) fn remote_notices_read(
     up_to: Option<u32>,
     notify_now: bool,
 ) -> Result<Value> {
+    let arg = up_to.map_or_else(String::new, |cutoff| cutoff.to_string());
+    let xml =
+        format!("<msg><op id=\"7\"><name>MomentsUnreadMsgStatus</name><arg>{arg}</arg></op></msg>");
+    queue_self_status_control(db, account, &xml, notify_now)
+}
+
+/// Answer [`Control::MomentFeedRead`]: queue an incoming `AddMsg` type 51
+/// (`StatusNotify` opcode 9, `MomentsTimelineStatus`) on the account's main
+/// sync stream so another device's feed read syncs into `sns/sns.db`.
+pub(super) fn remote_feed_read(
+    db: &mut Connection,
+    account: &str,
+    up_to: Option<u32>,
+    notify_now: bool,
+) -> Result<Value> {
+    let arg = up_to.map_or_else(String::new, |cutoff| format!("{cutoff},{cutoff}"));
+    let xml =
+        format!("<msg><op id=\"9\"><name>MomentsTimelineStatus</name><arg>{arg}</arg></op></msg>");
+    queue_self_status_control(db, account, &xml, notify_now)
+}
+
+fn queue_self_status_control(
+    db: &mut Connection,
+    account: &str,
+    xml: &str,
+    notify_now: bool,
+) -> Result<Value> {
     validate_account(account)?;
     seed(db, account)?;
     let tx = db.transaction()?;
     let self_user = own(account);
-    let arg = up_to.map_or_else(String::new, |cutoff| cutoff.to_string());
-    let xml =
-        format!("<msg><op id=\"7\"><name>MomentsUnreadMsgStatus</name><arg>{arg}</arg></op></msg>");
     let (_, command) = store_message(
         &tx,
         account,

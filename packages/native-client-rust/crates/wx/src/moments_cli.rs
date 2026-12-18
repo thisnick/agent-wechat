@@ -69,6 +69,16 @@ pub enum MomentsCommand {
     /// Download all photos or videos from one or more Moments posts as a raw
     /// file, ZIP archive or extracted directory.
     Download(Box<download::MomentDownloadArgs>),
+    /// Show local Moments feed update indicator and unread interaction notice
+    /// count from the profile without querying WeChat.
+    Status,
+    /// Mark the Moments feed indicator read locally in the profile.
+    Read {
+        /// Optional read-through cutoff in Unix seconds; omit to mark up to the
+        /// latest observed friend post.
+        #[arg(long, value_name = "UNIX_SECONDS")]
+        up_to: Option<u32>,
+    },
     /// List the likes, comments, replies and mentions on your posts and
     /// comments that the Moments sync stored, newest first, or mark all stored
     /// notices read with `read`.
@@ -401,6 +411,8 @@ pub(super) async fn run(
             output,
         } => save_media(r, &id, index, thumb, output).await,
         MomentsCommand::Download(args) => download::run_download(r, *args).await,
+        MomentsCommand::Status => status(r).await,
+        MomentsCommand::Read { up_to } => read_feed(r, up_to).await,
         MomentsCommand::Notices {
             command,
             unread,
@@ -448,6 +460,30 @@ pub(crate) async fn save_media(
         "byteLength": streamed.byte_length,
         "mediaType": streamed.media_type,
     }))
+}
+
+pub(crate) async fn status(r: &Remote) -> Result<Value> {
+    let raw = r.get(&r.path("moments/status")?).await?;
+    let status: wechat_core::MomentsStatus =
+        serde_json::from_value(raw).context("invalid moments status response")?;
+    Ok(serde_json::to_value(status)?)
+}
+
+pub(crate) async fn read_feed(r: &Remote, up_to: Option<u32>) -> Result<Value> {
+    if up_to.is_some_and(|cutoff| cutoff == 0 || cutoff > wechat_core::MAX_MOMENT_FEED_READ_UP_TO) {
+        return Err(outcome::failure(
+            2,
+            "invalid_configuration_or_input",
+            "--up-to must be a Unix timestamp in seconds between 1 and 2147483646",
+        ));
+    }
+    let body = up_to.map(|value| json!({"upTo": value}));
+    let raw = r
+        .request(reqwest::Method::POST, &r.path("moments/read")?, body, None)
+        .await?;
+    let read: wechat_core::MomentFeedRead =
+        serde_json::from_value(raw).context("invalid moments feed read response")?;
+    Ok(serde_json::to_value(read)?)
 }
 
 pub(crate) async fn notices(

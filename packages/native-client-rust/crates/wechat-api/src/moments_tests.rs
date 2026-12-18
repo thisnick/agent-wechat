@@ -591,3 +591,190 @@ async fn channels_moments_payload_and_full_refusal_routes_work() {
     let (status, body) = get(&app, &format!("one/moments/{playable_id}/media/1/content")).await;
     assert_eq!((status, code(&body)), (404, "moment_media_unavailable"));
 }
+
+fn setup_signed_in_profile(
+    core: &Core,
+) -> (wechat_profile::ProfileLocation, wechat_profile::KeyFile) {
+    let (location, keys) = crate::test_accounts::profile(core);
+    crate::test_accounts::sign_in(core);
+    let identity = core
+        .store
+        .account("one")
+        .unwrap()
+        .profile_path
+        .join("identity");
+    core.enable_profile_writes("one", "profile", &identity, &[9; 16])
+        .unwrap();
+    (location, keys)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn moments_status_and_feed_read_enforce_account_auth_and_scopes() {
+    let (_temp, core, app) = setup();
+    let (status, body) = get(&app, "nobody/moments/status").await;
+    assert_eq!((status, code(&body)), (404, "account_not_found"));
+    let (status, body) = send(&app, "POST", "nobody/moments/read", None, None).await;
+    assert_eq!((status, code(&body)), (404, "account_not_found"));
+
+    let _ = crate::test_accounts::profile(&core);
+    let (status, body) = send(&app, "POST", "one/moments/read", None, None).await;
+    assert_eq!((status, code(&body)), (409, "auth_required"));
+
+    crate::test_accounts::sign_in(&core);
+    let identity = core
+        .store
+        .account("one")
+        .unwrap()
+        .profile_path
+        .join("identity");
+    core.enable_profile_writes("one", "profile", &identity, &[9; 16])
+        .unwrap();
+    let read_token = "moments-feed-read-scope-token-0123456789ab";
+    let read_state_token = "moments-feed-read-state-token-0123456789ab";
+    core.store
+        .issue_token(
+            "t-moments-feed-read",
+            &format!("{:x}", Sha256::digest(read_token.as_bytes())),
+            &["one".into()],
+            &["read".into()],
+            None,
+        )
+        .unwrap();
+    core.store
+        .issue_token(
+            "t-moments-feed-read-state",
+            &format!("{:x}", Sha256::digest(read_state_token.as_bytes())),
+            &["one".into()],
+            &["read-state".into()],
+            None,
+        )
+        .unwrap();
+
+    // Empty SnsTopItem_1: feed is null, unreadNoticeCount is 0, read returns not_needed.
+    let (status, body) = send_with_token(&app, read_token, "GET", "one/moments/status").await;
+    assert_eq!(status, 200, "{body}");
+    let parsed: wechat_core::MomentsStatus = serde_json::from_value(body).unwrap();
+    assert_eq!(
+        parsed,
+        wechat_core::MomentsStatus {
+            feed: None,
+            unread_notice_count: 0,
+        }
+    );
+    let (status, body) = send_with_token(&app, read_token, "POST", "one/moments/read").await;
+    assert_eq!((status, code(&body)), (403, "forbidden"));
+
+    let (status, body) = send_with_token(&app, read_state_token, "POST", "one/moments/read").await;
+    assert_eq!(status, 200, "{body}");
+    let empty_read: wechat_core::MomentFeedRead = serde_json::from_value(body).unwrap();
+    assert_eq!(
+        empty_read,
+        wechat_core::MomentFeedRead {
+            cleared: false,
+            up_to: None,
+            remote_sync: wechat_core::MomentFeedReadSyncState::NotNeeded,
+        }
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn moments_status_and_feed_read_validate_body_and_stay_idempotent() {
+    let (_temp, core, app) = setup();
+    let (location, keys) = setup_signed_in_profile(&core);
+    let notice = wechat_profile::stage_moment_notice(
+        &wechat_profile::MomentActionGroupInput {
+            id: BIG + 1,
+            client_id: "status-n1".into(),
+            current: wechat_profile::MomentActionInput {
+                from_username: "wxid_friend".into(),
+                kind: wechat_profile::MOMENT_ACTION_LIKE,
+                create_time: 1_790_000_200,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        "profile",
+    );
+    let options = wechat_profile::WriteOptions {
+        exclusive_ownership_confirmed: true,
+        allow_plaintext: false,
+        durable_intent_id: "moments-status-http-fixture".into(),
+    };
+    wechat_profile::apply_moments_sync(
+        &location,
+        &keys,
+        &[
+            wechat_profile::MomentSyncWrite::TopItem {
+                tid: BIG + 20,
+                username: "wxid_friend".into(),
+                create_time: 1_790_000_500,
+            },
+            wechat_profile::MomentSyncWrite::Notice(notice),
+        ],
+        &options,
+    )
+    .unwrap();
+
+    let (status, body) = get(&app, "one/moments/status").await;
+    assert_eq!(status, 200, "{body}");
+    let populated: wechat_core::MomentsStatus = serde_json::from_value(body).unwrap();
+    assert_eq!(populated.unread_notice_count, 1);
+    assert_eq!(
+        populated.feed,
+        Some(wechat_core::MomentFeedIndicator {
+            has_unread: true,
+            latest_moment_id: (BIG + 20).to_string(),
+            author: "wxid_friend".into(),
+            created_at: 1_790_000_500,
+            last_read_at: None,
+        })
+    );
+
+    // Invalid body (upTo: 0, above 0x7fff_fffe, or unknown field) returns 400.
+    for invalid in [
+        json!({"upTo": 0}),
+        json!({"upTo": 0x7fff_ffff_u32}),
+        json!({"upTo": 4_000_000_000_u32}),
+        json!({"extra": 1}),
+    ] {
+        let (status, body) = send(&app, "POST", "one/moments/read", None, Some(invalid)).await;
+        assert_eq!((status, code(&body)), (400, "invalid_moments_request"));
+    }
+
+    // A future client cutoff is clamped locally to the stored post's create_time,
+    // emits one event, and stays idempotent on repeat.
+    let (status, body) = send(
+        &app,
+        "POST",
+        "one/moments/read",
+        None,
+        Some(json!({"upTo": 1_790_090_000})),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let cleared: wechat_core::MomentFeedRead = serde_json::from_value(body).unwrap();
+    assert_eq!(
+        cleared,
+        wechat_core::MomentFeedRead {
+            cleared: true,
+            up_to: Some(1_790_000_500),
+            remote_sync: wechat_core::MomentFeedReadSyncState::NotSupported,
+        }
+    );
+    let (status, body) = send(&app, "POST", "one/moments/read", None, None).await;
+    assert_eq!(status, 200, "{body}");
+    let repeat: wechat_core::MomentFeedRead = serde_json::from_value(body).unwrap();
+    assert!(!repeat.cleared);
+    let (_, events) = get(&app, "one/events").await;
+    let feed_read_events: Vec<_> = events["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "moment_feed.read")
+        .collect();
+    assert_eq!(feed_read_events.len(), 1);
+    assert_eq!(
+        feed_read_events[0]["data"],
+        json!({"origin": "local", "upTo": 1_790_000_500, "cleared": true})
+    );
+}

@@ -2,9 +2,9 @@
 use super::*;
 
 pub(super) use wechat_protocol::read_control::{
-    parse_remote_moment_notices_read, parse_remote_thread_entry_read,
-    parse_remote_thread_exit_read, parse_remote_thread_read, RemoteMomentNoticesRead,
-    RemoteThreadRead,
+    parse_remote_moment_feed_read, parse_remote_moment_notices_read,
+    parse_remote_thread_entry_read, parse_remote_thread_exit_read, parse_remote_thread_read,
+    RemoteMomentFeedRead, RemoteMomentNoticesRead, RemoteThreadRead,
 };
 
 #[derive(Clone, Copy)]
@@ -144,6 +144,45 @@ impl Core {
                 origin: crate::MomentNoticeReadOrigin::Remote,
                 up_to: read.up_to,
                 updated: applied.updated,
+            },
+            receipt,
+            b"1",
+        )?;
+        Ok(true)
+    }
+
+    /// Apply a cross-device `MomentsTimelineStatus` control (AddMsg type 51,
+    /// opcode 9) to `sns/sns.db` (`SnsTopItem_1`), emit `moment_feed.read`
+    /// once per receipt, and record the command receipt in the same sidecar
+    /// transaction.
+    ///
+    /// Returns `Ok(false)` when optional `sns/sns.db` refuses the write so the
+    /// caller skips the control cleanly instead of holding the NewSync cursor.
+    pub(super) fn apply_remote_moment_feed_read(
+        &self,
+        account: &str,
+        read: &RemoteMomentFeedRead,
+        receipt: &str,
+    ) -> Result<bool> {
+        let options = self.write_options(account, receipt)?;
+        let (location, keys) = self.profile_location_keys(account)?;
+        let applied = match wechat_profile::apply_moment_feed_read(
+            &location,
+            &keys,
+            Some(read.up_to),
+            &options,
+        ) {
+            Ok(applied) => applied,
+            Err(error) if sns_read_control_refused(&error) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        self.store.append_event_once_and_put(
+            account,
+            &format!("remote-moment-feed-read:{receipt}"),
+            &crate::MomentFeedReadEvent {
+                origin: crate::MomentFeedReadOrigin::Remote,
+                up_to: Some(read.up_to),
+                cleared: applied.cleared,
             },
             receipt,
             b"1",

@@ -139,8 +139,10 @@ async function seedMomentsWorld(sim) {
 
   // Warm the feed and friend album caches on the hub and wait for synced notices so initial loads are deterministic.
   await sim.momentNoticesSettled(6);
+  await sim.momentFeedSettled(heroPost);
   await sim.client.moments(ACCOUNT.id, { refresh: true });
   await sim.client.moments(ACCOUNT.id, { author: "sim_mei", refresh: true });
+  await sim.client.markMomentsRead(ACCOUNT.id);
 
   return {
     mei: "sim_mei",
@@ -196,7 +198,9 @@ async function seedMomentsChannelsWorld(sim) {
     },
   });
 
+  await sim.momentFeedSettled(channelsVideoPost);
   await sim.client.moments(ACCOUNT.id, { refresh: true });
+  await sim.client.markMomentsRead(ACCOUNT.id);
 
   return { channelsVideoPost, channelsLivePost };
 }
@@ -262,7 +266,9 @@ async function seedMomentsNoticesWorld(sim) {
   });
 
   await sim.momentNoticesSettled(4);
+  await sim.momentFeedSettled(videoPost);
   await sim.client.moments(ACCOUNT.id, { refresh: true });
+  await sim.client.markMomentsRead(ACCOUNT.id);
 
   return { ownPost, videoPost, textPost };
 }
@@ -949,6 +955,44 @@ export const momentsScenes = [
         await cdp.detach().catch(() => {});
       }
       await assertLightboxCentered(lightbox, videoEl, expect);
+    },
+  },
+  {
+    name: "moments-feed-wakeup",
+    route: "moments",
+    description: "The Moments feed after a live moment_feed.updated wakeup: left-rail dot, Feed tab dot, and the in-feed New posts pill.",
+    viewports: ["desktop", "narrow"],
+    setup: async (sim) => {
+      const world = await momentsWorld(sim);
+      await sim.client.markMomentNoticesRead(ACCOUNT.id);
+      await sim.client.markMomentsRead(ACCOUNT.id);
+      return {
+        ...world,
+        publishFriendPost: async () => {
+          await sim.advance(60);
+          const id = await sim.momentPost({
+            author: "sim_mei",
+            text: "Evening breeze along the bay — catching the last ferry home.",
+            notify: true,
+          });
+          await sim.momentFeedSettled(id);
+          return id;
+        },
+      };
+    },
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("heading", { name: "Moments" })).toBeVisible();
+      await expect(page.getByText("Golden hour over the ridge before the fog rolled back in.", { exact: false })).toBeVisible();
+    },
+    actions: async ({ page, expect, world }) => {
+      await world.publishFriendPost();
+      const wakeup = page.getByRole("button", { name: "New posts available, refresh feed" });
+      await expect(wakeup).toBeVisible();
+      await expect(wakeup).toContainText("New posts");
+      await expect(wakeup).toContainText("Latest from Mei Chen");
+      await expect(page.locator(".moments-tab-dot")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Moments, new posts" })).toBeVisible();
     },
   },
 ];

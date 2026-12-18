@@ -19,8 +19,9 @@ use std::{
     },
 };
 use wechat_core::{
-    downloads::extract_zip_file_to_new_dir, Moment, MomentKind, MomentMediaItem, MomentMediaKind,
-    MomentNoticePage, MomentNoticeReadSyncState, MomentNoticesRead, MomentShare, MomentShareKind,
+    downloads::extract_zip_file_to_new_dir, Moment, MomentFeedIndicator, MomentFeedRead,
+    MomentFeedReadSyncState, MomentKind, MomentMediaItem, MomentMediaKind, MomentNoticePage,
+    MomentNoticeReadSyncState, MomentNoticesRead, MomentShare, MomentShareKind, MomentsStatus,
 };
 
 #[derive(Clone)]
@@ -54,6 +55,9 @@ struct MockMomentsServer {
     moments: BTreeMap<String, Moment>,
     media: BTreeMap<(String, u32, String), MockMediaReply>,
     read_reply: MockReadReply,
+    feed_status_reply: MomentsStatus,
+    feed_read_reply: MomentFeedRead,
+    seen_feed_read_bodies: Arc<Mutex<Vec<Vec<u8>>>>,
     post_get_calls: Arc<AtomicUsize>,
     content_calls: Arc<AtomicUsize>,
     seen_content_requests: ContentRequestLog,
@@ -72,6 +76,16 @@ impl Default for MockMomentsServer {
                 remote_sync: MomentNoticeReadSyncState::NotNeeded,
                 service_code: None,
             }),
+            feed_status_reply: MomentsStatus {
+                feed: None,
+                unread_notice_count: 0,
+            },
+            feed_read_reply: MomentFeedRead {
+                cleared: false,
+                up_to: None,
+                remote_sync: MomentFeedReadSyncState::NotNeeded,
+            },
+            seen_feed_read_bodies: Arc::new(Mutex::new(Vec::new())),
             post_get_calls: Arc::new(AtomicUsize::new(0)),
             content_calls: Arc::new(AtomicUsize::new(0)),
             seen_content_requests: Arc::new(Mutex::new(Vec::new())),
@@ -264,8 +278,25 @@ async fn handle_read_notices(
     }
 }
 
+async fn handle_moments_status(State(s): State<MockMomentsServer>) -> Response {
+    Json(s.feed_status_reply.clone()).into_response()
+}
+
+async fn handle_moments_read(
+    State(s): State<MockMomentsServer>,
+    body: axum::body::Bytes,
+) -> Response {
+    s.seen_feed_read_bodies.lock().unwrap().push(body.to_vec());
+    Json(s.feed_read_reply.clone()).into_response()
+}
+
 async fn start_mock_server(state: MockMomentsServer) -> (Remote, tokio::task::JoinHandle<()>) {
     let app = Router::new()
+        .route(
+            "/v1/accounts/{a}/moments/status",
+            get(handle_moments_status),
+        )
+        .route("/v1/accounts/{a}/moments/read", post(handle_moments_read))
         .route("/v1/accounts/{a}/moments/{id}", get(handle_get_moment))
         .route(
             "/v1/accounts/{a}/moments/{id}/media/{index}/content",
@@ -1083,6 +1114,78 @@ async fn moments_media_and_download_accept_streaming_etags_and_chunked_responses
     assert_eq!(dl_res["state"], "ready");
     assert_eq!(outcome::result_exit(&dl_res), 0);
     assert_eq!(std::fs::read(&chunked_out).unwrap(), chunked_bytes);
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn moments_status_and_feed_read_cli_commands_work_and_validate_up_to() {
+    let cli_status = Cli::try_parse_from(["wx", "moments", "status"]).unwrap();
+    assert!(matches!(
+        cli_status.command,
+        Command::Moments {
+            command: MomentsCommand::Status
+        }
+    ));
+    let cli_read = Cli::try_parse_from(["wx", "moments", "read", "--up-to", "1790000500"]).unwrap();
+    assert!(matches!(
+        cli_read.command,
+        Command::Moments {
+            command: MomentsCommand::Read {
+                up_to: Some(1_790_000_500)
+            }
+        }
+    ));
+
+    let mock = MockMomentsServer {
+        feed_status_reply: MomentsStatus {
+            feed: Some(MomentFeedIndicator {
+                has_unread: true,
+                latest_moment_id: "15078812808890716707".into(),
+                author: "wxid_friend".into(),
+                created_at: 1_790_000_500,
+                last_read_at: None,
+            }),
+            unread_notice_count: 2,
+        },
+        feed_read_reply: MomentFeedRead {
+            cleared: true,
+            up_to: Some(1_790_000_500),
+            remote_sync: MomentFeedReadSyncState::NotSupported,
+        },
+        ..MockMomentsServer::default()
+    };
+    let bodies = mock.seen_feed_read_bodies.clone();
+    let (remote, server) = start_mock_server(mock).await;
+
+    let status_out = moments_cli::status(&remote).await.unwrap();
+    assert_eq!(status_out["unreadNoticeCount"], 2);
+    assert_eq!(status_out["feed"]["hasUnread"], true);
+    assert_eq!(status_out["feed"]["latestMomentId"], "15078812808890716707");
+
+    let read_out = moments_cli::read_feed(&remote, None).await.unwrap();
+    assert_eq!(read_out["cleared"], true);
+    assert_eq!(read_out["remoteSync"], "not_supported");
+
+    let _ = moments_cli::read_feed(&remote, Some(1_790_000_500))
+        .await
+        .unwrap();
+    {
+        let seen = bodies.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert!(seen[0].is_empty());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&seen[1]).unwrap(),
+            json!({"upTo": 1_790_000_500})
+        );
+    }
+
+    for bad in [0, 0x7fff_ffff, 4_000_000_000] {
+        let err = moments_cli::read_feed(&remote, Some(bad))
+            .await
+            .unwrap_err();
+        assert_eq!(outcome::classify(&err).0, 2);
+    }
 
     server.abort();
 }

@@ -6799,6 +6799,104 @@
         ],
         "type": "object"
       },
+      "MomentFeedIndicator": {
+        "description": "The Moments feed's latest observed friend-post indicator from `SnsTopItem_1`.",
+        "properties": {
+          "author": {
+            "description": "Author's WeChat ID.",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "Creation time of that latest post in Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "hasUnread": {
+            "description": "Whether the latest observed friend post has not been marked read yet.",
+            "type": "boolean"
+          },
+          "lastReadAt": {
+            "description": "Read-through cutoff in Unix seconds, or null when never marked read.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "latestMomentId": {
+            "description": "Latest friend post ID observed in Moments sync, an unsigned 64-bit\nnumber written in decimal. Multiple posts between syncs coalesce to this\nlatest ID.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "hasUnread",
+          "latestMomentId",
+          "author",
+          "createdAt",
+          "lastReadAt"
+        ],
+        "type": "object"
+      },
+      "MomentFeedRead": {
+        "description": "Result of marking the stored Moments feed indicator read\n(`POST /v1/accounts/{a}/moments/read`).",
+        "properties": {
+          "cleared": {
+            "description": "Whether the stored feed indicator changed from unread to read.",
+            "type": "boolean"
+          },
+          "remoteSync": {
+            "$ref": "#/components/schemas/MomentFeedReadSyncState",
+            "description": "Whether other devices were notified."
+          },
+          "upTo": {
+            "description": "Stored read-through cutoff in Unix seconds, or null when no feed\nindicator is stored.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cleared",
+          "upTo",
+          "remoteSync"
+        ],
+        "type": "object"
+      },
+      "MomentFeedReadRequest": {
+        "additionalProperties": false,
+        "description": "Optional body for marking the Moments feed indicator read\n(`POST /v1/accounts/{a}/moments/read`).",
+        "properties": {
+          "upTo": {
+            "default": null,
+            "description": "Positive read-through cutoff in Unix seconds (`1..=2147483646`),\nclamped locally to the stored feed indicator's post timestamp so a fast\nclient clock cannot hide later posts; omit to mark up to the latest\nobserved friend post time.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "MomentFeedReadSyncState": {
+        "description": "Outcome of cross-device notification after marking the Moments feed\nindicator read (`POST /v1/accounts/{a}/moments/read`).",
+        "oneOf": [
+          {
+            "const": "not_needed",
+            "description": "No notification was needed because no feed indicator is stored.",
+            "type": "string"
+          },
+          {
+            "const": "not_supported",
+            "description": "Outbound cross-device `MomentsTimelineStatus` notification is not sent\nby this build; the local profile was updated.",
+            "type": "string"
+          }
+        ]
+      },
       "MomentKind": {
         "description": "What a Moments post holds.",
         "oneOf": [
@@ -8012,6 +8110,33 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "MomentsStatus": {
+        "description": "Local Moments feed and notice status read from `sns/sns.db` without\nquerying WeChat (`GET /v1/accounts/{a}/moments/status`).",
+        "properties": {
+          "feed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MomentFeedIndicator"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest friend-post feed indicator from `SnsTopItem_1`, or null when\nnone has been observed yet."
+          },
+          "unreadNoticeCount": {
+            "description": "Number of unread interaction notices in `SnsMessage_tmp3`.",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "feed",
+          "unreadNoticeCount"
+        ],
         "type": "object"
       },
       "MoveCustomStickerRequest": {
@@ -20872,6 +20997,121 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/MomentPostJob"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/moments/read": {
+      "post": {
+        "operationId": "markMomentsRead",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MomentFeedReadRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MomentFeedRead"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read-state"
+            ]
+          }
+        ],
+        "summary": "Mark the stored Moments feed indicator read locally in the profile. Takes no idempotency key: repeating it leaves the same state.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/MomentFeedReadRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MomentFeedRead"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/moments/status": {
+      "get": {
+        "operationId": "momentsStatus",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MomentsStatus"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Read the local Moments feed indicator (latest observed friend post) and unread interaction notice count from sns.db without querying WeChat.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MomentsStatus"
           }
         ]
       }

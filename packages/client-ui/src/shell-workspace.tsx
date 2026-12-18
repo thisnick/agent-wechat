@@ -24,6 +24,7 @@ import { MeWorkspace } from "./me/me-workspace.tsx";
 import type { MentionToken } from "./mentions.ts";
 import type { useMessageSelection } from "./message-selection.ts";
 import { MomentsWorkspace } from "./moments/moments-workspace.tsx";
+import type { MomentFeedStatusHandle } from "./moments/use-moment-feed-status.ts";
 import type { MomentNoticesHandle } from "./moments/use-moment-notices.ts";
 import { PhotoViewer } from "./photo-viewer.tsx";
 import { canReply } from "./reply.ts";
@@ -63,6 +64,7 @@ export type ShellWorkspaceProps = {
   setRequestSelection: (selection: RequestSelection | null) => void;
   favorites: FavoritesState;
   momentNotices: MomentNoticesHandle;
+  momentFeedStatus: MomentFeedStatusHandle;
   contactLabels: ReturnType<typeof useContactLabels>;
   callController: CallController | null;
   callSplitActive: boolean;
@@ -146,6 +148,7 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
     setRequestSelection,
     favorites,
     momentNotices,
+    momentFeedStatus,
     contactLabels,
     callController,
     callSplitActive,
@@ -211,6 +214,7 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
         here={here}
         view={view}
         notices={momentNotices}
+        feedStatus={momentFeedStatus}
         onOpenChat={(threadId) => select(threadId, "push", false)}
       />
     );

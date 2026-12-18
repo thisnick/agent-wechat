@@ -50,8 +50,8 @@ export function useMomentsList(connection: Connection, account: string, author?:
   itemsRef.current = state.items;
 
   const loadFirst = useCallback(
-    async (refresh: boolean) => {
-      if (refresh && refreshingRef.current) return;
+    async (refresh: boolean): Promise<boolean> => {
+      if (refresh && refreshingRef.current) return false;
       const gen = ++generation.current;
       controller.current?.abort();
       moreController.current?.abort();
@@ -76,7 +76,7 @@ export function useMomentsList(connection: Connection, account: string, author?:
           },
           abort.signal,
         );
-        if (gen !== generation.current || abort.signal.aborted) return;
+        if (gen !== generation.current || abort.signal.aborted) return false;
         setState((prev) => {
           const merged =
             refresh && prev.items.length > 0
@@ -93,14 +93,16 @@ export function useMomentsList(connection: Connection, account: string, author?:
             loadMoreError: "",
           };
         });
+        return true;
       } catch (error) {
-        if (gen !== generation.current || abort.signal.aborted) return;
+        if (gen !== generation.current || abort.signal.aborted) return false;
         setState((prev) => ({
           ...prev,
           loading: false,
           refreshing: false,
           error: momentErrorMessage(error),
         }));
+        return false;
       } finally {
         if (gen === generation.current) refreshingRef.current = false;
       }

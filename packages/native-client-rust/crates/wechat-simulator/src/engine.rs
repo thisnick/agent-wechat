@@ -873,6 +873,11 @@ impl Engine {
                 up_to,
                 notify,
             } => return moments::remote_notices_read(&mut db, &account, up_to, notify),
+            Control::MomentFeedRead {
+                account,
+                up_to,
+                notify,
+            } => return moments::remote_feed_read(&mut db, &account, up_to, notify),
             Control::SeedFavorites {
                 account,
                 notify,

@@ -403,6 +403,14 @@ export function seeder(stack, { templates } = {}) {
         (items) => items.length >= minimum,
       );
     },
+    /** Waits until Moments sync has recorded `expectedMomentId` in `SnsTopItem_1`. */
+    async momentFeedSettled(expectedMomentId) {
+      return until(
+        `Moments feed indicator to reach ${expectedMomentId}`,
+        () => client.momentsStatus(ACCOUNT.id),
+        (status) => status.feed?.latestMomentId === expectedMomentId,
+      );
+    },
     /** Likes a Moments post as the signed-in account through the hub API. */
     likeMoment: (postId) => client.likeMoment(ACCOUNT.id, postId),
     /** Comments on a Moments post as the signed-in account through the hub API and waits until committed. */

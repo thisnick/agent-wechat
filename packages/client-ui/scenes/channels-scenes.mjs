@@ -38,7 +38,9 @@ async function channelsComparisonWorld(sim) {
         playable: true,
       },
     });
+    await sim.momentFeedSettled(momentVideoPost);
     await sim.client.moments(ACCOUNT.id, { refresh: true });
+    await sim.client.markMomentsRead(ACCOUNT.id);
 
     return {
       ...base,

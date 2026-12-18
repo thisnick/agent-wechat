@@ -8,6 +8,8 @@ use axum::routing::{delete, put};
 pub(super) fn routes() -> Router<App> {
     Router::new()
         .api_route("/v1/accounts/{a}/moments", get(list).post(create))
+        .api_route("/v1/accounts/{a}/moments/status", get(status))
+        .api_route("/v1/accounts/{a}/moments/read", post(read_feed))
         .api_route("/v1/accounts/{a}/moments/{id}", get(moment).delete(remove))
         .api_route(
             "/v1/accounts/{a}/moments/{id}/media/{index}/content",
@@ -28,7 +30,7 @@ pub(super) fn routes() -> Router<App> {
 
 /// TypeScript declarations of the Moments payloads, which `contracts::typescript`
 /// appends after its own.
-pub(crate) fn declarations() -> [String; 37] {
+pub(crate) fn declarations() -> [String; 42] {
     use ts_rs::TS;
     [
         wechat_core::MomentPostRequest::decl(),
@@ -63,9 +65,14 @@ pub(crate) fn declarations() -> [String; 37] {
         wechat_core::MomentNoticeRemoved::decl(),
         wechat_core::MomentNoticeReadSyncState::decl(),
         wechat_core::MomentNoticesRead::decl(),
+        wechat_core::MomentFeedIndicator::decl(),
+        wechat_core::MomentsStatus::decl(),
+        wechat_core::MomentFeedReadSyncState::decl(),
+        wechat_core::MomentFeedRead::decl(),
         wechat_core::MomentCommentResult::decl(),
         wechat_core::MomentCommentOutcome::decl(),
         MomentNoticesQuery::decl(),
+        MomentFeedReadRequest::decl(),
         MomentCommentBody::decl(),
         MomentCommentOperation::decl(),
     ]
@@ -504,6 +511,67 @@ pub(crate) struct MomentCommentOperation {
     created_at: String,
     /// When the operation last changed, as an RFC 3339 time.
     updated_at: String,
+}
+
+/// Optional body for marking the Moments feed indicator read
+/// (`POST /v1/accounts/{a}/moments/read`).
+#[derive(Default, Deserialize, ts_rs::TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct MomentFeedReadRequest {
+    /// Positive read-through cutoff in Unix seconds (`1..=2147483646`),
+    /// clamped locally to the stored feed indicator's post timestamp so a fast
+    /// client clock cannot hide later posts; omit to mark up to the latest
+    /// observed friend post time.
+    #[serde(default)]
+    #[ts(optional)]
+    up_to: Option<u32>,
+}
+
+impl MomentFeedReadRequest {
+    fn from_body(body: &[u8]) -> std::result::Result<Self, serde_json::Error> {
+        if body.is_empty() {
+            Ok(Self::default())
+        } else {
+            serde_json::from_slice(body)
+        }
+    }
+}
+
+async fn status(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path(a): Path<String>,
+) -> ApiResult<Json<wechat_core::MomentsStatus>> {
+    c.require(Some(&a), "read")?;
+    Ok(Json(
+        app.core
+            .moments_status(&a)
+            .await
+            .map_err(logged("status"))?,
+    ))
+}
+
+async fn read_feed(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path(a): Path<String>,
+    body: axum::body::Bytes,
+) -> ApiResult<Json<wechat_core::MomentFeedRead>> {
+    c.require(Some(&a), "read-state")?;
+    let input = MomentFeedReadRequest::from_body(&body)
+        .map_err(|_| anyhow::Error::from(wechat_error::codes::INVALID_MOMENTS_REQUEST))?;
+    if input
+        .up_to
+        .is_some_and(|cutoff| cutoff == 0 || cutoff > wechat_core::MAX_MOMENT_FEED_READ_UP_TO)
+    {
+        return Err(anyhow::Error::from(wechat_error::codes::INVALID_MOMENTS_REQUEST).into());
+    }
+    Ok(Json(
+        app.core
+            .mark_moments_read(&a, input.up_to)
+            .await
+            .map_err(logged("feed read"))?,
+    ))
 }
 
 async fn notices(

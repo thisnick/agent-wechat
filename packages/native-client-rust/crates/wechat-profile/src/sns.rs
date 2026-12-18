@@ -28,6 +28,11 @@ mod card_tests;
 mod channels_tests;
 #[path = "sns_db.rs"]
 mod db;
+#[path = "sns_feed_status.rs"]
+mod feed_status;
+#[cfg(test)]
+#[path = "sns_feed_status_tests.rs"]
+mod feed_status_tests;
 #[path = "sns_media.rs"]
 mod media;
 #[path = "sns_media_files.rs"]
@@ -69,6 +74,7 @@ mod tests;
 mod timeline_xml;
 
 pub use db::*;
+pub use feed_status::*;
 pub use media::*;
 pub use media_files::*;
 pub use model::*;

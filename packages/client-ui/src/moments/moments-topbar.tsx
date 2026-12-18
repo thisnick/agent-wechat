@@ -11,6 +11,7 @@ export type MomentsTopbarMode =
       canOpenAlbum: boolean;
       unreadCount: number;
       unreadHasMore?: boolean;
+      feedHasUnread?: boolean;
       onOpenFeed: () => void;
       onOpenOwnAlbum: () => void;
       onOpenNotices: () => void;
@@ -51,9 +52,11 @@ export function MomentsTopbar({
                 type="button"
                 className={`moments-tab${mode.active === "feed" ? " is-active" : ""}`}
                 aria-current={mode.active === "feed" ? "page" : undefined}
+                aria-label={mode.feedHasUnread ? t("moments.feedTabNewPosts") : undefined}
                 onClick={mode.onOpenFeed}
               >
-                {t("moments.feedTab")}
+                <span>{t("moments.feedTab")}</span>
+                {mode.feedHasUnread && <span className="moments-tab-dot" aria-hidden="true" />}
               </button>
               <button
                 type="button"

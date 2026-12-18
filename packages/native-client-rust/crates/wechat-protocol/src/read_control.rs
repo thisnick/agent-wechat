@@ -1,7 +1,8 @@
 //! Strict parsers for the read notices another device of the same account
 //! sends as AddMsg type 51 (`statusnotify` XML): conversation reads (opcodes
-//! 1, 2 and 5, `lastMessage`) and Moments notice reads (opcode 7,
-//! `MomentsUnreadMsgStatus`). Every other control returns `None` so the caller
+//! 1, 2 and 5, `lastMessage`), Moments notice reads (opcode 7,
+//! `MomentsUnreadMsgStatus`) and Moments feed reads (opcode 9,
+//! `MomentsTimelineStatus`). Every other control returns `None` so the caller
 //! can keep it opaque.
 use crate::wire::AddMessage;
 use anyhow::{ensure, Context, Result};
@@ -27,6 +28,16 @@ pub struct RemoteMomentNoticesRead {
     /// Read-through cutoff in Unix seconds from `<arg>`, or `None` when `<arg>`
     /// is empty or `0` (meaning mark all unread notices read).
     pub up_to: Option<u32>,
+}
+
+/// Cross-device Moments feed read notification (`AddMsg` type 51, opcode 9,
+/// function `MomentsTimelineStatus`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteMomentFeedRead {
+    /// Read-through cutoff in Unix seconds selected from `<arg>`, or the outer
+    /// `AddMessage.created_at` when `<arg>` is empty or holds no positive
+    /// timestamp in `1..=0x7fff_fffe`.
+    pub up_to: u32,
 }
 
 #[derive(Deserialize)]
@@ -81,56 +92,108 @@ pub fn parse_remote_moment_notices_read(
     own_username: &str,
 ) -> Option<RemoteMomentNoticesRead> {
     let parse = || -> Result<RemoteMomentNoticesRead> {
-        ensure!(
-            message.message_type == 51
-                && valid_identity(own_username)
-                && message.from == own_username
-                && message.to == own_username
-                && message.peer == own_username
-                && message.outgoing
-                && message.created_at != 0,
-            UNSUPPORTED
-        );
-        let document = parse_status_document(&message.content)?;
-        let op = parse_status_op(&document, "7")?;
-        let children: Vec<_> = op.children().filter(|node| node.is_element()).collect();
-        ensure!(matches!(children.len(), 2 | 3), UNSUPPORTED);
-        if children.len() == 3 {
-            ensure!(
-                text_field(&children, "username")? == own_username,
-                UNSUPPORTED
-            );
-        }
-        ensure!(
-            text_field(&children, "name")? == "MomentsUnreadMsgStatus",
-            UNSUPPORTED
-        );
-        let arg = single_child(&children, "arg")?;
-        let up_to = if arg
-            .children()
-            .all(|child| child.is_text() && child.text().is_some_and(str::is_empty))
-        {
-            None
-        } else {
-            ensure!(
-                arg.children().count() == 1 && arg.children().all(|child| child.is_text()),
-                UNSUPPORTED
-            );
-            let raw = arg.text().context(UNSUPPORTED)?;
-            ensure!(
-                !raw.is_empty() && raw.bytes().all(|byte| byte.is_ascii_digit()),
-                UNSUPPORTED
-            );
-            let value = raw
-                .parse::<u32>()
-                .ok()
-                .filter(|value| value.to_string() == raw)
-                .context(UNSUPPORTED)?;
-            (value != 0).then_some(value)
+        let raw = parse_self_status_arg(message, own_username, "7", "MomentsUnreadMsgStatus")?;
+        let up_to = match raw {
+            None => None,
+            Some(text) => {
+                let value = parse_canonical_u32(&text)?;
+                (value != 0).then_some(value)
+            }
         };
         Ok(RemoteMomentNoticesRead { up_to })
     };
     parse().ok()
+}
+
+/// Return the Moments feed read cutoff from a self-to-self AddMsg type 51
+/// opcode 9 control whose function name is `MomentsTimelineStatus`.
+///
+/// `<arg>` is empty or holds one or two comma-separated canonical decimal
+/// `u32` values. Matching the official Linux 4.1.13.26 client (`0x61fb210`),
+/// positive candidates in `1..=0x7fff_fffe` are accepted, favoring the first
+/// usable value and falling back to the second; when `<arg>` is empty or
+/// neither value is in range, `up_to` uses the outer `AddMessage.created_at`.
+/// Other opcode 9 functions, foreign-account controls and malformed arguments
+/// return `None`.
+pub fn parse_remote_moment_feed_read(
+    message: &AddMessage,
+    own_username: &str,
+) -> Option<RemoteMomentFeedRead> {
+    const MAX_FEED_READ_TIME: u32 = 0x7fff_fffe;
+    let parse = || -> Result<RemoteMomentFeedRead> {
+        let raw = parse_self_status_arg(message, own_username, "9", "MomentsTimelineStatus")?;
+        let selected = match raw {
+            None => None,
+            Some(text) => {
+                let parts: Vec<&str> = text.split(',').collect();
+                ensure!(matches!(parts.len(), 1 | 2), UNSUPPORTED);
+                let mut picked = None;
+                for part in parts {
+                    let value = parse_canonical_u32(part)?;
+                    if picked.is_none() && (1..=MAX_FEED_READ_TIME).contains(&value) {
+                        picked = Some(value);
+                    }
+                }
+                picked
+            }
+        };
+        Ok(RemoteMomentFeedRead {
+            up_to: selected.unwrap_or(message.created_at),
+        })
+    };
+    parse().ok()
+}
+
+fn parse_canonical_u32(raw: &str) -> Result<u32> {
+    ensure!(
+        !raw.is_empty() && raw.bytes().all(|byte| byte.is_ascii_digit()),
+        UNSUPPORTED
+    );
+    raw.parse::<u32>()
+        .ok()
+        .filter(|value| value.to_string() == raw)
+        .context(UNSUPPORTED)
+}
+
+fn parse_self_status_arg(
+    message: &AddMessage,
+    own_username: &str,
+    operation: &str,
+    function_name: &str,
+) -> Result<Option<String>> {
+    ensure!(
+        message.message_type == 51
+            && valid_identity(own_username)
+            && message.from == own_username
+            && message.to == own_username
+            && message.peer == own_username
+            && message.outgoing
+            && message.created_at != 0,
+        UNSUPPORTED
+    );
+    let document = parse_status_document(&message.content)?;
+    let op = parse_status_op(&document, operation)?;
+    let children: Vec<_> = op.children().filter(|node| node.is_element()).collect();
+    ensure!(matches!(children.len(), 2 | 3), UNSUPPORTED);
+    if children.len() == 3 {
+        ensure!(
+            text_field(&children, "username")? == own_username,
+            UNSUPPORTED
+        );
+    }
+    ensure!(text_field(&children, "name")? == function_name, UNSUPPORTED);
+    let arg = single_child(&children, "arg")?;
+    if arg
+        .children()
+        .all(|child| child.is_text() && child.text().is_some_and(str::is_empty))
+    {
+        return Ok(None);
+    }
+    ensure!(
+        arg.children().count() == 1 && arg.children().all(|child| child.is_text()),
+        UNSUPPORTED
+    );
+    Ok(Some(arg.text().context(UNSUPPORTED)?.to_owned()))
 }
 
 fn valid_identity(value: &str) -> bool {
@@ -519,6 +582,109 @@ mod tests {
                 _ => value.message_type = 1,
             }
             assert!(parse_remote_moment_notices_read(&value, "self").is_none());
+        }
+    }
+
+    #[test]
+    fn remote_moment_feed_read_decodes_independent_wire_fixture_and_all_valid_forms() {
+        // Independently hand-encoded AddMsg protobuf wire bytes (not produced
+        // by our encoder) carrying type 51 / opcode 9 / MomentsTimelineStatus
+        // with the two-field comma-separated timestamp format observed in
+        // official WeChat cross-device statusnotify controls.
+        let xml = br#"<msg><op id="9"><name>MomentsTimelineStatus</name><arg>1790000500,1790000400</arg></op></msg>"#;
+        assert_eq!(xml.len(), 0x5d);
+        let mut wire = vec![
+            0x08, 0x01, // 1: MsgId = 1
+            0x12, 0x06, 0x0a, 0x04, b's', b'e', b'l', b'f', // 2: FromUserName = "self"
+            0x1a, 0x06, 0x0a, 0x04, b's', b'e', b'l', b'f', // 3: ToUserName = "self"
+            0x20, 0x33, // 4: MsgType = 51
+            0x2a, 0x5f, 0x0a, 0x5d, // 5: Content (SKBuiltinString_t { 1: xml })
+        ];
+        wire.extend_from_slice(xml);
+        wire.extend_from_slice(&[
+            0x30, 0x03, // 6: Status = 3
+            0x38, 0x01, // 7: ImgStatus = 1
+            0x42, 0x04, 0x08, 0x00, 0x12, 0x00, // 8: ImgBuf = empty SKBuiltinBuffer_t
+            0x48, 0x64, // 9: CreateTime = 100
+            0x60, 0x63, // 12: NewMsgId = 99
+        ]);
+        let decoded = crate::wire::decode_add_message(&wire, "self").unwrap();
+        assert_eq!(
+            parse_remote_moment_feed_read(&decoded, "self"),
+            Some(RemoteMomentFeedRead {
+                up_to: 1_790_000_500,
+            })
+        );
+        for (xml, expected) in [
+            (
+                r#"<msg><op id="9"><name>MomentsTimelineStatus</name><arg>1790000500</arg></op></msg>"#,
+                1_790_000_500,
+            ),
+            (
+                r#"<msg><op id="9"><name>MomentsTimelineStatus</name><arg><![CDATA[0,1790000500]]></arg></op></msg>"#,
+                1_790_000_500,
+            ),
+            (
+                r#"<msg><op id="9"><username>self</username><name>MomentsTimelineStatus</name><arg>2147483647,1790000500</arg></op></msg>"#,
+                1_790_000_500,
+            ),
+            (
+                r#"<msg><op id="9"><name>MomentsTimelineStatus</name><arg>2147483646,1790000500</arg></op></msg>"#,
+                0x7fff_fffe,
+            ),
+            (
+                r#"<msg><op id="9"><name>MomentsTimelineStatus</name><arg/></op></msg>"#,
+                100,
+            ),
+            (
+                r#"<msg><op id="9"><name>MomentsTimelineStatus</name><arg>0,0</arg></op></msg>"#,
+                100,
+            ),
+        ] {
+            assert_eq!(
+                parse_remote_moment_feed_read(&moment_read_message(xml), "self"),
+                Some(RemoteMomentFeedRead { up_to: expected }),
+                "{xml}"
+            );
+        }
+    }
+
+    #[test]
+    fn remote_moment_feed_read_rejects_other_functions_malformed_args_and_foreign_envelopes() {
+        let base = r#"<msg><op id="9"><name>MomentsTimelineStatus</name><arg>1790000500,0</arg></op></msg>"#;
+        for xml in [
+            base.replace("id=\"9\"", "id=\"7\""),
+            base.replace("id=\"9\"", "id=\"1\""),
+            base.replace("MomentsTimelineStatus", "MomentsUnreadMsgStatus"),
+            base.replace("MomentsTimelineStatus", "VoiceMsgStatus"),
+            base.replace("MomentsTimelineStatus", "deleteMessages"),
+            base.replace("<name>", "<username>other</username><name>"),
+            base.replace("1790000500,0", "1790000500,0,1"),
+            base.replace("1790000500,0", "1790000500,"),
+            base.replace("1790000500,0", ",1790000500"),
+            base.replace("1790000500,0", "01,0"),
+            base.replace("1790000500,0", "-1,0"),
+            base.replace("1790000500,0", " 1790000500,0"),
+            base.replace("1790000500,0", "4294967296,0"),
+            base.replace("1790000500,0", "abc"),
+            format!("<!DOCTYPE msg [<!ENTITY e SYSTEM 'file:///private'>]>{base}"),
+        ] {
+            assert!(
+                parse_remote_moment_feed_read(&moment_read_message(&xml), "self").is_none(),
+                "{xml}"
+            );
+        }
+        for mutation in 0..6 {
+            let mut value = moment_read_message(base);
+            match mutation {
+                0 => value.from = "foreign".into(),
+                1 => value.to = "peer".into(),
+                2 => value.peer = "peer".into(),
+                3 => value.outgoing = false,
+                4 => value.created_at = 0,
+                _ => value.message_type = 1,
+            }
+            assert!(parse_remote_moment_feed_read(&value, "self").is_none());
         }
     }
 }

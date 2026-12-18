@@ -11,13 +11,16 @@ pub(crate) use crate::http_route_types::{Body, Idempotency, Route, Scope};
 
 #[path = "http_route_table_groups.rs"]
 mod groups;
+#[path = "http_route_table_moments.rs"]
+mod moments;
 
-/// Every route: this table, the group routes, then the tables kept beside
-/// their handlers.
+/// Every route: this table, the group and Moments routes, then the tables kept
+/// beside their handlers.
 pub(crate) fn all_routes() -> impl Iterator<Item = &'static Route> {
     ROUTES
         .iter()
         .chain(groups::ROUTES)
+        .chain(moments::ROUTES)
         .chain(crate::contact_labels::ROUTES)
         .chain(crate::own_profile::ROUTES)
 }
@@ -31,50 +34,6 @@ pub(crate) const ROUTES: &[Route] = &[
     Route {method:"DELETE",path:"/v1/accounts/{a}/contacts/{id}",id:"removeContact",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::None,query:Body::None,response:Body::Type("NativeOperation"),status:202,sdk:&[("response","NativeOperation")],summary:"Remove this contact, ordinary or WeCom, keeping chat history. Repeating it leaves the same state, so it takes no Idempotency-Key."},
     Route {method:"PATCH",path:"/v1/accounts/{a}/contacts/{id}",id:"updateContact",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::Type("NativeContactUpdate"),query:Body::None,response:Body::Type("NativeOperation"),status:202,sdk:&[("response","NativeOperation")],summary:"Change relationship privacy, the remark or the labels against the inspected version. A WeCom contact takes only a remark. It sets values against `expectedVersion`, so it takes no Idempotency-Key."},
     Route {method:"GET",path:"/v1/accounts/{a}/contact-mutations/by-idempotency-key",id:"contactMutationByKey",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("ContactMutationKeyQuery"),response:Body::Type("NativeOperation"),status:200,sdk:&[("response","NativeOperation")],summary:"Inspect a contact operation using its original idempotency key."},
-
-    Route {method:"GET",path:"/v1/accounts/{a}/moments",id:"listMoments",tag:"moments",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("MomentsQuery"),response:Body::Type("MomentPage"),status:200,sdk:&[("response","MomentPage")],summary:"List the feed, or one person's album, newest first; the first page is read from WeChat and stored in the profile."},
-    Route {method:"POST",path:"/v1/accounts/{a}/moments",id:"postMoment",tag:"moments",scope:Scope::One("send"),idempotency:Idempotency::Optional,request:Body::Type("MomentPostRequest"),query:Body::None,response:Body::Type("MomentPostJob"),status:202,sdk:&[("response","MomentPostJob")],summary:"Publish a post as a job; a post whose outcome is unknown is never sent again. The Idempotency-Key is optional: the same key and body return the same job, and each request without one starts a new post."},
-    Route {method:"DELETE",path:"/v1/accounts/{a}/moments/{id}",id:"deleteMoment",tag:"moments",scope:Scope::One("send"),idempotency:Idempotency::No,request:Body::None,query:Body::None,response:Body::Type("MomentDeletion"),status:200,sdk:&[("response","MomentDeletion")],summary:"Delete this account's own post; deleting it again leaves it deleted."},
-    Route {method:"GET",path:"/v1/accounts/{a}/moments/{id}",id:"getMoment",tag:"moments",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("MomentQuery"),response:Body::Type("Moment"),status:200,sdk:&[("response","Moment")],summary:"Read one post from the profile, or from WeChat when it is not stored or refresh is set."},
-    Route {
-        method: "GET",
-        path: "/v1/accounts/{a}/moments/{id}/article",
-        id: "getMomentArticle",
-        tag: "moments",
-        scope: Scope::One("read"),
-        idempotency: Idempotency::No,
-        request: Body::None,
-        query: Body::None,
-        response: Body::Type("MessageArticle"),
-        status: 200,
-        sdk: &[("response", "MessageArticle")],
-        summary: "Read the Official Account article a stored Moments post links to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.",
-    },
-    Route {method:"GET",path:"/v1/accounts/{a}/moments/{id}/media/{index}/content",id:"getMomentMedia",tag:"moments",scope:Scope::One("media"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("MomentMediaQuery"),response:Body::Bytes("image/* or video/mp4"),status:200,sdk:&[],summary:"Read or stream a post's photo, video or thumbnail with Range and If-None-Match support. Accepts an Authorization: Bearer header or a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets."},
-    Route {method:"GET",path:"/v1/accounts/{a}/moment-notices",id:"listMomentNotices",tag:"moments",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("MomentNoticesQuery"),response:Body::Type("MomentNoticePage"),status:200,sdk:&[("response","MomentNoticePage")],summary:"List the likes, comments, replies and mentions on this account's posts and comments that the Moments sync stored in the profile, newest first."},
-    Route {
-        method: "POST",
-        path: "/v1/accounts/{a}/moment-notices/read",
-        id: "markMomentNoticesRead",
-        tag: "moments",
-        scope: Scope::One("read-state"),
-        idempotency: Idempotency::No,
-        request: Body::None,
-        query: Body::None,
-        response: Body::Type("MomentNoticesRead"),
-        status: 200,
-        sdk: &[("response", "MomentNoticesRead")],
-        summary: "Mark stored Moments notices read in the profile and notify other devices when notices exist. Takes no idempotency key: repeating it leaves the same state.",
-    },
-    Route {method:"PUT",path:"/v1/accounts/{a}/moments/{id}/like",id:"likeMoment",tag:"moments",scope:Scope::One("send"),idempotency:Idempotency::No,request:Body::None,query:Body::None,response:Body::Type("Moment"),status:200,sdk:&[("response","Moment")],summary:"Like a post and return it. Takes no idempotency key: repeating it leaves the same state."},
-    Route {method:"DELETE",path:"/v1/accounts/{a}/moments/{id}/like",id:"unlikeMoment",tag:"moments",scope:Scope::One("send"),idempotency:Idempotency::No,request:Body::None,query:Body::None,response:Body::Type("Moment"),status:200,sdk:&[("response","Moment")],summary:"Take this account's like back and return the post. Takes no idempotency key: repeating it leaves the same state."},
-    Route {method:"POST",path:"/v1/accounts/{a}/moments/{id}/comments",id:"commentMoment",tag:"moments",scope:Scope::One("send"),idempotency:Idempotency::Optional,
-        request:Body::Type("MomentCommentBody"),query:Body::None,response:Body::Type("MomentCommentOperation"),status:202,
-        sdk:&[("request","MomentCommentBody"),("response","MomentCommentOperation")],
-        summary:"Comment on a post or reply to one of its comments, once; poll the returned operation. When the outcome is unknown it stops at needs_review and is never sent again. \
-            An Idempotency-Key is optional: the same key returns the same operation for 7 days, when the operation and its key are removed. \
-            Without a key, or with one reused after that, a repeated request may post the comment twice."},
-    Route {method:"DELETE",path:"/v1/accounts/{a}/moments/{id}/comments/{comment}",id:"deleteMomentComment",tag:"moments",scope:Scope::One("send"),idempotency:Idempotency::No,request:Body::None,query:Body::None,response:Body::Type("Moment"),status:200,sdk:&[("response","Moment")],summary:"Delete one of this account's comments and return the post. Takes no idempotency key: repeating it leaves the same state."},
 
     Route {method:"PUT",path:"/v1/accounts/{a}/sticker-packs/{id}/membership",id:"addStickerPack",tag:"stickers",scope:Scope::One("send"),idempotency:Idempotency::Required,request:Body::Type("StickerPackMembershipRequest"),query:Body::None,response:Body::Type("MediaJob"),status:202,sdk:&[("response","MediaJob")],summary:"Establish eligible-free pack membership, independently of content acquisition."},
     Route {method:"DELETE",path:"/v1/accounts/{a}/sticker-packs/{id}/membership",id:"removeStickerPack",tag:"stickers",scope:Scope::One("send"),idempotency:Idempotency::Required,request:Body::None,query:Body::None,response:Body::Type("MediaJob"),status:202,sdk:&[("response","MediaJob")],summary:"Remove account membership and reconcile canonical pack storage asynchronously."},

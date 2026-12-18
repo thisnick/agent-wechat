@@ -423,19 +423,28 @@ fn the_red_dot_row_takes_the_newest_post_another_account_wrote() {
     tie.create_time = 500;
     let Some((
         position,
+        post_id,
         MomentSyncWrite::TopItem {
             tid,
             username,
             create_time,
         },
+        author_name,
     )) = newest_friend_post(&[own_post.clone(), old, new, tie], OWN)
     else {
         panic!("a top item expected");
     };
     // The first of equal times wins, as the official strict comparison does.
     assert_eq!(
-        (position, tid, username.as_str(), create_time),
-        (2, BIG + 12, "wxid_other", 500)
+        (
+            position,
+            post_id,
+            tid,
+            username.as_str(),
+            create_time,
+            author_name.as_deref()
+        ),
+        (2, BIG + 12, BIG + 12, "wxid_other", 500, Some("Author"))
     );
     assert!(newest_friend_post(&[own_post], OWN).is_none());
 }
@@ -1077,4 +1086,119 @@ async fn a_last_page_asking_for_moments_keeps_it_when_applying_the_page_fails() 
     // The next last page starts it.
     commit_page(&core, 3, 0, false).await;
     wait_for_syncs(&lab, &core, 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn friend_top_item_announces_moment_feed_updated_once_and_respects_read_state() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab);
+    let mut friend_post = post(BIG + 10, "wxid_friend");
+    friend_post.nickname = "Alice".into();
+    friend_post.create_time = 1_790_000_500;
+    let payload = p::message(&[
+        p::uint(1, friend_post.id),
+        p::bytes(2, friend_post.username.as_bytes()),
+        p::bytes(3, friend_post.nickname.as_bytes()),
+        p::uint(4, u64::from(friend_post.create_time)),
+        p::bytes(5, &p::buffer(&friend_post.object_desc)),
+    ])
+    .unwrap();
+    let own_post = post(BIG + 11, OWN);
+    let reply = SyncReply {
+        commands: vec![
+            item(SYNC_CMD_OBJECT, payload.clone()),
+            item(SYNC_CMD_OBJECT, object_bytes(&own_post)),
+        ],
+        ..Default::default()
+    };
+
+    // First delivery announces moment_feed.updated once and marks status unread.
+    core.apply_moments_reply("one", "b1", reply.clone())
+        .await
+        .unwrap();
+    let updated: Vec<crate::MomentFeedUpdatedEvent> =
+        events_of(&core, EventKind::MomentFeedUpdated)
+            .into_iter()
+            .map(|data| serde_json::from_value(data).unwrap())
+            .collect();
+    assert_eq!(
+        updated,
+        vec![crate::MomentFeedUpdatedEvent {
+            latest_moment_id: (BIG + 10).to_string(),
+            author: "wxid_friend".into(),
+            author_name: Some("Alice".into()),
+            created_at: 1_790_000_500,
+        }]
+    );
+    let status = core.moments_status("one").await.unwrap();
+    assert_eq!(
+        status.feed,
+        Some(crate::MomentFeedIndicator {
+            has_unread: true,
+            latest_moment_id: (BIG + 10).to_string(),
+            author: "wxid_friend".into(),
+            created_at: 1_790_000_500,
+            last_read_at: None,
+        })
+    );
+
+    // Server re-delivering the exact same CmdId 45 (e.g. during a later CmdId 46 sync)
+    // does NOT emit a duplicate moment_feed.updated event.
+    core.apply_moments_reply("one", "b2", reply).await.unwrap();
+    assert_eq!(events_of(&core, EventKind::MomentFeedUpdated).len(), 1);
+
+    // Mark feed read locally: clears indicator and emits moment_feed.read once.
+    let read = core.mark_moments_read("one", None).await.unwrap();
+    assert_eq!(
+        read,
+        crate::MomentFeedRead {
+            cleared: true,
+            up_to: Some(1_790_000_500),
+            remote_sync: crate::MomentFeedReadSyncState::NotSupported,
+        }
+    );
+    let repeat = core.mark_moments_read("one", None).await.unwrap();
+    assert!(!repeat.cleared);
+    let read_events: Vec<crate::MomentFeedReadEvent> = events_of(&core, EventKind::MomentFeedRead)
+        .into_iter()
+        .map(|data| serde_json::from_value(data).unwrap())
+        .collect();
+    assert_eq!(
+        read_events,
+        vec![crate::MomentFeedReadEvent {
+            origin: crate::MomentFeedReadOrigin::Local,
+            up_to: Some(1_790_000_500),
+            cleared: true,
+        }]
+    );
+
+    // An older/equal post arriving after mark-read stays read and emits nothing.
+    let mut old_post = post(BIG + 12, "wxid_friend2");
+    old_post.create_time = 1_790_000_450;
+    core.apply_moments_reply(
+        "one",
+        "b3",
+        SyncReply {
+            commands: vec![item(SYNC_CMD_OBJECT, object_bytes(&old_post))],
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(events_of(&core, EventKind::MomentFeedUpdated).len(), 1);
+
+    // A newer post after mark-read emits a fresh moment_feed.updated event.
+    let mut newer_post = post(BIG + 13, "wxid_friend2");
+    newer_post.create_time = 1_790_000_600;
+    core.apply_moments_reply(
+        "one",
+        "b4",
+        SyncReply {
+            commands: vec![item(SYNC_CMD_OBJECT, object_bytes(&newer_post))],
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(events_of(&core, EventKind::MomentFeedUpdated).len(), 2);
 }

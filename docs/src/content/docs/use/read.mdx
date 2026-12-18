@@ -442,3 +442,28 @@ curl -X POST -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moment-not
 Repeating the request is safe and takes no idempotency key. When another device marks Moments notices read, the daemon updates the profile too.
 
 To react as notices arrive instead of listing them again, follow the [event stream](#follow-new-messages). Each stored notice arrives once as a `moment_notice.committed` event whose `data` is the notice as the list shows it, with the same `id`. When a deleted comment takes a notice off the list, a `moment_notice.removed` event names its `id`, `momentId` and `commentId`; ignore an `id` you haven't seen. When Moments notices are marked read locally (with unread notices updated) or from another device, `moment_notice.read` carries `origin`, `upTo` and `updated`. To answer a comment, see [React to Moments](/use/send/#react-to-moments).
+
+### Moments feed updates
+
+When a friend publishes a new post, WeChat marks your feed indicator on the next sync rather than pushing each post individually, and coalesces multiple posts between syncs into the latest post. Check the local indicator and unread notice count without calling WeChat:
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx moments status
+wx moments read
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments/status"
+curl -X POST -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments/read"
+```
+
+</TabItem>
+</Tabs>
+
+On the [event stream](#follow-new-messages), `moment_feed.updated` fires once when a newer unread friend post is observed (`latestMomentId`, `author`, `authorName`, `createdAt`) so you can fetch page 1 with `GET /moments` instead of polling blindly. `moment_feed.read` fires when you mark the feed read locally (`POST /moments/read`, `read-state` scope, no idempotency key) or when another device opens Moments.
