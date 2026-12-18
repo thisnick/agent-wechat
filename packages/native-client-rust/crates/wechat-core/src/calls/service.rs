@@ -33,6 +33,7 @@ mod output;
 mod test_entries;
 #[path = "service/ticket.rs"]
 mod ticket;
+mod video;
 
 type BackendFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 #[derive(Clone, Copy, Debug)]
@@ -756,6 +757,7 @@ pub struct CallService {
     control_serial: tokio::sync::Mutex<()>,
     backend: Arc<dyn CallBackend>,
     started: Instant,
+    hd_video_send: bool,
     maintenance_started: AtomicBool,
     self_weak: OnceLock<Weak<CallService>>,
     shutdown_state: AtomicU8,
@@ -764,6 +766,11 @@ pub struct CallService {
     incoming_cancellations: mpsc::Sender<ingress::IncomingCancel>,
     incoming_receiver: Mutex<Option<ingress::IncomingReceivers>>,
 }
+// Keep the SD budget and scale with the pixel count at the same frame rate.
+pub(super) fn video_send_kbps(width: u16, height: u16) -> u32 {
+    (u32::from(width) * u32::from(height) * 500 / (640 * 480)).clamp(500, 3400)
+}
+
 impl CallService {
     pub(crate) fn observe_conference(
         &self,
@@ -848,6 +855,7 @@ impl CallService {
             control_serial: tokio::sync::Mutex::new(()),
             backend,
             started: Instant::now(),
+            hd_video_send: std::env::var("WX_CALL_HD_VIDEO_SEND").as_deref() == Ok("1"),
             maintenance_started: AtomicBool::new(false),
             self_weak: OnceLock::new(),
             shutdown_state: AtomicU8::new(0),
@@ -1145,99 +1153,6 @@ impl CallService {
     fn media_format() -> AudioFormat {
         AudioFormat::new(16000, 1, 20).expect("fixed supported format")
     }
-    fn to_codec(codec: CallVideoCodec) -> wechat_calls::video_codec::VideoCodec {
-        match codec {
-            CallVideoCodec::H265 => wechat_calls::video_codec::VideoCodec::H265,
-            CallVideoCodec::H264 => wechat_calls::video_codec::VideoCodec::H264,
-            CallVideoCodec::Jpeg => wechat_calls::video_codec::VideoCodec::Jpeg,
-        }
-    }
-    fn from_codec(codec: wechat_calls::video_codec::VideoCodec) -> CallVideoCodec {
-        match codec {
-            wechat_calls::video_codec::VideoCodec::H265 => CallVideoCodec::H265,
-            wechat_calls::video_codec::VideoCodec::H264 => CallVideoCodec::H264,
-            wechat_calls::video_codec::VideoCodec::Jpeg => CallVideoCodec::Jpeg,
-        }
-    }
-    fn host_video_capabilities(capabilities: CallCapabilities) -> Option<CallVideoCapabilities> {
-        if !capabilities.direct_video && !capabilities.conference_video {
-            return None;
-        }
-        let host = wechat_calls::video_codec::probe_video_capabilities();
-        Some(CallVideoCapabilities {
-            send_codecs: host
-                .supported_send_codecs()
-                .into_iter()
-                .map(Self::from_codec)
-                .collect(),
-            receive_codecs: host
-                .supported_receive_codecs()
-                .into_iter()
-                .map(Self::from_codec)
-                .collect(),
-            max_width: Some(640),
-            max_height: Some(480),
-            max_fps: Some(15),
-        })
-    }
-    fn validate_video_capabilities(video: &CallVideoCapabilities) -> Result<()> {
-        if video.send_codecs.len() > 8 || video.receive_codecs.len() > 8 {
-            return Err(error(CallErrorCode::InvalidRequest));
-        }
-        for list in [&video.send_codecs, &video.receive_codecs] {
-            for (index, codec) in list.iter().enumerate() {
-                if list[..index].contains(codec) {
-                    return Err(error(CallErrorCode::InvalidRequest));
-                }
-            }
-        }
-        if video.max_width.is_some_and(|w| !(64..=1920).contains(&w))
-            || video.max_height.is_some_and(|h| !(64..=1080).contains(&h))
-            || video.max_fps.is_some_and(|fps| !(1..=60).contains(&fps))
-        {
-            return Err(error(CallErrorCode::InvalidRequest));
-        }
-        Ok(())
-    }
-    fn negotiate_video_format(
-        wire: CallVideoCodec,
-        client_video: Option<&CallVideoCapabilities>,
-        is_send: bool,
-    ) -> Option<CallVideoFormat> {
-        let video = client_video?;
-        let codecs = if is_send {
-            &video.send_codecs
-        } else {
-            &video.receive_codecs
-        };
-        if codecs.is_empty() {
-            return None;
-        }
-        let host = wechat_calls::video_codec::probe_video_capabilities();
-        let wanted: Vec<_> = codecs.iter().copied().map(Self::to_codec).collect();
-        let (selected, passthrough) = wechat_calls::video_codec::negotiate_video_codec(
-            Self::to_codec(wire),
-            &wanted,
-            &host,
-            is_send,
-        )?;
-        let codec = Self::from_codec(selected);
-        let max_width = video.max_width.unwrap_or(640).clamp(64, 640);
-        let max_height = video.max_height.unwrap_or(480).clamp(64, 480);
-        let max_fps = video.max_fps.unwrap_or(15).clamp(1, 15);
-        Some(CallVideoFormat {
-            codec,
-            mode: if passthrough {
-                CallVideoMode::Passthrough
-            } else {
-                CallVideoMode::Transcoded
-            },
-            max_width,
-            max_height,
-            max_fps,
-            bitrate_kbps: (!passthrough && codec != CallVideoCodec::Jpeg).then_some(500),
-        })
-    }
     fn snapshot(&self, s: &State, account: &str, client: Option<&str>) -> CallSnapshot {
         self.snapshot_inner(s, account, client, true)
     }
@@ -1260,7 +1175,7 @@ impl CallService {
             },
             current_pending_offer: self.pending_incoming(s, account),
             video_capabilities: include_video_caps
-                .then(|| Self::host_video_capabilities(capabilities))
+                .then(|| self.host_video_capabilities(capabilities))
                 .flatten(),
             ..CallSnapshot::default()
         };
@@ -2125,17 +2040,10 @@ impl CallService {
                     let video_wire_codec = CallVideoCodec::H265;
                     let (video_send_format, video_receive_format) = if call_type == CallType::Video
                     {
-                        (
-                            Self::negotiate_video_format(
-                                video_wire_codec,
-                                client_video.as_ref(),
-                                true,
-                            ),
-                            Self::negotiate_video_format(
-                                video_wire_codec,
-                                client_video.as_ref(),
-                                false,
-                            ),
+                        self.negotiate_video_formats(
+                            video_wire_codec,
+                            client_video.as_ref(),
+                            &contact_id,
                         )
                     } else {
                         (None, None)
@@ -2237,16 +2145,12 @@ impl CallService {
                         call.muted = muted.unwrap_or(false);
                         if call.call_type == CallType::Video {
                             call.client_video = client_video.clone();
-                            call.video_send_format = Self::negotiate_video_format(
-                                call.video_wire_codec,
-                                client_video.as_ref(),
-                                true,
-                            );
-                            call.video_receive_format = Self::negotiate_video_format(
-                                call.video_wire_codec,
-                                client_video.as_ref(),
-                                false,
-                            );
+                            (call.video_send_format, call.video_receive_format) = self
+                                .negotiate_video_formats(
+                                    call.video_wire_codec,
+                                    client_video.as_ref(),
+                                    &call.peer,
+                                );
                             call.camera_enabled = camera_enabled
                                 .unwrap_or_else(|| call.video_send_format.is_some())
                                 && call.video_send_format.is_some();
@@ -3188,10 +3092,8 @@ impl CallService {
         if call.video_wire_codec != codec {
             call.video_wire_codec = codec;
             if call.call_type == CallType::Video {
-                call.video_send_format =
-                    Self::negotiate_video_format(codec, client_video.as_ref(), true);
-                call.video_receive_format =
-                    Self::negotiate_video_format(codec, client_video.as_ref(), false);
+                (call.video_send_format, call.video_receive_format) =
+                    self.negotiate_video_formats(codec, client_video.as_ref(), &call.peer);
             }
         }
         Ok(())

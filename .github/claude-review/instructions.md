@@ -193,6 +193,11 @@ What a failure looks like differs by kind of file:
 
 Check any change that touches these invariants (all from `AGENTS.md`):
 
+- For direct video signaling, check both call directions through media
+  attachment. A ringing or acknowledged invite can still fail when the peer
+  answers. Check member and AV updates independently, including opaque optional
+  extensions, wire types, duplicate fields, and room and identity checks. Verify
+  default-size calls independently of any opt-in resolution changes.
 - Outgoing media and voice use durable jobs and idempotency keys, keep per-note
   IDs and partial results, and stop at `needs_review` rather than retry a send
   that may have been accepted.

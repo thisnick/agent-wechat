@@ -68,6 +68,21 @@ with the PCM format you will use (16 kHz, mono, 20 ms frames in the snapshot's
 `ready: false` to withdraw readiness. The [reference](/reference/calls-websocket/#messages-you-send)
 lists the `scope` options.
 
+### Send HD video in a direct call
+
+1. Start the daemon with `WX_CALL_HD_VIDEO_SEND=1`.
+2. Include both dimensions in the `video` object of `call.ready`. For 720p, use
+   `"maxWidth": 1280, "maxHeight": 720, "maxFps": 15`. For 1080p, use
+   `1920` and `1080`. Keep the codec lists your client supports.
+3. Check the video send track in [the media session](/api/call-media/) and
+   encode within its limits. For portrait video, the longer edge can run
+   vertically after rotation.
+
+The default is up to 640×480 at 15 fps. Omitting either dimension keeps
+that limit. Receive tracks and group calls keep their existing limits.
+The negotiated dimensions are ceilings. The other device may display
+a smaller picture.
+
 ## Place, answer and end a call
 
 Each command has a `requestId` of your choosing. The daemon replies with

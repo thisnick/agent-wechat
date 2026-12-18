@@ -2314,3 +2314,61 @@ async fn shared_clock_single_long_gop_overflow_drops_until_next_keyframe() {
         "expected video.keyframe_requested when synced queue drops non-JPEG frames"
     );
 }
+
+#[test]
+fn hd_requires_daemon_opt_in_and_both_client_dimensions_on_direct_sends() {
+    let (backend, _attempts) = FakeBackend::new();
+    let mut service = CallService::new(backend);
+    let caps = CallCapabilities {
+        direct_video: true,
+        ..Default::default()
+    };
+    let codec = CallVideoCodec::H265;
+    let mut video = CallVideoCapabilities {
+        send_codecs: vec![codec],
+        receive_codecs: vec![codec],
+        max_width: Some(1920),
+        max_height: Some(1080),
+        max_fps: Some(30),
+    };
+    let size = |format: Option<CallVideoFormat>| {
+        let f = format.unwrap();
+        (f.max_width, f.max_height, f.max_fps)
+    };
+    for (enabled, expected) in [(false, (640, 480, 15)), (true, (1920, 1080, 15))] {
+        service.hd_video_send = enabled;
+        let host = service.host_video_capabilities(caps).unwrap();
+        assert_eq!(
+            (host.max_width, host.max_height, host.max_fps),
+            (Some(expected.0), Some(expected.1), Some(expected.2))
+        );
+        let (send, receive) = service.negotiate_video_formats(codec, Some(&video), "peer");
+        assert_eq!(size(send), expected);
+        assert_eq!(size(receive), (640, 480, 15));
+        assert_eq!(send.unwrap().bitrate_kbps, None);
+        assert_eq!(
+            size(
+                service
+                    .negotiate_video_formats(codec, Some(&video), "room@chatroom")
+                    .0
+            ),
+            (640, 480, 15)
+        );
+    }
+    video.max_fps = Some(10);
+    for (w, h, expected) in [
+        (None, None, (640, 480, 10)),
+        (Some(1280), None, (640, 480, 10)),
+        (None, Some(720), (640, 480, 10)),
+        (Some(320), Some(180), (320, 180, 10)),
+        (Some(1280), Some(720), (1280, 720, 10)),
+    ] {
+        video.max_width = w;
+        video.max_height = h;
+        let (send, _) = service.negotiate_video_formats(codec, Some(&video), "peer");
+        assert_eq!(size(send), expected);
+    }
+    assert_eq!(video_send_kbps(320, 180), 500);
+    assert_eq!(video_send_kbps(1280, 720), 1500);
+    assert_eq!(video_send_kbps(1920, 1080), 3375);
+}
