@@ -995,4 +995,100 @@ export const momentsScenes = [
       await expect(page.getByRole("button", { name: "Moments, new posts" })).toBeVisible();
     },
   },
+  {
+    name: "moments-feed-clear-on-open",
+    route: "chats",
+    coveredBy: "moments-feed",
+    description:
+      "Clicking Moment from the sidebar clears the feed indicator when page 1 loads (even if the notified post is absent), staying on Moments keeps a newly arrived indicator until refreshed, and clicking Moment on the sidebar while on Moments refreshes and clears it.",
+    viewports: ["desktop"],
+    setup: async (sim) => {
+      const world = await momentsWorld(sim);
+      await sim.client.markMomentNoticesRead(ACCOUNT.id);
+      await sim.client.markMomentsRead(ACCOUNT.id);
+      await sim.advance(60);
+      const initialUnreadId = await sim.momentPost({
+        author: "sim_mei",
+        text: "Brief note removed before opening Moments.",
+        notify: true,
+      });
+      await sim.momentFeedSettled(initialUnreadId);
+      return {
+        ...world,
+        initialUnreadId,
+        feedStatus: () => sim.client.momentsStatus(ACCOUNT.id),
+        publishFriendPost: async (author = "sim_daniel", text = "Evening breeze along the bay — catching the last ferry home.") => {
+          await sim.advance(60);
+          const id = await sim.momentPost({
+            author,
+            text,
+            notify: true,
+          });
+          await sim.momentFeedSettled(id);
+          return id;
+        },
+      };
+    },
+    target: () => ({ account: ACCOUNT.id }),
+    prepare: async ({ page, world }) => {
+      await page.route("**/v1/accounts/*/moments*", async (route) => {
+        const url = new URL(route.request().url());
+        if (route.request().method() !== "GET" || !url.pathname.endsWith("/moments") || url.searchParams.has("author") || url.searchParams.has("before")) {
+          await route.continue();
+          return;
+        }
+        const response = await route.fetch();
+        const json = await response.json();
+        await route.fulfill({
+          response,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ...json,
+            items: (json.items ?? []).filter((post) => post.id !== world.initialUnreadId),
+          }),
+        });
+      });
+    },
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("button", { name: "Moments, new posts" })).toBeVisible();
+      await expect(page.locator(".moments-rail-dot")).toBeVisible();
+    },
+    actions: async ({ page, expect, world }) => {
+      // 1. Clicking Moment from Chats loads fresh page 1 and clears the indicator even when the notified post is absent.
+      await page.getByRole("button", { name: "Moments, new posts" }).click();
+      await expect(page.getByRole("heading", { name: "Moments" })).toBeVisible();
+      await expect(page.getByText("Golden hour over the ridge before the fog rolled back in.", { exact: false })).toBeVisible();
+      await expect(page.getByText("Brief note removed before opening Moments.")).toHaveCount(0);
+      await expect(page.locator(".moments-rail-dot")).toHaveCount(0);
+      await expect(page.locator(".moments-tab-dot")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "New posts available, refresh feed" })).toHaveCount(0);
+      await expect.poll(async () => (await world.feedStatus()).feed?.hasUnread).toBe(false);
+
+      // 2. Staying on Moments without refreshing keeps the red dot and wakeup pill for a newly arriving post.
+      await world.publishFriendPost();
+      const wakeup = page.getByRole("button", { name: "New posts available, refresh feed" });
+      await expect(wakeup).toBeVisible();
+      await expect(page.locator(".moments-rail-dot")).toBeVisible();
+      await expect(page.locator(".moments-tab-dot")).toBeVisible();
+
+      // 3. Clicking Moment on the sidebar while already on Moments refreshes the feed and clears the indicator.
+      await page.getByRole("button", { name: "Moments, new posts" }).click();
+      await expect(page.getByText("Evening breeze along the bay — catching the last ferry home.")).toBeVisible();
+      await expect(page.locator(".moments-rail-dot")).toHaveCount(0);
+      await expect(page.locator(".moments-tab-dot")).toHaveCount(0);
+      await expect(wakeup).toHaveCount(0);
+      await expect.poll(async () => (await world.feedStatus()).feed?.hasUnread).toBe(false);
+
+      // 4. Clicking the Feed tab while already on Moments also refreshes and clears a newly arrived indicator.
+      await world.publishFriendPost("sim_mei", "Late-night tea on the porch before calling it a day.");
+      await expect(wakeup).toBeVisible();
+      await expect(page.locator(".moments-tab-dot")).toBeVisible();
+      await page.getByRole("button", { name: "Feed, new posts" }).click();
+      await expect(page.getByText("Late-night tea on the porch before calling it a day.")).toBeVisible();
+      await expect(page.locator(".moments-rail-dot")).toHaveCount(0);
+      await expect(page.locator(".moments-tab-dot")).toHaveCount(0);
+      await expect(wakeup).toHaveCount(0);
+      await expect.poll(async () => (await world.feedStatus()).feed?.hasUnread).toBe(false);
+    },
+  },
 ];

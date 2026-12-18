@@ -65,6 +65,7 @@ export type ShellWorkspaceProps = {
   favorites: FavoritesState;
   momentNotices: MomentNoticesHandle;
   momentFeedStatus: MomentFeedStatusHandle;
+  momentsFeedReloadToken?: number;
   contactLabels: ReturnType<typeof useContactLabels>;
   callController: CallController | null;
   callSplitActive: boolean;
@@ -149,6 +150,7 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
     favorites,
     momentNotices,
     momentFeedStatus,
+    momentsFeedReloadToken,
     contactLabels,
     callController,
     callSplitActive,
@@ -215,6 +217,7 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
         view={view}
         notices={momentNotices}
         feedStatus={momentFeedStatus}
+        feedReloadToken={momentsFeedReloadToken}
         onOpenChat={(threadId) => select(threadId, "push", false)}
       />
     );
