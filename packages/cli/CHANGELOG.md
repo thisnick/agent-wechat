@@ -1,5 +1,13 @@
 # @agent-wechat/cli
 
+## 4.12.0
+
+### Minor Changes
+
+- [#1340](https://github.com/thisnick/agent-wechat/pull/1340) [`dff277f`](https://github.com/thisnick/agent-wechat/commit/dff277f16833ac2075202fabd128dfa01f331ce2) Thanks [@thisnick](https://github.com/thisnick)! - Desktop now requests up to 1080p automatically on direct video calls. The daemon accepts HD requests without a settings change.
+
+- [#1337](https://github.com/thisnick/agent-wechat/pull/1337) [`6be7f63`](https://github.com/thisnick/agent-wechat/commit/6be7f63f438676808d91b724988bf4a65ae18eec) Thanks [@thisnick](https://github.com/thisnick)! - Allow Calls WebSocket clients to request up to 1080p for outgoing direct video and fix outgoing video calls that ended when an iPad answered.
+
 ## 4.11.1
 
 ## 4.11.0
