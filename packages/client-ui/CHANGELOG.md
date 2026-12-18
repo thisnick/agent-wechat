@@ -1,5 +1,11 @@
 # @agent-wechat/client-ui
 
+## 0.19.1
+
+### Patch Changes
+
+- [#1333](https://github.com/thisnick/agent-wechat/pull/1333) [`03f0321`](https://github.com/thisnick/agent-wechat/commit/03f03211ab340bceedeeff549e50e203c48a99ec) Thanks [@thisnick](https://github.com/thisnick)! - Clear the Moments feed update dot whenever a fresh page-1 Moments feed load succeeds (including opening Moments from the sidebar even when the notified post is absent from page 1, SSE gap recovery, and post-publish refreshes), refresh and clear when clicking the sidebar Moment button or Feed tab while already on the Moments feed, and queue concurrent `markMomentsRead` calls instead of dropping newer cutoffs.
+
 ## 0.19.0
 
 ### Minor Changes
