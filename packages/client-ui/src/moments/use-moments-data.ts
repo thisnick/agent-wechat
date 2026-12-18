@@ -34,12 +34,17 @@ function mergePosts(existing: readonly Moment[], incoming: readonly Moment[]): M
   return [...byId.values()];
 }
 
+export type MomentsListOptions = {
+  /** Called right before a page-1 load starts; returns a callback invoked only when that load succeeds. */
+  onFirstPageRequest?: () => ((items: readonly Moment[]) => void) | undefined;
+};
+
 /**
  * Loads and paginates the Moments feed (when `author` is omitted) or one
  * user's album (when `author` is provided), and keeps open posts updated from
  * `moment_notice.*` SSE events and event-stream gaps.
  */
-export function useMomentsList(connection: Connection, account: string, author?: string) {
+export function useMomentsList(connection: Connection, account: string, author?: string, options?: MomentsListOptions) {
   const [state, setState] = useState<MomentsListState>(EMPTY_LIST);
   const generation = useRef(0);
   const controller = useRef<AbortController | null>(null);
@@ -48,6 +53,8 @@ export function useMomentsList(connection: Connection, account: string, author?:
   const loadingMoreRef = useRef(false);
   const itemsRef = useRef<Moment[]>([]);
   itemsRef.current = state.items;
+  const onFirstPageRequestRef = useRef(options?.onFirstPageRequest);
+  onFirstPageRequestRef.current = options?.onFirstPageRequest;
 
   const loadFirst = useCallback(
     async (refresh: boolean): Promise<boolean> => {
@@ -59,9 +66,10 @@ export function useMomentsList(connection: Connection, account: string, author?:
       refreshingRef.current = refresh;
       const abort = new AbortController();
       controller.current = abort;
+      const onLoaded = onFirstPageRequestRef.current?.();
       setState((prev) => ({
         ...prev,
-        loading: prev.items.length === 0 && !refresh,
+        loading: prev.items.length === 0,
         refreshing: refresh || prev.items.length > 0,
         loadingMore: false,
         error: "",
@@ -93,6 +101,7 @@ export function useMomentsList(connection: Connection, account: string, author?:
             loadMoreError: "",
           };
         });
+        onLoaded?.(page.items);
         return true;
       } catch (error) {
         if (gen !== generation.current || abort.signal.aborted) return false;

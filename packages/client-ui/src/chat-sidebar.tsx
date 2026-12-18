@@ -34,6 +34,7 @@ export function ChatsRail({
   section,
   listRoute,
   onOpenChats,
+  onOpenMoments,
   requests,
   momentUnreadCount = 0,
   momentUnreadHasMore = false,
@@ -48,6 +49,7 @@ export function ChatsRail({
   section: "chats" | "contacts" | "favorites" | "moments" | "me";
   listRoute: Route;
   onOpenChats?: () => void;
+  onOpenMoments?: () => void;
   requests: ReturnType<typeof useContactRequests>;
   momentUnreadCount?: number;
   momentUnreadHasMore?: boolean;
@@ -106,7 +108,7 @@ export function ChatsRail({
               ? t("moments.navNewPostsLabel")
               : t("moments.title")
         }
-        onClick={() => router.push({ name: "moments", ...here })}
+        onClick={() => (onOpenMoments ? onOpenMoments() : router.push({ name: "moments", ...here }))}
       >
         <Icon name="moments" />
         {momentUnreadCount > 0 ? (
