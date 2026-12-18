@@ -5,6 +5,8 @@
 //! camera is turned off.
 
 mod ffmpeg_probe;
+mod send_size;
+use send_size::{dimensions, encoder_kbps};
 #[cfg(target_os = "macos")]
 mod videotoolbox;
 mod y4m;
@@ -1135,6 +1137,10 @@ fn append_camera_input_args(
                 None => resolve_device_input(source, ffmpeg, allow_fresh_probe)?,
             };
             cmd.args(["-fflags", "nobuffer", "-flags", "low_delay"]);
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            if width > 640 || height > 480 {
+                cmd.args(["-video_size", &format!("{width}x{height}")]);
+            }
             #[cfg(target_os = "linux")]
             {
                 cmd.args([
@@ -1315,8 +1321,7 @@ fn spawn_capture(
     allow_videotoolbox: bool,
     allow_fresh_probe: bool,
 ) -> Result<CaptureWorker> {
-    let width = format.max_width.clamp(160, 640) & !1;
-    let height = format.max_height.clamp(120, 480) & !1;
+    let (width, height) = dimensions(format.max_width, format.max_height);
     let max_fps = if format.codec == CallVideoCodec::Jpeg {
         30
     } else {
@@ -1543,19 +1548,10 @@ impl LocalCameraCapture {
         let ffmpeg = find_ffmpeg(override_ffmpeg).context(
             "ffmpeg is required for outgoing camera capture; install ffmpeg or pass --camera-off",
         )?;
-        let capture_width = max_width.clamp(160, 640) & !1;
-        let capture_height = max_height.clamp(120, 480) & !1;
+        let (capture_width, capture_height) = dimensions(max_width, max_height);
         let capture_fps = max_fps.clamp(1, 30);
         let started_at = Instant::now();
-        let stage1 = spawn_camera_stage(
-            &ffmpeg,
-            source,
-            capture_width,
-            capture_height,
-            capture_fps,
-            started_at,
-        )?;
-        Ok(Self {
+        let mut capture = Self {
             source: source.clone(),
             capture_width,
             capture_height,
@@ -1563,10 +1559,12 @@ impl LocalCameraCapture {
             ffmpeg_path: ffmpeg,
             allow_videotoolbox,
             started_at,
-            stage1: Some(stage1),
+            stage1: None,
             desired_encoder_format: None,
             encoder: None,
-        })
+        };
+        capture.open_capture()?;
+        Ok(capture)
     }
 
     /// Return the latest unrotated self-view JPEG without blocking.
@@ -1617,7 +1615,7 @@ impl LocalCameraCapture {
         self.stage1.as_ref().map(|stage| stage.child.id())
     }
 
-    /// Attach or update the Stage 2 wire video encoder without reopening the camera.
+    /// Attach the wire encoder, reopening capture only when the frame size requires it.
     pub fn attach_encoder(&mut self, format: CallVideoFormat) -> Result<()> {
         self.desired_encoder_format = Some(format);
         if let Some(existing) = self.encoder.as_mut() {
@@ -1633,6 +1631,7 @@ impl LocalCameraCapture {
             }
         }
         self.stop_encoder();
+        self.fit_capture(format)?;
         let sink = self
             .stage1
             .as_ref()
@@ -1763,27 +1762,7 @@ impl LocalCameraCapture {
         let stage1_exited = !self.is_camera_alive();
         if stage1_exited {
             self.stop_encoder();
-            self.stop_stage1();
-            #[cfg(target_os = "macos")]
-            if let CameraSource::Device(id) = &self.source {
-                if id.bytes().all(|byte| byte.is_ascii_digit()) {
-                    ensure!(
-                        list_cameras_fresh_with_ffmpeg(Some(&self.ffmpeg_path))
-                            .iter()
-                            .any(|camera| camera.id == *id),
-                        "camera_unavailable"
-                    );
-                }
-            }
-            let stage1 = spawn_camera_stage(
-                &self.ffmpeg_path,
-                &self.source,
-                self.capture_width,
-                self.capture_height,
-                self.capture_fps,
-                self.started_at,
-            )?;
-            self.stage1 = Some(stage1);
+            self.restart_capture(true)?;
             if let Some(format) = self.desired_encoder_format {
                 self.attach_encoder(format)?;
             }
@@ -1957,10 +1936,12 @@ fn spawn_camera_stage(
     height: u16,
     fps: u8,
     started_at: Instant,
+    recovering: bool,
 ) -> Result<CameraStageWorker> {
     let mut cmd = Command::new(ffmpeg);
     cmd.args(["-hide_banner", "-loglevel", "error"]);
-    let _ = append_camera_input_args(&mut cmd, ffmpeg, source, None, width, height, fps, true)?;
+    let (w, h) = send_size::camera_input(source, width, height, recovering);
+    let _ = append_camera_input_args(&mut cmd, ffmpeg, source, None, w, h, fps, true)?;
     let rate = frame_rate_filter(fps);
     let filter = format!(
         "{rate},scale=w='min(iw,{width})':h='min(ih,{height})':force_original_aspect_ratio=decrease:out_range=full,scale=trunc(iw/2)*2:trunc(ih/2)*2:out_range=full"
@@ -2047,7 +2028,7 @@ fn read_camera_mjpeg_stream(
         buf.extend_from_slice(&chunk[..n]);
         let timestamp_micros = started_at.elapsed().as_micros() as u64;
         while let Some(bytes) = extract_jpeg_frame(&mut buf) {
-            if bytes.len() > MAX_VIDEO_PAYLOAD_BYTES {
+            if bytes.len() > MAX_CAPTURE_BUFFER_BYTES {
                 continue;
             }
             if let Ok(mut guard) = sink.lock() {
@@ -2060,7 +2041,9 @@ fn read_camera_mjpeg_stream(
                             *guard = None;
                         }
                     }
-                    Some(CameraFrameSink::JpegPassthrough(slot)) => {
+                    Some(CameraFrameSink::JpegPassthrough(slot))
+                        if bytes.len() <= MAX_VIDEO_PAYLOAD_BYTES =>
+                    {
                         slot.publish(CapturedVideoFrame {
                             codec: CallVideoCodec::Jpeg,
                             flags: FLAG_KEYFRAME,
@@ -2068,7 +2051,7 @@ fn read_camera_mjpeg_stream(
                             bytes: bytes.clone(),
                         });
                     }
-                    None => {}
+                    None | Some(CameraFrameSink::JpegPassthrough(_)) => {}
                 }
             }
             self_view.publish(CapturedVideoFrame {
@@ -2097,8 +2080,7 @@ fn spawn_video_encoder(
         matches!(format.codec, CallVideoCodec::H265 | CallVideoCodec::H264),
         "Stage 2 encoder supports H.265 and H.264 only"
     );
-    let width = format.max_width.clamp(160, 640) & !1;
-    let height = format.max_height.clamp(120, 480) & !1;
+    let (width, height) = dimensions(format.max_width, format.max_height);
     let fps = format.max_fps.clamp(1, 15);
     let using_videotoolbox = resolve_h26x_encoder(ffmpeg, format.codec, allow_videotoolbox)?;
 
@@ -2330,11 +2312,6 @@ fn join_reader(handle: JoinHandle<()>) {
         thread::sleep(Duration::from_millis(5));
     }
     let _ = handle.join();
-}
-
-/// Outgoing bitrate for a negotiated format.
-fn encoder_kbps(format: CallVideoFormat) -> u32 {
-    format.bitrate_kbps.unwrap_or(350).clamp(120, 1500)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -3346,14 +3323,14 @@ mod tests {
     }
 
     #[cfg(unix)]
-    struct TempFakeFfmpeg {
+    pub(super) struct TempFakeFfmpeg {
         dir: PathBuf,
-        bin: PathBuf,
+        pub(super) bin: PathBuf,
     }
 
     #[cfg(unix)]
     impl TempFakeFfmpeg {
-        fn new(name: &str, script: &str) -> Self {
+        pub(super) fn new(name: &str, script: &str) -> Self {
             use std::os::unix::fs::PermissionsExt;
             let dir = std::env::temp_dir().join(format!(
                 "wx-video-test-{}-{}-{}",

@@ -2316,9 +2316,9 @@ async fn shared_clock_single_long_gop_overflow_drops_until_next_keyframe() {
 }
 
 #[test]
-fn hd_requires_daemon_opt_in_and_both_client_dimensions_on_direct_sends() {
+fn direct_sends_support_hd_by_default_with_both_client_dimensions() {
     let (backend, _attempts) = FakeBackend::new();
-    let mut service = CallService::new(backend);
+    let service = CallService::new(backend);
     let caps = CallCapabilities {
         direct_video: true,
         ..Default::default()
@@ -2335,26 +2335,24 @@ fn hd_requires_daemon_opt_in_and_both_client_dimensions_on_direct_sends() {
         let f = format.unwrap();
         (f.max_width, f.max_height, f.max_fps)
     };
-    for (enabled, expected) in [(false, (640, 480, 15)), (true, (1920, 1080, 15))] {
-        service.hd_video_send = enabled;
-        let host = service.host_video_capabilities(caps).unwrap();
-        assert_eq!(
-            (host.max_width, host.max_height, host.max_fps),
-            (Some(expected.0), Some(expected.1), Some(expected.2))
-        );
-        let (send, receive) = service.negotiate_video_formats(codec, Some(&video), "peer");
-        assert_eq!(size(send), expected);
-        assert_eq!(size(receive), (640, 480, 15));
-        assert_eq!(send.unwrap().bitrate_kbps, None);
-        assert_eq!(
-            size(
-                service
-                    .negotiate_video_formats(codec, Some(&video), "room@chatroom")
-                    .0
-            ),
-            (640, 480, 15)
-        );
-    }
+    let expected = (1920, 1080, 15);
+    let host = service.host_video_capabilities(caps).unwrap();
+    assert_eq!(
+        (host.max_width, host.max_height, host.max_fps),
+        (Some(expected.0), Some(expected.1), Some(expected.2))
+    );
+    let (send, receive) = service.negotiate_video_formats(codec, Some(&video), "peer");
+    assert_eq!(size(send), expected);
+    assert_eq!(size(receive), (640, 480, 15));
+    assert_eq!(send.unwrap().bitrate_kbps, None);
+    assert_eq!(
+        size(
+            service
+                .negotiate_video_formats(codec, Some(&video), "room@chatroom")
+                .0
+        ),
+        (640, 480, 15)
+    );
     video.max_fps = Some(10);
     for (w, h, expected) in [
         (None, None, (640, 480, 10)),
@@ -2368,7 +2366,7 @@ fn hd_requires_daemon_opt_in_and_both_client_dimensions_on_direct_sends() {
         let (send, _) = service.negotiate_video_formats(codec, Some(&video), "peer");
         assert_eq!(size(send), expected);
     }
-    assert_eq!(video_send_kbps(320, 180), 500);
-    assert_eq!(video_send_kbps(1280, 720), 1500);
-    assert_eq!(video_send_kbps(1920, 1080), 3375);
+    assert_eq!(wechat_call_contracts::video_send_kbps(320, 180), 500);
+    assert_eq!(wechat_call_contracts::video_send_kbps(1280, 720), 1500);
+    assert_eq!(wechat_call_contracts::video_send_kbps(1920, 1080), 3375);
 }

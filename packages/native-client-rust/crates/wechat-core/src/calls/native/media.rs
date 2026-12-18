@@ -1396,7 +1396,7 @@ pub(super) fn spawn_video_tx_bridge(
 ) -> Result<(Receiver<DirectVideoTx>, thread::JoinHandle<()>)> {
     let wire = call_to_wire_codec(wire_codec).context("Unsupported wire video codec")?;
     let kbps = u16::try_from(send_format.bitrate_kbps.unwrap_or_else(|| {
-        crate::calls::service::video_send_kbps(send_format.max_width, send_format.max_height)
+        wechat_call_contracts::video_send_kbps(send_format.max_width, send_format.max_height)
     }))?;
     let (tx, rx) = mpsc::sync_channel::<DirectVideoTx>(8);
     let handle = thread::Builder::new()
