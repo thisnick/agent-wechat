@@ -1,5 +1,25 @@
 # @agent-wechat/desktop
 
+## 4.11.0
+
+### Minor Changes
+
+- [#1327](https://github.com/thisnick/agent-wechat/pull/1327) [`d8babe8`](https://github.com/thisnick/agent-wechat/commit/d8babe8ee2fa3054132162e312607df35b5e1a3c) Thanks [@thisnick](https://github.com/thisnick)! - Expose Moments feed update wakeups (`SnsTopItem_1`) across the event stream, HTTP API, SDK, CLI, and client UI.
+
+  - **SSE events:** `moment_feed.updated` fires once per newly observed unread friend post ID (`latestMomentId`, `author`, `authorName`, `createdAt`) when Moments sync (`CmdId 45`) updates `SnsTopItem_1`, deduplicated so server re-delivery of the same top post on later notice syncs does not re-emit. Because WeChat delivers ordinary friend posts on periodic heartbeat/sync and coalesces bursts to the latest post, consumers should fetch page 1 via `GET /moments` on wakeup. `moment_feed.read` fires when the feed indicator is marked read locally or from another device (`MomentsTimelineStatus`, AddMsg type 51 opcode 9).
+  - **HTTP API, SDK & CLI:** Added `GET /v1/accounts/{a}/moments/status` (local `sns.db` read returning `feed` indicator and `unreadNoticeCount` without querying WeChat) and `POST /v1/accounts/{a}/moments/read` (`read-state` scope, idempotent, no `Idempotency-Key`), with SDK methods `momentsStatus()` and `markMomentsRead()`, and CLI commands `wx moments status` and `wx moments read [--up-to]`.
+  - **Client UI:** Added the Moments left-rail dot (shown when unread friend posts exist with 0 unread notices; numeric notice badge retains precedence), `Feed` tab dot, and a non-disruptive in-feed wakeup pill ("New posts · Latest from … · Refresh") that refreshes page 1 and marks the feed read on click, clearing immediately on remote `moment_feed.read`.
+  - **Published Rust crates:** `wechat-protocol` adds `RemoteMomentFeedRead` and `parse_remote_moment_feed_read` (`MomentsTimelineStatus`, opcode 9). `wechat-profile` adds `MomentFeedIndicatorRecord`, `MomentFeedRead`, `ProfileReader::moment_feed_indicator`, `ProfileReader::unread_moment_notice_count`, and `apply_moment_feed_read`.
+
+- [#1328](https://github.com/thisnick/agent-wechat/pull/1328) [`0ce3ba8`](https://github.com/thisnick/agent-wechat/commit/0ce3ba8cd9aa2bd81a704c93ef449172ec0b45bf) Thanks [@thisnick](https://github.com/thisnick)! - Add scoped access key (API token) management in **Settings → Access keys** across the desktop and web UI, backed by registry schema v5 token metadata (`tokenPrefix`, `createdAt`, `lastUsedAt`, `revokedAt`), `wxk_`-prefixed token generation, typed `/v1/tokens` HTTP/SDK contracts, `GET /v1/status` caller `auth` capability metadata, human-readable `wx tokens list` table output, and protected `0600` token file export on desktop.
+
+### Patch Changes
+
+- [#1325](https://github.com/thisnick/agent-wechat/pull/1325) [`133e8d8`](https://github.com/thisnick/agent-wechat/commit/133e8d87c1cee49186945ec9daefbef301a5e74c) Thanks [@thisnick](https://github.com/thisnick)! - Accept `istrans=12` and `istrans=13` transitions for eligible small, non-strict normal type-9 video downloads across both sequential CDN transfers and HTTP range streaming, and accept delayed type-9 selection on range 1 after an unmarked range 0 on forwarded items in sequential downloads (with HTTP range streaming returning `RangeUnsupported` so playback falls back to the full MD5-verified sequential download), while keeping all `substituteftype=9`, `videoformat=1`, `ver=0`, control, and full-plaintext `rawfilemd5` integrity checks intact. Allow explicit video download requests for standalone messages and forwarded chat-history items to renew prior locally or transiently failed download jobs under a fresh job key while preserving earlier failed job records, respecting cancelled, expired, unsupported, permanent local-verdict, and upstream service-rejected jobs, and keeping automatic background downloads non-renewing. Thanks @terry2265899!
+
+- Updated dependencies [[`0ce3ba8`](https://github.com/thisnick/agent-wechat/commit/0ce3ba8cd9aa2bd81a704c93ef449172ec0b45bf)]:
+  - @agent-wechat/client-ui@0.19.0
+
 ## 4.10.1
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "@agent-wechat/cli",
-  "version": "4.10.1",
+  "version": "4.11.0",
   "license": "MIT",
   "type": "module",
   "bin": {
