@@ -54,7 +54,7 @@ impl LocalCameraCapture {
         // FFmpeg may start successfully and then reject the requested device mode.
         // This runs on the blocking camera worker, before attaching the encoder.
         let deadline = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < deadline {
+        loop {
             let stage = self.stage1.as_ref().context("camera stage missing")?;
             let (ready, closed) = {
                 let state = stage
@@ -64,15 +64,26 @@ impl LocalCameraCapture {
                     .map_err(|_| anyhow::anyhow!("camera preview unavailable"))?;
                 (state.0.is_some(), state.1)
             };
-            if closed {
-                break;
+            if closed || !self.is_camera_alive() {
+                debug_call(
+                    "video-cam",
+                    format_args!(
+                        "HD capture closed during startup; retrying the default device mode"
+                    ),
+                );
+                return self.restart_capture(true);
             }
             if ready {
                 return Ok(());
             }
+            if Instant::now() >= deadline {
+                // A cold device can take longer than the startup check. Let the
+                // encoder attach and consume its first frame when it arrives.
+                debug_call("video-cam", format_args!("HD capture still open after 3s without a frame; keeping the requested mode"));
+                return Ok(());
+            }
             thread::sleep(Duration::from_millis(15));
         }
-        self.restart_capture(true)
     }
 
     pub(super) fn restart_capture(&mut self, recovering: bool) -> Result<()> {
@@ -107,6 +118,40 @@ impl LocalCameraCapture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn slow_hd_camera_keeps_its_mode_after_the_startup_check() {
+        let fake = crate::video::tests::TempFakeFfmpeg::new(
+            "hd-slow",
+            r#"#!/bin/sh
+case "$*" in
+  *"-video_size 1920x1080"*)
+    sleep 4
+    while true; do
+      printf '\377\330\377\332\000\004\001\002\021\377\331'
+      sleep 0.03
+    done ;;
+esac
+exit 1
+"#,
+        );
+        let source = CameraSource::Device("test-camera".into());
+        let mut camera =
+            LocalCameraCapture::start_inner(&source, 1920, 1080, 15, Some(&fake.bin), false)
+                .unwrap();
+        camera
+            .attach_encoder(format(CallVideoCodec::Jpeg, 1920, 1080))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while camera.try_recv_encoded().is_none() {
+            assert!(
+                Instant::now() < deadline,
+                "slow HD camera failed to deliver"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
 
     #[cfg(unix)]
     #[test]
