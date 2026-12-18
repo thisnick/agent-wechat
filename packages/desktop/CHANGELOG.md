@@ -1,5 +1,11 @@
 # @agent-wechat/desktop
 
+## 4.12.0
+
+### Minor Changes
+
+- [#1340](https://github.com/thisnick/agent-wechat/pull/1340) [`dff277f`](https://github.com/thisnick/agent-wechat/commit/dff277f16833ac2075202fabd128dfa01f331ce2) Thanks [@thisnick](https://github.com/thisnick)! - Desktop now requests up to 1080p automatically on direct video calls. The daemon accepts HD requests without a settings change.
+
 ## 4.11.1
 
 ### Patch Changes

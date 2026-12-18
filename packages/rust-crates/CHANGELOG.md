@@ -1,5 +1,11 @@
 # @agent-wechat/rust-crates
 
+## 4.12.0
+
+### Minor Changes
+
+- [#1337](https://github.com/thisnick/agent-wechat/pull/1337) [`6be7f63`](https://github.com/thisnick/agent-wechat/commit/6be7f63f438676808d91b724988bf4a65ae18eec) Thanks [@thisnick](https://github.com/thisnick)! - Allow Calls WebSocket clients to request up to 1080p for outgoing direct video and fix outgoing video calls that ended when an iPad answered.
+
 ## 4.11.1
 
 ## 4.11.0
