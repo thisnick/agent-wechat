@@ -22,8 +22,8 @@ const MAX_ARQ_RETRANSMIT_HISTORY: usize = 512;
 
 const HEADER: usize = 19;
 const HEADER_LIVE98: usize = 21;
-const MAX_PACKET: usize = 1519;
-const MAX_PACKET_LIVE98: usize = 1521;
+const MIN_CIPHERTEXT: usize = 19;
+const MAX_CIPHERTEXT: usize = 1500;
 const MAX_CONF: usize = 1024;
 const WINDOW: u32 = 64;
 const VIDEO_WINDOW: u32 = 256;
@@ -58,17 +58,32 @@ pub struct MediaContext {
     pub connection_id: u16,
 }
 
-/// An untrusted routing hint for selecting a roster-bound receiver from either a
-/// `Live96` (`0x96`, 19-byte header) or `Live98` (`0x98`, 21-byte header) datagram.
-/// Returns `(magic, member_id)`. Authentication and protected-member checks remain required.
-pub fn unverified_live_member(packet: &[u8]) -> Result<(u8, u16)> {
-    ensure!(packet.len() >= 12, "Unsupported Live media packet shape");
-    let valid = match (packet[0], packet[1]) {
-        (0x96, 19) => (38..=MAX_PACKET).contains(&packet.len()),
-        (0x98, 21) => (40..=MAX_PACKET_LIVE98).contains(&packet.len()),
-        _ => false,
+/// Validate the cleartext `Live96`/`Live98` header shape and return the declared
+/// header length (`packet[1]`), matching official `UnpackLiveCloud` variable-header
+/// slicing (`>= 19` for `0x96`, `>= 21` for `0x98`, with `19..=1500` ciphertext bytes).
+fn live_header_len(packet: &[u8]) -> Result<usize> {
+    ensure!(packet.len() >= 2, "Unsupported Live media packet shape");
+    let min_header = match packet[0] {
+        0x96 => HEADER,
+        0x98 => HEADER_LIVE98,
+        _ => bail!("Unsupported Live media packet shape"),
     };
+    let header_len = usize::from(packet[1]);
+    let valid = header_len >= min_header
+        && packet
+            .len()
+            .checked_sub(header_len)
+            .is_some_and(|cipher_len| (MIN_CIPHERTEXT..=MAX_CIPHERTEXT).contains(&cipher_len));
     ensure!(valid, "Unsupported Live media packet shape");
+    Ok(header_len)
+}
+
+/// An untrusted routing hint for selecting a roster-bound receiver from either a
+/// `Live96` (`0x96`, `>= 19`-byte header) or `Live98` (`0x98`, `>= 21`-byte header)
+/// datagram. Returns `(magic, member_id)`. Authentication and protected-member
+/// checks remain required.
+pub fn unverified_live_member(packet: &[u8]) -> Result<(u8, u16)> {
+    let _ = live_header_len(packet)?;
     Ok((packet[0], u16::from_le_bytes(packet[10..12].try_into()?)))
 }
 
@@ -579,34 +594,29 @@ impl Live96 {
     }
     pub fn open(&mut self, current: MediaEpoch, packet: &[u8]) -> Result<Option<OpenedPayload>> {
         self.check(current)?;
-        let (magic, member) = unverified_live_member(packet)?;
+        let hdr_len = live_header_len(packet)?;
+        let magic = packet[0];
+        let member = u16::from_le_bytes(packet[10..12].try_into()?);
         ensure!(
             u64::from_le_bytes(packet[2..10].try_into()?) == self.context.room_id
                 && member == self.context.peer_member,
             LiveMediaError::RoomOrMemberMismatch
         );
         let kind = packet[14];
-        let (sequence32, ext_byte, hdr_len) = if magic == 0x98 {
-            (
-                u32::from_le_bytes(packet[15..19].try_into()?),
-                packet[19],
-                HEADER_LIVE98,
-            )
+        let (sequence32, ext_byte) = if magic == 0x98 {
+            (u32::from_le_bytes(packet[15..19].try_into()?), packet[19])
         } else {
             (
                 u32::from(u16::from_le_bytes(packet[15..17].try_into()?)),
                 packet[17],
-                HEADER,
             )
         };
-        // A Live98 video packet with extension byte 4 is a `0x67` ARQ retransmission. Its
-        // bytes 15..18 carry the sender's separate ARQ counter, not the video sequence.
-        let arq_retransmit = magic == 0x98
-            && ext_byte == LIVE98_EXT_ARQ_RETRANSMIT
-            && matches!(kind & 0xf0, 0x20 | 0x40);
+        // Accept all seven Live packet families (`0x10..=0x70`) with any cleartext
+        // extension byte, matching official `ParseRelayDataPktChaChaLive`. Only verified
+        // `0x67` ARQ retransmissions and `0x06` NACKs bypass the main sequence window.
         let family_ok = match kind & 0xf0 {
-            0x10 | 0x30 | 0x50 | 0x70 => kind == (kind & 0xf0) && ext_byte == 0,
-            0x20 | 0x40 | 0x60 => ext_byte <= 2 || arq_retransmit,
+            0x10 | 0x30 | 0x50 | 0x70 => kind == (kind & 0xf0),
+            0x20 | 0x40 | 0x60 => true,
             _ => false,
         };
         ensure!(family_ok, LiveMediaError::UnsupportedFamilyOrExtension);
@@ -623,16 +633,16 @@ impl Live96 {
                 && u16::from_le_bytes(clear[..2].try_into()?) == self.context.peer_member,
             LiveMediaError::ProtectedMemberMismatch
         );
-        // The extension byte is not authenticated, so only a payload that really is a `0x67`
-        // ARQ response may use the retransmission ledger; anything else relabelled with
-        // extension byte 4 (for example a replayed video packet) is rejected.
-        ensure!(
-            !arq_retransmit || clear.get(2) == Some(&VIDEO_ARQ_RESPONSE_PREFIX),
-            "Live98 ARQ extension without an ARQ response"
-        );
         let digest: [u8; 32] = sha256_array(&packet[hdr_len..]);
-        // A Live98 `0x06` NACK (extension byte 2) also carries the sender's ARQ counter
-        // in bytes 15..18, so it shares the retransmission ledger.
+        // Verified Live98 `0x67` ARQ retransmissions (ext 4) and `0x06` NACKs (ext 2)
+        // carry the sender's separate ARQ counter in bytes 15..18, so they use the
+        // retransmission ledger. Any other payload with those unauthenticated extension
+        // bytes falls through to the main sequence ledger so relabelling cannot bypass
+        // replay protection.
+        let arq_retransmit = magic == 0x98
+            && ext_byte == LIVE98_EXT_ARQ_RETRANSMIT
+            && matches!(kind & 0xf0, 0x20 | 0x40)
+            && clear.get(2) == Some(&VIDEO_ARQ_RESPONSE_PREFIX);
         let arq_nack = magic == 0x98
             && ext_byte == LIVE98_EXT_ARQ_NACK
             && matches!(kind & 0xf0, 0x20 | 0x60)
@@ -972,573 +982,4 @@ fn open_original(key: &[u8; 32], nonce: [u8; 8], sealed: &[u8]) -> Result<Zeroiz
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn aggregate_keeps_member_metadata_separate_from_single_nested_payload() {
-        let bytes = [0x65, 2, 0x34, 0x12, 7, 0x78, 0x56, 9, 1, 0xaa];
-        let aggregate = parse_aggregate_audio(&bytes).unwrap();
-        assert_eq!(aggregate.members, [(0x1234, 7), (0x5678, 9)]);
-        assert_eq!(aggregate.nested_kind, 1);
-        assert_eq!(aggregate.nested_payload, [0xaa]);
-        for length in 0..bytes.len() {
-            assert!(parse_aggregate_audio(&bytes[..length]).is_err());
-        }
-        assert!(parse_aggregate_audio(&[0x65, 0, 2, 1]).is_err());
-    }
-
-    #[test]
-    fn receive_only_context_observes_protected_self_member_without_transmit_permission() {
-        let mut receive = Live96::new_receive_only(
-            [7; 32],
-            11,
-            MediaContext {
-                own_member: 1,
-                peer_member: 1,
-                ..context()
-            },
-            epoch(),
-        )
-        .unwrap();
-        let raw = ordinary95_single(0, 0, 0, &[1]).unwrap();
-        let mut sending = peer();
-        let packet = sending.seal_audio(epoch(), 1, &raw).unwrap();
-        assert!(receive.open(epoch(), &packet).unwrap().is_some());
-        assert!(receive
-            .authorize_transmit(
-                epoch(),
-                TransmitScope::LegacyRelayAudio { key_generation: 1 }
-            )
-            .is_err());
-        assert!(receive.seal_audio(epoch(), 1, &raw).is_err());
-    }
-    fn epoch() -> MediaEpoch {
-        MediaEpoch {
-            account_generation: 1,
-            logout_epoch: 0,
-            call_generation: 1,
-            key_generation: 1,
-        }
-    }
-    fn context() -> MediaContext {
-        MediaContext {
-            room_id: 9,
-            own_member: 0,
-            peer_member: 1,
-            connection_id: 2,
-        }
-    }
-    fn receiver() -> Live96 {
-        Live96::new([7; 32], 11, context(), epoch()).unwrap()
-    }
-    fn peer() -> Live96 {
-        let mut c = context();
-        std::mem::swap(&mut c.own_member, &mut c.peer_member);
-        let mut sender = Live96::new([7; 32], 11, c, epoch()).unwrap();
-        sender
-            .authorize_transmit(
-                epoch(),
-                TransmitScope::VerifiedGeneration { key_generation: 1 },
-            )
-            .unwrap();
-        sender
-    }
-    #[test]
-    fn legacy_audio_start_depends_on_the_authenticated_member() {
-        let mut local = receiver();
-        let mut peer_context = context();
-        std::mem::swap(&mut peer_context.own_member, &mut peer_context.peer_member);
-        let mut remote = Live96::new([7; 32], 11, peer_context, epoch()).unwrap();
-        for channel in [&mut local, &mut remote] {
-            channel
-                .authorize_transmit(
-                    epoch(),
-                    TransmitScope::LegacyRelayAudio { key_generation: 1 },
-                )
-                .unwrap();
-        }
-        // Independent HMAC-SHA256 vectors for the same room and two member IDs.
-        assert_eq!(local.first_tx_audio, 440);
-        assert_eq!(remote.first_tx_audio, 429);
-        assert_eq!(local.next_audio, 440);
-        assert_eq!(remote.next_audio, 429);
-    }
-
-    #[test]
-    fn legacy_receive_reuse_filters_all_retained_variants_without_closing() {
-        for kind in [0x10, 0x70] {
-            let mut receive =
-                Live96::new_legacy_receive_only([7; 32], 11, context(), epoch()).unwrap();
-            let mut packets = Vec::new();
-            for variant in 0..=MAX_NONCE_VARIANTS {
-                let packet = peer().seal(epoch(), 0, kind, &[8, variant as u8]).unwrap();
-                let opened = receive.open(epoch(), &packet).unwrap();
-                assert_eq!(opened.is_some(), variant < MAX_NONCE_VARIANTS);
-                packets.push(packet);
-            }
-            for packet in &packets {
-                assert!(receive.open(epoch(), packet).unwrap().is_none());
-            }
-            assert_eq!(receive.rx.len(), 1);
-            assert_eq!(
-                receive.rx.values().next().unwrap().len(),
-                MAX_NONCE_VARIANTS
-            );
-            let mut sending = peer();
-            sending.seal(epoch(), 0, kind, &[8, 0]).unwrap();
-            let next = sending.seal(epoch(), 0, kind, &[8, 1]).unwrap();
-            assert!(receive.open(epoch(), &next).unwrap().is_some());
-            assert!(receive
-                .authorize_transmit(
-                    epoch(),
-                    TransmitScope::LegacyRelayAudio { key_generation: 1 }
-                )
-                .is_err());
-        }
-    }
-
-    #[test]
-    fn rudp_sealing_skips_peer_sequences_and_detects_cross_direction_reuse() {
-        let mut local = receiver();
-        local
-            .authorize_transmit(
-                epoch(),
-                TransmitScope::LegacyRelayAudio { key_generation: 1 },
-            )
-            .unwrap();
-        let mut remote = peer();
-        assert!(local.first_tx_rudp >= 1024);
-        let start = local.first_tx_rudp;
-
-        // A peer 0x50 packet at our next sequence makes the ack skip that nonce.
-        remote.next_rudp = u32::from(start);
-        let peer_data = remote.seal(epoch(), 0, 0x50, &[8, 1]).unwrap();
-        assert!(local.open(epoch(), &peer_data).unwrap().is_some());
-        let ack = local.seal_rudp(epoch(), 0, &[8, 2]).unwrap().unwrap();
-        assert_eq!(u16::from_le_bytes([ack[15], ack[16]]), start + 1);
-
-        // Another peer packet at the sequence we skipped is not mistaken for reuse of ours.
-        remote.next_rudp = u32::from(start);
-        let late_variant = remote.seal(epoch(), 0, 0x50, &[8, 4]).unwrap();
-        assert!(local.open(epoch(), &late_variant).unwrap().is_some());
-
-        // A later peer 0x50 packet reusing the sequence we sent on is rejected.
-        remote.next_rudp = u32::from(start) + 1;
-        let reused = remote.seal(epoch(), 0, 0x50, &[8, 3]).unwrap();
-        assert!(local.open(epoch(), &reused).is_err());
-    }
-
-    #[test]
-    fn legacy_relay_keeps_control_and_send_exhaustion_fences() {
-        let mut local = receiver();
-        local
-            .authorize_transmit(
-                epoch(),
-                TransmitScope::LegacyRelayAudio { key_generation: 1 },
-            )
-            .unwrap();
-        let mut remote = peer();
-        assert!(local.first_tx_control >= 1024);
-        local.seal(epoch(), 0, 0x70, &[8, 1, 18, 2, 8, 2]).unwrap();
-        // Force a true cross-direction nonce collision at local's control sequence.
-        remote.next_control = u32::from(local.first_tx_control);
-        let control = remote.seal(epoch(), 0, 0x70, &[8, 1, 18, 2, 8, 1]).unwrap();
-        assert!(local.open(epoch(), &control).is_err());
-
-        // LegacyRelayAudio starts 0x70 at a member-bound offset >= 1024, so an
-        // initial probe never collides with an official peer starting at seq 0,
-        // and two LegacyRelayAudio peers can both send initial probes and reply.
-        let mut local = receiver();
-        local
-            .authorize_transmit(
-                epoch(),
-                TransmitScope::LegacyRelayAudio { key_generation: 1 },
-            )
-            .unwrap();
-        let mut official_peer = peer();
-        let local_init = local.seal_probe_init(epoch(), 0).unwrap();
-        let opened_by_official = official_peer.open(epoch(), &local_init).unwrap().unwrap();
-        assert_eq!(opened_by_official.packed_kind, 0x70);
-        assert_eq!(opened_by_official.payload(), &[8, 1, 18, 2, 8, 1]);
-        let official_init = official_peer.seal_probe_init(epoch(), 0).unwrap();
-        let opened_by_local = local.open(epoch(), &official_init).unwrap().unwrap();
-        assert_eq!(opened_by_local.sequence, 0);
-        let reply = local
-            .reply_to_probe(epoch(), 0, &opened_by_local)
-            .unwrap()
-            .expect("reply must succeed without colliding with peer seq 0");
-        let opened_reply = official_peer.open(epoch(), &reply).unwrap().unwrap();
-        assert_eq!(opened_reply.payload(), &[8, 1, 18, 2, 8, 2]);
-
-        let mut peer_a = receiver();
-        peer_a
-            .authorize_transmit(
-                epoch(),
-                TransmitScope::LegacyRelayAudio { key_generation: 1 },
-            )
-            .unwrap();
-        let mut peer_b = Live96::new(
-            [7; 32],
-            11,
-            MediaContext {
-                own_member: context().peer_member,
-                peer_member: context().own_member,
-                ..context()
-            },
-            epoch(),
-        )
-        .unwrap();
-        peer_b
-            .authorize_transmit(
-                epoch(),
-                TransmitScope::LegacyRelayAudio { key_generation: 1 },
-            )
-            .unwrap();
-        assert_ne!(peer_a.first_tx_control, peer_b.first_tx_control);
-        let init_a = peer_a.seal_probe_init(epoch(), 0).unwrap();
-        let init_b = peer_b.seal_probe_init(epoch(), 0).unwrap();
-        let open_b_from_a = peer_b.open(epoch(), &init_a).unwrap().unwrap();
-        let open_a_from_b = peer_a.open(epoch(), &init_b).unwrap().unwrap();
-        let reply_b = peer_b
-            .reply_to_probe(epoch(), 0, &open_b_from_a)
-            .unwrap()
-            .expect("peer_b replies to peer_a init probe");
-        let reply_a = peer_a
-            .reply_to_probe(epoch(), 0, &open_a_from_b)
-            .unwrap()
-            .expect("peer_a replies to peer_b init probe");
-        assert_eq!(
-            peer_a.open(epoch(), &reply_b).unwrap().unwrap().payload(),
-            &[8, 1, 18, 2, 8, 2]
-        );
-        assert_eq!(
-            peer_b.open(epoch(), &reply_a).unwrap().unwrap().payload(),
-            &[8, 1, 18, 2, 8, 2]
-        );
-
-        let mut local = receiver();
-        local
-            .authorize_transmit(
-                epoch(),
-                TransmitScope::LegacyRelayAudio { key_generation: 1 },
-            )
-            .unwrap();
-        local.next_audio = u32::from(u16::MAX);
-        let raw = ordinary95_pair(0, 1, 320, &[1], &[2]).unwrap();
-        local.seal_audio(epoch(), 0, &raw).unwrap();
-        assert!(local.seal_audio(epoch(), 0, &raw).is_err());
-    }
-
-    #[test]
-    fn original_aead_matches_independent_literal_vectors() {
-        // Independent original eight-byte-nonce ChaCha/Poly1305 known answers.
-        // This tests the primitive only, not a relay envelope or key lifecycle.
-        let vectors = [
-            (
-                "43b718d5a398bf36a5f3904a469febac12f7b5b22efa1ae5cc5deb54e75f5574",
-                "f06be3d7749e299c",
-                "",
-                "a02210edb5c4fd736d7366ae81089103",
-            ),
-            (
-                "9456a10f0c4b0644e9524fedcc329f052c443f55df5d911f4c172e07121e3740",
-                "beb908121cb81960",
-                "67736a080137aef7b92f53145b6ec56622",
-                "4576fc20a665cd99f668062c319677cd82a2bbd02898dbd27db411e002570cf3d5",
-            ),
-            (
-                "4b0fdc9081934247c7e945a10ca2ef52989dad5a2477fe041a6780e06d9254ed",
-                "948fb8afa967f654",
-                "1169e988a0972d513ca73734aad2e21f053d292b78d3eb9d3a6486da320d3e9bc67871bb80fdceb0f18b197aa8862b69b2b83993bab8bff256ff7c87ff9a486beb",
-                "ff673095b4835ccdbbd73719c1351799309fca1063534ccd3fb8a5a5b4492b282ef72fa53cb0af85ed86900773e081dcd78ae54215970a122fef411d62561ad3dd67a359f949c8d666c180287b67f297d3",
-            ),
-        ];
-        for (key_hex, nonce_hex, plaintext_hex, expected_hex) in vectors {
-            let key = hex::decode(key_hex).unwrap().try_into().unwrap();
-            let nonce = hex::decode(nonce_hex).unwrap().try_into().unwrap();
-            let plaintext = hex::decode(plaintext_hex).unwrap();
-            let expected = hex::decode(expected_hex).unwrap();
-            assert_eq!(seal_original(&key, nonce, &plaintext).unwrap(), expected);
-            assert_eq!(&*open_original(&key, nonce, &expected).unwrap(), &plaintext);
-        }
-    }
-    #[test]
-    fn literal_primary_layout_and_extent() {
-        let single = ordinary95_single(3, 1, 320, &[1, 2]).unwrap();
-        assert_eq!(
-            single,
-            [1, 3, 0, 0, 0x95, 0x74, 0, 1, 0, 0, 1, 64, 1, 2, 0, 1, 2]
-        );
-        assert_eq!(
-            parse_ordinary95(&single).unwrap().primaries,
-            vec![&[1, 2][..]]
-        );
-        let raw = ordinary95_pair(3, 1, 320, &[1, 2], &[3]).unwrap();
-        assert_eq!(
-            &raw[..17],
-            &[1, 3, 0, 0, 0x95, 0x74, 0, 1, 0, 0, 1, 64, 2, 2, 0, 1, 0]
-        );
-        let decoded = parse_ordinary95(&raw).unwrap();
-        assert_eq!(decoded.primaries, vec![&[1, 2][..], &[3][..]]);
-        let mut trailing = raw;
-        trailing.push(0);
-        assert!(parse_ordinary95(&trailing).is_err());
-    }
-    #[test]
-    fn unauthorized_sender_fails_and_authenticated_receiver_rejects_replay() {
-        let raw = ordinary95_pair(0, 1, 320, &[1], &[2]).unwrap();
-        let mut receiver = receiver();
-        assert!(receiver.seal_audio(epoch(), 0, &raw).is_err());
-        let mut peer = peer();
-        let packet = peer.seal_audio(epoch(), 0, &raw).unwrap();
-        assert_eq!(&packet[..2], &[0x96, 19]);
-        let clear = receiver.open(epoch(), &packet).unwrap().unwrap();
-        assert_eq!(clear.payload(), raw);
-        assert!(receiver.open(epoch(), &packet).unwrap().is_none());
-        let mut corrupt = packet;
-        *corrupt.last_mut().unwrap() ^= 1;
-        assert!(receiver.open(epoch(), &corrupt).is_err());
-    }
-    #[test]
-    fn strict_scope_rejects_overlap_and_isolated_scope_expires() {
-        let raw = ordinary95_pair(0, 1, 320, &[1], &[2]).unwrap();
-        let mut peer = peer();
-        let packet = peer.seal_audio(epoch(), 0, &raw).unwrap();
-        let mut receiver = receiver();
-        receiver.open(epoch(), &packet).unwrap();
-        receiver
-            .authorize_transmit(
-                epoch(),
-                TransmitScope::VerifiedGeneration { key_generation: 1 },
-            )
-            .unwrap();
-        assert!(receiver.seal_audio(epoch(), 0, &raw).is_err());
-        // The same collision fails closed when local transmission happens first.
-        let mut sender_first = self::receiver();
-        sender_first
-            .authorize_transmit(
-                epoch(),
-                TransmitScope::VerifiedGeneration { key_generation: 1 },
-            )
-            .unwrap();
-        sender_first.seal_audio(epoch(), 0, &raw).unwrap();
-        assert!(sender_first.open(epoch(), &packet).is_err());
-        assert!(sender_first.seal_audio(epoch(), 1, &raw).is_err());
-        let mut diagnostic = self::receiver();
-        diagnostic
-            .authorize_transmit(
-                epoch(),
-                TransmitScope::IsolatedCompatibilityTest {
-                    intent_id: [1; 32],
-                    deadline_ms: 100,
-                    allow_known_audio_overlap: true,
-                },
-            )
-            .unwrap();
-        diagnostic.open(epoch(), &packet).unwrap();
-        assert!(diagnostic.seal_audio(epoch(), 1, &raw).is_ok());
-        assert_eq!(diagnostic.known_audio_overlaps(), 1);
-        assert!(diagnostic.seal_audio(epoch(), 100, &raw).is_err());
-    }
-    #[test]
-    fn authenticated_controls_preserve_nonce_fence_and_ignore_unhandled_messages() {
-        let mut other_peer = peer();
-        let other = other_peer.seal(epoch(), 0, 0x70, &[8, 7]).unwrap();
-        let mut other_receiver = receiver();
-        let opened = other_receiver.open(epoch(), &other).unwrap().unwrap();
-        assert!(other_receiver
-            .reply_to_probe(epoch(), 0, &opened)
-            .unwrap()
-            .is_none());
-        assert!(other_receiver.check(epoch()).is_ok());
-
-        let mut peer = peer();
-        let request = peer.seal(epoch(), 0, 0x70, &[8, 1, 18, 2, 8, 1]).unwrap();
-        let mut receiver = receiver();
-        let opened = receiver.open(epoch(), &request).unwrap().unwrap();
-        receiver
-            .authorize_transmit(
-                epoch(),
-                TransmitScope::VerifiedGeneration { key_generation: 1 },
-            )
-            .unwrap();
-        assert!(receiver
-            .reply_to_probe(epoch(), 0, &opened)
-            .unwrap()
-            .is_none());
-        assert!(receiver.check(epoch()).is_ok());
-        // Omitting a reply does not disable the underlying reuse fence.
-        assert!(receiver
-            .seal(epoch(), 0, 0x70, &[8, 1, 18, 2, 8, 2])
-            .is_err());
-    }
-
-    #[test]
-    fn live98_arq_packets_use_their_own_counter_without_touching_the_video_ledger() {
-        let mut sender = peer();
-        let mut recv = receiver();
-        // A normal video packet at sequence 0.
-        let video = sender
-            .seal_inner(epoch(), 0, 0x21, 1, true, &[9, 0, 8, 3])
-            .unwrap();
-        assert!(recv.open(epoch(), &video).unwrap().is_some());
-
-        // A retransmission (extension byte 4) and a NACK (extension byte 2) whose bytes
-        // 15..18 carry the sender's separate ARQ counter, here also 0. Reusing that value
-        // must not register as a nonce conflict, which would close the receiver.
-        sender.next_video = 0;
-        let retransmit = sender
-            .seal_inner(epoch(), 0, 0x21, 4, true, &[0x67, 9, 0, 8, 3])
-            .unwrap();
-        let opened = recv.open(epoch(), &retransmit).unwrap().unwrap();
-        assert_eq!(opened.extension_byte(), 4);
-        assert_eq!(opened.payload(), &[0x67, 9, 0, 8, 3]);
-        // The same retransmission delivered twice is dropped as a duplicate.
-        assert!(recv.open(epoch(), &retransmit).unwrap().is_none());
-
-        // The NACK as sent on the wire (kind 0x61) and as relay-rewritten (0x21).
-        for wire_kind in [0x61u8, 0x21] {
-            sender.next_video = 0;
-            let mut nack = sender
-                .seal_inner(
-                    epoch(),
-                    0,
-                    0x61,
-                    2,
-                    true,
-                    &[0x06, 1, 8, 0, 8, 0, 0, 1, 0, 1, 0, 2],
-                )
-                .unwrap();
-            nack[14] = wire_kind;
-            let opened = recv.open(epoch(), &nack).unwrap().unwrap();
-            assert_eq!(opened.payload()[0], 0x06);
-        }
-
-        // A non-ARQ payload relabelled with extension byte 4 (the byte is not authenticated)
-        // is rejected instead of bypassing the replay ledger.
-        sender.next_video = 0;
-        let relabelled = sender
-            .seal_inner(epoch(), 0, 0x21, 4, true, &[0x66, 1, 8, 0, 0, 8])
-            .unwrap();
-        assert!(recv.open(epoch(), &relabelled).is_err());
-
-        // Other extension bytes on video stay unsupported, and the ledger still works.
-        sender.next_video = 1;
-        let unknown = sender
-            .seal_inner(epoch(), 0, 0x21, 3, true, &[9, 0, 8, 3])
-            .unwrap();
-        assert!(recv.open(epoch(), &unknown).is_err());
-        let next_video = sender
-            .seal_inner(epoch(), 0, 0x21, 1, true, &[9, 0, 8, 4])
-            .unwrap();
-        assert!(recv.open(epoch(), &next_video).unwrap().is_some());
-    }
-
-    #[test]
-    fn video_rtcp_tx_mask_relay_rewrite_and_live98_roundtrip() {
-        let mut sender = peer();
-        let video_pkt = sender
-            .seal_video(epoch(), 0, 1, true, &[15, 1, 0, 3])
-            .unwrap();
-        assert_eq!(video_pkt[14], 0x21);
-        assert_eq!(video_pkt[17], 1);
-        let mut rtcp_pkt = sender
-            .seal_video_rtcp(epoch(), 0, 1, &[0x66, 1, 8, 0, 0, 8])
-            .unwrap();
-        assert_eq!(rtcp_pkt[14], 0x61);
-        assert_eq!(rtcp_pkt[17], 0);
-        // Relay rewrites 0x61 -> 0x21 (0x61 & 0x2f) before delivery.
-        rtcp_pkt[14] &= 0x2f;
-
-        let mut recv = receiver();
-        let opened_video = recv.open(epoch(), &video_pkt).unwrap().unwrap();
-        assert_eq!(opened_video.packed_kind, 0x21);
-        assert_eq!(opened_video.extension_byte(), 1);
-        assert_eq!(opened_video.payload(), &[15, 1, 0, 3]);
-
-        let opened_rtcp = recv.open(epoch(), &rtcp_pkt).unwrap().unwrap();
-        assert_eq!(opened_rtcp.packed_kind, 0x21);
-        assert_eq!(opened_rtcp.extension_byte(), 0);
-        assert_eq!(opened_rtcp.payload(), &[0x66, 1, 8, 0, 0, 8]);
-        // Shared slot-12 counter advances monotonically across video and RTCP.
-        assert_eq!(opened_rtcp.sequence32(), opened_video.sequence32() + 1);
-
-        // Video NACK matches the active room envelope: Live96 (0x96, ext_byte=0) by default.
-        let mut nack96_pkt = sender
-            .seal_video_nack(epoch(), 0, 1, &[0x06, 0, 8, 1, 8, 0, 1, 1])
-            .unwrap();
-        assert_eq!(&nack96_pkt[..2], &[0x96, 19]);
-        assert_eq!(nack96_pkt[14], 0x61);
-        assert_eq!(nack96_pkt[17], 0);
-        nack96_pkt[14] &= 0x2f;
-        let opened_nack96 = recv.open(epoch(), &nack96_pkt).unwrap().unwrap();
-        assert_eq!(opened_nack96.magic(), 0x96);
-        assert_eq!(opened_nack96.packed_kind, 0x21);
-        assert_eq!(opened_nack96.extension_byte(), 0);
-        assert_eq!(opened_nack96.payload(), &[0x06, 0, 8, 1, 8, 0, 1, 1]);
-        assert_eq!(opened_nack96.sequence32(), opened_rtcp.sequence32() + 1);
-
-        // Live98 (0x98, 21-byte header) with seq32 >= 65536, advancing monotonic next_audio.
-        let raw_audio = ordinary95_single(0, 1, 320, &[1, 2, 3]).unwrap();
-        sender.set_prefer_live98_tx(true);
-        // When Live98 TX is enabled, video NACK uses Live98 (0x98, ext_byte=2).
-        let mut nack98_pkt = sender
-            .seal_video_nack(epoch(), 0, 1, &[0x06, 1, 8, 1, 8, 0, 1, 2])
-            .unwrap();
-        assert_eq!(&nack98_pkt[..2], &[0x98, 21]);
-        assert_eq!(nack98_pkt[14], 0x61);
-        assert_eq!(nack98_pkt[19], 2);
-        // Verify unmasked 0x61 (ext_byte=2) is also accepted directly on receive, while ext_byte=3 is rejected.
-        let mut bad_ext = nack98_pkt.clone();
-        bad_ext[19] = 3;
-        assert!(recv.open(epoch(), &bad_ext).is_err());
-        let direct_nack98 = sender
-            .seal_video_nack(epoch(), 0, 1, &[0x06, 1, 8, 1, 8, 0, 1, 3])
-            .unwrap();
-        let opened_direct_nack98 = recv.open(epoch(), &direct_nack98).unwrap().unwrap();
-        assert_eq!(opened_direct_nack98.packed_kind, 0x61);
-        assert_eq!(opened_direct_nack98.extension_byte(), 2);
-        assert_eq!(opened_direct_nack98.payload(), &[0x06, 1, 8, 1, 8, 0, 1, 3]);
-        nack98_pkt[14] &= 0x2f;
-        let opened_nack98 = recv.open(epoch(), &nack98_pkt).unwrap().unwrap();
-        assert_eq!(opened_nack98.magic(), 0x98);
-        assert_eq!(opened_nack98.packed_kind, 0x21);
-        assert_eq!(opened_nack98.extension_byte(), 2);
-        assert_eq!(opened_nack98.payload(), &[0x06, 1, 8, 1, 8, 0, 1, 2]);
-        assert_eq!(opened_nack98.sequence32(), opened_nack96.sequence32() + 1);
-        sender.next_audio = 0x0001_0005;
-        let live98 = sender.seal_audio(epoch(), 0, &raw_audio).unwrap();
-        assert_eq!(&live98[..2], &[0x98, 21]);
-        assert_eq!(unverified_live_member(&live98).unwrap(), (0x98, 1));
-        let opened98 = recv.open(epoch(), &live98).unwrap().unwrap();
-        assert_eq!(opened98.magic(), 0x98);
-        assert_eq!(opened98.sequence32(), 0x0001_0005);
-        assert_eq!(opened98.payload(), raw_audio);
-
-        // Live98 video packet with extension_byte == 2 opens cleanly.
-        let ext2_pkt = sender
-            .seal_inner(epoch(), 0, 0x21, 2, true, &[9, 0, 8, 3])
-            .unwrap();
-        let opened_ext2 = recv.open(epoch(), &ext2_pkt).unwrap().unwrap();
-        assert_eq!(opened_ext2.magic(), 0x98);
-        assert_eq!(opened_ext2.packed_kind, 0x21);
-        assert_eq!(opened_ext2.extension_byte(), 2);
-        assert_eq!(opened_ext2.payload(), &[9, 0, 8, 3]);
-
-        // Initial 0x70 probe roundtrips and elicits the expected reply shape.
-        let init_probe = sender.seal_probe_init(epoch(), 0).unwrap();
-        let opened_probe = recv.open(epoch(), &init_probe).unwrap().unwrap();
-        assert_eq!(opened_probe.packed_kind, 0x70);
-        assert_eq!(opened_probe.payload(), &[8, 1, 18, 2, 8, 1]);
-
-        // VerifiedGeneration fails closed if TX tries to reuse a high Live98 RX sequence.
-        recv.authorize_transmit(
-            epoch(),
-            TransmitScope::VerifiedGeneration { key_generation: 1 },
-        )
-        .unwrap();
-        recv.set_prefer_live98_tx(true);
-        recv.next_audio = 0x0001_0005;
-        assert!(recv.seal_audio(epoch(), 0, &raw_audio).is_err());
-    }
-}
+mod tests;

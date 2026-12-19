@@ -118,7 +118,7 @@ impl<H: DirectMediaHost> DirectLoop<'_, H> {
     fn receive_datagram(&mut self, n: usize) -> Result<()> {
         self.rx_trace.datagram(&self.buffer[..n]);
         let Ok((_magic, member)) = audio_packet::unverified_live_member(&self.buffer[..n]) else {
-            self.rx_trace.bad_header();
+            self.rx_trace.bad_header(&self.buffer[..n]);
             return Ok(());
         };
         if member == 0xffff {
