@@ -421,8 +421,8 @@ fn live98_arq_packets_use_their_own_counter_without_touching_the_video_ledger() 
     assert!(recv.open(epoch(), &retransmit).unwrap().is_none());
 
     // The NACK as sent on the wire (kind 0x61) and as relay-rewritten (0x21).
-    for wire_kind in [0x61u8, 0x21] {
-        sender.next_video = 0;
+    for (seq, wire_kind) in [(0u32, 0x61u8), (1, 0x21)] {
+        sender.next_video = seq;
         let mut nack = sender
             .seal_inner(
                 epoch(),
@@ -436,6 +436,9 @@ fn live98_arq_packets_use_their_own_counter_without_touching_the_video_ledger() 
         nack[14] = wire_kind;
         let opened = recv.open(epoch(), &nack).unwrap().unwrap();
         assert_eq!(opened.payload()[0], 0x06);
+        let mut flipped = nack;
+        flipped[14] = if wire_kind == 0x61 { 0x21 } else { 0x61 };
+        assert!(recv.open(epoch(), &flipped).unwrap().is_none());
     }
 
     // Relabelling an already-accepted video packet with extension byte 4 (unauthenticated)
@@ -775,4 +778,197 @@ fn variable_header_length_and_extension_bytes_enforce_bounds_and_families() {
         over_max[1] = min_hdr + 4;
         assert!(unverified_live_member(&over_max).is_err());
     }
+}
+
+/// Convert a standard 21-byte `Live98` datagram with `seq32 <= u16::MAX` into an
+/// equivalent 19-byte `Live96` datagram carrying the exact same ciphertext and tag.
+fn rewrite_live98_as_live96(packet: &[u8], kind: u8, ext_byte: u8) -> Vec<u8> {
+    let mut out = Vec::with_capacity(packet.len() - 2);
+    out.extend([0x96, HEADER as u8]);
+    out.extend_from_slice(&packet[2..14]);
+    out.push(kind);
+    out.extend_from_slice(&packet[15..17]);
+    out.extend([ext_byte, packet[20]]);
+    out.extend_from_slice(&packet[21..]);
+    out
+}
+
+/// Convert a standard 19-byte `Live96` datagram into an equivalent 21-byte `Live98`
+/// datagram carrying the exact same zero-extended sequence, ciphertext and tag.
+fn rewrite_live96_as_live98(packet: &[u8], kind: u8, ext_byte: u8) -> Vec<u8> {
+    let mut out = Vec::with_capacity(packet.len() + 2);
+    out.extend([0x98, HEADER_LIVE98 as u8]);
+    out.extend_from_slice(&packet[2..14]);
+    out.push(kind);
+    out.extend_from_slice(&packet[15..17]);
+    out.extend([0, 0]);
+    out.extend([ext_byte, packet[18]]);
+    out.extend_from_slice(&packet[19..]);
+    out
+}
+
+#[test]
+fn live98_arq_dedup_keys_on_nonce_kind_and_cross_checks_main_ledger() {
+    let mut sender = peer();
+
+    // 1. Strict receiver with a colliding normal video packet at sequence 0:
+    // mutating unauthenticated cleartext bytes on an accepted ARQ packet must be
+    // suppressed as a duplicate instead of crossing into `self.rx` and closing
+    // the channel with `NonceConflict`.
+    let mut strict = receiver();
+    let video0 = sender
+        .seal_inner(epoch(), 0, 0x21, 1, true, &[9, 0, 8, 3])
+        .unwrap();
+    assert!(strict.open(epoch(), &video0).unwrap().is_some());
+
+    sender.next_video = 0;
+    let arq_retransmit = sender
+        .seal_inner(epoch(), 0, 0x21, 4, true, &[0x67, 9, 0, 8, 3])
+        .unwrap();
+    assert!(strict.open(epoch(), &arq_retransmit).unwrap().is_some());
+
+    // Mutate `ext_byte`, wire `kind`, and envelope `magic` on the accepted `0x67`.
+    for mutated_ext in [0u8, 1, 2, 3] {
+        let mut mutated = arq_retransmit.clone();
+        mutated[19] = mutated_ext;
+        assert!(strict.open(epoch(), &mutated).unwrap().is_none());
+    }
+    let mut retransmit_as_61 = arq_retransmit.clone();
+    retransmit_as_61[14] = 0x61;
+    assert!(strict.open(epoch(), &retransmit_as_61).unwrap().is_none());
+    let retransmit_as_live96 = rewrite_live98_as_live96(&arq_retransmit, 0x21, 1);
+    assert!(strict
+        .open(epoch(), &retransmit_as_live96)
+        .unwrap()
+        .is_none());
+
+    // Accept a Live98 `0x06` NACK as `0x61` at the same sequence 0, then verify
+    // rewriting `0x61 -> 0x21`, stripping `ext_byte`, or downgrading to `Live96`
+    // all suppress as duplicates without triggering `NonceConflict`.
+    sender.next_video = 0;
+    let nack0 = sender
+        .seal_inner(
+            epoch(),
+            0,
+            0x61,
+            2,
+            true,
+            &[0x06, 1, 8, 0, 8, 0, 0, 1, 0, 1, 0, 2],
+        )
+        .unwrap();
+    assert!(strict.open(epoch(), &nack0).unwrap().is_some());
+    let mut nack0_as_21 = nack0.clone();
+    nack0_as_21[14] = 0x21;
+    assert!(strict.open(epoch(), &nack0_as_21).unwrap().is_none());
+    let mut nack0_ext0 = nack0.clone();
+    nack0_ext0[19] = 0;
+    assert!(strict.open(epoch(), &nack0_ext0).unwrap().is_none());
+    let nack0_as_live96 = rewrite_live98_as_live96(&nack0, 0x21, 0);
+    assert!(strict.open(epoch(), &nack0_as_live96).unwrap().is_none());
+
+    // And the symmetric NACK direction (`0x21 -> 0x61`).
+    sender.next_video = 1;
+    let mut nack1 = sender
+        .seal_inner(
+            epoch(),
+            0,
+            0x61,
+            2,
+            true,
+            &[0x06, 1, 8, 0, 8, 0, 0, 1, 0, 2, 0, 3],
+        )
+        .unwrap();
+    nack1[14] = 0x21;
+    assert!(strict.open(epoch(), &nack1).unwrap().is_some());
+    nack1[14] = 0x61;
+    assert!(strict.open(epoch(), &nack1).unwrap().is_none());
+
+    // Strict channel must still be healthy and accept the next video packet.
+    sender.next_video = 1;
+    let video1 = sender
+        .seal_inner(epoch(), 0, 0x21, 1, true, &[9, 0, 8, 4])
+        .unwrap();
+    assert!(strict.open(epoch(), &video1).unwrap().is_some());
+
+    // 2. Reverse direction (`self.rx` -> `rx_arq`): packets accepted into the main
+    // ledger must not replay when relabelled as Live98 ARQ packets.
+    sender.next_video = 5;
+    let live96_nack = sender
+        .seal_inner(
+            epoch(),
+            0,
+            0x21,
+            0,
+            false,
+            &[0x06, 1, 8, 0, 8, 0, 0, 1, 0, 5, 0, 6],
+        )
+        .unwrap();
+    assert!(strict.open(epoch(), &live96_nack).unwrap().is_some());
+    let live96_nack_as_arq = rewrite_live96_as_live98(&live96_nack, 0x61, 2);
+    assert!(strict.open(epoch(), &live96_nack_as_arq).unwrap().is_none());
+
+    sender.next_video = 6;
+    let normal_0x67 = sender
+        .seal_inner(epoch(), 0, 0x21, 1, true, &[0x67, 9, 0, 8, 6])
+        .unwrap();
+    assert!(strict.open(epoch(), &normal_0x67).unwrap().is_some());
+    let mut normal_0x67_as_arq = normal_0x67;
+    normal_0x67_as_arq[19] = 4;
+    assert!(strict.open(epoch(), &normal_0x67_as_arq).unwrap().is_none());
+
+    sender.next_video = 0x0001_0000;
+    let high_video = sender
+        .seal_inner(epoch(), 0, 0x21, 1, true, &[9, 0, 8, 7])
+        .unwrap();
+    assert!(strict.open(epoch(), &high_video).unwrap().is_some());
+    // Even after `high_video` evicts sequences 5 and 6 from `self.rx`, relabelling
+    // the previously accepted main-ledger `0x06`/`0x67` packets as Live98 ARQ must
+    // still be suppressed via `rx_arq`.
+    assert!(!strict.rx.contains_key(&strict.nonce32(0x21, 5)));
+    assert!(!strict.rx.contains_key(&strict.nonce32(0x21, 6)));
+    assert!(strict.open(epoch(), &live96_nack_as_arq).unwrap().is_none());
+    assert!(strict.open(epoch(), &normal_0x67_as_arq).unwrap().is_none());
+
+    strict.rx_high_overflow.insert(0x21, true);
+    assert!(!strict.rx_arq.is_empty());
+    assert!(!strict.rx_high_seen.is_empty());
+    assert!(!strict.rx_high_overflow.is_empty());
+
+    strict.close();
+    assert!(strict.rx_arq.is_empty());
+    assert!(strict.rx_high_seen.is_empty());
+    assert!(strict.rx_high_overflow.is_empty());
+
+    // 3. Permissive (`LegacyRelayAudio`) receiver: mutating `ext_byte`, `magic`, or
+    // `kind` on accepted ARQ packets must not replay across `self.rx` or inflate
+    // `received_nonce_reuses`, whether or not `self.rx` already holds that sequence.
+    let mut legacy = receiver();
+    legacy
+        .authorize_transmit(
+            epoch(),
+            TransmitScope::LegacyRelayAudio { key_generation: 1 },
+        )
+        .unwrap();
+    assert!(legacy.open(epoch(), &video0).unwrap().is_some());
+    assert!(legacy.open(epoch(), &arq_retransmit).unwrap().is_some());
+    let mut legacy_mutated = arq_retransmit.clone();
+    legacy_mutated[19] = 0;
+    assert!(legacy.open(epoch(), &legacy_mutated).unwrap().is_none());
+    assert!(legacy.received_nonce_reuses().is_empty());
+
+    // No colliding video packet at sequence 10 either: mutating `ext_byte` must not
+    // replay once through `self.rx` or add an entry to `self.rx`.
+    sender.next_video = 10;
+    let arq10 = sender
+        .seal_inner(epoch(), 0, 0x21, 4, true, &[0x67, 9, 0, 8, 10])
+        .unwrap();
+    assert!(legacy.open(epoch(), &arq10).unwrap().is_some());
+    let mut arq10_ext1 = arq10;
+    arq10_ext1[19] = 1;
+    assert!(legacy.open(epoch(), &arq10_ext1).unwrap().is_none());
+    assert!(!legacy.rx.contains_key(&legacy.nonce32(0x21, 10)));
+    assert!(legacy.open(epoch(), &nack0).unwrap().is_some());
+    assert!(legacy.open(epoch(), &nack0_as_21).unwrap().is_none());
+    assert!(legacy.open(epoch(), &nack0_ext0).unwrap().is_none());
+    assert!(legacy.received_nonce_reuses().is_empty());
 }
