@@ -486,18 +486,19 @@ impl VideoTxPacer {
             self.last_vf_tx_ms = None;
             return Ok(false);
         }
+        self.queue.drain(rx, current_vgen);
         self.pending_packets
             .retain(|(gen_id, _)| *gen_id == current_vgen);
         if self.pending_packets.is_empty() {
             self.retry = None;
-            if let Some(frame) = self.queue.next_frame(rx, current_vgen) {
+            while let Some(frame) = self.queue.pop_next() {
                 if self.awaiting_keyframe
                     && !wechat_protocol::calls::video_packet::is_annexb_keyframe(
                         frame.codec,
                         &frame.annexb,
                     )
                 {
-                    return Ok(false);
+                    continue;
                 }
                 if let Ok(pkts) = self.packetizer.packetize(
                     frame.codec,
@@ -526,6 +527,7 @@ impl VideoTxPacer {
                         }
                     }
                 }
+                break;
             }
         }
         if self.retry.is_some()
@@ -533,7 +535,8 @@ impl VideoTxPacer {
         {
             self.retry = None;
             self.pending_packets.clear();
-            // Keep a waiting keyframe. The gate above skips dependent frames.
+            // Keep a waiting keyframe while discarding stale dependent frames.
+            self.queue.drop_leading_non_keyframes();
             self.last_vf_tx_ms = None;
             self.awaiting_keyframe = true;
             return Ok(true);

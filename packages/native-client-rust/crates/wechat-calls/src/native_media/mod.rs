@@ -225,11 +225,7 @@ impl TxVideoQueue {
         self.buffered.clear();
     }
 
-    pub(crate) fn next_frame(
-        &mut self,
-        rx: &Receiver<DirectVideoTx>,
-        generation: u32,
-    ) -> Option<DirectVideoTx> {
+    pub(crate) fn drain(&mut self, rx: &Receiver<DirectVideoTx>, generation: u32) {
         self.buffered.retain(|frame| frame.generation == generation);
         while let Ok(frame) = rx.try_recv() {
             if frame.generation != generation {
@@ -243,7 +239,20 @@ impl TxVideoQueue {
             }
             self.buffered.push_back(frame);
         }
+    }
+
+    pub(crate) fn pop_next(&mut self) -> Option<DirectVideoTx> {
         self.buffered.pop_front()
+    }
+
+    pub(crate) fn drop_leading_non_keyframes(&mut self) {
+        while self
+            .buffered
+            .front()
+            .is_some_and(|frame| !is_annexb_keyframe(frame.codec, &frame.annexb))
+        {
+            self.buffered.pop_front();
+        }
     }
 }
 

@@ -194,6 +194,68 @@ fn expiry_skips_dependent_frames_until_a_keyframe() {
 }
 
 #[test]
+fn stalled_pacer_drains_bounded_channel_for_waiting_keyframe() {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let mut pacer = VideoTxPacer::new(3, 1);
+    tx.try_send(frame(1, true)).unwrap();
+    assert!(!pacer
+        .drain_and_pace(
+            &rx,
+            1,
+            10,
+            4,
+            |_| {},
+            |_, _, _| Ok(VideoTxSendAction::Blocked(vec![42]))
+        )
+        .unwrap());
+    // Draining on each pass keeps a bounded bridge channel open for later frames during a stall.
+    tx.try_send(frame(1, false)).unwrap();
+    assert!(!pacer
+        .drain_and_pace(
+            &rx,
+            1,
+            500,
+            4,
+            |_| {},
+            |_, _, _| Ok(VideoTxSendAction::Blocked(vec![42]))
+        )
+        .unwrap());
+    tx.try_send(frame(1, true)).unwrap();
+    assert!(!pacer
+        .drain_and_pace(
+            &rx,
+            1,
+            1009,
+            4,
+            |_| {},
+            |_, _, _| Ok(VideoTxSendAction::Blocked(vec![42]))
+        )
+        .unwrap());
+    assert!(pacer
+        .drain_and_pace(&rx, 1, 1010, 4, |_| {}, |_, _, _| panic!("stale send"))
+        .unwrap());
+    assert!(!pacer.has_pending_packets());
+    // The bounded channel is already empty when expiry triggers a keyframe request.
+    tx.try_send(frame(1, false)).unwrap();
+    let mut sent = 0;
+    assert!(!pacer
+        .drain_and_pace(
+            &rx,
+            1,
+            1011,
+            4,
+            |_| {},
+            |_, _, retry| {
+                assert!(retry.is_none());
+                sent += 1;
+                Ok(VideoTxSendAction::Sent)
+            },
+        )
+        .unwrap());
+    assert!(sent > 0);
+}
+
+#[test]
 fn permanent_send_failures_propagate() {
     let result = VideoTxSendAction::submit(
         None,
