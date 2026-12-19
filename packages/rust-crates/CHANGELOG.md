@@ -1,5 +1,17 @@
 # @agent-wechat/rust-crates
 
+## 4.12.1
+
+### Patch Changes
+
+- [#1345](https://github.com/thisnick/agent-wechat/pull/1345) [`a9c378b`](https://github.com/thisnick/agent-wechat/commit/a9c378bdfd0006d22a52aea7a23398eeab8da60a) Thanks [@yingjvwairen](https://github.com/yingjvwairen)! - Report completed direct voice and video calls as successful on normal hangup so WeChat can show the duration, and stop active media cleanly on hangup without recording false teardown errors. Keep failed and unanswered calls distinct. Thanks to @yingjvwairen.
+
+- [#1349](https://github.com/thisnick/agent-wechat/pull/1349) [`581517f`](https://github.com/thisnick/agent-wechat/commit/581517f1c16dfb8c9772ad9bd8f22a5e73b4e914) Thanks [@thisnick](https://github.com/thisnick)! - Accept variable-length `Live96`/`Live98` cleartext headers and non-zero extension bytes across Live call packet families, and log bounded header samples for rejected datagrams when `WX_CALL_AUDIO_TRACE=1` is enabled.
+
+- [#1346](https://github.com/thisnick/agent-wechat/pull/1346) [`60e53a7`](https://github.com/thisnick/agent-wechat/commit/60e53a72e6a868f603e0adac128f7e0a515df94a) Thanks [@thisnick](https://github.com/thisnick)! - Enforce negotiated receive video dimension bounds in native calls (downscaling oversized passthrough frames or dropping them when re-encoding is unavailable), negotiate up to 1080p for direct compressed (`h265`/`h264`) receive tracks when the client requests both dimensions, and use orientation-independent edge limits for transcoded receive video.
+
+- [#1344](https://github.com/thisnick/agent-wechat/pull/1344) [`11f8843`](https://github.com/thisnick/agent-wechat/commit/11f8843c4a51078d8b0a3864a4ff43cfee9641d0) Thanks [@yingjvwairen](https://github.com/yingjvwairen)! - Keep direct and group video calls running when a nonblocking UDP send would block. Retry the unsent video datagram on a later media pass and request a fresh keyframe if the frame expires.
+
 ## 4.12.0
 
 ### Minor Changes
