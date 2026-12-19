@@ -2454,7 +2454,7 @@ fn wechat_protocol::calls::audio_packet::ordinary95_single | fn(metadata: u8, se
 fn wechat_protocol::calls::audio_packet::ordinary_audio_marker | fn(payload: &[u8]) -> core::option::Option<[u8; 2]> | Header marker for classifying an ordinary audio variant. This does not validate its codec body or grant decoder admission.
 fn wechat_protocol::calls::audio_packet::parse_aggregate_audio | fn(payload: &[u8]) -> anyhow::Result<wechat_protocol::calls::audio_packet::AggregateAudio<'_>> | MISSING DOC
 fn wechat_protocol::calls::audio_packet::parse_ordinary95 | fn(payload: &[u8]) -> anyhow::Result<wechat_protocol::calls::audio_packet::OrdinaryAudio<'_>> | MISSING DOC
-fn wechat_protocol::calls::audio_packet::unverified_live_member | fn(packet: &[u8]) -> anyhow::Result<(u8, u16)> | An untrusted routing hint for selecting a roster-bound receiver from either a `Live96` (`0x96`, 19-byte header) or `Live98` (`0x98`, 21-byte header) datagram. Returns `(magic, member_id)`. Authentication and protected-member checks remain required.
+fn wechat_protocol::calls::audio_packet::unverified_live_member | fn(packet: &[u8]) -> anyhow::Result<(u8, u16)> | An untrusted routing hint for selecting a roster-bound receiver from either a `Live96` (`0x96`, `>= 19`-byte header) or `Live98` (`0x98`, `>= 21`-byte header) datagram. Returns `(magic, member_id)`. Authentication and protected-member checks remain required.
 fn wechat_protocol::calls::conference::AddMembersResponse::check_room | fn(&self, expected: wechat_protocol::calls::personal::VoiceRoom) -> anyhow::Result<()> | MISSING DOC
 fn wechat_protocol::calls::conference::AddMembersResponse::decode | fn(raw: &[u8]) -> anyhow::Result<Self> | MISSING DOC
 fn wechat_protocol::calls::conference::CreateResponse::allocated_room | fn(&self) -> anyhow::Result<core::option::Option<wechat_protocol::calls::personal::VoiceRoom>> | Identify a complete allocation without claiming membership or media. Missing/zero room identifiers can belong to a rejection; partial nonzero identity needs review and is never filled from a previous call.
@@ -5756,7 +5756,7 @@ variant wechat_protocol::calls::audio_packet::LiveMediaError::GenerationClosed |
 variant wechat_protocol::calls::audio_packet::LiveMediaError::NonceConflict | - | A receiver that does not tolerate nonce reuse authenticated a packet whose nonce it had already accepted with different ciphertext. The channel is now closed.
 variant wechat_protocol::calls::audio_packet::LiveMediaError::ProtectedMemberMismatch | - | The decrypted sender member is not this channel's peer, or the decrypted body is shorter than 3 or longer than 1484 bytes.
 variant wechat_protocol::calls::audio_packet::LiveMediaError::RoomOrMemberMismatch | - | The clear header names a different room or sender member than this channel's.
-variant wechat_protocol::calls::audio_packet::LiveMediaError::UnsupportedFamilyOrExtension | - | The packet kind and extension byte are not a combination `Live96` opens.
+variant wechat_protocol::calls::audio_packet::LiveMediaError::UnsupportedFamilyOrExtension | - | The packet family is not supported by `Live96` (for example, an unknown family or a non-zero low nibble on a single-stream family).
 variant wechat_protocol::calls::audio_packet::TransmitScope::IsolatedCompatibilityTest | { public fields } | MISSING DOC
 variant wechat_protocol::calls::audio_packet::TransmitScope::LegacyRelayAudio | { public fields } | MISSING DOC
 variant wechat_protocol::calls::audio_packet::TransmitScope::VerifiedGeneration | { public fields } | MISSING DOC

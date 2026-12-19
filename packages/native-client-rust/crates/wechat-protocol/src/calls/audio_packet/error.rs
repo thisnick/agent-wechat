@@ -28,7 +28,8 @@ pub enum LiveMediaError {
     /// The decrypted sender member is not this channel's peer, or the decrypted
     /// body is shorter than 3 or longer than 1484 bytes.
     ProtectedMemberMismatch,
-    /// The packet kind and extension byte are not a combination `Live96` opens.
+    /// The packet family is not supported by `Live96` (for example, an unknown
+    /// family or a non-zero low nibble on a single-stream family).
     UnsupportedFamilyOrExtension,
 }
 

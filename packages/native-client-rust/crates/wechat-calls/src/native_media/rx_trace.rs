@@ -39,6 +39,7 @@ pub(super) struct RxTrace {
     window_peak: u16,
     rudp_data: u64,
     rudp_acks: u64,
+    bad_header_samples: u32,
     open_error_samples: u32,
     audio_bad_samples: u32,
     audio_ok_samples: u32,
@@ -73,6 +74,7 @@ impl RxTrace {
             window_peak: 0,
             rudp_data: 0,
             rudp_acks: 0,
+            bad_header_samples: 0,
             open_error_samples: 0,
             audio_bad_samples: 0,
             audio_ok_samples: 0,
@@ -84,14 +86,20 @@ impl RxTrace {
     }
 
     /// A datagram from the selected relay endpoint within the size limit. Live96
-    /// datagrams also count their cleartext connection-ID byte (header byte 18).
+    /// and Live98 datagrams also count their cleartext connection-ID byte
+    /// (header byte 18 for `0x96`, header byte 20 for `0x98`).
     pub(super) fn datagram(&mut self, packet: &[u8]) {
         if !self.enabled {
             return;
         }
         self.datagrams += 1;
-        if packet.first() == Some(&0x96) {
-            if let Some(&conn) = packet.get(18) {
+        let conn_offset = match packet.first() {
+            Some(&0x96) => Some(18),
+            Some(&0x98) => Some(20),
+            _ => None,
+        };
+        if let Some(offset) = conn_offset {
+            if let Some(&conn) = packet.get(offset) {
                 *self.conn_ids.entry(conn).or_default() += 1;
             }
         }
@@ -105,9 +113,21 @@ impl RxTrace {
     }
 
     /// A datagram whose cleartext relay header could not be parsed.
-    pub(super) fn bad_header(&mut self) {
-        if self.enabled {
-            self.bad_header += 1;
+    pub(super) fn bad_header(&mut self, packet: &[u8]) {
+        if !self.enabled {
+            return;
+        }
+        self.bad_header += 1;
+        if self.bad_header_samples < MAX_SAMPLES {
+            self.bad_header_samples += 1;
+            let magic = packet.first().copied().unwrap_or(0);
+            let hdr_len = packet.get(1).copied().unwrap_or(0);
+            eprintln!(
+                "[wechat-call-audio] rx bad_hdr #{} magic=0x{magic:02x} hdr_len={hdr_len} len={} head={}",
+                self.bad_header_samples,
+                packet.len(),
+                hex_prefix(packet)
+            );
         }
     }
 
@@ -145,12 +165,18 @@ impl RxTrace {
         if self.open_error_samples < MAX_SAMPLES {
             self.open_error_samples += 1;
             let magic = packet.first().copied().unwrap_or(0);
+            let hdr_len = packet.get(1).copied().unwrap_or(0);
             let member = packet
                 .get(10..12)
                 .map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
             let kind = packet.get(14).copied().unwrap_or(0);
+            let ext = match magic {
+                0x98 => packet.get(19).copied().unwrap_or(0),
+                0x96 => packet.get(17).copied().unwrap_or(0),
+                _ => 0,
+            };
             eprintln!(
-                "[wechat-call-audio] rx open_err #{} magic=0x{magic:02x} member={member} kind=0x{kind:02x} len={} err={error:#}",
+                "[wechat-call-audio] rx open_err #{} magic=0x{magic:02x} hdr_len={hdr_len} member={member} kind=0x{kind:02x} ext={ext} len={} err={error:#}",
                 self.open_error_samples,
                 packet.len()
             );
@@ -365,12 +391,23 @@ mod tests {
     fn enabled_trace_counts_kinds_and_peak() {
         let mut trace = RxTrace::new(true);
         trace.datagram(&[0x96; 19]);
+        let mut live98 = [0u8; 21];
+        live98[0] = 0x98;
+        live98[1] = 21;
+        live98[20] = 3;
+        trace.datagram(&live98);
+        for _ in 0..12 {
+            trace.bad_header(&[0xd5, 0x01, 0x02, 0x03]);
+        }
         trace.opened(0x10);
         trace.opened(0x10);
         trace.opened(0x21);
         trace.pcm(&[100, -32768, 5]);
-        assert_eq!(trace.datagrams, 1);
+        assert_eq!(trace.datagrams, 2);
         assert_eq!(trace.conn_ids.get(&0x96), Some(&1));
+        assert_eq!(trace.conn_ids.get(&3), Some(&1));
+        assert_eq!(trace.bad_header, 12);
+        assert_eq!(trace.bad_header_samples, MAX_SAMPLES);
         assert_eq!(trace.kinds.get(&0x10), Some(&2));
         assert_eq!(trace.kinds.get(&0x21), Some(&1));
         assert_eq!(trace.pcm_frames, 1);
