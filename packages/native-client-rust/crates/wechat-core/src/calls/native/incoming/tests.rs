@@ -6,6 +6,7 @@ use crate::{call_types::*, calls::service::ControlConnection, Store};
 use std::sync::Condvar;
 use wechat_protocol::{calls::app_frame::TaskFrame, AuthSnapshot, DeviceProfile};
 
+mod active_hangup;
 mod media_loopback;
 mod notifications;
 mod replies;
@@ -82,6 +83,7 @@ struct Host {
     sync_held: AtomicBool,
     hold_acked_poll: AtomicBool,
     reject_poll_gate: Gate,
+    peer_end: AtomicU32,
     exits: Mutex<Vec<[u64; 3]>>, // member, reason and talk_fail of each Exit
     join_av_statuses: Mutex<Vec<u64>>,
     switch_av_statuses: Mutex<Vec<u64>>,
@@ -96,6 +98,7 @@ impl Host {
             sync_held: AtomicBool::new(false),
             hold_acked_poll: AtomicBool::new(false),
             reject_poll_gate: Gate::default(),
+            peer_end: AtomicU32::new(0),
             exits: Mutex::new(vec![]),
             join_av_statuses: Mutex::new(vec![]),
             switch_av_statuses: Mutex::new(vec![]),
@@ -248,7 +251,10 @@ impl TestCallIo for Host {
                 },
                 self.ready_media.filter(|m| m.ack_preconnect),
             )),
-            CallHostRoute::LiveSync => Ok(host_reply(&p::bytes(2, b"cursor"))),
+            CallHostRoute::LiveSync => match self.peer_end.swap(0, Ordering::AcqRel) {
+                0 => Ok(host_reply(&p::bytes(2, b"cursor"))),
+                status => peer_left_reply(status),
+            },
             CallHostRoute::Transfer => match command {
                 Some(3361) => Ok(join_reply_with_media(
                     3,
@@ -326,7 +332,8 @@ impl Fixture {
         let mut backend = NativeCallBackend::new(Arc::downgrade(&core));
         let inner = Arc::get_mut(&mut backend.inner).unwrap();
         inner.config.max_duration = Duration::from_secs(if ready_media.is_some() { 6 } else { 2 });
-        if ready_media.is_some() {
+        // Only the two-frame scenario deliberately stops replying to trigger a timeout.
+        if ready_media.is_some_and(|media| media.frames_per_packet == 2) {
             inner.config.peer_idle_timeout = Duration::from_millis(500);
         }
         let host = Host::with_video_mode(case, ready_media, video_mode);
@@ -617,6 +624,7 @@ async fn incoming_call_can_answer_then_exit_without_media() {
         .iter()
         .filter(|action| action.outcome == "not_submitted")
         .collect::<Vec<_>>();
+    assert_eq!(f.host.exits.lock().unwrap()[0][2], 1, "no media exchanged");
     assert_eq!(unsent.len(), 2);
     assert_ne!(unsent[0].action_id, unsent[1].action_id);
     assert!(unsent.iter().all(|action| action.route == 9262
@@ -1447,4 +1455,28 @@ async fn deferred_initial_camera_off_extends_grace_while_packets_arrive_and_canc
     // Cancel the synthetic offer cleanly before dropping the fixture.
     f.stage(true, 0);
     f.finished().await;
+}
+
+fn check_exit(f: &Fixture, call_id: &str, success: bool) -> Result<()> {
+    ensure!(
+        !f.core.store.has_unresolved_call("one")?,
+        "Synthetic call journal unresolved"
+    );
+    let seen = f.host.seen();
+    assert_eq!(seen.iter().filter(|(_, cmd)| *cmd == Some(3380)).count(), 1);
+    assert!(!seen
+        .iter()
+        .any(|(route, _)| matches!(route, CallHostRoute::Invite | CallHostRoute::Cancel)));
+    let exits = f.host.exits.lock().unwrap();
+    assert_eq!(exits.len(), 1);
+    assert_eq!(exits[0][2], u64::from(!success), "Exit.talk_fail");
+    let records = f.core.store.call_action_records("one", call_id)?;
+    assert!(records.iter().all(|record| {
+        record.encrypted_request.is_some()
+            && ((record.outcome == "received" && record.encrypted_reply.is_some())
+                || (record.route == 9262
+                    && record.outcome == "not_submitted"
+                    && record.encrypted_reply.is_none()))
+    }));
+    Ok(())
 }

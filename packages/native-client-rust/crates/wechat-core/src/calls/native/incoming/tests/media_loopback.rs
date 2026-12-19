@@ -16,14 +16,14 @@ use wechat_protocol::calls::relay::{decrypt_checkin, encrypt_checkin, frame_oute
 
 const FRAMES: usize = 40;
 const OWN_MEMBER: u16 = 3;
-const OWNER_HZ: f64 = 880.0;
+pub(super) const OWNER_HZ: f64 = 880.0;
 const PEER_HZ: f64 = 1320.0;
 // This short fixture reserves disjoint counters; it does not model negotiation
 // or a remote client's key/counter lifetime. Native TX must stay below this.
 const PEER_AUDIO_START: u16 = 8192;
 
 #[derive(Clone, Copy, Default)]
-struct PeerScenario {
+pub(super) struct PeerScenario {
     ipv6_socket: bool,
     svr_ip_str_override: Option<&'static str>,
     svr_ip_override: Option<u32>,
@@ -45,10 +45,10 @@ struct PeerDiagnostic {
     stage: AtomicU32,
     failure: Mutex<Option<&'static str>>,
 }
-struct LocalPeer {
+pub(super) struct LocalPeer {
     endpoint: SocketAddr,
     key: [u8; 32],
-    start: SyncSender<(AudioFormat, MediaEpoch)>,
+    pub(super) start: SyncSender<(AudioFormat, MediaEpoch)>,
     stop: Arc<AtomicBool>,
     task: Option<thread::JoinHandle<Result<PeerStats>>>,
     diagnostic: Arc<PeerDiagnostic>,
@@ -116,13 +116,13 @@ impl Drop for LocalPeer {
         }
     }
 }
-struct Harness {
-    fixture: Fixture,
-    peer: LocalPeer,
-    owner_state: Mutex<Option<CallState>>,
+pub(super) struct Harness {
+    pub(super) fixture: Fixture,
+    pub(super) peer: LocalPeer,
+    pub(super) owner_state: Mutex<Option<CallState>>,
 }
 impl Harness {
-    fn with_scenario(frames_per_packet: u8, scenario: PeerScenario) -> Result<Self> {
+    pub(super) fn with_scenario(frames_per_packet: u8, scenario: PeerScenario) -> Result<Self> {
         let peer = LocalPeer::new(frames_per_packet, scenario)?;
         let fixture = Fixture::with_media(
             Case::Normal,
@@ -140,7 +140,7 @@ impl Harness {
             owner_state: Mutex::new(None),
         })
     }
-    fn diagnose(&self) {
+    pub(super) fn diagnose(&self) {
         let stage = self.peer.diagnostic.stage.load(Ordering::Acquire);
         let failure = *self.peer.diagnostic.failure.lock().unwrap();
         let seen = self.fixture.host.seen();
@@ -549,7 +549,7 @@ fn peer_audio(key: &[u8; 32], sequence: u16, payload: &[u8]) -> Result<Vec<u8>> 
     packet.extend(tag);
     Ok(packet)
 }
-fn tone(format: AudioFormat, hz: f64) -> Result<PulseTone> {
+pub(super) fn tone(format: AudioFormat, hz: f64) -> Result<PulseTone> {
     Ok(PulseTone::new(
         format,
         hz,
@@ -654,8 +654,22 @@ async fn generated_audio_succeeds_with_ipv6_svr_ip_str_and_native_ipv6_relay() -
     Ok(())
 }
 
-#[expect(clippy::too_many_lines)]
 async fn run_loopback_scenario(frames_per_packet: u8, scenario: PeerScenario) -> Result<()> {
+    run_with_end(frames_per_packet, scenario, None).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn peer_hangup_and_cancel_after_media_have_different_outcomes() -> Result<()> {
+    run_with_end(1, PeerScenario::default(), Some(4)).await?;
+    run_with_end(1, PeerScenario::default(), Some(5)).await
+}
+
+#[expect(clippy::too_many_lines)]
+async fn run_with_end(
+    frames_per_packet: u8,
+    scenario: PeerScenario,
+    peer_end: Option<u32>,
+) -> Result<()> {
     let mut h = Harness::with_scenario(frames_per_packet, scenario)?;
     let expected_checkins = if scenario.merge_mode { 1 } else { 2 };
     let test = async {
@@ -846,27 +860,24 @@ async fn run_loopback_scenario(frames_per_packet: u8, scenario: PeerScenario) ->
         assert_eq!(peer.sent_primaries, FRAMES);
         assert!((FRAMES..=FRAMES + 8).contains(&peer.received_primaries));
         assert_eq!(peer.overlaps, 0);
+        let metrics = &worker.metrics;
         // Delivery publishes PCM before the media worker updates its counter.
         tokio::time::timeout(Duration::from_millis(500), async {
-            while worker.metrics.rx_delivered_frames.load(Ordering::Relaxed) < FRAMES as u64 {
+            while metrics.rx_delivered_frames.load(Ordering::Relaxed) < FRAMES as u64 {
                 tokio::time::sleep(Duration::from_millis(2)).await;
             }
         })
         .await
         .context("Synthetic RX counter publication deadline")?;
         assert_eq!(
-            worker.metrics.rx_delivered_frames.load(Ordering::Relaxed),
+            metrics.rx_delivered_frames.load(Ordering::Relaxed),
             FRAMES as u64
         );
-        assert!(
-            worker
-                .metrics
-                .tx_submitted_datagrams
-                .load(Ordering::Relaxed)
-                >= (FRAMES / 2) as u64
-        );
+        assert!(metrics.tx_submitted_datagrams.load(Ordering::Relaxed) >= (FRAMES / 2) as u64);
         eprintln!("generated local media: owner_samples={}, peer_samples={}, peer_sent_primaries={}, peer_received_native_primaries={}, extra_native_primaries={}, other_datagrams={}, diagnostic_audio_overlaps={}", received.len(), peer.samples.len(), peer.sent_primaries, peer.received_primaries, peer.received_primaries - FRAMES, peer.other_datagrams, peer.overlaps);
-        if frames_per_packet == 1 {
+        if let Some(status) = peer_end {
+            f.host.peer_end.store(status, Ordering::Release);
+        } else if frames_per_packet == 1 {
             service
                 .command(
                     &client.client_id,
@@ -883,23 +894,9 @@ async fn run_loopback_scenario(frames_per_packet: u8, scenario: PeerScenario) ->
             );
         }
         f.finished().await;
-        ensure!(
-            !f.core.store.has_unresolved_call("one")?,
-            "Synthetic call journal unresolved"
-        );
-        let seen = f.host.seen();
-        assert_eq!(seen.iter().filter(|(_, cmd)| *cmd == Some(3380)).count(), 1);
-        assert!(!seen
-            .iter()
-            .any(|(route, _)| matches!(route, CallHostRoute::Invite | CallHostRoute::Cancel)));
-        let records = f.core.store.call_action_records("one", &offer.call_id)?;
-        assert!(records.iter().all(|record| {
-            record.encrypted_request.is_some()
-                && ((record.outcome == "received" && record.encrypted_reply.is_some())
-                    || (record.route == 9262
-                        && record.outcome == "not_submitted"
-                        && record.encrypted_reply.is_none()))
-        }));
+        // The two-frame fixture deliberately lets the remote peer time out.
+        let success = frames_per_packet == 1 && matches!(peer_end, None | Some(4));
+        check_exit(f, &offer.call_id, success)?;
         Ok::<_, anyhow::Error>(())
     };
     let outcome = tokio::time::timeout(Duration::from_secs(8), test).await;

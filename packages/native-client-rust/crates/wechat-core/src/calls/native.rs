@@ -1789,9 +1789,12 @@ fn run_control(
         worker.stop.store(true, Ordering::Release);
     }
     let _ = admitted.send(Ok(BackendOutcome::Admitted));
-    if let Some(code) = session.peer_member_status() {
-        let _ = runtime.block_on(sink.peer_status(code));
-    }
+    let report_peer = |session: &NativePersonalSession| {
+        if let Some(code) = session.peer_member_status() {
+            let _ = runtime.block_on(sink.peer_status(code));
+        }
+    };
+    report_peer(&session);
     let preconnect = start_caller_preconnect(worker, &session, &state, auth, &sink);
     let mut unanswered = false;
     while !worker.stop.load(Ordering::Acquire) {
@@ -1812,16 +1815,12 @@ fn run_control(
         }
         match session.poll(&transport, &mut state, auth, tasks.next()?) {
             Ok(SyncProgress::Terminal(_)) => {
-                if let Some(code) = session.peer_member_status() {
-                    let _ = runtime.block_on(sink.peer_status(code));
-                }
+                report_peer(&session);
                 worker.stop.store(true, Ordering::Release);
                 break;
             }
             Ok(_) => {
-                if let Some(code) = session.peer_member_status() {
-                    let _ = runtime.block_on(sink.peer_status(code));
-                }
+                report_peer(&session);
             }
             Err(error) if error.is::<CallLiveSyncInterrupted>() => continue,
             Err(error)
@@ -1880,9 +1879,7 @@ fn run_control(
     }
     ensure!(worker.current(), "Call authority revoked");
     let (negotiated, preconnected) = prepared_media.context("Peer call admission incomplete")?;
-    if let Some(code) = session.peer_member_status() {
-        let _ = runtime.block_on(sink.peer_status(code));
-    }
+    report_peer(&session);
     if let Some(muted) = session.peer_microphone_muted() {
         let _ = runtime.block_on(sink.peer_microphone(muted));
     }
@@ -1959,9 +1956,7 @@ fn run_control(
             })?;
             match session.poll(&transport, &mut state, auth, tasks.next()?) {
                 Ok(SyncProgress::MediaReady) => {
-                    if let Some(code) = session.peer_member_status() {
-                        let _ = runtime.block_on(sink.peer_status(code));
-                    }
+                    report_peer(&session);
                     if let Some(muted) = session.peer_microphone_muted() {
                         let _ = runtime.block_on(sink.peer_microphone(muted));
                     }
@@ -1971,15 +1966,11 @@ fn run_control(
                     }
                 }
                 Ok(SyncProgress::Terminal(_)) => {
-                    if let Some(code) = session.peer_member_status() {
-                        let _ = runtime.block_on(sink.peer_status(code));
-                    }
+                    report_peer(&session);
                     break;
                 }
                 Ok(SyncProgress::Waiting) => {
-                    if let Some(code) = session.peer_member_status() {
-                        let _ = runtime.block_on(sink.peer_status(code));
-                    }
+                    report_peer(&session);
                     bail!("Peer left current voice state")
                 }
                 Err(error) if error.is::<CallLiveSyncInterrupted>() => continue,
@@ -1994,17 +1985,22 @@ fn run_control(
         }
         Ok(())
     })();
+    // Capture who ended the call before ending() changes the owner's state.
+    let normal_end = match session.phase() {
+        PersonalPhase::Joined => sink.has_accepted_end(),
+        PersonalPhase::TerminalPending => admission::peer_left(&sink, session.peer_member_status()),
+        _ => false,
+    };
+    worker.media_stop.store(true, Ordering::Release);
     if control_result.is_ok() {
         let _ = runtime.block_on(sink.ending());
     }
-    worker.media_stop.store(true, Ordering::Release);
     let media_result = media_thread
         .join()
         .map_err(|_| anyhow::anyhow!("Call media worker failed"))?;
     control_result?;
-    // A local media failure still permits one separately journaled Exit from a
-    // known joined room. Confirmed server termination and successful audio are
-    // distinct; keep the local failure as an operational diagnostic.
+    // A media failure still permits one Exit, with talk_fail set.
+    let success = normal_end && media_result.is_ok();
     if let Err(error) = &media_result {
         record_media_failure(&core, account, call_id, worker, error)?;
     }
@@ -2013,11 +2009,11 @@ fn run_control(
         PersonalPhase::Finished => Ok(()),
         PersonalPhase::TerminalPending => inner.invalidate_app_session_on_error(
             account,
-            session.finish_remote(&transport, &mut state, auth, tasks.next()?, false),
+            session.finish_remote(&transport, &mut state, auth, tasks.next()?, success),
         ),
         PersonalPhase::Joined => inner.invalidate_app_session_on_error(
             account,
-            session.exit(&transport, &mut state, auth, tasks.next()?, false),
+            session.exit(&transport, &mut state, auth, tasks.next()?, success),
         ),
         _ => bail!("Call termination state unknown"),
     };
@@ -2195,25 +2191,23 @@ fn send_datagram_generation(
         .submission
         .submit(
             || {
-                ensure!(
-                    worker.current() && !worker.stop.load(Ordering::Acquire),
-                    "Call authority revoked before send"
-                );
-                Ok(
-                    generation.is_none_or(|next| worker.generation.load(Ordering::Acquire) == next)
-                        && audio.iter().all(|item| audio_current(worker, item)),
-                )
+                ensure!(worker.authorized(), "Call authority revoked before send");
+                Ok(!worker.media_stop.load(Ordering::Acquire)
+                    && !worker.stop.load(Ordering::Acquire)
+                    && generation
+                        .is_none_or(|next| worker.generation.load(Ordering::Acquire) == next)
+                    && audio.iter().all(|item| audio_current(worker, item)))
             },
             || {
                 worker
                     .lease
                     .with_current(|| {
-                        ensure!(
-                            worker.current() && !worker.stop.load(Ordering::Acquire),
-                            "Call authority revoked before send"
-                        );
-                        if generation
-                            .is_some_and(|next| worker.generation.load(Ordering::Acquire) != next)
+                        ensure!(worker.authorized(), "Call authority revoked before send");
+                        if worker.media_stop.load(Ordering::Acquire)
+                            || worker.stop.load(Ordering::Acquire)
+                            || generation.is_some_and(|next| {
+                                worker.generation.load(Ordering::Acquire) != next
+                            })
                             || !audio.iter().all(|item| audio_current(worker, item))
                         {
                             return Ok(false);

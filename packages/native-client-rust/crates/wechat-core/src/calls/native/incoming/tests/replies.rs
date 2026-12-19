@@ -28,6 +28,27 @@ pub(super) fn members(sequence: u32, own_member: u16, own_status: u32) -> Vec<u8
     ])
     .unwrap()
 }
+pub(super) fn peer_left_reply(status: u32) -> Result<Vec<u8>> {
+    let roster = p::message(&[
+        p::uint(1, ROOM),
+        p::uint(2, ROOM_KEY),
+        p::uint(3, 3),
+        p::bytes(4, &member(OWN, b"self-open", 3, 1)),
+        p::bytes(4, &member(PEER, b"peer-open", PEER_MEMBER, status)),
+    ])?;
+    let item = |kind, bytes: &[u8]| p::message(&[p::uint(1, kind), p::bytes(2, bytes)]);
+    let notify = p::message(&[
+        p::uint(3, ROOM),
+        p::uint(4, ROOM_KEY),
+        p::bytes(5, &item(10, &roster)?),
+    ])?;
+    let update = item(10002, &notify)?;
+    Ok(host_reply(&p::message(&[
+        p::bytes(1, &item(1, &update)?),
+        p::bytes(2, b"terminal"),
+    ])?))
+}
+
 pub(super) fn ack_reply_with_media(
     own_member: u16,
     own_status: u32,

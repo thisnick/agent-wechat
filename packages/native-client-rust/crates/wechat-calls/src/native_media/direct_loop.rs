@@ -67,8 +67,14 @@ impl<H: DirectMediaHost> DirectLoop<'_, H> {
             // Drain multiple ready UDP datagrams per loop tick so video bursts
             // do not fall behind while still keeping audio pacing tight.
             self.receive_datagrams()?;
+            if !self.host.current() {
+                break;
+            }
             self.rx_trace.report();
             self.update_video()?;
+            if !self.host.current() {
+                break;
+            }
             self.send_audio()?;
         }
         Ok(())
@@ -76,7 +82,7 @@ impl<H: DirectMediaHost> DirectLoop<'_, H> {
 
     fn receive_datagrams(&mut self) -> Result<()> {
         let mut drained = 0usize;
-        while drained < 64 {
+        while drained < 64 && self.host.current() {
             let recv_outcome = if let Some(early) = self.early_packets.pop_front() {
                 let n = early.len().min(self.buffer.len());
                 self.buffer[..n].copy_from_slice(&early[..n]);
@@ -332,10 +338,9 @@ impl<H: DirectMediaHost> DirectLoop<'_, H> {
             self.trace.drops += 1;
         }
         for frame in batch.frames {
-            ensure!(
-                self.host.current(),
-                "Call authority revoked before video delivery"
-            );
+            if !self.host.current() {
+                return Ok(());
+            }
             self.trace.frame(self.video_trace, &frame);
             if frame.is_keyframe {
                 // A recovery IDR (self-contained or bare, with
@@ -404,7 +409,9 @@ impl<H: DirectMediaHost> DirectLoop<'_, H> {
             .skip(admission.skip)
             .zip(offsets)
         {
-            ensure!(self.host.current(), "Call authority revoked before decode");
+            if !self.host.current() {
+                return Ok(());
+            }
             let pcm = match self.decoder.decode(packet) {
                 Ok(pcm) => pcm,
                 Err(error) => {
@@ -412,11 +419,13 @@ impl<H: DirectMediaHost> DirectLoop<'_, H> {
                     return Err(error.into());
                 }
             };
-            ensure!(
-                self.host.current(),
-                "Call authority revoked before audio delivery"
-            );
+            if !self.host.current() {
+                return Ok(());
+            }
             self.host.receive_pcm_at(sample_offset, &pcm)?;
+            if !self.host.current() {
+                return Ok(());
+            }
             self.host.record(MediaMetric::DeliveredFrames, 1);
             self.rx_trace.pcm(&pcm);
         }

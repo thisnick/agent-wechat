@@ -1,6 +1,38 @@
 //! Whether a call request may still be submitted, and when a live-sync poll
 //! stops waiting.
 use super::*;
+use crate::call_types::{CallParticipantStatus, CallParticipantStatusKind};
+
+/// On a terminal roster, the peer left (`Left`) or is absent from the full list.
+/// Busy, rejection, cancellation and unknown status codes do not establish a hangup.
+/// An already-accepted local hangup also qualifies when both sides hang up together.
+pub(super) fn peer_left(sink: &BackendSink, status: Option<u32>) -> bool {
+    status.is_none_or(|code| {
+        CallParticipantStatus::from_code(code).kind == CallParticipantStatusKind::Left
+    }) && (sink.is_current() || sink.has_accepted_end())
+}
+
+/// Treat an audio-delivery rejection as a clean stop once the call has an
+/// accepted local hangup or is already stopping under valid account authority.
+pub(super) fn deliver_pcm(
+    worker: &Worker,
+    sink: &BackendSink,
+    result: std::result::Result<(), CallServiceError>,
+) -> Result<()> {
+    match result {
+        Ok(()) => Ok(()),
+        Err(_)
+            if worker.authorized()
+                && (!worker.current()
+                    || worker.stop.load(Ordering::Acquire)
+                    || sink.has_accepted_end()) =>
+        {
+            worker.media_stop.store(true, Ordering::Release);
+            Ok(())
+        }
+        Err(_) => Err(anyhow::anyhow!("Call audio receiver unavailable")),
+    }
+}
 
 #[derive(Clone)]
 pub(super) enum ControlAdmission {
