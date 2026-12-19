@@ -240,6 +240,9 @@ impl Core {
         }
         .into();
         row.data["result"]["serverAcceptance"] = row.data["serverAcceptance"].clone();
+        if let Some(server) = &plan.server_id {
+            row.data["serverMessageId"] = server.clone().into();
+        }
         row.data["completedBytes"] = plan.offset.into();
         row.data["sourceId"] = json!(plan.source_id);
         self.store.save_media_job(account, &row)?;
@@ -508,6 +511,7 @@ impl Core {
         row.retryable = false;
         row.error_code = None;
         row.data["profileWriteback"] = "complete".into();
+        row.data["serverMessageId"] = server.into();
         row.data["result"] = json!({"serverAcceptance":"accepted","serverMessageId":server,"messageId":message_id,"profileWriteback":"complete","officialMediaWriteback":"complete","sticker":asset});
         self.store.save_media_job(account, &row)?;
         Ok(())
@@ -862,7 +866,41 @@ mod tests {
                 .unwrap();
                 owner.join().unwrap();
                 assert_eq!(offsets, [131072]);
-                assert_eq!(core.media_job("one", &job.id).unwrap().state, "available");
+                let done = core.media_job("one", &job.id).unwrap();
+                assert_eq!(done.state, "available");
+                assert_eq!(
+                    done.server_message_id.as_deref(),
+                    Some("9000000000000000001")
+                );
+                assert_eq!(done.result["serverMessageId"], "9000000000000000001");
+                let job_events: Vec<wechat_store::JobUpdatedEvent> = core
+                    .store
+                    .events("one", 0, 100)
+                    .unwrap()
+                    .into_iter()
+                    .filter(|event| event.kind == wechat_store::EventKind::JobUpdated.as_str())
+                    .map(|event| serde_json::from_value(event.data).unwrap())
+                    .filter(|event: &wechat_store::JobUpdatedEvent| event.id == job.id)
+                    .collect();
+                assert!(
+                    job_events.iter().any(|event| {
+                        event.phase == "submitting" && event.server_message_id.is_none()
+                    }),
+                    "expected pre-acceptance job.updated event with serverMessageId = None: {job_events:?}"
+                );
+                assert!(
+                    job_events.iter().any(|event| {
+                        event.phase == "submitting"
+                            && event.server_message_id.as_deref() == Some("9000000000000000001")
+                    }),
+                    "expected post-acceptance job.updated event with serverMessageId set: {job_events:?}"
+                );
+                let final_event = job_events.last().unwrap();
+                assert_eq!(final_event.state, "available");
+                assert_eq!(
+                    final_event.server_message_id.as_deref(),
+                    Some("9000000000000000001")
+                );
             })
             .await
             .unwrap();
@@ -931,9 +969,27 @@ mod tests {
             assert_eq!(source.sha256, digest(bytes));
             assert_eq!(owned, bytes);
 
-            plan.server_id = Some((9_000_000_000_000_000_001_u64 + index as u64).to_string());
+            let expected_server = (9_000_000_000_000_000_001_u64 + index as u64).to_string();
+            assert_eq!(
+                core.media_job("one", &job.id).unwrap().server_message_id,
+                None
+            );
+            plan.server_id = Some(expected_server.clone());
+            core.save_sticker_send_plan("one", &job.id, &plan).unwrap();
+            assert_eq!(
+                core.media_job("one", &job.id)
+                    .unwrap()
+                    .server_message_id
+                    .as_deref(),
+                Some(expected_server.as_str())
+            );
             core.finish_sticker_send("one", &job.id, &plan).unwrap();
             let job = core.media_job("one", &job.id).unwrap();
+            assert_eq!(
+                job.server_message_id.as_deref(),
+                Some(expected_server.as_str())
+            );
+            assert_eq!(job.result["serverMessageId"], expected_server);
             let asset: MediaAsset = serde_json::from_value(job.result["sticker"].clone()).unwrap();
             assert_eq!(asset.content_type.as_deref(), Some(mime));
             assert_eq!(asset.filename.as_deref(), Some(filename.as_str()));
@@ -1101,6 +1157,10 @@ mod tests {
         );
         // Sent job's asset still serves the submitted WXGF bytes cleanly.
         let finished = core.media_job("one", &alt_job.id).unwrap();
+        assert_eq!(
+            finished.server_message_id.as_deref(),
+            Some("9000000000000000099")
+        );
         let asset: MediaAsset = serde_json::from_value(finished.result["sticker"].clone()).unwrap();
         assert_eq!(core.media_content("one", &asset.id).unwrap().bytes, WXGF);
     }
