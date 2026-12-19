@@ -656,7 +656,7 @@ fn dial_invite_reply(peer_status: u64, relay_ep: Option<std::net::SocketAddr>) -
     p::message(&[p::bytes(1, &[8, 0]), p::bytes(2, &body)]).unwrap()
 }
 
-fn dial_joined_sync_reply() -> Vec<u8> {
+fn dial_sync_reply(sequence: u64, peer_status: u64) -> Vec<u8> {
     let member = |name: &str, id, status| {
         p::bytes(
             4,
@@ -672,9 +672,9 @@ fn dial_joined_sync_reply() -> Vec<u8> {
     let members = p::message(&[
         p::uint(1, 7),
         p::uint(2, 9),
-        p::uint(3, 2),
+        p::uint(3, sequence),
         member(OWN, 0, 1),
-        member(PEER, 1, 1),
+        member(PEER, 1, peer_status),
     ])
     .unwrap();
     let av = p::message(&[
@@ -818,7 +818,10 @@ fn spawn_synthetic_relay(
     (endpoint, checkins, stop, handle)
 }
 
+mod dial_outcome;
+
 struct DialHost {
+    pending_roster: Mutex<Option<dial_outcome::PendingRoster>>,
     peer_status: u64,
     fail_auth: bool,
     relay_ep: Option<std::net::SocketAddr>,
@@ -829,6 +832,7 @@ struct DialHost {
     submitted: Mutex<Vec<CallHostRoute>>,
     /// Wire reason (CancelReq field 6) of each submitted Cancel.
     cancel_reasons: Mutex<Vec<u64>>,
+    exit_failures: Mutex<Vec<u64>>,
 }
 impl TestCallIo for DialHost {
     fn call(
@@ -867,13 +871,31 @@ impl TestCallIo for DialHost {
                         }
                         *self.checkins_at_answer.lock().unwrap() =
                             Some(checkins.load(Ordering::Acquire));
-                        return Ok(dial_joined_sync_reply());
+                        return Ok(dial_sync_reply(2, 1));
                     }
+                }
+                if let Some(roster) = self.pending_roster.lock().unwrap().take() {
+                    return roster.reply();
                 }
                 thread::sleep(Duration::from_millis(20));
                 Ok(reply(CallHostRoute::LiveSync))
             }
-            CallHostRoute::Transfer => Ok(dial_exit_transfer_reply()),
+            CallHostRoute::Transfer => {
+                let common = wechat_protocol::calls::signaling::CommonRequest::decode(request)?;
+                let fields = p::decode(&common.body.context("Missing test transfer")?)?;
+                let task = wechat_protocol::calls::app_frame::TaskFrame::decode(
+                    p::data(&fields, 5)?,
+                    3380,
+                )?;
+                let bytes =
+                    wechat_protocol::calls::app_frame::lz4_decode(&task.payload, 64 * 1024)?;
+                let cloud = p::decode(&bytes)?;
+                self.exit_failures
+                    .lock()
+                    .unwrap()
+                    .push(p::scalar(&p::decode(p::data(&cloud, 2)?)?, 8)?);
+                Ok(dial_exit_transfer_reply())
+            }
             _ => bail!("unexpected synthetic dial route {route:?}"),
         }
     }
@@ -900,6 +922,7 @@ impl DialFixture {
     ) -> Self {
         let (temp, core) = synthetic_account();
         let host = Arc::new(DialHost {
+            pending_roster: Mutex::new(None),
             peer_status,
             fail_auth,
             relay_ep,
@@ -909,6 +932,7 @@ impl DialFixture {
             drop_owner: Mutex::new(None),
             submitted: Mutex::new(vec![]),
             cancel_reasons: Mutex::new(vec![]),
+            exit_failures: Mutex::new(vec![]),
         });
         let mut backend = NativeCallBackend::new(Arc::downgrade(&core));
         let inner = Arc::get_mut(&mut backend.inner).unwrap();
@@ -1055,6 +1079,10 @@ async fn cold_dial_app_auth_failure_ends_before_invite_without_ringing_peer() {
 
 #[tokio::test]
 async fn caller_ringing_relay_preconnect_completes_while_ringing_and_reuses_on_join() {
+    connected_dial(dial_outcome::End::Local, 0).await;
+}
+
+async fn connected_dial(end: dial_outcome::End, expected_failure: u64) {
     let (endpoint, checkins, stop_relay, relay_handle) =
         spawn_synthetic_relay(Duration::from_millis(20));
     let f = DialFixture::with_relay(
@@ -1119,17 +1147,7 @@ async fn caller_ringing_relay_preconnect_completes_while_ringing_and_reuses_on_j
     assert_eq!(*f.host.checkins_at_answer.lock().unwrap(), Some(2));
     // Reusing the pre-connected relay must not perform a second check-in after Join.
     assert_eq!(checkins.load(Ordering::Acquire), 2);
-    f.service
-        .command(
-            &owner_id,
-            CallCommand::Hangup {
-                request_id: "hangup-preconnect".into(),
-                call_id,
-                expected_revision: revision,
-            },
-        )
-        .await
-        .unwrap();
+    end.finish(&f, &owner_id, call_id, revision).await;
     tokio::time::timeout(Duration::from_secs(5), async {
         while let Some(event) = owner.events.recv().await {
             if let CallEvent::State { call } = event {
@@ -1148,6 +1166,10 @@ async fn caller_ringing_relay_preconnect_completes_while_ringing_and_reuses_on_j
     .unwrap();
     stop_relay.store(true, Ordering::Release);
     relay_handle.join().unwrap();
+    assert_eq!(
+        f.host.exit_failures.lock().unwrap().as_slice(),
+        [expected_failure]
+    );
 }
 
 #[tokio::test]

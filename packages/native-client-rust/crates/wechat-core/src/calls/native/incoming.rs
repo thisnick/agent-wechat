@@ -1061,7 +1061,9 @@ impl Actor {
         );
         Ok(())
     }
-    fn stop_media(&mut self) {
+    // Only a started transport that ran to a clean stop can complete a call.
+    // A silent call needs no decoded samples and no minimum duration.
+    fn stop_media(&mut self) -> bool {
         self.abort_preconnect();
         if let Some(sink) = &self.sink {
             let _ = self.transport.runtime.block_on(sink.ending());
@@ -1069,7 +1071,7 @@ impl Actor {
         self.worker.media_stop.store(true, Ordering::Release);
         if let Some(media) = self.media.take() {
             match media.join() {
-                Ok(Ok(())) => {}
+                Ok(Ok(())) => return true,
                 Ok(Err(error)) => {
                     let _ = record_media_failure(
                         &self.core,
@@ -1088,9 +1090,15 @@ impl Actor {
                 }
             }
         }
+        false
     }
     fn finish_remote(&mut self) -> Result<()> {
-        self.stop_media();
+        let status = self.session.as_ref().and_then(|s| s.peer_member_status());
+        let left = self
+            .sink
+            .as_ref()
+            .is_some_and(|sink| admission::peer_left(sink, status));
+        let success = self.stop_media() && left && self.worker.authorized();
         let result = match self.phase() {
             IncomingPhase::Finished => Ok(()),
             IncomingPhase::TerminalPending => self
@@ -1102,7 +1110,7 @@ impl Actor {
                     &mut self.state,
                     self.authority,
                     self.tasks.next()?,
-                    false,
+                    success,
                 ),
             _ => bail!("Incoming terminal context unavailable"),
         };
@@ -1110,7 +1118,11 @@ impl Actor {
             .invalidate_app_session_on_error(&self.worker.lease.authority().account_id, result)
     }
     fn exit(&mut self) -> Result<()> {
-        self.stop_media();
+        let hangup = self
+            .sink
+            .as_ref()
+            .is_some_and(BackendSink::has_accepted_end);
+        let success = self.stop_media() && hangup && self.worker.authorized();
         let result = self
             .session
             .as_mut()
@@ -1120,7 +1132,7 @@ impl Actor {
                 &mut self.state,
                 self.authority,
                 self.tasks.next()?,
-                false,
+                success,
             );
         self.inner
             .invalidate_app_session_on_error(&self.worker.lease.authority().account_id, result)

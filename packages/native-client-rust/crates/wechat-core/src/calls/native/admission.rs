@@ -2,6 +2,14 @@
 //! stops waiting.
 use super::*;
 
+/// On a terminal roster, the peer left (4) or is absent from the full list.
+/// Busy, rejection, cancellation and unknown status codes do not establish a hangup.
+pub(super) fn peer_left(sink: &BackendSink, status: Option<u32>) -> bool {
+    // An accepted local hangup can move the call to Ending while a peer
+    // departure is already in flight. Neither condition admits a revoked ticket.
+    matches!(status, None | Some(4)) && (sink.is_current() || sink.has_accepted_end())
+}
+
 #[derive(Clone)]
 pub(super) enum ControlAdmission {
     Owner(BackendSink),

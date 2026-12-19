@@ -654,8 +654,22 @@ async fn generated_audio_succeeds_with_ipv6_svr_ip_str_and_native_ipv6_relay() -
     Ok(())
 }
 
-#[expect(clippy::too_many_lines)]
 async fn run_loopback_scenario(frames_per_packet: u8, scenario: PeerScenario) -> Result<()> {
+    run_with_end(frames_per_packet, scenario, None).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn peer_hangup_and_cancel_after_media_have_different_outcomes() -> Result<()> {
+    run_with_end(1, PeerScenario::default(), Some(4)).await?;
+    run_with_end(1, PeerScenario::default(), Some(5)).await
+}
+
+#[expect(clippy::too_many_lines)]
+async fn run_with_end(
+    frames_per_packet: u8,
+    scenario: PeerScenario,
+    peer_end: Option<u32>,
+) -> Result<()> {
     let mut h = Harness::with_scenario(frames_per_packet, scenario)?;
     let expected_checkins = if scenario.merge_mode { 1 } else { 2 };
     let test = async {
@@ -846,27 +860,24 @@ async fn run_loopback_scenario(frames_per_packet: u8, scenario: PeerScenario) ->
         assert_eq!(peer.sent_primaries, FRAMES);
         assert!((FRAMES..=FRAMES + 8).contains(&peer.received_primaries));
         assert_eq!(peer.overlaps, 0);
+        let metrics = &worker.metrics;
         // Delivery publishes PCM before the media worker updates its counter.
         tokio::time::timeout(Duration::from_millis(500), async {
-            while worker.metrics.rx_delivered_frames.load(Ordering::Relaxed) < FRAMES as u64 {
+            while metrics.rx_delivered_frames.load(Ordering::Relaxed) < FRAMES as u64 {
                 tokio::time::sleep(Duration::from_millis(2)).await;
             }
         })
         .await
         .context("Synthetic RX counter publication deadline")?;
         assert_eq!(
-            worker.metrics.rx_delivered_frames.load(Ordering::Relaxed),
+            metrics.rx_delivered_frames.load(Ordering::Relaxed),
             FRAMES as u64
         );
-        assert!(
-            worker
-                .metrics
-                .tx_submitted_datagrams
-                .load(Ordering::Relaxed)
-                >= (FRAMES / 2) as u64
-        );
+        assert!(metrics.tx_submitted_datagrams.load(Ordering::Relaxed) >= (FRAMES / 2) as u64);
         eprintln!("generated local media: owner_samples={}, peer_samples={}, peer_sent_primaries={}, peer_received_native_primaries={}, extra_native_primaries={}, other_datagrams={}, diagnostic_audio_overlaps={}", received.len(), peer.samples.len(), peer.sent_primaries, peer.received_primaries, peer.received_primaries - FRAMES, peer.other_datagrams, peer.overlaps);
-        if frames_per_packet == 1 {
+        if let Some(status) = peer_end {
+            f.host.peer_end.store(status, Ordering::Release);
+        } else if frames_per_packet == 1 {
             service
                 .command(
                     &client.client_id,
@@ -883,23 +894,9 @@ async fn run_loopback_scenario(frames_per_packet: u8, scenario: PeerScenario) ->
             );
         }
         f.finished().await;
-        ensure!(
-            !f.core.store.has_unresolved_call("one")?,
-            "Synthetic call journal unresolved"
-        );
-        let seen = f.host.seen();
-        assert_eq!(seen.iter().filter(|(_, cmd)| *cmd == Some(3380)).count(), 1);
-        assert!(!seen
-            .iter()
-            .any(|(route, _)| matches!(route, CallHostRoute::Invite | CallHostRoute::Cancel)));
-        let records = f.core.store.call_action_records("one", &offer.call_id)?;
-        assert!(records.iter().all(|record| {
-            record.encrypted_request.is_some()
-                && ((record.outcome == "received" && record.encrypted_reply.is_some())
-                    || (record.route == 9262
-                        && record.outcome == "not_submitted"
-                        && record.encrypted_reply.is_none()))
-        }));
+        // The two-frame fixture deliberately lets the remote peer time out.
+        let success = frames_per_packet == 1 && matches!(peer_end, None | Some(4));
+        check_exit(f, &offer.call_id, success)?;
         Ok::<_, anyhow::Error>(())
     };
     let outcome = tokio::time::timeout(Duration::from_secs(8), test).await;
