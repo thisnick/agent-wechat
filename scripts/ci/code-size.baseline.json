@@ -52,7 +52,7 @@
     "longLines": 2
   },
   "packages/native-client-rust/crates/wechat-core/src/calls/native/media.rs": {
-    "lines": 2793,
+    "lines": 2121,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/calls/service.rs": {
@@ -60,7 +60,7 @@
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/calls/service/tests.rs": {
-    "lines": 2372,
+    "lines": 2368,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/contact_requests.rs": {

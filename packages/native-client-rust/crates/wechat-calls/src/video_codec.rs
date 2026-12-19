@@ -335,13 +335,17 @@ impl VideoTranscoder {
 
     /// Fit the rotated picture within the long and short edges of the configured
     /// rectangle, swapping the limits when the output orientation changes.
+    ///
+    /// Unlike [`Self::start`], this also accepts same-codec `Deg0` configurations
+    /// so oversized receive streams can be downscaled without changing codec or
+    /// rotation.
     pub fn start_with_edge_limits(config: TranscodeConfig) -> Result<Self> {
         Self::start_inner(config, true)
     }
 
     fn start_inner(config: TranscodeConfig, edge_limits: bool) -> Result<Self> {
         ensure!(
-            config.from != config.to || config.rotation != VideoRotation::Deg0,
+            edge_limits || config.from != config.to || config.rotation != VideoRotation::Deg0,
             "Pass-through codecs without rotation must not spawn a transcoder"
         );
         ensure!(
@@ -1193,6 +1197,63 @@ mod tests {
             (240, 320),
             "expected 320x240 landscape rotated 90° CCW to 240x320"
         );
+    }
+
+    #[test]
+    fn edge_limits_downscales_same_codec_deg0_for_h264_and_hevc() {
+        let caps = probe_video_capabilities();
+        for codec in [VideoCodec::H264, VideoCodec::H265] {
+            if !caps.can_reencode(VideoCodec::Jpeg, codec)
+                || !caps.can_reencode(codec, codec)
+                || !caps.can_reencode(codec, VideoCodec::Jpeg)
+            {
+                continue;
+            }
+            let mut src_enc = VideoTranscoder::start_with_edge_limits(TranscodeConfig {
+                from: VideoCodec::Jpeg,
+                to: codec,
+                width: 1280,
+                height: 720,
+                fps: 15,
+                bitrate_kbps: 1500,
+                rotation: VideoRotation::Deg270,
+            })
+            .unwrap();
+            src_enc
+                .push(&synthetic_test_jpeg(1280, 720, 0).unwrap())
+                .unwrap();
+            src_enc.finish_input();
+            let hd_portrait = src_enc.recv().expect("encoded HD portrait frame");
+
+            let mut down = VideoTranscoder::start_with_edge_limits(TranscodeConfig {
+                from: codec,
+                to: codec,
+                width: 640,
+                height: 480,
+                fps: 15,
+                bitrate_kbps: 500,
+                rotation: VideoRotation::Deg0,
+            })
+            .unwrap();
+            down.push(&hd_portrait.bytes).unwrap();
+            down.finish_input();
+            let sd_portrait = down.recv().expect("downscaled frame");
+
+            let mut dec = VideoTranscoder::start_with_edge_limits(TranscodeConfig {
+                from: codec,
+                to: VideoCodec::Jpeg,
+                width: 1920,
+                height: 1080,
+                fps: 15,
+                bitrate_kbps: 500,
+                rotation: VideoRotation::Deg0,
+            })
+            .unwrap();
+            dec.push(&sd_portrait.bytes).unwrap();
+            dec.finish_input();
+            let jpg = dec.recv().expect("decoded downscaled frame");
+            assert_eq!(jpeg_dimensions(&jpg.bytes), Some((360, 640)), "{codec:?}");
+        }
     }
 
     /// Push each frame only after the one before it came out, so a frame held until the next

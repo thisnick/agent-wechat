@@ -68,7 +68,7 @@ impl CallService {
         let hd = !peer.ends_with("@chatroom");
         (
             Self::negotiate_video_format(wire, video, true, hd),
-            Self::negotiate_video_format(wire, video, false, false),
+            Self::negotiate_video_format(wire, video, false, hd),
         )
     }
     fn negotiate_video_format(
@@ -95,8 +95,12 @@ impl CallService {
             is_send,
         )?;
         let codec = Self::from_codec(selected);
-        // HD requires both dimensions. Partial requests retain the SD ceilings.
-        let hd = hd && is_send && video.max_width.is_some() && video.max_height.is_some();
+        // HD requires both dimensions on a direct call. Partial requests retain the SD ceilings.
+        // Receive JPEG stays capped at SD so standalone frames stay within the 512 KiB WXCM limit.
+        let hd = hd
+            && (is_send || codec != CallVideoCodec::Jpeg)
+            && video.max_width.is_some()
+            && video.max_height.is_some();
         let max_width = video
             .max_width
             .unwrap_or(640)
@@ -119,5 +123,168 @@ impl CallService {
             bitrate_kbps: (!passthrough && codec != CallVideoCodec::Jpeg)
                 .then(|| wechat_call_contracts::video_send_kbps(max_width, max_height)),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calls::ownership::{AccountAuthority, CallIdentity};
+
+    struct DummyBackend;
+    impl CallBackend for DummyBackend {
+        fn authority(&self, _account: &str) -> Option<AccountAuthority> {
+            None
+        }
+        fn capabilities(&self, _account: &str) -> CallCapabilities {
+            CallCapabilities {
+                direct_audio: true,
+                direct_video: true,
+                conference_audio: true,
+                conference_video: true,
+                ..Default::default()
+            }
+        }
+        fn submit(
+            &self,
+            _request: BackendRequest,
+            _sink: BackendSink,
+        ) -> BackendFuture<Result<BackendOutcome>> {
+            Box::pin(async { Ok(BackendOutcome::Connected) })
+        }
+        fn send_audio(&self, _request: BackendAudioRequest) -> BackendFuture<Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn stop(&self, _identity: CallIdentity) -> BackendFuture<Result<BackendOutcome>> {
+            Box::pin(async { Ok(BackendOutcome::Ended) })
+        }
+    }
+
+    #[test]
+    fn direct_receive_negotiates_hd_for_compressed_codecs_and_keeps_jpeg_and_legacy_sd() {
+        let service = CallService::new(Arc::new(DummyBackend));
+        let host = wechat_calls::video_codec::probe_video_capabilities();
+        let dims = |fmt: Option<CallVideoFormat>| {
+            let f = fmt.expect("negotiated video format");
+            (f.codec, f.mode, f.max_width, f.max_height, f.max_fps)
+        };
+
+        // Direct HD passthrough for H.265 and H.264 when both client dimensions are provided.
+        for wire in [CallVideoCodec::H265, CallVideoCodec::H264] {
+            let caps = CallVideoCapabilities {
+                send_codecs: vec![wire],
+                receive_codecs: vec![wire],
+                max_width: Some(1920),
+                max_height: Some(1080),
+                max_fps: Some(30),
+            };
+            let (send, recv) = service.negotiate_video_formats(wire, Some(&caps), "peer");
+            assert_eq!(
+                dims(send),
+                (wire, CallVideoMode::Passthrough, 1920, 1080, 15)
+            );
+            assert_eq!(
+                dims(recv),
+                (wire, CallVideoMode::Passthrough, 1920, 1080, 15)
+            );
+
+            // Group calls remain capped at SD for both send and receive.
+            let (room_send, room_recv) =
+                service.negotiate_video_formats(wire, Some(&caps), "room@chatroom");
+            assert_eq!(
+                dims(room_send),
+                (wire, CallVideoMode::Passthrough, 640, 480, 15)
+            );
+            assert_eq!(
+                dims(room_recv),
+                (wire, CallVideoMode::Passthrough, 640, 480, 15)
+            );
+        }
+
+        // Older/SD-only clients (omitted, partial, SD, or smaller caps) keep their ceilings.
+        for (w, h, expected) in [
+            (None, None, (640, 480)),
+            (Some(1920), None, (640, 480)),
+            (None, Some(1080), (640, 480)),
+            (Some(640), Some(480), (640, 480)),
+            (Some(320), Some(240), (320, 240)),
+            (Some(1280), Some(720), (1280, 720)),
+        ] {
+            let caps = CallVideoCapabilities {
+                send_codecs: vec![CallVideoCodec::H265],
+                receive_codecs: vec![CallVideoCodec::H265],
+                max_width: w,
+                max_height: h,
+                max_fps: Some(15),
+            };
+            let (_, recv) =
+                service.negotiate_video_formats(CallVideoCodec::H265, Some(&caps), "peer");
+            let f = recv.expect("receive format");
+            assert_eq!((f.max_width, f.max_height), expected);
+        }
+
+        // Desktop-style JPEG receive stays capped at SD even when requesting 1920x1080 for send.
+        if host.can_transcode(
+            wechat_calls::video_codec::VideoCodec::H265,
+            wechat_calls::video_codec::VideoCodec::Jpeg,
+        ) {
+            let desktop = CallVideoCapabilities {
+                send_codecs: vec![CallVideoCodec::H265],
+                receive_codecs: vec![CallVideoCodec::Jpeg],
+                max_width: Some(1920),
+                max_height: Some(1080),
+                max_fps: Some(15),
+            };
+            let (send, recv) =
+                service.negotiate_video_formats(CallVideoCodec::H265, Some(&desktop), "peer");
+            assert_eq!(
+                dims(send),
+                (
+                    CallVideoCodec::H265,
+                    CallVideoMode::Passthrough,
+                    1920,
+                    1080,
+                    15
+                )
+            );
+            assert_eq!(
+                dims(recv),
+                (
+                    CallVideoCodec::Jpeg,
+                    CallVideoMode::Transcoded,
+                    640,
+                    480,
+                    15
+                )
+            );
+            assert_eq!(recv.unwrap().bitrate_kbps, None);
+        }
+
+        // Transcoded compressed HD receive (H.265 wire -> H.264 client) carries scaled bitrate.
+        if host.can_transcode(
+            wechat_calls::video_codec::VideoCodec::H265,
+            wechat_calls::video_codec::VideoCodec::H264,
+        ) {
+            let caps = CallVideoCapabilities {
+                send_codecs: vec![CallVideoCodec::H265],
+                receive_codecs: vec![CallVideoCodec::H264],
+                max_width: Some(1280),
+                max_height: Some(720),
+                max_fps: Some(15),
+            };
+            let (_, recv) =
+                service.negotiate_video_formats(CallVideoCodec::H265, Some(&caps), "peer");
+            assert_eq!(
+                dims(recv),
+                (
+                    CallVideoCodec::H264,
+                    CallVideoMode::Transcoded,
+                    1280,
+                    720,
+                    15
+                )
+            );
+            assert_eq!(recv.unwrap().bitrate_kbps, Some(1500));
+        }
     }
 }

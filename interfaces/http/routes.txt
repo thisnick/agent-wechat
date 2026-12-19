@@ -532,8 +532,8 @@ response CallSnapshot.currentPendingOffer.phase | string, required, values waiti
 response CallSnapshot.currentPendingOffer.revision | integer, required, min 0, format uint32 | Increases when the offer changes.
 response CallSnapshot.videoCapabilities | object, nullable | Video codecs and bounds this daemon can exchange. Omitted when video is unavailable.
 response CallSnapshot.videoCapabilities.maxFps | integer, nullable, min 0, max 255, format uint8 | Maximum frame rate in frames per second. Omitted when no cap is specified.
-response CallSnapshot.videoCapabilities.maxHeight | integer, nullable, min 0, max 65535, format uint16 | Maximum frame height in pixels. Omitted when no cap is specified.
-response CallSnapshot.videoCapabilities.maxWidth | integer, nullable, min 0, max 65535, format uint16 | Maximum frame width in pixels. Omitted when no cap is specified.
+response CallSnapshot.videoCapabilities.maxHeight | integer, nullable, min 0, max 65535, format uint16 | Maximum frame height in pixels (long/short edge bound paired with `maxWidth`). Omitted when no cap is specified.
+response CallSnapshot.videoCapabilities.maxWidth | integer, nullable, min 0, max 65535, format uint16 | Maximum frame width in pixels (long/short edge bound paired with `maxHeight`). Omitted when no cap is specified.
 response CallSnapshot.videoCapabilities.receiveCodecs | array of string, required | Video codecs deliverable to a receiving client, in preference order.
 response CallSnapshot.videoCapabilities.receiveCodecs[] | string, values h265|h264|jpeg | Video codec exchanged on a call media track.
 response CallSnapshot.videoCapabilities.sendCodecs | array of string, required | Video codecs accepted from a sending client, in preference order.

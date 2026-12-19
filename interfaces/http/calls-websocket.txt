@@ -65,8 +65,8 @@ client CallCommand[call.ready].scope.expectedRevision | integer, required, min 0
 client CallCommand[call.ready].scope.kind | string, required, values all|outgoing|offer | all: Incoming and outgoing calls; outgoing: Outgoing calls only; offer: One pending incoming call
 client CallCommand[call.ready].video | object, nullable, rejects unknown fields | Video codecs and bounds this client supports. Omitted for audio-only clients.
 client CallCommand[call.ready].video.maxFps | integer, nullable, min 0, max 255, format uint8 | Maximum frame rate in frames per second. Omitted when no cap is specified.
-client CallCommand[call.ready].video.maxHeight | integer, nullable, min 0, max 65535, format uint16 | Maximum frame height in pixels. Omitted when no cap is specified.
-client CallCommand[call.ready].video.maxWidth | integer, nullable, min 0, max 65535, format uint16 | Maximum frame width in pixels. Omitted when no cap is specified.
+client CallCommand[call.ready].video.maxHeight | integer, nullable, min 0, max 65535, format uint16 | Maximum frame height in pixels (long/short edge bound paired with `maxWidth`). Omitted when no cap is specified.
+client CallCommand[call.ready].video.maxWidth | integer, nullable, min 0, max 65535, format uint16 | Maximum frame width in pixels (long/short edge bound paired with `maxHeight`). Omitted when no cap is specified.
 client CallCommand[call.ready].video.receiveCodecs | array of string, default [] | Video codecs deliverable to a receiving client, in preference order.
 client CallCommand[call.ready].video.receiveCodecs[] | string, values h265|h264|jpeg | Video codec exchanged on a call media track.
 client CallCommand[call.ready].video.sendCodecs | array of string, default [] | Video codecs accepted from a sending client, in preference order.
@@ -239,8 +239,8 @@ server CallEvent[hello].currentPendingOffer.revision | integer, required, min 0,
 server CallEvent[hello].protocolVersion | integer, required, min 0, format uint32 | The protocol version the daemon speaks on this socket.
 server CallEvent[hello].videoCapabilities | object, nullable | Video codecs and bounds this daemon can exchange. Omitted when video is unavailable.
 server CallEvent[hello].videoCapabilities.maxFps | integer, nullable, min 0, max 255, format uint8 | Maximum frame rate in frames per second. Omitted when no cap is specified.
-server CallEvent[hello].videoCapabilities.maxHeight | integer, nullable, min 0, max 65535, format uint16 | Maximum frame height in pixels. Omitted when no cap is specified.
-server CallEvent[hello].videoCapabilities.maxWidth | integer, nullable, min 0, max 65535, format uint16 | Maximum frame width in pixels. Omitted when no cap is specified.
+server CallEvent[hello].videoCapabilities.maxHeight | integer, nullable, min 0, max 65535, format uint16 | Maximum frame height in pixels (long/short edge bound paired with `maxWidth`). Omitted when no cap is specified.
+server CallEvent[hello].videoCapabilities.maxWidth | integer, nullable, min 0, max 65535, format uint16 | Maximum frame width in pixels (long/short edge bound paired with `maxHeight`). Omitted when no cap is specified.
 server CallEvent[hello].videoCapabilities.receiveCodecs | array of string, required | Video codecs deliverable to a receiving client, in preference order.
 server CallEvent[hello].videoCapabilities.receiveCodecs[] | string, values h265|h264|jpeg | Video codec exchanged on a call media track.
 server CallEvent[hello].videoCapabilities.sendCodecs | array of string, required | Video codecs accepted from a sending client, in preference order.
@@ -263,8 +263,8 @@ server CallEvent[media.ready].receiveTracks[][video].format | object, required, 
 server CallEvent[media.ready].receiveTracks[][video].format.bitrateKbps | integer, nullable, min 0, format uint32 | Target bitrate in kbps when encoding or transcoding. Omitted for pass-through or JPEG.
 server CallEvent[media.ready].receiveTracks[][video].format.codec | string, required, values h265|h264|jpeg | Codec carried on this track.
 server CallEvent[media.ready].receiveTracks[][video].format.maxFps | integer, required, min 0, max 255, format uint8 | Maximum frame rate in frames per second for this track.
-server CallEvent[media.ready].receiveTracks[][video].format.maxHeight | integer, required, min 0, max 65535, format uint16 | Maximum frame height in pixels for this track.
-server CallEvent[media.ready].receiveTracks[][video].format.maxWidth | integer, required, min 0, max 65535, format uint16 | Maximum frame width in pixels for this track.
+server CallEvent[media.ready].receiveTracks[][video].format.maxHeight | integer, required, min 0, max 65535, format uint16 | Maximum frame height in pixels for this track (long/short edge ceiling paired with `maxWidth`; rotated 90°/270° pictures may swap edges).
+server CallEvent[media.ready].receiveTracks[][video].format.maxWidth | integer, required, min 0, max 65535, format uint16 | Maximum frame width in pixels for this track (long/short edge ceiling paired with `maxHeight`; rotated 90°/270° pictures may swap edges).
 server CallEvent[media.ready].receiveTracks[][video].format.mode | string, required, values passthrough|transcoded | Whether this track passes wire frames straight through or transcodes them.
 server CallEvent[media.ready].sendTracks | array of object, required | The tracks for media you send (audio, plus video when negotiated).
 server CallEvent[media.ready].sendTracks[] | object | One audio or video stream: a track you send, or one source you receive.
@@ -282,8 +282,8 @@ server CallEvent[media.ready].sendTracks[][video].format | object, required, whe
 server CallEvent[media.ready].sendTracks[][video].format.bitrateKbps | integer, nullable, min 0, format uint32 | Target bitrate in kbps when encoding or transcoding. Omitted for pass-through or JPEG.
 server CallEvent[media.ready].sendTracks[][video].format.codec | string, required, values h265|h264|jpeg | Codec carried on this track.
 server CallEvent[media.ready].sendTracks[][video].format.maxFps | integer, required, min 0, max 255, format uint8 | Maximum frame rate in frames per second for this track.
-server CallEvent[media.ready].sendTracks[][video].format.maxHeight | integer, required, min 0, max 65535, format uint16 | Maximum frame height in pixels for this track.
-server CallEvent[media.ready].sendTracks[][video].format.maxWidth | integer, required, min 0, max 65535, format uint16 | Maximum frame width in pixels for this track.
+server CallEvent[media.ready].sendTracks[][video].format.maxHeight | integer, required, min 0, max 65535, format uint16 | Maximum frame height in pixels for this track (long/short edge ceiling paired with `maxWidth`; rotated 90°/270° pictures may swap edges).
+server CallEvent[media.ready].sendTracks[][video].format.maxWidth | integer, required, min 0, max 65535, format uint16 | Maximum frame width in pixels for this track (long/short edge ceiling paired with `maxHeight`; rotated 90°/270° pictures may swap edges).
 server CallEvent[media.ready].sendTracks[][video].format.mode | string, required, values passthrough|transcoded | Whether this track passes wire frames straight through or transcodes them.
 server CallEvent[participant.updated] | message, socket control | A conference participant's membership or microphone changed. A `call.state` with the new roster follows.
 server CallEvent[participant.updated].callId | string, required | ID of the conference call.
@@ -318,8 +318,8 @@ server CallEvent[track.added].track[video].format | object, required, when media
 server CallEvent[track.added].track[video].format.bitrateKbps | integer, nullable, min 0, format uint32 | Target bitrate in kbps when encoding or transcoding. Omitted for pass-through or JPEG.
 server CallEvent[track.added].track[video].format.codec | string, required, values h265|h264|jpeg | Codec carried on this track.
 server CallEvent[track.added].track[video].format.maxFps | integer, required, min 0, max 255, format uint8 | Maximum frame rate in frames per second for this track.
-server CallEvent[track.added].track[video].format.maxHeight | integer, required, min 0, max 65535, format uint16 | Maximum frame height in pixels for this track.
-server CallEvent[track.added].track[video].format.maxWidth | integer, required, min 0, max 65535, format uint16 | Maximum frame width in pixels for this track.
+server CallEvent[track.added].track[video].format.maxHeight | integer, required, min 0, max 65535, format uint16 | Maximum frame height in pixels for this track (long/short edge ceiling paired with `maxWidth`; rotated 90°/270° pictures may swap edges).
+server CallEvent[track.added].track[video].format.maxWidth | integer, required, min 0, max 65535, format uint16 | Maximum frame width in pixels for this track (long/short edge ceiling paired with `maxHeight`; rotated 90°/270° pictures may swap edges).
 server CallEvent[track.added].track[video].format.mode | string, required, values passthrough|transcoded | Whether this track passes wire frames straight through or transcodes them.
 server CallEvent[track.removed] | message, sockets control|media | A receive track ended. Frames for that generation stop.
 server CallEvent[track.removed].callId | string, required | ID of the call.
@@ -343,8 +343,8 @@ server CallEvent[track.updated].track[video].format | object, required, when med
 server CallEvent[track.updated].track[video].format.bitrateKbps | integer, nullable, min 0, format uint32 | Target bitrate in kbps when encoding or transcoding. Omitted for pass-through or JPEG.
 server CallEvent[track.updated].track[video].format.codec | string, required, values h265|h264|jpeg | Codec carried on this track.
 server CallEvent[track.updated].track[video].format.maxFps | integer, required, min 0, max 255, format uint8 | Maximum frame rate in frames per second for this track.
-server CallEvent[track.updated].track[video].format.maxHeight | integer, required, min 0, max 65535, format uint16 | Maximum frame height in pixels for this track.
-server CallEvent[track.updated].track[video].format.maxWidth | integer, required, min 0, max 65535, format uint16 | Maximum frame width in pixels for this track.
+server CallEvent[track.updated].track[video].format.maxHeight | integer, required, min 0, max 65535, format uint16 | Maximum frame height in pixels for this track (long/short edge ceiling paired with `maxWidth`; rotated 90°/270° pictures may swap edges).
+server CallEvent[track.updated].track[video].format.maxWidth | integer, required, min 0, max 65535, format uint16 | Maximum frame width in pixels for this track (long/short edge ceiling paired with `maxHeight`; rotated 90°/270° pictures may swap edges).
 server CallEvent[track.updated].track[video].format.mode | string, required, values passthrough|transcoded | Whether this track passes wire frames straight through or transcodes them.
 server CallEvent[video.keyframe_requested] | message, socket media | Sent on the media socket when the remote party asks your video encoder for a fresh keyframe (IDR with inline parameter sets).
 server CallEvent[video.keyframe_requested].callId | string, required | ID of the call.
