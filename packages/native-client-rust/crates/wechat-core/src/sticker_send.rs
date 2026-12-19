@@ -866,7 +866,41 @@ mod tests {
                 .unwrap();
                 owner.join().unwrap();
                 assert_eq!(offsets, [131072]);
-                assert_eq!(core.media_job("one", &job.id).unwrap().state, "available");
+                let done = core.media_job("one", &job.id).unwrap();
+                assert_eq!(done.state, "available");
+                assert_eq!(
+                    done.server_message_id.as_deref(),
+                    Some("9000000000000000001")
+                );
+                assert_eq!(done.result["serverMessageId"], "9000000000000000001");
+                let job_events: Vec<wechat_store::JobUpdatedEvent> = core
+                    .store
+                    .events("one", 0, 100)
+                    .unwrap()
+                    .into_iter()
+                    .filter(|event| event.kind == wechat_store::EventKind::JobUpdated.as_str())
+                    .map(|event| serde_json::from_value(event.data).unwrap())
+                    .filter(|event: &wechat_store::JobUpdatedEvent| event.id == job.id)
+                    .collect();
+                assert!(
+                    job_events.iter().any(|event| {
+                        event.phase == "submitting" && event.server_message_id.is_none()
+                    }),
+                    "expected pre-acceptance job.updated event with serverMessageId = None: {job_events:?}"
+                );
+                assert!(
+                    job_events.iter().any(|event| {
+                        event.phase == "submitting"
+                            && event.server_message_id.as_deref() == Some("9000000000000000001")
+                    }),
+                    "expected post-acceptance job.updated event with serverMessageId set: {job_events:?}"
+                );
+                let final_event = job_events.last().unwrap();
+                assert_eq!(final_event.state, "available");
+                assert_eq!(
+                    final_event.server_message_id.as_deref(),
+                    Some("9000000000000000001")
+                );
             })
             .await
             .unwrap();
