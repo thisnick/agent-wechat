@@ -468,7 +468,7 @@ impl VideoTxPacer {
     }
 
     /// Drain at most one next outbound frame when idle and transmit up to `max_burst` packets.
-    /// Returns true when the sender needs a new keyframe after persistent backpressure.
+    /// Returns true when the sender needs a new keyframe after persistent backpressure or queue overflow.
     pub(crate) fn drain_and_pace(
         &mut self,
         rx: &Receiver<DirectVideoTx>,
@@ -486,7 +486,7 @@ impl VideoTxPacer {
             self.last_vf_tx_ms = None;
             return Ok(false);
         }
-        self.queue.drain(rx, current_vgen);
+        let overflow_refresh = self.queue.drain(rx, current_vgen);
         self.pending_packets
             .retain(|(gen_id, _)| *gen_id == current_vgen);
         if self.pending_packets.is_empty() {
@@ -555,17 +555,17 @@ impl VideoTxPacer {
                 }
                 VideoTxSendAction::StaleGeneration => {
                     self.pending_packets.clear();
-                    break;
+                    return Ok(false);
                 }
                 VideoTxSendAction::SequenceExhausted => {
                     self.pending_packets.clear();
                     self.queue.clear();
                     self.exhausted = true;
-                    break;
+                    return Ok(false);
                 }
             }
         }
-        Ok(false)
+        Ok(overflow_refresh)
     }
 }
 

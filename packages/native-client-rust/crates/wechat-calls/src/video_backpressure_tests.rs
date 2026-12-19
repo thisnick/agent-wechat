@@ -256,6 +256,100 @@ fn stalled_pacer_drains_bounded_channel_for_waiting_keyframe() {
 }
 
 #[test]
+fn queue_overflow_during_stall_requests_keyframe_once_and_drops_post_gap_p_frames() {
+    let (tx, rx) = mpsc::channel();
+    let mut pacer = VideoTxPacer::new(3, 1);
+    tx.send(frame(1, true)).unwrap();
+    assert!(!pacer
+        .drain_and_pace(
+            &rx,
+            1,
+            10,
+            4,
+            |_| {},
+            |_, _, _| Ok(VideoTxSendAction::Blocked(vec![42]))
+        )
+        .unwrap());
+    for _ in 0..16 {
+        tx.send(frame(1, false)).unwrap();
+    }
+    assert!(!pacer
+        .drain_and_pace(
+            &rx,
+            1,
+            20,
+            4,
+            |_| {},
+            |_, _, _| Ok(VideoTxSendAction::Blocked(vec![42]))
+        )
+        .unwrap());
+    // The 17th queued P-frame overflows the buffer and triggers one keyframe request.
+    tx.send(frame(1, false)).unwrap();
+    assert!(pacer
+        .drain_and_pace(
+            &rx,
+            1,
+            30,
+            4,
+            |_| {},
+            |_, _, _| Ok(VideoTxSendAction::Blocked(vec![42]))
+        )
+        .unwrap());
+    // Additional P-frames dropped while already overflowed do not re-trigger the request.
+    tx.send(frame(1, false)).unwrap();
+    assert!(!pacer
+        .drain_and_pace(
+            &rx,
+            1,
+            40,
+            4,
+            |_| {},
+            |_, _, _| Ok(VideoTxSendAction::Blocked(vec![42]))
+        )
+        .unwrap());
+
+    // Unblocking before the 1 s expiry finishes the stalled frame and intact 16-frame prefix.
+    let mut frames_started = 0;
+    for step in 0..20u64 {
+        assert!(!pacer
+            .drain_and_pace(
+                &rx,
+                1,
+                50 + step,
+                4,
+                |_| frames_started += 1,
+                |_, _, _| Ok(VideoTxSendAction::Sent),
+            )
+            .unwrap());
+    }
+    assert_eq!(frames_started, 16);
+    assert!(!pacer.has_pending_packets());
+
+    // Dependent frames after the overflow gap are dropped until a keyframe arrives.
+    tx.send(frame(1, false)).unwrap();
+    assert!(!pacer
+        .drain_and_pace(&rx, 1, 200, 4, |_| {}, |_, _, _| panic!("post-gap P-frame"))
+        .unwrap());
+    tx.send(frame(1, true)).unwrap();
+    let mut resumed = false;
+    assert!(!pacer
+        .drain_and_pace(
+            &rx,
+            1,
+            210,
+            4,
+            |_| {},
+            |_, _, retry| {
+                assert!(retry.is_none());
+                resumed = true;
+                Ok(VideoTxSendAction::Sent)
+            },
+        )
+        .unwrap());
+    assert!(resumed);
+}
+
+#[test]
 fn permanent_send_failures_propagate() {
     let result = VideoTxSendAction::submit(
         None,
