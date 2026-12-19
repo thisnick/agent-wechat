@@ -2343,16 +2343,12 @@ fn direct_sends_support_hd_by_default_with_both_client_dimensions() {
     );
     let (send, receive) = service.negotiate_video_formats(codec, Some(&video), "peer");
     assert_eq!(size(send), expected);
-    assert_eq!(size(receive), (640, 480, 15));
+    assert_eq!(size(receive), expected);
     assert_eq!(send.unwrap().bitrate_kbps, None);
-    assert_eq!(
-        size(
-            service
-                .negotiate_video_formats(codec, Some(&video), "room@chatroom")
-                .0
-        ),
-        (640, 480, 15)
-    );
+    let (room_send, room_receive) =
+        service.negotiate_video_formats(codec, Some(&video), "room@chatroom");
+    assert_eq!(size(room_send), (640, 480, 15));
+    assert_eq!(size(room_receive), (640, 480, 15));
     video.max_fps = Some(10);
     for (w, h, expected) in [
         (None, None, (640, 480, 10)),

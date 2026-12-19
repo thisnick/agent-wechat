@@ -1020,11 +1020,11 @@ sendCodecs: Array<CallVideoCodec>,
  */
 receiveCodecs: Array<CallVideoCodec>,
 /**
- * Maximum frame width in pixels. Omitted when no cap is specified.
+ * Maximum frame width in pixels (long/short edge bound paired with `maxHeight`). Omitted when no cap is specified.
  */
 maxWidth?: number,
 /**
- * Maximum frame height in pixels. Omitted when no cap is specified.
+ * Maximum frame height in pixels (long/short edge bound paired with `maxWidth`). Omitted when no cap is specified.
  */
 maxHeight?: number,
 /**
@@ -1041,11 +1041,11 @@ codec: CallVideoCodec,
  */
 mode: CallVideoMode,
 /**
- * Maximum frame width in pixels for this track.
+ * Maximum frame width in pixels for this track (long/short edge ceiling paired with `maxHeight`; rotated 90°/270° pictures may swap edges).
  */
 maxWidth: number,
 /**
- * Maximum frame height in pixels for this track.
+ * Maximum frame height in pixels for this track (long/short edge ceiling paired with `maxWidth`; rotated 90°/270° pictures may swap edges).
  */
 maxHeight: number,
 /**

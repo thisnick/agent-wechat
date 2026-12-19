@@ -2534,7 +2534,7 @@
             ]
           },
           "maxHeight": {
-            "description": "Maximum frame height in pixels. Omitted when no cap is specified.",
+            "description": "Maximum frame height in pixels (long/short edge bound paired with `maxWidth`). Omitted when no cap is specified.",
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -2544,7 +2544,7 @@
             ]
           },
           "maxWidth": {
-            "description": "Maximum frame width in pixels. Omitted when no cap is specified.",
+            "description": "Maximum frame width in pixels (long/short edge bound paired with `maxHeight`). Omitted when no cap is specified.",
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -2591,7 +2591,7 @@
             ]
           },
           "maxHeight": {
-            "description": "Maximum frame height in pixels. Omitted when no cap is specified.",
+            "description": "Maximum frame height in pixels (long/short edge bound paired with `maxWidth`). Omitted when no cap is specified.",
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -2601,7 +2601,7 @@
             ]
           },
           "maxWidth": {
-            "description": "Maximum frame width in pixels. Omitted when no cap is specified.",
+            "description": "Maximum frame width in pixels (long/short edge bound paired with `maxHeight`). Omitted when no cap is specified.",
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -2674,14 +2674,14 @@
             "type": "integer"
           },
           "maxHeight": {
-            "description": "Maximum frame height in pixels for this track.",
+            "description": "Maximum frame height in pixels for this track (long/short edge ceiling paired with `maxWidth`; rotated 90°/270° pictures may swap edges).",
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
             "type": "integer"
           },
           "maxWidth": {
-            "description": "Maximum frame width in pixels for this track.",
+            "description": "Maximum frame width in pixels for this track (long/short edge ceiling paired with `maxHeight`; rotated 90°/270° pictures may swap edges).",
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -2706,7 +2706,7 @@
         "oneOf": [
           {
             "const": "passthrough",
-            "description": "Annex-B frames are passed straight through without re-encoding.",
+            "description": "Annex-B frames matching WeChat's active wire codec are passed straight through when they fit\nthe track's bounds; receive tracks downscale (or drop when re-encoding is unavailable)\nincoming frames that exceed those bounds.",
             "type": "string"
           },
           {

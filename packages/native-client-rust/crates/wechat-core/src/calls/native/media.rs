@@ -5,9 +5,7 @@ use crate::call_types::{
     CallTrack, CallTrackDirection, CallVideoCodec, CallVideoFormat, CallVideoMode,
     AUDIO_RECEIVE_TRACK_BASE, VIDEO_RECEIVE_TRACK_BASE,
 };
-use crate::calls::pcm_envelope::{
-    video_rotation_degrees, video_rotation_flags, FLAG_CODEC_CONFIG, FLAG_KEYFRAME,
-};
+use crate::calls::pcm_envelope::{video_rotation_degrees, FLAG_KEYFRAME};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use wechat_calls::{
@@ -18,7 +16,11 @@ use wechat_calls::{
     video_codec::{TranscodeConfig, VideoCodec, VideoTranscoder},
 };
 use wechat_protocol::calls::video_packet::{ReassembledVideoFrame, VideoRotation, VideoWireCodec};
-use wechat_protocol::calls::video_qos::POST_DROP_KEYFRAME_HOLD_MS;
+
+mod rx_video;
+mod sps;
+use rx_video::*;
+use sps::*;
 
 pub(super) fn select_relay_indices(candidates: &[(usize, usize, SocketAddr)]) -> (usize, usize) {
     candidates
@@ -82,296 +84,6 @@ fn call_to_wire_codec(codec: CallVideoCodec) -> Option<VideoWireCodec> {
         CallVideoCodec::H264 => Some(VideoWireCodec::H264),
         CallVideoCodec::Jpeg => None,
     }
-}
-
-const MAX_STALLED_RX_TRANSCODE_FRAMES: u32 = 30;
-/// Minimum uptime a newly spawned RX FFmpeg transcoder must reach before the
-/// stalled-output heuristic may reset it (prevents killing a fresh decoder during
-/// synchronous replay of cached startup frames before stdout has produced output).
-const MIN_RX_TRANSCODE_STALL_ELAPSED: Duration = Duration::from_secs(2);
-/// Maximum time to hold P-frames after a mid-stream drop while waiting for a recovery IDR.
-/// If a peer's encoder does not emit an IDR within this window, resume feeding P-frames
-/// while continuing periodic background keyframe requests so video does not stay frozen.
-const POST_DROP_IDR_HOLD: Duration = Duration::from_millis(POST_DROP_KEYFRAME_HOLD_MS);
-/// Cadence for background keyframe requests after resuming P-frames without a recovery IDR.
-const RESUMED_BACKGROUND_IREQ_INTERVAL: Duration = Duration::from_millis(2000);
-
-struct RxTrackBridge {
-    generation: u32,
-    sequence: u64,
-    started_keyframe: bool,
-    pending_gap_after_replay: bool,
-    drop_hold_since: Option<Instant>,
-    awaiting_idr_after_resume: bool,
-    last_background_ireq: Option<Instant>,
-    source_codec: Option<VideoCodec>,
-    cached_codec_config: Option<Vec<u8>>,
-    decoder_initialized: bool,
-    rotation: VideoRotation,
-    transcoder: Option<VideoTranscoder>,
-    transcoder_started_at: Option<Instant>,
-    /// Picture size the running transcoder started with.
-    transcoder_size: Option<(u32, u32)>,
-    /// When the transcoder was last started again for a picture size.
-    last_size_restart: Option<Instant>,
-    pending_meta: VecDeque<(u64, VideoRotation)>,
-    frames_pushed_since_output: u32,
-    last_timestamp_us: u64,
-}
-
-impl RxTrackBridge {
-    fn new(generation: u32) -> Self {
-        Self {
-            generation,
-            sequence: 0,
-            started_keyframe: false,
-            pending_gap_after_replay: false,
-            drop_hold_since: None,
-            awaiting_idr_after_resume: false,
-            last_background_ireq: None,
-            source_codec: None,
-            cached_codec_config: None,
-            decoder_initialized: false,
-            rotation: VideoRotation::Deg0,
-            transcoder: None,
-            transcoder_started_at: None,
-            transcoder_size: None,
-            last_size_restart: None,
-            pending_meta: VecDeque::with_capacity(16),
-            frames_pushed_since_output: 0,
-            last_timestamp_us: 0,
-        }
-    }
-
-    fn reset_transcoder(&mut self) {
-        self.transcoder = None;
-        self.transcoder_started_at = None;
-        self.transcoder_size = None;
-        self.pending_meta.clear();
-        self.started_keyframe = false;
-        self.decoder_initialized = false;
-        self.pending_gap_after_replay = false;
-        self.drop_hold_since = None;
-        self.awaiting_idr_after_resume = false;
-        self.last_background_ireq = None;
-        self.frames_pushed_since_output = 0;
-    }
-
-    /// Record that the transcoder starts with the access unit `first`.
-    fn note_transcoder_start(&mut self, codec: VideoCodec, first: &[u8], now: Instant) {
-        self.transcoder_started_at = Some(now);
-        self.transcoder_size = sequence_picture_size(codec, first);
-    }
-
-    /// Start the transcoder again when the keyframe `frame` has a picture it would show at the
-    /// wrong size. The keyframe carries its parameter sets, so the new one starts with it.
-    ///
-    /// Returns `false` when the last such restart is too recent, so the caller can ask for
-    /// another keyframe.
-    fn restart_for_picture_size(
-        &mut self,
-        codec: VideoCodec,
-        frame: &ReassembledVideoFrame,
-        now: Instant,
-    ) -> bool {
-        if !frame.is_keyframe || !frame.has_codec_config {
-            return true;
-        }
-        let Some(shown) = self.transcoder_size else {
-            return true;
-        };
-        if !sequence_picture_size(codec, &frame.payload)
-            .is_some_and(|new| needs_new_decoder(shown, new))
-        {
-            return true;
-        }
-        if self
-            .last_size_restart
-            .is_some_and(|last| now.saturating_duration_since(last) < MIN_RX_SIZE_RESTART_INTERVAL)
-        {
-            return false;
-        }
-        self.reset_transcoder();
-        self.last_size_restart = Some(now);
-        true
-    }
-}
-
-fn should_reset_stalled_transcoder(
-    frames_pushed: u32,
-    started_at: Option<Instant>,
-    now: Instant,
-) -> bool {
-    frames_pushed >= MAX_STALLED_RX_TRANSCODE_FRAMES
-        && started_at.is_some_and(|started| {
-            now.saturating_duration_since(started) >= MIN_RX_TRANSCODE_STALL_ELAPSED
-        })
-}
-
-/// Extract codec parameter-set NALUs (`VPS`/`SPS`/`PPS` for H.265, `SPS`/`PPS` for H.264)
-/// from an Annex-B access unit so later IDR keyframes without inline headers can still
-/// initialize the FFmpeg decoder.
-fn extract_codec_config_nalus(codec: VideoCodec, annexb: &[u8]) -> Option<Vec<u8>> {
-    extract_nalus(annexb, |header| match codec {
-        VideoCodec::H265 => matches!((header >> 1) & 0x3f, 32..=34),
-        VideoCodec::H264 => matches!(header & 0x1f, 7 | 8),
-        VideoCodec::Jpeg => false,
-    })
-}
-
-/// Coded picture size `(width, height)` in the first sequence parameter set of an access unit.
-/// Cropping is not applied.
-fn sequence_picture_size(codec: VideoCodec, annexb: &[u8]) -> Option<(u32, u32)> {
-    let nalus = extract_nalus(annexb, |header| match codec {
-        VideoCodec::H265 => (header >> 1) & 0x3f == 33,
-        VideoCodec::H264 => header & 0x1f == 7,
-        VideoCodec::Jpeg => false,
-    })?;
-    let start = nalus.iter().position(|&byte| byte == 1)? + 1;
-    let mut bits = SequenceBits::new(nalus.get(start..)?);
-    match codec {
-        VideoCodec::H264 => {
-            bits.skip(8)?; // NAL header
-            let profile = bits.read(8)?;
-            bits.skip(16)?; // constraint flags and level
-            bits.ue()?;
-            if matches!(
-                profile,
-                100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135
-            ) {
-                if bits.ue()? == 3 {
-                    bits.skip(1)?;
-                }
-                bits.ue()?;
-                bits.ue()?;
-                bits.skip(1)?;
-                if bits.read(1)? == 1 {
-                    return None; // scaling lists
-                }
-            }
-            bits.ue()?;
-            match bits.ue()? {
-                0 => {
-                    bits.ue()?;
-                }
-                1 => return None,
-                _ => {}
-            }
-            bits.ue()?;
-            bits.skip(1)?;
-            let width = bits.ue()?.checked_add(1)?.checked_mul(16)?;
-            let height = bits.ue()?.checked_add(1)?.checked_mul(16)?;
-            let frames_only = bits.read(1)?;
-            Some((width, height.checked_mul(2 - frames_only)?))
-        }
-        VideoCodec::H265 => {
-            bits.skip(16 + 4)?; // NAL header and VPS id
-            let sub_layers = bits.read(3)?;
-            if sub_layers != 0 {
-                return None;
-            }
-            bits.skip(1 + 88 + 8)?; // nesting flag, general profile and level
-            bits.ue()?;
-            if bits.ue()? == 3 {
-                bits.skip(1)?;
-            }
-            Some((bits.ue()?, bits.ue()?))
-        }
-        VideoCodec::Jpeg => None,
-    }
-}
-
-/// Reads a parameter set's bits without its emulation prevention bytes.
-struct SequenceBits {
-    bytes: Vec<u8>,
-    position: usize,
-}
-
-impl SequenceBits {
-    fn new(nalu: &[u8]) -> Self {
-        let mut bytes = Vec::with_capacity(nalu.len());
-        let mut zeros = 0;
-        for &byte in nalu {
-            if zeros >= 2 && byte == 3 {
-                zeros = 0;
-                continue;
-            }
-            bytes.push(byte);
-            zeros = if byte == 0 { zeros + 1 } else { 0 };
-        }
-        Self { bytes, position: 0 }
-    }
-
-    fn skip(&mut self, count: usize) -> Option<()> {
-        self.position += count;
-        (self.position <= self.bytes.len() * 8).then_some(())
-    }
-
-    /// `count` bits, at most 31.
-    fn read(&mut self, count: u32) -> Option<u32> {
-        let mut value = 0;
-        for _ in 0..count {
-            let byte = *self.bytes.get(self.position / 8)?;
-            value = (value << 1) | u32::from((byte >> (7 - self.position % 8)) & 1);
-            self.position += 1;
-        }
-        Some(value)
-    }
-
-    fn ue(&mut self) -> Option<u32> {
-        let mut zeros = 0;
-        while self.read(1)? == 0 {
-            zeros += 1;
-            if zeros > 24 {
-                return None;
-            }
-        }
-        Some((1 << zeros) - 1 + self.read(zeros)?)
-    }
-}
-
-/// Shortest time between two decoder restarts for a new picture size.
-const MIN_RX_SIZE_RESTART_INTERVAL: Duration = Duration::from_secs(1);
-
-/// Whether a decoder whose output has size `shown` has to be started again to show pictures of
-/// size `new`. FFmpeg scales its output to the first picture size, which loses detail when the
-/// picture grows and distorts it when it turns. A smaller picture that isn't turned keeps the
-/// decoder, so a sender that changes between two sizes doesn't restart it each time.
-fn needs_new_decoder(shown: (u32, u32), new: (u32, u32)) -> bool {
-    new.0 > shown.0 || new.1 > shown.1 || (new.0 > new.1) != (shown.0 > shown.1)
-}
-
-/// Extract the NALUs whose first header byte `wanted` accepts, with their start codes.
-fn extract_nalus(annexb: &[u8], wanted: impl Fn(u8) -> bool) -> Option<Vec<u8>> {
-    let mut starts = Vec::new();
-    let mut i = 0usize;
-    while i + 3 <= annexb.len() {
-        if annexb[i] == 0 && annexb[i + 1] == 0 {
-            if annexb[i + 2] == 1 {
-                starts.push((i, 3usize));
-                i += 3;
-                continue;
-            }
-            if i + 4 < annexb.len() && annexb[i + 2] == 0 && annexb[i + 3] == 1 {
-                starts.push((i, 4usize));
-                i += 4;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    let mut out = Vec::new();
-    for idx in 0..starts.len() {
-        let (start, sc_len) = starts[idx];
-        let end = starts.get(idx + 1).map_or(annexb.len(), |&(next, _)| next);
-        if start + sc_len >= end {
-            continue;
-        }
-        if wanted(annexb[start + sc_len]) {
-            out.extend_from_slice(&annexb[start..end]);
-        }
-    }
-    (!out.is_empty()).then_some(out)
 }
 
 /// Received frames that may wait for the worker. Holds the 20 or so that the reassembler can pass
@@ -648,61 +360,6 @@ impl EarlyConferenceFrameCache {
     }
 }
 
-fn drain_rx_transcoder_output(
-    track_id: u32,
-    state: &mut RxTrackBridge,
-    target_format: CallVideoFormat,
-    first_frame_delivered: Option<&AtomicBool>,
-    sink: &BackendSink,
-    runtime: &tokio::runtime::Handle,
-) {
-    let generation = state.generation;
-    while let Some(encoded) = state
-        .transcoder
-        .as_mut()
-        .and_then(VideoTranscoder::try_recv)
-    {
-        state.frames_pushed_since_output = 0;
-        // When JPEG transcoding drops older intermediate frames in its latest-frame
-        // slot, align metadata to the newest pushed entry rather than lagging behind.
-        let (ts_us, rot) = if target_format.codec == CallVideoCodec::Jpeg {
-            let latest = state.pending_meta.back().copied();
-            state.pending_meta.clear();
-            latest.unwrap_or((state.last_timestamp_us, state.rotation))
-        } else {
-            state
-                .pending_meta
-                .pop_front()
-                .unwrap_or((state.last_timestamp_us, state.rotation))
-        };
-        let mut flags = video_rotation_flags(rot);
-        if encoded.is_keyframe {
-            flags |= FLAG_KEYFRAME;
-        }
-        if encoded.has_codec_config {
-            flags |= FLAG_CODEC_CONFIG;
-        }
-        let seq = state.sequence;
-        state.sequence = state.sequence.saturating_add(1);
-        if runtime
-            .block_on(sink.video_frame(
-                track_id,
-                generation,
-                target_format.codec,
-                flags,
-                seq,
-                ts_us,
-                &encoded.bytes,
-            ))
-            .is_ok()
-        {
-            if let Some(seen) = first_frame_delivered {
-                seen.store(true, Ordering::Release);
-            }
-        }
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn run_video_rx_worker(
     is_conference: bool,
@@ -715,6 +372,7 @@ fn run_video_rx_worker(
     runtime: tokio::runtime::Handle,
     stop: Arc<AtomicBool>,
 ) {
+    let trace = std::env::var("WX_CALL_VIDEO_TRACE").as_deref() == Ok("1");
     let mut tracks = BTreeMap::<u32, RxTrackBridge>::new();
     let mut early_conference_cache = EarlyConferenceFrameCache::new();
     if !is_conference {
@@ -766,6 +424,7 @@ fn run_video_rx_worker(
                             first_frame_delivered.as_deref(),
                             &sink,
                             &runtime,
+                            trace,
                         );
                         if let Some(state) = tracks.get_mut(&id) {
                             drain_rx_transcoder_output(
@@ -811,6 +470,7 @@ fn run_video_rx_worker(
                     first_frame_delivered.as_deref(),
                     &sink,
                     &runtime,
+                    trace,
                 );
                 // Drain a small burst of ready frames so the worker keeps pace with multi-stream arrivals.
                 for _ in 0..3 {
@@ -827,6 +487,7 @@ fn run_video_rx_worker(
                         first_frame_delivered.as_deref(),
                         &sink,
                         &runtime,
+                        trace,
                     );
                 }
             }
@@ -850,7 +511,7 @@ fn run_video_rx_worker(
                 state.transcoder_started_at,
                 Instant::now(),
             ) {
-                if std::env::var("WX_CALL_VIDEO_TRACE").as_deref() == Ok("1") {
+                if trace {
                     eprintln!(
                         "[wechat-call-video] rx transcoder reset track={track_id} stalled_pushes={}",
                         state.frames_pushed_since_output
@@ -861,339 +522,6 @@ fn run_video_rx_worker(
             }
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RxRecoveryDecision {
-    Pass,
-    Drop,
-    ResumeAfterHold,
-    PassWithBackgroundIReq,
-}
-
-/// Gate inter-frame P-frames before the first keyframe or after packet loss.
-///
-/// Before initial codec configuration arrives (`cached_codec_config.is_none()`), all
-/// P-frames are strictly dropped. Once a stream is initialized, a mid-stream drop holds
-/// P-frames for at most [`POST_DROP_IDR_HOLD`] waiting for a clean IDR; if the peer does
-/// not emit one in time, P-frames resume with periodic background keyframe requests until
-/// an IDR arrives.
-fn evaluate_rx_frame_recovery(
-    state: &mut RxTrackBridge,
-    is_keyframe: bool,
-    prior_frames_dropped: bool,
-    now: Instant,
-) -> RxRecoveryDecision {
-    if is_keyframe {
-        state.drop_hold_since = None;
-        state.awaiting_idr_after_resume = false;
-        state.last_background_ireq = None;
-        return RxRecoveryDecision::Pass;
-    }
-    if prior_frames_dropped {
-        if !state.decoder_initialized || state.cached_codec_config.is_none() {
-            state.started_keyframe = false;
-            state.drop_hold_since = None;
-            return RxRecoveryDecision::Drop;
-        }
-        if state.started_keyframe && !state.awaiting_idr_after_resume {
-            state.started_keyframe = false;
-            state.drop_hold_since = Some(now);
-            return RxRecoveryDecision::Drop;
-        }
-        if !state.started_keyframe {
-            state.drop_hold_since.get_or_insert(now);
-        }
-    }
-    if !state.started_keyframe {
-        if state.decoder_initialized && state.cached_codec_config.is_some() {
-            if let Some(since) = state.drop_hold_since {
-                if now.saturating_duration_since(since) >= POST_DROP_IDR_HOLD {
-                    state.started_keyframe = true;
-                    state.drop_hold_since = None;
-                    state.awaiting_idr_after_resume = true;
-                    state.last_background_ireq = Some(now);
-                    return RxRecoveryDecision::ResumeAfterHold;
-                }
-            }
-        }
-        return RxRecoveryDecision::Drop;
-    }
-    if state.awaiting_idr_after_resume
-        && state
-            .last_background_ireq
-            .is_none_or(|t| now.saturating_duration_since(t) >= RESUMED_BACKGROUND_IREQ_INTERVAL)
-    {
-        state.last_background_ireq = Some(now);
-        return RxRecoveryDecision::PassWithBackgroundIReq;
-    }
-    RxRecoveryDecision::Pass
-}
-
-enum RxFramePrep {
-    DropRequestKeyframe {
-        missing_initial_config: bool,
-    },
-    Deliver {
-        prepended: Option<Vec<u8>>,
-        has_codec_config: bool,
-        request_background_keyframe: bool,
-        resumed_after_hold: bool,
-    },
-}
-
-fn prepare_rx_video_frame_at(
-    state: &mut RxTrackBridge,
-    src_codec: VideoCodec,
-    is_passthrough: bool,
-    frame: &ReassembledVideoFrame,
-    now: Instant,
-) -> RxFramePrep {
-    if frame.has_codec_config {
-        if let Some(params) = extract_codec_config_nalus(src_codec, &frame.payload) {
-            state.cached_codec_config = Some(params);
-        }
-    }
-    let recovery =
-        evaluate_rx_frame_recovery(state, frame.is_keyframe, frame.prior_frames_dropped, now);
-    let (request_background_keyframe, resumed_after_hold) = match recovery {
-        RxRecoveryDecision::Drop => {
-            return RxFramePrep::DropRequestKeyframe {
-                missing_initial_config: false,
-            };
-        }
-        RxRecoveryDecision::ResumeAfterHold => (true, true),
-        RxRecoveryDecision::PassWithBackgroundIReq => (true, false),
-        RxRecoveryDecision::Pass => (false, false),
-    };
-    let mut prepended: Option<Vec<u8>> = None;
-    let mut has_codec_config = frame.has_codec_config;
-    if !state.started_keyframe || (is_passthrough && frame.is_keyframe) {
-        if !frame.has_codec_config {
-            if let Some(params) = state.cached_codec_config.as_deref() {
-                let mut combined = Vec::with_capacity(params.len() + frame.payload.len());
-                combined.extend_from_slice(params);
-                combined.extend_from_slice(&frame.payload);
-                prepended = Some(combined);
-                has_codec_config = true;
-            } else if !state.started_keyframe {
-                return RxFramePrep::DropRequestKeyframe {
-                    missing_initial_config: true,
-                };
-            }
-        }
-        state.started_keyframe = true;
-        state.decoder_initialized = true;
-    }
-    RxFramePrep::Deliver {
-        prepended,
-        has_codec_config,
-        request_background_keyframe,
-        resumed_after_hold,
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-#[expect(clippy::too_many_lines)]
-fn process_rx_video_frame(
-    is_conference: bool,
-    target_format: CallVideoFormat,
-    mut frame: ReassembledVideoFrame,
-    tracks: &mut BTreeMap<u32, RxTrackBridge>,
-    early_conference_cache: &mut EarlyConferenceFrameCache,
-    self_keyframe_tx: &SyncSender<u32>,
-    first_frame_delivered: Option<&AtomicBool>,
-    sink: &BackendSink,
-    runtime: &tokio::runtime::Handle,
-) {
-    let Some(wire_call_codec) = wire_to_call_codec(frame.codec) else {
-        // Proprietary codec (e.g. Vcodec1): ignore without breaking the call.
-        if std::env::var("WX_CALL_VIDEO_TRACE").as_deref() == Ok("1") {
-            eprintln!(
-                "[wechat-call-video] rx unsupported wire codec={:?} member={} stream={}",
-                frame.codec, frame.member_id, frame.stream_id
-            );
-        }
-        return;
-    };
-    let track_id = if !is_conference {
-        VIDEO_RECEIVE_TRACK_BASE
-    } else {
-        VIDEO_RECEIVE_TRACK_BASE + u32::from(frame.member_id)
-    };
-    let Some(state) = tracks.get_mut(&track_id) else {
-        if is_conference {
-            early_conference_cache.push(track_id, frame);
-        }
-        return;
-    };
-    if state.pending_gap_after_replay {
-        state.pending_gap_after_replay = false;
-        if !frame.is_keyframe {
-            frame.prior_frames_dropped = true;
-        }
-    }
-    let generation = state.generation;
-    let timestamp_us = u64::from(frame.timestamp_ms) * 1_000;
-    let rotation = VideoRotation::from_wire(frame.orientation, is_conference);
-    state.last_timestamp_us = timestamp_us;
-
-    let src_codec = to_video_codec(wire_call_codec);
-    let dst_codec = to_video_codec(target_format.codec);
-    if state.source_codec != Some(src_codec) {
-        if std::env::var("WX_CALL_VIDEO_TRACE").as_deref() == Ok("1") {
-            eprintln!(
-                "[wechat-call-video] rx stream codec={:?} target={:?} orient={} rot={}deg kf={} cfg={}",
-                src_codec,
-                dst_codec,
-                frame.orientation,
-                rotation.degrees(),
-                frame.is_keyframe,
-                frame.has_codec_config
-            );
-        }
-        state.reset_transcoder();
-        state.cached_codec_config = None;
-        state.source_codec = Some(src_codec);
-    } else if state.rotation != rotation
-        && std::env::var("WX_CALL_VIDEO_TRACE").as_deref() == Ok("1")
-    {
-        eprintln!(
-            "[wechat-call-video] rx rotation change orient={} rot={}deg (no decoder restart)",
-            frame.orientation,
-            rotation.degrees()
-        );
-    }
-    state.rotation = rotation;
-    let is_passthrough = wire_call_codec == target_format.codec;
-    if !state.restart_for_picture_size(src_codec, &frame, Instant::now()) {
-        let _ = self_keyframe_tx.try_send(track_id);
-    }
-    let was_started = state.started_keyframe;
-    let (prepended, effective_has_codec_config) = match prepare_rx_video_frame_at(
-        state,
-        src_codec,
-        is_passthrough,
-        &frame,
-        Instant::now(),
-    ) {
-        RxFramePrep::DropRequestKeyframe {
-            missing_initial_config,
-        } => {
-            if std::env::var("WX_CALL_VIDEO_TRACE").as_deref() == Ok("1") {
-                if missing_initial_config {
-                    eprintln!(
-                            "[wechat-call-video] rx dropping initial IDR without codec config track={track_id} codec={:?}; requesting IDR",
-                            src_codec
-                        );
-                } else if frame.prior_frames_dropped {
-                    eprintln!(
-                            "[wechat-call-video] rx holding P-frames after drop on track={track_id}; requesting IDR"
-                        );
-                }
-            }
-            let _ = self_keyframe_tx.try_send(track_id);
-            return;
-        }
-        RxFramePrep::Deliver {
-            prepended,
-            has_codec_config,
-            request_background_keyframe,
-            resumed_after_hold,
-        } => {
-            if resumed_after_hold && std::env::var("WX_CALL_VIDEO_TRACE").as_deref() == Ok("1") {
-                eprintln!(
-                    "[wechat-call-video] rx resuming P-frames after {}ms IDR hold on track={track_id} fidx={}; continuing background IDR requests",
-                    POST_DROP_IDR_HOLD.as_millis(),
-                    frame.frame_index
-                );
-            }
-            if request_background_keyframe {
-                let _ = self_keyframe_tx.try_send(track_id);
-            }
-            (prepended, has_codec_config)
-        }
-    };
-
-    let push_bytes = prepended.as_deref().unwrap_or(&frame.payload);
-    if is_passthrough {
-        let mut flags = video_rotation_flags(rotation);
-        if frame.is_keyframe {
-            flags |= FLAG_KEYFRAME;
-        }
-        if effective_has_codec_config {
-            flags |= FLAG_CODEC_CONFIG;
-        }
-        let seq = state.sequence;
-        state.sequence = state.sequence.saturating_add(1);
-        if runtime
-            .block_on(sink.video_frame(
-                track_id,
-                generation,
-                target_format.codec,
-                flags,
-                seq,
-                timestamp_us,
-                push_bytes,
-            ))
-            .is_ok()
-        {
-            if let Some(seen) = first_frame_delivered {
-                seen.store(true, Ordering::Release);
-            }
-        } else if !was_started {
-            state.started_keyframe = false;
-            state.decoder_initialized = false;
-            let _ = self_keyframe_tx.try_send(track_id);
-        }
-        return;
-    }
-
-    // Transcoded receive path: keep the H.265/H.264 decoder running continuously at Deg0
-    // across orientation changes and convey display rotation in WXCM flags so rotating a
-    // mobile device never kills the decoder or drops P-frames waiting for an IDR keyframe.
-    if state.transcoder.is_none() {
-        match VideoTranscoder::start(TranscodeConfig {
-            from: src_codec,
-            to: dst_codec,
-            width: target_format.max_width,
-            height: target_format.max_height,
-            fps: target_format.max_fps,
-            bitrate_kbps: target_format.bitrate_kbps.unwrap_or(500),
-            rotation: VideoRotation::Deg0,
-        }) {
-            Ok(transcoder) => {
-                state.transcoder = Some(transcoder);
-                state.note_transcoder_start(src_codec, push_bytes, Instant::now());
-            }
-            Err(error) => {
-                if std::env::var("WX_CALL_VIDEO_TRACE").as_deref() == Ok("1") {
-                    eprintln!(
-                        "[wechat-call-video] rx transcoder start failed track={track_id}: {error:#}"
-                    );
-                }
-                state.started_keyframe = false;
-                state.decoder_initialized = false;
-                return;
-            }
-        }
-    }
-    let Some(transcoder) = state.transcoder.as_mut() else {
-        return;
-    };
-    if let Err(error) = transcoder.push(push_bytes) {
-        if std::env::var("WX_CALL_VIDEO_TRACE").as_deref() == Ok("1") {
-            eprintln!("[wechat-call-video] rx transcoder push failed track={track_id}: {error:#}");
-        }
-        state.reset_transcoder();
-        let _ = self_keyframe_tx.try_send(track_id);
-        return;
-    }
-    state.frames_pushed_since_output = state.frames_pushed_since_output.saturating_add(1);
-    if state.pending_meta.len() >= 16 {
-        state.pending_meta.pop_front();
-    }
-    state.pending_meta.push_back((timestamp_us, rotation));
 }
 
 /// Compute the clockwise rotation the outbound transcoder must apply so wire

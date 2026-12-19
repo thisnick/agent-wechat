@@ -117,6 +117,12 @@ A conference has one receive track per participant, with a `participantId` that
 links it to the roster. Tracks come and go through `track.added` and
 `track.removed` on both sockets. Apply those events in order to the binary frames.
 
+Each video track's `maxWidth` and `maxHeight` are orientation-independent long
+and short edge ceilings. On a `passthrough` receive track, incoming frames that
+fit within those edge limits pass through unchanged; frames that exceed them
+(or whose SPS dimensions cannot be parsed) are downscaled to fit while keeping
+the `WXCM` rotation flags, or dropped if re-encoding is unavailable.
+
 To ask the remote sender for a fresh keyframe, for example after your decoder
 resets, send this on the media socket:
 

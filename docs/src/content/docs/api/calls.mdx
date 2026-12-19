@@ -76,13 +76,16 @@ use the limits the daemon advertises in `hello`.
 1. Include both dimensions in the `video` object of `call.ready`. For 720p, use
    `"maxWidth": 1280, "maxHeight": 720, "maxFps": 15`. For 1080p, use
    `1920` and `1080`. Keep the codec lists your client supports.
-2. Check the video send track in [the media session](/api/call-media/) and
-   encode within its limits. For portrait video, the longer edge can run
-   vertically after rotation.
+2. Check the video tracks in [the media session](/api/call-media/) and encode
+   within your send track's limits. `maxWidth` and `maxHeight` are
+   orientation-independent long and short edge ceilings, so rotated portrait
+   frames may swap coded width and height.
 
-Omitting either dimension limits the send track to 640×480 at 15 fps. Receive tracks and group calls keep their existing limits.
-The negotiated dimensions are ceilings. The other device may display
-a smaller picture.
+Including both dimensions applies up to 1920×1080 at 15 fps to direct send
+tracks and direct compressed (`h265` and `h264`) receive tracks. Omitting either
+dimension limits both to 640×480 at 15 fps. `jpeg` receive tracks and group
+calls stay capped at 640×480 at 15 fps. The negotiated dimensions are ceilings;
+the other device may send or display a smaller picture.
 
 ## Place, answer and end a call
 

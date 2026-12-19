@@ -115,7 +115,9 @@ pub enum CallVideoCodec {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CallVideoMode {
-    /// Annex-B frames are passed straight through without re-encoding.
+    /// Annex-B frames matching WeChat's active wire codec are passed straight through when they fit
+    /// the track's bounds; receive tracks downscale (or drop when re-encoding is unavailable)
+    /// incoming frames that exceed those bounds.
     Passthrough,
     /// The daemon transcodes between the client codec and WeChat's active wire codec.
     Transcoded,
@@ -131,11 +133,11 @@ pub struct CallVideoCapabilities {
     /// Video codecs deliverable to a receiving client, in preference order.
     #[serde(default)]
     pub receive_codecs: Vec<CallVideoCodec>,
-    /// Maximum frame width in pixels. Omitted when no cap is specified.
+    /// Maximum frame width in pixels (long/short edge bound paired with `maxHeight`). Omitted when no cap is specified.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub max_width: Option<u16>,
-    /// Maximum frame height in pixels. Omitted when no cap is specified.
+    /// Maximum frame height in pixels (long/short edge bound paired with `maxWidth`). Omitted when no cap is specified.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub max_height: Option<u16>,
@@ -153,9 +155,9 @@ pub struct CallVideoFormat {
     pub codec: CallVideoCodec,
     /// Whether this track passes wire frames straight through or transcodes them.
     pub mode: CallVideoMode,
-    /// Maximum frame width in pixels for this track.
+    /// Maximum frame width in pixels for this track (long/short edge ceiling paired with `maxHeight`; rotated 90°/270° pictures may swap edges).
     pub max_width: u16,
-    /// Maximum frame height in pixels for this track.
+    /// Maximum frame height in pixels for this track (long/short edge ceiling paired with `maxWidth`; rotated 90°/270° pictures may swap edges).
     pub max_height: u16,
     /// Maximum frame rate in frames per second for this track.
     pub max_fps: u8,
