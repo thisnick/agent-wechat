@@ -20,6 +20,19 @@ const LIVE98_EXT_ARQ_RETRANSMIT: u8 = 4;
 /// Accepted ARQ retransmissions remembered for duplicate suppression.
 const MAX_ARQ_RETRANSMIT_HISTORY: usize = 512;
 
+/// Replay-ledger routing for an authenticated inbound Live packet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RxLedger {
+    /// Normal packet admitted only to `self.rx`.
+    MainOnly,
+    /// Main-ledger packet whose authenticated `(nonce_kind, payload[0])` could be
+    /// relabelled into the Live98 ARQ path, so its digest is also mirrored to `rx_arq`
+    /// to survive `VIDEO_WINDOW` eviction.
+    MainAndArq,
+    /// Live98 ARQ packet using the sender's separate ARQ counter (`rx_arq` only).
+    Arq,
+}
+
 const HEADER: usize = 19;
 const HEADER_LIVE98: usize = 21;
 const MIN_CIPHERTEXT: usize = 19;
@@ -165,8 +178,9 @@ pub struct Live96 {
     rx_high_seen: BTreeMap<u8, std::collections::BTreeSet<u32>>,
     rx_high_overflow: BTreeMap<u8, bool>,
     rx: BTreeMap<[u8; 8], Vec<[u8; 32]>>,
-    /// Recently accepted Live98 ARQ retransmissions as `(kind, ext_seq32, ciphertext digest)`.
-    /// Their sequence is the sender's separate ARQ counter, so they skip the video ledger.
+    /// Recently accepted Live98 ARQ packets (whose sequence is the sender's separate ARQ
+    /// counter, skipping the video ledger) and mirrored main-ledger `0x06`/`0x67` packets,
+    /// keyed as `(nonce_kind, ext_seq32, ciphertext digest)`.
     rx_arq: std::collections::VecDeque<(u8, u32, [u8; 32])>,
     legacy_receive_nonce_reuse: bool,
     receive_nonce_reuses: BTreeMap<u8, u64>,
@@ -638,42 +652,80 @@ impl Live96 {
         // carry the sender's separate ARQ counter in bytes 15..18, so they use the
         // retransmission ledger. Any other payload with those unauthenticated extension
         // bytes falls through to the main sequence ledger so relabelling cannot bypass
-        // replay protection.
+        // replay protection. Main-ledger `0x67`/`0x06` packets are also mirrored to
+        // `rx_arq` on admission so relabelling them after `VIDEO_WINDOW` eviction cannot
+        // replay them through the ARQ ledger.
+        let arq_retransmit_payload = matches!(nonce_kind & 0xf0, 0x20 | 0x40)
+            && clear.get(2) == Some(&VIDEO_ARQ_RESPONSE_PREFIX);
+        let arq_nack_payload = (nonce_kind & 0xf0) == 0x20 && clear.get(2) == Some(&0x06);
         let arq_retransmit = magic == 0x98
             && ext_byte == LIVE98_EXT_ARQ_RETRANSMIT
             && matches!(kind & 0xf0, 0x20 | 0x40)
-            && clear.get(2) == Some(&VIDEO_ARQ_RESPONSE_PREFIX);
+            && arq_retransmit_payload;
         let arq_nack = magic == 0x98
             && ext_byte == LIVE98_EXT_ARQ_NACK
             && matches!(kind & 0xf0, 0x20 | 0x60)
-            && clear.get(2) == Some(&0x06);
-        if arq_retransmit || arq_nack {
-            if self
-                .rx_arq
-                .iter()
-                .any(|&(k, s, d)| k == kind && s == sequence32 && d == digest)
-            {
-                return Ok(None);
-            }
-            if self.rx_arq.len() >= MAX_ARQ_RETRANSMIT_HISTORY {
-                self.rx_arq.pop_front();
-            }
-            self.rx_arq.push_back((kind, sequence32, digest));
-            return Ok(Some(OpenedPayload {
-                packed_kind: kind,
-                sequence: sequence32 as u16,
-                sequence32,
-                extension_byte: ext_byte,
-                magic,
-                payload: Zeroizing::new(clear[2..].to_vec()),
-                epoch: current,
-                context: self.context,
-            }));
+            && arq_nack_payload;
+        let ledger = if arq_retransmit || arq_nack {
+            RxLedger::Arq
+        } else if arq_retransmit_payload || arq_nack_payload {
+            RxLedger::MainAndArq
+        } else {
+            RxLedger::MainOnly
+        };
+        if !self.admit_rx_packet(nonce, nonce_kind, sequence32, digest, ledger)? {
+            return Ok(None);
+        }
+        // RX connection ID is not assumed equal to the local TX connection ID.
+        Ok(Some(OpenedPayload {
+            packed_kind: kind,
+            sequence: sequence32 as u16,
+            sequence32,
+            extension_byte: ext_byte,
+            magic,
+            payload: Zeroizing::new(clear[2..].to_vec()),
+            epoch: current,
+            context: self.context,
+        }))
+    }
+
+    fn record_rx_arq(&mut self, nonce_kind: u8, sequence32: u32, digest: [u8; 32]) {
+        if self.rx_arq.len() >= MAX_ARQ_RETRANSMIT_HISTORY {
+            self.rx_arq.pop_front();
+        }
+        self.rx_arq.push_back((nonce_kind, sequence32, digest));
+    }
+
+    /// Admit an authenticated packet into either the Live98 ARQ ledger or the main
+    /// replay ledger. Exact `(nonce, digest)` duplicates are cross-checked across both
+    /// ledgers first so mutating unauthenticated header bytes (`kind`, `ext_byte`, or
+    /// `magic`) cannot replay an already-accepted packet or trigger a false nonce
+    /// conflict across ledgers.
+    fn admit_rx_packet(
+        &mut self,
+        nonce: [u8; 8],
+        nonce_kind: u8,
+        sequence32: u32,
+        digest: [u8; 32],
+        ledger: RxLedger,
+    ) -> Result<bool> {
+        if self
+            .rx
+            .get(&nonce)
+            .is_some_and(|previous| previous.contains(&digest))
+            || (ledger != RxLedger::MainOnly
+                && self
+                    .rx_arq
+                    .iter()
+                    .any(|&(k, s, d)| k == nonce_kind && s == sequence32 && d == digest))
+        {
+            return Ok(false);
+        }
+        if ledger == RxLedger::Arq {
+            self.record_rx_arq(nonce_kind, sequence32, digest);
+            return Ok(true);
         }
         if let Some(previous) = self.rx.get(&nonce) {
-            if previous.contains(&digest) {
-                return Ok(None);
-            }
             if !self.legacy_receive_nonce_reuse {
                 self.close();
                 bail!(LiveMediaError::NonceConflict);
@@ -681,7 +733,7 @@ impl Live96 {
             let count = self.receive_nonce_reuses.entry(nonce_kind).or_default();
             *count = count.saturating_add(1);
             if previous.len() >= MAX_NONCE_VARIANTS {
-                return Ok(None);
+                return Ok(false);
             }
         }
         let (own_next, first_tx) = match nonce_kind & 0xf0 {
@@ -729,7 +781,7 @@ impl Live96 {
             .get(&nonce_kind)
             .is_some_and(|high| sequence32 < *high && *high - sequence32 >= window)
         {
-            return Ok(None);
+            return Ok(false);
         }
         let high = self.rx_highest.entry(nonce_kind).or_insert(sequence32);
         *high = (*high).max(sequence32);
@@ -742,17 +794,10 @@ impl Live96 {
             k != nonce_kind || s >= minimum
         });
         self.rx.entry(nonce).or_default().push(digest);
-        // RX connection ID is not assumed equal to the local TX connection ID.
-        Ok(Some(OpenedPayload {
-            packed_kind: kind,
-            sequence: sequence32 as u16,
-            sequence32,
-            extension_byte: ext_byte,
-            magic,
-            payload: Zeroizing::new(clear[2..].to_vec()),
-            epoch: current,
-            context: self.context,
-        }))
+        if ledger == RxLedger::MainAndArq {
+            self.record_rx_arq(nonce_kind, sequence32, digest);
+        }
+        Ok(true)
     }
     /// Send the initial `0x70` faking_type1 probe (`[8, 1, 18, 2, 8, 1]`) after
     /// relay check-in completes, matching official clients.
@@ -812,8 +857,11 @@ impl Live96 {
         self.tx_scope = None;
         self.closed = true;
         self.rx.clear();
+        self.rx_arq.clear();
         self.rx_highest.clear();
         self.rx_seen.clear();
+        self.rx_high_seen.clear();
+        self.rx_high_overflow.clear();
     }
 }
 
