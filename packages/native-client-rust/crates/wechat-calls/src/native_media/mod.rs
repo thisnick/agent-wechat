@@ -212,38 +212,62 @@ impl<T> TxAudioJitterBuffer<T> {
 /// reference chains and only skips ahead to a newer self-contained IDR keyframe.
 pub(crate) struct TxVideoQueue {
     buffered: VecDeque<DirectVideoTx>,
+    generation: u32,
+    dropped_tail: bool,
 }
 
 impl TxVideoQueue {
     pub(crate) fn new() -> Self {
         Self {
             buffered: VecDeque::with_capacity(16),
+            generation: 0,
+            dropped_tail: false,
         }
     }
 
     pub(crate) fn clear(&mut self) {
         self.buffered.clear();
+        self.dropped_tail = false;
     }
 
-    pub(crate) fn next_frame(
-        &mut self,
-        rx: &Receiver<DirectVideoTx>,
-        generation: u32,
-    ) -> Option<DirectVideoTx> {
-        self.buffered.retain(|frame| frame.generation == generation);
+    /// Drain `rx` for `generation`, skipping ahead on any keyframe.
+    /// Returns `true` when an overflow drop first breaks the trailing dependent chain.
+    pub(crate) fn drain(&mut self, rx: &Receiver<DirectVideoTx>, generation: u32) -> bool {
+        if self.generation != generation {
+            self.generation = generation;
+            self.buffered.clear();
+            self.dropped_tail = false;
+        }
+        let was_dropped = self.dropped_tail;
         while let Ok(frame) = rx.try_recv() {
             if frame.generation != generation {
                 continue;
             }
             if is_annexb_keyframe(frame.codec, &frame.annexb) {
                 self.buffered.clear();
-            } else if self.buffered.len() >= 16 {
-                // Keep buffered chain bounded until the next keyframe refreshes it.
+                self.dropped_tail = false;
+            } else if self.dropped_tail || self.buffered.len() >= 16 {
+                // Keep the buffered prefix intact and drop later P-frames until a keyframe.
+                self.dropped_tail = true;
                 continue;
             }
             self.buffered.push_back(frame);
         }
+        !was_dropped && self.dropped_tail
+    }
+
+    pub(crate) fn pop_next(&mut self) -> Option<DirectVideoTx> {
         self.buffered.pop_front()
+    }
+
+    pub(crate) fn drop_leading_non_keyframes(&mut self) {
+        while self
+            .buffered
+            .front()
+            .is_some_and(|frame| !is_annexb_keyframe(frame.codec, &frame.annexb))
+        {
+            self.buffered.pop_front();
+        }
     }
 }
 

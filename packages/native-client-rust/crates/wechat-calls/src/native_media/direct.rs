@@ -31,6 +31,9 @@ use wechat_protocol::calls::{
     },
     video_qos::KeyframeRequestReason,
 };
+#[cfg(test)]
+#[path = "direct_backpressure_tests.rs"]
+mod backpressure_tests;
 #[path = "direct_loop.rs"]
 mod media_loop;
 #[path = "direct_video_trace.rs"]
