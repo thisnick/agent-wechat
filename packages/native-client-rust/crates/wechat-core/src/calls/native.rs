@@ -2218,24 +2218,13 @@ fn send_datagram_generation(
                         {
                             return Ok(false);
                         }
-                        let written = match socket.send_to(packet, endpoint) {
-                            Ok(written) => written,
-                            Err(error)
-                                if (!audio.is_empty() || generation.is_some())
-                                    && error.kind() == std::io::ErrorKind::WouldBlock =>
-                            {
-                                worker
-                                    .metrics
-                                    .tx_backpressure
-                                    .fetch_add(1, Ordering::Relaxed);
-                                return Ok(false);
-                            }
-                            Err(error) => return Err(error.into()),
-                        };
-                        ensure!(
-                            written == packet.len(),
-                            "Call UDP submission outcome unknown"
-                        );
+                        if !admission::submitted(
+                            socket.send_to(packet, endpoint),
+                            packet.len(),
+                            &worker.metrics,
+                        )? {
+                            return Ok(false);
+                        }
                         if !audio.is_empty() {
                             worker
                                 .metrics

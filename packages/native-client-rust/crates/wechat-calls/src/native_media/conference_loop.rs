@@ -580,25 +580,27 @@ impl<H: ConferenceMediaHost> ConferenceLoop<'_, H> {
         let endpoint = self.selected.endpoint;
         let ready_at = link.ready_at;
         let socket = &link.socket;
-        link.video_tx.drain_and_pace(
+        let refresh = link.video_tx.drain_and_pace(
             video_rx_ch,
             host.video_generation(),
             now_ms,
             4,
             |_| {},
-            |pkt_gen, pkt| {
+            |pkt_gen, pkt, retry| {
                 if !host.current() || host.video_generation() != pkt_gen {
                     return Ok(VideoTxSendAction::StaleGeneration);
                 }
-                match sender.seal_video(ready_at.elapsed(), 1, true, pkt) {
-                    Ok(datagram) => {
-                        let _ = host.submit(socket, endpoint, &datagram, &[])?;
-                        Ok(VideoTxSendAction::Sent)
-                    }
-                    Err(_) => Ok(VideoTxSendAction::SequenceExhausted),
-                }
+                VideoTxSendAction::submit(
+                    retry,
+                    || sender.seal_video(ready_at.elapsed(), 1, true, pkt),
+                    |datagram| host.submit(socket, endpoint, datagram, &[]),
+                )
             },
-        )
+        )?;
+        if refresh {
+            host.on_peer_keyframe_requested();
+        }
+        Ok(())
     }
 
     /// Receive up to 64 ready datagrams; `true` when none was waiting.

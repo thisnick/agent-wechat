@@ -482,29 +482,30 @@ impl<H: DirectMediaHost> DirectLoop<'_, H> {
             }
             if let Some(video_rx_ch) = self.video {
                 // Pace multi-packet keyframes across loop ticks to avoid UDP micro-burst loss.
-                self.video_tx.drain_and_pace(
+                let refresh = self.video_tx.drain_and_pace(
                     video_rx_ch,
                     self.host.video_generation(),
                     now_ms,
                     4,
                     |bytes| self.video_rx.observe_tx_frame(bytes),
-                    |pkt_gen, pkt| {
+                    |pkt_gen, pkt, retry| {
                         if !self.host.current() || self.host.video_generation() != pkt_gen {
                             return Ok(VideoTxSendAction::StaleGeneration);
                         }
                         let sent_ms = elapsed_ms(self.started);
-                        match self.channel.seal_video(self.epoch, sent_ms, 1, true, pkt) {
-                            Ok(datagram) => {
-                                let _ =
-                                    self.host
-                                        .submit(self.socket, self.endpoint, &datagram, &[])?;
-                                self.video_arq_cache.record_sent(pkt, sent_ms);
-                                Ok(VideoTxSendAction::Sent)
-                            }
-                            Err(_) => Ok(VideoTxSendAction::SequenceExhausted),
-                        }
+                        submit_video(
+                            &mut self.video_arq_cache,
+                            pkt,
+                            sent_ms,
+                            retry,
+                            || self.channel.seal_video(self.epoch, sent_ms, 1, true, pkt),
+                            |datagram| self.host.submit(self.socket, self.endpoint, datagram, &[]),
+                        )
                     },
                 )?;
+                if refresh {
+                    self.host.on_peer_keyframe_requested();
+                }
             }
         }
         Ok(())
@@ -815,10 +816,82 @@ fn closed_channel(error: &anyhow::Error) -> bool {
         .is_some_and(|cause| cause.closes_channel())
 }
 
+// A retransmission request must not bypass a blocked original send.
+fn submit_video(
+    cache: &mut VideoArqSendCache,
+    packet: &[u8],
+    now_ms: u64,
+    retry: Option<Vec<u8>>,
+    seal: impl FnOnce() -> Result<Vec<u8>>,
+    send: impl FnOnce(&[u8]) -> Result<bool>,
+) -> Result<VideoTxSendAction> {
+    let action = VideoTxSendAction::submit(retry, seal, send)?;
+    if matches!(action, VideoTxSendAction::Sent) {
+        cache.record_sent(packet, now_ms);
+    }
+    Ok(action)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::closed_channel;
+    use super::*;
     use wechat_protocol::calls::audio_packet::LiveMediaError::*;
+
+    #[test]
+    fn video_retry_becomes_retransmittable_only_after_submission() {
+        use wechat_protocol::calls::video_packet::{parse_rsm_packet_header, VideoWireCodec};
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(DirectVideoTx {
+            generation: 1,
+            codec: VideoWireCodec::H264,
+            timestamp_ms: 10,
+            fps: 15,
+            kbps: 3500,
+            annexb: vec![0, 0, 0, 1, 0x65, 0x88, 1, 2],
+        })
+        .unwrap();
+        let mut pacer = VideoTxPacer::new(3, 1);
+        let mut cache = VideoArqSendCache::new();
+        let mut original = Vec::new();
+        for (now, submitted) in [(10, false), (20, true)] {
+            pacer
+                .drain_and_pace(
+                    &rx,
+                    1,
+                    now,
+                    1,
+                    |_| {},
+                    |_, packet, retry| {
+                        submit_video(
+                            &mut cache,
+                            packet,
+                            now,
+                            retry,
+                            || {
+                                assert!(original.is_empty());
+                                original = packet.to_vec();
+                                Ok(vec![42])
+                            },
+                            |datagram| {
+                                assert_eq!(datagram, [42]);
+                                Ok(submitted)
+                            },
+                        )
+                    },
+                )
+                .unwrap();
+            let seq = parse_rsm_packet_header(&original).unwrap().pkg_seq.unwrap();
+            let nack = parse_video_nack(&encode_video_nack(1, 0, 1, &[(seq, seq.wrapping_add(1))]))
+                .unwrap();
+            let replies = cache.answer(&nack, 1, now);
+            if submitted {
+                assert_eq!(replies.len(), 1);
+                assert_eq!(&replies[0][1..], original);
+            } else {
+                assert!(replies.is_empty());
+            }
+        }
+    }
 
     #[test]
     fn only_causes_that_closed_the_channel_end_the_loop() {

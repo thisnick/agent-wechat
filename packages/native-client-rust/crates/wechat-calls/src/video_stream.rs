@@ -402,19 +402,44 @@ impl VideoStreamReceiver {
 
 /// Outcome returned by the host transmit callback passed to [`VideoTxPacer::drain_and_pace`].
 pub(crate) enum VideoTxSendAction {
-    /// Packet was sealed and submitted (or skipped without aborting video).
     Sent,
+    /// Retain the exact unsent datagram for the next media loop pass.
+    Blocked(Vec<u8>),
     /// Video generation or call authority changed; clear pending packets for the old generation.
     StaleGeneration,
     /// 16-bit video sequence space was exhausted; stop outbound video cleanly without aborting audio.
     SequenceExhausted,
 }
 
+impl VideoTxSendAction {
+    pub(crate) fn submit(
+        retry: Option<Vec<u8>>,
+        packet: impl FnOnce() -> Result<Vec<u8>>,
+        send: impl FnOnce(&[u8]) -> Result<bool>,
+    ) -> Result<Self> {
+        let datagram = match retry.map(Ok).unwrap_or_else(packet) {
+            Ok(bytes) => bytes,
+            Err(_) => return Ok(Self::SequenceExhausted),
+        };
+        if send(&datagram)? {
+            Ok(Self::Sent)
+        } else {
+            Ok(Self::Blocked(datagram))
+        }
+    }
+}
+
+// Match the video bridge's one-second frame age budget.
+const MAX_STALLED_FRAME_MS: u64 = 1_000;
+
 /// Shared outbound video packetizer, orientation metadata scheduler and burst pacer.
 pub(crate) struct VideoTxPacer {
     packetizer: RsmVideoPacketizer,
     queue: TxVideoQueue,
     pending_packets: VecDeque<(u32, Vec<u8>)>,
+    retry: Option<Vec<u8>>,
+    frame_started_ms: u64,
+    awaiting_keyframe: bool,
     exhausted: bool,
     last_vf_tx_ms: Option<u64>,
 }
@@ -429,6 +454,9 @@ impl VideoTxPacer {
             packetizer: RsmVideoPacketizer::new(own_member, stream_id).with_orientation(1),
             queue: TxVideoQueue::new(),
             pending_packets: VecDeque::new(),
+            retry: None,
+            frame_started_ms: 0,
+            awaiting_keyframe: false,
             exhausted: false,
             last_vf_tx_ms: None,
         }
@@ -440,6 +468,7 @@ impl VideoTxPacer {
     }
 
     /// Drain at most one next outbound frame when idle and transmit up to `max_burst` packets.
+    /// Returns true when the sender needs a new keyframe after persistent backpressure.
     pub(crate) fn drain_and_pace(
         &mut self,
         rx: &Receiver<DirectVideoTx>,
@@ -447,18 +476,29 @@ impl VideoTxPacer {
         now_ms: u64,
         max_burst: usize,
         mut on_new_frame: impl FnMut(usize),
-        mut send_packet: impl FnMut(u32, &[u8]) -> Result<VideoTxSendAction>,
-    ) -> Result<()> {
+        mut send_packet: impl FnMut(u32, &[u8], Option<Vec<u8>>) -> Result<VideoTxSendAction>,
+    ) -> Result<bool> {
         if current_vgen == 0 || self.exhausted {
             self.queue.clear();
             self.pending_packets.clear();
+            self.retry = None;
+            self.awaiting_keyframe = false;
             self.last_vf_tx_ms = None;
-            return Ok(());
+            return Ok(false);
         }
         self.pending_packets
             .retain(|(gen_id, _)| *gen_id == current_vgen);
         if self.pending_packets.is_empty() {
+            self.retry = None;
             if let Some(frame) = self.queue.next_frame(rx, current_vgen) {
+                if self.awaiting_keyframe
+                    && !wechat_protocol::calls::video_packet::is_annexb_keyframe(
+                        frame.codec,
+                        &frame.annexb,
+                    )
+                {
+                    return Ok(false);
+                }
                 if let Ok(pkts) = self.packetizer.packetize(
                     frame.codec,
                     &frame.annexb,
@@ -466,6 +506,8 @@ impl VideoTxPacer {
                     frame.fps,
                     frame.kbps,
                 ) {
+                    self.awaiting_keyframe = false;
+                    self.frame_started_ms = now_ms;
                     on_new_frame(frame.annexb.len());
                     for pkt in pkts {
                         self.pending_packets.push_back((current_vgen, pkt));
@@ -486,12 +528,28 @@ impl VideoTxPacer {
                 }
             }
         }
+        if self.retry.is_some()
+            && now_ms.saturating_sub(self.frame_started_ms) >= MAX_STALLED_FRAME_MS
+        {
+            self.retry = None;
+            self.pending_packets.clear();
+            // Keep a waiting keyframe. The gate above skips dependent frames.
+            self.last_vf_tx_ms = None;
+            self.awaiting_keyframe = true;
+            return Ok(true);
+        }
         for _ in 0..max_burst {
-            let Some((pkt_gen, pkt)) = self.pending_packets.pop_front() else {
+            let Some((pkt_gen, pkt)) = self.pending_packets.front() else {
                 break;
             };
-            match send_packet(pkt_gen, &pkt)? {
-                VideoTxSendAction::Sent => {}
+            match send_packet(*pkt_gen, pkt, self.retry.take())? {
+                VideoTxSendAction::Sent => {
+                    self.pending_packets.pop_front();
+                }
+                VideoTxSendAction::Blocked(datagram) => {
+                    self.retry = Some(datagram);
+                    break;
+                }
                 VideoTxSendAction::StaleGeneration => {
                     self.pending_packets.clear();
                     break;
@@ -504,7 +562,7 @@ impl VideoTxPacer {
                 }
             }
         }
-        Ok(())
+        Ok(false)
     }
 }
 
@@ -816,7 +874,7 @@ mod tests {
                 100,
                 4,
                 |b| observed_bytes += b,
-                |_gen, pkt| {
+                |_gen, pkt, _| {
                     sent.push(pkt.to_vec());
                     Ok(VideoTxSendAction::Sent)
                 },
@@ -834,7 +892,7 @@ mod tests {
                 105,
                 8,
                 |_| {},
-                |_gen, pkt| {
+                |_gen, pkt, _| {
                     sent.push(pkt.to_vec());
                     Ok(VideoTxSendAction::Sent)
                 },
@@ -862,7 +920,7 @@ mod tests {
                 1100,
                 4,
                 |_| {},
-                |_gen, _pkt| Ok(VideoTxSendAction::SequenceExhausted),
+                |_gen, _pkt, _| Ok(VideoTxSendAction::SequenceExhausted),
             )
             .unwrap();
         assert!(!pacer.has_pending_packets());
@@ -883,7 +941,7 @@ mod tests {
                 1200,
                 4,
                 |_| {},
-                |_gen, _pkt| {
+                |_gen, _pkt, _| {
                     post_exhaust_calls += 1;
                     Ok(VideoTxSendAction::Sent)
                 },
@@ -892,3 +950,7 @@ mod tests {
         assert_eq!(post_exhaust_calls, 0);
     }
 }
+
+#[cfg(test)]
+#[path = "video_backpressure_tests.rs"]
+mod backpressure_tests;
