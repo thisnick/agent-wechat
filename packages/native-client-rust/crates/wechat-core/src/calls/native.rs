@@ -1991,10 +1991,10 @@ fn run_control(
         PersonalPhase::TerminalPending => admission::peer_left(&sink, session.peer_member_status()),
         _ => false,
     };
+    worker.media_stop.store(true, Ordering::Release);
     if control_result.is_ok() {
         let _ = runtime.block_on(sink.ending());
     }
-    worker.media_stop.store(true, Ordering::Release);
     let media_result = media_thread
         .join()
         .map_err(|_| anyhow::anyhow!("Call media worker failed"))?;
@@ -2191,25 +2191,23 @@ fn send_datagram_generation(
         .submission
         .submit(
             || {
-                ensure!(
-                    worker.current() && !worker.stop.load(Ordering::Acquire),
-                    "Call authority revoked before send"
-                );
-                Ok(
-                    generation.is_none_or(|next| worker.generation.load(Ordering::Acquire) == next)
-                        && audio.iter().all(|item| audio_current(worker, item)),
-                )
+                ensure!(worker.authorized(), "Call authority revoked before send");
+                Ok(!worker.media_stop.load(Ordering::Acquire)
+                    && !worker.stop.load(Ordering::Acquire)
+                    && generation
+                        .is_none_or(|next| worker.generation.load(Ordering::Acquire) == next)
+                    && audio.iter().all(|item| audio_current(worker, item)))
             },
             || {
                 worker
                     .lease
                     .with_current(|| {
-                        ensure!(
-                            worker.current() && !worker.stop.load(Ordering::Acquire),
-                            "Call authority revoked before send"
-                        );
-                        if generation
-                            .is_some_and(|next| worker.generation.load(Ordering::Acquire) != next)
+                        ensure!(worker.authorized(), "Call authority revoked before send");
+                        if worker.media_stop.load(Ordering::Acquire)
+                            || worker.stop.load(Ordering::Acquire)
+                            || generation.is_some_and(|next| {
+                                worker.generation.load(Ordering::Acquire) != next
+                            })
                             || !audio.iter().all(|item| audio_current(worker, item))
                         {
                             return Ok(false);

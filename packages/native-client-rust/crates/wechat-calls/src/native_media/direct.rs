@@ -11,7 +11,7 @@ use crate::{
     session::NegotiatedMedia,
     video_stream::{VideoStreamReceiver, VideoTxPacer, VideoTxSendAction},
 };
-use anyhow::{ensure, Result};
+use anyhow::{bail, ensure, Result};
 use std::{
     collections::VecDeque,
     net::UdpSocket,
@@ -110,7 +110,7 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
         },
     )?;
     channel.set_prefer_live98_tx(host.prefer_live98_tx());
-    let relay_qos = Live96::new_relay_qos(
+    let mut relay_qos = Live96::new_relay_qos(
         *selected.media_key,
         selected.room_key,
         selected.room_id,
@@ -127,10 +127,14 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
     // transmitting; actual decoded/heard audio remains a separate observation.
     host.connected()?;
     let probe = channel.seal_probe_init(epoch, clock())?;
-    ensure!(
-        host.submit(&socket, endpoint, &probe, &[])?,
-        "Call stopped during initial probe"
-    );
+    if !host.submit(&socket, endpoint, &probe, &[])? {
+        if !host.current() {
+            relay_qos.close();
+            channel.close();
+            return Ok(());
+        }
+        bail!("Call stopped during initial probe");
+    }
     let encoder_generation = host.generation();
     let pacer = FramePacer::new(format, started.elapsed());
     let connected_ms = clock();
@@ -1079,5 +1083,186 @@ mod tests {
         assert!(delivered[0].is_keyframe);
         assert!(delivered[0].has_codec_config);
         assert_eq!(delivered[0].payload, h264_idr);
+    }
+
+    fn spawn_checkin_only_relay(
+        room_id: u64,
+        room_key: u64,
+    ) -> (std::net::SocketAddr, thread::JoinHandle<()>) {
+        use wechat_protocol::{
+            calls::relay::{encrypt_checkin, frame_outer},
+            crypto, protobuf as p,
+        };
+        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let endpoint = server.local_addr().unwrap();
+        let checkin_key: [u8; 16] = crypto::md5(&room_key.to_le_bytes()).try_into().unwrap();
+        let handle = thread::spawn(move || {
+            let reply = |cmd: u64, body: &[u8]| -> Vec<u8> {
+                let public = p::message(&[p::uint(1, cmd), p::uint(2, 3), p::uint(3, 0)]).unwrap();
+                let header =
+                    p::message(&[p::bytes(1, &public), p::uint(2, room_id), p::uint(3, 10)])
+                        .unwrap();
+                let rand = vec![5; (8 - (body.len() + 10) % 8) % 8 + 3];
+                let cipher = encrypt_checkin(body, &checkin_key, &rand).unwrap();
+                frame_outer(
+                    &p::message(&[
+                        p::bytes(1, &header),
+                        p::uint(2, cipher.len() as u64),
+                        p::bytes(3, &cipher),
+                    ])
+                    .unwrap(),
+                )
+                .unwrap()
+            };
+            let mut buf = [0u8; 8198];
+            let (_n, src) = server.recv_from(&mut buf).unwrap();
+            let resp = p::message(&[
+                p::uint(1, 0),
+                p::uint(2, u64::from(u32::from_le_bytes([127, 0, 0, 1]))),
+                p::uint(3, u64::from(u32::from_le_bytes([127, 0, 0, 1]))),
+                p::uint(4, u64::from(src.port())),
+                p::uint(5, u64::from(endpoint.port())),
+                p::uint(6, 1),
+                p::uint(7, 0),
+                p::uint(8, 2),
+                p::uint(9, 1),
+                p::bytes(12, b"127.0.0.1"),
+                p::bytes(13, b"127.0.0.1"),
+                p::uint(14, 0),
+            ])
+            .unwrap();
+            server.send_to(&reply(0x1002, &resp), src).unwrap();
+            let (_n2, src2) = server.recv_from(&mut buf).unwrap();
+            let ready = p::message(&[
+                p::uint(1, 0),
+                p::uint(2, room_id),
+                p::uint(3, 0),
+                p::uint(5, 3),
+                p::uint(6, 1),
+                p::uint(7, 0),
+            ])
+            .unwrap();
+            server.send_to(&reply(0x1004, &ready), src2).unwrap();
+        });
+        (endpoint, handle)
+    }
+
+    #[test]
+    fn stop_after_connected_during_initial_probe_exits_cleanly() {
+        use super::super::relay::preconnect_relay;
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        };
+        use wechat_protocol::calls::{audio_packet::MediaEpoch, relay::RelayTarget};
+        use zeroize::Zeroizing;
+
+        struct DummyAudioFrame;
+        impl DirectAudioFrame for DummyAudioFrame {
+            fn generation(&self) -> u32 {
+                1
+            }
+            fn samples(&self) -> &[i16] {
+                &[]
+            }
+        }
+        struct StopOnConnectedHost(AtomicBool);
+        impl DirectMediaHost for StopOnConnectedHost {
+            type Frame = DummyAudioFrame;
+            fn current(&self) -> bool {
+                self.0.load(Ordering::Acquire)
+            }
+            fn generation(&self) -> u32 {
+                1
+            }
+            fn frame_current(&self, _frame: &Self::Frame) -> bool {
+                true
+            }
+            fn connected(&self) -> Result<()> {
+                self.0.store(false, Ordering::Release);
+                Ok(())
+            }
+            fn receive_pcm(&self, _samples: &[i16]) -> Result<()> {
+                Ok(())
+            }
+            fn record(&self, _metric: MediaMetric, _count: u64) {}
+            fn submit(
+                &self,
+                _socket: &UdpSocket,
+                _endpoint: std::net::SocketAddr,
+                _packet: &[u8],
+                _frames: &[&Self::Frame],
+            ) -> Result<bool> {
+                Ok(self.current())
+            }
+        }
+
+        let (room_id, room_key) = (88u64, 101u64);
+        let epoch = MediaEpoch {
+            account_generation: 1,
+            logout_epoch: 0,
+            call_generation: 1,
+            key_generation: 1,
+        };
+        let relay_epoch = RelayEpoch {
+            account_generation: 1,
+            logout_epoch: 0,
+            call_generation: 1,
+            key_generation: 1,
+            socket_generation: 1,
+            attempt_id: 1,
+        };
+        let (endpoint, peer_thread) = spawn_checkin_only_relay(room_id, room_key);
+        let target = RelayTarget {
+            room_id,
+            room_key,
+            own_member: 3,
+            connection_id: 1,
+            endpoint,
+            merge_mode: false,
+        };
+        let preconnected = preconnect_relay(
+            &target,
+            relay_epoch,
+            Instant::now(),
+            || true,
+            |socket, dest, pkt| {
+                socket.send_to(pkt, dest)?;
+                Ok(())
+            },
+        )
+        .unwrap();
+        peer_thread.join().unwrap();
+
+        let host = StopOnConnectedHost(AtomicBool::new(true));
+        let (_audio_tx, audio_rx) = mpsc::channel();
+        let media = NegotiatedMedia {
+            relay: SelectedRelay {
+                room_id,
+                room_key,
+                own_member: 3,
+                connection_id: 1,
+                endpoint,
+                media_key: Zeroizing::new([0x33u8; 32]),
+                merge_mode: false,
+            },
+            peer_member: 7,
+            frames_per_packet: 1,
+            video_enabled: false,
+            video_dec_cap_mask: 0,
+            video_enc_mask: 0,
+        };
+        run_direct_media_with_preconnected_relay(
+            &host,
+            DirectMediaOptions {
+                epoch,
+                peer_idle_timeout: Duration::from_secs(3),
+            },
+            media,
+            audio_rx,
+            None,
+            Some(preconnected),
+        )
+        .unwrap();
     }
 }

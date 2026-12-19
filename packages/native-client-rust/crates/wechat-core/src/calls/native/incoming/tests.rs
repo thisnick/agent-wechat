@@ -6,6 +6,7 @@ use crate::{call_types::*, calls::service::ControlConnection, Store};
 use std::sync::Condvar;
 use wechat_protocol::{calls::app_frame::TaskFrame, AuthSnapshot, DeviceProfile};
 
+mod active_hangup;
 mod media_loopback;
 mod notifications;
 mod replies;

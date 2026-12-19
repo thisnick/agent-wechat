@@ -1065,10 +1065,10 @@ impl Actor {
     // A silent call needs no decoded samples and no minimum duration.
     fn stop_media(&mut self) -> bool {
         self.abort_preconnect();
+        self.worker.media_stop.store(true, Ordering::Release);
         if let Some(sink) = &self.sink {
             let _ = self.transport.runtime.block_on(sink.ending());
         }
-        self.worker.media_stop.store(true, Ordering::Release);
         if let Some(media) = self.media.take() {
             match media.join() {
                 Ok(Ok(())) => return true,

@@ -1676,16 +1676,13 @@ impl DirectMediaHost for Host<'_> {
             .map_err(|_| anyhow::anyhow!("Call owner unavailable"))
     }
     fn receive_pcm(&self, samples: &[i16]) -> Result<()> {
-        let (sink, runtime) = self.owner.context("Call owner unavailable")?;
-        runtime
-            .block_on(sink.audio(samples))
-            .map_err(|_| anyhow::anyhow!("Call audio receiver unavailable"))
+        let (sink, rt) = self.owner.context("Call owner unavailable")?;
+        admission::deliver_pcm(self.worker, sink, rt.block_on(sink.audio(samples)))
     }
     fn receive_pcm_at(&self, sample_offset: u64, samples: &[i16]) -> Result<()> {
-        let (sink, runtime) = self.owner.context("Call owner unavailable")?;
-        runtime
-            .block_on(sink.audio_at(sample_offset, samples))
-            .map_err(|_| anyhow::anyhow!("Call audio receiver unavailable"))
+        let (sink, rt) = self.owner.context("Call owner unavailable")?;
+        let res = rt.block_on(sink.audio_at(sample_offset, samples));
+        admission::deliver_pcm(self.worker, sink, res)
     }
     fn record(&self, metric: MediaMetric, count: u64) {
         let metrics = &self.worker.metrics;

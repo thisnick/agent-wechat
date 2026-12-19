@@ -16,14 +16,14 @@ use wechat_protocol::calls::relay::{decrypt_checkin, encrypt_checkin, frame_oute
 
 const FRAMES: usize = 40;
 const OWN_MEMBER: u16 = 3;
-const OWNER_HZ: f64 = 880.0;
+pub(super) const OWNER_HZ: f64 = 880.0;
 const PEER_HZ: f64 = 1320.0;
 // This short fixture reserves disjoint counters; it does not model negotiation
 // or a remote client's key/counter lifetime. Native TX must stay below this.
 const PEER_AUDIO_START: u16 = 8192;
 
 #[derive(Clone, Copy, Default)]
-struct PeerScenario {
+pub(super) struct PeerScenario {
     ipv6_socket: bool,
     svr_ip_str_override: Option<&'static str>,
     svr_ip_override: Option<u32>,
@@ -45,10 +45,10 @@ struct PeerDiagnostic {
     stage: AtomicU32,
     failure: Mutex<Option<&'static str>>,
 }
-struct LocalPeer {
+pub(super) struct LocalPeer {
     endpoint: SocketAddr,
     key: [u8; 32],
-    start: SyncSender<(AudioFormat, MediaEpoch)>,
+    pub(super) start: SyncSender<(AudioFormat, MediaEpoch)>,
     stop: Arc<AtomicBool>,
     task: Option<thread::JoinHandle<Result<PeerStats>>>,
     diagnostic: Arc<PeerDiagnostic>,
@@ -116,13 +116,13 @@ impl Drop for LocalPeer {
         }
     }
 }
-struct Harness {
-    fixture: Fixture,
-    peer: LocalPeer,
-    owner_state: Mutex<Option<CallState>>,
+pub(super) struct Harness {
+    pub(super) fixture: Fixture,
+    pub(super) peer: LocalPeer,
+    pub(super) owner_state: Mutex<Option<CallState>>,
 }
 impl Harness {
-    fn with_scenario(frames_per_packet: u8, scenario: PeerScenario) -> Result<Self> {
+    pub(super) fn with_scenario(frames_per_packet: u8, scenario: PeerScenario) -> Result<Self> {
         let peer = LocalPeer::new(frames_per_packet, scenario)?;
         let fixture = Fixture::with_media(
             Case::Normal,
@@ -140,7 +140,7 @@ impl Harness {
             owner_state: Mutex::new(None),
         })
     }
-    fn diagnose(&self) {
+    pub(super) fn diagnose(&self) {
         let stage = self.peer.diagnostic.stage.load(Ordering::Acquire);
         let failure = *self.peer.diagnostic.failure.lock().unwrap();
         let seen = self.fixture.host.seen();
@@ -549,7 +549,7 @@ fn peer_audio(key: &[u8; 32], sequence: u16, payload: &[u8]) -> Result<Vec<u8>> 
     packet.extend(tag);
     Ok(packet)
 }
-fn tone(format: AudioFormat, hz: f64) -> Result<PulseTone> {
+pub(super) fn tone(format: AudioFormat, hz: f64) -> Result<PulseTone> {
     Ok(PulseTone::new(
         format,
         hz,
