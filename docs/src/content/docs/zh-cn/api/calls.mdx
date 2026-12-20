@@ -1,7 +1,7 @@
 ---
 title: 通过 WebSocket 控制通话
 description: 打开控制 Socket，先声明协议版本，然后用 JSON 命令发起、接听和结束通话。
-sourceHash: "dd77e4cc10af"
+sourceHash: "3c2a8d11b0c0"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -52,12 +52,12 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
 
 ### 在单聊中发送高清视频 \{#send-hd-video-in-a-direct-call}
 
-桌面应用会自动请求最高 1920×1080、15 fps 的视频。如果你使用自己的客户端，请采用 Daemon 在 `hello` 中公布的限制。
+桌面应用会自动请求最高 1920×1080、24 fps 的视频。如果你使用自己的客户端，请采用 Daemon 在 `hello` 中公布的限制。
 
-1. 在 `call.ready` 的 `video` 对象中同时包含宽度和高度。720p 使用 `"maxWidth": 1280, "maxHeight": 720, "maxFps": 15`；1080p 使用 `1920` 和 `1080`。保留你的客户端支持的编解码器列表。
+1. 在 `call.ready` 的 `video` 对象中同时包含宽度和高度。720p 使用 `"maxWidth": 1280, "maxHeight": 720, "maxFps": 24`；1080p 使用 `1920` 和 `1080`。保留你的客户端支持的编解码器列表。
 2. 检查[媒体会话](/api/call-media/)中的视频发送音轨，并在其限制内编码。`maxWidth` 和 `maxHeight` 与方向无关，是长边和短边的上限，因此旋转后的竖屏帧可能会交换编码宽度和高度。
 
-同时包含两个尺寸时，单聊发送音轨以及单聊压缩接收音轨（`h265` 和 `h264`）的上限为 1920×1080、15 fps。缺少任一尺寸时，两者都限制为 640×480、15 fps。`jpeg` 接收音轨和会议通话仍限制为 640×480、15 fps。协商得到的尺寸只是上限，对方设备可能发送或显示更小的画面。
+同时包含两个尺寸时，单聊发送音轨以及单聊压缩接收音轨（`h265` 和 `h264`）的上限为 1920×1080、24 fps。缺少任一尺寸时，两者都限制为 640×480、15 fps。`jpeg` 接收音轨和会议通话仍限制为 640×480、15 fps。协商得到的尺寸只是上限，对方设备可能发送或显示更小的画面。
 
 ## 发起、接听与结束通话 \{#place-answer-and-end-a-call}
 
