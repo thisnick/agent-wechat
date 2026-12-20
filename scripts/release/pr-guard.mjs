@@ -8,6 +8,7 @@ import { releaseRepository } from "../../packages/cli/scripts/native-runtime.mjs
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SHA_PATTERN = /^[a-f0-9]{40}$/;
 const BRANCH_PATTERN = /^[A-Za-z0-9._/-]+$/;
+const COMPARE_STATUSES = new Set(["ahead", "behind", "diverged", "identical"]);
 
 function validateBranch(branch, label) {
   if (!branch || !BRANCH_PATTERN.test(branch) || branch.startsWith("/") || branch.endsWith("/") || branch.includes("..") || branch.includes("//")) {
@@ -53,7 +54,20 @@ export async function isCurrentBranchHead({
   if (object?.type !== "commit" || !SHA_PATTERN.test(object?.sha ?? "")) {
     throw new Error(`Invalid refs/heads/${branch} response`);
   }
-  return { current: object.sha === sourceCommit, headCommit: object.sha, sourceCommit };
+  if (object.sha === sourceCommit) {
+    return { current: true, headCommit: object.sha, sourceCommit, status: "identical" };
+  }
+  // Distinguish main moving past this commit from read lag returning an older ancestor.
+  const compareResponse = await githubRequest(repository, `compare/${sourceCommit}...${object.sha}`, { token, fetchImpl });
+  if (compareResponse.status !== 200) {
+    throw new Error(`Cannot compare ${sourceCommit}..${object.sha} (HTTP ${compareResponse.status})`);
+  }
+  const compare = await compareResponse.json();
+  if (!COMPARE_STATUSES.has(compare?.status)) {
+    throw new Error(`Invalid compare response for refs/heads/${branch}`);
+  }
+  const current = compare.status === "behind" || compare.status === "identical";
+  return { current, headCommit: object.sha, sourceCommit, status: compare.status };
 }
 
 async function deleteBranchIfPresent({ repository, versionBranch, token, fetchImpl }) {

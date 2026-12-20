@@ -21,7 +21,7 @@ function openReleasePr(number = 1355, overrides = {}) {
   };
 }
 
-test("isCurrentBranchHead reports whether refs/heads/main still matches the workflow commit", async () => {
+test("isCurrentBranchHead reports whether refs/heads/main has moved past the workflow commit", async () => {
   const headResponse = (sha) => Response.json({ ref: "refs/heads/main", object: { type: "commit", sha } });
 
   const current = await isCurrentBranchHead({
@@ -35,15 +35,25 @@ test("isCurrentBranchHead reports whether refs/heads/main still matches the work
       return headResponse(commitA);
     },
   });
-  assert.deepEqual(current, { current: true, headCommit: commitA, sourceCommit: commitA });
+  assert.deepEqual(current, { current: true, headCommit: commitA, sourceCommit: commitA, status: "identical" });
 
-  const stale = await isCurrentBranchHead({
-    repository: releaseRepository,
-    sourceCommit: commitA,
-    token,
-    fetchImpl: async () => headResponse(commitB),
-  });
-  assert.deepEqual(stale, { current: false, headCommit: commitB, sourceCommit: commitA });
+  for (const [status, expectedCurrent] of [
+    ["ahead", false],
+    ["diverged", false],
+    ["behind", true],
+  ]) {
+    const result = await isCurrentBranchHead({
+      repository: releaseRepository,
+      sourceCommit: commitA,
+      token,
+      fetchImpl: async (url) => {
+        if (url.endsWith("/git/ref/heads/main")) return headResponse(commitB);
+        assert.equal(url, `https://api.github.com/repos/${releaseRepository}/compare/${commitA}...${commitB}`);
+        return Response.json({ status });
+      },
+    });
+    assert.deepEqual(result, { current: expectedCurrent, headCommit: commitB, sourceCommit: commitA, status });
+  }
 });
 
 test("isCurrentBranchHead rejects invalid inputs and unexpected GitHub responses", async () => {
@@ -64,6 +74,30 @@ test("isCurrentBranchHead rejects invalid inputs and unexpected GitHub responses
     }),
     /Invalid refs\/heads\/main/,
   );
+  await assert.rejects(
+    isCurrentBranchHead({
+      repository: releaseRepository,
+      sourceCommit: commitA,
+      token,
+      fetchImpl: async (url) => {
+        if (url.endsWith("/git/ref/heads/main")) return Response.json({ object: { type: "commit", sha: commitB } });
+        return new Response(null, { status: 502 });
+      },
+    }),
+    /HTTP 502/,
+  );
+  await assert.rejects(
+    isCurrentBranchHead({
+      repository: releaseRepository,
+      sourceCommit: commitA,
+      token,
+      fetchImpl: async (url) => {
+        if (url.endsWith("/git/ref/heads/main")) return Response.json({ object: { type: "commit", sha: commitB } });
+        return Response.json({ status: "unknown" });
+      },
+    }),
+    /Invalid compare response/,
+  );
 });
 
 test("closeStaleReleasePrs does nothing when main has moved past this commit", async () => {
@@ -74,11 +108,12 @@ test("closeStaleReleasePrs does nothing when main has moved past this commit", a
     token,
     fetchImpl: async (url, init) => {
       calls.push(`${init.method} ${url}`);
-      return Response.json({ object: { type: "commit", sha: commitB } });
+      if (url.endsWith("/git/ref/heads/main")) return Response.json({ object: { type: "commit", sha: commitB } });
+      return Response.json({ status: "ahead" });
     },
   });
-  assert.deepEqual(result, { current: false, headCommit: commitB, sourceCommit: commitA, closed: [], deletedBranch: false });
-  assert.equal(calls.length, 1);
+  assert.deepEqual(result, { current: false, headCommit: commitB, sourceCommit: commitA, status: "ahead", closed: [], deletedBranch: false });
+  assert.equal(calls.length, 2);
 });
 
 test("closeStaleReleasePrs closes open same-repo release PRs and deletes the stale branch", async () => {
@@ -110,6 +145,7 @@ test("closeStaleReleasePrs closes open same-repo release PRs and deletes the sta
     current: true,
     headCommit: commitA,
     sourceCommit: commitA,
+    status: "identical",
     closed: [1355],
     deletedBranch: true,
   });
@@ -138,7 +174,7 @@ test("closeStaleReleasePrs leaves branch deletion alone when no matching open PR
       assert.fail(`unexpected request: ${url}`);
     },
   });
-  assert.deepEqual(result, { current: true, headCommit: commitA, sourceCommit: commitA, closed: [], deletedBranch: false });
+  assert.deepEqual(result, { current: true, headCommit: commitA, sourceCommit: commitA, status: "identical", closed: [], deletedBranch: false });
 });
 
 test("closeStaleReleasePrs accepts an already-deleted branch on 404 or 422, but rejects other 422 failures", async () => {
