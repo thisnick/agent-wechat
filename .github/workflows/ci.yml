@@ -94,6 +94,7 @@ jobs:
               - 'scripts/release/notes*.mjs'
               - 'scripts/release/policy*.mjs'
               - 'scripts/release/orchestration*.mjs'
+              - 'scripts/release/pr-guard*.mjs'
               - 'scripts/release/trigger*.mjs'
               - '.changeset/**'
               - 'scripts/ci/install-npm.sh'
@@ -150,6 +151,7 @@ jobs:
           node --test scripts/release/notes.test.mjs
           node --test scripts/release/policy.test.mjs
           node --test scripts/release/orchestration.test.mjs
+          node --test scripts/release/pr-guard.test.mjs
           node --test scripts/release/trigger.test.mjs
           node --test scripts/release/crates*.test.mjs scripts/release/sync-version.test.mjs
           node scripts/release/notes.mjs --output "$RUNNER_TEMP/native-release-notes.md"
