@@ -82,6 +82,7 @@ through their unit tests.
 | `release/crates.mjs publish` | Publishes crates to crates.io. `plan` and `publish` refuse to run outside the main-branch release workflow. |
 | `release/crates-release.mjs prepare\|finish` | `prepare` creates the `crates-vVERSION` tag on GitHub; `finish` creates its GitHub release. Both refuse to run outside the main-branch release workflow. |
 | `release/sync-version.mjs` | Rewrites package manifests, the desktop Tauri config and Cargo lockfiles. `pnpm version-packages` runs it. |
+| `release/pr-guard.mjs` | `check` reads `refs/heads/main` and writes `current` to `GITHUB_OUTPUT`; `cleanup` closes open same-repo `changeset-release/main` PRs and deletes that branch when `main` is still at `GITHUB_SHA`. Runs in `release.yml`. |
 | `ci/install-npm.sh`, `release/trigger.mjs`, `release/crates-release.mjs trigger` | Need GitHub Actions files such as `GITHUB_PATH`, `GITHUB_ENV`, `GITHUB_OUTPUT` or `GITHUB_EVENT_PATH`, and fail without them |
 | `ci/media-runtime.mjs DIR` | Downloads the desktop's pinned media helpers listed in `packages/desktop/media-assets.json` |
 | `ci/wait-artifact.mjs NAME --target T --job JOB` | Reads the current workflow run's jobs and artifacts through the GitHub API with `GH_TOKEN` until job `JOB` for target `T` succeeds and `NAME` is listed, or that job fails. Needs `GITHUB_REPOSITORY`, `GITHUB_RUN_ID` and `GITHUB_RUN_ATTEMPT`, so it only works inside a workflow job. |

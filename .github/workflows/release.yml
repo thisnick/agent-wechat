@@ -4,8 +4,11 @@ on:
   push:
     branches: [main]
 
-# Serialize updates to the Changesets version PR.
-concurrency: ${{ github.workflow }}-${{ github.ref }}
+# Cancel stale runs when a newer push lands on main so an in-flight run from
+# before a Version Packages merge cannot open a duplicate release PR.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -15,24 +18,50 @@ jobs:
   release:
     name: Release
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+
+      # Skip pnpm, Rust and dependency setup if main already moved past this commit.
+      - name: Check that main is still at this commit
+        id: precheck
+        run: node scripts/release/pr-guard.mjs check
+        env:
+          GH_TOKEN: ${{ github.token }}
+
       - uses: pnpm/action-setup@v6
+        if: steps.precheck.outputs.current == 'true'
 
       - uses: actions/setup-node@v7
+        if: steps.precheck.outputs.current == 'true'
         with:
           node-version-file: .node-version
           cache: pnpm
 
       # Version commits must synchronize the standalone Rust workspace lockfile.
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.precheck.outputs.current == 'true'
         with:
           toolchain: 1.93.1
 
-      - run: pnpm install --frozen-lockfile
+      - if: steps.precheck.outputs.current == 'true'
+        run: pnpm install --frozen-lockfile
+
+      # Re-check immediately before Changesets runs in case main moved during setup.
+      - name: Confirm main is still at this commit
+        id: head
+        if: steps.precheck.outputs.current == 'true'
+        run: node scripts/release/pr-guard.mjs check
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Create Release PR
+        id: changesets
+        if: steps.head.outputs.current == 'true'
         uses: changesets/action@v1
         with:
           version: pnpm version-packages
@@ -40,3 +69,11 @@ jobs:
           commit: "Version Packages"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # If a superseded run still opened a duplicate PR before cancellation took
+      # effect, close it once main has no pending changesets.
+      - name: Close stale Release PR when no changesets remain
+        if: steps.head.outputs.current == 'true' && steps.changesets.outputs.hasChangesets == 'false'
+        run: node scripts/release/pr-guard.mjs cleanup
+        env:
+          GH_TOKEN: ${{ github.token }}
