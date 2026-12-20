@@ -1,5 +1,15 @@
 # @agent-wechat/cli
 
+## 4.13.0
+
+### Minor Changes
+
+- [#1353](https://github.com/thisnick/agent-wechat/pull/1353) [`12501df`](https://github.com/thisnick/agent-wechat/commit/12501df858c4cf3f9e36c081587f9af4118f168b) Thanks [@thisnick](https://github.com/thisnick)! - Upgrade direct WeChat video calls to HD (1080p/720p) at up to 24 fps, prevent standard-codec peers from getting locked into Vcodec1 fallback, and decode compressed H.265/H.264 receive video locally via FFmpeg in the desktop app instead of capping desktop receive at 640x480 JPEG.
+
+### Patch Changes
+
+- [#1351](https://github.com/thisnick/agent-wechat/pull/1351) [`e5c135c`](https://github.com/thisnick/agent-wechat/commit/e5c135cc4a9d9421ccab66a59f45c9809a789cf1) Thanks [@thisnick](https://github.com/thisnick)! - Key `Live98` ARQ deduplication on `nonce_kind` and cross-check exact `(nonce, digest)` duplicates across `rx` and `rx_arq` (mirroring admitted main-ledger `0x06`/`0x67` packets into `rx_arq`) so mutating unauthenticated header bytes cannot replay an accepted ARQ packet or trigger a false `NonceConflict` on strict receivers.
+
 ## 4.12.1
 
 ### Patch Changes

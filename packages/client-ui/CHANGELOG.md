@@ -1,5 +1,11 @@
 # @agent-wechat/client-ui
 
+## 0.19.2
+
+### Patch Changes
+
+- [#1353](https://github.com/thisnick/agent-wechat/pull/1353) [`12501df`](https://github.com/thisnick/agent-wechat/commit/12501df858c4cf3f9e36c081587f9af4118f168b) Thanks [@thisnick](https://github.com/thisnick)! - Upgrade direct WeChat video calls to HD (1080p/720p) at up to 24 fps, prevent standard-codec peers from getting locked into Vcodec1 fallback, and decode compressed H.265/H.264 receive video locally via FFmpeg in the desktop app instead of capping desktop receive at 640x480 JPEG.
+
 ## 0.19.1
 
 ### Patch Changes
