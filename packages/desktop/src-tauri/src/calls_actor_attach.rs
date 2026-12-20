@@ -71,13 +71,15 @@ impl AccountActor {
         let control_format = self.control.format;
         let endpoint_clone = self.endpoint.clone();
         let attach_call_id = call_id.clone();
+        let attach_ffmpeg = self.ffmpeg.clone();
         let media_handle = AbortOnDropHandle::new(tokio::spawn(async move {
-            MediaClient::attach_passthrough_parts(
+            MediaClient::attach_passthrough_parts_with_ffmpeg(
                 &endpoint_clone,
                 &client_id,
                 control_format,
                 &attach_call_id,
                 &owner_token,
+                attach_ffmpeg,
             )
             .await
         }));

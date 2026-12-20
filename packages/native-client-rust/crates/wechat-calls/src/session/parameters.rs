@@ -13,7 +13,8 @@ pub fn independent_voice_parameters() -> Result<VoiceParameters> {
 }
 
 /// Independent Linux SDK metadata advertising Opus audio together with standard
-/// H.265/HEVC and H.264/AVC video codecs, and receiving (not sending) Vcodec1.
+/// H.265/HEVC and H.264/AVC video codecs at HD tiers (1920 long edge for direct calls,
+/// 640 for conferences).
 pub fn independent_video_parameters(conference: bool) -> Result<VoiceParameters> {
     build_parameters(
         Some(VideoOfferOptions {
@@ -56,7 +57,7 @@ fn build_parameters(video: Option<VideoOfferOptions>, conference: bool) -> Resul
             7,
             std::thread::available_parallelism().map_or(1, usize::from) as u64,
         ),
-        p::uint(8, 0),
+        p::uint(8, 3000),
         p::bytes(9, std::env::consts::ARCH.as_bytes()),
     ])?;
     Ok(VoiceParameters {
@@ -67,7 +68,15 @@ fn build_parameters(video: Option<VideoOfferOptions>, conference: bool) -> Resul
         channel_capability: offer.advertised_channel_identity().to_vec(),
         network_type: if video.is_some() { 4 } else { 0 },
         sim_type: if video.is_some() { 65_536 } else { 0 },
-        video_length: if video.is_some() { 640 } else { 0 },
+        video_length: if video.is_some() {
+            if conference {
+                640
+            } else {
+                1920
+            }
+        } else {
+            0
+        },
         video_ratio: if video.is_some() {
             if conference {
                 2

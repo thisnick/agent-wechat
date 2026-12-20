@@ -7,7 +7,10 @@ use crate::calls::pcm_envelope::{video_rotation_flags, FLAG_CODEC_CONFIG, FLAG_K
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc::SyncSender;
 use wechat_calls::video_codec::{TranscodeConfig, VideoCodec, VideoTranscoder};
-use wechat_protocol::calls::video_packet::{ReassembledVideoFrame, VideoRotation};
+use wechat_protocol::calls::video_packet::{
+    ReassembledVideoFrame, VideoRotation, P2S_MAX_SIZE_FORMAT_1080, P2S_MAX_SIZE_FORMAT_480,
+    P2S_MAX_SIZE_FORMAT_640, P2S_MAX_SIZE_FORMAT_720,
+};
 use wechat_protocol::calls::video_qos::POST_DROP_KEYFRAME_HOLD_MS;
 
 #[cfg(test)]
@@ -27,6 +30,55 @@ pub(super) const POST_DROP_IDR_HOLD: Duration = Duration::from_millis(POST_DROP_
 pub(super) const RESUMED_BACKGROUND_IREQ_INTERVAL: Duration = Duration::from_millis(2000);
 /// Shortest time between two decoder restarts for a new picture size.
 pub(super) const MIN_RX_SIZE_RESTART_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Map the negotiated receive track dimensions to the highest matching P2S size format so
+/// SD-only clients do not ask peers for 1080p streams they cannot accept without downscaling.
+pub(super) fn p2s_size_format_for_receive(format: Option<CallVideoFormat>) -> u32 {
+    let Some(format) = format else {
+        return P2S_MAX_SIZE_FORMAT_640;
+    };
+    let long_edge = format.max_width.max(format.max_height);
+    if long_edge >= 1920 {
+        P2S_MAX_SIZE_FORMAT_1080
+    } else if long_edge >= 1280 {
+        P2S_MAX_SIZE_FORMAT_720
+    } else if long_edge >= 640 {
+        P2S_MAX_SIZE_FORMAT_640
+    } else {
+        P2S_MAX_SIZE_FORMAT_480
+    }
+}
+
+pub(super) struct RxFrameSender {
+    pub(super) tx: Option<SyncSender<ReassembledVideoFrame>>,
+    pub(super) pending_drops: BTreeSet<u32>,
+}
+
+impl RxFrameSender {
+    pub(super) fn send_or_mark_drop(
+        &mut self,
+        track_id: u32,
+        mut frame: ReassembledVideoFrame,
+    ) -> bool {
+        let Some(tx) = self.tx.as_ref() else {
+            return false;
+        };
+        if self.pending_drops.contains(&track_id) {
+            frame.prior_frames_dropped = true;
+        }
+        match tx.try_send(frame) {
+            Ok(()) => {
+                self.pending_drops.remove(&track_id);
+                false
+            }
+            Err(mpsc::TrySendError::Full(_)) => {
+                self.pending_drops.insert(track_id);
+                true
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => false,
+        }
+    }
+}
 
 pub(super) struct RxTrackBridge {
     pub(super) generation: u32,

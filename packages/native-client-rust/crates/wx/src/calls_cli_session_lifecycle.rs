@@ -293,8 +293,10 @@ pub(super) async fn advertise_initial_ready(
     pending: &mut HashMap<String, PendingRequest>,
 ) -> Result<()> {
     let daemon_video = control.capabilities.direct_video || control.capabilities.conference_video;
+    let host_video = control.video_capabilities.clone();
     let video_caps = tokio::task::spawn_blocking(move || {
         client_video_capabilities_with_receive(daemon_video, None, Some(vec![receive_codec]))
+            .map(|caps| adopt_host_video_limits(caps, host_video.as_ref()))
     })
     .await
     .context("video capability probe failed")?;

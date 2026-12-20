@@ -44,12 +44,13 @@ impl AccountActor {
                             },
                         );
                     }
-                    MediaPayloadKind::Jpeg => {
+                    MediaPayloadKind::Jpeg
+                    | MediaPayloadKind::H265AnnexB
+                    | MediaPayloadKind::H264AnnexB => {
                         if state.media.receive_video.binary_frame(&wire) {
                             state.flush_video_frames(&self.channel, self.video_channel.as_ref());
                         }
                     }
-                    MediaPayloadKind::H265AnnexB | MediaPayloadKind::H264AnnexB => {}
                 },
                 Err(error) => {
                     debug_call(
@@ -375,6 +376,14 @@ async fn send_media_frames(
                 state.pending_local_jpeg = Some(jpeg);
             }
             state.flush_video_frames(channel, video_channel.as_ref());
+            for track_id in state.media.receive_video.take_keyframe_requests() {
+                if let Err(error) = state.media.request_keyframe(track_id).await {
+                    debug_call(
+                        "desktop-media",
+                        format_args!("video keyframe request failed track={track_id}: {error:#}"),
+                    );
+                }
+            }
         }
     }
     media_write_failed

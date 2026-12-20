@@ -13,7 +13,7 @@ use wechat_protocol::calls::{
     video_packet::{
         p2s_codec_support_for, parse_rsm_packet_header, ReassembledVideoFrame, RsmIngestOutcome,
         RsmPacketHeader, RsmVideoPacketizer, RsmVideoReassembler, VideoP2sReport, VideoWireCodec,
-        P2S_CODEC_SUPPORT_H264_H265, P2S_CODEC_SUPPORT_VCODEC1,
+        P2S_CODEC_SUPPORT_H264_H265, P2S_CODEC_SUPPORT_VCODEC1, P2S_MAX_SIZE_FORMAT_640,
     },
     video_qos::{ScheduledIRequest, VideoKeyframePolicy, VideoNackTracker, VideoP2sAccumulator},
 };
@@ -29,7 +29,7 @@ const WATCH_KEYFRAME_REQUESTS: u8 = 3;
 
 /// `u8VCodecSupport` before any video arrived: the standard codecs among those the peer can
 /// encode, or Vcodec1 when it names none, as official receivers offer.
-fn startup_codec_support(peer_enc_mask: u32) -> u32 {
+pub(crate) fn startup_codec_support(peer_enc_mask: u32) -> u32 {
     match peer_enc_mask & P2S_CODEC_SUPPORT_H264_H265 {
         0 => P2S_CODEC_SUPPORT_VCODEC1,
         mask => mask,
@@ -61,6 +61,11 @@ pub(crate) struct VideoStreamReceiver {
     watching: bool,
     /// Frames were withheld, so no frame is passed on before the next keyframe.
     withheld: bool,
+    /// Normal P2S `u8MaxSizeFormat` reported at startup and steady state.
+    normal_max_size_format: u32,
+    /// When `true`, a transient `Vcodec1` packet does not lock P2S onto `0x02` if the peer's
+    /// negotiated mask confirmed standard H.264/H.265 support (direct calls only).
+    keep_standard_over_vcodec1: bool,
 }
 
 impl VideoStreamReceiver {
@@ -75,6 +80,8 @@ impl VideoStreamReceiver {
             media_seen: false,
             watching: true,
             withheld: false,
+            normal_max_size_format: P2S_MAX_SIZE_FORMAT_640,
+            keep_standard_over_vcodec1: false,
         }
     }
 
@@ -83,6 +90,20 @@ impl VideoStreamReceiver {
         self.keyframe_policy = self
             .keyframe_policy
             .with_proactive_initial_requests(max_attempts);
+        self
+    }
+
+    /// Configure normal and keyframe-recovery `u8MaxSizeFormat` values reported in P2S.
+    pub(crate) fn with_max_size_formats(mut self, normal: u32, recovery: u32) -> Self {
+        self.normal_max_size_format = normal;
+        self.keyframe_policy = self.keyframe_policy.with_max_size_formats(normal, recovery);
+        self
+    }
+
+    /// Keep standard H.264/H.265 codecs in P2S after a transient Vcodec1 packet when the caller
+    /// passes a peer-derived encoder mask (direct calls); leave disabled for conference streams.
+    pub(crate) fn with_keep_standard_over_vcodec1(mut self, keep: bool) -> Self {
+        self.keep_standard_over_vcodec1 = keep;
         self
     }
 
@@ -375,6 +396,7 @@ impl VideoStreamReceiver {
             play_fps: 0,
             codec_support_mask: startup_codec_support(peer_enc_mask),
             decode_type: NO_RX_CODEC,
+            max_size_format: self.normal_max_size_format,
             ..VideoP2sReport::default()
         }
     }
@@ -395,7 +417,16 @@ impl VideoStreamReceiver {
             now_ms,
         );
         report.max_size_format = self.keyframe_policy.requested_max_size_format(now_ms);
-        report.codec_support_mask = p2s_codec_support_for(report.decode_type, codec_support_mask);
+        // On direct calls whose peer encoder mask confirmed standard H.264/H.265 support, keep
+        // offering standard codecs after a transient Vcodec1 packet instead of locking onto 0x02.
+        report.codec_support_mask = if self.keep_standard_over_vcodec1
+            && report.decode_type == 0x00
+            && (codec_support_mask & P2S_CODEC_SUPPORT_H264_H265) != 0
+        {
+            codec_support_mask & P2S_CODEC_SUPPORT_H264_H265
+        } else {
+            p2s_codec_support_for(report.decode_type, codec_support_mask)
+        };
         report
     }
 }
@@ -951,6 +982,56 @@ mod tests {
             )
             .unwrap();
         assert_eq!(post_exhaust_calls, 0);
+    }
+
+    #[test]
+    fn hd_p2s_reports_1080_and_keeps_standard_codecs_only_when_direct_enabled() {
+        use wechat_protocol::calls::video_packet::{
+            P2S_MAX_SIZE_FORMAT_1080, P2S_MAX_SIZE_FORMAT_480,
+        };
+        let mut rx = VideoStreamReceiver::new(0)
+            .with_max_size_formats(P2S_MAX_SIZE_FORMAT_1080, P2S_MAX_SIZE_FORMAT_480)
+            .with_keep_standard_over_vcodec1(true);
+        let startup = rx.startup_p2s(7, 0x3fdd, 1_000);
+        assert_eq!(startup.max_size_format, P2S_MAX_SIZE_FORMAT_1080);
+        assert_eq!(startup.codec_support_mask, P2S_CODEC_SUPPORT_H264_H265);
+
+        let mut tx = RsmVideoPacketizer::new(7, 1);
+        let mut pkt = tx
+            .packetize(
+                VideoWireCodec::H264,
+                &[0, 0, 0, 1, 0x41, 0x9a],
+                100,
+                24,
+                500,
+            )
+            .unwrap()
+            .remove(0);
+        pkt[0] = VideoWireCodec::Vcodec1.wire();
+        let _ = rx.ingest_rsm(1, &pkt, 1_100);
+        let live_standard = rx.snapshot_p2s(7, 1, startup_codec_support(0x3fdd), 2_000);
+        assert_eq!(live_standard.decode_type, 0);
+        assert_eq!(
+            live_standard.codec_support_mask,
+            P2S_CODEC_SUPPORT_H264_H265
+        );
+        assert_eq!(live_standard.max_size_format, P2S_MAX_SIZE_FORMAT_1080);
+
+        // A direct peer with no standard encoders still receives Vcodec1 support, and missing
+        // keyframes step down to 480 so 720p/640p Android peers also restart their encoders.
+        let live_vcodec1_only = rx.snapshot_p2s(7, 1, startup_codec_support(0x02), 3_000);
+        assert_eq!(
+            live_vcodec1_only.codec_support_mask,
+            P2S_CODEC_SUPPORT_VCODEC1
+        );
+        assert_eq!(live_vcodec1_only.max_size_format, P2S_MAX_SIZE_FORMAT_480);
+
+        // Conference mode (keep_standard_over_vcodec1 = false) preserves Vcodec1 fallback.
+        let mut conf_rx = VideoStreamReceiver::new(0);
+        let _ = conf_rx.ingest_rsm(1, &pkt, 1_100);
+        let conf_vcodec1 = conf_rx.snapshot_p2s(7, 1, P2S_CODEC_SUPPORT_H264_H265, 2_000);
+        assert_eq!(conf_vcodec1.decode_type, 0);
+        assert_eq!(conf_vcodec1.codec_support_mask, P2S_CODEC_SUPPORT_VCODEC1);
     }
 }
 

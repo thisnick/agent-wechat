@@ -21,7 +21,9 @@ const BUSY_FIRST_WAIT: Duration = Duration::from_millis(5);
 pub struct FfmpegVideoCapabilities {
     pub ffmpeg_path: Option<PathBuf>,
     pub h265_encode: bool,
+    pub h265_decode: bool,
     pub h264_encode: bool,
+    pub h264_decode: bool,
     /// Whether FFmpeg exposes the macOS VideoToolbox HEVC encoder.
     pub hevc_videotoolbox: bool,
     /// Whether FFmpeg exposes the macOS VideoToolbox H.264 encoder.
@@ -110,19 +112,27 @@ fn probe(ffmpeg: &Path) -> (FfmpegVideoCapabilities, bool) {
     let Some(encoders) = run_ffmpeg(ffmpeg, &["-hide_banner", "-encoders"]) else {
         return (unknown, false);
     };
+    let Some(decoders) = run_ffmpeg(ffmpeg, &["-hide_banner", "-decoders"]) else {
+        return (unknown, false);
+    };
     let Some(help) = run_ffmpeg(ffmpeg, &["-hide_banner", "-h", "long"]) else {
         return (unknown, false);
     };
     let caps = FfmpegVideoCapabilities {
         h265_encode: has_codec(&encoders.text, "libx265"),
+        h265_decode: has_codec(&decoders.text, "hevc"),
         h264_encode: has_codec(&encoders.text, "libx264"),
+        h264_decode: has_codec(&decoders.text, "h264"),
         hevc_videotoolbox: has_codec(&encoders.text, "hevc_videotoolbox"),
         h264_videotoolbox: has_codec(&encoders.text, "h264_videotoolbox"),
         jpeg_encode: has_codec(&encoders.text, "mjpeg"),
         fps_mode: help.text.lines().any(|line| line.starts_with("-fps_mode")),
         ..unknown
     };
-    (caps, encoders.succeeded && help.succeeded)
+    (
+        caps,
+        encoders.succeeded && decoders.succeeded && help.succeeded,
+    )
 }
 
 /// Runs FFmpeg and returns its stdout and stderr, or `None` if it couldn't be started.

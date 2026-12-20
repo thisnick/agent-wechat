@@ -2335,7 +2335,7 @@ fn direct_sends_support_hd_by_default_with_both_client_dimensions() {
         let f = format.unwrap();
         (f.max_width, f.max_height, f.max_fps)
     };
-    let expected = (1920, 1080, 15);
+    let expected = (1920, 1080, 24);
     let host = service.host_video_capabilities(caps).unwrap();
     assert_eq!(
         (host.max_width, host.max_height, host.max_fps),

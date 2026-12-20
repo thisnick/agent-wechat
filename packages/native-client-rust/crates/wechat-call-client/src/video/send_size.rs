@@ -37,9 +37,11 @@ pub(super) fn camera_input(
 impl LocalCameraCapture {
     pub(super) fn fit_capture(&mut self, format: CallVideoFormat) -> Result<()> {
         let (width, height) = dimensions(format.max_width, format.max_height);
-        if (self.capture_width, self.capture_height) != (width, height) {
+        let fps = format.max_fps.clamp(1, 24);
+        if (self.capture_width, self.capture_height, self.capture_fps) != (width, height, fps) {
             self.capture_width = width;
             self.capture_height = height;
+            self.capture_fps = fps;
             self.open_capture()?;
         }
         Ok(())
