@@ -615,7 +615,7 @@ impl<H: DirectMediaHost> DirectLoop<'_, H> {
             self.video_rx.snapshot_p2s(
                 self.peer_member,
                 u32::from(self.connection_id),
-                P2S_CODEC_SUPPORT_H264_H265,
+                crate::video_stream::startup_codec_support(self.video_enc_mask),
                 now_ms,
             )
         } else {

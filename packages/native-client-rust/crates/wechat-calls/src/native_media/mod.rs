@@ -24,7 +24,9 @@ use std::{
 };
 use wechat_protocol::calls::{
     audio_packet::MediaEpoch,
-    video_packet::{is_annexb_keyframe, ReassembledVideoFrame, VideoWireCodec},
+    video_packet::{
+        is_annexb_keyframe, ReassembledVideoFrame, VideoWireCodec, P2S_MAX_SIZE_FORMAT_1080,
+    },
 };
 
 #[derive(Clone, Copy)]
@@ -114,6 +116,11 @@ pub trait DirectMediaHost {
     /// Whether outbound media packets should prefer `Live98` (`0x98`) framing.
     fn prefer_live98_tx(&self) -> bool {
         false
+    }
+    /// Maximum P2S incoming picture size format (`P2S_MAX_SIZE_FORMAT_*`) the attached client
+    /// can accept, defaulting to `P2S_MAX_SIZE_FORMAT_1080`.
+    fn max_receive_video_size_format(&self) -> u32 {
+        P2S_MAX_SIZE_FORMAT_1080
     }
 }
 

@@ -304,6 +304,13 @@ fn fits_video_bounds_checks_orientation_independent_edges() {
     assert!(fits_video_bounds((1920, 1080), hd));
     assert!(fits_video_bounds((1080, 1920), hd));
     assert!(fits_video_bounds((480, 640), hd));
+    // 4:3 HD streams (such as iPad cameras) fit inside 1920x1080 in either orientation.
+    assert!(fits_video_bounds((960, 720), hd));
+    assert!(fits_video_bounds((720, 960), hd));
+    assert!(fits_video_bounds((1280, 960), hd));
+    assert!(fits_video_bounds((960, 1280), hd));
+    assert!(fits_video_bounds((1440, 1080), hd));
+    assert!(fits_video_bounds((1080, 1440), hd));
     assert!(!fits_video_bounds((1088, 1920), hd));
 
     let small = fmt(320, 240);
@@ -1057,4 +1064,33 @@ async fn passthrough_to_downscale_during_drop_hold_resets_recovery_state() {
         ),
         RxFramePrep::DropRequestKeyframe { .. }
     ));
+}
+
+#[test]
+fn p2s_size_format_for_receive_matches_client_bounds() {
+    let mk = |max_width: u16, max_height: u16| CallVideoFormat {
+        codec: CallVideoCodec::H264,
+        mode: CallVideoMode::Passthrough,
+        max_width,
+        max_height,
+        max_fps: 24,
+        bitrate_kbps: None,
+    };
+    assert_eq!(p2s_size_format_for_receive(None), P2S_MAX_SIZE_FORMAT_640);
+    assert_eq!(
+        p2s_size_format_for_receive(Some(mk(1920, 1080))),
+        P2S_MAX_SIZE_FORMAT_1080
+    );
+    assert_eq!(
+        p2s_size_format_for_receive(Some(mk(1280, 720))),
+        P2S_MAX_SIZE_FORMAT_720
+    );
+    assert_eq!(
+        p2s_size_format_for_receive(Some(mk(640, 480))),
+        P2S_MAX_SIZE_FORMAT_640
+    );
+    assert_eq!(
+        p2s_size_format_for_receive(Some(mk(480, 360))),
+        P2S_MAX_SIZE_FORMAT_480
+    );
 }

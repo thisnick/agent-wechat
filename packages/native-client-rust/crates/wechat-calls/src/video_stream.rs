@@ -13,7 +13,7 @@ use wechat_protocol::calls::{
     video_packet::{
         p2s_codec_support_for, parse_rsm_packet_header, ReassembledVideoFrame, RsmIngestOutcome,
         RsmPacketHeader, RsmVideoPacketizer, RsmVideoReassembler, VideoP2sReport, VideoWireCodec,
-        P2S_CODEC_SUPPORT_H264_H265, P2S_CODEC_SUPPORT_VCODEC1,
+        P2S_CODEC_SUPPORT_H264_H265, P2S_CODEC_SUPPORT_VCODEC1, P2S_MAX_SIZE_FORMAT_640,
     },
     video_qos::{ScheduledIRequest, VideoKeyframePolicy, VideoNackTracker, VideoP2sAccumulator},
 };
@@ -29,7 +29,7 @@ const WATCH_KEYFRAME_REQUESTS: u8 = 3;
 
 /// `u8VCodecSupport` before any video arrived: the standard codecs among those the peer can
 /// encode, or Vcodec1 when it names none, as official receivers offer.
-fn startup_codec_support(peer_enc_mask: u32) -> u32 {
+pub(crate) fn startup_codec_support(peer_enc_mask: u32) -> u32 {
     match peer_enc_mask & P2S_CODEC_SUPPORT_H264_H265 {
         0 => P2S_CODEC_SUPPORT_VCODEC1,
         mask => mask,
@@ -61,6 +61,8 @@ pub(crate) struct VideoStreamReceiver {
     watching: bool,
     /// Frames were withheld, so no frame is passed on before the next keyframe.
     withheld: bool,
+    /// Normal P2S `u8MaxSizeFormat` reported at startup and steady state.
+    normal_max_size_format: u32,
 }
 
 impl VideoStreamReceiver {
@@ -75,6 +77,7 @@ impl VideoStreamReceiver {
             media_seen: false,
             watching: true,
             withheld: false,
+            normal_max_size_format: P2S_MAX_SIZE_FORMAT_640,
         }
     }
 
@@ -83,6 +86,13 @@ impl VideoStreamReceiver {
         self.keyframe_policy = self
             .keyframe_policy
             .with_proactive_initial_requests(max_attempts);
+        self
+    }
+
+    /// Configure normal and keyframe-recovery `u8MaxSizeFormat` values reported in P2S.
+    pub(crate) fn with_max_size_formats(mut self, normal: u32, recovery: u32) -> Self {
+        self.normal_max_size_format = normal;
+        self.keyframe_policy = self.keyframe_policy.with_max_size_formats(normal, recovery);
         self
     }
 
@@ -375,6 +385,7 @@ impl VideoStreamReceiver {
             play_fps: 0,
             codec_support_mask: startup_codec_support(peer_enc_mask),
             decode_type: NO_RX_CODEC,
+            max_size_format: self.normal_max_size_format,
             ..VideoP2sReport::default()
         }
     }
@@ -951,6 +962,41 @@ mod tests {
             )
             .unwrap();
         assert_eq!(post_exhaust_calls, 0);
+    }
+
+    #[test]
+    fn hd_p2s_reports_1080_steps_down_to_480_and_preserves_vcodec1_lock() {
+        use wechat_protocol::calls::video_packet::{
+            P2S_MAX_SIZE_FORMAT_1080, P2S_MAX_SIZE_FORMAT_480,
+        };
+        let mut rx = VideoStreamReceiver::new(0)
+            .with_max_size_formats(P2S_MAX_SIZE_FORMAT_1080, P2S_MAX_SIZE_FORMAT_480);
+        let startup = rx.startup_p2s(7, 0x3fdd, 1_000);
+        assert_eq!(startup.max_size_format, P2S_MAX_SIZE_FORMAT_1080);
+        assert_eq!(startup.codec_support_mask, P2S_CODEC_SUPPORT_H264_H265);
+
+        let mut tx = RsmVideoPacketizer::new(7, 1);
+        let mut pkt = tx
+            .packetize(
+                VideoWireCodec::H264,
+                &[0, 0, 0, 1, 0x41, 0x9a],
+                100,
+                24,
+                500,
+            )
+            .unwrap()
+            .remove(0);
+        pkt[0] = VideoWireCodec::Vcodec1.wire();
+        let _ = rx.ingest_rsm(1, &pkt, 1_100);
+        let live = rx.snapshot_p2s(7, 1, startup_codec_support(0x3fdd), 2_000);
+        assert_eq!(live.decode_type, 0);
+        assert_eq!(live.codec_support_mask, P2S_CODEC_SUPPORT_VCODEC1);
+        assert_eq!(live.max_size_format, P2S_MAX_SIZE_FORMAT_1080);
+
+        // Missing keyframes step down to 480 so 720p/640p Android peers also restart their encoders.
+        let recovery = rx.snapshot_p2s(7, 1, startup_codec_support(0x3fdd), 3_000);
+        assert_eq!(recovery.codec_support_mask, P2S_CODEC_SUPPORT_VCODEC1);
+        assert_eq!(recovery.max_size_format, P2S_MAX_SIZE_FORMAT_480);
     }
 }
 

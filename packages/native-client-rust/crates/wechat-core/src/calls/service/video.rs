@@ -37,7 +37,7 @@ impl CallService {
                 .collect(),
             max_width: Some(if hd { 1920 } else { 640 }),
             max_height: Some(if hd { 1080 } else { 480 }),
-            max_fps: Some(15),
+            max_fps: Some(if hd { 24 } else { 15 }),
         })
     }
     pub(super) fn validate_video_capabilities(video: &CallVideoCapabilities) -> Result<()> {
@@ -109,7 +109,10 @@ impl CallService {
             .max_height
             .unwrap_or(480)
             .clamp(64, if hd { 1080 } else { 480 });
-        let max_fps = video.max_fps.unwrap_or(15).clamp(1, 15);
+        let max_fps = video
+            .max_fps
+            .unwrap_or(15)
+            .clamp(1, if hd { 24 } else { 15 });
         Some(CallVideoFormat {
             codec,
             mode: if passthrough {
@@ -181,11 +184,11 @@ mod tests {
             let (send, recv) = service.negotiate_video_formats(wire, Some(&caps), "peer");
             assert_eq!(
                 dims(send),
-                (wire, CallVideoMode::Passthrough, 1920, 1080, 15)
+                (wire, CallVideoMode::Passthrough, 1920, 1080, 24)
             );
             assert_eq!(
                 dims(recv),
-                (wire, CallVideoMode::Passthrough, 1920, 1080, 15)
+                (wire, CallVideoMode::Passthrough, 1920, 1080, 24)
             );
 
             // Group calls remain capped at SD for both send and receive.

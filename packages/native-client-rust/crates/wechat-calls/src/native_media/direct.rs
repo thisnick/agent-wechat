@@ -26,7 +26,7 @@ use wechat_protocol::calls::{
     video_arq::VideoArqSendCache,
     video_packet::{
         classify_video_channel_payload, encode_p2s_report_in_scene, encode_video_nack, parse_s2p,
-        parse_video_nack, VideoChannelPayload, VideoS2pCommand, P2S_CODEC_SUPPORT_H264_H265,
+        parse_video_nack, VideoChannelPayload, VideoS2pCommand, P2S_MAX_SIZE_FORMAT_480,
         P2S_SCENE_FLOATING, P2S_SCENE_NORMAL,
     },
     video_qos::KeyframeRequestReason,
@@ -143,7 +143,12 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
     let connected_ms = clock();
     let video_enabled = media.video_enabled || video.is_some();
     let video_rx = if video_enabled {
-        VideoStreamReceiver::new(connected_ms).with_proactive_initial_requests(6)
+        VideoStreamReceiver::new(connected_ms)
+            .with_proactive_initial_requests(6)
+            .with_max_size_formats(
+                host.max_receive_video_size_format(),
+                P2S_MAX_SIZE_FORMAT_480,
+            )
     } else {
         VideoStreamReceiver::new(connected_ms)
     };

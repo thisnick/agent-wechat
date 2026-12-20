@@ -544,7 +544,11 @@ pub fn p2s_codec_support_for(wire_codec: u32, fallback: u32) -> u32 {
         _ => fallback,
     }
 }
-/// `u8MaxSizeFormat` asking for pictures up to 640 wide (the normal request).
+/// `u8MaxSizeFormat` asking for pictures up to 1080p (1920 long edge).
+pub const P2S_MAX_SIZE_FORMAT_1080: u32 = 12;
+/// `u8MaxSizeFormat` asking for pictures up to 720p (1280 long edge).
+pub const P2S_MAX_SIZE_FORMAT_720: u32 = 10;
+/// `u8MaxSizeFormat` asking for pictures up to 640 wide (the SD request).
 pub const P2S_MAX_SIZE_FORMAT_640: u32 = 8;
 /// `u8MaxSizeFormat` asking for pictures up to 480 wide.
 pub const P2S_MAX_SIZE_FORMAT_480: u32 = 6;
@@ -620,6 +624,11 @@ pub fn encode_p2s_report_in_scene(
     } else {
         15
     };
+    let max_fps = if report.max_size_format > P2S_MAX_SIZE_FORMAT_640 {
+        24
+    } else {
+        15
+    };
     let video_p2s = p::message(&[
         p::uint(1, u64::from(report.remote_member_id)),
         p::uint(2, u64::from(report.stream_id)),
@@ -633,7 +642,7 @@ pub fn encode_p2s_report_in_scene(
         p::uint(11, u64::from(report.recv_fps.min(255))),
         p::uint(12, u64::from(remote_fps)),
         p::uint(14, u64::from(loss_clamped)),
-        p::uint(15, 15),
+        p::uint(15, max_fps),
         p::uint(16, u64::from(report.max_size_format.min(255))),
         // u8Cabac / u8Hpp / u8Denoise: 0, as official receivers report for H.264.
         p::uint(17, 0),
@@ -4890,6 +4899,7 @@ mod tests {
         assert_eq!(opt_u32(&vp2s, 10).unwrap(), Some(8));
         assert_eq!(opt_u32(&vp2s, 11).unwrap(), Some(8));
         assert_eq!(opt_u32(&vp2s, 12).unwrap(), Some(8));
+        assert_eq!(opt_u32(&vp2s, 15).unwrap(), Some(15));
         assert_eq!(opt_u32(&vp2s, 16).unwrap(), Some(6));
         for field in [17, 19, 20] {
             assert_eq!(opt_u32(&vp2s, field).unwrap(), Some(0));
@@ -4917,6 +4927,21 @@ mod tests {
         assert_eq!(opt_u32(&vlink, 4).unwrap(), Some(1));
         assert_eq!(opt_u32(&vlink, 5).unwrap(), Some(1));
         assert_eq!(opt_u32(&vlink, 6).unwrap(), Some(5));
+
+        // HD size formats (720p/1080p) request 24 fps in field 15.
+        for size_format in [P2S_MAX_SIZE_FORMAT_720, P2S_MAX_SIZE_FORMAT_1080] {
+            let hd_report = VideoP2sReport {
+                max_size_format: size_format,
+                ..report
+            };
+            let hd_raw = encode_p2s_report(20, 2, 4, &hd_report).unwrap();
+            let hd_outer = p::decode(&hd_raw[1..]).unwrap();
+            let hd_inner = p::decode(p::optional_data(&hd_outer, 3).unwrap().unwrap()).unwrap();
+            let hd_wrap = p::decode(p::optional_data(&hd_inner, 3).unwrap().unwrap()).unwrap();
+            let hd_vp2s = p::decode(p::optional_data(&hd_wrap, 1).unwrap().unwrap()).unwrap();
+            assert_eq!(opt_u32(&hd_vp2s, 15).unwrap(), Some(24));
+            assert_eq!(opt_u32(&hd_vp2s, 16).unwrap(), Some(size_format));
+        }
 
         // Baseline encode_p2s keeps the 15-field video_p2s wire layout and omits
         // inner.f6 (videoLink); the header carries the sequence and local member.

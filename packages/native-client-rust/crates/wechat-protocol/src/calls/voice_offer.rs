@@ -9,7 +9,8 @@ use zeroize::Zeroizing;
 /// Advertised standard video codec capabilities for an engine capability offer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VideoOfferOptions {
-    /// Advertise standard H.265/HEVC (`Vcodec2` bit `0x10` and `HW265` bit `0x04`, with capability fields 21 and 22).
+    /// Advertise standard H.265/HEVC (`Vcodec2` `0x10` and `HW265` `0x04`; HD offers also include
+    /// `MixVcodec2` `0x40` and HD capability fields 13–14, 17–18, 21–22, and 42).
     pub hevc: bool,
     /// Advertise standard H.264/AVC (`SwH264 | HW264`, bits `0x09`).
     pub h264: bool,
@@ -41,23 +42,36 @@ impl VoiceOffer {
     /// version. Signed int32 representation is preserved in engine field27.
     /// MD5 reproduces the channel identity transform; it is not authentication.
     pub fn from_owned_random(owner_version: i32, random32: [u8; 32]) -> Result<Self> {
-        Self::build(owner_version, random32, None)
+        Self::build(owner_version, random32, None, false)
     }
 
     /// Build a fresh offer advertising Opus audio together with the selected standard video
-    /// codecs, and that Vcodec1 can be received. Proprietary video codec bits remain unset.
+    /// codecs (H.265/HEVC and/or H.264/AVC) at SD/conference tiers, keeping the 640-wide
+    /// Vcodec1 decode tier (field 12 = 8) for conference and Vcodec1-fallback peers.
     pub fn from_owned_random_video(
         owner_version: i32,
         random32: [u8; 32],
         video: VideoOfferOptions,
     ) -> Result<Self> {
-        Self::build(owner_version, random32, Some(video))
+        Self::build(owner_version, random32, Some(video), false)
+    }
+
+    /// Build a fresh direct-call offer advertising Opus audio together with the selected
+    /// standard video codecs (H.265/HEVC and/or H.264/AVC) at HD tiers. Proprietary Vcodec1
+    /// bits and tiers remain unset.
+    pub fn from_owned_random_video_hd(
+        owner_version: i32,
+        random32: [u8; 32],
+        video: VideoOfferOptions,
+    ) -> Result<Self> {
+        Self::build(owner_version, random32, Some(video), true)
     }
 
     fn build(
         owner_version: i32,
         random32: [u8; 32],
         video: Option<VideoOfferOptions>,
+        hd: bool,
     ) -> Result<Self> {
         let random32 = Zeroizing::new(random32);
         let digest = Zeroizing::new(crypto::md5(random32.as_ref()));
@@ -73,14 +87,15 @@ impl VoiceOffer {
             if field == 27 {
                 engine.extend(p::int32(field, owner_version));
             } else {
-                let value = match (field, video) {
-                    (1, _) => 0x457,
-                    (2, Some(v)) => {
+                let value = match (field, video, hd) {
+                    (1, _, _) => 0x457,
+                    (2, Some(v), is_hd) => {
                         let mut mask = 0u64;
                         if v.hevc {
-                            // 0x10 = Vcodec2 (SW HEVC), 0x04 = HW265 (HW HEVC).
+                            // 0x10 = Vcodec2 (SW HEVC), 0x04 = HW265 (HW HEVC);
+                            // HD direct offers also include 0x40 = MixVcodec2.
                             // Official ExchangeCabInfo drops Vcodec2 unless HW265 is also present.
-                            mask |= 0x14;
+                            mask |= if is_hd { 0x54 } else { 0x14 };
                         }
                         if v.h264 {
                             mask |= 0x09;
@@ -88,41 +103,59 @@ impl VoiceOffer {
                         if mask != 0 {
                             // Standard video feature bits (NewP2S=0x80, CLF=0x100, CABAC=0x200,
                             // HPP=0x400, LDENOISE=0x800, RDENOISE=0x1000, IREQUEST=0x2000).
-                            // Proprietary Vcodec1 (0x02) remains unset.
+                            // Proprietary Vcodec1 (0x02) and MixVcodec1 (0x20) remain unset.
                             mask |= 0x3f80;
                         }
                         mask
                     }
-                    (3, Some(_)) => 0x3f,
-                    (4, Some(v)) => u64::from(v.video_flags),
-                    (5, _) => 0x40000,
-                    (6, _) => 0x100,
+                    (3, Some(_), true) => 0x7f,
+                    (3, Some(_), false) => 0x3f,
+                    (4, Some(v), _) => u64::from(v.video_flags),
+                    (5, _, _) => 0x40000,
+                    (6, _, _) => 0x100,
                     // Field 7 (`u32AExtcap`, audio extended capabilities) stays 0, as on voice
                     // offers. Advertising only bit 17 on video offers stopped Android peers from
                     // sending or playing call audio while video still flowed.
-                    (8, Some(_)) => 4,
-                    (9, Some(_)) => 30,
-                    (10, Some(_)) => 0x41,
-                    // Largest Vcodec1 picture this client decodes (640 wide), as official
-                    // Linux clients report. The server can switch a phone to Vcodec1 whatever
-                    // is offered here; without it the phone then sends the smallest size, 320
-                    // wide. The encoder field (11) stays 0: this client does not send Vcodec1.
-                    (12, Some(_)) => 8,
-                    (13, Some(v)) if v.hevc => 6,
-                    (14, Some(v)) if v.hevc => 8,
-                    (19, Some(v)) if v.h264 => 6,
-                    (20, Some(v)) if v.h264 => 8,
-                    (21, Some(v)) if v.hevc => 6,
-                    (22, Some(v)) if v.hevc => 8,
-                    (23, Some(v)) if v.h264 => 6,
-                    (24, Some(v)) if v.h264 => 8,
-                    (25, _) => 5,
-                    (26, _) => 2,
-                    (40, Some(_)) => 7,
+                    (8, Some(_), _) => 4,
+                    (9, Some(_), true) => 120,
+                    (9, Some(_), false) => 30,
+                    (10, Some(_), true) => 0xe3,
+                    (10, Some(_), false) => 0x41,
+                    // On SD/conference offers, keep Vcodec1 decode tier (field 12 = 8, 640 wide)
+                    // so phones switched to Vcodec1 do not drop to 320 wide. On HD direct offers,
+                    // leave field 12 at 0 so the server prefers standard H.264/H.265.
+                    (12, Some(_), false) => 8,
+                    (13, Some(v), true) if v.hevc => 8,
+                    (13, Some(v), false) if v.hevc => 6,
+                    (14, Some(v), true) if v.hevc => 10,
+                    (14, Some(v), false) if v.hevc => 8,
+                    // V2Mix tiers matching official HD direct video offers.
+                    (17, Some(v), true) if v.hevc => 238,
+                    (18, Some(v), true) if v.hevc => 238,
+                    // Keep SW H.264 tiers non-zero whenever H.264 is offered: zeroing them clears
+                    // the server's negotiated HW H.264 decode nibble on mobile peers.
+                    (19, Some(v), true) if v.h264 => 8,
+                    (19, Some(v), false) if v.h264 => 6,
+                    (20, Some(v), true) if v.h264 => 10,
+                    (20, Some(v), false) if v.h264 => 8,
+                    (21, Some(v), true) if v.hevc => 12,
+                    (21, Some(v), false) if v.hevc => 6,
+                    (22, Some(v), true) if v.hevc => 12,
+                    (22, Some(v), false) if v.hevc => 8,
+                    (23, Some(v), true) if v.h264 => 12,
+                    (23, Some(v), false) if v.h264 => 6,
+                    (24, Some(v), true) if v.h264 => 12,
+                    (24, Some(v), false) if v.h264 => 8,
+                    (25, _, _) => 5,
+                    (26, _, _) => 2,
+                    (40, Some(_), _) => 7,
                     _ => 0,
                 };
                 engine.extend(p::uint(field, value));
             }
+        }
+        if hd && video.is_some_and(|v| v.hevc) {
+            engine.extend(p::uint(42, 70));
         }
         let sdk = p::message(&[
             p::uint(1, 0x050000cb),
@@ -195,25 +228,61 @@ mod tests {
     }
 
     #[test]
-    fn video_offer_advertises_standard_codecs_and_receiving_vcodec1() {
-        let offer =
-            VoiceOffer::from_owned_random_video(0x01020300, [9; 32], VideoOfferOptions::default())
-                .unwrap();
+    fn sd_video_offer_preserves_conference_vcodec1_decode_tier() {
+        let offer = VoiceOffer::from_owned_random_video(
+            0x01020300,
+            [9; 32],
+            VideoOfferOptions {
+                video_flags: 100,
+                ..VideoOfferOptions::default()
+            },
+        )
+        .unwrap();
         let fields = p::decode(offer.engine_advertisement()).unwrap();
         assert_eq!(p::scalar(&fields, 2).unwrap(), 0x3f9d);
         assert_eq!(p::scalar(&fields, 3).unwrap(), 0x3f);
+        assert_eq!(p::scalar(&fields, 4).unwrap(), 100);
+        assert_eq!(p::scalar(&fields, 9).unwrap(), 30);
+        assert_eq!(p::scalar(&fields, 10).unwrap(), 0x41);
+        assert_eq!(p::scalar(&fields, 11).unwrap(), 0);
+        assert_eq!(p::scalar(&fields, 12).unwrap(), 8);
+        assert_eq!(p::scalar(&fields, 17).unwrap(), 0);
+        assert_eq!(p::scalar(&fields, 21).unwrap(), 6);
+        assert_eq!(p::scalar(&fields, 22).unwrap(), 8);
+        assert_eq!(p::scalar(&fields, 40).unwrap(), 7);
+        assert!(p::scalar(&fields, 42).is_err());
+    }
+
+    #[test]
+    fn hd_video_offer_advertises_standard_hd_codecs_without_vcodec1() {
+        let offer = VoiceOffer::from_owned_random_video_hd(
+            0x01020300,
+            [9; 32],
+            VideoOfferOptions::default(),
+        )
+        .unwrap();
+        let fields = p::decode(offer.engine_advertisement()).unwrap();
+        assert_eq!(p::scalar(&fields, 2).unwrap(), 0x3fdd);
+        assert_eq!(p::scalar(&fields, 3).unwrap(), 0x7f);
         assert_eq!(p::scalar(&fields, 4).unwrap(), 178);
         assert_eq!(p::scalar(&fields, 5).unwrap(), 0x40000);
         // u32AExtcap stays 0 on video offers, matching voice offers.
         assert_eq!(p::scalar(&fields, 7).unwrap(), 0);
+        assert_eq!(p::scalar(&fields, 9).unwrap(), 120);
+        assert_eq!(p::scalar(&fields, 10).unwrap(), 0xe3);
         assert_eq!(p::scalar(&fields, 11).unwrap(), 0);
-        assert_eq!(p::scalar(&fields, 12).unwrap(), 8);
-        assert_eq!(p::scalar(&fields, 13).unwrap(), 6);
-        assert_eq!(p::scalar(&fields, 14).unwrap(), 8);
-        assert_eq!(p::scalar(&fields, 19).unwrap(), 6);
-        assert_eq!(p::scalar(&fields, 20).unwrap(), 8);
-        assert_eq!(p::scalar(&fields, 21).unwrap(), 6);
-        assert_eq!(p::scalar(&fields, 22).unwrap(), 8);
+        assert_eq!(p::scalar(&fields, 12).unwrap(), 0);
+        assert_eq!(p::scalar(&fields, 13).unwrap(), 8);
+        assert_eq!(p::scalar(&fields, 14).unwrap(), 10);
+        assert_eq!(p::scalar(&fields, 17).unwrap(), 238);
+        assert_eq!(p::scalar(&fields, 18).unwrap(), 238);
+        assert_eq!(p::scalar(&fields, 19).unwrap(), 8);
+        assert_eq!(p::scalar(&fields, 20).unwrap(), 10);
+        assert_eq!(p::scalar(&fields, 21).unwrap(), 12);
+        assert_eq!(p::scalar(&fields, 22).unwrap(), 12);
+        assert_eq!(p::scalar(&fields, 23).unwrap(), 12);
+        assert_eq!(p::scalar(&fields, 24).unwrap(), 12);
         assert_eq!(p::scalar(&fields, 40).unwrap(), 7);
+        assert_eq!(p::scalar(&fields, 42).unwrap(), 70);
     }
 }

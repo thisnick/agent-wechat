@@ -1,18 +1,11 @@
 use super::*;
 use wechat_call_contracts::call_types::CallVideoCapabilities;
 
-const MAX_WIDTH: u16 = 1920;
-const MAX_HEIGHT: u16 = 1080;
-
 pub(super) fn desktop_video(
-    mut local: CallVideoCapabilities,
+    local: CallVideoCapabilities,
     host: Option<&CallVideoCapabilities>,
 ) -> CallVideoCapabilities {
-    if let Some((width, height)) = host.and_then(|v| v.max_width.zip(v.max_height)) {
-        local.max_width = Some(width.min(MAX_WIDTH));
-        local.max_height = Some(height.min(MAX_HEIGHT));
-    }
-    local
+    wechat_call_client::video::adopt_host_video_limits(local, host)
 }
 
 pub(super) fn spawn_stage1_camera(
@@ -86,16 +79,21 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(desktop_video(local.clone(), None), local);
-        for (w, h) in [(640, 480), (1280, 720), (1920, 1080)] {
+        for (w, h, host_fps, expected_fps) in [
+            (640, 480, None, 15),
+            (1280, 720, Some(24), 24),
+            (1920, 1080, Some(30), 24),
+        ] {
             let host = CallVideoCapabilities {
                 max_width: Some(w),
                 max_height: Some(h),
+                max_fps: host_fps,
                 ..Default::default()
             };
             let ready = desktop_video(local.clone(), Some(&host));
             assert_eq!(
                 (ready.max_width, ready.max_height, ready.max_fps),
-                (Some(w), Some(h), Some(15))
+                (Some(w), Some(h), Some(expected_fps))
             );
         }
     }

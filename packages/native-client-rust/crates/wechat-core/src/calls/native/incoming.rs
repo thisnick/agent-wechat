@@ -327,7 +327,7 @@ impl Actor {
         let is_video = self.worker.call_type == CallType::Video;
         let (offer, mut parameters) = if is_video {
             (
-                VoiceOffer::from_owned_random_video(
+                VoiceOffer::from_owned_random_video_hd(
                     self.state.device.client_version,
                     crypto::random::<32>()?,
                     VideoOfferOptions::default(),

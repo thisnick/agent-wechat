@@ -741,7 +741,7 @@ class BrowserCallMediaSession implements CallMediaHandle {
     const format = this.videoSendTrack?.format;
     const targetW = Math.min(format?.maxWidth ?? 640, 640);
     const targetH = Math.min(format?.maxHeight ?? 480, 480);
-    const targetFps = Math.max(5, Math.min(format?.maxFps ?? 15, 15));
+    const targetFps = Math.max(5, Math.min(format?.maxFps ?? 15, 24));
 
     let stream: MediaStream;
     try {
@@ -811,7 +811,7 @@ class BrowserCallMediaSession implements CallMediaHandle {
           const rotated = ctx2d !== null;
           const encW = rotated ? h : w;
           const encH = rotated ? w : h;
-          this.ensureH264Encoder(encW, encH, Math.max(5, Math.min(activeTrack.format.maxFps, 15)), activeTrack.format.bitrateKbps ?? 600, rotated);
+          this.ensureH264Encoder(encW, encH, Math.max(5, Math.min(activeTrack.format.maxFps, 24)), activeTrack.format.bitrateKbps ?? 600, rotated);
           if (this.videoEncoder && this.videoEncoder.state === "configured" && this.videoEncoder.encodeQueueSize <= 2) {
             let vf: VideoFrame | null = null;
             try {

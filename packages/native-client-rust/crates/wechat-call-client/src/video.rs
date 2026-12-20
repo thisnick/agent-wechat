@@ -4,8 +4,11 @@
 //! No camera device is ever opened during enumeration, monitoring, or while the
 //! camera is turned off.
 
+mod compressed_rx;
 mod ffmpeg_probe;
+mod receive;
 mod send_size;
+pub use receive::{DecodeMailbox, DecodedFrame, RawVideoFrame, ReceiveVideo, RemoteVideoTrack};
 use send_size::{dimensions, encoder_kbps};
 #[cfg(target_os = "macos")]
 mod videotoolbox;
@@ -24,21 +27,15 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering},
-        Arc, Condvar, Mutex, OnceLock,
+        Arc, Mutex, OnceLock,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, Notify};
 use wechat_call_contracts::{
-    call_types::{
-        CallControl, CallEvent, CallTrack, CallTrackDirection, CallVideoCapabilities,
-        CallVideoCodec, CallVideoFormat, CallVideoMode, CallView,
-    },
-    pcm_envelope::{
-        MediaPayloadKind, WireMediaFrame, FLAG_CODEC_CONFIG, FLAG_KEYFRAME, FLAG_ROTATE_90,
-        MAX_VIDEO_PAYLOAD_BYTES,
-    },
+    call_types::{CallVideoCapabilities, CallVideoCodec, CallVideoFormat, CallVideoMode},
+    pcm_envelope::{FLAG_CODEC_CONFIG, FLAG_KEYFRAME, FLAG_ROTATE_90, MAX_VIDEO_PAYLOAD_BYTES},
 };
 use wechat_calls::avi_frames::{AviFrame, AviFrameReader};
 use y4m::Y4mReader;
@@ -47,8 +44,6 @@ const MAX_CAPTURE_BUFFER_BYTES: usize = MAX_VIDEO_PAYLOAD_BYTES * 2;
 const MAX_CAPTURE_STDERR_BYTES: usize = 4096;
 /// About three seconds of video.
 const MAX_UNANSWERED_PICTURES: u32 = 45;
-const MAX_DECODE_DIMENSION: u32 = 2048;
-const MAX_DECODE_ALLOC_BYTES: u64 = 16 * 1024 * 1024;
 
 /// A discovered local camera device (metadata only; never opened during listing).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -462,6 +457,52 @@ fn stderr_suggests_encoder_failure(stderr: &str) -> bool {
         || lower.contains("failed to create compression session")
 }
 
+/// Upgrade client video bounds up to the daemon's advertised HD ceiling (`1920x1080 @ 24 fps`)
+/// while preserving legacy SD defaults when the daemon omits `video_capabilities`.
+pub fn adopt_host_video_limits(
+    mut local: CallVideoCapabilities,
+    host: Option<&CallVideoCapabilities>,
+) -> CallVideoCapabilities {
+    if let Some((width, height)) = host.and_then(|v| v.max_width.zip(v.max_height)) {
+        local.max_width = Some(width.min(1920));
+        local.max_height = Some(height.min(1080));
+    }
+    if let Some(fps) = host.and_then(|v| v.max_fps) {
+        local.max_fps = Some(fps.clamp(1, 24));
+    }
+    local
+}
+
+/// Compute video capabilities for the desktop client.
+///
+/// Requests compressed H.265/H.264 receive (decoded locally to full-resolution JPEG via FFmpeg
+/// for WebView display) when the resolved FFmpeg exposes the corresponding decoder and MJPEG
+/// encoder, always keeping standalone JPEG last as a fallback.
+pub fn desktop_video_capabilities(
+    daemon_supports_video: bool,
+    override_ffmpeg: Option<&Path>,
+) -> Option<CallVideoCapabilities> {
+    if !daemon_supports_video {
+        return None;
+    }
+    let host = probe_ffmpeg_capabilities(override_ffmpeg);
+    let mut receive_codecs = Vec::new();
+    if host.ffmpeg_path.is_some() && host.jpeg_encode {
+        if host.h265_decode {
+            receive_codecs.push(CallVideoCodec::H265);
+        }
+        if host.h264_decode {
+            receive_codecs.push(CallVideoCodec::H264);
+        }
+    }
+    receive_codecs.push(CallVideoCodec::Jpeg);
+    client_video_capabilities_with_receive(
+        daemon_supports_video,
+        override_ffmpeg,
+        Some(receive_codecs),
+    )
+}
+
 /// Compute video capabilities this client should advertise in `call.ready`, with
 /// an optional receive-codec preference override (defaulting to standalone JPEG).
 pub fn client_video_capabilities_with_receive(
@@ -599,6 +640,7 @@ pub struct LocalVideoCapture {
     ffmpeg_path: PathBuf,
     allow_videotoolbox: bool,
     using_videotoolbox: bool,
+    recovering_camera_mode: bool,
     received_any_frame: bool,
     fallback_pending_latch: bool,
     child: Option<Child>,
@@ -635,8 +677,11 @@ impl LocalVideoCapture {
             None,
             format,
             started_at,
-            allow_videotoolbox,
-            true,
+            CaptureSpawnOptions {
+                allow_videotoolbox,
+                allow_fresh_probe: true,
+                recovering_camera_mode: false,
+            },
         )?;
         Ok(Self {
             source: source.clone(),
@@ -645,6 +690,7 @@ impl LocalVideoCapture {
             ffmpeg_path: ffmpeg,
             allow_videotoolbox,
             using_videotoolbox: worker.using_videotoolbox,
+            recovering_camera_mode: false,
             received_any_frame: false,
             fallback_pending_latch: false,
             child: Some(worker.child),
@@ -684,9 +730,9 @@ impl LocalVideoCapture {
                 }
                 continue;
             }
-            if self.using_videotoolbox
-                && !self.received_any_frame
-                && self.try_fallback_to_software()
+            if !self.received_any_frame
+                && ((self.using_videotoolbox && self.try_fallback_to_software())
+                    || self.try_fallback_to_default_camera_mode())
             {
                 continue;
             }
@@ -739,8 +785,11 @@ impl LocalVideoCapture {
             self.note_frame_produced();
             return Some(frame);
         }
-        if disconnected && self.using_videotoolbox && !self.received_any_frame {
-            self.try_fallback_to_software();
+        if disconnected
+            && !self.received_any_frame
+            && !(self.using_videotoolbox && self.try_fallback_to_software())
+        {
+            self.try_fallback_to_default_camera_mode();
         }
         None
     }
@@ -774,6 +823,9 @@ impl LocalVideoCapture {
                 FallbackOutcome::InputError => {}
             }
         }
+        if !self.received_any_frame && self.try_fallback_to_default_camera_mode() {
+            return Ok(());
+        }
         self.stop_worker();
         // Never forward reference frames from the old encoder after a restart,
         // and never attribute a later input-recovery restart to VideoToolbox failure.
@@ -800,8 +852,11 @@ impl LocalVideoCapture {
             None,
             self.format,
             self.started_at,
-            self.allow_videotoolbox,
-            true,
+            CaptureSpawnOptions {
+                allow_videotoolbox: self.allow_videotoolbox,
+                allow_fresh_probe: true,
+                recovering_camera_mode: self.recovering_camera_mode,
+            },
         )?;
         self.install_worker(worker);
         Ok(())
@@ -899,8 +954,11 @@ impl LocalVideoCapture {
             self.resolved_device.as_deref(),
             self.format,
             self.started_at,
-            false,
-            false,
+            CaptureSpawnOptions {
+                allow_videotoolbox: false,
+                allow_fresh_probe: false,
+                recovering_camera_mode: self.recovering_camera_mode,
+            },
         ) {
             Ok(worker) => {
                 self.allow_videotoolbox = false;
@@ -914,6 +972,50 @@ impl LocalVideoCapture {
                     format_args!("software video fallback failed to start: {error:#}"),
                 );
                 FallbackOutcome::EncoderUnavailable
+            }
+        }
+    }
+
+    fn try_fallback_to_default_camera_mode(&mut self) -> bool {
+        if self.recovering_camera_mode {
+            return false;
+        }
+        let (width, height) = dimensions(self.format.max_width, self.format.max_height);
+        if send_size::camera_input(&self.source, width, height, true) == (width, height) {
+            return false;
+        }
+        self.stop_worker();
+        self.recovering_camera_mode = true;
+        self.buffered.clear();
+        self.wait_for_keyframe = true;
+        debug_call(
+            "video-cap",
+            format_args!(
+                "HD camera capture exited before first frame; retrying default device mode"
+            ),
+        );
+        match spawn_capture(
+            &self.ffmpeg_path,
+            &self.source,
+            self.resolved_device.as_deref(),
+            self.format,
+            self.started_at,
+            CaptureSpawnOptions {
+                allow_videotoolbox: self.allow_videotoolbox,
+                allow_fresh_probe: false,
+                recovering_camera_mode: true,
+            },
+        ) {
+            Ok(worker) => {
+                self.install_worker(worker);
+                true
+            }
+            Err(error) => {
+                debug_call(
+                    "video-cap",
+                    format_args!("default camera mode fallback failed to start: {error:#}"),
+                );
+                false
             }
         }
     }
@@ -1007,7 +1109,7 @@ enum FallbackOutcome {
     InputError,
 }
 
-fn spawn_stderr_drain(
+pub(super) fn spawn_stderr_drain(
     stderr: Option<std::process::ChildStderr>,
     thread_name: &str,
 ) -> (Arc<Mutex<Vec<u8>>>, Option<JoinHandle<()>>) {
@@ -1312,20 +1414,28 @@ fn append_encoder_output_args(
     }
 }
 
+#[derive(Clone, Copy)]
+struct CaptureSpawnOptions {
+    allow_videotoolbox: bool,
+    allow_fresh_probe: bool,
+    recovering_camera_mode: bool,
+}
+
 fn spawn_capture(
     ffmpeg: &Path,
     source: &CameraSource,
     pre_resolved_device: Option<&str>,
     format: CallVideoFormat,
     started_at: Instant,
-    allow_videotoolbox: bool,
-    allow_fresh_probe: bool,
+    options: CaptureSpawnOptions,
 ) -> Result<CaptureWorker> {
     let (width, height) = dimensions(format.max_width, format.max_height);
+    let (input_width, input_height) =
+        send_size::camera_input(source, width, height, options.recovering_camera_mode);
     let max_fps = if format.codec == CallVideoCodec::Jpeg {
         30
     } else {
-        15
+        24
     };
     let fps = format.max_fps.clamp(1, max_fps);
 
@@ -1333,7 +1443,8 @@ fn spawn_capture(
     // (which apply +90° CW display rotation). Keep JPEG unrotated for local pre-call previews
     // and daemon-side transcoded TX.
     let pre_rotate_ccw = matches!(format.codec, CallVideoCodec::H265 | CallVideoCodec::H264);
-    let using_videotoolbox = resolve_h26x_encoder(ffmpeg, format.codec, allow_videotoolbox)?;
+    let using_videotoolbox =
+        resolve_h26x_encoder(ffmpeg, format.codec, options.allow_videotoolbox)?;
 
     let mut cmd = Command::new(ffmpeg);
     cmd.args(["-hide_banner", "-loglevel", "error"]);
@@ -1342,10 +1453,10 @@ fn spawn_capture(
         ffmpeg,
         source,
         pre_resolved_device,
-        width,
-        height,
+        input_width,
+        input_height,
         fps,
-        allow_fresh_probe,
+        options.allow_fresh_probe,
     )?;
 
     let rate = frame_rate_filter(fps);
@@ -2081,7 +2192,7 @@ fn spawn_video_encoder(
         "Stage 2 encoder supports H.265 and H.264 only"
     );
     let (width, height) = dimensions(format.max_width, format.max_height);
-    let fps = format.max_fps.clamp(1, 15);
+    let fps = format.max_fps.clamp(1, 24);
     let using_videotoolbox = resolve_h26x_encoder(ffmpeg, format.codec, allow_videotoolbox)?;
 
     let mut cmd = Command::new(ffmpeg);
@@ -2436,6 +2547,13 @@ fn read_raw_stream(
 /// segments (`APPn`, `DQT`, `DHT`, `COM`, etc.) before `SOS` so embedded thumbnails
 /// containing `0xff 0xd9` never split a frame prematurely.
 pub fn extract_jpeg_frame(buf: &mut Vec<u8>) -> Option<Vec<u8>> {
+    extract_jpeg_frame_with_limit(buf, MAX_CAPTURE_BUFFER_BYTES)
+}
+
+pub(super) fn extract_jpeg_frame_with_limit(
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+) -> Option<Vec<u8>> {
     loop {
         let Some(start) = buf.windows(2).position(|w| w == [0xff, 0xd8]) else {
             // Retain only a trailing 0xff byte in case SOI straddles a read boundary.
@@ -2541,7 +2659,7 @@ pub fn extract_jpeg_frame(buf: &mut Vec<u8>) -> Option<Vec<u8>> {
             buf.drain(..2);
             continue;
         }
-        if buf.len() > MAX_CAPTURE_BUFFER_BYTES {
+        if buf.len() > max_bytes {
             buf.clear();
         }
         return None;
@@ -2623,501 +2741,15 @@ fn publish_encoded_frame(
         .is_err();
 }
 
-/// Decoded RGB24 frame for clients that render raw pixels (such as the CLI).
-#[derive(Clone, Debug)]
-pub struct DecodedFrame {
-    pub width: u32,
-    pub height: u32,
-    pub rgb: Vec<u8>,
-}
-
-/// Raw JPEG frame with display rotation metadata for zero-re-encode WebView rendering.
-#[derive(Clone, Debug)]
-pub struct RawVideoFrame {
-    pub track_id: u32,
-    pub generation: u32,
-    pub participant_id: Option<String>,
-    pub rotation_degrees: u16,
-    pub jpeg: Vec<u8>,
-}
-
-struct DecodeJob {
-    track_id: u32,
-    generation: u32,
-    rotation_degrees: u16,
-    jpeg: Vec<u8>,
-}
-
-struct DecodeMailboxState {
-    order: VecDeque<u32>,
-    pending: BTreeMap<u32, DecodeJob>,
-    closed: bool,
-}
-
-/// Per-track latest-frame mailbox: incoming JPEGs always overwrite any older
-/// unstarted JPEG for the same track without dropping burst arrivals or starving
-/// other conference participants.
-pub struct DecodeMailbox {
-    state: Mutex<DecodeMailboxState>,
-    ready: Condvar,
-}
-
-impl Default for DecodeMailbox {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl DecodeMailbox {
-    pub fn new() -> Self {
-        Self {
-            state: Mutex::new(DecodeMailboxState {
-                order: VecDeque::new(),
-                pending: BTreeMap::new(),
-                closed: false,
-            }),
-            ready: Condvar::new(),
-        }
-    }
-
-    fn push(&self, job: DecodeJob) -> bool {
-        let Ok(mut guard) = self.state.lock() else {
-            return false;
-        };
-        if guard.closed {
-            return false;
-        }
-        let track_id = job.track_id;
-        if guard.pending.insert(track_id, job).is_none() {
-            guard.order.push_back(track_id);
-        }
-        self.ready.notify_one();
-        true
-    }
-
-    fn pop_blocking(&self) -> Option<DecodeJob> {
-        let mut guard = self.state.lock().ok()?;
-        loop {
-            if let Some(track_id) = guard.order.pop_front() {
-                if let Some(job) = guard.pending.remove(&track_id) {
-                    return Some(job);
-                }
-            }
-            if guard.closed {
-                return None;
-            }
-            guard = self.ready.wait(guard).ok()?;
-        }
-    }
-
-    pub fn close(&self) {
-        if let Ok(mut guard) = self.state.lock() {
-            guard.closed = true;
-            guard.pending.clear();
-            guard.order.clear();
-        }
-        self.ready.notify_all();
-    }
-}
-
-struct DecodedJob {
-    track_id: u32,
-    generation: u32,
-    frame: DecodedFrame,
-}
-
-/// Active remote video stream metadata and latest decoded frame (when RGB decoding is enabled).
-pub struct RemoteVideoTrack {
-    pub track: CallTrack,
-    pub label: String,
-    pub active: bool,
-    pub frame: Option<DecodedFrame>,
-    pub frames_received: u64,
-}
-
-fn clean_peer_label(text: &str, max_chars: usize) -> String {
-    text.chars()
-        .filter(|c| !c.is_control())
-        .take(max_chars)
-        .collect()
-}
-
-/// Tracks active remote video streams with generation and retirement fencing.
-///
-/// Construct with [`ReceiveVideo::new`] to decode incoming JPEGs into rotated
-/// RGB24 frames on a background thread (for terminal rendering), or
-/// [`ReceiveVideo::new_passthrough`] to forward validated raw JPEG frames and
-/// rotation degrees straight to a WebView without CPU decoding.
-pub struct ReceiveVideo {
-    tracks: BTreeMap<u32, RemoteVideoTrack>,
-    retired: BTreeMap<u32, u32>,
-    peer_label: Option<String>,
-    peer_camera_off: bool,
-    decode_rgb: bool,
-    mailbox: Arc<DecodeMailbox>,
-    decoded_latest: Option<Arc<Mutex<BTreeMap<u32, DecodedJob>>>>,
-    decoder: Option<JoinHandle<()>>,
-    raw_pending: BTreeMap<u32, RawVideoFrame>,
-    raw_order: VecDeque<u32>,
-}
-
-impl ReceiveVideo {
-    pub fn new(tracks: Vec<CallTrack>) -> Self {
-        let mailbox = Arc::new(DecodeMailbox::new());
-        let worker_mailbox = mailbox.clone();
-        let decoded_latest = Arc::new(Mutex::new(BTreeMap::<u32, DecodedJob>::new()));
-        let worker_decoded = decoded_latest.clone();
-        let decoder = thread::Builder::new()
-            .name("wx-call-video-dec".into())
-            .spawn(move || {
-                while let Some(job) = worker_mailbox.pop_blocking() {
-                    let mut reader = image::ImageReader::with_format(
-                        std::io::Cursor::new(&job.jpeg),
-                        image::ImageFormat::Jpeg,
-                    );
-                    let mut limits = image::Limits::default();
-                    limits.max_image_width = Some(MAX_DECODE_DIMENSION);
-                    limits.max_image_height = Some(MAX_DECODE_DIMENSION);
-                    limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
-                    reader.limits(limits);
-                    let img = match reader.decode() {
-                        Ok(img) => img,
-                        Err(error) => {
-                            crate::transport::debug_call(
-                                "video",
-                                format_args!(
-                                    "dropped undecodable JPEG track={} bytes={}: {error}",
-                                    job.track_id,
-                                    job.jpeg.len()
-                                ),
-                            );
-                            continue;
-                        }
-                    };
-                    let img = match job.rotation_degrees {
-                        90 => img.rotate90(),
-                        180 => img.rotate180(),
-                        270 => img.rotate270(),
-                        _ => img,
-                    };
-                    let rgb = img.to_rgb8();
-                    let (width, height) = rgb.dimensions();
-                    if width == 0 || height == 0 {
-                        continue;
-                    }
-                    if let Ok(mut guard) = worker_decoded.lock() {
-                        guard.insert(
-                            job.track_id,
-                            DecodedJob {
-                                track_id: job.track_id,
-                                generation: job.generation,
-                                frame: DecodedFrame {
-                                    width,
-                                    height,
-                                    rgb: rgb.into_raw(),
-                                },
-                            },
-                        );
-                    }
-                }
-            })
-            .ok();
-        let mut value = Self {
-            tracks: BTreeMap::new(),
-            retired: BTreeMap::new(),
-            peer_label: None,
-            peer_camera_off: false,
-            decode_rgb: true,
-            mailbox,
-            decoded_latest: Some(decoded_latest),
-            decoder,
-            raw_pending: BTreeMap::new(),
-            raw_order: VecDeque::new(),
-        };
-        for track in tracks {
-            if track.is_video() && track.direction() == CallTrackDirection::Receive {
-                value.upsert_track(track);
-            }
-        }
-        value
-    }
-
-    pub fn new_passthrough(tracks: Vec<CallTrack>) -> Self {
-        let mut value = Self {
-            tracks: BTreeMap::new(),
-            retired: BTreeMap::new(),
-            peer_label: None,
-            peer_camera_off: false,
-            decode_rgb: false,
-            mailbox: Arc::new(DecodeMailbox::new()),
-            decoded_latest: None,
-            decoder: None,
-            raw_pending: BTreeMap::new(),
-            raw_order: VecDeque::new(),
-        };
-        for track in tracks {
-            if track.is_video() && track.direction() == CallTrackDirection::Receive {
-                value.upsert_track(track);
-            }
-        }
-        value
-    }
-
-    pub fn upsert_track(&mut self, track: CallTrack) {
-        if !track.is_video() || track.direction() != CallTrackDirection::Receive {
-            return;
-        }
-        let track_id = track.id();
-        let generation = track.generation();
-        if self
-            .retired
-            .get(&track_id)
-            .is_some_and(|old| generation <= *old)
-        {
-            return;
-        }
-        let active = match &track {
-            CallTrack::Video { active, .. } => *active,
-            CallTrack::Audio { .. } => false,
-        };
-        if let Some(existing) = self.tracks.get_mut(&track_id) {
-            if generation < existing.track.generation() {
-                return;
-            }
-            if generation > existing.track.generation() {
-                existing.frame = None;
-                self.raw_pending.remove(&track_id);
-                self.raw_order.retain(|id| *id != track_id);
-            }
-            existing.track = track;
-            existing.active = active;
-            return;
-        }
-        let label = track
-            .participant_id()
-            .map(|id| clean_peer_label(id, 32))
-            .or_else(|| self.peer_label.clone())
-            .unwrap_or_else(|| "Peer".into());
-        self.tracks.insert(
-            track_id,
-            RemoteVideoTrack {
-                track,
-                label,
-                active,
-                frame: None,
-                frames_received: 0,
-            },
-        );
-    }
-
-    pub fn event(&mut self, event: &CallEvent, call_id: &str) -> bool {
-        match event {
-            CallEvent::TrackAdded { call_id: id, track }
-            | CallEvent::TrackUpdated { call_id: id, track }
-                if id == call_id
-                    && track.is_video()
-                    && track.direction() == CallTrackDirection::Receive =>
-            {
-                self.upsert_track(track.clone());
-                true
-            }
-            CallEvent::TrackRemoved {
-                call_id: id,
-                track_id,
-                generation,
-                ..
-            } if id == call_id => {
-                if self.retired.len() < 256 || self.retired.contains_key(track_id) {
-                    self.retired
-                        .entry(*track_id)
-                        .and_modify(|old| *old = (*old).max(*generation))
-                        .or_insert(*generation);
-                }
-                if self
-                    .tracks
-                    .get(track_id)
-                    .is_some_and(|entry| entry.track.generation() <= *generation)
-                {
-                    self.tracks.remove(track_id);
-                    self.raw_pending.remove(track_id);
-                    self.raw_order.retain(|id| id != track_id);
-                    return true;
-                }
-                false
-            }
-            _ => false,
-        }
-    }
-
-    pub fn roster(&mut self, call: &CallView) {
-        if let Some(control) = call.controls.iter().find_map(|entry| match entry.control {
-            CallControl::Camera { enabled } => Some((&entry.participant_id, enabled)),
-            _ => None,
-        }) {
-            self.peer_label = Some(clean_peer_label(control.0, 32));
-            self.peer_camera_off = !control.1;
-        } else if let Some(first) = call.controls.first() {
-            self.peer_label = Some(clean_peer_label(&first.participant_id, 32));
-        }
-
-        for entry in self.tracks.values_mut() {
-            if let Some(pid) = entry.track.participant_id() {
-                if let Some(participant) =
-                    call.participants.iter().find(|p| p.participant_id == pid)
-                {
-                    entry.label = clean_peer_label(&participant.contact_id, 32);
-                    if let Some(cam) = participant.camera_enabled {
-                        entry.active = cam;
-                    }
-                }
-            } else if let Some(peer) = &self.peer_label {
-                entry.label = peer.clone();
-            }
-        }
-    }
-
-    pub fn set_peer_label(&mut self, label: &str) {
-        let cleaned = clean_peer_label(label, 32);
-        if cleaned.is_empty() {
-            return;
-        }
-        self.peer_label = Some(cleaned.clone());
-        for entry in self.tracks.values_mut() {
-            if entry.track.participant_id().is_none() {
-                entry.label = cleaned.clone();
-            }
-        }
-    }
-
-    /// Non-blocking handoff of an incoming JPEG frame.
-    pub fn binary_frame(&mut self, wire: &WireMediaFrame<'_>) -> bool {
-        if wire.kind != MediaPayloadKind::Jpeg {
-            return false;
-        }
-        let track_id = wire.header.track_id;
-        let generation = wire.header.generation;
-        if self
-            .retired
-            .get(&track_id)
-            .is_some_and(|old| generation <= *old)
-        {
-            return false;
-        }
-        let Some(entry) = self.tracks.get_mut(&track_id) else {
-            return false;
-        };
-        if generation != entry.track.generation() {
-            return false;
-        }
-        if self.decode_rgb {
-            return self.mailbox.push(DecodeJob {
-                track_id,
-                generation,
-                rotation_degrees: wire.rotation_degrees(),
-                jpeg: wire.payload().to_vec(),
-            });
-        }
-        entry.active = true;
-        entry.frames_received = entry.frames_received.saturating_add(1);
-        let participant_id = entry.track.participant_id().map(str::to_owned);
-        if participant_id.is_none() {
-            self.peer_camera_off = false;
-        }
-        let frame = RawVideoFrame {
-            track_id,
-            generation,
-            participant_id,
-            rotation_degrees: wire.rotation_degrees(),
-            jpeg: wire.payload().to_vec(),
-        };
-        if self.raw_pending.insert(track_id, frame).is_none() {
-            self.raw_order.push_back(track_id);
-        }
-        true
-    }
-
-    /// Drain frames completed by the background JPEG decoder (RGB mode).
-    pub fn poll_decoded(&mut self) -> bool {
-        !self.poll_decoded_ids().is_empty()
-    }
-
-    /// Drain frames completed by the background JPEG decoder and return the track
-    /// IDs that received a newly decoded frame.
-    pub fn poll_decoded_ids(&mut self) -> Vec<u32> {
-        let Some(latest) = &self.decoded_latest else {
-            return Vec::new();
-        };
-        let pending = match latest.lock() {
-            Ok(mut guard) => std::mem::take(&mut *guard),
-            Err(_) => return Vec::new(),
-        };
-        let mut updated = Vec::new();
-        for (_, done) in pending {
-            if self
-                .retired
-                .get(&done.track_id)
-                .is_some_and(|old| done.generation <= *old)
-            {
-                continue;
-            }
-            let Some(entry) = self.tracks.get_mut(&done.track_id) else {
-                continue;
-            };
-            if done.generation != entry.track.generation() {
-                continue;
-            }
-            entry.frame = Some(done.frame);
-            entry.active = true;
-            entry.frames_received = entry.frames_received.saturating_add(1);
-            if entry.track.participant_id().is_none() {
-                self.peer_camera_off = false;
-            }
-            updated.push(done.track_id);
-        }
-        updated
-    }
-
-    /// Drain pending latest-per-track raw JPEG frames (passthrough mode).
-    pub fn drain_raw_frames(&mut self) -> Vec<RawVideoFrame> {
-        let mut frames = Vec::with_capacity(self.raw_pending.len());
-        while let Some(track_id) = self.raw_order.pop_front() {
-            if let Some(frame) = self.raw_pending.remove(&track_id) {
-                frames.push(frame);
-            }
-        }
-        frames
-    }
-
-    pub fn tracks(&self) -> &BTreeMap<u32, RemoteVideoTrack> {
-        &self.tracks
-    }
-
-    pub fn peer_camera_off(&self) -> bool {
-        self.peer_camera_off
-    }
-
-    pub fn has_visible_video(&self) -> bool {
-        !self.tracks.is_empty()
-    }
-
-    pub fn active_track_count(&self) -> usize {
-        self.tracks.values().filter(|entry| entry.active).count()
-    }
-}
-
-impl Drop for ReceiveVideo {
-    fn drop(&mut self) {
-        self.mailbox.close();
-        if let Some(handle) = self.decoder.take() {
-            let _ = handle.join();
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wechat_call_contracts::pcm_envelope::{encode_video, MediaHeader, FLAG_ROTATE_90};
+    use wechat_call_contracts::{
+        call_types::{CallTrack, CallTrackDirection},
+        pcm_envelope::{
+            encode_video, MediaHeader, MediaPayloadKind, WireMediaFrame, FLAG_ROTATE_90,
+        },
+    };
 
     #[test]
     fn parses_macos_avfoundation_cameras_and_skips_screens_and_audio() {
@@ -3205,7 +2837,7 @@ mod tests {
             participant_id: Some("peer-1".into()),
             active: true,
         };
-        let mut rx = ReceiveVideo::new_passthrough(vec![track]);
+        let mut rx = ReceiveVideo::new_passthrough(vec![track], None);
         let f1 = encode_video(
             MediaPayloadKind::Jpeg,
             FLAG_KEYFRAME,

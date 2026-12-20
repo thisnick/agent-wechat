@@ -11,7 +11,10 @@ use crate::{
 };
 use anyhow::{bail, ensure, Context, Result};
 use futures_util::SinkExt;
-use std::time::{Duration, Instant};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 use wechat_call_contracts::{
@@ -52,6 +55,7 @@ impl MediaClient {
             call_id,
             owner_token,
             false,
+            None,
         )
         .await
     }
@@ -72,11 +76,13 @@ impl MediaClient {
             call_id,
             owner_token,
             false,
+            None,
         )
         .await
     }
 
-    /// Attach to `/calls/{callId}/media` with raw JPEG passthrough (used by Desktop WebView).
+    /// Attach to `/calls/{callId}/media` with desktop passthrough video reception, forwarding
+    /// raw JPEGs and decoding incoming compressed H.265/H.264 frames locally via `ffmpeg`.
     /// Takes `client_id` and `audio_format` directly so the returned future is `Send` for
     /// spawned multi-threaded tasks (holding `&ControlClient` across `.await` is `!Send`).
     pub async fn attach_passthrough_parts(
@@ -85,6 +91,7 @@ impl MediaClient {
         audio_format: CallAudioFormat,
         call_id: &str,
         owner_token: &str,
+        ffmpeg: Option<PathBuf>,
     ) -> Result<Self> {
         Self::attach_inner(
             endpoint,
@@ -93,6 +100,7 @@ impl MediaClient {
             call_id,
             owner_token,
             true,
+            ffmpeg,
         )
         .await
     }
@@ -104,6 +112,7 @@ impl MediaClient {
         call_id: &str,
         owner_token: &str,
         passthrough_video: bool,
+        ffmpeg: Option<PathBuf>,
     ) -> Result<Self> {
         let suffix = format!("calls/{}/media", encode_segment(call_id));
         let mut socket = open_socket_with_limit(endpoint, &suffix, MEDIA_SOCKET_LIMIT).await?;
@@ -163,7 +172,7 @@ impl MediaClient {
             audio_format.frame_ms,
         )?;
         let receive_video = if passthrough_video {
-            ReceiveVideo::new_passthrough(receive_tracks.clone())
+            ReceiveVideo::new_passthrough(receive_tracks.clone(), ffmpeg)
         } else {
             ReceiveVideo::new(receive_tracks.clone())
         };

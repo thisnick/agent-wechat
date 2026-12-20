@@ -32,7 +32,7 @@
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-call-client/src/video.rs": {
-    "lines": 4146,
+    "lines": 3778,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-calls/src/session.rs": {
@@ -157,10 +157,6 @@
   },
   "packages/native-client-rust/crates/wechat-protocol/src/calls/video_packet.rs": {
     "lines": 5792,
-    "longLines": 0
-  },
-  "packages/native-client-rust/crates/wechat-protocol/src/calls/video_qos.rs": {
-    "lines": 1544,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-protocol/src/client.rs": {

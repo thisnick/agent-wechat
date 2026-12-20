@@ -674,16 +674,14 @@ fn all_media_tracks(media: &MediaClient) -> Vec<CallTrack> {
     tracks
 }
 
-/// Drop blocking video subprocesses (`LocalCameraCapture`) off Tokio worker threads.
-async fn stop_video_handle(video: Option<LocalCameraCapture>) {
+/// Drop blocking video subprocesses off Tokio worker threads.
+async fn stop_video_handle<T: Send + 'static>(video: Option<T>) {
     if video.is_none() {
         return;
     }
     let _ = timeout(
         TEARDOWN_TIMEOUT,
-        tokio::task::spawn_blocking(move || {
-            drop(video);
-        }),
+        tokio::task::spawn_blocking(move || drop(video)),
     )
     .await;
 }
@@ -847,9 +845,10 @@ impl ActiveMediaState {
 
     fn close(mut self, audio_tasks: &mut AudioTasks) {
         self.stop_local_audio(audio_tasks);
-        if let Some(video) = self.local_video.take() {
-            tokio::spawn(stop_video_handle(Some(video)));
-        }
+        tokio::spawn(stop_video_handle(Some((
+            self.local_video.take(),
+            self.media.receive_video,
+        ))));
         let mut socket = self.media.socket;
         tokio::spawn(async move {
             let _ = timeout(Duration::from_secs(2), socket.close(None)).await;
@@ -1915,7 +1914,7 @@ pub async fn call_connect(
     // socket events sit unread during probing.
     let ffmpeg_for_probe = ffmpeg.clone();
     let probed_video_caps = tokio::task::spawn_blocking(move || {
-        video::client_video_capabilities(true, ffmpeg_for_probe.as_deref())
+        video::desktop_video_capabilities(true, ffmpeg_for_probe.as_deref())
     })
     .await
     .ok()

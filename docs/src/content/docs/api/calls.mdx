@@ -70,18 +70,18 @@ lists the `scope` options.
 
 ### Send HD video in a direct call
 
-Desktop requests up to 1920×1080 at 15 fps automatically. For your own client,
+Desktop requests up to 1920×1080 at 24 fps automatically. For your own client,
 use the limits the daemon advertises in `hello`.
 
 1. Include both dimensions in the `video` object of `call.ready`. For 720p, use
-   `"maxWidth": 1280, "maxHeight": 720, "maxFps": 15`. For 1080p, use
+   `"maxWidth": 1280, "maxHeight": 720, "maxFps": 24`. For 1080p, use
    `1920` and `1080`. Keep the codec lists your client supports.
 2. Check the video tracks in [the media session](/api/call-media/) and encode
    within your send track's limits. `maxWidth` and `maxHeight` are
    orientation-independent long and short edge ceilings, so rotated portrait
    frames may swap coded width and height.
 
-Including both dimensions applies up to 1920×1080 at 15 fps to direct send
+Including both dimensions applies up to 1920×1080 at 24 fps to direct send
 tracks and direct compressed (`h265` and `h264`) receive tracks. Omitting either
 dimension limits both to 640×480 at 15 fps. `jpeg` receive tracks and group
 calls stay capped at 640×480 at 15 fps. The negotiated dimensions are ceilings;
