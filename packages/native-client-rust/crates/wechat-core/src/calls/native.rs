@@ -1670,17 +1670,24 @@ fn run_control(
     // Retain this fresh identity until the complete call actor (including its
     // media worker) has ended. A startup template is never reused on the wire.
     let (voice_offer, mut parameters) = if is_video {
-        (
+        let options = VideoOfferOptions {
+            video_flags: if worker.is_conference() { 100 } else { 178 },
+            ..VideoOfferOptions::default()
+        };
+        let offer = if worker.is_conference() {
             VoiceOffer::from_owned_random_video(
                 state.device.client_version,
                 crypto::random::<32>()?,
-                VideoOfferOptions {
-                    video_flags: if worker.is_conference() { 100 } else { 178 },
-                    ..VideoOfferOptions::default()
-                },
-            )?,
-            independent_video_parameters(worker.is_conference())?,
-        )
+                options,
+            )?
+        } else {
+            VoiceOffer::from_owned_random_video_hd(
+                state.device.client_version,
+                crypto::random::<32>()?,
+                options,
+            )?
+        };
+        (offer, independent_video_parameters(worker.is_conference())?)
     } else {
         (
             VoiceOffer::from_owned_random(state.device.client_version, crypto::random::<32>()?)?,

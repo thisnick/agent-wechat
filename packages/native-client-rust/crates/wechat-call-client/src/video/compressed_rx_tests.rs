@@ -98,7 +98,7 @@ fn compressed_rx_decodes_hd_h264_and_h265_to_full_resolution_jpeg_and_handles_si
         let Some(hd_annexb) = encode_synthetic_annexb(&ffmpeg, codec, 1280, 720, 2) else {
             continue;
         };
-        let mut rx = ReceiveVideo::new_passthrough_with_ffmpeg(
+        let mut rx = ReceiveVideo::new_passthrough(
             vec![receive_track(65_538, 1, codec)],
             Some(ffmpeg.clone()),
         );
@@ -168,10 +168,8 @@ fn compressed_rx_decodes_hd_h264_and_h265_to_full_resolution_jpeg_and_handles_si
 
 #[test]
 fn compressed_rx_drops_pre_keyframe_p_frames_and_requests_keyframe() {
-    let mut rx = ReceiveVideo::new_passthrough_with_ffmpeg(
-        vec![receive_track(65_538, 2, CallVideoCodec::H264)],
-        None,
-    );
+    let mut rx =
+        ReceiveVideo::new_passthrough(vec![receive_track(65_538, 2, CallVideoCodec::H264)], None);
     // Stale generation is ignored without requesting a keyframe.
     let stale = encode_video(
         MediaPayloadKind::H264AnnexB,

@@ -2837,7 +2837,7 @@ mod tests {
             participant_id: Some("peer-1".into()),
             active: true,
         };
-        let mut rx = ReceiveVideo::new_passthrough(vec![track]);
+        let mut rx = ReceiveVideo::new_passthrough(vec![track], None);
         let f1 = encode_video(
             MediaPayloadKind::Jpeg,
             FLAG_KEYFRAME,

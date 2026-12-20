@@ -81,30 +81,11 @@ impl MediaClient {
         .await
     }
 
-    /// Attach to `/calls/{callId}/media` with raw JPEG passthrough (used by Desktop WebView).
+    /// Attach to `/calls/{callId}/media` with desktop passthrough video reception, forwarding
+    /// raw JPEGs and decoding incoming compressed H.265/H.264 frames locally via `ffmpeg`.
     /// Takes `client_id` and `audio_format` directly so the returned future is `Send` for
     /// spawned multi-threaded tasks (holding `&ControlClient` across `.await` is `!Send`).
     pub async fn attach_passthrough_parts(
-        endpoint: &CallEndpoint,
-        client_id: &str,
-        audio_format: CallAudioFormat,
-        call_id: &str,
-        owner_token: &str,
-    ) -> Result<Self> {
-        Self::attach_passthrough_parts_with_ffmpeg(
-            endpoint,
-            client_id,
-            audio_format,
-            call_id,
-            owner_token,
-            None,
-        )
-        .await
-    }
-
-    /// Attach to `/calls/{callId}/media` with desktop passthrough video reception, decoding
-    /// incoming compressed H.265/H.264 frames locally via `ffmpeg` into full-resolution JPEGs.
-    pub async fn attach_passthrough_parts_with_ffmpeg(
         endpoint: &CallEndpoint,
         client_id: &str,
         audio_format: CallAudioFormat,
@@ -191,7 +172,7 @@ impl MediaClient {
             audio_format.frame_ms,
         )?;
         let receive_video = if passthrough_video {
-            ReceiveVideo::new_passthrough_with_ffmpeg(receive_tracks.clone(), ffmpeg)
+            ReceiveVideo::new_passthrough(receive_tracks.clone(), ffmpeg)
         } else {
             ReceiveVideo::new(receive_tracks.clone())
         };

@@ -237,13 +237,9 @@ impl ReceiveVideo {
         value
     }
 
-    pub fn new_passthrough(tracks: Vec<CallTrack>) -> Self {
-        Self::new_passthrough_with_ffmpeg(tracks, None)
-    }
-
     /// Construct a passthrough receiver that forwards raw JPEGs directly and decodes incoming
     /// compressed H.265/H.264 Annex-B tracks locally via FFmpeg into full-resolution JPEGs.
-    pub fn new_passthrough_with_ffmpeg(tracks: Vec<CallTrack>, ffmpeg: Option<PathBuf>) -> Self {
+    pub fn new_passthrough(tracks: Vec<CallTrack>, ffmpeg: Option<PathBuf>) -> Self {
         let mut value = Self {
             tracks: BTreeMap::new(),
             retired: BTreeMap::new(),
