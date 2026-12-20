@@ -149,7 +149,6 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
                 host.max_receive_video_size_format(),
                 P2S_MAX_SIZE_FORMAT_480,
             )
-            .with_keep_standard_over_vcodec1(true)
     } else {
         VideoStreamReceiver::new(connected_ms)
     };

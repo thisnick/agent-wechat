@@ -1,8 +1,18 @@
-use super::*;
+use super::{
+    worker::{read_decoded_mjpeg, LatestDecodedSlot, RotationQueue},
+    *,
+};
 use crate::video::{desktop_video_capabilities, ReceiveVideo};
+use std::{
+    process::Command,
+    sync::{mpsc, Arc, Mutex},
+    thread,
+};
 use wechat_call_contracts::{
     call_types::{CallTrack, CallTrackDirection, CallVideoFormat, CallVideoMode},
-    pcm_envelope::{encode_video, MediaHeader, MediaPayloadKind, WireMediaFrame, FLAG_ROTATE_90},
+    pcm_envelope::{
+        encode_video, MediaHeader, MediaPayloadKind, WireMediaFrame, FLAG_KEYFRAME, FLAG_ROTATE_90,
+    },
 };
 
 fn receive_track(id: u32, generation: u32, codec: CallVideoCodec) -> CallTrack {
@@ -258,32 +268,84 @@ exit 0
 }
 
 #[test]
-fn spawn_failure_stops_requesting_keyframes_on_subsequent_frames() {
+fn spawn_failure_retries_with_backoff_then_fails_permanently_without_kf_spam() {
     // A real non-executable file passes `find_ffmpeg`'s `is_file()` check and fails `Command::spawn()`.
     let not_executable = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     let mut track = CompressedRxTrack::new(1, CallVideoCodec::H264);
-    let now = Instant::now();
+    let mut now = Instant::now();
     let idr = [
         0, 0, 0, 1, 0x67, 0x64, 0x00, 0x1e, 0, 0, 0, 1, 0x68, 0xee, 0, 0, 0, 1, 0x65, 0x88,
     ];
     let p_frame = [0, 0, 0, 1, 0x41, 0x9a, 0x01, 0x02];
 
-    assert!(!track.push_frame(65_538, Some(&not_executable), FLAG_KEYFRAME, &idr, now));
-    assert!(track.spawn_failed);
-    // Later P-frames past the keyframe cooldown must never spam keyframe requests.
-    assert!(!track.push_frame(
-        65_538,
-        Some(&not_executable),
-        0,
-        &p_frame,
-        now + Duration::from_secs(5),
-    ));
+    // First spawn error is treated as transient and backs off rather than latching permanently.
+    assert_eq!(
+        track.push_frame(65_538, Some(&not_executable), FLAG_KEYFRAME, 0, &idr, now),
+        PushOutcome::Accepted {
+            request_keyframe: true
+        }
+    );
+    assert!(!track.spawn_failed);
+    assert_eq!(track.consecutive_crashes, 1);
+
+    // Inside CRASH_RESTART_BACKOFF, another IDR does not consume an attempt.
+    assert_eq!(
+        track.push_frame(
+            65_538,
+            Some(&not_executable),
+            FLAG_KEYFRAME,
+            0,
+            &idr,
+            now + Duration::from_millis(100),
+        ),
+        PushOutcome::Accepted {
+            request_keyframe: false
+        }
+    );
+    assert_eq!(track.consecutive_crashes, 1);
+
+    // Exhausting MAX_CONSECUTIVE_CRASHES transitions to permanent failure.
+    for attempt in 2..=MAX_CONSECUTIVE_CRASHES {
+        now += Duration::from_secs(2);
+        let outcome = track.push_frame(65_538, Some(&not_executable), FLAG_KEYFRAME, 0, &idr, now);
+        if attempt < MAX_CONSECUTIVE_CRASHES {
+            assert_eq!(
+                outcome,
+                PushOutcome::Accepted {
+                    request_keyframe: true
+                }
+            );
+            assert!(!track.spawn_failed);
+        } else {
+            assert_eq!(outcome, PushOutcome::PermanentlyFailed);
+            assert!(track.spawn_failed);
+        }
+    }
+
+    // Later P-frames return PermanentlyFailed and never spam keyframe requests.
+    assert_eq!(
+        track.push_frame(
+            65_538,
+            Some(&not_executable),
+            0,
+            0,
+            &p_frame,
+            now + Duration::from_secs(5),
+        ),
+        PushOutcome::PermanentlyFailed
+    );
     assert!(!track.check_stalled(65_538, now + Duration::from_secs(10)));
+
+    // Pool returns false once a track has permanently failed.
+    let mut pool = CompressedRxPool::new(Some(not_executable));
+    pool.tracks.insert(65_538, track);
+    assert!(!pool.push_frame(65_538, 1, CallVideoCodec::H264, 0, 0, &p_frame));
+    assert!(pool.take_keyframe_requests().is_empty());
 }
 
 #[cfg(unix)]
 #[test]
-fn sps_change_inside_restart_cooldown_holds_p_frames_and_restarts_after_cooldown() {
+fn sps_change_inside_restart_cooldown_stashes_idr_and_replays_after_cooldown() {
     let sleeper =
         crate::video::tests::TempFakeFfmpeg::new("rx-sps-cooldown", "#!/bin/sh\ncat >/dev/null\n");
     let mut track = CompressedRxTrack::new(1, CallVideoCodec::H264);
@@ -297,59 +359,323 @@ fn sps_change_inside_restart_cooldown_holds_p_frames_and_restarts_after_cooldown
     let idr_c = [
         0, 0, 0, 1, 0x67, 0x64, 0x00, 0x32, 0, 0, 0, 1, 0x68, 0xef, 0, 0, 0, 1, 0x65, 0x88,
     ];
+    let idr_d = [
+        0, 0, 0, 1, 0x67, 0x64, 0x00, 0x33, 0, 0, 0, 1, 0x68, 0xf0, 0, 0, 0, 1, 0x65, 0x88,
+    ];
     let p_frame = [0, 0, 0, 1, 0x41, 0x9a, 0x01];
 
     // Initial worker starts on SPS A, then immediately restarts onto SPS B (no prior restart).
-    assert!(!track.push_frame(65_538, Some(&sleeper.bin), FLAG_KEYFRAME, &idr_a, t0));
+    assert_eq!(
+        track.push_frame(65_538, Some(&sleeper.bin), FLAG_KEYFRAME, 0, &idr_a, t0),
+        PushOutcome::Accepted {
+            request_keyframe: false
+        }
+    );
     assert_eq!(
         track.worker.as_ref().and_then(|w| w.initial_sps.as_deref()),
         Some(&[0x67, 0x42, 0x00, 0x1e][..])
     );
-    assert!(!track.push_frame(
-        65_538,
-        Some(&sleeper.bin),
-        FLAG_KEYFRAME,
-        &idr_b,
-        t0 + Duration::from_millis(50),
-    ));
+    assert_eq!(
+        track.push_frame(
+            65_538,
+            Some(&sleeper.bin),
+            FLAG_KEYFRAME,
+            0,
+            &idr_b,
+            t0 + Duration::from_millis(50),
+        ),
+        PushOutcome::Accepted {
+            request_keyframe: false
+        }
+    );
     assert_eq!(
         track.worker.as_ref().and_then(|w| w.initial_sps.as_deref()),
         Some(&[0x67, 0x64, 0x00, 0x28][..])
     );
 
-    // Second SPS change (SPS C) inside the 1s cooldown drops the IDR and clears started_keyframe
-    // so mismatched SPS-C P-frames are not pushed into the SPS-B worker.
+    // Second SPS change (SPS C) inside the 1s cooldown stashes the IDR and holds mismatched
+    // SPS-C P-frames out of the SPS-B worker.
     let pushed_before = track.frames_pushed_since_output;
-    assert!(track.push_frame(
-        65_538,
-        Some(&sleeper.bin),
-        FLAG_KEYFRAME,
-        &idr_c,
-        t0 + Duration::from_millis(200),
-    ));
+    assert_eq!(
+        track.push_frame(
+            65_538,
+            Some(&sleeper.bin),
+            FLAG_KEYFRAME,
+            90,
+            &idr_c,
+            t0 + Duration::from_millis(200),
+        ),
+        PushOutcome::Accepted {
+            request_keyframe: true
+        }
+    );
     assert!(!track.started_keyframe);
-    assert!(!track.push_frame(
-        65_538,
-        Some(&sleeper.bin),
-        0,
-        &p_frame,
-        t0 + Duration::from_millis(300),
-    ));
+    assert!(track.pending_sps_idr.is_some());
+    assert_eq!(
+        track.push_frame(
+            65_538,
+            Some(&sleeper.bin),
+            0,
+            90,
+            &p_frame,
+            t0 + Duration::from_millis(300),
+        ),
+        PushOutcome::Accepted {
+            request_keyframe: false
+        }
+    );
     assert_eq!(track.frames_pushed_since_output, pushed_before);
 
-    // Once cooldown expires, the recovery SPS-C IDR restarts the worker cleanly.
-    assert!(!track.push_frame(
-        65_538,
-        Some(&sleeper.bin),
-        FLAG_KEYFRAME,
-        &idr_c,
-        t0 + Duration::from_millis(1_300),
-    ));
+    // Once cooldown expires, even a P-frame replays the stashed SPS-C IDR automatically without
+    // waiting for the peer to emit another IDR.
+    assert_eq!(
+        track.push_frame(
+            65_538,
+            Some(&sleeper.bin),
+            0,
+            90,
+            &p_frame,
+            t0 + Duration::from_millis(1_300),
+        ),
+        PushOutcome::Accepted {
+            request_keyframe: false
+        }
+    );
     assert!(track.started_keyframe);
+    assert!(track.pending_sps_idr.is_none());
     assert_eq!(
         track.worker.as_ref().and_then(|w| w.initial_sps.as_deref()),
         Some(&[0x67, 0x64, 0x00, 0x32][..])
     );
+    assert_eq!(track.frames_pushed_since_output, 2);
+
+    // If another SPS change (SPS B) is stashed inside cooldown and a fresher IDR (SPS D) arrives
+    // after cooldown expires, the fresher IDR supersedes the stale stashed IDR directly.
+    assert_eq!(
+        track.push_frame(
+            65_538,
+            Some(&sleeper.bin),
+            FLAG_KEYFRAME,
+            0,
+            &idr_b,
+            t0 + Duration::from_millis(1_500),
+        ),
+        PushOutcome::Accepted {
+            request_keyframe: true
+        }
+    );
+    assert!(track.pending_sps_idr.is_some());
+    assert_eq!(
+        track.push_frame(
+            65_538,
+            Some(&sleeper.bin),
+            FLAG_KEYFRAME,
+            180,
+            &idr_d,
+            t0 + Duration::from_millis(2_500),
+        ),
+        PushOutcome::Accepted {
+            request_keyframe: false
+        }
+    );
+    assert!(track.pending_sps_idr.is_none());
+    assert_eq!(
+        track.worker.as_ref().and_then(|w| w.initial_sps.as_deref()),
+        Some(&[0x67, 0x64, 0x00, 0x33][..])
+    );
+}
+
+#[test]
+fn post_drop_hold_resumes_p_frames_after_timeout_with_background_keyframe_requests() {
+    let mut track = CompressedRxTrack::new(1, CallVideoCodec::H264);
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(1);
+    let latest = Arc::new(LatestDecodedSlot::new());
+    track.worker = Some(FfmpegDecodeWorker {
+        initial_sps: Some(vec![0x67, 0x64, 0x00, 0x1e]),
+        input_tx: Some(tx),
+        rotations: Arc::new(Mutex::new(RotationQueue::new())),
+        latest: latest.clone(),
+        child: None,
+        writer: None,
+        reader: None,
+        stderr_reader: None,
+        stderr_buf: Arc::new(Mutex::new(Vec::new())),
+    });
+
+    let t0 = Instant::now();
+    let idr = [
+        0, 0, 0, 1, 0x67, 0x64, 0x00, 0x1e, 0, 0, 0, 1, 0x68, 0xee, 0, 0, 0, 1, 0x65, 0x88,
+    ];
+    let p_frame = [0, 0, 0, 1, 0x41, 0x9a, 0x01, 0x02];
+
+    // Push initial IDR, leave it in the 1-slot queue so the next P-frame hits TrySendError::Full.
+    assert_eq!(
+        track.push_frame(65_538, None, FLAG_KEYFRAME, 0, &idr, t0),
+        PushOutcome::Accepted {
+            request_keyframe: false
+        }
+    );
+    assert!(track.decoder_initialized);
+
+    let t_drop = t0 + Duration::from_millis(500);
+    assert_eq!(
+        track.push_frame(65_538, None, 0, 0, &p_frame, t_drop),
+        PushOutcome::Accepted {
+            request_keyframe: true
+        }
+    );
+    assert!(!track.started_keyframe);
+    assert_eq!(track.drop_hold_since, Some(t_drop));
+
+    // Worker drains the queued IDR and emits output so it is healthy (not stalled).
+    assert!(rx.try_recv().is_ok());
+    latest.publish(vec![0xff, 0xd8, 0xff, 0xd9], 0);
+    assert!(track.poll_decoded().is_some());
+
+    // Before POST_DROP_IDR_HOLD elapses, P-frames are held.
+    assert_eq!(
+        track.push_frame(
+            65_538,
+            None,
+            0,
+            0,
+            &p_frame,
+            t_drop + Duration::from_millis(2_000),
+        ),
+        PushOutcome::Accepted {
+            request_keyframe: true
+        }
+    );
+    assert!(rx.try_recv().is_err());
+
+    // Once POST_DROP_IDR_HOLD elapses, P-frames resume and trigger background keyframe requests.
+    let t_resume = t_drop + POST_DROP_IDR_HOLD + Duration::from_millis(50);
+    assert_eq!(
+        track.push_frame(65_538, None, 0, 0, &p_frame, t_resume),
+        PushOutcome::Accepted {
+            request_keyframe: true
+        }
+    );
+    assert!(track.started_keyframe);
+    assert!(track.awaiting_idr_after_resume);
+    assert!(rx.try_recv().is_ok());
+
+    // Within RESUMED_BACKGROUND_IREQ_INTERVAL, P-frames flow without extra keyframe requests.
+    assert_eq!(
+        track.push_frame(
+            65_538,
+            None,
+            0,
+            0,
+            &p_frame,
+            t_resume + Duration::from_millis(500),
+        ),
+        PushOutcome::Accepted {
+            request_keyframe: false
+        }
+    );
+    assert!(rx.try_recv().is_ok());
+
+    // After RESUMED_BACKGROUND_IREQ_INTERVAL, another background keyframe request fires.
+    assert_eq!(
+        track.push_frame(
+            65_538,
+            None,
+            0,
+            0,
+            &p_frame,
+            t_resume + RESUMED_BACKGROUND_IREQ_INTERVAL + Duration::from_millis(50),
+        ),
+        PushOutcome::Accepted {
+            request_keyframe: true
+        }
+    );
+    assert!(rx.try_recv().is_ok());
+
+    // Next IDR clears awaiting_idr_after_resume.
+    assert_eq!(
+        track.push_frame(
+            65_538,
+            None,
+            FLAG_KEYFRAME,
+            0,
+            &idr,
+            t_resume + Duration::from_secs(4),
+        ),
+        PushOutcome::Accepted {
+            request_keyframe: false
+        }
+    );
+    assert!(!track.awaiting_idr_after_resume);
+    assert!(rx.try_recv().is_ok());
+}
+
+#[test]
+fn decoded_frames_preserve_fifo_rotation_and_ignore_gated_frames() {
+    let mut track = CompressedRxTrack::new(1, CallVideoCodec::H264);
+    let (tx, _rx) = mpsc::sync_channel::<Vec<u8>>(4);
+    let rotations = Arc::new(Mutex::new(RotationQueue::new()));
+    let latest = Arc::new(LatestDecodedSlot::new());
+    track.worker = Some(FfmpegDecodeWorker {
+        initial_sps: Some(vec![0x67, 0x64, 0x00, 0x1e]),
+        input_tx: Some(tx),
+        rotations: rotations.clone(),
+        latest: latest.clone(),
+        child: None,
+        writer: None,
+        reader: None,
+        stderr_reader: None,
+        stderr_buf: Arc::new(Mutex::new(Vec::new())),
+    });
+
+    let t0 = Instant::now();
+    let idr = [
+        0, 0, 0, 1, 0x67, 0x64, 0x00, 0x1e, 0, 0, 0, 1, 0x68, 0xee, 0, 0, 0, 1, 0x65, 0x88,
+    ];
+    let p_frame = [0, 0, 0, 1, 0x41, 0x9a, 0x01, 0x02];
+
+    // Gated pre-keyframe P-frame with rotation 270 must NOT enter the rotation FIFO.
+    assert_eq!(
+        track.push_frame(65_538, None, 0, 270, &p_frame, t0),
+        PushOutcome::Accepted {
+            request_keyframe: true
+        }
+    );
+    // Push two real frames with rotations 0 then 90.
+    assert_eq!(
+        track.push_frame(
+            65_538,
+            None,
+            FLAG_KEYFRAME,
+            0,
+            &idr,
+            t0 + Duration::from_millis(10)
+        ),
+        PushOutcome::Accepted {
+            request_keyframe: false
+        }
+    );
+    assert_eq!(
+        track.push_frame(
+            65_538,
+            None,
+            0,
+            90,
+            &p_frame,
+            t0 + Duration::from_millis(50)
+        ),
+        PushOutcome::Accepted {
+            request_keyframe: false
+        }
+    );
+
+    // Feed two synthetic MJPEG frames one by one; each must receive its own FIFO rotation.
+    let jpeg1 = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x03, 0x01, 0xff, 0xd9];
+    let jpeg2 = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x03, 0x02, 0xff, 0xd9];
+    read_decoded_mjpeg(&jpeg1[..], &rotations, &latest);
+    assert_eq!(latest.take(), Some((jpeg1.to_vec(), 0)));
+    read_decoded_mjpeg(&jpeg2[..], &rotations, &latest);
+    assert_eq!(latest.take(), Some((jpeg2.to_vec(), 90)));
 }
 
 #[cfg(unix)]
@@ -361,6 +687,7 @@ fn stalled_full_queue_resets_worker_instead_of_wedging() {
     track.worker = Some(FfmpegDecodeWorker {
         initial_sps: Some(vec![0x67, 0x64, 0x00, 0x1e]),
         input_tx: Some(tx),
+        rotations: Arc::new(Mutex::new(RotationQueue::new())),
         latest: Arc::new(LatestDecodedSlot::new()),
         child: None,
         writer: None,
@@ -375,7 +702,7 @@ fn stalled_full_queue_resets_worker_instead_of_wedging() {
     ];
     for step in 0..MAX_STALLED_FULL_DROPS {
         let at = t0 + Duration::from_millis(u64::from(step) * 800);
-        let _ = track.push_frame(65_538, None, FLAG_KEYFRAME, &idr, at);
+        let _ = track.push_frame(65_538, None, FLAG_KEYFRAME, 0, &idr, at);
     }
     assert!(
         track.worker.is_none(),
@@ -396,7 +723,7 @@ fn immediate_crash_loop_caps_restarts_and_stops_keyframe_requests() {
     ];
     let mut now = Instant::now();
     for _ in 0..(MAX_CONSECUTIVE_CRASHES * 3) {
-        let _ = track.push_frame(65_538, Some(&crasher.bin), FLAG_KEYFRAME, &idr, now);
+        let _ = track.push_frame(65_538, Some(&crasher.bin), FLAG_KEYFRAME, 0, &idr, now);
         // Wait briefly so the tiny shell script exits and closes stdin before the next push.
         thread::sleep(Duration::from_millis(35));
         now += Duration::from_secs(2);
@@ -405,11 +732,15 @@ fn immediate_crash_loop_caps_restarts_and_stops_keyframe_requests() {
         }
     }
     assert!(track.spawn_failed);
-    assert!(!track.push_frame(
-        65_538,
-        Some(&crasher.bin),
-        0,
-        &[0, 0, 0, 1, 0x41, 0x9a],
-        now + Duration::from_secs(5),
-    ));
+    assert_eq!(
+        track.push_frame(
+            65_538,
+            Some(&crasher.bin),
+            0,
+            0,
+            &[0, 0, 0, 1, 0x41, 0x9a],
+            now + Duration::from_secs(5),
+        ),
+        PushOutcome::PermanentlyFailed
+    );
 }

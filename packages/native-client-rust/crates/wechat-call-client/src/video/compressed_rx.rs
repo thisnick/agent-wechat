@@ -6,38 +6,30 @@
 //! JPEG frames locally so desktop WebViews (including macOS WKWebView) render HD video
 //! without WebCodecs H.265 support.
 
-use super::{extract_jpeg_frame_with_limit, find_ffmpeg, spawn_stderr_drain};
+#[path = "compressed_rx_worker.rs"]
+mod worker;
+
+use super::find_ffmpeg;
 use crate::transport::debug_call;
-use anyhow::{Context, Result};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::{
-        mpsc::{self, SyncSender, TrySendError},
-        Arc, Mutex,
-    },
-    thread::{self, JoinHandle},
+    sync::mpsc::TrySendError,
     time::{Duration, Instant},
 };
-use wechat_call_contracts::{
-    call_types::CallVideoCodec,
-    pcm_envelope::{FLAG_KEYFRAME, MAX_VIDEO_PAYLOAD_BYTES},
-};
+use wechat_call_contracts::{call_types::CallVideoCodec, pcm_envelope::MAX_VIDEO_PAYLOAD_BYTES};
+use worker::{extract_config_and_sps, is_idr_frame, retire_worker, FfmpegDecodeWorker};
 
 const MAX_COMPRESSED_INPUT_BYTES: usize = MAX_VIDEO_PAYLOAD_BYTES * 2;
-const MAX_DECODED_JPEG_BYTES: usize = 2 * 1024 * 1024;
-const INPUT_QUEUE_FRAMES: usize = 16;
 const MIN_SIZE_RESTART_INTERVAL: Duration = Duration::from_secs(1);
 const KEYFRAME_REQUEST_COOLDOWN: Duration = Duration::from_millis(1200);
+const POST_DROP_IDR_HOLD: Duration = Duration::from_millis(5000);
+const RESUMED_BACKGROUND_IREQ_INTERVAL: Duration = Duration::from_millis(2000);
 const CRASH_RESTART_BACKOFF: Duration = Duration::from_millis(500);
 const MAX_CONSECUTIVE_CRASHES: u32 = 4;
 const MAX_STALLED_PUSHES: u32 = 30;
 const MAX_STALLED_FULL_DROPS: u32 = 4;
 const MIN_STALL_ELAPSED: Duration = Duration::from_secs(2);
-const HEVC_AUD_NALU: &[u8] = &[0, 0, 0, 1, 0x46, 0x01, 0x50];
-const H264_AUD_NALU: &[u8] = &[0, 0, 0, 1, 0x09, 0xf0];
 
 /// Decoded full-resolution JPEG output ready for `ReceiveVideo::drain_raw_frames`.
 pub(super) struct DecodedCompressedFrame {
@@ -75,7 +67,8 @@ impl CompressedRxPool {
     }
 
     /// Push one validated incoming compressed Annex-B frame for `track_id`.
-    /// Returns `true` when the frame was accepted into the decoder pipeline.
+    /// Returns `true` when the frame was accepted into the decoder pipeline, or `false` when
+    /// invalid or after the local decoder has permanently failed.
     pub(super) fn push_frame(
         &mut self,
         track_id: u32,
@@ -99,30 +92,38 @@ impl CompressedRxPool {
         if entry.generation != generation || entry.codec != codec {
             *entry = CompressedRxTrack::new(generation, codec);
         }
-        entry.last_rotation_degrees = rotation_degrees;
-        let need_kf = entry.push_frame(
+        match entry.push_frame(
             track_id,
             self.ffmpeg_override.as_deref(),
             flags,
+            rotation_degrees,
             payload,
             now,
-        );
-        if need_kf {
-            self.pending_keyframe_requests.insert(track_id);
+        ) {
+            PushOutcome::Accepted { request_keyframe } => {
+                if request_keyframe {
+                    self.pending_keyframe_requests.insert(track_id);
+                }
+                true
+            }
+            PushOutcome::PermanentlyFailed => false,
         }
-        true
     }
 
-    /// Poll all active compressed track decoders for newly decoded JPEG frames and check stalls.
+    /// Poll all active compressed track decoders for newly decoded JPEG frames, replay any
+    /// stashed new-SPS IDR once its restart cooldown expires, and check for stalled workers.
     pub(super) fn poll_ready(&mut self) -> Vec<DecodedCompressedFrame> {
         let now = Instant::now();
         let mut ready = Vec::new();
         for (&track_id, track) in &mut self.tracks {
-            if let Some(jpeg) = track.poll_decoded() {
+            if track.flush_pending_sps_restart(track_id, self.ffmpeg_override.as_deref(), now) {
+                self.pending_keyframe_requests.insert(track_id);
+            }
+            if let Some((jpeg, rotation_degrees)) = track.poll_decoded() {
                 ready.push(DecodedCompressedFrame {
                     track_id,
                     generation: track.generation,
-                    rotation_degrees: track.last_rotation_degrees,
+                    rotation_degrees,
                     jpeg,
                 });
             } else if track.check_stalled(track_id, now) {
@@ -133,13 +134,29 @@ impl CompressedRxPool {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PushOutcome {
+    Accepted { request_keyframe: bool },
+    PermanentlyFailed,
+}
+
+struct PendingSpsIdr {
+    sps: Vec<u8>,
+    bytes: Vec<u8>,
+    rotation_degrees: u16,
+}
+
 struct CompressedRxTrack {
     generation: u32,
     codec: CallVideoCodec,
-    last_rotation_degrees: u16,
     cached_config: Option<Vec<u8>>,
     cached_sps: Option<Vec<u8>>,
     started_keyframe: bool,
+    decoder_initialized: bool,
+    drop_hold_since: Option<Instant>,
+    awaiting_idr_after_resume: bool,
+    last_bg_kf_request: Option<Instant>,
+    pending_sps_idr: Option<PendingSpsIdr>,
     last_restart: Option<Instant>,
     last_kf_request: Option<Instant>,
     last_crash_at: Option<Instant>,
@@ -162,10 +179,14 @@ impl CompressedRxTrack {
         Self {
             generation,
             codec,
-            last_rotation_degrees: 0,
             cached_config: None,
             cached_sps: None,
             started_keyframe: false,
+            decoder_initialized: false,
+            drop_hold_since: None,
+            awaiting_idr_after_resume: false,
+            last_bg_kf_request: None,
+            pending_sps_idr: None,
             last_restart: None,
             last_kf_request: None,
             last_crash_at: None,
@@ -181,6 +202,10 @@ impl CompressedRxTrack {
     fn reset_worker(&mut self) {
         retire_worker(self.worker.take());
         self.started_keyframe = false;
+        self.decoder_initialized = false;
+        self.drop_hold_since = None;
+        self.awaiting_idr_after_resume = false;
+        self.last_bg_kf_request = None;
         self.frames_pushed_since_output = 0;
         self.consecutive_full_drops = 0;
         self.stalled_since = None;
@@ -207,19 +232,149 @@ impl CompressedRxTrack {
                 || self.consecutive_full_drops >= MAX_STALLED_FULL_DROPS)
     }
 
+    fn restart_cooldown_elapsed(&self, now: Instant) -> bool {
+        self.last_restart
+            .is_none_or(|prev| now.saturating_duration_since(prev) >= MIN_SIZE_RESTART_INTERVAL)
+    }
+
+    fn in_crash_backoff(&self, now: Instant) -> bool {
+        self.last_crash_at
+            .is_some_and(|prev| now.saturating_duration_since(prev) < CRASH_RESTART_BACKOFF)
+    }
+
+    fn prepend_cached_config(
+        &self,
+        inline_config: Option<&[u8]>,
+        payload: &[u8],
+    ) -> Option<Vec<u8>> {
+        if inline_config.is_some() {
+            return Some(payload.to_vec());
+        }
+        let cfg = self.cached_config.as_deref()?;
+        let mut combined = Vec::with_capacity(cfg.len() + payload.len());
+        combined.extend_from_slice(cfg);
+        combined.extend_from_slice(payload);
+        Some(combined)
+    }
+
+    fn spawn_worker(
+        &mut self,
+        track_id: u32,
+        ffmpeg_override: Option<&Path>,
+        initial_sps: Option<Vec<u8>>,
+        now: Instant,
+    ) -> Result<(), PushOutcome> {
+        if self.in_crash_backoff(now) {
+            self.started_keyframe = false;
+            return Err(PushOutcome::Accepted {
+                request_keyframe: false,
+            });
+        }
+        let Some(ffmpeg) = find_ffmpeg(ffmpeg_override) else {
+            self.spawn_failed = true;
+            self.started_keyframe = false;
+            self.pending_sps_idr = None;
+            return Err(PushOutcome::PermanentlyFailed);
+        };
+        match FfmpegDecodeWorker::spawn(&ffmpeg, self.codec, initial_sps) {
+            Ok(worker) => {
+                self.worker = Some(worker);
+                self.frames_pushed_since_output = 0;
+                self.consecutive_full_drops = 0;
+                self.stalled_since = None;
+                Ok(())
+            }
+            Err(error) => {
+                self.consecutive_crashes = self.consecutive_crashes.saturating_add(1);
+                self.last_crash_at = Some(now);
+                self.started_keyframe = false;
+                debug_call(
+                    "video-rx",
+                    format_args!(
+                        "local compressed decoder start failed track={track_id} attempts={}/{}: {error:#}",
+                        self.consecutive_crashes, MAX_CONSECUTIVE_CRASHES
+                    ),
+                );
+                if self.consecutive_crashes >= MAX_CONSECUTIVE_CRASHES {
+                    self.spawn_failed = true;
+                    self.pending_sps_idr = None;
+                    return Err(PushOutcome::PermanentlyFailed);
+                }
+                Err(PushOutcome::Accepted {
+                    request_keyframe: self.should_request_keyframe(now),
+                })
+            }
+        }
+    }
+
+    /// If a new-SPS IDR was stashed during the 1 s restart cooldown and the cooldown has now
+    /// elapsed, restart FFmpeg immediately using that stashed IDR. Returns `true` if a follow-up
+    /// keyframe should be requested.
+    fn flush_pending_sps_restart(
+        &mut self,
+        track_id: u32,
+        ffmpeg_override: Option<&Path>,
+        now: Instant,
+    ) -> bool {
+        if self.spawn_failed
+            || self.pending_sps_idr.is_none()
+            || !self.restart_cooldown_elapsed(now)
+            || self.in_crash_backoff(now)
+        {
+            return false;
+        }
+        let Some(pending) = self.pending_sps_idr.take() else {
+            return false;
+        };
+        self.reset_worker();
+        self.last_restart = Some(now);
+        self.cached_sps = Some(pending.sps.clone());
+        match self.spawn_worker(track_id, ffmpeg_override, Some(pending.sps), now) {
+            Ok(()) => {
+                self.started_keyframe = true;
+                self.decoder_initialized = true;
+                match self.submit_to_worker(
+                    track_id,
+                    pending.bytes,
+                    pending.rotation_degrees,
+                    now,
+                    false,
+                ) {
+                    PushOutcome::Accepted { request_keyframe } => request_keyframe,
+                    PushOutcome::PermanentlyFailed => false,
+                }
+            }
+            Err(PushOutcome::Accepted { request_keyframe }) => request_keyframe,
+            Err(PushOutcome::PermanentlyFailed) => false,
+        }
+    }
+
     fn push_frame(
         &mut self,
         track_id: u32,
         ffmpeg_override: Option<&Path>,
         flags: u16,
+        rotation_degrees: u16,
         payload: &[u8],
         now: Instant,
-    ) -> bool {
+    ) -> PushOutcome {
         if self.spawn_failed {
-            return false;
+            return PushOutcome::PermanentlyFailed;
         }
+
         let (inline_config, inline_sps) = extract_config_and_sps(self.codec, payload);
         let is_keyframe = is_idr_frame(self.codec, flags, payload);
+
+        let mut request_keyframe = if is_keyframe {
+            false
+        } else {
+            let kf = self.flush_pending_sps_restart(track_id, ffmpeg_override, now);
+            if self.spawn_failed {
+                return PushOutcome::PermanentlyFailed;
+            }
+            kf
+        };
+
         if let Some(cfg) = inline_config.as_ref() {
             self.cached_config = Some(cfg.clone());
         }
@@ -229,89 +384,123 @@ impl CompressedRxTrack {
 
         // Restart FFmpeg when a keyframe carries a new SPS (for example 320x176 -> 1280x720)
         // so the MJPEG filter chain adopts the new picture dimensions immediately.
-        if is_keyframe && inline_sps.is_some() {
-            if let Some(worker) = self.worker.as_ref() {
-                if worker.initial_sps.as_deref() != inline_sps.as_deref() {
-                    if self.last_restart.is_none_or(|prev| {
-                        now.saturating_duration_since(prev) >= MIN_SIZE_RESTART_INTERVAL
-                    }) {
-                        self.reset_worker();
-                        self.last_restart = Some(now);
-                    } else {
-                        // Hold new-resolution P-frames until cooldown expires and a recovery IDR
-                        // restarts the worker with the new SPS.
-                        self.started_keyframe = false;
-                        return self.should_request_keyframe(now);
+        if is_keyframe {
+            let effective_sps = inline_sps.as_deref().or(self.cached_sps.as_deref());
+            let worker_sps_differs = effective_sps.is_some()
+                && self
+                    .worker
+                    .as_ref()
+                    .is_some_and(|w| w.initial_sps.as_deref() != effective_sps);
+            if worker_sps_differs {
+                if self.restart_cooldown_elapsed(now) {
+                    self.pending_sps_idr = None;
+                    self.reset_worker();
+                    self.last_restart = Some(now);
+                } else {
+                    // Preserve the new-SPS IDR across the cooldown so we can restart with it
+                    // once cooldown expires without waiting for another peer IDR.
+                    if let (Some(sps), Some(bytes)) = (
+                        effective_sps,
+                        self.prepend_cached_config(inline_config.as_deref(), payload),
+                    ) {
+                        self.pending_sps_idr = Some(PendingSpsIdr {
+                            sps: sps.to_vec(),
+                            bytes,
+                            rotation_degrees,
+                        });
                     }
+                    self.started_keyframe = false;
+                    self.drop_hold_since.get_or_insert(now);
+                    return PushOutcome::Accepted {
+                        request_keyframe: self.should_request_keyframe(now),
+                    };
                 }
+            } else {
+                // Any fresh IDR matching the active worker (or starting a fresh one) supersedes
+                // an older stashed IDR.
+                self.pending_sps_idr = None;
             }
+            self.drop_hold_since = None;
+            self.awaiting_idr_after_resume = false;
+            self.last_bg_kf_request = None;
         }
 
-        let mut prepended: Option<Vec<u8>> = None;
+        let mut frame_bytes: Option<Vec<u8>> = None;
         if !self.started_keyframe {
-            if !is_keyframe {
-                return self.should_request_keyframe(now);
-            }
-            if inline_config.is_none() {
-                let Some(cfg) = self.cached_config.as_deref() else {
-                    return self.should_request_keyframe(now);
+            if is_keyframe {
+                let Some(bytes) = self.prepend_cached_config(inline_config.as_deref(), payload)
+                else {
+                    return PushOutcome::Accepted {
+                        request_keyframe: self.should_request_keyframe(now),
+                    };
                 };
-                let mut combined = Vec::with_capacity(cfg.len() + payload.len());
-                combined.extend_from_slice(cfg);
-                combined.extend_from_slice(payload);
-                prepended = Some(combined);
+                frame_bytes = Some(bytes);
+                self.started_keyframe = true;
+                self.decoder_initialized = true;
+                self.drop_hold_since = None;
+            } else if self.pending_sps_idr.is_none()
+                && self.decoder_initialized
+                && self.cached_config.is_some()
+                && self.worker.is_some()
+                && self
+                    .drop_hold_since
+                    .is_some_and(|since| now.saturating_duration_since(since) >= POST_DROP_IDR_HOLD)
+            {
+                // Match daemon `POST_DROP_IDR_HOLD`: resume P-frames after a bounded hold so peers
+                // that ignore keyframe requests do not freeze desktop video indefinitely.
+                self.started_keyframe = true;
+                self.drop_hold_since = None;
+                self.awaiting_idr_after_resume = true;
+                self.last_bg_kf_request = Some(now);
+                request_keyframe = true;
+            } else {
+                return PushOutcome::Accepted {
+                    request_keyframe: request_keyframe || self.should_request_keyframe(now),
+                };
             }
-            self.started_keyframe = true;
+        } else if self.awaiting_idr_after_resume
+            && self.last_bg_kf_request.is_none_or(|prev| {
+                now.saturating_duration_since(prev) >= RESUMED_BACKGROUND_IREQ_INTERVAL
+            })
+        {
+            self.last_bg_kf_request = Some(now);
+            request_keyframe = true;
         }
 
         if self.worker.is_none() {
-            if self
-                .last_crash_at
-                .is_some_and(|prev| now.saturating_duration_since(prev) < CRASH_RESTART_BACKOFF)
+            if let Err(outcome) =
+                self.spawn_worker(track_id, ffmpeg_override, self.cached_sps.clone(), now)
             {
-                self.started_keyframe = false;
-                return false;
-            }
-            let Some(ffmpeg) = find_ffmpeg(ffmpeg_override) else {
-                self.spawn_failed = true;
-                self.started_keyframe = false;
-                return false;
-            };
-            match FfmpegDecodeWorker::spawn(&ffmpeg, self.codec, self.cached_sps.clone()) {
-                Ok(worker) => {
-                    self.worker = Some(worker);
-                    self.frames_pushed_since_output = 0;
-                    self.consecutive_full_drops = 0;
-                    self.stalled_since = None;
-                }
-                Err(error) => {
-                    debug_call(
-                        "video-rx",
-                        format_args!(
-                            "local compressed decoder start failed track={track_id}: {error:#}"
-                        ),
-                    );
-                    self.spawn_failed = true;
-                    self.started_keyframe = false;
-                    return false;
-                }
+                return outcome;
             }
         }
 
-        let frame_bytes = prepended.unwrap_or_else(|| payload.to_vec());
+        let bytes = frame_bytes.unwrap_or_else(|| payload.to_vec());
+        self.submit_to_worker(track_id, bytes, rotation_degrees, now, request_keyframe)
+    }
+
+    fn submit_to_worker(
+        &mut self,
+        track_id: u32,
+        frame_bytes: Vec<u8>,
+        rotation_degrees: u16,
+        now: Instant,
+        request_keyframe: bool,
+    ) -> PushOutcome {
         let Some(worker) = self.worker.as_ref() else {
-            return false;
+            return PushOutcome::Accepted { request_keyframe };
         };
-        match worker.try_push(frame_bytes) {
+        match worker.try_push(frame_bytes, rotation_degrees) {
             Ok(()) => {
                 self.frames_pushed_since_output = self.frames_pushed_since_output.saturating_add(1);
                 self.stalled_since.get_or_insert(now);
-                false
+                PushOutcome::Accepted { request_keyframe }
             }
             Err(TrySendError::Full(_)) => {
                 self.consecutive_full_drops = self.consecutive_full_drops.saturating_add(1);
                 self.stalled_since.get_or_insert(now);
                 self.started_keyframe = false;
+                self.drop_hold_since.get_or_insert(now);
                 if self.is_stalled(now) {
                     debug_call(
                         "video-rx",
@@ -322,7 +511,9 @@ impl CompressedRxTrack {
                     );
                     self.reset_worker();
                 }
-                self.should_request_keyframe(now)
+                PushOutcome::Accepted {
+                    request_keyframe: request_keyframe || self.should_request_keyframe(now),
+                }
             }
             Err(TrySendError::Disconnected(_)) => {
                 let stderr = worker.stderr_summary();
@@ -344,22 +535,25 @@ impl CompressedRxTrack {
                 self.reset_worker();
                 if self.consecutive_crashes >= MAX_CONSECUTIVE_CRASHES {
                     self.spawn_failed = true;
-                    return false;
+                    self.pending_sps_idr = None;
+                    return PushOutcome::PermanentlyFailed;
                 }
-                self.should_request_keyframe(now)
+                PushOutcome::Accepted {
+                    request_keyframe: request_keyframe || self.should_request_keyframe(now),
+                }
             }
         }
     }
 
-    fn poll_decoded(&mut self) -> Option<Vec<u8>> {
+    fn poll_decoded(&mut self) -> Option<(Vec<u8>, u16)> {
         let worker = self.worker.as_ref()?;
-        let jpeg = worker.take_latest()?;
+        let decoded = worker.take_latest()?;
         self.frames_pushed_since_output = 0;
         self.consecutive_full_drops = 0;
         self.stalled_since = None;
         self.consecutive_crashes = 0;
         self.last_crash_at = None;
-        Some(jpeg)
+        Some(decoded)
     }
 
     fn check_stalled(&mut self, track_id: u32, now: Instant) -> bool {
@@ -379,339 +573,6 @@ impl CompressedRxTrack {
         }
         false
     }
-}
-
-/// Kill and reap an old FFmpeg decode worker off the caller's Tokio/media thread.
-fn retire_worker(worker: Option<FfmpegDecodeWorker>) {
-    let Some(worker) = worker else {
-        return;
-    };
-    if let Err(err) = thread::Builder::new()
-        .name("wx-call-rx-reap".into())
-        .spawn(move || drop(worker))
-    {
-        debug_call(
-            "video-rx",
-            format_args!("local decoder reaper spawn failed (reaping inline): {err}"),
-        );
-    }
-}
-
-struct LatestDecodedSlot {
-    latest: Mutex<Option<Vec<u8>>>,
-}
-
-impl LatestDecodedSlot {
-    fn new() -> Self {
-        Self {
-            latest: Mutex::new(None),
-        }
-    }
-
-    fn publish(&self, jpeg: Vec<u8>) {
-        if let Ok(mut guard) = self.latest.lock() {
-            *guard = Some(jpeg);
-        }
-    }
-
-    fn take(&self) -> Option<Vec<u8>> {
-        self.latest.lock().ok().and_then(|mut guard| guard.take())
-    }
-}
-
-struct FfmpegDecodeWorker {
-    initial_sps: Option<Vec<u8>>,
-    input_tx: Option<SyncSender<Vec<u8>>>,
-    latest: Arc<LatestDecodedSlot>,
-    child: Option<Child>,
-    writer: Option<JoinHandle<()>>,
-    reader: Option<JoinHandle<()>>,
-    stderr_reader: Option<JoinHandle<()>>,
-    stderr_buf: Arc<Mutex<Vec<u8>>>,
-}
-
-impl FfmpegDecodeWorker {
-    fn spawn(ffmpeg: &Path, codec: CallVideoCodec, initial_sps: Option<Vec<u8>>) -> Result<Self> {
-        let (fmt, aud) = match codec {
-            CallVideoCodec::H265 => ("hevc", HEVC_AUD_NALU),
-            CallVideoCodec::H264 => ("h264", H264_AUD_NALU),
-            CallVideoCodec::Jpeg => anyhow::bail!("JPEG does not use compressed RX decoder"),
-        };
-        let mut cmd = Command::new(ffmpeg);
-        cmd.args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-max_alloc",
-            "67108864",
-            "-protocol_whitelist",
-            "pipe",
-            "-filter_threads",
-            "1",
-            "-fflags",
-            "+genpts",
-            "-flags",
-            "low_delay",
-            "-probesize",
-            "32",
-            "-analyzeduration",
-            "0",
-            "-format_whitelist",
-            fmt,
-            "-threads",
-            "1",
-            "-f",
-            fmt,
-            "-i",
-            "pipe:0",
-            "-vf",
-            "scale=w='min(iw,if(gte(iw,ih),1920,1080))':h='min(ih,if(gte(iw,ih),1080,1920))':force_original_aspect_ratio=decrease:out_range=full,scale=trunc(iw/2)*2:trunc(ih/2)*2:out_range=full",
-            "-an",
-            "-sn",
-            "-dn",
-            "-strict",
-            "unofficial",
-            "-c:v",
-            "mjpeg",
-            "-threads",
-            "1",
-            "-pix_fmt",
-            "yuv420p",
-            "-color_range",
-            "pc",
-            "-q:v",
-            "5",
-            "-flush_packets",
-            "1",
-            "-f",
-            "mjpeg",
-            "pipe:1",
-        ]);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-        }
-        let mut child = cmd
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .context("failed to spawn local FFmpeg video decoder")?;
-        let mut stdin = child.stdin.take().context("missing FFmpeg decoder stdin")?;
-        let stdout = child
-            .stdout
-            .take()
-            .context("missing FFmpeg decoder stdout")?;
-        let (stderr_buf, stderr_reader) = spawn_stderr_drain(child.stderr.take(), "wx-call-rx-err");
-        let (input_tx, input_rx) = mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE_FRAMES);
-        let latest = Arc::new(LatestDecodedSlot::new());
-        let reader_latest = latest.clone();
-        let writer = thread::Builder::new()
-            .name("wx-call-rx-wr".into())
-            .spawn(move || {
-                while let Ok(frame) = input_rx.recv() {
-                    if stdin.write_all(&frame).is_err()
-                        || stdin.write_all(aud).is_err()
-                        || stdin.flush().is_err()
-                    {
-                        break;
-                    }
-                }
-            });
-        let writer = match writer {
-            Ok(handle) => handle,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                if let Some(handle) = stderr_reader {
-                    let _ = handle.join();
-                }
-                return Err(error).context("failed to spawn FFmpeg decoder writer thread");
-            }
-        };
-        let reader = thread::Builder::new()
-            .name("wx-call-rx-rd".into())
-            .spawn(move || read_decoded_mjpeg(stdout, &reader_latest));
-        let reader = match reader {
-            Ok(handle) => handle,
-            Err(error) => {
-                drop(input_tx);
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = writer.join();
-                if let Some(handle) = stderr_reader {
-                    let _ = handle.join();
-                }
-                return Err(error).context("failed to spawn FFmpeg decoder reader thread");
-            }
-        };
-        Ok(Self {
-            initial_sps,
-            input_tx: Some(input_tx),
-            latest,
-            child: Some(child),
-            writer: Some(writer),
-            reader: Some(reader),
-            stderr_reader,
-            stderr_buf,
-        })
-    }
-
-    fn try_push(&self, frame: Vec<u8>) -> std::result::Result<(), TrySendError<Vec<u8>>> {
-        let Some(tx) = self.input_tx.as_ref() else {
-            return Err(TrySendError::Disconnected(frame));
-        };
-        tx.try_send(frame)
-    }
-
-    fn take_latest(&self) -> Option<Vec<u8>> {
-        self.latest.take()
-    }
-
-    fn stderr_summary(&self) -> String {
-        self.stderr_buf
-            .lock()
-            .map(|buf| {
-                String::from_utf8_lossy(&buf)
-                    .lines()
-                    .map(str::trim)
-                    .filter(|line| !line.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" | ")
-            })
-            .unwrap_or_default()
-    }
-}
-
-impl Drop for FfmpegDecodeWorker {
-    fn drop(&mut self) {
-        self.input_tx.take();
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        if let Some(handle) = self.writer.take() {
-            let _ = handle.join();
-        }
-        if let Some(handle) = self.reader.take() {
-            let _ = handle.join();
-        }
-        if let Some(handle) = self.stderr_reader.take() {
-            let _ = handle.join();
-        }
-    }
-}
-
-fn read_decoded_mjpeg(mut stdout: impl Read, latest: &LatestDecodedSlot) {
-    let mut buf = Vec::with_capacity(64 * 1024);
-    let mut chunk = [0u8; 8192];
-    loop {
-        let n = match stdout.read(&mut chunk) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => n,
-        };
-        buf.extend_from_slice(&chunk[..n]);
-        while let Some(jpeg) = extract_jpeg_frame_with_limit(&mut buf, MAX_DECODED_JPEG_BYTES) {
-            if jpeg.len() <= MAX_DECODED_JPEG_BYTES {
-                latest.publish(jpeg);
-            }
-        }
-        if buf.len() > MAX_DECODED_JPEG_BYTES {
-            buf.clear();
-        }
-    }
-}
-
-fn for_each_annexb_nalu<'a>(annexb: &'a [u8], mut f: impl FnMut(&'a [u8])) {
-    let mut i = 0usize;
-    let mut start: Option<usize> = None;
-    while i + 3 <= annexb.len() {
-        let sc = if annexb[i] == 0 && annexb[i + 1] == 0 {
-            if annexb[i + 2] == 1 {
-                3
-            } else if i + 4 <= annexb.len() && annexb[i + 2] == 0 && annexb[i + 3] == 1 {
-                4
-            } else {
-                0
-            }
-        } else {
-            0
-        };
-        if sc > 0 {
-            if let Some(s) = start {
-                f(&annexb[s..i]);
-            }
-            start = Some(i + sc);
-            i += sc;
-            continue;
-        }
-        i += 1;
-    }
-    if let Some(s) = start {
-        if s < annexb.len() {
-            f(&annexb[s..]);
-        }
-    }
-}
-
-fn is_idr_frame(codec: CallVideoCodec, flags: u16, annexb: &[u8]) -> bool {
-    if (flags & FLAG_KEYFRAME) != 0 {
-        return true;
-    }
-    let mut found = false;
-    for_each_annexb_nalu(annexb, |nalu| {
-        let Some(&b0) = nalu.first() else {
-            return;
-        };
-        match codec {
-            CallVideoCodec::H264 => {
-                if (b0 & 0x1f) == 5 {
-                    found = true;
-                }
-            }
-            CallVideoCodec::H265 => {
-                let nalu_type = (b0 >> 1) & 0x3f;
-                if matches!(nalu_type, 19..=21) {
-                    found = true;
-                }
-            }
-            CallVideoCodec::Jpeg => {}
-        }
-    });
-    found
-}
-
-fn extract_config_and_sps(
-    codec: CallVideoCodec,
-    annexb: &[u8],
-) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
-    let mut config = Vec::new();
-    let mut sps: Option<Vec<u8>> = None;
-    for_each_annexb_nalu(annexb, |nalu| {
-        let Some(&b0) = nalu.first() else {
-            return;
-        };
-        let (is_cfg, is_sps) = match codec {
-            CallVideoCodec::H264 => {
-                let nt = b0 & 0x1f;
-                (matches!(nt, 7 | 8), nt == 7)
-            }
-            CallVideoCodec::H265 => {
-                let nt = (b0 >> 1) & 0x3f;
-                (matches!(nt, 32..=34), nt == 33)
-            }
-            CallVideoCodec::Jpeg => (false, false),
-        };
-        if is_cfg {
-            config.extend_from_slice(&[0, 0, 0, 1]);
-            config.extend_from_slice(nalu);
-        }
-        if is_sps {
-            sps = Some(nalu.to_vec());
-        }
-    });
-    ((!config.is_empty()).then_some(config), sps)
 }
 
 #[cfg(test)]
