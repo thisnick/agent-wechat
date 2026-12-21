@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Real pinned Gateway/model runtime; both native API and model are local fixtures.
 import { stagePluginRuntimeDependencies } from "./plugin.mjs";
+import { currentTurn } from "./provider-turn.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -14,7 +15,7 @@ import { dirname, join, resolve } from "node:path";
 const root = resolve(dirname(new URL(import.meta.url).pathname), "../../../..");
 const { build } = createRequire(join(root, "packages/openclaw-extension/package.json"))("esbuild");
 const sdk = await realpath(join(root, "packages/openclaw-extension/node_modules/openclaw"));
-assert.equal(JSON.parse(await readFile(join(sdk, "package.json"), "utf8")).version, "2026.12.11");
+assert.equal(JSON.parse(await readFile(join(sdk, "package.json"), "utf8")).version, "2026.12.17");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function exercise(name, conversationAccess, readPolicy, dmScope = "main") {
@@ -84,8 +85,7 @@ async function exercise(name, conversationAccess, readPolicy, dmScope = "main") 
         assert.equal(req.headers.authorization, "Bearer synthetic-model-key");
         const body = JSON.parse(raw);
         requests.push(body);
-        const lastUser = [...body.messages].reverse().find((message) => message.role === "user");
-        if (JSON.stringify(lastUser).includes("wechat-native:a:blocking")) await sleep(1500);
+        if (currentTurn(body.messages).context.includes("wechat-native:a:blocking")) await sleep(1500);
         res.writeHead(200, { "content-type": "text/event-stream" });
         const chunk = (delta, finish_reason) =>
           `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture-model", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
@@ -242,7 +242,7 @@ async function exercise(name, conversationAccess, readPolicy, dmScope = "main") 
         assert.ok(reads.flat().includes(id));
       }
       assert.ok(
-        !requests.some((request) => JSON.stringify(request.messages.at(-1)).includes("wechat-native:a:command")),
+        !requests.some((request) => currentTurn(request.messages).context.includes("wechat-native:a:command")),
         "The built-in command must gain a read without invoking a model",
       );
     } else {
@@ -307,8 +307,8 @@ async function exercise(name, conversationAccess, readPolicy, dmScope = "main") 
       }
       assert.ok(
         requests.some((request) => {
-          const users = request.messages.filter((message) => message.role === "user");
-          return JSON.stringify(users.at(-1)).includes(`wechat-native:a:${id}`) && JSON.stringify(users.at(-2)).includes(body);
+          const turn = currentTurn(request.messages);
+          return turn.context.includes(`wechat-native:a:${id}`) && JSON.stringify(turn.input).includes(body);
         }),
         `Exact current input missing at local provider for ${id}`,
       );

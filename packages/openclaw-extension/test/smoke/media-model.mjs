@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Real pinned Gateway/model runtime; both native API and model are local fixtures.
 import { stagePluginRuntimeDependencies } from "./plugin.mjs";
+import { currentTurn } from "./provider-turn.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -14,7 +15,7 @@ import { basename, dirname, join, resolve } from "node:path";
 const root = resolve(dirname(new URL(import.meta.url).pathname), "../../../..");
 const { build } = createRequire(join(root, "packages/openclaw-extension/package.json"))("esbuild");
 const sdk = await realpath(join(root, "packages/openclaw-extension/node_modules/openclaw"));
-assert.equal(JSON.parse(await readFile(join(sdk, "package.json"), "utf8")).version, "2026.12.11");
+assert.equal(JSON.parse(await readFile(join(sdk, "package.json"), "utf8")).version, "2026.12.17");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function exercise(name, conversationAccess, readPolicy, dmScope = "main") {
@@ -385,9 +386,9 @@ console.log('Synthetic local transcript');
       if (id === "pending-link-preview") {
         assert.equal(result.outcomes[id], "completed");
         assert.equal(item.manifest.assets.length, 0);
-        const request = requests.find((request) => JSON.stringify(request.messages.at(-1)).includes(`wechat-native:a:${id}`));
+        const request = requests.find((request) => currentTurn(request.messages).context.includes(`wechat-native:a:${id}`));
         assert.ok(request);
-        const current = request.messages.filter((message) => message.role === "user").at(-2);
+        const current = currentTurn(request.messages).input;
         assert.match(JSON.stringify(current), /Synthetic shared title/);
         assert.match(JSON.stringify(current), /https:\/\/example.invalid\/article/);
         assert.match(JSON.stringify(current), /image pending/);
@@ -413,9 +414,9 @@ console.log('Synthetic local transcript');
         assert.equal(item.handoffUnconfirmed, false);
       }
       assert.equal(reads.flat().includes(id), eligible);
-      const request = requests.find((request) => JSON.stringify(request.messages.at(-1)).includes(`wechat-native:a:${id}`));
+      const request = requests.find((request) => currentTurn(request.messages).context.includes(`wechat-native:a:${id}`));
       assert.ok(request);
-      const current = request.messages.filter((message) => message.role === "user").at(-2);
+      const current = currentTurn(request.messages).input;
       if (asset.role === "model_image") {
         const images = Array.isArray(current.content) ? current.content.filter((block) => block.type === "image_url") : [];
         if (name === "text-only") assert.equal(images.length, 0);
@@ -442,7 +443,7 @@ console.log('Synthetic local transcript');
     }
     if (items.has("file")) {
       assert.equal(result.outcomes["duplicate-file"], "needs_review");
-      assert.equal(requests.filter((request) => JSON.stringify(request.messages.at(-1)).includes("wechat-native:a:file")).length, 1);
+      assert.equal(requests.filter((request) => currentTurn(request.messages).context.includes("wechat-native:a:file")).length, 1);
     }
     if (!eligible) assert.equal(reads.length, 0);
     if (eligible && items.has("file")) assert.equal(reads.filter((ids) => ids.includes("file")).length, 2);
