@@ -5,7 +5,7 @@ import { NativeApiError, type ShareSendRequest } from "@agent-wechat/shared";
 import { resolveWeChatIngress, resolveWeChatPolicyContext } from "./access-control.ts";
 import { ensureNativeHost } from "./native-host.ts";
 import { getWeChatRuntime } from "./runtime.ts";
-import { resolveWeChatAccount } from "./types.ts";
+import { resolveWeChatToolAccount } from "./account-routing.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
 import { nativeOutboundDelivery } from "./native-send.ts";
 
@@ -43,7 +43,7 @@ export function createNativeShareTools(
 ): ChannelAgentTool[] {
   const currentConfig = () => context.getRuntimeConfig?.() ?? context.runtimeConfig ?? context.config;
   if (!currentConfig()) return [];
-  const selected = resolveWeChatAccount(currentConfig() as Record<string, unknown>);
+  const selected = resolveWeChatToolAccount(currentConfig(), context);
   if (
     !selected?.enabled ||
     !selected.native ||
@@ -110,7 +110,7 @@ export function createNativeShareTools(
           signal?.throwIfAborted();
           context.assertInvocationCurrent?.();
           const cfg = currentConfig(),
-            account = resolveWeChatAccount(cfg as Record<string, unknown>);
+            account = resolveWeChatToolAccount(cfg, context);
           if (
             !account?.enabled ||
             !account.native ||

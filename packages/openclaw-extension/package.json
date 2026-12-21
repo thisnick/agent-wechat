@@ -116,7 +116,6 @@
               "additionalProperties": false,
               "required": [
                 "mode",
-                "accountId",
                 "token",
                 "consumerStateDir"
               ],
@@ -130,7 +129,8 @@
                 },
                 "accountId": {
                   "type": "string",
-                  "minLength": 1
+                  "minLength": 1,
+                  "description": "Account ID registered with the shared daemon."
                 },
                 "endpoint": {
                   "type": "string"
@@ -192,7 +192,8 @@
                     "never",
                     "on_inbound",
                     "on_model_dispatch"
-                  ]
+                  ],
+                  "description": "Read receipt policy for the channel."
                 },
                 "gatewayFacade": {
                   "type": "object",
@@ -632,7 +633,610 @@
                   }
                 }
               }
+            },
+            "defaultAccount": {
+              "type": "string",
+              "description": "Named account used for operator requests that omit an account."
+            },
+            "accounts": {
+              "type": "object",
+              "description": "WeChat accounts sharing the channel native daemon, keyed by OpenClaw account ID.",
+              "additionalProperties": {
+                "type": "object",
+                "description": "A daemon account and optional channel policy overrides.",
+                "additionalProperties": false,
+                "required": [
+                  "native"
+                ],
+                "properties": {
+                  "enabled": {
+                    "type": "boolean",
+                    "description": "Enable this account when the channel is enabled."
+                  },
+                  "dmPolicy": {
+                    "type": "string",
+                    "enum": [
+                      "open",
+                      "allowlist",
+                      "disabled"
+                    ],
+                    "description": "Direct message access policy for this account."
+                  },
+                  "allowFrom": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "WeChat user IDs allowed to send direct messages under the allowlist policy."
+                  },
+                  "groupPolicy": {
+                    "type": "string",
+                    "enum": [
+                      "open",
+                      "allowlist",
+                      "disabled"
+                    ],
+                    "description": "Group message access policy for this account."
+                  },
+                  "groupAllowFrom": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "WeChat user IDs allowed to speak in groups under the allowlist policy."
+                  },
+                  "groups": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean",
+                          "description": "Allow this account to handle messages in this group."
+                        },
+                        "requireMention": {
+                          "type": "boolean",
+                          "description": "Require a mention of this account before answering in this group."
+                        },
+                        "groupPolicy": {
+                          "type": "string",
+                          "enum": [
+                            "open",
+                            "allowlist",
+                            "disabled"
+                          ],
+                          "description": "Override the account group access policy for this group."
+                        },
+                        "allowFrom": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "Override the account group sender allowlist for this group."
+                        }
+                      },
+                      "description": "Policy overrides for this group on this account."
+                    },
+                    "description": "Rules keyed by group ID, with * as the fallback rule."
+                  },
+                  "mediaMaxMb": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1024,
+                    "description": "Maximum inbound attachment size this account keeps in OpenClaw storage, in MiB."
+                  },
+                  "native": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "accountId"
+                    ],
+                    "properties": {
+                      "accountId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Account ID registered with the shared daemon."
+                      },
+                      "readPolicy": {
+                        "type": "string",
+                        "enum": [
+                          "never",
+                          "on_inbound",
+                          "on_model_dispatch"
+                        ],
+                        "description": "Override the channel read policy for this account."
+                      }
+                    },
+                    "description": "Select a daemon account and optionally override read receipts."
+                  },
+                  "calls": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "Enable calling on this account only. Configure calls once per Gateway.",
+                    "properties": {
+                      "voice": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean",
+                            "default": false,
+                            "description": "Enable voice calling. Conferences require an exact group rule or an explicit wildcard group rule. Disabled voice calls are ignored without answering or declining."
+                          },
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "bidi",
+                              "agent"
+                            ],
+                            "default": "bidi",
+                            "description": "bidi uses a realtime voice model (including Live); agent transcribes speech, runs the configured OpenClaw agent and speaks through OpenClaw TTS. Applies to direct calls and conferences."
+                          },
+                          "transcription": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "provider": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200,
+                                "default": "openai",
+                                "description": "Registered realtime transcription provider for agent mode."
+                              },
+                              "model": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200,
+                                "description": "Speech recognition model."
+                              },
+                              "language": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200,
+                                "description": "Language for speech recognition."
+                              },
+                              "apiKey": {
+                                "description": "Optional OpenClaw SecretRef or API-key string for the transcription provider. Omitted uses provider configuration."
+                              }
+                            },
+                            "description": "Speech recognition settings for agent calls."
+                          },
+                          "inboundPolicy": {
+                            "type": "string",
+                            "enum": [
+                              "disabled",
+                              "allowlist"
+                            ],
+                            "description": "Who may call this account."
+                          },
+                          "inboundAllowFrom": {
+                            "type": "array",
+                            "maxItems": 128,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "description": "Direct-call caller IDs; an explicit '*' accepts any incoming caller. Admission does not grant owner consultation."
+                          },
+                          "outboundPolicy": {
+                            "type": "string",
+                            "enum": [
+                              "disabled",
+                              "allowlist"
+                            ],
+                            "description": "Whether to allow calls to listed destinations."
+                          },
+                          "outboundAllowTo": {
+                            "type": "array",
+                            "maxItems": 128,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "description": "WeChat destinations that this account may call."
+                          },
+                          "outboundToolAllowFrom": {
+                            "type": "array",
+                            "maxItems": 128,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "description": "WeChat users permitted to request a call through the calling tool."
+                          },
+                          "conferences": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "groups": {
+                                "type": "object",
+                                "maxProperties": 128,
+                                "propertyNames": {
+                                  "type": "string",
+                                  "pattern": "^(?:\\*|.+@chatroom)$",
+                                  "maxLength": 200
+                                },
+                                "description": "Exact group IDs or '*'. An exact rule overrides the wildcard, including autoJoin=false. Wildcard auto-join requires autoJoinAllowFrom; use ['*'] to accept any inviter.",
+                                "allOf": [
+                                  {
+                                    "if": {
+                                      "required": [
+                                        "*"
+                                      ],
+                                      "properties": {
+                                        "*": {
+                                          "required": [
+                                            "autoJoin"
+                                          ],
+                                          "properties": {
+                                            "autoJoin": {
+                                              "const": true
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "then": {
+                                      "properties": {
+                                        "*": {
+                                          "required": [
+                                            "autoJoinAllowFrom"
+                                          ]
+                                        }
+                                      }
+                                    }
+                                  }
+                                ],
+                                "additionalProperties": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "autoJoin": {
+                                      "type": "boolean",
+                                      "default": false,
+                                      "description": "Join current authenticated invitations matching this group rule after voice preflight. No configured groups means no conference automation."
+                                    },
+                                    "autoJoinAllowFrom": {
+                                      "type": "array",
+                                      "maxItems": 128,
+                                      "items": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      },
+                                      "description": "Conference inviter IDs; '*' accepts any inviter and an empty list disables auto-join. Required for wildcard-group auto-join. An exact group may omit this field to accept any inviter. The current inviter is rechecked before joining."
+                                    },
+                                    "toolPolicy": {
+                                      "type": "string",
+                                      "enum": [
+                                        "none",
+                                        "safe-read-only",
+                                        "owner"
+                                      ],
+                                      "default": "safe-read-only",
+                                      "description": "Conference consultation authority. Owner requires voice.toolPolicy=owner and an exact agent-wechat:GROUP_ID grant in commands.ownerAllowFrom. It trusts the whole group without attributing speech to a person; otherwise consultation stays read-only."
+                                    },
+                                    "ownerInviterToolPolicy": {
+                                      "type": "string",
+                                      "enum": [
+                                        "none",
+                                        "safe-read-only",
+                                        "owner"
+                                      ],
+                                      "description": "Optional policy for calls whose authenticated inviter exactly matches an agent-wechat:CONTACT_ID owner grant. Otherwise toolPolicy applies. Owner also requires voice.toolPolicy=owner and an exact group owner grant. Applies to the whole call, including later participants; permissions can decrease but cannot increase during a call."
+                                    },
+                                    "sessionKey": {
+                                      "type": "string",
+                                      "pattern": "^agent:[a-z0-9][a-z0-9_-]{0,63}:[^:\\s][^\\s]*$",
+                                      "maxLength": 1024,
+                                      "description": "Optional consultation parent session of this voice agent for this group. Default sessions are isolated by account, group and authority."
+                                    }
+                                  },
+                                  "description": "Call settings for this group."
+                                }
+                              }
+                            },
+                            "description": "Group call permissions."
+                          },
+                          "agentId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200,
+                            "description": "Agent that handles voice calls."
+                          },
+                          "realtime": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "provider": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200,
+                                "description": "Use openai or google. Other providers fail preflight without fallback."
+                              },
+                              "model": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200,
+                                "description": "Speech model, such as gpt-realtime-2.1, the continuous gpt-live-1-codex or Google's gemini-4-live; omitted uses the selected provider's default."
+                              },
+                              "voice": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200,
+                                "description": "Spoken voice; omitted uses the selected provider's default."
+                              },
+                              "instructions": {
+                                "type": "string",
+                                "maxLength": 4000,
+                                "description": "Additional conversation guidance; does not grant tool or account-owner authority."
+                              },
+                              "agentContext": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "enabled": {
+                                    "type": "boolean",
+                                    "default": false,
+                                    "description": "Use OpenClaw's shared voice context to send bounded IDENTITY.md, USER.md and SOUL.md excerpts for direct calls and conferences. Configured agent identity is used independently; normal agent/TTS turns already receive host context."
+                                  }
+                                },
+                                "description": "Agent workspace context available during calls."
+                              },
+                              "recentContext": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "enabled": {
+                                    "type": "boolean",
+                                    "default": false,
+                                    "description": "When a call starts, send the Realtime provider the summaries of the last few calls with this contact and the latest messages of your WeChat chat with them, so the voice model knows what you last talked about."
+                                  },
+                                  "maxMessages": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 50,
+                                    "default": 10,
+                                    "description": "How many of the latest chat messages to include."
+                                  }
+                                },
+                                "description": "Recent conversation context available during calls."
+                              },
+                              "consultPolicy": {
+                                "type": "string",
+                                "enum": [
+                                  "auto",
+                                  "substantive",
+                                  "always"
+                                ],
+                                "default": "auto",
+                                "description": "Guide when the voice model consults. Always can use a final caller utterance as the consultation question when the voice model does not consult. GPT-Live models do not support always."
+                              },
+                              "consultThinkingLevel": {
+                                "type": "string",
+                                "enum": [
+                                  "off",
+                                  "minimal",
+                                  "low",
+                                  "medium",
+                                  "high",
+                                  "xhigh",
+                                  "adaptive",
+                                  "max",
+                                  "ultra"
+                                ],
+                                "description": "Thinking level for the regular OpenClaw consultation run."
+                              },
+                              "consultFastMode": {
+                                "type": "boolean",
+                                "description": "Set fast mode for the regular OpenClaw consultation run when its model supports it."
+                              },
+                              "fastContext": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "description": "On the verified owner's direct calls, search the agent's indexed memory and session context before a consultation runs the agent. Matching snippets go straight back to the voice model and the agent does not run; the next consultation in the call runs the agent, so the voice model or the caller can ask again when the snippets do not answer or an action is needed. Other callers and conferences always run the agent. Applies to bidi mode.",
+                                "properties": {
+                                  "enabled": {
+                                    "type": "boolean",
+                                    "default": false,
+                                    "description": "Search memory and session context before the owner's consultations."
+                                  },
+                                  "timeoutMs": {
+                                    "type": "integer",
+                                    "minimum": 100,
+                                    "maximum": 10000,
+                                    "default": 800,
+                                    "description": "How long the search may take before it counts as finding nothing."
+                                  },
+                                  "maxResults": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 10,
+                                    "default": 3,
+                                    "description": "Most snippets returned to the voice model."
+                                  },
+                                  "sources": {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "uniqueItems": true,
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "memory",
+                                        "sessions"
+                                      ]
+                                    },
+                                    "default": [
+                                      "memory",
+                                      "sessions"
+                                    ],
+                                    "description": "Indexed sources to search. The active memory plugin decides which session transcripts this call's session may see."
+                                  },
+                                  "fallbackToConsult": {
+                                    "type": "boolean",
+                                    "default": false,
+                                    "description": "Run the agent when the search finds nothing. When false, the voice model says it does not have that context handy."
+                                  }
+                                }
+                              },
+                              "providers": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "openai": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "apiKey": {
+                                        "description": "Optional OpenClaw SecretRef or API-key string. Omitted uses the selected agent's OpenAI auth profile or Gateway environment."
+                                      }
+                                    },
+                                    "description": "OpenAI realtime speech settings."
+                                  },
+                                  "google": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "description": "Settings for the google provider (Gemini Live).",
+                                    "properties": {
+                                      "apiKey": {
+                                        "description": "Optional OpenClaw SecretRef or Gemini API-key string. Omitted uses models.providers.google.apiKey or GEMINI_API_KEY or GOOGLE_API_KEY in the Gateway environment."
+                                      }
+                                    }
+                                  }
+                                },
+                                "description": "Realtime provider settings."
+                              }
+                            },
+                            "description": "Realtime speech settings."
+                          },
+                          "toolPolicy": {
+                            "type": "string",
+                            "enum": [
+                              "none",
+                              "safe-read-only",
+                              "owner"
+                            ],
+                            "description": "Owner uses the normal agent tool policy only for an exact agent-wechat entry in commands.ownerAllowFrom matching the connected voice peer. Other admitted peers get read-only consultation. Defaults to safe-read-only with session persistence, otherwise none."
+                          },
+                          "allowConsultSessionPersistence": {
+                            "type": "boolean",
+                            "default": false,
+                            "description": "Required for consultation. OpenClaw creates separate agent sessions for calls which can persist. This adapter stores no recordings; with consultation.summary it keeps the last few call summaries for each contact."
+                          },
+                          "consultation": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "timeoutMs": {
+                                "type": "integer",
+                                "minimum": 1000,
+                                "maximum": 120000,
+                                "default": 30000,
+                                "description": "Maximum time to wait for an agent consultation in milliseconds."
+                              },
+                              "inboundSessionKey": {
+                                "type": "string",
+                                "pattern": "^agent:[a-z0-9][a-z0-9_-]{0,63}:[^:\\s][^\\s]*$",
+                                "maxLength": 1024,
+                                "description": "Optional existing session of the selected agent to fork into a call's session when that session is first created by an admitted incoming call."
+                              },
+                              "summary": {
+                                "type": "boolean",
+                                "default": true,
+                                "description": "After an answered call, give the call's transcript to the agent in the call's session and keep its short summary. The summary is also left as a note in your WeChat chat with the caller, and calls placed with the wechat_call tool report it to the session that placed them."
+                              },
+                              "recentMessages": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 50,
+                                "default": 10,
+                                "description": "How many of the latest messages of your WeChat chat with the caller the call's first consultation gets as context; 0 turns this off."
+                              }
+                            },
+                            "description": "Agent consultation during a voice call."
+                          },
+                          "sessionScope": {
+                            "type": "string",
+                            "enum": [
+                              "per-contact",
+                              "per-call"
+                            ],
+                            "default": "per-contact",
+                            "description": "per-contact keeps one session for each contact, so the agent remembers earlier calls with them; per-call starts every call in a new session."
+                          },
+                          "maxDurationSeconds": {
+                            "type": "integer",
+                            "minimum": 30,
+                            "maximum": 3600,
+                            "default": 3600,
+                            "description": "Maximum voice call length in seconds."
+                          }
+                        },
+                        "description": "Voice calling settings for this account."
+                      },
+                      "video": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean",
+                            "default": false,
+                            "description": "Allow video independently of voice. Current video capability is unavailable; permission alone never answers a video call or routes it as voice."
+                          }
+                        },
+                        "description": "Video call permissions."
+                      }
+                    }
+                  }
+                }
+              },
+              "minProperties": 1
             }
+          },
+          "if": {
+            "required": [
+              "accounts"
+            ]
+          },
+          "then": {
+            "required": [
+              "native"
+            ],
+            "properties": {
+              "native": {
+                "not": {
+                  "required": [
+                    "accountId"
+                  ]
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "native": {
+                "required": [
+                  "accountId"
+                ]
+              }
+            }
+          }
+        },
+        "uiHints": {
+          "native.token": {
+            "sensitive": true
+          },
+          "accounts.*.calls.voice.transcription.apiKey": {
+            "sensitive": true
+          },
+          "accounts.*.calls.voice.realtime.providers.openai.apiKey": {
+            "sensitive": true
+          },
+          "accounts.*.calls.voice.realtime.providers.google.apiKey": {
+            "sensitive": true
           }
         }
       }

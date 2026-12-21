@@ -1,5 +1,5 @@
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from "openclaw/plugin-sdk/core";
-import { resolveWeChatAccount } from "./types.ts";
+import { resolveWeChatToolAccount } from "./account-routing.ts";
 import { callsConfigurationKey } from "./calls-secrets.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
 import type { NativeCallService } from "./calls-service.ts";
@@ -10,7 +10,7 @@ export function registerNativeCallTool(api: OpenClawPluginApi, service: () => Na
       contextVersion: 2,
       create: (context) => {
         const cfg = context.getRuntimeConfig?.() ?? context.runtimeConfig ?? context.config;
-        const account = cfg && resolveWeChatAccount(cfg as unknown as Record<string, unknown>);
+        const account = resolveWeChatToolAccount(cfg, context);
         if (!account?.enabled || !account.calls?.voice || !account.native) return [];
         const configurationKey = nativeConfigurationKey(account.native);
         const callConfiguration = callsConfigurationKey(account.calls);
@@ -111,7 +111,7 @@ export function assertCallingToolAccess(
   if (!context.assertInvocationCurrent) throw Error("Calling tool invocation authority unavailable");
   context.assertInvocationCurrent();
   const cfg = context.getRuntimeConfig?.() ?? context.runtimeConfig ?? context.config;
-  const current = cfg && resolveWeChatAccount(cfg as unknown as Record<string, unknown>);
+  const current = resolveWeChatToolAccount(cfg, context);
   if (
     !current?.enabled ||
     !current.native ||

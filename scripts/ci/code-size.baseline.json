@@ -4,15 +4,15 @@
     "longLines": 0
   },
   "packages/desktop/src-tauri/src/calls.rs": {
-    "lines": 3744,
+    "lines": 3743,
     "longLines": 0
   },
   "packages/desktop/src-tauri/src/main.rs": {
-    "lines": 1712,
+    "lines": 1685,
     "longLines": 0
   },
   "packages/desktop/test/pinning.mjs": {
-    "lines": 578,
+    "lines": 580,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-api/src/calls/socket_tests.rs": {
@@ -20,11 +20,11 @@
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-api/src/contracts.rs": {
-    "lines": 1329,
+    "lines": 1394,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-api/src/lib.rs": {
-    "lines": 2806,
+    "lines": 2766,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-call-client/src/inspect.rs": {
@@ -36,23 +36,23 @@
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-calls/src/session.rs": {
-    "lines": 3375,
+    "lines": 3340,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-calls/src/session/conference.rs": {
-    "lines": 2140,
+    "lines": 2102,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/calls/native.rs": {
-    "lines": 2267,
+    "lines": 2257,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/calls/native/incoming/tests/media_loopback.rs": {
-    "lines": 911,
+    "lines": 908,
     "longLines": 2
   },
   "packages/native-client-rust/crates/wechat-core/src/calls/native/media.rs": {
-    "lines": 2121,
+    "lines": 2096,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/calls/service.rs": {
@@ -64,7 +64,7 @@
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/contact_requests.rs": {
-    "lines": 679,
+    "lines": 749,
     "longLines": 5
   },
   "packages/native-client-rust/crates/wechat-core/src/forwards.rs": {
@@ -72,27 +72,23 @@
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/incoming_recall_tests.rs": {
-    "lines": 2218,
+    "lines": 1916,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/media.rs": {
-    "lines": 7085,
+    "lines": 7039,
     "longLines": 0
   },
-  "packages/native-client-rust/crates/wechat-core/src/metadata.rs": {
-    "lines": 1238,
-    "longLines": 1
-  },
   "packages/native-client-rust/crates/wechat-core/src/pagination.rs": {
-    "lines": 696,
+    "lines": 646,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-core/src/profile.rs": {
-    "lines": 901,
+    "lines": 942,
     "longLines": 3
   },
   "packages/native-client-rust/crates/wechat-core/src/read_view.rs": {
-    "lines": 475,
+    "lines": 485,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-core/src/runtime.rs": {
@@ -100,7 +96,7 @@
     "longLines": 2
   },
   "packages/native-client-rust/crates/wechat-core/src/sync_projection.rs": {
-    "lines": 3165,
+    "lines": 3154,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-profile/examples/apply_text_fixture.rs": {
@@ -120,7 +116,7 @@
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-profile/src/stickers.rs": {
-    "lines": 385,
+    "lines": 337,
     "longLines": 2
   },
   "packages/native-client-rust/crates/wechat-profile/src/thread_read.rs": {
@@ -128,11 +124,11 @@
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-profile/src/writer.rs": {
-    "lines": 693,
+    "lines": 723,
     "longLines": 2
   },
   "packages/native-client-rust/crates/wechat-profile/tests/profile.rs": {
-    "lines": 1370,
+    "lines": 1373,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-profile/tests/projection.rs": {
@@ -148,15 +144,15 @@
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-protocol/src/account_scoped.rs": {
-    "lines": 593,
+    "lines": 733,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-protocol/src/account_tests.rs": {
-    "lines": 1608,
+    "lines": 1563,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-protocol/src/calls/video_packet.rs": {
-    "lines": 5792,
+    "lines": 5509,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-protocol/src/client.rs": {
@@ -164,11 +160,11 @@
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-protocol/src/large_file.rs": {
-    "lines": 3124,
+    "lines": 2860,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-protocol/src/media.rs": {
-    "lines": 6318,
+    "lines": 5827,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-protocol/src/media_send.rs": {
@@ -179,72 +175,60 @@
     "lines": 1879,
     "longLines": 0
   },
-  "packages/native-client-rust/crates/wechat-protocol/src/transport.rs": {
-    "lines": 1518,
-    "longLines": 0
-  },
   "packages/native-client-rust/crates/wechat-protocol/src/wire.rs": {
-    "lines": 1952,
+    "lines": 1926,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-simulator/src/engine.rs": {
-    "lines": 2082,
+    "lines": 1629,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-store/src/call_actions.rs": {
-    "lines": 507,
+    "lines": 512,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-store/src/contact_mutations.rs": {
-    "lines": 558,
+    "lines": 551,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-store/src/media.rs": {
-    "lines": 2045,
-    "longLines": 2
-  },
-  "packages/native-client-rust/crates/wechat-store/src/message_forwards.rs": {
-    "lines": 508,
+    "lines": 2038,
     "longLines": 1
   },
-  "packages/native-client-rust/crates/wechat-store/src/metadata.rs": {
-    "lines": 272,
+  "packages/native-client-rust/crates/wechat-store/src/message_forwards.rs": {
+    "lines": 525,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-store/src/operations.rs": {
-    "lines": 1466,
+    "lines": 1401,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-store/src/outgoing_recall.rs": {
-    "lines": 688,
+    "lines": 712,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-store/src/retention.rs": {
-    "lines": 3077,
+    "lines": 2990,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wx/src/calls_cli_interaction.rs": {
-    "lines": 339,
+    "lines": 350,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wx/src/calls_cli_session.rs": {
-    "lines": 3534,
+    "lines": 3470,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wx/src/doctor.rs": {
-    "lines": 3827,
+    "lines": 3825,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wx/src/doctor_discovery.rs": {
-    "lines": 1620,
+    "lines": 1599,
     "longLines": 0
   },
-  "packages/native-client-rust/crates/wx/src/login.rs": {
-    "lines": 354,
-    "longLines": 1
-  },
   "packages/native-client-rust/crates/wx/src/main.rs": {
-    "lines": 1949,
+    "lines": 1927,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wx/src/profile_cli.rs": {
@@ -252,11 +236,11 @@
     "longLines": 1
   },
   "packages/openclaw-extension/src/calls-context.ts": {
-    "lines": 164,
+    "lines": 244,
     "longLines": 4
   },
   "scripts/ci/visual-review.test.mjs": {
-    "lines": 245,
+    "lines": 395,
     "longLines": 1
   }
 }
