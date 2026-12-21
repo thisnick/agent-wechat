@@ -13,7 +13,7 @@ const root = resolve(dirname(new URL(import.meta.url).pathname), "../../../..");
 const { build } = createRequire(join(root, "packages/openclaw-extension/package.json"))("esbuild");
 const sdk = await realpath(process.env.OPENCLAW_TEST_SDK_ROOT ?? join(root, "packages/openclaw-extension/node_modules/openclaw"));
 assert.ok(
-  ["2026.10.9", "2026.10.10", "2026.11.1", "2026.11.2", "2026.11.4", "2026.11.7", "2026.11.12", "2026.12.4", "2026.12.11"].includes(
+  ["2026.10.9", "2026.10.10", "2026.11.1", "2026.11.2", "2026.11.4", "2026.11.7", "2026.11.12", "2026.12.4", "2026.12.11", "2026.12.17"].includes(
     JSON.parse(await readFile(join(sdk, "package.json"), "utf8")).version,
   ),
 );
@@ -94,7 +94,7 @@ const upstream = createServer(async (req, res) => {
         return json({ choices: [{ message: { role: "assistant", content: "Fixture owner tool missing" }, finish_reason: "stop" }] });
       }
       if (hangupQuestion && !toolReply) assert.ok(names.includes("wechat_call"), "owner call-control tool was not advertised to the model");
-      // OpenClaw 2026.12.11 keeps a run's full tool list visible and refuses tools outside its
+      // OpenClaw 2026.12.11 and later keep a run's full tool list visible and refuse tools outside its
       // toolsAllow when they run; older hosts omit them. Either way a restricted consultation must
       // not run them: it attempts every owner-only tool it is shown and must get the host refusal.
       // The final checks also require that neither tool reached its implementation.
@@ -275,7 +275,7 @@ try {
     });
   // Post-ready maintenance can refresh the plugin registry and register the
   // plugin again. Start the fixture's checks after it, or after 45s at most.
-  // OpenClaw 2026.12.11 records its own startup config migrations (`meta`, a `plugins.allow`
+  // OpenClaw 2026.12.11 and later record their own startup config migrations (`meta`, a `plugins.allow`
   // entry) in the saved file, so the grant check compares against the file as it stands once
   // startup is done and before the fixture's checks begin.
   let afterStartup;

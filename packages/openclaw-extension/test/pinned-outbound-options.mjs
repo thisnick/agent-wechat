@@ -14,7 +14,7 @@ globalThis.fetch = async () => {
   throw Error("Network forbidden in synthetic option check");
 };
 const pkg = await realpath(join(extension, "node_modules/openclaw"));
-assert.equal(JSON.parse(await readFile(join(pkg, "package.json"), "utf8")).version, "2026.12.11");
+assert.equal(JSON.parse(await readFile(join(pkg, "package.json"), "utf8")).version, "2026.12.17");
 const files = await readdir(join(pkg, "dist"));
 async function runtime(prefix, functionName) {
   for (const file of files.filter((file) => file.startsWith(prefix) && file.endsWith(".mjs"))) {
@@ -306,7 +306,7 @@ assert.equal(networkCalls, 0);
 await writeFile(
   join(root, "result.json"),
   JSON.stringify({
-    runtime: "2026.12.11",
+    runtime: "2026.12.17",
     checks,
     mentionChecks,
     messageToolListed: true,
