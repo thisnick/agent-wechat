@@ -154,6 +154,7 @@ fn quote(
         if let Some(resolved) = canonical_partial_quote_text(original).and_then(|text| {
             partial
                 .resolve(&text)
+                .filter(|r| r.text.len() <= 16384)
                 .map(|r| (r.text.to_owned(), r.truncated_before, r.truncated_after))
         }) {
             value["partial"] = json!({

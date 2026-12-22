@@ -3,10 +3,13 @@ import { standardWorld } from "./shared.mjs";
 
 async function seedPartialQuotes(sim) {
   const world = await standardWorld(sim);
+  const before = await sim.messages(world.mei);
   await sim.advance(20);
   await sim.inbound(world.mei, "Let's meet Tuesday at 3pm near the station, or Tuesday at 5pm if the train is late");
+  await sim.settled(world.mei, before.length + 1);
   const initial = await sim.messages(world.mei);
   const target = initial.find((m) => m.body?.includes("Tuesday at 5pm"));
+  if (!target) throw new Error("Failed to locate seeded partial-quote target message");
   await sim.advance(20);
   await sim.client.sendText(ACCOUNT.id, world.mei, "5pm works much better — see you then!", "scenes-partial-quote-1", {
     quote: {
@@ -15,6 +18,7 @@ async function seedPartialQuotes(sim) {
       partial: { text: "Tuesday at 5pm", occurrence: 0 },
     },
   });
+  await sim.settled(world.mei, initial.length + 1);
   await sim.advance(20);
   await sim.client.sendText(ACCOUNT.id, world.mei, "Station entrance?", "scenes-partial-quote-2", {
     quote: {
@@ -41,6 +45,7 @@ function partialQuotesWorld(sim) {
 
 /** Select a substring inside a `[data-partial-quote-message-id]` paragraph via DOM Range. */
 async function selectSubstringInMessage(page, messageId, substring, occurrence = 0) {
+  await page.locator(`article[data-message-id="${messageId}"]`).scrollIntoViewIfNeeded();
   await page.evaluate(
     ({ id, text, occ }) => {
       const el = document.querySelector(`[data-partial-quote-message-id="${CSS.escape(id)}"]`);
@@ -109,12 +114,35 @@ export const partialQuoteScenes = [
       await selectSubstringInMessage(page, world.targetId, "Tuesday at 5pm", 0);
       const popover = page.locator(".selection-quote-popover");
       await expect(popover).toBeVisible();
+      await expect(popover).toBeInViewport();
       await expect(popover.getByRole("button", { name: "Quote" })).toBeVisible();
     },
   },
   {
+    name: "partial-quote-composer-chip",
+    description: "Clicking the selection Quote pill stages the partial excerpt preview and Excerpt badge in the composer.",
+    route: "chat",
+    viewports: ["desktop"],
+    setup: partialQuotesWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
+    ready: async ({ page, expect, world }) => {
+      await expect(page.locator(`article[data-message-id="${world.targetId}"]`)).toBeVisible();
+    },
+    actions: async ({ page, expect, world }) => {
+      await selectSubstringInMessage(page, world.targetId, "Tuesday", 1);
+      const quoteBtn = page.locator(".selection-quote-popover").getByRole("button", { name: "Quote" });
+      await expect(quoteBtn).toBeInViewport();
+      await quoteBtn.click();
+
+      const chip = page.locator(".composer-reply");
+      await expect(chip).toBeVisible();
+      await expect(chip).toContainText("…Tuesday…");
+      await expect(chip).toContainText("Excerpt");
+    },
+  },
+  {
     name: "partial-quote-compose-and-send",
-    coveredBy: "partial-quote-received",
+    coveredBy: "partial-quote-composer-chip",
     description: "Verifies clicking the selection Quote pill stages the partial excerpt in the composer and sends a verified partial quote.",
     route: "chat",
     viewports: ["desktop"],
@@ -133,7 +161,7 @@ export const partialQuoteScenes = [
       });
       await selectSubstringInMessage(page, world.targetId, "Tuesday", 1);
       const quoteBtn = page.locator(".selection-quote-popover").getByRole("button", { name: "Quote" });
-      await expect(quoteBtn).toBeVisible();
+      await expect(quoteBtn).toBeInViewport();
       await quoteBtn.click();
 
       const chip = page.locator(".composer-reply");
@@ -141,8 +169,8 @@ export const partialQuoteScenes = [
       await expect(chip).toContainText("…Tuesday…");
       await expect(chip).toContainText("Excerpt");
 
-      await page.getByLabel("Message", { exact: true }).fill("Confirming the second Tuesday");
-      await page.locator(".send-btn").click();
+      await page.getByRole("textbox", { name: "Message" }).fill("Confirming the second Tuesday");
+      await page.locator("button.send-btn").click();
 
       const replyBubble = page.locator("article.message.own", { hasText: "Confirming the second Tuesday" });
       await expect(replyBubble.locator(".quote-preview")).toContainText("…Tuesday…");

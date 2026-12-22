@@ -219,4 +219,45 @@ async fn voice_reply_rejects_partial_quote_and_receive_ignores_partialtext_on_vo
         .unwrap();
     assert_eq!(voice_read["quote"]["serverId"], QUOTED_SERVER_ID);
     assert!(voice_read["quote"].get("partial").is_none(), "{voice_read}");
+
+    // An oversized (>16 KiB) partial excerpt on a compact media reply is omitted, matching 49/57.
+    let long_original = format!("A{}Z", "x".repeat(17_000));
+    let long_server_id = "9000000000000000203";
+    seed_message(
+        &core,
+        PEER,
+        MSG_TYPE_TEXT as u32,
+        &long_original,
+        QUOTED_CREATE_TIME + 7,
+        long_server_id,
+        "seed-long-media-partial-original",
+    );
+    let oversized_partial =
+        PartialQuoteText::from_byte_range(&long_original, 1, 1 + 16_385).unwrap();
+    let oversized_quote = MediaQuote::new(
+        long_server_id.parse().unwrap(),
+        (QUOTED_CREATE_TIME + 7) as u32,
+    )
+    .unwrap()
+    .with_partial_text(oversized_partial)
+    .unwrap();
+    let oversized_photo = seed_message(
+        &core,
+        PEER,
+        MSG_TYPE_IMAGE as u32,
+        &format!(
+            "<msg><img length=\"10\" md5=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" />{oversized_quote}</msg>"
+        ),
+        QUOTED_CREATE_TIME + 8,
+        "9000000000000000204",
+        "seed-oversized-partial-photo",
+    );
+    let oversized_read = core
+        .message("one", oversized_photo.message_id.as_deref().unwrap())
+        .unwrap();
+    assert_eq!(oversized_read["quote"]["serverId"], long_server_id);
+    assert!(
+        oversized_read["quote"].get("partial").is_none(),
+        "{oversized_read}"
+    );
 }
