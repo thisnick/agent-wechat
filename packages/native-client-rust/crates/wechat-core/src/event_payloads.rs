@@ -512,19 +512,22 @@ impl EventPayload for MomentFeedReadEvent {
     const KIND: EventKind = EventKind::MomentFeedRead;
 }
 
-/// Where a `moment.published` post came from.
+/// Where a `moment.published` post was first observed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MomentPublishedOrigin {
-    /// Published locally through this daemon (`POST /v1/accounts/{a}/moments`).
+    /// Recorded locally from this daemon's publish reply
+    /// (`POST /v1/accounts/{a}/moments`).
     Local,
-    /// Observed in Moments sync (`CmdId 45`) from another device of this account.
+    /// First observed in Moments sync (`CmdId 45`), usually from another
+    /// device; a post sent through this daemon can occasionally arrive this
+    /// way after an early sync echo or a lost publish reply.
     Remote,
 }
 
-/// Data of `moment.published`: this account published a Moments post, either
-/// locally through this daemon or observed via Moments sync from another
-/// device. Announced at most once per post ID.
+/// Data of `moment.published`: this account published a Moments post, recorded
+/// locally from this daemon's publish reply or first observed via Moments sync.
+/// Announced at most once per post ID.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MomentPublishedEvent {
@@ -536,7 +539,10 @@ pub struct MomentPublishedEvent {
     pub author_name: Option<String>,
     /// Creation time of the post in Unix seconds.
     pub created_at: i64,
-    /// Where the publish was observed: `local` or `remote`.
+    /// Where the publish was first observed: `local` when recorded from this
+    /// daemon's publish reply, or `remote` when first observed in Moments sync
+    /// (usually from another device, though a post sent through this daemon can
+    /// occasionally arrive this way).
     pub origin: MomentPublishedOrigin,
     /// ID of the `moment_post` operation when `origin` is `local`. Omitted
     /// when `origin` is `remote`.

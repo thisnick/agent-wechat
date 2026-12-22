@@ -87,7 +87,7 @@ A Moments notice (a like, comment, reply or mention on your posts or comments) a
 
 When Moments sync observes a newer unread friend post, `moment_feed.updated` fires once for that post ID (`latestMomentId`, `author`, `authorName`, `createdAt`). It covers friend posts only — WeChat coalesces multiple friend posts between syncs into only the latest post and delivers them on the next sync rather than pushing every post individually, so call `GET /moments` to fetch page 1. `moment_feed.read` fires when the feed indicator is marked read locally (`POST /moments/read`) or from another device, carrying `origin`, `upTo` and `cleared`.
 
-When your own account publishes a Moments post, `moment.published` fires once per post ID (`momentId`, `author`, `authorName`, `createdAt`, `origin`, and `operationId` when `origin` is `local`): once a post sent through this daemon is accepted (`origin: "local"`), or when Moments sync observes a self-authored post from another device (`origin: "remote"`, covered by unit and simulator tests; live phone-to-daemon delivery has not been verified).
+When your own account publishes a Moments post, `moment.published` fires once per post ID (`momentId`, `author`, `authorName`, `createdAt`, `origin`, and `operationId` when `origin` is `local`): `origin: "local"` when recorded from this daemon's publish reply, or `origin: "remote"` when first observed in Moments sync (usually from another device, though a post sent through this daemon can occasionally arrive this way after an early sync echo or a lost reply). Events for posts made on your phone haven't been confirmed with a live account yet.
 
 ### Event kinds
 

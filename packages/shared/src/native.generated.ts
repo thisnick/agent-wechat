@@ -6749,7 +6749,10 @@ authorName: string | null,
  */
 createdAt: bigint,
 /**
- * Where the publish was observed: `local` or `remote`.
+ * Where the publish was first observed: `local` when recorded from this
+ * daemon's publish reply, or `remote` when first observed in Moments sync
+ * (usually from another device, though a post sent through this daemon can
+ * occasionally arrive this way).
  */
 origin: MomentPublishedOrigin,
 /**

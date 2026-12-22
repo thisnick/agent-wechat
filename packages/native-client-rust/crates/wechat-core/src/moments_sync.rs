@@ -690,7 +690,7 @@ fn newest_friend_post(
 ) -> Option<(usize, u64, MomentSyncWrite, Option<String>)> {
     let mut newest: Option<(usize, &SnsObject, String)> = None;
     for (position, object) in objects.iter().enumerate() {
-        if object.delete_flag != 0 || object.no_change != 0 {
+        if object.no_change != 0 {
             continue;
         }
         let author = wechat_profile::stage_moment(&moments_view::object_input(object), false)
