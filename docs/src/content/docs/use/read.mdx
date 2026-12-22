@@ -466,4 +466,4 @@ curl -X POST -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments/re
 </TabItem>
 </Tabs>
 
-On the [event stream](#follow-new-messages), `moment_feed.updated` fires once when a newer unread friend post is observed (`latestMomentId`, `author`, `authorName`, `createdAt`) so you can fetch page 1 with `GET /moments` instead of polling blindly. `moment_feed.read` fires when you mark the feed read locally (`POST /moments/read`, `read-state` scope, no idempotency key) or when another device opens Moments.
+On the [event stream](#follow-new-messages), `moment_feed.updated` fires once when a newer unread friend post is observed (`latestMomentId`, `author`, `authorName`, `createdAt`) so you can fetch page 1 with `GET /moments` instead of polling blindly. Like the feed indicator returned by `GET /moments/status`, `moment_feed.updated` covers friend posts only — posts published by your own account emit `moment.published` instead (see [Post to Moments](/use/send/#post-to-moments)). `moment_feed.read` fires when you mark the feed read locally (`POST /moments/read`, `read-state` scope, no idempotency key) or when another device opens Moments.

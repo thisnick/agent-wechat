@@ -460,9 +460,11 @@ impl EventPayload for MomentNoticeReadEvent {
 }
 
 /// Data of `moment_feed.updated`: Moments sync observed a newer unread friend
-/// post (`SnsTopItem_1`). WeChat coalesces multiple friend posts between syncs
-/// into only the latest post and does not deliver them into `SnsTimeLine`, so
-/// consumers should call `GET /v1/accounts/{a}/moments` to fetch page 1.
+/// post (`SnsTopItem_1`). Self-authored posts do not update `SnsTopItem_1` and
+/// emit `moment.published` instead. WeChat coalesces multiple friend posts
+/// between syncs into only the latest post and does not deliver them into
+/// `SnsTimeLine`, so consumers should call `GET /v1/accounts/{a}/moments` to
+/// fetch page 1.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MomentFeedUpdatedEvent {
@@ -508,6 +510,42 @@ pub struct MomentFeedReadEvent {
 }
 impl EventPayload for MomentFeedReadEvent {
     const KIND: EventKind = EventKind::MomentFeedRead;
+}
+
+/// Where a `moment.published` post came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MomentPublishedOrigin {
+    /// Published locally through this daemon (`POST /v1/accounts/{a}/moments`).
+    Local,
+    /// Observed in Moments sync (`CmdId 45`) from another device of this account.
+    Remote,
+}
+
+/// Data of `moment.published`: this account published a Moments post, either
+/// locally through this daemon or observed via Moments sync from another
+/// device. Announced at most once per post ID.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentPublishedEvent {
+    /// Post ID, an unsigned 64-bit number written in decimal.
+    pub moment_id: String,
+    /// This account's own WeChat ID.
+    pub author: String,
+    /// Author's display name from WeChat's post object, when given.
+    pub author_name: Option<String>,
+    /// Creation time of the post in Unix seconds.
+    pub created_at: i64,
+    /// Where the publish was observed: `local` or `remote`.
+    pub origin: MomentPublishedOrigin,
+    /// ID of the `moment_post` operation when `origin` is `local`. Omitted
+    /// when `origin` is `remote`.
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation_id: Option<String>,
+}
+impl EventPayload for MomentPublishedEvent {
+    const KIND: EventKind = EventKind::MomentPublished;
 }
 
 /// What marking a chat read changed, as `thread.read-state` reports it.

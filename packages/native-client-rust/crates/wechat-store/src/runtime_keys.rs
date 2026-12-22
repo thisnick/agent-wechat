@@ -349,6 +349,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     event("event:message-expanded:", MESSAGE),
     // Keyed by a digest of the notice's content, not its profile row ID.
     kind("event:moment-feed:", Tail::Text, 18 + 24, R30, Growth::PerTraffic, "Once-only receipt of a Moments feed update wakeup keyed by the latest post ID, so re-delivered top items do not re-emit."),
+    kind("event:moment-published:", Tail::Text, 23 + 24, R30, Growth::PerTraffic, "Once-only receipt of a self-authored Moments publish event keyed by post ID, so local publish and later sync re-deliveries emit at most once."),
     kind("event:moment-notice:", Tail::Sha256, 20 + 64, KEEP, Growth::Archive, "Once-only receipt of a Moments notice event, kept for the notice's life, one per notice like its profile row, so a notice the Moments sync names again is never announced twice."),
     kind("event:moment-notice-removed:", Tail::Sha256, 28 + 64, KEEP, Growth::Archive, "Once-only receipt of a removed Moments notice event, kept like the notice's own receipt."),
     event("event:openim-contact:", 21 + RECEIPT),
@@ -786,5 +787,48 @@ mod tests {
         // At 24 hours: pending is removed.
         store.retention_step("one", t0 + day, 0).unwrap();
         assert!(store.runtime("one", &pending).unwrap().is_none());
+    }
+
+    #[test]
+    fn moment_published_receipt_is_registered_and_removed_after_thirty_days() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::Store::open(&dir.path().join("data")).unwrap();
+        store.create_account("one").unwrap();
+        let key = "event:moment-published:18446744073709551615";
+        assert!(matches!(
+            runtime_kind(key),
+            RuntimeLookup::Kind(k)
+                if k.prefix == "event:moment-published:"
+                    && k.retention == R30
+                    && k.growth == Growth::PerTraffic
+        ));
+        store.put_runtime("one", key, b"1").unwrap();
+        let audit = store.control("one", |db| audit_runtime(db)).unwrap();
+        assert_eq!(
+            (
+                audit.unknown_rows,
+                audit.malformed_rows,
+                audit.oversized_rows
+            ),
+            (0, 0, 0)
+        );
+        let settle = |now: i64| {
+            let mut after = 0;
+            for _ in 0..1000 {
+                let step = store.retention_step("one", now, after).unwrap();
+                after = step.runtime_after;
+                if !step.more {
+                    return;
+                }
+            }
+            panic!("retention did not settle");
+        };
+        let day = 86_400;
+        let now = crate::unix_seconds();
+        settle(now);
+        settle(now + 29 * day);
+        assert!(store.runtime("one", key).unwrap().is_some());
+        settle(now + 32 * day);
+        assert!(store.runtime("one", key).unwrap().is_none());
     }
 }

@@ -1202,3 +1202,197 @@ async fn friend_top_item_announces_moment_feed_updated_once_and_respects_read_st
     .unwrap();
     assert_eq!(events_of(&core, EventKind::MomentFeedUpdated).len(), 2);
 }
+
+fn object_bytes_full(object: &SnsObject) -> Vec<u8> {
+    let mut fields = vec![
+        p::uint(1, object.id),
+        p::bytes(2, object.username.as_bytes()),
+        p::uint(4, u64::from(object.create_time)),
+        p::bytes(5, &p::buffer(&object.object_desc)),
+    ];
+    if !object.nickname.is_empty() {
+        fields.push(p::bytes(3, object.nickname.as_bytes()));
+    }
+    if object.no_change != 0 {
+        fields.push(p::uint(17, u64::from(object.no_change)));
+    }
+    if object.delete_flag != 0 {
+        fields.push(p::uint(25, u64::from(object.delete_flag)));
+    }
+    p::message(&fields).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remote_self_posts_emit_moment_published_sorted_deduped_and_filtered() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab);
+
+    let mut late = post(BIG + 30, OWN);
+    late.nickname = "Owner".into();
+    late.create_time = 1_790_000_800;
+    let mut tie_first = post(BIG + 31, OWN);
+    tie_first.nickname = String::new();
+    tie_first.create_time = 1_790_000_500;
+    // Empty/unparseable object_desc falls back to protobuf username.
+    tie_first.object_desc = Vec::new();
+    let mut tie_second = post(BIG + 32, OWN);
+    tie_second.nickname = "Owner".into();
+    tie_second.create_time = 1_790_000_500;
+
+    // Cover-photo update (contentStyle 7) must be skipped.
+    let mut cover = post(BIG + 33, OWN);
+    cover.create_time = 1_790_000_900;
+    cover.object_desc = format!(
+        "<TimelineObject><username>{OWN}</username><ContentObject>\
+         <contentStyle>7</contentStyle></ContentObject></TimelineObject>"
+    )
+    .into_bytes();
+
+    // Post with local deletion receipt must be skipped.
+    let mut deleted_receipt = post(BIG + 34, OWN);
+    deleted_receipt.create_time = 1_790_000_700;
+    core.store
+        .put_runtime(
+            "one",
+            &format!("moment-deleted:{}", BIG + 34),
+            br#"{"deletedAt":1790000750,"createTime":1790000700}"#,
+        )
+        .unwrap();
+
+    // Posts with delete_flag != 0, no_change != 0, or same-reply DeletePost must be skipped.
+    let mut flagged_deleted = post(BIG + 35, OWN);
+    flagged_deleted.delete_flag = 1;
+    let mut unchanged = post(BIG + 37, OWN);
+    unchanged.no_change = 1;
+    let mut deleted_same_reply = post(BIG + 38, OWN);
+    deleted_same_reply.create_time = 1_790_000_750;
+
+    // Friend post updates SnsTopItem_1 and emits moment_feed.updated, not moment.published.
+    let mut friend = post(BIG + 36, "wxid_friend");
+    friend.nickname = "Alice".into();
+    friend.create_time = 1_790_000_600;
+
+    let reply = SyncReply {
+        commands: vec![
+            item(SYNC_CMD_OBJECT, object_bytes_full(&late)),
+            item(SYNC_CMD_OBJECT, object_bytes_full(&tie_first)),
+            item(SYNC_CMD_OBJECT, object_bytes_full(&tie_second)),
+            item(SYNC_CMD_OBJECT, object_bytes_full(&cover)),
+            item(SYNC_CMD_OBJECT, object_bytes_full(&deleted_receipt)),
+            item(SYNC_CMD_OBJECT, object_bytes_full(&flagged_deleted)),
+            item(SYNC_CMD_OBJECT, object_bytes_full(&unchanged)),
+            item(SYNC_CMD_OBJECT, object_bytes_full(&deleted_same_reply)),
+            item(
+                SYNC_CMD_ACTION_GROUP,
+                group(BIG + 38, 11, "del-same-reply", 0, 0, 1_790_000_750),
+            ),
+            item(SYNC_CMD_OBJECT, object_bytes_full(&friend)),
+        ],
+        ..Default::default()
+    };
+
+    core.apply_moments_reply("one", "self-b1", reply.clone())
+        .await
+        .unwrap();
+
+    let raw_events = events_of(&core, EventKind::MomentPublished);
+    assert_eq!(raw_events.len(), 3);
+    // Remote events omit `operationId` completely on the wire.
+    for data in &raw_events {
+        assert!(
+            !data.as_object().unwrap().contains_key("operationId"),
+            "remote moment.published must omit operationId: {data}"
+        );
+    }
+    let published: Vec<crate::MomentPublishedEvent> = raw_events
+        .into_iter()
+        .map(|data| serde_json::from_value(data).unwrap())
+        .collect();
+    assert_eq!(
+        published,
+        vec![
+            crate::MomentPublishedEvent {
+                moment_id: (BIG + 31).to_string(),
+                author: OWN.into(),
+                author_name: None,
+                created_at: 1_790_000_500,
+                origin: crate::MomentPublishedOrigin::Remote,
+                operation_id: None,
+            },
+            crate::MomentPublishedEvent {
+                moment_id: (BIG + 32).to_string(),
+                author: OWN.into(),
+                author_name: Some("Owner".into()),
+                created_at: 1_790_000_500,
+                origin: crate::MomentPublishedOrigin::Remote,
+                operation_id: None,
+            },
+            crate::MomentPublishedEvent {
+                moment_id: (BIG + 30).to_string(),
+                author: OWN.into(),
+                author_name: Some("Owner".into()),
+                created_at: 1_790_000_800,
+                origin: crate::MomentPublishedOrigin::Remote,
+                operation_id: None,
+            },
+        ]
+    );
+
+    // SnsTopItem_1 and moment_feed.updated remain strictly friend-only.
+    let status = core.moments_status("one").await.unwrap();
+    assert_eq!(
+        status.feed,
+        Some(crate::MomentFeedIndicator {
+            has_unread: true,
+            latest_moment_id: (BIG + 36).to_string(),
+            author: "wxid_friend".into(),
+            created_at: 1_790_000_600,
+            last_read_at: None,
+        })
+    );
+    assert_eq!(events_of(&core, EventKind::MomentFeedUpdated).len(), 1);
+
+    // Replaying the same reply emits no duplicate moment.published events.
+    core.apply_moments_reply("one", "self-b2", reply)
+        .await
+        .unwrap();
+    assert_eq!(events_of(&core, EventKind::MomentPublished).len(), 3);
+}
+
+#[test]
+fn self_published_and_newest_friend_skip_zero_id_unchanged_deleted_and_empty_author() {
+    let zero_id = post(0, OWN);
+    let mut unchanged_own = post(BIG + 50, OWN);
+    unchanged_own.no_change = 1;
+    let mut empty_xml_own = post(BIG + 51, OWN);
+    empty_xml_own.object_desc = b"<TimelineObject><username></username></TimelineObject>".to_vec();
+    let mut empty_both = post(BIG + 52, "");
+    empty_both.object_desc = b"<TimelineObject><username></username></TimelineObject>".to_vec();
+    let deleted_set = std::collections::BTreeSet::new();
+    let own_matched = crate::moments_feed_status::self_published_posts(
+        &[zero_id.clone(), unchanged_own.clone()],
+        OWN,
+        &deleted_set,
+    );
+    assert!(own_matched.is_empty());
+    // None of these can leak into the friend-only top-item indicator.
+    assert!(newest_friend_post(&[unchanged_own, empty_xml_own, empty_both], OWN).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn self_only_sync_reply_leaves_feed_status_and_moment_feed_updated_empty() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab);
+    let mut own = post(BIG + 40, OWN);
+    own.create_time = 1_790_000_900;
+    let reply = SyncReply {
+        commands: vec![item(SYNC_CMD_OBJECT, object_bytes_full(&own))],
+        ..Default::default()
+    };
+    core.apply_moments_reply("one", "self-only", reply)
+        .await
+        .unwrap();
+    assert_eq!(core.moments_status("one").await.unwrap().feed, None);
+    assert!(events_of(&core, EventKind::MomentFeedUpdated).is_empty());
+    assert_eq!(events_of(&core, EventKind::MomentPublished).len(), 1);
+}

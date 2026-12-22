@@ -521,8 +521,10 @@ impl Core {
             Err(error) => return self.end_moment_post(account, id, &error).await,
         };
         let request = plan.request();
+        let own = plan.own.clone();
+        let plan_create_time = plan.create_time;
         let sent = self
-            .moment_job_step(
+            .moment_job_step_with(
                 account,
                 id,
                 MomentPostPhase::Posting,
@@ -533,26 +535,21 @@ impl Core {
                         .moments(state, &MomentsRequest::Post(Box::new(request)))
                         .and_then(MomentsReply::posted)
                 },
+                move |core, account, job_id, object| {
+                    core.finish_accepted_moment_post(
+                        account,
+                        job_id,
+                        &own,
+                        plan_create_time,
+                        object,
+                    )
+                },
             )
             .await;
-        let (object, fence) = match sent {
+        let (object, fence, mut result) = match sent {
             Ok(sent) => sent,
             Err(error) => return self.end_moment_post(account, id, &error).await,
         };
-        let (core, owned, job) = (self.clone(), account.to_owned(), id.to_owned());
-        let record = work(move || core.store.moment_post(&owned, &job)).await?;
-        let mut result = record.result;
-        result.phase = MomentPostPhase::Done;
-        result.remote_outcome = MomentPostOutcome::Accepted;
-        result.moment_id = Some(object.id.to_string());
-        result.code = None;
-        let (core, owned, job, done) = (
-            self.clone(),
-            account.to_owned(),
-            id.to_owned(),
-            result.clone(),
-        );
-        work(move || core.store.finish_moment_post(&owned, &job, &done)).await?;
         if let Some(error) = self
             .after_moment_posted(account, &fence, &plan, &object, prepared)
             .await
@@ -562,6 +559,38 @@ impl Core {
             work(move || core.store.finish_moment_post(&owned, &job, &result)).await?;
         }
         Ok(())
+    }
+
+    /// Record an accepted CGI 209 post as `Done` and emit `moment.published`
+    /// atomically while the account lock is still held from the post step.
+    fn finish_accepted_moment_post(
+        &self,
+        account: &str,
+        id: &str,
+        plan_own: &str,
+        plan_create_time: u32,
+        object: &SnsObject,
+    ) -> Result<MomentPostResult> {
+        let record = self.store.moment_post(account, id)?;
+        let mut result = record.result;
+        result.phase = MomentPostPhase::Done;
+        result.remote_outcome = MomentPostOutcome::Accepted;
+        result.moment_id = Some(object.id.to_string());
+        result.code = None;
+        if object.id != 0 {
+            let event = crate::moments_feed_status::local_published_event(
+                id,
+                plan_own,
+                plan_create_time,
+                object,
+            );
+            let key = crate::moments_feed_status::moment_published_event_key(object.id);
+            self.store
+                .finish_moment_post_and_announce(account, id, &result, &key, &event)?;
+        } else {
+            self.store.finish_moment_post(account, id, &result)?;
+        }
+        Ok(result)
     }
 
     /// End a job that stopped with `error`, from whether its last request
@@ -596,6 +625,22 @@ impl Core {
         phase: MomentPostPhase,
         request: impl FnOnce(&Core, &str, &mut AccountState) -> Result<T> + Send + 'static,
     ) -> Result<(T, SessionFence)> {
+        let (value, fence, ()) = self
+            .moment_job_step_with(account, id, phase, request, |_, _, _, _| Ok(()))
+            .await?;
+        Ok((value, fence))
+    }
+
+    /// [`Self::moment_job_step`] with a completion hook `on_ok` that runs
+    /// before the reacquired account lock is released.
+    async fn moment_job_step_with<T: Send + 'static, R: Send + 'static>(
+        self: &Arc<Self>,
+        account: &str,
+        id: &str,
+        phase: MomentPostPhase,
+        request: impl FnOnce(&Core, &str, &mut AccountState) -> Result<T> + Send + 'static,
+        on_ok: impl FnOnce(&Core, &str, &str, &T) -> Result<R> + Send + 'static,
+    ) -> Result<(T, SessionFence, R)> {
         self.session_request(account, "moments", |fence| {
             let (core, account, id) = (self.clone(), account.to_owned(), id.to_owned());
             async move {
@@ -644,7 +689,9 @@ impl Core {
                             );
                         }
                     }
-                    reply.map(|value| (value, fence.clone()))
+                    let value = reply?;
+                    let outcome = on_ok(&core, &account, &id, &value)?;
+                    Ok((value, fence.clone(), outcome))
                 })
                 .await
             }
