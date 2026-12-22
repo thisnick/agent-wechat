@@ -326,115 +326,202 @@ fn sync_created_directories(path: &Path, depth: usize) -> Result<()> {
     wechat_platform::sync_dir(path)?;
     Ok(())
 }
+fn is_empty_directory(path: &Path) -> std::io::Result<bool> {
+    let metadata = fs::symlink_metadata(path)?;
+    Ok(metadata.is_dir()
+        && !wechat_platform::is_link(&metadata)
+        && fs::read_dir(path)?.next().is_none())
+}
+
+#[cfg(target_os = "linux")]
+fn is_exchange_unsupported(error: &std::io::Error) -> bool {
+    // On Linux, ENOTSUP is an alias for EOPNOTSUPP across all architectures.
+    matches!(
+        error.raw_os_error(),
+        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn replace_empty_directory_linux(source: &Path, target: &Path) -> Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let parent = target
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .ok_or(ProfileError::InvalidProfile)?;
+    // A trailing slash on POSIX makes rename(2) follow a final symlink.
+    if source == target
+        || target.file_name().is_none()
+        || target.as_os_str().as_bytes().ends_with(b"/")
+    {
+        return Err(ProfileError::InvalidProfile);
+    }
+    // Only a non-link directory source guarantees rename(2) rejects any
+    // non-directory target (including symlinks) with ENOTDIR and any non-empty
+    // directory target with ENOTEMPTY/EEXIST.
+    let source_metadata = fs::symlink_metadata(source)?;
+    if !source_metadata.is_dir() || wechat_platform::is_link(&source_metadata) {
+        return Err(ProfileError::InvalidProfile);
+    }
+    match fs::rename(source, target) {
+        Ok(()) => {
+            wechat_platform::sync_dir(parent)?;
+            Ok(())
+        }
+        Err(error)
+            if matches!(
+                error.raw_os_error(),
+                Some(libc::ENOTEMPTY | libc::EEXIST | libc::ENOTDIR)
+            ) =>
+        {
+            Err(ProfileError::SourceChanged)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(any(windows, test))]
+fn publish_by_displacement(source: &Path, target: &Path) -> Result<()> {
+    let parent = target
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .ok_or(ProfileError::InvalidProfile)?;
+    // Windows cannot exchange or replace existing directories atomically. Move
+    // the empty reservation aside, then publish without replacing anything
+    // created by an unmanaged writer. Keep displaced bytes on any race or failed
+    // restoration.
+    let displaced = wechat_platform::private_tempdir_in(parent, ".profile-displaced-")?.keep();
+    fs::remove_dir(&displaced)?;
+    wechat_platform::publish_directory(target, &displaced)?;
+    let displaced_empty = match is_empty_directory(&displaced) {
+        Ok(empty) => empty,
+        Err(error) => {
+            let _ = wechat_platform::publish_directory(&displaced, target);
+            return Err(error.into());
+        }
+    };
+    if !displaced_empty {
+        let _ = wechat_platform::publish_directory(&displaced, target);
+        return Err(ProfileError::SourceChanged);
+    }
+    if let Err(error) = wechat_platform::publish_directory(source, target) {
+        let _ = wechat_platform::publish_directory(&displaced, target);
+        return Err(error.into());
+    }
+    fs::remove_dir(&displaced)?;
+    wechat_platform::sync_dir(parent)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn exchange_directory_unix(
+    source: &Path,
+    target: &Path,
+    exchange: impl Fn() -> std::io::Result<()>,
+) -> Result<()> {
+    if let Err(error) = exchange() {
+        #[cfg(target_os = "linux")]
+        if is_exchange_unsupported(&error) {
+            return replace_empty_directory_linux(source, target);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = target;
+        return Err(error.into());
+    }
+    match is_empty_directory(source) {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            // Never remove unexpected data introduced by an unmanaged writer. Restore
+            // the source tree before returning; the caller's exclusive lease is required.
+            let _ = exchange();
+            Err(ProfileError::SourceChanged)
+        }
+        Err(error) => {
+            let _ = exchange();
+            Err(error.into())
+        }
+    }
+}
+
 fn publish_directory(source: &Path, target: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
-        let exists = target.exists();
-        if exists {
-            let m = fs::symlink_metadata(target)?;
-            if !m.is_dir() || wechat_platform::is_link(&m) || fs::read_dir(target)?.next().is_some()
-            {
-                return Err(ProfileError::InvalidProfile);
-            }
+        if target.as_os_str().as_bytes().ends_with(b"/") {
+            return Err(ProfileError::InvalidProfile);
         }
+    }
+    let exists = match is_empty_directory(target) {
+        Ok(true) => true,
+        Ok(false) => return Err(ProfileError::InvalidProfile),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
+    if !exists {
+        wechat_platform::publish_directory(source, target)?;
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
         let a = std::ffi::CString::new(source.as_os_str().as_bytes())
             .map_err(|_| ProfileError::InvalidProfile)?;
         let b = std::ffi::CString::new(target.as_os_str().as_bytes())
             .map_err(|_| ProfileError::InvalidProfile)?;
-        // Both platforms can exchange an existing empty home atomically.
+        // Both platforms can exchange an existing empty home atomically; Linux falls
+        // back to atomic POSIX rename(2) when the kernel or filesystem rejects
+        // RENAME_EXCHANGE (for example, btrfs on kernels older than 4.7).
         // musl <= 1.2.5 omits the renameat2 libc wrapper even though libc declares it.
         #[cfg(target_os = "linux")]
-        let rename = |exchange| unsafe {
-            libc::syscall(
-                libc::SYS_renameat2,
-                libc::c_long::from(libc::AT_FDCWD),
-                a.as_ptr(),
-                libc::c_long::from(libc::AT_FDCWD),
-                b.as_ptr(),
-                libc::c_ulong::from(if exchange {
-                    libc::RENAME_EXCHANGE
-                } else {
-                    libc::RENAME_NOREPLACE
-                }),
-            )
+        let exchange = || {
+            let rc = unsafe {
+                libc::syscall(
+                    libc::SYS_renameat2,
+                    libc::c_long::from(libc::AT_FDCWD),
+                    a.as_ptr(),
+                    libc::c_long::from(libc::AT_FDCWD),
+                    b.as_ptr(),
+                    libc::c_ulong::from(libc::RENAME_EXCHANGE),
+                )
+            };
+            if rc == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
         };
         #[cfg(target_os = "macos")]
-        let rename = |exchange| unsafe {
-            libc::renamex_np(
-                a.as_ptr(),
-                b.as_ptr(),
-                if exchange {
-                    libc::RENAME_SWAP
-                } else {
-                    libc::RENAME_EXCL
-                },
-            )
-        };
-        if rename(exists) != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        let displaced_changed = if exists {
-            let metadata = fs::symlink_metadata(source)?;
-            !metadata.is_dir()
-                || wechat_platform::is_link(&metadata)
-                || fs::read_dir(source)?.next().is_some()
-        } else {
-            false
-        };
-        if displaced_changed {
-            // Never remove unexpected data introduced by an unmanaged writer. Restore
-            // the source tree before returning; the caller's exclusive lease is required.
-            let rc = rename(true);
-            if rc != 0 {
-                return Err(ProfileError::SourceChanged);
+        let exchange = || {
+            let rc = unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) };
+            if rc == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
             }
-            return Err(ProfileError::SourceChanged);
-        }
-        Ok(())
+        };
+        exchange_directory_unix(source, target, exchange)
     }
     #[cfg(windows)]
     {
-        if !target.try_exists()? {
-            wechat_platform::publish_directory(source, target)?;
-            return Ok(());
-        }
-        let metadata = fs::symlink_metadata(target)?;
-        if !metadata.is_dir()
-            || wechat_platform::is_link(&metadata)
-            || fs::read_dir(target)?.next().is_some()
-        {
-            return Err(ProfileError::InvalidProfile);
-        }
-        // Windows cannot exchange directories. Move the empty reservation aside,
-        // then publish without replacing anything created by an unmanaged writer.
-        // Keep displaced bytes on any race or failed restoration.
-        let displaced = wechat_platform::private_tempdir_in(
-            target.parent().ok_or(ProfileError::InvalidProfile)?,
-            ".profile-displaced-",
-        )?
-        .keep();
-        fs::remove_dir(&displaced)?;
-        wechat_platform::publish_directory(target, &displaced)?;
-        let metadata = fs::symlink_metadata(&displaced)?;
-        if !metadata.is_dir()
-            || wechat_platform::is_link(&metadata)
-            || fs::read_dir(&displaced)?.next().is_some()
-        {
-            let _ = wechat_platform::publish_directory(&displaced, target);
-            return Err(ProfileError::SourceChanged);
-        }
-        if let Err(error) = wechat_platform::publish_directory(source, target) {
-            let _ = wechat_platform::publish_directory(&displaced, target);
-            return Err(error.into());
-        }
-        fs::remove_dir(&displaced)?;
-        Ok(())
+        publish_by_displacement(source, target)
     }
 }
 #[cfg(test)]
 mod publication_tests {
     use super::*;
+
+    #[test]
+    fn staged_profile_publishes_to_absent_target() {
+        let temporary = tempfile::tempdir().unwrap();
+        let source = temporary.path().join("staged");
+        let target = temporary.path().join("profile");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("created"), b"new profile").unwrap();
+        publish_staging(source.clone(), &target).unwrap();
+        assert_eq!(fs::read(target.join("created")).unwrap(), b"new profile");
+        assert!(!source.exists());
+        assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn staged_profile_replaces_an_empty_reservation() {
@@ -459,10 +546,286 @@ mod publication_tests {
         fs::create_dir(&target).unwrap();
         fs::write(source.join("created"), b"new profile").unwrap();
         fs::write(target.join("unknown"), b"another writer").unwrap();
-        assert!(publish_staging(source.clone(), &target).is_err());
+        assert!(matches!(
+            publish_staging(source.clone(), &target),
+            Err(ProfileError::InvalidProfile)
+        ));
         assert_eq!(fs::read(target.join("unknown")).unwrap(), b"another writer");
         assert_eq!(fs::read(source.join("created")).unwrap(), b"new profile");
         assert!(!target.join("created").exists());
+    }
+
+    #[test]
+    fn displacement_replaces_an_empty_reservation() {
+        let temporary = tempfile::tempdir().unwrap();
+        let source = temporary.path().join("staged");
+        let target = temporary.path().join("profile");
+        fs::create_dir_all(source.join("nested")).unwrap();
+        fs::create_dir(&target).unwrap();
+        fs::write(source.join("nested/created"), b"new profile").unwrap();
+        publish_by_displacement(&source, &target).unwrap();
+        assert_eq!(
+            fs::read(target.join("nested/created")).unwrap(),
+            b"new profile"
+        );
+        assert!(!source.exists());
+        assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn displacement_restores_non_empty_target_and_preserves_staging() {
+        let temporary = tempfile::tempdir().unwrap();
+        let source = temporary.path().join("staged");
+        let target = temporary.path().join("profile");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(&target).unwrap();
+        fs::write(source.join("created"), b"new profile").unwrap();
+        fs::write(target.join("unknown"), b"another writer").unwrap();
+        assert!(matches!(
+            publish_by_displacement(&source, &target),
+            Err(ProfileError::SourceChanged)
+        ));
+        assert_eq!(fs::read(target.join("unknown")).unwrap(), b"another writer");
+        assert_eq!(fs::read(source.join("created")).unwrap(), b"new profile");
+        assert!(!target.join("created").exists());
+        assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn displacement_restores_empty_reservation_when_publish_fails() {
+        let temporary = tempfile::tempdir().unwrap();
+        let missing_source = temporary.path().join("missing-staged");
+        let target = temporary.path().join("profile");
+        fs::create_dir(&target).unwrap();
+        assert!(matches!(
+            publish_by_displacement(&missing_source, &target),
+            Err(ProfileError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound
+        ));
+        assert!(is_empty_directory(&target).unwrap());
+        assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn displacement_restores_symlink_target_and_preserves_staging() {
+        use std::os::unix::fs::symlink;
+        let temporary = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let real_empty = outside.path().join("empty");
+        fs::create_dir(&real_empty).unwrap();
+        let source = temporary.path().join("staged");
+        let target = temporary.path().join("profile");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("created"), b"new profile").unwrap();
+        symlink(&real_empty, &target).unwrap();
+        assert!(matches!(
+            publish_by_displacement(&source, &target),
+            Err(ProfileError::SourceChanged)
+        ));
+        assert!(fs::symlink_metadata(&target).unwrap().is_symlink());
+        assert_eq!(fs::read_link(&target).unwrap(), real_empty);
+        assert_eq!(fs::read(source.join("created")).unwrap(), b"new profile");
+        assert!(fs::read_dir(&real_empty).unwrap().next().is_none());
+        assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn publish_rejects_symlink_and_broken_symlink_targets() {
+        use std::os::unix::fs::symlink;
+        let temporary = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let real_empty = outside.path().join("empty");
+        fs::create_dir(&real_empty).unwrap();
+        let source = temporary.path().join("staged");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("created"), b"new profile").unwrap();
+
+        let live_link = temporary.path().join("live-link");
+        symlink(&real_empty, &live_link).unwrap();
+        assert!(matches!(
+            publish_staging(source.clone(), &live_link),
+            Err(ProfileError::InvalidProfile)
+        ));
+        assert!(fs::symlink_metadata(&live_link).unwrap().is_symlink());
+        assert_eq!(fs::read(source.join("created")).unwrap(), b"new profile");
+
+        let broken_link = temporary.path().join("broken-link");
+        symlink(outside.path().join("does-not-exist"), &broken_link).unwrap();
+        assert!(matches!(
+            publish_staging(source.clone(), &broken_link),
+            Err(ProfileError::InvalidProfile)
+        ));
+        assert!(fs::symlink_metadata(&broken_link).unwrap().is_symlink());
+        assert_eq!(fs::read(source.join("created")).unwrap(), b"new profile");
+
+        let trailing_slash = std::path::PathBuf::from(format!("{}/", live_link.display()));
+        assert!(matches!(
+            publish_staging(source.clone(), &trailing_slash),
+            Err(ProfileError::InvalidProfile)
+        ));
+        assert!(fs::symlink_metadata(&live_link).unwrap().is_symlink());
+        assert!(fs::read_dir(&real_empty).unwrap().next().is_none());
+        assert_eq!(fs::read(source.join("created")).unwrap(), b"new profile");
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_rename_fallback_rejects_races_symlinks_and_non_directory_sources() {
+        use std::os::unix::fs::symlink;
+        let temporary = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let real_empty = outside.path().join("empty");
+        fs::create_dir(&real_empty).unwrap();
+        let source = temporary.path().join("staged");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("created"), b"new profile").unwrap();
+
+        // Non-empty target fails atomically with ENOTEMPTY -> SourceChanged.
+        let non_empty = temporary.path().join("non-empty");
+        fs::create_dir(&non_empty).unwrap();
+        fs::write(non_empty.join("unknown"), b"another writer").unwrap();
+        assert!(matches!(
+            replace_empty_directory_linux(&source, &non_empty),
+            Err(ProfileError::SourceChanged)
+        ));
+        assert_eq!(
+            fs::read(non_empty.join("unknown")).unwrap(),
+            b"another writer"
+        );
+        assert_eq!(fs::read(source.join("created")).unwrap(), b"new profile");
+
+        // Regular file target fails atomically with ENOTDIR -> SourceChanged.
+        let regular_file = temporary.path().join("regular-file");
+        fs::write(&regular_file, b"file").unwrap();
+        assert!(matches!(
+            replace_empty_directory_linux(&source, &regular_file),
+            Err(ProfileError::SourceChanged)
+        ));
+        assert_eq!(fs::read(&regular_file).unwrap(), b"file");
+        assert_eq!(fs::read(source.join("created")).unwrap(), b"new profile");
+
+        // Live symlink to an empty dir and broken symlink both fail atomically with ENOTDIR.
+        let live_link = temporary.path().join("live-link");
+        symlink(&real_empty, &live_link).unwrap();
+        assert!(matches!(
+            replace_empty_directory_linux(&source, &live_link),
+            Err(ProfileError::SourceChanged)
+        ));
+        assert!(fs::symlink_metadata(&live_link).unwrap().is_symlink());
+        assert!(fs::read_dir(&real_empty).unwrap().next().is_none());
+
+        let broken_link = temporary.path().join("broken-link");
+        symlink(outside.path().join("missing"), &broken_link).unwrap();
+        assert!(matches!(
+            replace_empty_directory_linux(&source, &broken_link),
+            Err(ProfileError::SourceChanged)
+        ));
+        assert!(fs::symlink_metadata(&broken_link).unwrap().is_symlink());
+
+        // Trailing slash on a symlink target is rejected before rename(2).
+        let trailing_slash = std::path::PathBuf::from(format!("{}/", live_link.display()));
+        assert!(matches!(
+            replace_empty_directory_linux(&source, &trailing_slash),
+            Err(ProfileError::InvalidProfile)
+        ));
+        assert!(fs::read_dir(&real_empty).unwrap().next().is_none());
+
+        // Non-directory source (file or symlink) is rejected before rename(2).
+        let empty_target = temporary.path().join("empty-target");
+        fs::create_dir(&empty_target).unwrap();
+        let file_source = temporary.path().join("file-source");
+        fs::write(&file_source, b"not a dir").unwrap();
+        assert!(matches!(
+            replace_empty_directory_linux(&file_source, &empty_target),
+            Err(ProfileError::InvalidProfile)
+        ));
+        let link_source = temporary.path().join("link-source");
+        symlink(&source, &link_source).unwrap();
+        assert!(matches!(
+            replace_empty_directory_linux(&link_source, &empty_target),
+            Err(ProfileError::InvalidProfile)
+        ));
+        assert!(is_empty_directory(&empty_target).unwrap());
+        assert_eq!(fs::read(source.join("created")).unwrap(), b"new profile");
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_exchange_fallback_triggers_only_for_unsupported_errnos() {
+        assert_eq!(libc::ENOTSUP, libc::EOPNOTSUPP);
+
+        for errno in [libc::EINVAL, libc::ENOSYS, libc::EOPNOTSUPP] {
+            let temporary = tempfile::tempdir().unwrap();
+            let source = temporary.path().join("staged");
+            let target = temporary.path().join("profile");
+            fs::create_dir_all(source.join("nested")).unwrap();
+            fs::create_dir(&target).unwrap();
+            fs::write(source.join("nested/created"), b"new profile").unwrap();
+            exchange_directory_unix(&source, &target, || {
+                Err(std::io::Error::from_raw_os_error(errno))
+            })
+            .unwrap();
+            assert_eq!(
+                fs::read(target.join("nested/created")).unwrap(),
+                b"new profile"
+            );
+            assert!(!source.exists());
+            assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 1);
+        }
+
+        for errno in [
+            libc::EACCES,
+            libc::EPERM,
+            libc::EXDEV,
+            libc::EBUSY,
+            libc::ENOENT,
+        ] {
+            let temporary = tempfile::tempdir().unwrap();
+            let source = temporary.path().join("staged");
+            let target = temporary.path().join("profile");
+            fs::create_dir(&source).unwrap();
+            fs::create_dir(&target).unwrap();
+            fs::write(source.join("created"), b"new profile").unwrap();
+            let result = exchange_directory_unix(&source, &target, || {
+                Err(std::io::Error::from_raw_os_error(errno))
+            });
+            assert!(matches!(
+                result,
+                Err(ProfileError::Io(error)) if error.raw_os_error() == Some(errno)
+            ));
+            assert_eq!(fs::read(source.join("created")).unwrap(), b"new profile");
+            assert!(is_empty_directory(&target).unwrap());
+            assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 2);
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn unix_exchange_restores_when_swapped_target_was_populated() {
+        let temporary = tempfile::tempdir().unwrap();
+        let source = temporary.path().join("staged");
+        let target = temporary.path().join("profile");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(&target).unwrap();
+        fs::write(source.join("created"), b"new profile").unwrap();
+        fs::write(target.join("unknown"), b"another writer").unwrap();
+
+        let swap = || {
+            let tmp = temporary.path().join("swap-tmp");
+            fs::rename(&source, &tmp)?;
+            fs::rename(&target, &source)?;
+            fs::rename(&tmp, &target)?;
+            Ok(())
+        };
+        assert!(matches!(
+            exchange_directory_unix(&source, &target, swap),
+            Err(ProfileError::SourceChanged)
+        ));
+        assert_eq!(fs::read(target.join("unknown")).unwrap(), b"another writer");
+        assert_eq!(fs::read(source.join("created")).unwrap(), b"new profile");
+        assert!(!target.join("created").exists());
+        assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 2);
     }
 }
 #[cfg(test)]
