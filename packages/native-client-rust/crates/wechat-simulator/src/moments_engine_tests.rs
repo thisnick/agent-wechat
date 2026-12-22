@@ -1384,8 +1384,12 @@ async fn moment_published_emits_for_local_and_remote_self_posts_while_feed_stays
     let deadline = std::time::Instant::now() + crate::test_hub::SETTLE_TIMEOUT;
     let items = loop {
         let items = hub.events_items().await;
-        if items.iter().any(|e| e["kind"] == "moment_feed.updated") {
-            break items;
+        if items.iter().any(|e| e["kind"] == "moment_feed.updated")
+            && !hub.store.has_pending_moments_sync("personal").unwrap()
+        {
+            // Re-read after observing the staged reply finished so events
+            // emitted after `moment_feed.updated` in the same reply are included.
+            break hub.events_items().await;
         }
         assert!(
             std::time::Instant::now() < deadline,
