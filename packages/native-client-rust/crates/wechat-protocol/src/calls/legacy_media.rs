@@ -29,6 +29,7 @@ pub const LEGACY_PT_SILK_WB: u8 = 0x77;
 pub const LEGACY_PT_SILK_WB_ALT: u8 = 0x7a;
 
 /// Envelope format selected for outbound legacy relay media datagrams.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LegacyEnvelopeKind {
     /// Magic `0x97`, 17-byte big-endian header (`encrypt_strategy == 6`).
@@ -41,6 +42,7 @@ pub enum LegacyEnvelopeKind {
 }
 
 /// Negotiated legacy voice codec carried inside compressed-RTP audio packets.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LegacyAudioCodec {
     /// Wideband Opus (`16 kHz / 20 ms`, payload type `0x74`).
@@ -50,6 +52,7 @@ pub enum LegacyAudioCodec {
 }
 
 /// Parsed legacy voice audio payload carrying one or more codec frames.
+#[non_exhaustive]
 #[derive(Debug, PartialEq, Eq)]
 pub struct LegacyAudioPacket<'a> {
     /// Audio codec identified by the RTP payload type byte.
@@ -68,6 +71,7 @@ pub struct LegacyAudioPacket<'a> {
 
 /// Decrypted payload opened from a legacy `0x97`, `0x75`, `0xd7`, or `0x76` relay datagram.
 /// Plaintext contents intentionally have no `Debug` representation.
+#[non_exhaustive]
 pub struct OpenedLegacyPacket {
     /// Wire envelope magic (`0x97`, `0x75`, `0xd7`, or 32-bit `data_type` such as `0x76`).
     pub magic: u8,
@@ -772,7 +776,24 @@ mod tests {
     }
 
     #[test]
-    fn aead_envelopes_refuse_sequence_rollover_and_open_independent_vector() {
+    fn aead_envelopes_refuse_sequence_rollover_and_open_independent_vectors() {
+        // Standard published check values for CRC32 (ISO 3309 / IEEE 802.3)
+        // and RC4 (RFC 6229 Section 2 / Appendix A.1 128-bit key vector).
+        assert_eq!(ieee_crc32(b"123456789"), 0xCBF4_3926);
+        let rfc6229_key: [u8; 16] = [
+            0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e,
+            0x0f, 0x10,
+        ];
+        let mut ks = [0u8; 16];
+        rc4_xor(&rfc6229_key, &mut ks);
+        assert_eq!(
+            ks,
+            [
+                0x9a, 0xc7, 0xcc, 0x9a, 0x60, 0x9d, 0x1e, 0xf7, 0xb2, 0x93, 0x28, 0x99, 0xcd, 0xe4,
+                0x1b, 0x97
+            ]
+        );
+
         let key = [0x42u8; 32];
         let room_key = 0x1122_3344_5566_7788u64;
         let room_id = 0x1122_3344u64;
@@ -784,43 +805,85 @@ mod tests {
             assert!(tx.seal(LEGACY_DATA_TYPE_AUDIO, &[1, 2, 3]).is_err());
         }
 
-        // Independently constructed 32-bit LegacyXor packet (computed outside `seal`
-        // for room_id=0x01020304, room_key=0x05060708090a0b0c, member=0, conn_id=0,
-        // sn=1, data_type=0x76, plaintext=[0x01, 0x85, 0x77, 0x00, 0x01]).
-        let ind_room_id = 0x0102_0304u64;
-        let ind_room_key = 0x0506_0708_090a_0b0cu64;
-        let md5_key = {
-            let mut m = [0u8; 12];
-            m[0..4].copy_from_slice(&(ind_room_id as u32).to_le_bytes());
-            m[4..12].copy_from_slice(&ind_room_key.to_le_bytes());
-            md5_array(&m)
-        };
-        let plain = [0x01u8, 0x85, 0x77, 0x00, 0x01];
-        let mut enc_body = plain;
-        for (b, &k) in enc_body.iter_mut().zip(md5_key.iter()) {
-            *b ^= k;
-        }
-        let crc = ieee_crc32(&enc_body);
-        let mut sub = [0u8; 6];
-        sub[0..4].copy_from_slice(&crc.to_be_bytes());
-        rc4_xor(&md5_key, &mut sub);
-        let mut raw = vec![0x76u8, 0x02, 0x00, 0x01, 0x01, 0x02, 0x03, 0x04];
-        raw.extend_from_slice(&sub);
-        raw.extend_from_slice(&enc_body);
+        // Literal wire packets generated externally in Python 3 using stdlib
+        // `hashlib.md5`, `zlib.crc32`, standalone RC4, and standalone DJB
+        // ChaCha20-Poly1305 (not produced by this module's encoder).
+        // Common plaintext: [0x01, 0x85, 0x77, 0x00, 0x01], room_key=0x05060708090a0b0c.
+        const PLAIN: &[u8] = &[0x01, 0x85, 0x77, 0x00, 0x01];
+        const IND_ROOM_KEY: u64 = 0x0506_0708_090a_0b0c;
+        const IND_ROOM32: u64 = 0x0102_0304;
+        const IND_ROOM64: u64 = 0x0000_0001_0203_0405;
 
-        let rx = LegacyRelayCipher::new(
-            None,
-            ind_room_key,
-            ind_room_id,
+        // 1. 32-bit LegacyXor (data_type=0x76, sn=1, room=0x01020304, member=0, conn=2)
+        const PKT_XOR32: &[u8] = &[
+            0x76, 0x02, 0x00, 0x01, 0x01, 0x02, 0x03, 0x04, 0x65, 0xe1, 0xa4, 0x3f, 0x30, 0x85,
+            0xe6, 0xdd, 0x8f, 0x79, 0xa9,
+        ];
+        // 2. 64-bit 0xd7 LegacyXor (sn=7, room=0x0000000102030405, data_type=0x76, member=0, conn=3)
+        const PKT_D7: &[u8] = &[
+            0xd7, 0x02, 0x00, 0x07, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x76, 0x19,
+            0xd5, 0x0c, 0x6a, 0xda, 0x81, 0xef, 0xa2, 0xf2, 0x44, 0x8e,
+        ];
+        // 3. 0x75 ChaCha20-Poly1305 v1 (key=0x42*32, sn=2, room=0x01020304, member=0, type=0x76, seq=1)
+        const PKT_75: &[u8] = &[
+            0x75, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x00, 0x76, 0x00,
+            0x01, 0x74, 0x80, 0x84, 0x7a, 0xa3, 0x75, 0xa0, 0x79, 0x3b, 0x7c, 0x82, 0x5d, 0x7b,
+            0x8c, 0x1f, 0xca, 0x63, 0x8d, 0x72, 0xc3, 0xe9,
+        ];
+        // 4. 0x97 ChaCha20-Poly1305 v2 (key=0x42*32, room=0x01020304, member=0, conn=4, sn=3, type=0x76, seq=2)
+        const PKT_97: &[u8] = &[
+            0x97, 0x11, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x00, 0x04, 0x00, 0x03,
+            0x76, 0x00, 0x02, 0x2a, 0xff, 0x5d, 0x80, 0xb5, 0xc4, 0x0b, 0x2f, 0x16, 0xc6, 0xd3,
+            0xd4, 0x22, 0x43, 0x46, 0x90, 0x3e, 0xef, 0xa4, 0xc2, 0x56,
+        ];
+
+        let rx32 = LegacyRelayCipher::new(
+            Some(key),
+            IND_ROOM_KEY,
+            IND_ROOM32,
             1,
             0,
             LegacyEnvelopeKind::LegacyXor,
         )
         .unwrap();
-        let opened = rx.open(&raw).unwrap().expect("peer legacy xor");
-        assert_eq!(opened.magic, 0x76);
-        assert_eq!(opened.member_idx, 0);
-        assert_eq!(opened.sn, 1);
-        assert_eq!(opened.payload(), &plain);
+        let o32 = rx32.open(PKT_XOR32).unwrap().expect("32-bit LegacyXor");
+        assert_eq!(o32.magic, 0x76);
+        assert_eq!(o32.member_idx, 0);
+        assert_eq!(o32.conn_id, 2);
+        assert_eq!(o32.sn, 1);
+        assert_eq!(o32.payload(), PLAIN);
+
+        let o75 = rx32.open(PKT_75).unwrap().expect("0x75 packet");
+        assert_eq!(o75.magic, LEGACY_MAGIC_75);
+        assert_eq!(o75.member_idx, 0);
+        assert_eq!(o75.sn, 2);
+        assert_eq!(o75.seq, 1);
+        assert_eq!(o75.payload(), PLAIN);
+
+        let o97 = rx32.open(PKT_97).unwrap().expect("0x97 packet");
+        assert_eq!(o97.magic, LEGACY_MAGIC_97);
+        assert_eq!(o97.member_idx, 0);
+        assert_eq!(o97.conn_id, 4);
+        assert_eq!(o97.sn, 3);
+        assert_eq!(o97.seq, 2);
+        assert_eq!(o97.payload(), PLAIN);
+
+        let rx64 = LegacyRelayCipher::new(
+            None,
+            IND_ROOM_KEY,
+            IND_ROOM64,
+            1,
+            0,
+            LegacyEnvelopeKind::LegacyXor,
+        )
+        .unwrap();
+        let od7 = rx64.open(PKT_D7).unwrap().expect("0xd7 64-bit packet");
+        assert_eq!(od7.magic, LEGACY_MAGIC_D7);
+        assert_eq!(od7.room_id, IND_ROOM64);
+        assert_eq!(od7.member_idx, 0);
+        assert_eq!(od7.conn_id, 3);
+        assert_eq!(od7.sn, 7);
+        assert_eq!(od7.data_type, LEGACY_DATA_TYPE_AUDIO);
+        assert_eq!(od7.payload(), PLAIN);
     }
 }

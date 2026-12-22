@@ -12,7 +12,7 @@ mod tests;
 
 pub use relay_data::{decode_multi_relay_data, merge_voip_sync_key, LegacyRelayData};
 
-use super::signaling::{decode_fields, optional_u32, MAX_SIGNALING_BYTES};
+use super::signaling::{decode_fields, MAX_SIGNALING_BYTES};
 use crate::{
     protobuf::{self as p, Field, Value},
     wire::{base_request, AddMessage},
@@ -20,6 +20,9 @@ use crate::{
 };
 use anyhow::{bail, ensure, Context, Result};
 use relay_data::encode_relay_data;
+
+/// `AddMsg` message type carrying legacy VoIP invitations and call bubbles.
+pub const VOIP_INVITE_MESSAGE_TYPE: i32 = 50;
 
 /// Default 36-byte legacy VoIP capability structure advertised in `VoipAck` and
 /// `VoipAnswer` (`VoipRelayData` type `3`), advertising both wideband SILK
@@ -123,7 +126,9 @@ pub const fn is_legacy_room_closed(ret: i32) -> bool {
     )
 }
 
-/// Decoded `<voipinvitemsg>` payload carried inside an `AddMsg` with `type == 50`.
+/// Decoded `<voipinvitemsg>` payload carried inside an `AddMsg` with
+/// `message_type == VOIP_INVITE_MESSAGE_TYPE`.
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LegacyVoiceInvite {
     /// Non-zero 32-bit legacy VoIP room identifier.
@@ -149,6 +154,7 @@ impl LegacyVoiceInvite {
 }
 
 /// Callee acknowledgement status sent in `voipack` (CGI `305`).
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LegacyAckStatus {
     /// Callee is ringing and prepared to receive relay pre-connect data.
@@ -158,6 +164,7 @@ pub enum LegacyAckStatus {
 }
 
 /// Callee decision sent in `voipanswer` (CGI `172`).
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LegacyAnswerChoice {
     /// Accept the incoming legacy call.
@@ -167,6 +174,7 @@ pub enum LegacyAnswerChoice {
 }
 
 /// Parsed peer status value from a legacy `VoipSync` command item (`cmd_id == 1`).
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LegacyPeerStatus {
     /// Peer accepted the call (`1`).
@@ -206,6 +214,7 @@ impl LegacyPeerStatus {
 }
 
 /// Decoded `voipack` (CGI `305`) response.
+#[non_exhaustive]
 pub struct LegacyAckResponse {
     /// `BaseResponse.Ret` status code (`0` on success).
     pub ret: i32,
@@ -222,6 +231,7 @@ pub struct LegacyAckResponse {
 }
 
 /// Decoded `voipanswer` (CGI `172`) response.
+#[non_exhaustive]
 pub struct LegacyAnswerResponse {
     /// `BaseResponse.Ret` status code (`0` on success).
     pub ret: i32,
@@ -236,6 +246,7 @@ pub struct LegacyAnswerResponse {
 }
 
 /// One decoded item from a `voipsync` (CGI `174`) `CmdList`.
+#[non_exhaustive]
 pub enum LegacySyncCommand {
     /// Peer status update (`cmd_id == 1`).
     Status {
@@ -260,6 +271,7 @@ pub enum LegacySyncCommand {
 }
 
 /// Decoded `voipsync` (CGI `174`) response.
+#[non_exhaustive]
 pub struct LegacySyncResponse {
     /// `BaseResponse.Ret` status code (`0` on success; `214`/`222`/`231`/`242` indicate closed room).
     pub ret: i32,
@@ -276,6 +288,7 @@ pub struct LegacySyncResponse {
 }
 
 /// Decoded `voipheartbeat` (CGI `178`) response.
+#[non_exhaustive]
 pub struct LegacyHeartBeatResponse {
     /// `BaseResponse.Ret` status code (`0` on success).
     pub ret: i32,
@@ -288,6 +301,7 @@ pub struct LegacyHeartBeatResponse {
 }
 
 /// Decoded `voipshutdown` (CGI `173`) response.
+#[non_exhaustive]
 pub struct LegacyShutDownResponse {
     /// `BaseResponse.Ret` status code (`0` on success).
     pub ret: i32,
@@ -297,11 +311,11 @@ pub struct LegacyShutDownResponse {
     pub room_key: u64,
 }
 
-/// Parse an `AddMsg` (`message_type == 50`) for a legacy `<voipinvitemsg>`
-/// invitation. Returns `Ok(None)` for non-50 messages or other type-50 forms
-/// (such as `<voipmsg type="VoIPBubbleMsg">`).
+/// Parse an `AddMsg` (`message_type == VOIP_INVITE_MESSAGE_TYPE`) for a legacy
+/// `<voipinvitemsg>` invitation. Returns `Ok(None)` for other message types or
+/// non-invite type-50 forms (such as `<voipmsg type="VoIPBubbleMsg">`).
 pub fn decode_legacy_invite(message: &AddMessage) -> Result<Option<LegacyVoiceInvite>> {
-    if message.message_type != 50 {
+    if message.message_type != VOIP_INVITE_MESSAGE_TYPE {
         return Ok(None);
     }
     ensure!(
@@ -346,7 +360,7 @@ pub fn decode_legacy_invite(message: &AddMessage) -> Result<Option<LegacyVoiceIn
     if root.tag_name().name() != "voipinvitemsg" {
         return Ok(None);
     }
-    let room_id = parse_xml_u64(first_child(root, "roomid"))?;
+    let room_id = parse_xml_u32_or_i32(first_child(root, "roomid"))?;
     let room_key = parse_xml_u64(first_child(root, "key"))?;
     let status = parse_xml_u64(first_child(root, "status"))?;
     let invite_type = parse_xml_u64(
@@ -356,7 +370,7 @@ pub fn decode_legacy_invite(message: &AddMessage) -> Result<Option<LegacyVoiceIn
         return Ok(None);
     }
     Ok(Some(LegacyVoiceInvite {
-        room_id: u32::try_from(room_id)?,
+        room_id,
         room_key,
         status: u32::try_from(status)?,
         invite_type: u32::try_from(invite_type)?,
@@ -380,7 +394,7 @@ pub fn encode_voip_ack_request(
     let pre_connect = u64::from(ack_status == LegacyAckStatus::Ringing);
     let mut parts = vec![
         p::bytes(1, &base_request(&state.device, state.uin, 0)?),
-        p::uint(2, u64::from(room_id)),
+        p::uint(2, encode_i32_varint(room_id)),
         p::uint(3, room_key),
         p::uint(5, pre_connect),
     ];
@@ -406,21 +420,21 @@ pub fn decode_voip_ack_response(raw: &[u8]) -> Result<LegacyAckResponse> {
     if ret != 0 {
         return Ok(LegacyAckResponse {
             ret,
-            room_id: optional_u32_lossy(&fields, 2),
+            room_id: optional_i32_lossy(&fields, 2),
             room_key: optional_u64(&fields, 3).ok().flatten().unwrap_or(0),
-            room_member_id: optional_u32_lossy(&fields, 4),
-            pre_connect: optional_u32_lossy(&fields, 6),
+            room_member_id: optional_i32_lossy(&fields, 4),
+            pre_connect: optional_i32_lossy(&fields, 6),
             relay_data: None,
         });
     }
-    let room_id = optional_u32(&fields, 2)?.unwrap_or(0);
+    let room_id = optional_i32_as_u32(&fields, 2)?.unwrap_or(0);
     let room_key = optional_u64(&fields, 3)?.unwrap_or(0);
-    let room_member_id = optional_u32(&fields, 4)?.unwrap_or(0);
+    let room_member_id = optional_i32_as_u32(&fields, 4)?.unwrap_or(0);
     let relay_data = p::optional_data(&fields, 5)?
         .filter(|bytes| !bytes.is_empty())
         .map(decode_multi_relay_data)
         .transpose()?;
-    let pre_connect = optional_u32(&fields, 6)?.unwrap_or(0);
+    let pre_connect = optional_i32_as_u32(&fields, 6)?.unwrap_or(0);
     Ok(LegacyAckResponse {
         ret,
         room_id,
@@ -455,7 +469,7 @@ pub fn encode_voip_answer_request(
     let mut parts = vec![
         p::bytes(1, &base_request(&state.device, state.uin, 0)?),
         p::bytes(2, state.own_username.as_bytes()),
-        p::uint(3, u64::from(room_id)),
+        p::uint(3, encode_i32_varint(room_id)),
         p::uint(4, choice as u64),
         p::bytes(5, &encode_relay_data(2, pid)?),
         p::bytes(6, &encode_relay_data(3, cap)?),
@@ -473,8 +487,8 @@ pub fn encode_voip_answer_request(
 /// `Answer == Reject (2)` and a non-zero `(RoomId, RoomKey)`.
 pub(crate) fn is_legacy_reject_request(raw: &[u8]) -> Result<bool> {
     let fields = decode_fields(raw)?;
-    let room_id = optional_u32(&fields, 3)?.unwrap_or(0);
-    let answer = optional_u32(&fields, 4)?.unwrap_or(0);
+    let room_id = optional_i32_as_u32(&fields, 3)?.unwrap_or(0);
+    let answer = optional_i32_as_u32(&fields, 4)?.unwrap_or(0);
     let room_key = optional_u64(&fields, 7)?.unwrap_or(0);
     Ok(room_id != 0 && room_key != 0 && answer == LegacyAnswerChoice::Reject as u32)
 }
@@ -486,15 +500,15 @@ pub fn decode_voip_answer_response(raw: &[u8]) -> Result<LegacyAnswerResponse> {
     if ret != 0 {
         return Ok(LegacyAnswerResponse {
             ret,
-            room_id: optional_u32_lossy(&fields, 4),
+            room_id: optional_i32_lossy(&fields, 4),
             room_key: optional_u64(&fields, 5).ok().flatten().unwrap_or(0),
-            room_member_id: optional_u32_lossy(&fields, 6),
+            room_member_id: optional_i32_lossy(&fields, 6),
             relay_data: None,
         });
     }
-    let room_id = optional_u32(&fields, 4)?.unwrap_or(0);
+    let room_id = optional_i32_as_u32(&fields, 4)?.unwrap_or(0);
     let room_key = optional_u64(&fields, 5)?.unwrap_or(0);
-    let room_member_id = optional_u32(&fields, 6)?.unwrap_or(0);
+    let room_member_id = optional_i32_as_u32(&fields, 6)?.unwrap_or(0);
     let relay_data = p::optional_data(&fields, 7)?
         .filter(|bytes| !bytes.is_empty())
         .map(decode_multi_relay_data)
@@ -521,7 +535,7 @@ pub fn encode_voip_sync_request(
     p::message(&[
         p::bytes(1, &base_request(&state.device, state.uin, 0)?),
         p::bytes(2, state.own_username.as_bytes()),
-        p::uint(3, u64::from(room_id)),
+        p::uint(3, encode_i32_varint(room_id)),
         p::bytes(4, &p::buffer(sync_key_buf)),
         p::bytes(5, &empty_oplog),
         p::uint(6, room_key),
@@ -537,14 +551,14 @@ pub fn decode_voip_sync_response(raw: &[u8]) -> Result<LegacySyncResponse> {
     if ret != 0 {
         return Ok(LegacySyncResponse {
             ret,
-            room_id: optional_u32_lossy(&fields, 3),
+            room_id: optional_i32_lossy(&fields, 3),
             room_key: optional_u64(&fields, 8).ok().flatten().unwrap_or(0),
-            continue_flag: optional_u32_lossy(&fields, 7),
+            continue_flag: optional_i32_lossy(&fields, 7),
             sync_key_buf: None,
             commands: Vec::new(),
         });
     }
-    let room_id = optional_u32(&fields, 3)?.unwrap_or(0);
+    let room_id = optional_i32_as_u32(&fields, 3)?.unwrap_or(0);
     let sync_key_buf = p::optional_data(&fields, 4)?.map(p::unbuffer).transpose()?;
     let mut commands = Vec::new();
     if let Some(cmd_list_raw) = p::optional_data(&fields, 5)? {
@@ -556,7 +570,7 @@ pub fn decode_voip_sync_response(raw: &[u8]) -> Result<LegacySyncResponse> {
             commands.push(decode_sync_cmd_item(item_raw)?);
         }
     }
-    let continue_flag = optional_u32(&fields, 7)?.unwrap_or(0);
+    let continue_flag = optional_i32_as_u32(&fields, 7)?.unwrap_or(0);
     let room_key = optional_u64(&fields, 8)?.unwrap_or(0);
     Ok(LegacySyncResponse {
         ret,
@@ -578,7 +592,7 @@ pub fn encode_voip_heartbeat_request(
     ensure!(room_id != 0 && room_key != 0, "Unallocated legacy room");
     p::message(&[
         p::bytes(1, &base_request(&state.device, state.uin, 0)?),
-        p::uint(2, u64::from(room_id)),
+        p::uint(2, encode_i32_varint(room_id)),
         p::uint(3, room_key),
         p::uint(4, 0),
         p::uint(5, timestamp_ms),
@@ -595,16 +609,16 @@ pub fn decode_voip_heartbeat_response(raw: &[u8]) -> Result<LegacyHeartBeatRespo
     if ret != 0 {
         return Ok(LegacyHeartBeatResponse {
             ret,
-            room_id: optional_u32_lossy(&fields, 2),
+            room_id: optional_i32_lossy(&fields, 2),
             room_key: optional_u64(&fields, 3).ok().flatten().unwrap_or(0),
-            timestamp: optional_u32_lossy(&fields, 4),
+            timestamp: optional_i32_lossy(&fields, 4),
         });
     }
     Ok(LegacyHeartBeatResponse {
         ret,
-        room_id: optional_u32(&fields, 2)?.unwrap_or(0),
+        room_id: optional_i32_as_u32(&fields, 2)?.unwrap_or(0),
         room_key: optional_u64(&fields, 3)?.unwrap_or(0),
-        timestamp: optional_u32(&fields, 4)?.unwrap_or(0),
+        timestamp: optional_i32_as_u32(&fields, 4)?.unwrap_or(0),
     })
 }
 
@@ -622,7 +636,7 @@ pub fn encode_voip_shutdown_request(
     p::message(&[
         p::bytes(1, &base_request(&state.device, state.uin, 0)?),
         p::bytes(2, state.own_username.as_bytes()),
-        p::uint(3, u64::from(room_id)),
+        p::uint(3, encode_i32_varint(room_id)),
         p::uint(4, room_key),
         p::bytes(5, &report),
         p::uint(6, timestamp_ms),
@@ -639,20 +653,20 @@ pub fn decode_voip_shutdown_response(raw: &[u8]) -> Result<LegacyShutDownRespons
     if ret != 0 {
         return Ok(LegacyShutDownResponse {
             ret,
-            room_id: optional_u32_lossy(&fields, 2),
+            room_id: optional_i32_lossy(&fields, 2),
             room_key: optional_u64(&fields, 3).ok().flatten().unwrap_or(0),
         });
     }
     Ok(LegacyShutDownResponse {
         ret,
-        room_id: optional_u32(&fields, 2)?.unwrap_or(0),
+        room_id: optional_i32_as_u32(&fields, 2)?.unwrap_or(0),
         room_key: optional_u64(&fields, 3)?.unwrap_or(0),
     })
 }
 
 fn decode_sync_cmd_item(raw: &[u8]) -> Result<LegacySyncCommand> {
     let fields = decode_fields(raw)?;
-    let cmd_id = optional_u32(&fields, 1)?.unwrap_or(0);
+    let cmd_id = optional_i32_as_u32(&fields, 1)?.unwrap_or(0);
     let body = p::optional_data(&fields, 2)?
         .map(p::unbuffer)
         .transpose()?
@@ -664,12 +678,12 @@ fn decode_sync_cmd_item(raw: &[u8]) -> Result<LegacySyncCommand> {
                 .map(|bytes| String::from_utf8(bytes.to_vec()))
                 .transpose()?
                 .unwrap_or_default();
-            let status = LegacyPeerStatus::from_code(optional_u32(&item, 2)?.unwrap_or(0));
+            let status = LegacyPeerStatus::from_code(optional_i32_as_u32(&item, 2)?.unwrap_or(0));
             Ok(LegacySyncCommand::Status { username, status })
         }
         2 => {
             let relay = decode_fields(&body)?;
-            let relay_type = optional_u32(&relay, 1)?.unwrap_or(0);
+            let relay_type = optional_i32_as_u32(&relay, 1)?.unwrap_or(0);
             let data = p::optional_data(&relay, 2)?
                 .map(p::unbuffer)
                 .transpose()?
@@ -694,11 +708,30 @@ fn decode_base_response_ret(fields: &[Field]) -> Result<i32> {
     Ok(raw as i32)
 }
 
-fn optional_u32_lossy(fields: &[Field], number: u32) -> u32 {
-    optional_u64(fields, number)
+fn encode_i32_varint(value: u32) -> u64 {
+    i64::from(value as i32) as u64
+}
+
+/// Decode a protobuf `int32` or `uint32` varint as its 32-bit unsigned bit
+/// pattern, accepting both canonical `0..=u32::MAX` and 10-byte sign-extended
+/// negative `int32` varints while rejecting out-of-range 64-bit values.
+pub(super) fn optional_i32_as_u32(fields: &[Field], number: u32) -> Result<Option<u32>> {
+    let Some(raw) = optional_u64(fields, number)? else {
+        return Ok(None);
+    };
+    if let Ok(value) = u32::try_from(raw) {
+        return Ok(Some(value));
+    }
+    if let Ok(signed) = i32::try_from(raw as i64) {
+        return Ok(Some(signed as u32));
+    }
+    bail!("Legacy VoIP 32-bit field {number} out of range");
+}
+
+fn optional_i32_lossy(fields: &[Field], number: u32) -> u32 {
+    optional_i32_as_u32(fields, number)
         .ok()
         .flatten()
-        .and_then(|v| u32::try_from(v).ok())
         .unwrap_or(0)
 }
 
@@ -725,6 +758,23 @@ fn first_child<'a, 'input>(
 ) -> Option<roxmltree::Node<'a, 'input>> {
     node.children()
         .find(|child| child.is_element() && child.tag_name().name() == name)
+}
+
+fn parse_xml_u32_or_i32(node: Option<roxmltree::Node<'_, '_>>) -> Result<u32> {
+    let Some(text) = node.and_then(|n| n.text()) else {
+        return Ok(0);
+    };
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(0);
+    }
+    if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        return Ok(u32::from_str_radix(hex, 16)?);
+    }
+    if let Ok(v) = text.parse::<u32>() {
+        return Ok(v);
+    }
+    Ok(text.parse::<i32>()? as u32)
 }
 
 fn parse_xml_u64(node: Option<roxmltree::Node<'_, '_>>) -> Result<u64> {

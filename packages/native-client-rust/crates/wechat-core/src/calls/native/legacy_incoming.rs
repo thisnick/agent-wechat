@@ -6,6 +6,7 @@
 //! `voipheartbeat` 178 / `voipshutdown` 173).
 
 mod actor;
+mod media_lifecycle;
 #[cfg(test)]
 mod tests;
 

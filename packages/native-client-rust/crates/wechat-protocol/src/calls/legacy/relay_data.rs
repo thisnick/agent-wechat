@@ -1,6 +1,9 @@
 //! `VoipMultiRelayData`, `VoipAddrSet`, and `SyncKey` codecs for legacy VoIP.
 
-use super::super::signaling::{decode_fields, optional_u32};
+use super::{
+    super::signaling::{decode_fields, optional_u32},
+    optional_i32_as_u32,
+};
 use crate::protobuf::{self as p, Value};
 use anyhow::{bail, Result};
 use std::collections::BTreeMap;
@@ -10,6 +13,7 @@ use zeroize::Zeroizing;
 /// Relay and encryption parameters extracted from `VoipMultiRelayData`.
 ///
 /// Key bytes intentionally have no `Debug` representation.
+#[non_exhaustive]
 #[derive(Clone)]
 pub struct LegacyRelayData {
     /// Peer's 12-byte legacy `PeerId` when present.
@@ -76,7 +80,7 @@ pub fn decode_multi_relay_data(raw: &[u8]) -> Result<LegacyRelayData> {
         .map(decode_relay_data_bytes)
         .transpose()?
         .filter(|bytes| !bytes.is_empty());
-    let sending_type = optional_u32(&fields, 3)?;
+    let sending_type = optional_i32_as_u32(&fields, 3)?;
     let voip_svr_addrs = p::optional_data(&fields, 4)?
         .map(decode_addr_set)
         .transpose()?
@@ -93,7 +97,7 @@ pub fn decode_multi_relay_data(raw: &[u8]) -> Result<LegacyRelayData> {
         .map(decode_addr_set)
         .transpose()?
         .unwrap_or_default();
-    let encrypt_strategy = optional_u32(&fields, 18)?;
+    let encrypt_strategy = optional_i32_as_u32(&fields, 18)?;
     let encrypt_key = p::optional_data(&fields, 23)?
         .map(p::unbuffer)
         .transpose()?
@@ -152,7 +156,7 @@ fn decode_addr_set(raw: &[u8]) -> Result<Vec<SocketAddr>> {
             None
         }
         .or_else(|| {
-            optional_u32(&entry, 1)
+            optional_i32_as_u32(&entry, 1)
                 .ok()
                 .flatten()
                 .filter(|&raw_ip| raw_ip != 0)

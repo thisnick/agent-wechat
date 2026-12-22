@@ -34,7 +34,7 @@ fn type50_message(xml: &str) -> AddMessage {
         outgoing: false,
         server_message_id: Some("100".into()),
         numbered1: 0,
-        message_type: 50,
+        message_type: VOIP_INVITE_MESSAGE_TYPE,
         content: xml.as_bytes().to_vec(),
         content_text: None,
         numbered6: 0,
@@ -330,4 +330,126 @@ fn decodes_hand_encoded_multi_relay_data_and_negative_closed_replies() {
     let closed = decode_voip_sync_response(RAW_SYNC_CLOSED_SENTINEL).unwrap();
     assert_eq!(closed.ret, LEGACY_RET_ROOM_CLOSED_222);
     assert!(is_legacy_room_closed(closed.ret));
+}
+
+#[test]
+fn handles_high_bit_int32_room_id_and_ipv4_varints() {
+    let high_room: u32 = 0x8000_0001;
+    let sign_extended_room: u64 = i64::from(high_room as i32) as u64;
+    let room_key: u64 = 987_654_321_012;
+
+    // Both unsigned ("2147483649") and signed ("-2147483647") XML <roomid> forms parse identically.
+    for text in ["2147483649", "-2147483647"] {
+        let xml = format!(
+            "<voipinvitemsg><roomid>{text}</roomid><key>{room_key}</key><status>1</status><invite_type>1</invite_type></voipinvitemsg>"
+        );
+        let parsed = decode_legacy_invite(&type50_message(&xml))
+            .unwrap()
+            .unwrap();
+        assert_eq!(parsed.room_id, high_room);
+    }
+
+    // 10-byte sign-extended negative varint encoding of int32(-2147483647) = 0x8000_0001.
+    #[rustfmt::skip]
+    const RAW_ACK_HIGH_ROOM: &[u8] = &[
+        0x0a, 0x02, 0x08, 0x00, // f1: BaseResponse(0)
+        0x10, 0x81, 0x80, 0x80, 0x80, 0xf8, 0xff, 0xff, 0xff, 0xff, 0x01, // f2: room_id = -2147483647 (0x8000_0001)
+        0x18, 0xf4, 0xe6, 0xa3, 0xa6, 0xdf, 0x1c, // f3: room_key = 987654321012
+        0x20, 0x01, // f4: room_member_id = 1
+    ];
+    let ack = decode_voip_ack_response(RAW_ACK_HIGH_ROOM).unwrap();
+    assert_eq!(ack.ret, 0);
+    assert_eq!(ack.room_id, high_room);
+    assert_eq!(ack.room_key, room_key);
+    assert_eq!(ack.room_member_id, 1);
+
+    // VoipAnswer / VoipSync / VoipHeartBeat / VoipShutDown also accept sign-extended int32 room_id.
+    let base_ok = p::message(&[p::uint(1, 0)]).unwrap();
+    let ans_raw = p::message(&[
+        p::bytes(1, &base_ok),
+        p::uint(4, sign_extended_room),
+        p::uint(5, room_key),
+        p::uint(6, 1),
+    ])
+    .unwrap();
+    assert_eq!(
+        decode_voip_answer_response(&ans_raw).unwrap().room_id,
+        high_room
+    );
+
+    let sync_raw = p::message(&[
+        p::bytes(1, &base_ok),
+        p::uint(3, sign_extended_room),
+        p::uint(7, 0),
+        p::uint(8, room_key),
+    ])
+    .unwrap();
+    assert_eq!(
+        decode_voip_sync_response(&sync_raw).unwrap().room_id,
+        high_room
+    );
+
+    let hb_raw = p::message(&[
+        p::bytes(1, &base_ok),
+        p::uint(2, sign_extended_room),
+        p::uint(3, room_key),
+        p::uint(4, 123),
+    ])
+    .unwrap();
+    assert_eq!(
+        decode_voip_heartbeat_response(&hb_raw).unwrap().room_id,
+        high_room
+    );
+
+    let sd_raw = p::message(&[
+        p::bytes(1, &base_ok),
+        p::uint(2, sign_extended_room),
+        p::uint(3, room_key),
+    ])
+    .unwrap();
+    assert_eq!(
+        decode_voip_shutdown_response(&sd_raw).unwrap().room_id,
+        high_room
+    );
+
+    // Reject request classifier recognizes encoded high-bit room_id as well.
+    let state = test_state();
+    let reject_req = encode_voip_answer_request(
+        &state,
+        high_room,
+        room_key,
+        LegacyAnswerChoice::Reject,
+        true,
+        &[],
+        &[],
+        1234,
+    )
+    .unwrap();
+    assert!(LegacyCallRoute::VoipAnswer
+        .is_reject_request(&reject_req)
+        .unwrap());
+
+    // Sign-extended int32 IPv4 in VoipAddr.f1 (e.g. 198.51.100.10 = 0xc633_640a has bit 31 set).
+    let ipv4_high = u32::from(Ipv4Addr::new(198, 51, 100, 10));
+    let sign_extended_ip = i64::from(ipv4_high as i32) as u64;
+    let addr = p::message(&[p::uint(1, sign_extended_ip), p::uint(2, 8080)]).unwrap();
+    let set = p::message(&[p::uint(1, 1), p::bytes(2, &addr)]).unwrap();
+    let relay_raw = p::message(&[p::bytes(4, &set)]).unwrap();
+    let relay = decode_multi_relay_data(&relay_raw).unwrap();
+    assert_eq!(
+        relay.voip_svr_addrs,
+        vec![SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::new(198, 51, 100, 10)),
+            8080
+        )]
+    );
+
+    // Out-of-range 64-bit integer (neither u32 nor sign-extended i32) is still rejected.
+    let bad_room = p::message(&[
+        p::bytes(1, &base_ok),
+        p::uint(2, 0x0000_0002_0000_0001),
+        p::uint(3, room_key),
+    ])
+    .unwrap();
+    assert!(decode_voip_ack_response(&bad_room).is_err());
 }

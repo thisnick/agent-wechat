@@ -171,7 +171,7 @@ impl CallService {
             &note.control,
             IncomingControl::ILink(control)
                 if matches!(control.payload, NotificationPayload::Cancel(_))
-        );
+        ) || matches!(&note.control, IncomingControl::LegacyCancel { .. });
         if is_cancel {
             self.ingest_cancel(note, remaining);
             return;
@@ -201,6 +201,7 @@ impl CallService {
                     return;
                 }
             }
+            IncomingControl::LegacyCancel { .. } => return,
         }
         if let Ok(mut s) = self.lock() {
             self.prune_incoming(&mut s);
@@ -212,10 +213,6 @@ impl CallService {
         self.wake_incoming();
     }
     fn ingest_cancel(self: &Arc<Self>, note: IncomingNotification, remaining: Duration) {
-        let Some(NotificationPayload::Cancel(cancel)) = note.control.ilink().map(|c| &c.payload)
-        else {
-            return;
-        };
         if !note.lease.current()
             || self
                 .backend
@@ -226,21 +223,41 @@ impl CallService {
             return;
         }
         let authority = note.lease.authority().clone();
-        let member = cancel.member_id;
-        let reason = cancel.reason;
+        let (member, reason, is_ilink) = match &note.control {
+            IncomingControl::ILink(control) => {
+                let NotificationPayload::Cancel(cancel) = &control.payload else {
+                    return;
+                };
+                (cancel.member_id, cancel.reason, true)
+            }
+            IncomingControl::LegacyCancel { room_id, .. } => (Some(0), Some(*room_id), false),
+            IncomingControl::Legacy(_) => return,
+        };
         let note = Arc::new(note);
-        let before = self.backend.conference_invitations(&authority);
-        if !before.is_empty() {
-            self.backend.observe_conference(note.clone(), remaining);
-            if self.backend.conference_invitations(&authority) != before {
-                if let Ok(mut s) = self.lock() {
-                    self.broadcast(&mut s);
+        if is_ilink {
+            let before = self.backend.conference_invitations(&authority);
+            if !before.is_empty() {
+                self.backend.observe_conference(note.clone(), remaining);
+                if self.backend.conference_invitations(&authority) != before {
+                    if let Ok(mut s) = self.lock() {
+                        self.broadcast(&mut s);
+                    }
                 }
             }
         }
         let Some(member) = member else {
             return;
         };
+        self.dispatch_direct_cancel(authority, note, member, reason);
+    }
+
+    fn dispatch_direct_cancel(
+        self: &Arc<Self>,
+        authority: AccountAuthority,
+        note: Arc<IncomingNotification>,
+        member: u32,
+        reason: Option<u32>,
+    ) {
         let Ok(mut s) = self.lock() else {
             return;
         };
@@ -689,6 +706,7 @@ impl CallService {
             IncomingControl::Legacy(invite) => {
                 u64::from(invite.room_id) == room_id && invite.room_key == room_key
             }
+            IncomingControl::LegacyCancel { .. } => false,
         };
         if entry.identity.as_ref() != Some(identity)
             || entry.note.lease.authority() != authority

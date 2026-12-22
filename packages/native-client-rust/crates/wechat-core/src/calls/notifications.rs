@@ -23,8 +23,11 @@ use wechat_protocol::{
 pub enum IncomingControl {
     /// `<sysmsg type="ilinkvoip">` or `<sysmsg type="voipmt">` notification.
     ILink(Box<DecodedCallControl>),
-    /// Legacy `AddMsg type=50` `<voipinvitemsg>` invitation.
+    /// Legacy `AddMsg` type-50 `<voipinvitemsg>` voice invitation.
     Legacy(LegacyVoiceInvite),
+    /// Legacy `AddMsg` type-50 cancel (`<voipinvitemsg>` non-invite status or
+    /// `<voipmsg type="VoIPBubbleMsg">` with a matching room identifier).
+    LegacyCancel { room_id: u32, room_key: Option<u64> },
 }
 
 impl IncomingControl {
@@ -32,7 +35,7 @@ impl IncomingControl {
     pub fn ilink(&self) -> Option<&DecodedCallControl> {
         match self {
             Self::ILink(control) => Some(control),
-            Self::Legacy(_) => None,
+            Self::Legacy(_) | Self::LegacyCancel { .. } => None,
         }
     }
 
@@ -41,7 +44,7 @@ impl IncomingControl {
     pub(crate) fn ilink_mut(&mut self) -> Option<&mut DecodedCallControl> {
         match self {
             Self::ILink(control) => Some(control),
-            Self::Legacy(_) => None,
+            Self::Legacy(_) | Self::LegacyCancel { .. } => None,
         }
     }
 
@@ -49,7 +52,15 @@ impl IncomingControl {
     pub fn legacy(&self) -> Option<&LegacyVoiceInvite> {
         match self {
             Self::Legacy(invite) => Some(invite),
-            Self::ILink(_) => None,
+            Self::ILink(_) | Self::LegacyCancel { .. } => None,
+        }
+    }
+
+    /// Return `(room_id, room_key)` when this control cancels a legacy VoIP invite.
+    pub fn legacy_cancel(&self) -> Option<(u32, Option<u64>)> {
+        match *self {
+            Self::LegacyCancel { room_id, room_key } => Some((room_id, room_key)),
+            Self::ILink(_) | Self::Legacy(_) => None,
         }
     }
 }
@@ -255,6 +266,11 @@ impl PendingEntry {
         if !self.matches_cancel_source(note) {
             return false;
         }
+        if let (Some(invite), Some((room_id, room_key))) =
+            (self.note.control.legacy(), note.control.legacy_cancel())
+        {
+            return invite.room_id == room_id && room_key.is_none_or(|k| k == invite.room_key);
+        }
         let (Some(self_ctrl), Some(note_ctrl)) = (self.note.control.ilink(), note.control.ilink())
         else {
             return false;
@@ -267,6 +283,17 @@ impl PendingEntry {
         self.admitted_member.or(invite.member_id) == cancel.member_id
     }
     pub fn matches_cancel_source(&self, note: &IncomingNotification) -> bool {
+        if let (Some(invite), Some((room_id, room_key))) =
+            (self.note.control.legacy(), note.control.legacy_cancel())
+        {
+            return self.note.lease.current()
+                && note.lease.current()
+                && self.note.lease.authority() == note.lease.authority()
+                && invite.room_id == room_id
+                && room_key.is_none_or(|k| k == invite.room_key)
+                && self.note.header_from == note.header_from
+                && self.note.own_username == note.own_username;
+        }
         let (Some(self_ctrl), Some(note_ctrl)) = (self.note.control.ilink(), note.control.ilink())
         else {
             return false;
@@ -321,6 +348,7 @@ impl Registry {
             IncomingControl::Legacy(invite) => {
                 ("legacy:", u64::from(invite.room_id), invite.room_key)
             }
+            IncomingControl::LegacyCancel { .. } => return None,
         };
         Some(format!(
             "{}:{}:{prefix}{room}:{key}",
@@ -362,7 +390,7 @@ impl Registry {
                 }
                 _ => CallType::Voice,
             },
-            IncomingControl::Legacy(_) => CallType::Voice,
+            IncomingControl::Legacy(_) | IncomingControl::LegacyCancel { .. } => CallType::Voice,
         };
         self.entries.insert(
             id.clone(),
@@ -426,7 +454,7 @@ pub(crate) fn after_sync_staged(
         if message.outgoing || message.to != own {
             continue;
         }
-        if message.message_type == 50 {
+        if message.message_type == crate::call_records::CALL_RECORD_TYPE {
             dispatch_legacy_sync_message(
                 core,
                 &lease,
@@ -540,20 +568,45 @@ fn dispatch_legacy_sync_message(
     message: AddMessage,
 ) {
     let source = u64::from(message.created_at);
-    if !fresh_invitation(source, received / 1000) {
-        return;
-    }
-    let Ok(Some(legacy)) = decode_legacy_invite(&message) else {
-        return;
-    };
-    if !legacy.is_live_invite()
-        || !legacy.is_voice()
+    if !fresh_invitation(source, received / 1000)
         || message.from.ends_with("@chatroom")
         || !valid_identity(&message.from)
         || message.from == own
     {
         return;
     }
+    let control = match decode_legacy_invite(&message) {
+        Ok(Some(legacy)) if legacy.is_live_invite() => {
+            if !legacy.is_voice() {
+                return;
+            }
+            IncomingControl::Legacy(legacy)
+        }
+        Ok(Some(legacy)) => IncomingControl::LegacyCancel {
+            room_id: legacy.room_id,
+            room_key: Some(legacy.room_key),
+        },
+        Ok(None) => {
+            let Some(crate::call_records::CallRecordXml::Bubble(bubble)) =
+                std::str::from_utf8(&message.content)
+                    .ok()
+                    .and_then(crate::call_records::parse)
+            else {
+                return;
+            };
+            let Ok(room_id) = u32::try_from(bubble.room_id) else {
+                return;
+            };
+            if room_id == 0 {
+                return;
+            }
+            IncomingControl::LegacyCancel {
+                room_id,
+                room_key: None,
+            }
+        }
+        Err(_) => return,
+    };
     let note = IncomingNotification {
         lease: lease.clone(),
         receipt_id: format!("{batch_id}:{index}"),
@@ -562,7 +615,7 @@ fn dispatch_legacy_sync_message(
         own_username: own.to_owned(),
         caller_username: message.from.clone(),
         original_message: Arc::from(payload.to_vec()),
-        control: IncomingControl::Legacy(legacy),
+        control,
         core: Arc::downgrade(core),
         header_from: message.from,
     };

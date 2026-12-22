@@ -16,7 +16,9 @@ use wechat_protocol::{
             pack_legacy_audio, parse_legacy_audio, LegacyAudioCodec, LegacyEnvelopeKind,
             LegacyRelayCipher, LEGACY_DATA_TYPE_AUDIO,
         },
-        relay::{RelayEpoch, RelayProgress, RelayTarget, RoomInputs, TwoRttRelay},
+        relay::{
+            RelayBusinessType, RelayEpoch, RelayProgress, RelayTarget, RoomInputs, TwoRttRelay,
+        },
     },
     silk::{SilkFrameDecoder, SilkFrameEncoder},
 };
@@ -47,7 +49,7 @@ pub(super) fn run_legacy_voice_media(
     let trace = super::legacy_incoming::legacy_trace_enabled();
     let encrypt_strategy = relay.encrypt_strategy.unwrap_or(0);
     // Legacy 1:1 VoIP relay check-in uses business_type = 0.
-    let business_type: u16 = 0;
+    let business_type = RelayBusinessType::LegacyVoip;
     let chacha_key: Option<[u8; 32]> = match relay.encrypt_key.as_deref() {
         Some(bytes) if bytes.len() == 32 => Some(bytes.as_slice().try_into()?),
         _ => None,
@@ -125,7 +127,7 @@ fn connect_legacy_relay(
     room_id: u64,
     room_key: u64,
     own_member: u16,
-    business_type: u16,
+    business_type: RelayBusinessType,
     candidates: &[SocketAddr],
     trace: bool,
 ) -> Result<(UdpSocket, SocketAddr, VecDeque<Vec<u8>>)> {
@@ -142,8 +144,9 @@ fn connect_legacy_relay(
         }
         if trace {
             eprintln!(
-                "[wechat-call-legacy] trying relay candidate {idx}/{} endpoint={endpoint} biz={business_type}",
-                candidates.len()
+                "[wechat-call-legacy] trying relay candidate {idx}/{} endpoint={endpoint} biz={}",
+                candidates.len(),
+                business_type.wire_value()
             );
         }
         match connect_one_candidate(
@@ -174,7 +177,7 @@ fn connect_one_candidate(
     room_id: u64,
     room_key: u64,
     own_member: u16,
-    business_type: u16,
+    business_type: RelayBusinessType,
     endpoint: SocketAddr,
     attempt_id: u64,
     trace: bool,
@@ -533,6 +536,7 @@ impl<'a> LegacyVoiceLoop<'a> {
             let decoded: Result<Vec<i16>> = match parsed.codec {
                 LegacyAudioCodec::Opus => self.opus_dec.decode(frame).map_err(anyhow::Error::from),
                 LegacyAudioCodec::Silk => self.silk_dec.decode_frame(frame),
+                other => Err(anyhow::anyhow!("Unsupported legacy audio codec {other:?}")),
             };
             match decoded {
                 Ok(samples) => {
@@ -597,6 +601,7 @@ impl<'a> LegacyVoiceLoop<'a> {
         let encoded = match self.tx_codec {
             LegacyAudioCodec::Opus => self.opus_enc.encode(&frame.request.samples)?,
             LegacyAudioCodec::Silk => self.silk_enc.encode_frame(&frame.request.samples)?,
+            other => bail!("Unsupported legacy audio codec {other:?}"),
         };
         let framed = pack_legacy_audio(self.tx_codec, self.rtp_seq, self.rtp_ts, &encoded)?;
         self.rtp_seq = self.rtp_seq.wrapping_add(1);

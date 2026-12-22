@@ -841,7 +841,7 @@ fn legacy_batch(
         p::uint(1, 1),
         p::bytes(2, &p::message(&[p::bytes(1, from.as_bytes())]).unwrap()),
         p::bytes(3, &p::message(&[p::bytes(1, b"synthetic_self")]).unwrap()),
-        p::uint(4, 50),
+        p::uint(4, crate::call_records::CALL_RECORD_TYPE as u64),
         p::bytes(5, &p::message(&[p::bytes(1, xml.as_bytes())]).unwrap()),
         p::uint(6, 0),
         p::uint(7, 0),

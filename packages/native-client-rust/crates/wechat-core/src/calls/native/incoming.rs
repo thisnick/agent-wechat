@@ -1221,6 +1221,10 @@ impl Mailbox {
         command
     }
     fn fences_submission(&self, note: &IncomingNotification) -> bool {
+        if let Some((room_id, room_key)) = note.control.legacy_cancel() {
+            return u64::from(room_id) == self.room
+                && room_key.is_none_or(|key| key == self.room_key);
+        }
         let Some(ctrl) = note.control.ilink() else {
             return true;
         };

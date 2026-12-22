@@ -46,6 +46,7 @@ enum LegacyCase {
     AnswerThenCalleeHangup,
     RejectWhileRinging,
     CallerCancelRet222,
+    OwnDeviceStatusWhileRinging(u32),
     JoinedPeerShutDown,
     JoinedHeartbeatClosed214,
     LoopbackMedia(SocketAddr),
@@ -87,11 +88,11 @@ fn relay_data_for_loopback(endpoint: SocketAddr) -> Vec<u8> {
     p::message(&[p::bytes(4, &addr_set), p::uint(18, 0)]).unwrap()
 }
 
-fn sync_resp(ret: u64, status_peer: Option<u32>) -> Vec<u8> {
+fn sync_resp(ret: u64, status: Option<(&str, u32)>) -> Vec<u8> {
     let mut parts = vec![p::bytes(1, &base_resp(ret)), p::uint(3, u64::from(ROOM))];
-    if let Some(code) = status_peer {
+    if let Some((user, code)) = status {
         let status_item =
-            p::message(&[p::bytes(1, PEER.as_bytes()), p::uint(2, u64::from(code))]).unwrap();
+            p::message(&[p::bytes(1, user.as_bytes()), p::uint(2, u64::from(code))]).unwrap();
         let cmd_item = p::message(&[p::uint(1, 1), p::bytes(2, &p::buffer(&status_item))]).unwrap();
         let cmd_list = p::message(&[p::uint(1, 1), p::bytes(2, &cmd_item)]).unwrap();
         parts.push(p::bytes(5, &cmd_list));
@@ -154,8 +155,11 @@ impl TestCallIo for LegacyHost {
                     LegacyCase::CallerCancelRet222 if poll >= 1 => {
                         Ok(sync_resp(LEGACY_RET_ROOM_CLOSED_222 as u64, None))
                     }
+                    LegacyCase::OwnDeviceStatusWhileRinging(code) if poll >= 1 => {
+                        Ok(sync_resp(0, Some((OWN, code))))
+                    }
                     LegacyCase::JoinedPeerShutDown if self.answered.load(Ordering::Acquire) => {
-                        Ok(sync_resp(0, Some(4)))
+                        Ok(sync_resp(0, Some((PEER, 4))))
                     }
                     _ => Ok(sync_resp(0, None)),
                 }
@@ -235,32 +239,36 @@ impl LegacyFixture {
         }
     }
 
-    fn stage_legacy_invite(&self, invite_type: u32) {
+    fn stage_legacy_xml(&self, xml: &str, cursor_tag: u8, server_id: u64) {
         let now = chrono::Utc::now().timestamp() as u64;
-        let xml = format!(
-            "<voipinvitemsg><roomid>{ROOM}</roomid><key>{ROOM_KEY}</key><status>1</status><invite_type>{invite_type}</invite_type></voipinvitemsg>"
-        );
         let payload = p::message(&[
             p::uint(1, 1),
             p::bytes(2, &p::bytes(1, PEER.as_bytes())),
             p::bytes(3, &p::bytes(1, OWN.as_bytes())),
-            p::uint(4, 50),
+            p::uint(4, crate::call_records::CALL_RECORD_TYPE as u64),
             p::bytes(5, &p::bytes(1, xml.as_bytes())),
             p::uint(6, 0),
             p::uint(7, 0),
             p::bytes(8, &p::buffer(&[])),
             p::uint(9, now),
-            p::uint(12, 500 + u64::from(invite_type)),
+            p::uint(12, server_id),
         ])
         .unwrap();
         let batch = SyncBatch {
             code: 0,
             flags: 0,
-            cursor: vec![1, invite_type as u8],
+            cursor: vec![1, cursor_tag],
             commands: vec![SyncCommand { id: 5, payload }],
             continuation: false,
         };
         self.core.commit_sync_batch("one", batch).unwrap();
+    }
+
+    fn stage_legacy_invite(&self, invite_type: u32) {
+        let xml = format!(
+            "<voipinvitemsg><roomid>{ROOM}</roomid><key>{ROOM_KEY}</key><status>1</status><invite_type>{invite_type}</invite_type></voipinvitemsg>"
+        );
+        self.stage_legacy_xml(&xml, invite_type as u8, 500 + u64::from(invite_type));
     }
 
     async fn client(&self) -> ControlConnection {
@@ -810,4 +818,109 @@ async fn legacy_voice_loopback_relay_delivers_silk_audio_both_ways() {
     assert!(matches!(fixture.wait_ended().await, BackendOutcome::Ended));
     stop_relay.store(true, Ordering::Release);
     let _ = relay_thread.join();
+}
+
+#[tokio::test]
+async fn legacy_voice_own_device_sync_status_ends_locally_without_shutdown() {
+    // Own account Accept (1), Reject (2), or ShutDown (4) reported by VoipSync while
+    // ringing indicates another device handled the call; daemon must end locally and
+    // must NOT send VoipShutDown (which would kill the phone's active call).
+    for status_code in [1u32, 2, 4] {
+        let fixture = LegacyFixture::new(LegacyCase::OwnDeviceStatusWhileRinging(status_code));
+        let _client = fixture.client().await;
+        fixture.stage_legacy_invite(1);
+        let _offer = fixture.wait_offer().await;
+
+        assert!(matches!(fixture.wait_ended().await, BackendOutcome::Ended));
+        let routes = fixture.host.seen();
+        assert!(routes.contains(&LegacyCallRoute::VoipAck));
+        assert!(routes.contains(&LegacyCallRoute::VoipSync));
+        assert!(
+            !routes.contains(&LegacyCallRoute::VoipShutDown),
+            "must not send VoipShutDown when own account status {status_code} ended ring"
+        );
+    }
+}
+
+#[tokio::test]
+async fn legacy_voice_cancel_while_queued_removes_pending_without_voipack() {
+    let cancel_forms = [
+        format!(
+            "<voipinvitemsg><roomid>{ROOM}</roomid><key>{ROOM_KEY}</key><status>2</status><invite_type>1</invite_type></voipinvitemsg>"
+        ),
+        format!(
+            "<voipmsg type=\"VoIPBubbleMsg\"><VoIPBubbleMsg><roomid>{ROOM}</roomid><room_type>1</room_type><red_dot>1</red_dot></VoIPBubbleMsg></voipmsg>"
+        ),
+    ];
+    for (idx, cancel_xml) in cancel_forms.iter().enumerate() {
+        let fixture = LegacyFixture::new(LegacyCase::AnswerThenCalleeHangup);
+        // Connect control client WITHOUT calling Ready so the invite sits queued in
+        // `call.pending` (just as when queued behind an active/busy call).
+        let mut client = fixture
+            .core
+            .call_service("one")
+            .unwrap()
+            .connect("one", "fixture", true)
+            .await
+            .unwrap();
+        assert!(matches!(
+            client.events.recv().await,
+            Some(CallEvent::Hello { .. })
+        ));
+
+        fixture.stage_legacy_invite(1);
+        let pending = fixture
+            .snapshot()
+            .await
+            .current_pending_offer
+            .expect("queued legacy pending offer");
+        assert_eq!(pending.caller_id, PEER);
+
+        fixture.stage_legacy_xml(cancel_xml, 10 + idx as u8, 600 + idx as u64);
+        assert!(
+            fixture.snapshot().await.current_pending_offer.is_none(),
+            "legacy cancel form {idx} must clear queued call.pending"
+        );
+
+        // Becoming ready afterwards must NOT start the cancelled room or send VoipAck.
+        fixture
+            .core
+            .call_service("one")
+            .unwrap()
+            .command(
+                &client.client_id,
+                CallCommand::Ready {
+                    request_id: "ready".into(),
+                    ready: true,
+                    format: CallAudioFormat::default(),
+                    video: None,
+                    scope: Some(CallReadyScope::All),
+                },
+            )
+            .await
+            .unwrap();
+        wait_command_result(&mut client, "ready").await;
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(
+            fixture.host.seen().is_empty(),
+            "cancelled queued legacy offer must never send VoipAck"
+        );
+    }
+}
+
+#[tokio::test]
+async fn legacy_voice_cancel_while_ringing_ends_without_shutdown() {
+    let fixture = LegacyFixture::new(LegacyCase::AnswerThenCalleeHangup);
+    let _client = fixture.client().await;
+    fixture.stage_legacy_invite(1);
+    let _offer = fixture.wait_offer().await;
+
+    let cancel_xml = format!(
+        "<voipinvitemsg><roomid>{ROOM}</roomid><key>{ROOM_KEY}</key><status>2</status><invite_type>1</invite_type></voipinvitemsg>"
+    );
+    fixture.stage_legacy_xml(&cancel_xml, 20, 700);
+    assert!(matches!(fixture.wait_ended().await, BackendOutcome::Ended));
+    let routes = fixture.host.seen();
+    assert!(routes.contains(&LegacyCallRoute::VoipAck));
+    assert!(!routes.contains(&LegacyCallRoute::VoipShutDown));
 }
