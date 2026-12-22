@@ -1642,6 +1642,7 @@
     "writeTextQuotedReplyFiles": "请为引用回复输入文字。文件将作为独立消息发送。",
     "writeTextQuotedReplyNonMedia": "请为回复输入文字。文件无法附带回复，将作为独立消息发送。",
     "writeTextQuotedReplyStickers": "请为引用回复输入文字。表情将作为独立消息发送。",
+    "writeTextPartialQuoteVoice": "语音消息无法附带部分文字引用。请输入文字，或清除所选摘录。",
     "you": "我"
   },
   "media": {
@@ -1766,6 +1767,7 @@
     "moreMessageActions": "更多消息操作",
     "openPhoto": "打开图片",
     "openVideo": "打开视频",
+    "quoteSelection": "引用",
     "recall": "撤回",
     "recallMessage": "撤回这条消息？",
     "recalling": "正在撤回…",
@@ -1917,9 +1919,11 @@
     "voiceMessageUnavailable": "语音消息不可用"
   },
   "quotedReply": {
+    "excerpt": "摘录",
     "findingMessage": "正在查找消息…",
     "goQuotedMessage": "跳转到引用消息",
     "messageIsnTChatS": "该消息不在此会话的聊天记录中。",
+    "quotedExcerpt": "引用的摘录",
     "quotedMessage": "引用消息",
     "you": "我"
   },
@@ -1984,6 +1988,10 @@
     "invalidTokenExpiry": "请选择一个晚于当前时间的过期日期。",
     "tokenLimitReached": "此 Hub 已达到有效访问密钥的数量上限。请撤销一个不再使用的密钥后重试。",
     "groupQrUnavailable": "群二维码暂时不可用。",
+    "invalidQuotePartialText": "请从消息中选择一段更短且非空的摘录进行引用。",
+    "quotePartialTextAmbiguous": "该摘录在消息中出现了多次，请重新选择。",
+    "quotePartialTextNotFound": "该摘录不在被引用的消息中，请重新选择。",
+    "quotePartialTextUnsupported": "该消息类型不支持部分文字引用。",
     "invalidGroupOperation": "此群设置更改无效。",
     "contactLabelNameEmpty": "请输入标签名称。",
     "contactLabelNameTooLong": "标签名称最多 36 个字符。",
