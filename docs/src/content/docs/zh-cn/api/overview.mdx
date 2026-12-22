@@ -1,7 +1,7 @@
 ---
 title: HTTP API
 description: 发出第一个请求，然后了解 Daemon 的 /v1 API 如何组织、如何接收事件，以及如何安全地发送消息。
-sourceHash: "b84d2bf64a65"
+sourceHash: "4a4158450cbc"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -90,6 +90,8 @@ curl -N -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/events/stream?n
 
 当朋友圈同步观察到一条较新的未读好友动态时，`moment_feed.updated` 会针对该动态 ID 触发一次（`latestMomentId`、`author`、`authorName`、`createdAt`）。微信会在两次同步之间把多条好友动态合并为最新的一条，并在下次同步时交付，而不是逐条推送，因此请调用 `GET /moments` 获取第 1 页。当动态提示在本地（`POST /moments/read`）或其他设备上被标为已读时，`moment_feed.read` 会触发，其中携带 `origin`、`upTo` 和 `cleared`。
 
+当你的账号发布朋友圈动态时，每个动态 ID 只触发一次 `moment.published`（包含 `momentId`、`author`、`authorName`、`createdAt`、`origin`；当 `origin` 为 `local` 时还包含 `operationId`）：`origin: "local"` 表示由本 Daemon 的发布响应记录，`origin: "remote"` 表示首次在朋友圈同步中观察到（通常来自其他设备；不过，通过本 Daemon 发送的动态偶尔也会在较早的同步回传或响应丢失后以这种方式到达）。在手机上发布的动态所对应的事件，尚未经过真实账号的确认。
+
 ### 事件类型 \{#event-kinds}
 
 | 类型 | 触发时机 | 应该怎么做 |
@@ -104,6 +106,7 @@ curl -N -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/events/stream?n
 | `favorites.sync`、`sticker-collections.changed`、`metadata.changed` | 收藏、表情，或获取到的联系人和群聊详情已保存 | 重新读取发生变化的内容 |
 | `moment_notice.committed`、`moment_notice.removed`、`moment_notice.read` | 朋友圈通知已保存或已被移除，或通知已被标为已读 | 使用 `data` 中的通知或已读截止点 |
 | `moment_feed.updated`、`moment_feed.read` | 在朋友圈同步中观察到较新的未读好友动态，或动态提示已被标为已读 | 收到 `moment_feed.updated` 时调用 `GET /moments`；收到 `moment_feed.read` 时清除动态提示 |
+| `moment.published` | 你的账号发布了朋友圈动态：本地记录（`origin: "local"`），或在朋友圈同步中观察到（`origin: "remote"`） | 使用 `data` 中的 `momentId`，或使用 `GET /moments/{momentId}` 获取该动态 |
 
 [`interfaces/http/events.txt`](https://github.com/thisnick/agent-wechat/blob/main/interfaces/http/events.txt) 列出了每种类型 `data` 的全部字段，由代码生成。TypeScript SDK 也为它们提供了类型：`knownEvent(event)` 会返回一个可按 `kind` 收窄的事件。该文件中标记为 `diagnostic` 的类型用于记录 Daemon 的运行情况，其 `data` 可能在不另行通知的情况下变化，因此请不要依赖它们。遇到你不认识的类型或字段时请忽略：较新的 Daemon 会添加这些内容。
 
