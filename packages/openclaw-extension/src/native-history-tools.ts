@@ -6,7 +6,7 @@ import { isNativeTombstone, NativeApiError, WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_T
 import { resolveWeChatIngress, resolveWeChatPolicyContext } from "./access-control.ts";
 import { ensureNativeHost } from "./native-host.ts";
 import { prepareNativeAttachment, type NativePrepareMediaParams } from "./native-media.ts";
-import { isMediaReplyReference, renderEmbeddedQuote } from "./native-quote.ts";
+import { hasMediaReplyPartial, isMediaReplyReference, renderEmbeddedQuote } from "./native-quote.ts";
 import { comparableNativeSummary, formatNativeSummary, isKnownNativeSummary } from "./native-summary.ts";
 import { getWeChatRuntime } from "./runtime.ts";
 import { resolveWeChatAccount } from "./types.ts";
@@ -86,6 +86,7 @@ function messageResult(message: NativeMessage, retrievalTool = "wechat_media", q
     senderId: quotePermitted ? message.quote.senderId : undefined,
     appMessageType: message.quote.appMessageType,
     embeddedImage: quotePermitted ? message.quote.embeddedImage : undefined,
+    partial: quotePermitted ? message.quote.partial : undefined,
   };
   return {
     id: message.id,
@@ -255,8 +256,9 @@ function createLookupTools(context: OpenClawPluginToolContext, dependencies: Dep
             if (latest.id !== message.id || latest.accountId !== accountId || latest.threadId !== message.threadId || latest.serverId !== message.serverId)
               throw Error("Native media message identity changed");
             if (nativeRecallInfo(latest)) throw new NativeApiError(410, "message_recalled", false);
-            // A photo, voice, video or sticker reply's quote is attribution only, not part of its media.
-            if (message.quote && !isMediaReplyReference(message)) {
+            // Attribution-only media replies carry no quoted content; media replies carrying a
+            // verified partial excerpt do, so they must still be recall-checked.
+            if (message.quote && (!isMediaReplyReference(message) || hasMediaReplyPartial(message))) {
               if (latest.quote?.state === "recalled") throw new NativeApiError(410, "message_recalled", false);
               if (!latest.quote || JSON.stringify(latest.quote) !== JSON.stringify(message.quote)) throw new NativeApiError(409, "media_source_changed", false);
             }

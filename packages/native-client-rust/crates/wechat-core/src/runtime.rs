@@ -4914,10 +4914,7 @@ pub(crate) mod tests {
                 "frozen-quote",
                 "synthetic@chatroom",
                 "Reply",
-                crate::QuoteSendReference {
-                    message_id: Some(crate::message_id(&original).unwrap()),
-                    server_id: Some("8999".into()),
-                },
+                crate::QuoteSendReference::both(crate::message_id(&original).unwrap(), "8999"),
                 Some(mentions.clone()),
             )
             .await
@@ -5234,10 +5231,7 @@ pub(crate) mod tests {
                 "combined-original",
             )
             .unwrap();
-        let target = crate::QuoteSendReference {
-            message_id: Some(crate::message_id(&original).unwrap()),
-            server_id: Some("780".into()),
-        };
+        let target = crate::QuoteSendReference::both(crate::message_id(&original).unwrap(), "780");
         let mentions = crate::TextMentions {
             user_ids: vec!["member_a".into()],
             all: false,
@@ -5446,10 +5440,10 @@ pub(crate) mod tests {
                 "original-fixture",
             )
             .unwrap();
-        let target = crate::QuoteSendReference {
-            message_id: Some(crate::message_id(&original).unwrap()),
-            server_id: Some("18446744073709551610".into()),
-        };
+        let target = crate::QuoteSendReference::both(
+            crate::message_id(&original).unwrap(),
+            "18446744073709551610",
+        );
         let first = core
             .send_quoted_text("one", "quote-key", "peer", "Reply & <text>", target.clone())
             .await
@@ -5480,10 +5474,8 @@ pub(crate) mod tests {
                 "own-group-quote-source",
             )
             .unwrap();
-        let group_target = crate::QuoteSendReference {
-            message_id: Some(crate::message_id(&group_source).unwrap()),
-            server_id: Some("780".into()),
-        };
+        let group_target =
+            crate::QuoteSendReference::both(crate::message_id(&group_source).unwrap(), "780");
         let group_quote = core
             .resolve_quote(
                 "one",
@@ -5568,10 +5560,8 @@ pub(crate) mod tests {
                 "recall-quote-fixture",
             )
             .unwrap();
-        let recall_target = crate::QuoteSendReference {
-            message_id: Some(crate::message_id(&recall_source).unwrap()),
-            server_id: Some("789".into()),
-        };
+        let recall_target =
+            crate::QuoteSendReference::both(crate::message_id(&recall_source).unwrap(), "789");
         let canceled = core
             .send_quoted_text(
                 "one",

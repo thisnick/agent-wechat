@@ -582,6 +582,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::INVALID_PAT_REQUEST, 400, "invalid_pat_request"),
     (codes::INVALID_PIN_RECEIPT, 400, "invalid_request"),
     (
+        codes::INVALID_QUOTE_PARTIAL_TEXT,
+        400,
+        "invalid_quote_partial_text",
+    ),
+    (
         codes::INVALID_QUOTE_REFERENCE,
         400,
         "invalid_quote_reference",

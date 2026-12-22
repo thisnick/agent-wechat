@@ -572,6 +572,7 @@
     "wechatSignQrCode": "WeChat sign-in QR code",
     "wechatSignedOutSignAgain": "WeChat signed out. Sign in again.",
     "firstMediaCarriesReply": "Only the first item carries the reply.",
+    "writeTextPartialQuoteVoice": "Voice notes can’t carry a partial-text quote. Write text or clear the excerpt.",
     "writeTextQuotedReplyContactCard": "Write text for the reply. Contact cards send as separate messages.",
     "writeTextQuotedReplyFiles": "Write text for the quoted reply. Files send as separate messages.",
     "writeTextQuotedReplyNonMedia": "Write text for the reply. Files can’t carry a reply and send as separate messages.",
@@ -706,6 +707,7 @@
     "moreMessageActions": "More message actions",
     "openPhoto": "Open photo",
     "openVideo": "Open video",
+    "quoteSelection": "Quote",
     "recall": "Recall",
     "recallMessage": "Recall this message?",
     "recalling": "Recalling…",
@@ -850,9 +852,11 @@
     "voiceMessageUnavailable": "Voice message unavailable"
   },
   "quotedReply": {
+    "excerpt": "Excerpt",
     "findingMessage": "Finding message…",
     "goQuotedMessage": "Go to quoted message",
     "messageIsnTChatS": "Message isn’t in this chat’s history.",
+    "quotedExcerpt": "Quoted excerpt",
     "quotedMessage": "Quoted message",
     "you": "You"
   },
@@ -866,6 +870,10 @@
     "chooseDistinctContactsGroupCreation": "Choose distinct contacts; group creation needs at least two.",
     "chooseMentionedMembersAgain": "Choose the mentioned members again.",
     "contentMessageCannotQuoted": "The content of that message cannot be quoted.",
+    "invalidQuotePartialText": "Choose a shorter non-empty excerpt from the message to quote.",
+    "quotePartialTextAmbiguous": "That excerpt appears more than once in the message. Select it again.",
+    "quotePartialTextNotFound": "That excerpt isn’t in the quoted message. Select it again.",
+    "quotePartialTextUnsupported": "Partial-text quoting isn’t supported for that message type.",
     "conversationChangedRefreshTryAgain": "The conversation changed. Refresh it and try again.",
     "couldnTClearUnreadStatus": "Couldn’t clear unread status. {{name}}",
     "couldnTReachAgentWechat": "Couldn't reach the agent-wechat hub. Check the connection and try again.",

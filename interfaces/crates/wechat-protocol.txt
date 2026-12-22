@@ -1882,6 +1882,11 @@ field wechat_protocol::protobuf::Value::Fixed64::0 | [u8; 8] | -
 field wechat_protocol::protobuf::Value::Varint::0 | u64 | -
 field wechat_protocol::push::Notification::command | u32 | MISSING DOC
 field wechat_protocol::push::Notification::selector | u32 | MISSING DOC
+field wechat_protocol::quote_send::PartialQuoteText::end | char | Last Unicode scalar value of the selected excerpt.
+field wechat_protocol::quote_send::PartialQuoteText::end_index | u32 | Zero-based occurrence index of `end` at the end of the selected excerpt.
+field wechat_protocol::quote_send::PartialQuoteText::quote_md5 | alloc::string::String | Lowercase 32-character hexadecimal MD5 digest of the UTF-8 bytes of the selected excerpt.
+field wechat_protocol::quote_send::PartialQuoteText::start | char | First Unicode scalar value of the selected excerpt.
+field wechat_protocol::quote_send::PartialQuoteText::start_index | u32 | Zero-based count of occurrences of `start` before the selected excerpt.
 field wechat_protocol::quote_send::QuoteReference::chat_user | alloc::string::String | MISSING DOC
 field wechat_protocol::quote_send::QuoteReference::content | alloc::string::String | MISSING DOC
 field wechat_protocol::quote_send::QuoteReference::created_at | u32 | MISSING DOC
@@ -1889,7 +1894,13 @@ field wechat_protocol::quote_send::QuoteReference::display_name | alloc::string:
 field wechat_protocol::quote_send::QuoteReference::from_user | alloc::string::String | MISSING DOC
 field wechat_protocol::quote_send::QuoteReference::message_type | i32 | MISSING DOC
 field wechat_protocol::quote_send::QuoteReference::msg_source | core::option::Option<alloc::string::String> | MISSING DOC
+field wechat_protocol::quote_send::QuoteReference::partial_text | core::option::Option<wechat_protocol::partial_quote::PartialQuoteText> | Optional verified partial-text selection within the quoted message.
 field wechat_protocol::quote_send::QuoteReference::server_id | alloc::string::String | MISSING DOC
+field wechat_protocol::quote_send::ResolvedPartialQuote::end_byte | usize | Exclusive UTF-8 byte end offset of `text` within the quoted message.
+field wechat_protocol::quote_send::ResolvedPartialQuote::start_byte | usize | Inclusive UTF-8 byte start offset of `text` within the quoted message.
+field wechat_protocol::quote_send::ResolvedPartialQuote::text | &'a str | Exact verified substring within the quoted message text.
+field wechat_protocol::quote_send::ResolvedPartialQuote::truncated_after | bool | True when the quoted message has text after this excerpt.
+field wechat_protocol::quote_send::ResolvedPartialQuote::truncated_before | bool | True when the quoted message has text before this excerpt.
 field wechat_protocol::read_control::RemoteMomentFeedRead::up_to | u32 | Read-through cutoff in Unix seconds selected from `<arg>`, or the outer `AddMessage.created_at` when `<arg>` is empty or holds no positive timestamp in `1..=0x7fff_fffe`.
 field wechat_protocol::read_control::RemoteMomentNoticesRead::up_to | core::option::Option<u32> | Read-through cutoff in Unix seconds from `<arg>`, or `None` when `<arg>` is empty or `0` (meaning mark all unread notices read).
 field wechat_protocol::read_control::RemoteThreadRead::thread | alloc::string::String | Peer or group username of the conversation.
@@ -2893,11 +2904,13 @@ fn wechat_protocol::media_send::MediaGroup::new | fn(id: uuid::Uuid, count: u32)
 fn wechat_protocol::media_send::MediaGroup::with_media_expire_at | fn(self, unix_seconds: u32) -> Self | The same set with `<media_expire_at>`, a Unix time in seconds. The official client sets it on every item of a set to 14 days after sending. Zero leaves it out, as the official client does.
 fn wechat_protocol::media_send::MediaQuote::created_at | fn(&self) -> u32 | The quoted message's creation time, in Unix seconds.
 fn wechat_protocol::media_send::MediaQuote::new | fn(server_id: u64, created_at: u32) -> anyhow::Result<Self> | Reference the saved message with `server_id` and creation time `created_at` in Unix seconds. Both values must be nonzero, and `created_at` must fit in a positive 32-bit signed timestamp.
+fn wechat_protocol::media_send::MediaQuote::partial_text | fn(&self) -> core::option::Option<&wechat_protocol::partial_quote::PartialQuoteText> | Optional verified partial-text selection carried by a photo, video, or sticker reply.
 fn wechat_protocol::media_send::MediaQuote::server_id | fn(&self) -> u64 | The quoted message's server message ID.
+fn wechat_protocol::media_send::MediaQuote::with_partial_text | fn(self, partial: wechat_protocol::partial_quote::PartialQuoteText) -> anyhow::Result<Self> | Attach a verified partial-text selection for photo, video, or sticker replies.
 fn wechat_protocol::media_send::MediaSendOptions::ext_common_info_xml | fn(&self) -> core::option::Option<alloc::string::String> | Combined `<extcommoninfo>` XML element for the attached metadata, or `None` when empty.
 fn wechat_protocol::media_send::MediaSendOptions::group | fn(&self) -> core::option::Option<wechat_protocol::media_send::group::MediaGroup> | The set metadata, when attached.
 fn wechat_protocol::media_send::MediaSendOptions::new | fn() -> Self | Empty options for an ordinary photo or video without a set or reply reference.
-fn wechat_protocol::media_send::MediaSendOptions::quote | fn(&self) -> core::option::Option<wechat_protocol::media_send::quote::MediaQuote> | The reply reference, when attached.
+fn wechat_protocol::media_send::MediaSendOptions::quote | fn(&self) -> core::option::Option<&wechat_protocol::media_send::quote::MediaQuote> | The reply reference, when attached.
 fn wechat_protocol::media_send::MediaSendOptions::with_group | fn(self, group: wechat_protocol::media_send::group::MediaGroup) -> Self | Attach the photo or video to a set of photos and videos.
 fn wechat_protocol::media_send::MediaSendOptions::with_quote | fn(self, quote: wechat_protocol::media_send::quote::MediaQuote) -> Self | Mark the photo or video as a reply to an earlier message.
 fn wechat_protocol::media_send::VoiceUpload::accept_reply | fn(&mut self, input: &[u8]) -> anyhow::Result<core::option::Option<wechat_protocol::media_send::MediaSendResult>> | Apply the reply for the request built last. Returns the note's result after the final range, or `None` when the next range must be sent. A rejection after an earlier range was accepted needs review, because the server already holds part of the note under this client message ID.
@@ -3079,6 +3092,10 @@ fn wechat_protocol::push::Notification::is_openim_sync_notice | fn(&self) -> boo
 fn wechat_protocol::push::Notification::is_typing_ticket_notice | fn(&self) -> bool | True for a [`TYPING_TICKET_NOTICE`]: refresh typing tickets via CGI 17849 (`bypinfosynctypingcontactticket`) with scene 3.
 fn wechat_protocol::push::Notification::requests_message_sync | fn(&self) -> bool | True for a sync notice (command 24) whose selector asks for message work: bit 1, 2 or 4.
 fn wechat_protocol::push::Notification::requests_moments_sync | fn(&self) -> bool | True for a sync notice (command 24) whose selector has the Moments sync bit, [`SYNC_SELECTOR`](crate::moments::SYNC_SELECTOR).
+fn wechat_protocol::quote_send::PartialQuoteText::from_byte_range | fn(full_text: &str, start_byte: usize, end_byte: usize) -> anyhow::Result<Self> | Compute `<partialtext>` metadata for a non-empty proper byte range inside `full_text`.
+fn wechat_protocol::quote_send::PartialQuoteText::parse_xml | fn(xml: &str) -> core::option::Option<Self> | Parse a `<partialtext>...</partialtext>` XML fragment, returning `None` if malformed or incomplete.
+fn wechat_protocol::quote_send::PartialQuoteText::resolve | fn<'a>(&self, full_text: &'a str) -> core::option::Option<wechat_protocol::partial_quote::ResolvedPartialQuote<'a>> | Verify and resolve this partial selection against `full_text`. Returns `None` if indices are out of range, inverted, or the UTF-8 MD5 does not match.
+fn wechat_protocol::quote_send::PartialQuoteText::validate | fn(&self) -> anyhow::Result<()> | Validate that boundary characters and MD5 format conform to WeChat's `<partialtext>` rules.
 fn wechat_protocol::quote_send::QuoteReference::validate | fn(&self) -> anyhow::Result<()> | MISSING DOC
 fn wechat_protocol::quote_send::quote_send_request | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, created_at: u32, content: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit the persisted quote XML with the reply subtype in AppMsg.Type. Reference MsgSource inside the XML is separate from outgoing MsgSource.
 fn wechat_protocol::quote_send::quote_send_request_with_source | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, created_at: u32, content: &str, source: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Outgoing source belongs to this reply; embedded reference source stays in XML.
@@ -3510,7 +3527,9 @@ impl core::clone::Clone for wechat_protocol::payments::TransferState | impl | -
 impl core::clone::Clone for wechat_protocol::protobuf::Field | impl | -
 impl core::clone::Clone for wechat_protocol::protobuf::Value | impl | -
 impl core::clone::Clone for wechat_protocol::push::Notification | impl | -
+impl core::clone::Clone for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::clone::Clone for wechat_protocol::quote_send::QuoteReference | impl | -
+impl core::clone::Clone for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
 impl core::clone::Clone for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::clone::Clone for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::clone::Clone for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -3790,7 +3809,9 @@ impl core::cmp::Eq for wechat_protocol::payments::TransferState | impl | -
 impl core::cmp::Eq for wechat_protocol::protobuf::Field | impl | -
 impl core::cmp::Eq for wechat_protocol::protobuf::Value | impl | -
 impl core::cmp::Eq for wechat_protocol::push::Notification | impl | -
+impl core::cmp::Eq for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::cmp::Eq for wechat_protocol::quote_send::QuoteReference | impl | -
+impl core::cmp::Eq for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -4050,7 +4071,9 @@ impl core::cmp::PartialEq for wechat_protocol::payments::TransferState | impl | 
 impl core::cmp::PartialEq for wechat_protocol::protobuf::Field | impl | -
 impl core::cmp::PartialEq for wechat_protocol::protobuf::Value | impl | -
 impl core::cmp::PartialEq for wechat_protocol::push::Notification | impl | -
+impl core::cmp::PartialEq for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::cmp::PartialEq for wechat_protocol::quote_send::QuoteReference | impl | -
+impl core::cmp::PartialEq for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -4432,7 +4455,9 @@ impl core::fmt::Debug for wechat_protocol::payments::TransferQuery | impl | -
 impl core::fmt::Debug for wechat_protocol::payments::TransferRef | impl | -
 impl core::fmt::Debug for wechat_protocol::payments::TransferState | impl | -
 impl core::fmt::Debug for wechat_protocol::push::Notification | impl | -
+impl core::fmt::Debug for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::fmt::Debug for wechat_protocol::quote_send::QuoteReference | impl | -
+impl core::fmt::Debug for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -4517,6 +4542,7 @@ impl core::hash::Hash for wechat_protocol::favorites::FavoriteTagOperation | imp
 impl core::hash::Hash for wechat_protocol::media_send::MediaGroup | impl | -
 impl core::hash::Hash for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::hash::Hash for wechat_protocol::media_send::MediaSendOptions | impl | -
+impl core::hash::Hash for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::hash::Hash for wechat_protocol::typing::TypingStatus | impl | -
 impl core::marker::Copy for wechat_protocol::AccountInterrupted | impl | -
 impl core::marker::Copy for wechat_protocol::AccountLifecycle | impl | -
@@ -4577,8 +4603,6 @@ impl core::marker::Copy for wechat_protocol::media::MediaQuality | impl | -
 impl core::marker::Copy for wechat_protocol::media::SourceEvidence | impl | -
 impl core::marker::Copy for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::marker::Copy for wechat_protocol::media_send::MediaGroup | impl | -
-impl core::marker::Copy for wechat_protocol::media_send::MediaQuote | impl | -
-impl core::marker::Copy for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::marker::Copy for wechat_protocol::moments::CommentKind | impl | -
 impl core::marker::Copy for wechat_protocol::moments::ObjectOp | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsActionKind | impl | -
@@ -4830,7 +4854,9 @@ impl core::marker::StructuralPartialEq for wechat_protocol::payments::TransferSt
 impl core::marker::StructuralPartialEq for wechat_protocol::protobuf::Field | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::protobuf::Value | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::push::Notification | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::quote_send::QuoteReference | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -5035,6 +5061,7 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::own_profile::OwnQrCod
 impl serde_core::de::Deserialize<'de> for wechat_protocol::own_profile::UploadedAvatar | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::payments::TransferAction | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::payments::TransferRef | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::quote_send::PartialQuoteText | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::quote_send::QuoteReference | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::HongBaoResult | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacketBase | impl<'de> | -
@@ -5223,6 +5250,7 @@ impl serde_core::ser::Serialize for wechat_protocol::own_profile::OwnQrCodeStyle
 impl serde_core::ser::Serialize for wechat_protocol::own_profile::UploadedAvatar | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::payments::TransferAction | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::payments::TransferRef | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::quote_send::QuoteReference | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::red_packets::HongBaoResult | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketBase | impl | -
@@ -5616,7 +5644,9 @@ struct wechat_protocol::payments::TransferQuery | struct { public fields } | Rep
 struct wechat_protocol::payments::TransferRef | struct { public fields } | A received transfer, as its message's `<wcpayinfo>` names it.
 struct wechat_protocol::protobuf::Field | struct { public fields } | MISSING DOC
 struct wechat_protocol::push::Notification | struct { public fields } | MISSING DOC
+struct wechat_protocol::quote_send::PartialQuoteText | struct { public fields } | Verified partial-text selection metadata carried inside `<refermsg><partialtext>`.
 struct wechat_protocol::quote_send::QuoteReference | struct { public fields } | A reference to the immediate selected message. App messages retain raw type 49 here; their application subtype belongs in their serialized content.
+struct wechat_protocol::quote_send::ResolvedPartialQuote | struct<'a> { public fields } | Verified excerpt resolved from a [`PartialQuoteText`] against the quoted message's full text.
 struct wechat_protocol::read_control::RemoteMomentFeedRead | struct { public fields } | Cross-device Moments feed read notification (`AddMsg` type 51, opcode 9, function `MomentsTimelineStatus`).
 struct wechat_protocol::read_control::RemoteMomentNoticesRead | struct { public fields } | Cross-device Moments notice read notification (`AddMsg` type 51, opcode 7, function `MomentsUnreadMsgStatus`).
 struct wechat_protocol::read_control::RemoteThreadRead | struct { public fields } | A conversation another device of this account marked read.

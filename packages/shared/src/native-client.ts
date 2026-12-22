@@ -16,15 +16,39 @@ import type {
   TransferActionResult,
   TextMentions,
 } from "./native.generated.js";
+const utf8Encoder = new TextEncoder();
+
+function isValidQuotePartialSelection(value: unknown): value is QuotePartialSelection {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const partial = value as Record<string, unknown>;
+  if (Object.keys(partial).some((key) => key !== "text" && key !== "occurrence")) return false;
+  if (
+    typeof partial.text !== "string" ||
+    !partial.text ||
+    utf8Encoder.encode(partial.text).length > 16384 ||
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ufffe\uffff]/.test(partial.text)
+  ) {
+    return false;
+  }
+  if (
+    partial.occurrence !== undefined &&
+    (typeof partial.occurrence !== "number" || !Number.isInteger(partial.occurrence) || partial.occurrence < 0 || partial.occurrence > 0xffffffff)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function isValidQuoteSendReference(quote: unknown): quote is QuoteSendReference {
   if (!quote || typeof quote !== "object" || Array.isArray(quote)) return false;
   const ref = quote as Record<string, unknown>;
-  if (Object.keys(ref).some((key) => key !== "messageId" && key !== "serverId")) return false;
+  if (Object.keys(ref).some((key) => key !== "messageId" && key !== "serverId" && key !== "partial")) return false;
   const hasMessageId = ref.messageId !== undefined;
   const hasServerId = ref.serverId !== undefined;
   if (!hasMessageId && !hasServerId) return false;
   if (hasMessageId && (typeof ref.messageId !== "string" || !ref.messageId || ref.messageId.length > 8192)) return false;
   if (hasServerId && (typeof ref.serverId !== "string" || !/^[1-9]\d{0,19}$/.test(ref.serverId) || BigInt(ref.serverId) > 18446744073709551615n)) return false;
+  if (ref.partial !== undefined && !isValidQuotePartialSelection(ref.partial)) return false;
   return true;
 }
 
@@ -65,6 +89,7 @@ import type {
   OfficialProfileSelection,
   OwnedMediaSource,
   QrRefresh,
+  QuotePartialSelection,
   QuoteSendReference,
   ShareSendRequest,
 } from "./native.generated.js";

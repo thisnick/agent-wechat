@@ -168,6 +168,7 @@ mod quote_hash_tests {
         let both = crate::QuoteSendReference {
             message_id: Some("msg_1".into()),
             server_id: Some("101".into()),
+            partial: None,
         };
         let legacy = LegacyQuoteRef {
             message_id: "msg_1".into(),
@@ -218,10 +219,12 @@ mod quote_hash_tests {
         let msg_only = crate::QuoteSendReference {
             message_id: Some("msg_1".into()),
             server_id: None,
+            partial: None,
         };
         let srv_only = crate::QuoteSendReference {
             message_id: None,
             server_id: Some("101".into()),
+            partial: None,
         };
         let msg_hash = payload.request_hash(Some(&msg_only), None).unwrap();
         let srv_hash = payload.request_hash(Some(&srv_only), None).unwrap();

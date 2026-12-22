@@ -4,6 +4,8 @@ use crate::{protobuf as p, wire::base_request, xml::XmlWriter, AccountState};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
+pub use crate::partial_quote::{PartialQuoteText, ResolvedPartialQuote};
+
 pub const MAX_QUOTE_CONTENT_BYTES: usize = 128 * 1024;
 pub const MAX_QUOTE_XML_BYTES: usize = 256 * 1024;
 
@@ -20,6 +22,9 @@ pub struct QuoteReference {
     pub content: String,
     pub created_at: u32,
     pub msg_source: Option<String>,
+    /// Optional verified partial-text selection within the quoted message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial_text: Option<PartialQuoteText>,
 }
 
 fn valid_text(value: &str, max: usize, empty: bool) -> bool {
@@ -57,6 +62,9 @@ impl QuoteReference {
                 )),
             "invalid_quote_reference"
         );
+        if let Some(partial) = &self.partial_text {
+            partial.validate()?;
+        }
         Ok(())
     }
 }
@@ -98,6 +106,9 @@ pub fn quote_xml(sender: &str, text: &str, reference: &QuoteReference) -> Result
                 .filter(|value| !value.is_empty())
             {
                 w.text_element("msgsource", source);
+            }
+            if let Some(partial) = &reference.partial_text {
+                partial.write_xml(w);
             }
         });
     });
@@ -183,6 +194,7 @@ mod tests {
                 .into(),
             created_at: 1234566,
             msg_source: Some("<msgsource><flag>1</flag></msgsource>".into()),
+            partial_text: None,
         }
     }
 
@@ -361,5 +373,28 @@ mod tests {
             &"x".repeat(MAX_QUOTE_XML_BYTES + 1)
         )
         .is_err());
+    }
+
+    #[test]
+    fn quote_xml_emits_partialtext_with_cdata_boundaries() {
+        let mut selected = reference();
+        selected.message_type = 1;
+        selected.content = "Meet Tuesday at 3pm or Tuesday at 5pm".into();
+        selected.msg_source = None;
+        let start = selected.content.rfind("Tuesday").unwrap();
+        let partial = PartialQuoteText::from_byte_range(
+            &selected.content,
+            start,
+            start + "Tuesday at 5pm".len(),
+        )
+        .unwrap();
+        selected.partial_text = Some(partial.clone());
+        let xml = quote_xml("synthetic-user", "5pm works", &selected).unwrap();
+        assert!(xml.contains("<partialtext><start><![CDATA[T]]></start><end><![CDATA[m]]></end>"));
+        assert!(xml.contains("<startindex>1</startindex><endindex>1</endindex>"));
+        assert!(xml.contains(&format!(
+            "<quotemd5>{}</quotemd5></partialtext></refermsg>",
+            partial.quote_md5
+        )));
     }
 }

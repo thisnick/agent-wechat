@@ -54,16 +54,17 @@ impl Output {
     /// One message. A chat history's items print as a tree with their item IDs instead of as
     /// nested fields, and a Group Note's entries as a numbered list under its fields.
     pub(crate) fn message(self, value: &Value) -> Result<()> {
-        if let Some(text) = (!self.json).then(|| group_note_details(value)).flatten() {
+        if self.json {
+            return self.print(value);
+        }
+        let formatted = format_partial_quote_for_human(value);
+        let value = formatted.as_ref().unwrap_or(value);
+        if let Some(text) = group_note_details(value) {
             super::outcome::record(value);
             print!("{text}");
             return Ok(());
         }
-        let Some(tree) = value
-            .get("chatHistory")
-            .filter(|_| !self.json)
-            .and_then(chat_history_tree)
-        else {
+        let Some(tree) = value.get("chatHistory").and_then(chat_history_tree) else {
             return self.print(value);
         };
         super::outcome::record(value);
@@ -483,6 +484,33 @@ fn shortened(text: &str, limit: usize) -> String {
     preview
 }
 
+/// Replace `quote.partial` with a compact human-readable `excerpt` field carrying `…`
+/// truncation markers while leaving JSON output untouched.
+fn format_partial_quote_for_human(value: &Value) -> Option<Value> {
+    let partial = value.get("quote")?.get("partial")?;
+    let text = partial.get("text")?.as_str()?;
+    let before = partial
+        .get("truncatedBefore")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let after = partial
+        .get("truncatedAfter")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let excerpt = format!(
+        "{}{}{}",
+        if before { "…" } else { "" },
+        text,
+        if after { "…" } else { "" }
+    );
+    let mut cloned = value.clone();
+    if let Some(quote) = cloned.get_mut("quote").and_then(Value::as_object_mut) {
+        quote.remove("partial");
+        quote.insert("excerpt".into(), Value::String(excerpt));
+    }
+    Some(cloned)
+}
+
 fn padded(text: &str, width: usize) -> String {
     format!("{text}{}", " ".repeat(width - text.width()))
 }
@@ -689,5 +717,40 @@ mod tests {
         // A kind this build does not know falls back to the generic printout.
         let newer = serde_json::json!({"truncated":false,"items":[{"id":"0","kind":"hologram"}]});
         assert!(chat_history_tree(&newer).is_none());
+    }
+
+    #[test]
+    fn partial_quote_details_format_excerpt_with_ellipsis_markers() {
+        let mid = serde_json::json!({
+            "id": "m2",
+            "body": "Works for me",
+            "quote": {
+                "serverId": "101",
+                "partial": {
+                    "text": "Tuesday at 5pm",
+                    "truncatedBefore": true,
+                    "truncatedAfter": true
+                }
+            }
+        });
+        let formatted = format_partial_quote_for_human(&mid).unwrap();
+        let text = details(&formatted);
+        assert!(text.contains("Excerpt: …Tuesday at 5pm…\n"), "{text}");
+        assert!(!text.contains("Partial:"), "{text}");
+
+        let prefix = serde_json::json!({
+            "quote": {
+                "partial": {
+                    "text": "Hello",
+                    "truncatedBefore": false,
+                    "truncatedAfter": true
+                }
+            }
+        });
+        let prefix_text = details(&format_partial_quote_for_human(&prefix).unwrap());
+        assert!(prefix_text.contains("Excerpt: Hello…\n"), "{prefix_text}");
+
+        let whole = serde_json::json!({"id": "m1", "quote": {"serverId": "101"}});
+        assert!(format_partial_quote_for_human(&whole).is_none());
     }
 }

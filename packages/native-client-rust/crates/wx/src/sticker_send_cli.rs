@@ -2,6 +2,11 @@
 use super::*;
 
 #[derive(clap::Args)]
+#[command(group(
+    clap::ArgGroup::new("quote_target")
+        .args(["quote_message_id", "quote_server_id"])
+        .multiple(true)
+))]
 pub struct StickerSendArgs {
     /// Stable sticker content identity.
     pub id: String,
@@ -18,14 +23,23 @@ pub struct StickerSendArgs {
     /// cross-check.
     #[arg(long)]
     pub quote_server_id: Option<String>,
+    /// Exact substring of the quoted message to quote partially.
+    #[arg(long, value_name = "TEXT", requires = "quote_target")]
+    pub quote_text: Option<String>,
+    /// 1-based occurrence number of --quote-text when it appears more than once in the quoted
+    /// message.
+    #[arg(long, value_name = "N", requires = "quote_text", value_parser = clap::value_parser!(u32).range(1..))]
+    pub quote_occurrence: Option<u32>,
     #[command(flatten)]
     pub job: StickerJobOptions,
 }
 
 fn sticker_send_body(args: &StickerSendArgs) -> Result<Value> {
-    let quote = client_actions::parse_quote_reference(
+    let quote = client_actions::parse_quote_reference_with_partial(
         args.quote_message_id.clone(),
         args.quote_server_id.clone(),
+        args.quote_text.clone(),
+        args.quote_occurrence,
     )?;
     let source = if let Some(pack) = &args.pack {
         json!({"kind":"pack","packId":pack,"stickerId":args.id})
@@ -143,5 +157,34 @@ mod tests {
         ])
         .unwrap();
         assert!(sticker_send_body(&bad_srv).is_err());
+
+        let partial = parse(&[
+            "0123456789abcdef0123456789abcdef",
+            "--to",
+            "peer",
+            "--quote-message-id",
+            "msg_1",
+            "--quote-text",
+            "Tuesday",
+            "--quote-occurrence",
+            "2",
+        ])
+        .unwrap();
+        let partial_body = sticker_send_body(&partial).unwrap();
+        assert_eq!(
+            partial_body["quote"],
+            json!({
+                "messageId": "msg_1",
+                "partial": {"text": "Tuesday", "occurrence": 1}
+            })
+        );
+        assert!(parse(&[
+            "0123456789abcdef0123456789abcdef",
+            "--to",
+            "peer",
+            "--quote-text",
+            "Tuesday",
+        ])
+        .is_err());
     }
 }

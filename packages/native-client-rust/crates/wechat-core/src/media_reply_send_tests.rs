@@ -451,6 +451,7 @@ fn seed_message_with_source(
     QuoteSendReference {
         message_id: Some(crate::message_id(&projected.source_id).unwrap()),
         server_id: Some(server_id.into()),
+        partial: None,
     }
 }
 
@@ -606,7 +607,7 @@ async fn photo_and_video_replies_submit_media_quote_and_project_official_xml() {
         .unwrap();
     assert_quote_only_in_plan(&core, &video_job.id);
     let mut plan = tests::saved_plan(&core, &video_job.id);
-    assert_eq!(plan.media_quote, Some(expected_quote));
+    assert_eq!(plan.media_quote.as_ref(), Some(&expected_quote));
     plan.prepared_video_source_id = Some(video_src.id);
     core.save_send_plan("one", &video_job.id, &plan).unwrap();
     drop(guard);
@@ -626,11 +627,11 @@ async fn photo_and_video_replies_submit_media_quote_and_project_official_xml() {
     assert_eq!(submissions[0].kind, "image");
     assert_eq!(submissions[0].destination, PEER);
     assert_eq!(submissions[0].group, None);
-    assert_eq!(submissions[0].quote, Some(expected_quote));
+    assert_eq!(submissions[0].quote.as_ref(), Some(&expected_quote));
     assert_eq!(submissions[1].kind, "video");
     assert_eq!(submissions[1].destination, PEER);
     assert_eq!(submissions[1].group, None);
-    assert_eq!(submissions[1].quote, Some(expected_quote));
+    assert_eq!(submissions[1].quote.as_ref(), Some(&expected_quote));
 }
 
 #[tokio::test]
@@ -729,12 +730,15 @@ async fn media_batch_attaches_quote_only_to_first_item_and_combines_with_media_g
     let submissions = upstream.submissions.lock().unwrap();
     assert_eq!(submissions.len(), 5);
     assert_eq!(
-        (submissions[0].group, submissions[0].quote),
-        (None, Some(expected_quote))
+        (submissions[0].group, submissions[0].quote.as_ref()),
+        (None, Some(&expected_quote))
     );
-    assert_eq!((submissions[1].group, submissions[1].quote), (None, None));
+    assert_eq!(
+        (submissions[1].group, submissions[1].quote.as_ref()),
+        (None, None)
+    );
     assert!(submissions[2].group.is_some());
-    assert_eq!(submissions[2].quote, Some(expected_quote));
+    assert_eq!(submissions[2].quote.as_ref(), Some(&expected_quote));
     assert!(submissions[3].group.is_some());
     assert_eq!(submissions[3].quote, None);
     assert!(submissions[4].group.is_some());
@@ -831,7 +835,7 @@ async fn sticker_reply_carries_quote_on_every_longlink_chunk_and_in_projected_xm
                     recorded_for_thread.lock().unwrap().push((
                         chunk.probe,
                         chunk.offset,
-                        chunk.quote,
+                        chunk.quote.clone(),
                     ));
                     let next_offset = if chunk.probe { 0 } else { gif_len };
                     let server_id = if chunk.probe {
@@ -881,8 +885,8 @@ async fn sticker_reply_carries_quote_on_every_longlink_chunk_and_in_projected_xm
     assert_eq!(done.state, "available", "{done:?}");
     let chunks = recorded_chunks.lock().unwrap();
     assert_eq!(chunks.len(), 2);
-    assert_eq!(chunks[0], (true, 0, Some(expected_quote)));
-    assert_eq!(chunks[1], (false, 0, Some(expected_quote)));
+    assert_eq!(chunks[0], (true, 0, Some(expected_quote.clone())));
+    assert_eq!(chunks[1], (false, 0, Some(expected_quote.clone())));
 
     let message_id = done.result["messageId"].as_str().unwrap();
     let (msg_type, xml) = profile_message_xml(&core, message_id);
@@ -1107,6 +1111,7 @@ async fn media_reply_refuses_unsupported_kinds_and_invalid_or_recalled_targets()
         QuoteSendReference {
             message_id: target.message_id.clone(),
             server_id: Some("0".into()),
+            partial: None,
         },
     );
     assert!(codes::INVALID_QUOTE_REFERENCE.is_in(&err), "{err:#}");
@@ -1117,6 +1122,7 @@ async fn media_reply_refuses_unsupported_kinds_and_invalid_or_recalled_targets()
         QuoteSendReference {
             message_id: target.message_id.clone(),
             server_id: Some("9999999999999999999".into()),
+            partial: None,
         },
     );
     assert!(codes::QUOTE_TARGET_MISMATCH.is_in(&err), "{err:#}");
@@ -1137,6 +1143,7 @@ async fn media_reply_refuses_unsupported_kinds_and_invalid_or_recalled_targets()
         QuoteSendReference {
             message_id: Some(missing_id),
             server_id: Some(QUOTED_SERVER_ID.into()),
+            partial: None,
         },
     );
     assert!(codes::QUOTE_TARGET_UNAVAILABLE.is_in(&err), "{err:#}");
@@ -1293,7 +1300,10 @@ async fn uncached_saved_sticker_reply_downloads_stages_quote_and_projects_xml() 
             mailbox
                 .run(|chunk| {
                     handled += 1;
-                    recorded_for_thread.lock().unwrap().push(chunk.quote);
+                    recorded_for_thread
+                        .lock()
+                        .unwrap()
+                        .push(chunk.quote.clone());
                     let next_offset = if chunk.probe { 0 } else { gif_len };
                     let server_id = if chunk.probe {
                         0
@@ -1341,7 +1351,7 @@ async fn uncached_saved_sticker_reply_downloads_stages_quote_and_projects_xml() 
     assert_eq!(upstream.public_http_calls.load(Ordering::SeqCst), 1);
     assert_eq!(
         *recorded.lock().unwrap(),
-        vec![Some(expected_quote), Some(expected_quote)]
+        vec![Some(expected_quote.clone()), Some(expected_quote)]
     );
     let (_, xml) = profile_message_xml(&core, done.result["messageId"].as_str().unwrap());
     assert!(
@@ -1471,6 +1481,8 @@ async fn media_reply_refuses_announcement_and_invalid_create_time() {
     assert!(codes::QUOTE_CONTENT_UNAVAILABLE.is_in(&err), "{err:#}");
 }
 
+#[path = "media_partial_quote_tests.rs"]
+mod partial_quote_tests;
 #[path = "quote_reference_tests.rs"]
 mod quote_reference_tests;
 #[path = "media_voice_reply_tests.rs"]

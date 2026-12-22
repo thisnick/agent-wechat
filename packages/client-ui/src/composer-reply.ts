@@ -5,6 +5,7 @@ import { t } from "./i18n.ts";
 import type { PendingMediaQuote } from "./media-outbox.ts";
 import type { MentionToken } from "./mentions.ts";
 import { pendingQuotePreview } from "./quote-preview.ts";
+import { buildQuoteSendReference, sameQuoteSendReference, type ReplyDraft } from "./selection-quote.ts";
 
 export type ComposerQuoteCarrier = "none" | "text" | "media" | "sticker";
 
@@ -36,6 +37,10 @@ export function canQuoteMediaCapability(capabilities: Record<string, unknown>): 
   return capabilities.quotedMediaSend === true;
 }
 
+export function canQuotePartialTextCapability(capabilities: Record<string, unknown>): boolean {
+  return capabilities.quotedPartialTextSend === true;
+}
+
 /**
  * Returns a localized blocking message when a sticker draft already attempted submission on its
  * idempotency key with a different quote binding (including unquoted vs. quoted) than the composer
@@ -47,7 +52,7 @@ export function stickerAttemptQuoteMismatch(draft: StickerAttemptBinding | undef
   if (bound === null) {
     return intendedQuote ? t("stickers.boundUnquotedMismatch") : null;
   }
-  if (intendedQuote && bound.messageId === intendedQuote.messageId && bound.serverId === intendedQuote.serverId) {
+  if (intendedQuote && sameQuoteSendReference(bound, intendedQuote)) {
     return null;
   }
   return draft.attemptedQuoteLabel ? t("stickers.boundReplyMismatch", { target: draft.attemptedQuoteLabel }) : t("stickers.boundReplyMismatchFallback");
@@ -55,6 +60,7 @@ export function stickerAttemptQuoteMismatch(draft: StickerAttemptBinding | undef
 
 function baseComposerReplyPlan({
   hasReply,
+  hasPartialQuote,
   hasText,
   files,
   hasSticker,
@@ -63,6 +69,7 @@ function baseComposerReplyPlan({
   quotedMediaSend,
 }: {
   hasReply: boolean;
+  hasPartialQuote: boolean;
   hasText: boolean;
   files: readonly { kind: MediaKind }[];
   hasSticker: boolean;
@@ -75,12 +82,20 @@ function baseComposerReplyPlan({
     return quotedTextSend ? { carrier: "text", blocked: false, helpText: null } : { carrier: "none", blocked: true, helpText: null };
   }
   const hasFiles = files.some((item) => !isQuotableMediaAttachmentKind(item.kind));
+  const hasVoice = files.some((item) => item.kind === "voice");
   const hasQuotableMedia = files.length > 0 && !hasFiles;
   if (hasFiles) {
     return {
       carrier: "none",
       blocked: true,
       helpText: quotedMediaSend ? t("main.writeTextQuotedReplyNonMedia") : t("main.writeTextQuotedReplyFiles"),
+    };
+  }
+  if (hasPartialQuote && hasVoice) {
+    return {
+      carrier: "none",
+      blocked: true,
+      helpText: t("main.writeTextPartialQuoteVoice"),
     };
   }
   if (quotedMediaSend && hasSticker) {
@@ -110,14 +125,16 @@ function baseComposerReplyPlan({
  * and which composer help text (if any) to display.
  *
  * - With text, text carries the quote and attachments/stickers send separately.
- * - Without text, photos, videos, voice notes, or a staged sticker carry the quote when the hub
- *   advertises `quotedMediaSend`.
- * - Plain files and contact cards cannot carry a quote and still require text.
+ * - Without text, photos, videos, voice notes (whole-message only), or a staged sticker carry the
+ *   quote when the hub advertises `quotedMediaSend`.
+ * - Plain files, contact cards, and voice notes with a partial-text excerpt cannot carry the quote
+ *   and require text.
  * - If a staged sticker already attempted submission on its key with a different quote binding,
  *   sending is blocked until the composer matches or the user removes the sticker draft.
  */
 export function planComposerReply({
   hasReply,
+  hasPartialQuote = false,
   hasText,
   files,
   hasSticker,
@@ -128,6 +145,7 @@ export function planComposerReply({
   stickerAttempt,
 }: {
   hasReply: boolean;
+  hasPartialQuote?: boolean;
   hasText: boolean;
   files: readonly { kind: MediaKind }[];
   hasSticker: boolean;
@@ -137,7 +155,7 @@ export function planComposerReply({
   replyQuote?: QuoteSendReference;
   stickerAttempt?: StickerAttemptBinding;
 }): ComposerReplyPlan {
-  const base = baseComposerReplyPlan({ hasReply, hasText, files, hasSticker, hasContactCard, quotedTextSend, quotedMediaSend });
+  const base = baseComposerReplyPlan({ hasReply, hasPartialQuote, hasText, files, hasSticker, hasContactCard, quotedTextSend, quotedMediaSend });
   const intendedStickerQuote = base.carrier === "sticker" ? replyQuote : undefined;
   const stickerMismatch = hasSticker ? stickerAttemptQuoteMismatch(stickerAttempt, intendedStickerQuote) : null;
   if (stickerMismatch) {
@@ -153,18 +171,19 @@ export function replyTargetLabel(reply: NativeMessage | undefined, name: (id: st
 }
 
 /** Build the quote reference and local preview payload for a pending media reply. */
-export function buildMediaQuote(reply: NativeMessage | undefined, name: (id: string) => string): PendingMediaQuote | undefined {
-  if (!reply?.serverId) return undefined;
-  const quote: QuoteSendReference = { messageId: reply.id, serverId: reply.serverId };
-  const sender = replyTargetLabel(reply, name) ?? t("main.you");
-  return { quote, preview: pendingQuotePreview(reply, sender) };
+export function buildMediaQuote(reply: ReplyDraft | undefined, name: (id: string) => string): PendingMediaQuote | undefined {
+  if (!reply) return undefined;
+  const quote = buildQuoteSendReference(reply);
+  if (!quote) return undefined;
+  const sender = replyTargetLabel(reply.message, name) ?? t("main.you");
+  return { quote, preview: pendingQuotePreview(reply.message, sender, reply.partial) };
 }
 
 /** Remove a sent quote reference from persisted draft state if it still points to `messageId`. */
 export function clearCachedReplyQuote(cache: Pick<BrowserCache, "readState" | "writeState">, accountId: string, threadId: string, messageId: string): void {
   const saved = cache.readState<{
     text: string;
-    quote?: { messageId: string; serverId: string };
+    quote?: QuoteSendReference;
     mentionTokens?: MentionToken[];
   }>(accountId, threadId, "drafts");
   if (saved?.quote?.messageId !== messageId) return;
@@ -178,8 +197,8 @@ export function shouldResetStickerSendKey(error: unknown, hadJobId: boolean): bo
 }
 
 /** Remove `target` from `replies` only when it still points to `messageId`. */
-export function removeReplyDraftIfMatches(replies: Record<string, NativeMessage>, target: string, messageId: string): Record<string, NativeMessage> {
-  if (replies[target]?.id !== messageId) return replies;
+export function removeReplyDraftIfMatches(replies: Record<string, ReplyDraft>, target: string, messageId: string): Record<string, ReplyDraft> {
+  if (replies[target]?.message.id !== messageId) return replies;
   const updated = { ...replies };
   delete updated[target];
   return updated;

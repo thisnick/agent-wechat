@@ -1039,5 +1039,26 @@ mod summary_recall_tests {
             .get("embeddedSummary")
             .is_none());
         assert!(with_recalled_quote["quote"].get("embeddedText").is_none());
+
+        let partial = wechat_protocol::quote_send::PartialQuoteText::from_byte_range(
+            "secret lunch plan",
+            7,
+            12,
+        )
+        .unwrap();
+        let partial_quote = make_message(
+            "504",
+            49,
+            &format!(
+                "<msg><appmsg><type>57</type><title>Okay</title><refermsg><type>1</type><svrid>501</svrid><fromusr>peer</fromusr><content>secret lunch plan</content><partialtext><start><![CDATA[{}]]></start><end><![CDATA[{}]]></end><startindex>{}</startindex><endindex>{}</endindex><quotemd5>{}</quotemd5></partialtext></refermsg></appmsg></msg>",
+                partial.start, partial.end, partial.start_index, partial.end_index, partial.quote_md5
+            ),
+        );
+        let recalled_partial = core
+            .normalize_recalled("acct", partial_quote, Some("self"), &reader)
+            .unwrap();
+        assert_eq!(recalled_partial["quote"]["state"], "recalled");
+        assert!(recalled_partial["quote"].get("partial").is_none());
+        assert!(recalled_partial["quote"].get("embeddedText").is_none());
     }
 }

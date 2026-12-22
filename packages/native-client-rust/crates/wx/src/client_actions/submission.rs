@@ -1,10 +1,23 @@
 use super::*;
 
+#[cfg(test)]
 pub(crate) fn parse_quote_reference(
     message_id: Option<String>,
     server_id: Option<String>,
 ) -> Result<Option<wechat_core::QuoteSendReference>> {
+    parse_quote_reference_with_partial(message_id, server_id, None, None)
+}
+
+pub(crate) fn parse_quote_reference_with_partial(
+    message_id: Option<String>,
+    server_id: Option<String>,
+    quote_text: Option<String>,
+    quote_occurrence: Option<u32>,
+) -> Result<Option<wechat_core::QuoteSendReference>> {
     if message_id.is_none() && server_id.is_none() {
+        if quote_text.is_some() || quote_occurrence.is_some() {
+            bail!("--quote-text requires --quote-message-id or --quote-server-id");
+        }
         return Ok(None);
     }
     if let Some(ref message_id) = message_id {
@@ -22,9 +35,35 @@ pub(crate) fn parse_quote_reference(
             bail!("--quote-server-id must be an exact positive server ID");
         }
     }
+    let partial = match quote_text {
+        Some(text) => {
+            if text.is_empty()
+                || text.len() > 16 * 1024
+                || text.chars().any(|c| {
+                    (c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
+                        || matches!(c, '\u{fffe}' | '\u{ffff}')
+                })
+            {
+                bail!("--quote-text must be non-empty text within 16 KiB");
+            }
+            let occurrence = match quote_occurrence {
+                Some(0) => bail!("--quote-occurrence must be at least 1"),
+                Some(n) => Some(n - 1),
+                None => None,
+            };
+            Some(wechat_core::QuotePartialSelection { text, occurrence })
+        }
+        None => {
+            if quote_occurrence.is_some() {
+                bail!("--quote-occurrence requires --quote-text");
+            }
+            None
+        }
+    };
     Ok(Some(wechat_core::QuoteSendReference {
         message_id,
         server_id,
+        partial,
     }))
 }
 
@@ -255,10 +294,12 @@ mod tests {
         let quote_a = wechat_core::QuoteSendReference {
             message_id: Some("msg_1".into()),
             server_id: Some("101".into()),
+            partial: None,
         };
         let quote_b = wechat_core::QuoteSendReference {
             message_id: Some("msg_2".into()),
             server_id: Some("102".into()),
+            partial: None,
         };
         let make = |key, quote: Option<&wechat_core::QuoteSendReference>| {
             media_receipt(
@@ -360,14 +401,17 @@ mod tests {
         let both = wechat_core::QuoteSendReference {
             message_id: Some("msg_1".into()),
             server_id: Some("101".into()),
+            partial: None,
         };
         let msg_only = wechat_core::QuoteSendReference {
             message_id: Some("msg_1".into()),
             server_id: None,
+            partial: None,
         };
         let srv_only = wechat_core::QuoteSendReference {
             message_id: None,
             server_id: Some("101".into()),
+            partial: None,
         };
         let make = |key, quote: Option<&wechat_core::QuoteSendReference>| {
             media_receipt(

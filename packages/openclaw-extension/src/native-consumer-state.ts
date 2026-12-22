@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import type { NativeMessage } from "@agent-wechat/shared";
-import { isMediaReplyReference } from "./native-quote.ts";
+import { hasMediaReplyPartial, isMediaReplyReference } from "./native-quote.ts";
 import { nativeRecallIdentity, nativeRecallInfo, validateNativeRecall, type NativeRecallObservation } from "./native-recall-state.ts";
 export type NativeSuppliedAsset = Readonly<{
   id: string;
@@ -489,7 +489,7 @@ export class NativeConsumerState {
 function quoteIdentity(message: NativeMessage): Pick<NativeOpenItem, "quoteServerId" | "referenceServerId"> {
   const id = message.quote?.serverId;
   if (!id) return {};
-  return isMediaReplyReference(message) ? { referenceServerId: id } : { quoteServerId: id };
+  return isMediaReplyReference(message) && !hasMediaReplyPartial(message) ? { referenceServerId: id } : { quoteServerId: id };
 }
 
 function manifestReferences(manifest: NativeDispatchManifest): string[] {
