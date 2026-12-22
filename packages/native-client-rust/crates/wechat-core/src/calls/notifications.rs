@@ -13,10 +13,57 @@ use tokio::sync::watch;
 use wechat_protocol::{
     calls::{
         incoming::NotificationPayload,
+        legacy::{decode_legacy_invite, LegacyVoiceInvite},
         system_message::{decode_system_control, DecodedCallControl, NotificationFamily},
     },
     wire::{decode_add_message, AddMessage, SyncBatch},
 };
+
+/// Decoded incoming call control payload (iLink/VoipMt or legacy VoIP).
+pub enum IncomingControl {
+    /// `<sysmsg type="ilinkvoip">` or `<sysmsg type="voipmt">` notification.
+    ILink(Box<DecodedCallControl>),
+    /// Legacy `AddMsg` type-50 `<voipinvitemsg>` voice invitation.
+    Legacy(LegacyVoiceInvite),
+    /// Legacy `AddMsg` type-50 cancel (`<voipinvitemsg>` non-invite status or
+    /// `<voipmsg type="VoIPBubbleMsg">` with a matching room identifier).
+    LegacyCancel { room_id: u32, room_key: Option<u64> },
+}
+
+impl IncomingControl {
+    /// Return the inner iLink/VoipMt control when present.
+    pub fn ilink(&self) -> Option<&DecodedCallControl> {
+        match self {
+            Self::ILink(control) => Some(control),
+            Self::Legacy(_) | Self::LegacyCancel { .. } => None,
+        }
+    }
+
+    /// Return a mutable reference to the inner iLink/VoipMt control when present.
+    #[cfg(test)]
+    pub(crate) fn ilink_mut(&mut self) -> Option<&mut DecodedCallControl> {
+        match self {
+            Self::ILink(control) => Some(control),
+            Self::Legacy(_) | Self::LegacyCancel { .. } => None,
+        }
+    }
+
+    /// Return the inner legacy VoIP invitation when present.
+    pub fn legacy(&self) -> Option<&LegacyVoiceInvite> {
+        match self {
+            Self::Legacy(invite) => Some(invite),
+            Self::ILink(_) | Self::LegacyCancel { .. } => None,
+        }
+    }
+
+    /// Return `(room_id, room_key)` when this control cancels a legacy VoIP invite.
+    pub fn legacy_cancel(&self) -> Option<(u32, Option<u64>)> {
+        match *self {
+            Self::LegacyCancel { room_id, room_key } => Some((room_id, room_key)),
+            Self::ILink(_) | Self::Legacy(_) => None,
+        }
+    }
+}
 
 /// One authenticated live-sync control, copied only after encrypted staging.
 /// Room/application data stays inside the account actor and is never an API event.
@@ -28,7 +75,7 @@ pub struct IncomingNotification {
     pub own_username: String,
     pub caller_username: String,
     pub original_message: Arc<[u8]>,
-    pub control: DecodedCallControl,
+    pub control: IncomingControl,
     pub(crate) core: Weak<Core>,
     pub(crate) header_from: String,
 }
@@ -219,16 +266,40 @@ impl PendingEntry {
         if !self.matches_cancel_source(note) {
             return false;
         }
+        if let (Some(invite), Some((room_id, room_key))) =
+            (self.note.control.legacy(), note.control.legacy_cancel())
+        {
+            return invite.room_id == room_id && room_key.is_none_or(|k| k == invite.room_key);
+        }
+        let (Some(self_ctrl), Some(note_ctrl)) = (self.note.control.ilink(), note.control.ilink())
+        else {
+            return false;
+        };
         let (NotificationPayload::Invite(invite), NotificationPayload::Cancel(cancel)) =
-            (&self.note.control.payload, &note.control.payload)
+            (&self_ctrl.payload, &note_ctrl.payload)
         else {
             return false;
         };
         self.admitted_member.or(invite.member_id) == cancel.member_id
     }
     pub fn matches_cancel_source(&self, note: &IncomingNotification) -> bool {
+        if let (Some(invite), Some((room_id, room_key))) =
+            (self.note.control.legacy(), note.control.legacy_cancel())
+        {
+            return self.note.lease.current()
+                && note.lease.current()
+                && self.note.lease.authority() == note.lease.authority()
+                && invite.room_id == room_id
+                && room_key.is_none_or(|k| k == invite.room_key)
+                && self.note.header_from == note.header_from
+                && self.note.own_username == note.own_username;
+        }
+        let (Some(self_ctrl), Some(note_ctrl)) = (self.note.control.ilink(), note.control.ilink())
+        else {
+            return false;
+        };
         let (NotificationPayload::Invite(invite), NotificationPayload::Cancel(cancel)) =
-            (&self.note.control.payload, &note.control.payload)
+            (&self_ctrl.payload, &note_ctrl.payload)
         else {
             return false;
         };
@@ -269,12 +340,18 @@ impl Registry {
         self.cancellations.retain(|_, expiry| *expiry > now);
     }
     pub fn room(note: &IncomingNotification) -> Option<String> {
-        let (room, key) = match &note.control.payload {
-            NotificationPayload::Invite(invite) => (invite.room_id?, invite.room_key?),
-            NotificationPayload::Cancel(cancel) => (cancel.room_id?, cancel.room_key?),
+        let (prefix, room, key) = match &note.control {
+            IncomingControl::ILink(control) => match &control.payload {
+                NotificationPayload::Invite(invite) => ("", invite.room_id?, invite.room_key?),
+                NotificationPayload::Cancel(cancel) => ("", cancel.room_id?, cancel.room_key?),
+            },
+            IncomingControl::Legacy(invite) => {
+                ("legacy:", u64::from(invite.room_id), invite.room_key)
+            }
+            IncomingControl::LegacyCancel { .. } => return None,
         };
         Some(format!(
-            "{}:{}:{room}:{key}",
+            "{}:{}:{prefix}{room}:{key}",
             note.lease.authority().account_id,
             note.lease.authority().generation
         ))
@@ -306,9 +383,14 @@ impl Registry {
         self.receipts
             .insert(receipt, now + Duration::from_secs(DEDUP_SECONDS));
         let id = uuid::Uuid::new_v4().to_string();
-        let call_type = match &note.control.payload {
-            NotificationPayload::Invite(invite) if invite.room_type == Some(1) => CallType::Video,
-            _ => CallType::Voice,
+        let call_type = match &note.control {
+            IncomingControl::ILink(control) => match &control.payload {
+                NotificationPayload::Invite(invite) if invite.room_type == Some(1) => {
+                    CallType::Video
+                }
+                _ => CallType::Voice,
+            },
+            IncomingControl::Legacy(_) | IncomingControl::LegacyCancel { .. } => CallType::Voice,
         };
         self.entries.insert(
             id.clone(),
@@ -369,7 +451,23 @@ pub(crate) fn after_sync_staged(
         let Ok(message) = decode_add_message(&command.payload, &own) else {
             continue;
         };
-        if message.outgoing || message.to != own || message.message_type != 10002 {
+        if message.outgoing || message.to != own {
+            continue;
+        }
+        if message.message_type == crate::call_records::CALL_RECORD_TYPE {
+            dispatch_legacy_sync_message(
+                core,
+                &lease,
+                batch_id,
+                index,
+                &own,
+                received,
+                &command.payload,
+                message,
+            );
+            continue;
+        }
+        if message.message_type != 10002 {
             continue;
         }
         let source = u64::from(message.created_at);
@@ -414,7 +512,7 @@ pub(crate) fn after_sync_staged(
                 own_username: own.clone(),
                 caller_username: caller,
                 original_message: Arc::from(command.payload.clone()),
-                control,
+                control: IncomingControl::ILink(Box::new(control)),
                 core: Arc::downgrade(core),
                 header_from: message.from,
             };
@@ -443,7 +541,7 @@ pub(crate) fn after_sync_staged(
             own_username: own.clone(),
             caller_username: caller,
             original_message: Arc::from(command.payload.clone()),
-            control,
+            control: IncomingControl::ILink(Box::new(control)),
             core: Arc::downgrade(core),
             header_from: message.from,
         };
@@ -455,6 +553,69 @@ pub(crate) fn after_sync_staged(
                 reason: "service_unavailable",
             });
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_legacy_sync_message(
+    core: &Arc<Core>,
+    lease: &CallAuthorityLease,
+    batch_id: &str,
+    index: usize,
+    own: &str,
+    received: u64,
+    payload: &[u8],
+    message: AddMessage,
+) {
+    let source = u64::from(message.created_at);
+    if !fresh_invitation(source, received / 1000)
+        || message.from.ends_with("@chatroom")
+        || !valid_identity(&message.from)
+        || message.from == own
+    {
+        return;
+    }
+    let control = match decode_legacy_invite(&message) {
+        Ok(Some(legacy)) if legacy.is_live_invite() => {
+            if !legacy.is_voice() {
+                return;
+            }
+            IncomingControl::Legacy(legacy)
+        }
+        Ok(Some(legacy)) => IncomingControl::LegacyCancel {
+            room_id: legacy.room_id,
+            room_key: Some(legacy.room_key),
+        },
+        Ok(None) => {
+            let Some((room_id, room_key)) = std::str::from_utf8(&message.content)
+                .ok()
+                .and_then(crate::call_records::legacy_bubble_cancel_locator)
+            else {
+                return;
+            };
+            IncomingControl::LegacyCancel { room_id, room_key }
+        }
+        Err(_) => return,
+    };
+    let note = IncomingNotification {
+        lease: lease.clone(),
+        receipt_id: format!("{batch_id}:{index}"),
+        source_created_at: source,
+        received_at_unix_ms: received,
+        own_username: own.to_owned(),
+        caller_username: message.from.clone(),
+        original_message: Arc::from(payload.to_vec()),
+        control,
+        core: Arc::downgrade(core),
+        header_from: message.from,
+    };
+    if let Ok(service) = core.call_service(&lease.authority().account_id) {
+        service.ingest_incoming(note, ring_limit(false));
+    } else {
+        core.count_sync(crate::SyncWork::CallNotificationDropped {
+            family: "legacyvoip",
+            reason: "service_unavailable",
+        });
     }
 }
 

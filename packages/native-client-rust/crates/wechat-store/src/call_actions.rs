@@ -75,7 +75,18 @@ impl Store {
             || !request_digest.bytes().all(|b| b.is_ascii_hexdigit())
             || !matches!(
                 route,
-                7994 | 8069 | 11421 | 10342 | 9332 | 9262 | 14754 | 10857
+                172 | 173
+                    | 174
+                    | 178
+                    | 305
+                    | 7994
+                    | 8069
+                    | 11421
+                    | 10342
+                    | 9332
+                    | 9262
+                    | 14754
+                    | 10857
             )
         {
             bail!(codes::INVALID_CALL_ACTION);
@@ -154,7 +165,7 @@ impl Store {
         }
         self.control(account, |db| {
             let changed = db.execute(
-                "UPDATE call_actions SET outcome='needs_review',updated_at=?3 WHERE call_id=?1 AND action_id=?2 AND route=9262 AND outcome='prepared'",
+                "UPDATE call_actions SET outcome='needs_review',updated_at=?3 WHERE call_id=?1 AND action_id=?2 AND route IN (9262, 174, 178) AND outcome='prepared'",
                 params![call_id, action_id, unix_seconds()],
             )?;
             if changed != 1 {
@@ -508,5 +519,36 @@ mod tests {
                 .finish_call_action_not_submitted("a", "old", "first")
                 .is_err());
         }
+    }
+    #[test]
+    fn legacy_voip_routes_and_interrupted_polls_are_admitted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::open(&tmp.path().join("data")).unwrap();
+        store.create_account("a").unwrap();
+        assert!(store.begin_call("a", "legacy-1", "gen-1").unwrap());
+        let mut request = vec![1u8; 32];
+        request[0] = 1;
+        for (idx, route) in [305u16, 172, 173, 174, 178].into_iter().enumerate() {
+            let action = format!("act-{idx}");
+            let digest = format!("{idx:064x}");
+            assert!(store
+                .begin_call_action("a", "legacy-1", &action, route, &digest, &request)
+                .unwrap());
+            if matches!(route, 174 | 178) {
+                store
+                    .finish_interrupted_live_sync("a", "legacy-1", &action)
+                    .unwrap();
+            } else {
+                assert!(store
+                    .finish_interrupted_live_sync("a", "legacy-1", &action)
+                    .is_err());
+                store
+                    .finish_call_action("a", "legacy-1", &action, "received", Some(&[2u8; 30]))
+                    .unwrap();
+            }
+        }
+        assert!(store.unresolved_call("a").unwrap().is_some());
+        store.finish_call("a", "legacy-1", true).unwrap();
+        assert!(store.unresolved_call("a").unwrap().is_none());
     }
 }

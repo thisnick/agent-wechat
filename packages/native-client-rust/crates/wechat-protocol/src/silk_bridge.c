@@ -62,3 +62,111 @@ int aw_silk_decode(const uint8_t *input,int length,int16_t *pcm,int capacity,int
  if(total<1)return -8;
  *samples=total;return 0;
 }
+
+typedef struct {
+ void *state;
+ int32_t state_size;
+ SKP_SILK_SDK_EncControlStruct control;
+} aw_silk_enc_ctx;
+
+typedef struct {
+ void *state;
+ int32_t state_size;
+ SKP_SILK_SDK_DecControlStruct control;
+} aw_silk_dec_ctx;
+
+void *aw_silk_enc_new(int32_t bit_rate){
+ if(bit_rate<5000||bit_rate>100000)return NULL;
+ int32_t state_size=0;
+ if(SKP_Silk_SDK_Get_Encoder_Size(&state_size)||state_size<1||state_size>1048576)return NULL;
+ aw_silk_enc_ctx *ctx=(aw_silk_enc_ctx *)calloc(1,sizeof(*ctx));
+ if(!ctx)return NULL;
+ ctx->state=calloc(1,(size_t)state_size);
+ if(!ctx->state){free(ctx);return NULL;}
+ ctx->state_size=state_size;
+ if(SKP_Silk_SDK_InitEncoder(ctx->state,&ctx->control)){
+  memset(ctx->state,0,(size_t)state_size);free(ctx->state);free(ctx);return NULL;
+ }
+ ctx->control.API_sampleRate=16000;
+ ctx->control.maxInternalSampleRate=16000;
+ ctx->control.packetSize=320;
+ ctx->control.bitRate=bit_rate;
+ ctx->control.packetLossPercentage=0;
+ ctx->control.complexity=2;
+ ctx->control.useInBandFEC=0;
+ ctx->control.useDTX=0;
+ return ctx;
+}
+
+int aw_silk_enc_encode(void *ptr,const int16_t *pcm,int samples,uint8_t *out,int capacity,int *out_len){
+ aw_silk_enc_ctx *ctx=(aw_silk_enc_ctx *)ptr;
+ if(!ctx||!ctx->state||!pcm||!out||!out_len||samples!=320||capacity<1||capacity>1024)return -1;
+ int16_t bytes=(int16_t)capacity;
+ int status=SKP_Silk_SDK_Encode(ctx->state,&ctx->control,pcm,320,out,&bytes);
+ if(status||bytes<1||bytes>capacity)return -2;
+ *out_len=(int)bytes;
+ return 0;
+}
+
+void aw_silk_enc_free(void *ptr){
+ aw_silk_enc_ctx *ctx=(aw_silk_enc_ctx *)ptr;
+ if(!ctx)return;
+ if(ctx->state){memset(ctx->state,0,(size_t)ctx->state_size);free(ctx->state);}
+ memset(ctx,0,sizeof(*ctx));
+ free(ctx);
+}
+
+void *aw_silk_dec_new(void){
+ int32_t state_size=0;
+ if(SKP_Silk_SDK_Get_Decoder_Size(&state_size)||state_size<1||state_size>1048576)return NULL;
+ aw_silk_dec_ctx *ctx=(aw_silk_dec_ctx *)calloc(1,sizeof(*ctx));
+ if(!ctx)return NULL;
+ ctx->state=calloc(1,(size_t)state_size);
+ if(!ctx->state){free(ctx);return NULL;}
+ ctx->state_size=state_size;
+ if(SKP_Silk_SDK_InitDecoder(ctx->state)){
+  memset(ctx->state,0,(size_t)state_size);free(ctx->state);free(ctx);return NULL;
+ }
+ ctx->control.API_sampleRate=16000;
+ return ctx;
+}
+
+int aw_silk_dec_decode(void *ptr,const uint8_t *input,int length,int16_t *pcm,int capacity,int *samples){
+ aw_silk_dec_ctx *ctx=(aw_silk_dec_ctx *)ptr;
+ /* Cap length at 1020 (MAX_ARITHM_BYTES - 4) and copy into a zero-padded
+  * 1024-byte scratch buffer so SKP_Silk_range_dec_init (which always reads
+  * 4 bytes) and SKP_Silk_range_decoder (which offsets buffer by 4 bytes)
+  * never over-read short or near-limit untrusted frames. */
+ if(!ctx||!ctx->state||!pcm||!samples||length<0||length>1020||capacity<320)return -1;
+ if(length>0&&!input)return -1;
+ int total=0;
+ if(length==0){
+  int16_t output[480];int16_t count=480;
+  int status=SKP_Silk_SDK_Decode(ctx->state,&ctx->control,1,NULL,0,output,&count);
+  if(status||count<1||count>480||count>capacity)return -2;
+  memcpy(pcm,output,(size_t)count*sizeof(int16_t));
+  *samples=(int)count;
+  return 0;
+ }
+ uint8_t padded[1024];
+ memset(padded,0,sizeof(padded));
+ memcpy(padded,input,(size_t)length);
+ int frames=0;
+ do{
+  int16_t output[480];int16_t count=480;
+  int status=SKP_Silk_SDK_Decode(ctx->state,&ctx->control,0,padded,(int16_t)length,output,&count);
+  if(status||count<1||count>480||count>capacity-total||++frames>5)return -2;
+  memcpy(pcm+total,output,(size_t)count*sizeof(int16_t));
+  total+=(int)count;
+ }while(ctx->control.moreInternalDecoderFrames);
+ *samples=total;
+ return 0;
+}
+
+void aw_silk_dec_free(void *ptr){
+ aw_silk_dec_ctx *ctx=(aw_silk_dec_ctx *)ptr;
+ if(!ctx)return;
+ if(ctx->state){memset(ctx->state,0,(size_t)ctx->state_size);free(ctx->state);}
+ memset(ctx,0,sizeof(*ctx));
+ free(ctx);
+}

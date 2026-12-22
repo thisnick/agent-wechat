@@ -27,7 +27,7 @@ use crate::readonly_summaries::{parse_xml_bounded, strip_xml_prolog};
 use wechat_protocol::protobuf as p;
 
 /// The AddMsg and stored message type of a call record.
-pub(crate) const CALL_RECORD_TYPE: i32 = 50;
+pub(crate) const CALL_RECORD_TYPE: i32 = wechat_protocol::calls::legacy::VOIP_INVITE_MESSAGE_TYPE;
 /// `status` of a saved call record: the client saves it as a completed
 /// local message.
 pub(crate) const CALL_RECORD_STATUS: i64 = 2;
@@ -215,6 +215,46 @@ pub(crate) fn parse(content: &str) -> Option<CallRecordXml> {
         }
         _ => None,
     }
+}
+
+/// Extract `(room_id, optional room_key)` from a `<voipmsg type="VoIPBubbleMsg">`
+/// record for cancelling a pending/ringing legacy voice offer, accepting `<roomid>`
+/// formatted as either an unsigned `u32` or a signed `i32` decimal string.
+pub(crate) fn legacy_bubble_cancel_locator(content: &str) -> Option<(u32, Option<u64>)> {
+    if content.len() > MAX_CALL_XML {
+        return None;
+    }
+    let body = strip_xml_prolog(content);
+    let wrapped = format!("<_call_record>{body}</_call_record>");
+    let doc = parse_xml_bounded(&wrapped, MAX_CALL_XML + 32)?;
+    let root = doc.root_element().children().find(|n| n.is_element())?;
+    if root.tag_name().namespace().is_some()
+        || root.tag_name().name() != "voipmsg"
+        || root.attribute("type") != Some("VoIPBubbleMsg")
+    {
+        return None;
+    }
+    let bubble = first_child(root, "VoIPBubbleMsg")?;
+    let room_text = first_child(bubble, "roomid")?.text()?.trim();
+    if room_text.is_empty() {
+        return None;
+    }
+    let room_id = if let Some(hex) = room_text
+        .strip_prefix("0x")
+        .or_else(|| room_text.strip_prefix("0X"))
+    {
+        u32::from_str_radix(hex, 16).ok()?
+    } else {
+        room_text
+            .parse::<u32>()
+            .ok()
+            .or_else(|| room_text.parse::<i32>().ok().map(|v| v as u32))?
+    };
+    if room_id == 0 {
+        return None;
+    }
+    let room_key = Some(number(first_child(bubble, "roomkey"))).filter(|&k| k != 0);
+    Some((room_id, room_key))
 }
 
 /// Whether bit 0 of AddMsg field 15 is set, which keeps a missed call from

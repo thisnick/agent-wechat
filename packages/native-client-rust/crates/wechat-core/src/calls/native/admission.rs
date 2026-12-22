@@ -70,6 +70,133 @@ pub(super) async fn live_sync_interrupt(worker: Arc<Worker>, pending: fn(&Worker
     }
 }
 
+/// Unified internal route tag for both iLink (`CallHostRoute`) and legacy VoIP
+/// (`LegacyCallRoute`) MMTLS exchanges carried through `FencedTransport`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AnyCallRoute {
+    ILink(CallHostRoute),
+    Legacy(wechat_protocol::calls::legacy::LegacyCallRoute),
+}
+
+impl AnyCallRoute {
+    pub(super) const fn command(self) -> u16 {
+        match self {
+            Self::ILink(route) => route.command(),
+            Self::Legacy(route) => route.command(),
+        }
+    }
+
+    pub(super) fn is_teardown(self, request: &[u8]) -> Result<bool> {
+        match self {
+            Self::ILink(route) => is_teardown_request(route, request),
+            Self::Legacy(route) => Ok(route.is_teardown()),
+        }
+    }
+
+    pub(super) fn is_reject(self, request: &[u8]) -> Result<bool> {
+        match self {
+            Self::ILink(route) => is_reject_request(route, request),
+            Self::Legacy(route) => route.is_reject_request(request),
+        }
+    }
+
+    pub(super) const fn is_read_only_poll(self) -> bool {
+        use wechat_protocol::calls::legacy::LegacyCallRoute;
+        matches!(
+            self,
+            Self::ILink(CallHostRoute::LiveSync)
+                | Self::Legacy(LegacyCallRoute::VoipSync | LegacyCallRoute::VoipHeartBeat)
+        )
+    }
+
+    pub(super) const fn is_non_mutating(self) -> bool {
+        matches!(self, Self::ILink(CallHostRoute::AppAuth)) || self.is_read_only_poll()
+    }
+
+    pub(super) const fn is_ilink(self, target: CallHostRoute) -> bool {
+        match self {
+            Self::ILink(route) => route as u8 == target as u8,
+            Self::Legacy(_) => false,
+        }
+    }
+}
+
+/// Persist operational call host reply/diagnostic evidence independently of
+/// account-state adoption so a valid reply survives a later writer failure.
+pub(super) fn retain_host_result(
+    account: &str,
+    call_id: &str,
+    core: &Core,
+    action: &str,
+    route: AnyCallRoute,
+    result: &Result<Vec<u8>>,
+    handed_off: bool,
+) -> Result<()> {
+    match result {
+        Ok(reply) => {
+            let label = format!("call-reply:{call_id}:{action}");
+            let encrypted = core.vault.seal(account, &label, reply)?;
+            core.store.finish_call_action(
+                account,
+                call_id,
+                action,
+                "received",
+                Some(&encrypted),
+            )?;
+            Ok(())
+        }
+        Err(error) => {
+            let local_stop = error.is::<CallRpcNotSubmitted>() && !handed_off;
+            if local_stop {
+                let diagnostic = serde_json::to_vec(&serde_json::json!({
+                    "cgi": route.command(),
+                    "stage": "presubmit",
+                    "code": "admission_revoked",
+                    "mayHaveSubmitted": false,
+                }))?;
+                core.store.put_runtime(
+                    account,
+                    &format!("call-host-diagnostic:{call_id}:{action}"),
+                    &diagnostic,
+                )?;
+            }
+            if let Some(error) =
+                error.downcast_ref::<wechat_protocol::calls::host_transport::CallHostRpcError>()
+            {
+                let diagnostic = serde_json::to_vec(&serde_json::json!({
+                    "cgi": route.command(),
+                    "stage": error.stage.as_str(),
+                    "code": error.code,
+                    "value": error.value,
+                    "cryptoStep": error.crypto_step,
+                    "mayHaveSubmitted": handed_off || error.may_have_submitted(),
+                }))?;
+                core.store.put_runtime(
+                    account,
+                    &format!("call-host-diagnostic:{call_id}:{action}"),
+                    &diagnostic,
+                )?;
+            }
+            if local_stop {
+                core.store
+                    .finish_call_action_not_submitted(account, call_id, action)?;
+                return Ok(());
+            }
+            if route.is_read_only_poll() {
+                // Missing a read-only poll/heartbeat reply cannot revoke the
+                // known room's separately fenced cleanup. Retain its
+                // uncertainty without acknowledging it or granting a retry.
+                core.store
+                    .finish_interrupted_live_sync(account, call_id, action)?;
+                return Ok(());
+            }
+            core.store
+                .finish_call_action(account, call_id, action, "needs_review", None)?;
+            Ok(())
+        }
+    }
+}
+
 /// Whether a call request may still be submitted under `admission`. It is
 /// checked before a request is prepared and again right before handoff.
 pub(super) fn admission_open(

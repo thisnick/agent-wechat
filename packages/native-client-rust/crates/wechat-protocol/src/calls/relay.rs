@@ -209,6 +209,26 @@ impl RelayEpoch {
     }
 }
 
+/// Relay check-in business type carried in `RelayC2SHeader.f3`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RelayBusinessType {
+    /// Legacy 1:1 VoIP relay check-in (`business_type = 0`).
+    LegacyVoip,
+    /// iLink personal/group relay check-in (`business_type = 10`).
+    ILink,
+}
+
+impl RelayBusinessType {
+    /// Wire integer value encoded in `RelayC2SHeader.f3`.
+    pub const fn wire_value(self) -> u16 {
+        match self {
+            Self::LegacyVoip => 0,
+            Self::ILink => 10,
+        }
+    }
+}
+
 /// Selected initial/reset room values. Constructors are deliberately scoped to
 /// this personal profile; they do not describe every supported server transport.
 #[derive(Clone)]
@@ -293,6 +313,11 @@ impl RoomInputs {
         Ok(())
     }
     pub fn body(&self) -> Result<Vec<u8>> {
+        self.body_with_business(RelayBusinessType::ILink)
+    }
+
+    /// Encode the inner `RelayC2SCheckinReq` protobuf for the selected relay business/encrypt type.
+    pub fn body_with_business(&self, business_type: RelayBusinessType) -> Result<Vec<u8>> {
         self.validate()?;
         let mut values = vec![
             p::uint(1, 0),
@@ -309,28 +334,51 @@ impl RoomInputs {
             p::uint(13, u64::from(self.network_type)),
             p::bytes(14, self.client_text.as_bytes()),
             p::bytes(15, self.server_text.as_bytes()),
-            p::uint(16, 1),
+        ];
+        if business_type == RelayBusinessType::ILink {
+            values.push(p::uint(16, 1));
+        }
+        values.extend([
             p::uint(17, u64::from(self.data_sequence)),
             p::uint(18, u64::from(self.mix_timestamp)),
             p::uint(19, u64::from(self.mix_sequence)),
             p::uint(20, u64::from(self.has_accept)),
-        ];
+        ]);
         if self.merge_mode {
             values.push(p::uint(21, 1));
         }
         bounded_message(&values)
     }
+
     pub fn random_bytes_needed(&self) -> Result<usize> {
-        Ok((8 - (self.body()?.len() + 10) % 8) % 8 + 3)
+        self.random_bytes_needed_for_business(RelayBusinessType::ILink)
     }
-    fn packet(&self, room_key: u64, random: &[u8]) -> Result<Vec<u8>> {
-        let cipher = encrypt_checkin(&self.body()?, &*checkin_key(room_key)?, random)?;
+
+    /// Return the TEA padding byte count needed for the selected relay business/encrypt type.
+    pub fn random_bytes_needed_for_business(
+        &self,
+        business_type: RelayBusinessType,
+    ) -> Result<usize> {
+        Ok((8 - (self.body_with_business(business_type)?.len() + 10) % 8) % 8 + 3)
+    }
+
+    fn packet(
+        &self,
+        room_key: u64,
+        random: &[u8],
+        business_type: RelayBusinessType,
+    ) -> Result<Vec<u8>> {
+        let cipher = encrypt_checkin(
+            &self.body_with_business(business_type)?,
+            &*checkin_key(room_key)?,
+            random,
+        )?;
         let pub_header = bounded_message(&[p::uint(1, 2), p::uint(2, 3), p::uint(3, 0)])?;
         let (room32, room64) = room_pair(self.room_id);
         let header = bounded_message(&[
             p::bytes(1, &pub_header),
             p::uint(2, room32),
-            p::uint(3, 10),
+            p::uint(3, u64::from(business_type.wire_value())),
             p::uint(4, u64::from(self.own_member)),
             p::bytes(5, &[]),
             p::uint(6, u64::from(self.own_member)),
@@ -374,6 +422,7 @@ pub struct TwoRttRelay {
     last_ms: Option<u64>,
     phase: Phase,
     merge_requested: bool,
+    business_type: RelayBusinessType,
 }
 impl TwoRttRelay {
     /// Create a relay check-in state machine bound to the selected IPv4 or IPv6 UDP endpoint.
@@ -383,6 +432,25 @@ impl TwoRttRelay {
         endpoint: SocketAddr,
         epoch: RelayEpoch,
         deadline_ms: u64,
+    ) -> Result<Self> {
+        Self::new_with_business_type(
+            room,
+            room_key,
+            endpoint,
+            epoch,
+            deadline_ms,
+            RelayBusinessType::ILink,
+        )
+    }
+
+    /// Create a relay check-in state machine using a caller-selected [`RelayBusinessType`].
+    pub fn new_with_business_type(
+        room: RoomInputs,
+        room_key: u64,
+        endpoint: SocketAddr,
+        epoch: RelayEpoch,
+        deadline_ms: u64,
+        business_type: RelayBusinessType,
     ) -> Result<Self> {
         room.validate()?;
         epoch.validate()?;
@@ -413,6 +481,7 @@ impl TwoRttRelay {
             last_ms: None,
             phase: Phase::New,
             merge_requested,
+            business_type,
         })
     }
     pub fn room(&self) -> &RoomInputs {
@@ -422,7 +491,8 @@ impl TwoRttRelay {
         self.phase == Phase::Ready
     }
     pub fn random_bytes_needed(&self) -> Result<usize> {
-        self.room.random_bytes_needed()
+        self.room
+            .random_bytes_needed_for_business(self.business_type)
     }
     pub fn continuation_random_bytes_needed(
         &self,
@@ -432,7 +502,7 @@ impl TwoRttRelay {
         let mut room = self.room.clone();
         room.header_timestamp = header_timestamp;
         room.body_timestamp = body_timestamp;
-        room.random_bytes_needed()
+        room.random_bytes_needed_for_business(self.business_type)
     }
     /// Return the random padding byte count needed to rebuild the initial check-in
     /// packet with `merge_mode` cleared for 2-RTT fallback.
@@ -445,7 +515,7 @@ impl TwoRttRelay {
         room.merge_mode = false;
         room.header_timestamp = header_timestamp;
         room.body_timestamp = body_timestamp;
-        room.random_bytes_needed()
+        room.random_bytes_needed_for_business(self.business_type)
     }
 
     fn live(&mut self, epoch: RelayEpoch, now_ms: u64) -> Result<()> {
@@ -476,7 +546,7 @@ impl TwoRttRelay {
             "Relay initial check-in already spent"
         );
         self.phase = Phase::Closed;
-        let packet = self.room.packet(*self.key, random)?;
+        let packet = self.room.packet(*self.key, random, self.business_type)?;
         self.phase = Phase::AwaitingCheckin;
         Ok(packet)
     }
@@ -499,7 +569,7 @@ impl TwoRttRelay {
         self.room.merge_mode = false;
         self.room.header_timestamp = header_timestamp;
         self.room.body_timestamp = body_timestamp;
-        let packet = self.room.packet(*self.key, random)?;
+        let packet = self.room.packet(*self.key, random, self.business_type)?;
         self.phase = Phase::AwaitingCheckin;
         Ok(packet)
     }
@@ -519,7 +589,7 @@ impl TwoRttRelay {
         self.phase = Phase::Closed;
         self.room.header_timestamp = header_timestamp;
         self.room.body_timestamp = body_timestamp;
-        let packet = self.room.packet(*self.key, random)?;
+        let packet = self.room.packet(*self.key, random, self.business_type)?;
         self.phase = Phase::AwaitingReady;
         Ok(packet)
     }
@@ -566,7 +636,7 @@ impl TwoRttRelay {
         ensure!(
             number(&header, 2, None)? == room32
                 && number(&header, 5, Some(0))? == room64
-                && number(&header, 3, None)? == 10
+                && number(&header, 3, None)? == u64::from(self.business_type.wire_value())
                 && number(&header, 7, Some(0))? == 0,
             "Relay response context mismatch"
         );
@@ -581,18 +651,31 @@ impl TwoRttRelay {
         }
         let body = fields(&clear)?;
         if command == 0x1004 {
-            for n in [1, 2, 3, 5, 6, 7] {
-                let v = number(&body, n, None)?;
-                if n != 1 {
-                    u32::try_from(v)?;
+            match self.business_type {
+                RelayBusinessType::ILink => {
+                    for n in [1, 2, 3, 5, 6, 7] {
+                        let v = number(&body, n, None)?;
+                        if n != 1 {
+                            u32::try_from(v)?;
+                        }
+                    }
+                    repeated(&body, 4, 64)?;
+                    ensure!(
+                        [number(&body, 5, None)?, number(&body, 7, None)?]
+                            .contains(&u64::from(self.room.own_member)),
+                        "Relay Ready member mismatch"
+                    );
+                }
+                RelayBusinessType::LegacyVoip => {
+                    let m5 = number(&body, 5, Some(0))?;
+                    let m7 = number(&body, 7, Some(0))?;
+                    let own = u64::from(self.room.own_member);
+                    ensure!(
+                        m5 == own || m7 == own || (m5 == 0 && m7 == 0),
+                        "Relay Ready member mismatch"
+                    );
                 }
             }
-            repeated(&body, 4, 64)?;
-            ensure!(
-                [number(&body, 5, None)?, number(&body, 7, None)?]
-                    .contains(&u64::from(self.room.own_member)),
-                "Relay Ready member mismatch"
-            );
             self.phase = Phase::Ready;
             return Ok(RelayProgress::Ready);
         }
@@ -1317,5 +1400,88 @@ mod tests {
         assert!(target.merge_mode);
         // Full SelectedRelay still requires the 32-byte media key.
         assert!(SelectedRelay::from_strategy(7, 9, 3, &strategy, 0, 0).is_err());
+    }
+
+    #[test]
+    fn legacy_business_type_zero_checkin_and_ready_roundtrip() {
+        let selected = selected();
+        let inputs = RoomInputs::initial(&selected, 4, 10, 20);
+        assert!(
+            inputs
+                .random_bytes_needed_for_business(RelayBusinessType::LegacyVoip)
+                .unwrap()
+                >= 3
+        );
+        let body = inputs
+            .body_with_business(RelayBusinessType::LegacyVoip)
+            .unwrap();
+        let body_fields = fields(&body).unwrap();
+        // Legacy business_type=0 omits iLink field 16.
+        assert!(p::optional(&body_fields, 16).unwrap().is_none());
+
+        let mut attempt = TwoRttRelay::new_with_business_type(
+            inputs,
+            selected.room_key,
+            selected.endpoint,
+            epoch(),
+            100,
+            RelayBusinessType::LegacyVoip,
+        )
+        .unwrap();
+        let rand = vec![1; attempt.random_bytes_needed().unwrap()];
+        let pkt = attempt.prepare_initial(epoch(), 1, &rand).unwrap();
+        let outer = fields(unframe_outer(&pkt).unwrap()).unwrap();
+        let header = fields(data(&outer, 1).unwrap()).unwrap();
+        assert_eq!(number(&header, 3, None).unwrap(), 0);
+
+        let reply_biz0 = |command: u64, body: &[u8]| -> Vec<u8> {
+            let public = p::message(&[p::uint(1, command), p::uint(2, 3), p::uint(3, 0)]).unwrap();
+            let hdr = p::message(&[p::bytes(1, &public), p::uint(2, 7), p::uint(3, 0)]).unwrap();
+            let r = vec![5; (8 - (body.len() + 10) % 8) % 8 + 3];
+            let enc = encrypt_checkin(body, &checkin_key(9).unwrap(), &r).unwrap();
+            frame_outer(
+                &p::message(&[
+                    p::bytes(1, &hdr),
+                    p::uint(2, enc.len() as u64),
+                    p::bytes(3, &enc),
+                ])
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        let checkin_body = p::message(&[
+            p::uint(1, 0),
+            p::uint(2, u64::from(u32::from_le_bytes([127, 0, 0, 1]))),
+            p::uint(3, 0),
+            p::uint(4, 5000),
+            p::uint(5, 6000),
+            p::uint(6, 1),
+            p::uint(7, 0),
+            p::uint(8, 0),
+            p::uint(9, 0),
+            p::bytes(12, b"127.0.0.1"),
+            p::bytes(13, b"127.0.0.1"),
+        ])
+        .unwrap();
+        let checkin_resp = reply_biz0(0x1002, &checkin_body);
+        assert_eq!(
+            attempt
+                .receive(&checkin_resp, selected.endpoint, epoch(), 2)
+                .unwrap(),
+            RelayProgress::FirstCheckin
+        );
+        let cont_rand = vec![2; attempt.continuation_random_bytes_needed(11, 21).unwrap()];
+        attempt
+            .prepare_continuation(epoch(), 3, 11, 21, &cont_rand)
+            .unwrap();
+        // Legacy 0x1004 Ready accepts empty/zero member fields without iLink's strict 6-field roster.
+        let ready_resp = reply_biz0(0x1004, &p::message(&[p::uint(5, 0)]).unwrap());
+        assert_eq!(
+            attempt
+                .receive(&ready_resp, selected.endpoint, epoch(), 4)
+                .unwrap(),
+            RelayProgress::Ready
+        );
+        assert!(attempt.is_ready());
     }
 }

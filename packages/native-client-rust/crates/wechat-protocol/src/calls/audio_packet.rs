@@ -1006,7 +1006,7 @@ fn tag(key: &[u8; 32], nonce: [u8; 8], cipher: &[u8]) -> Result<[u8; 16]> {
     let length = (cipher.len() as u64).to_le_bytes();
     poly1305_mac(&one_key, &[&zero, cipher, &length])
 }
-fn seal_original(key: &[u8; 32], nonce: [u8; 8], clear: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn seal_original(key: &[u8; 32], nonce: [u8; 8], clear: &[u8]) -> Result<Vec<u8>> {
     ensure!(clear.len() <= 1484, "Call cipher input too large");
     let cipher = xor(key, nonce, 1, clear)?;
     let tag = tag(key, nonce, &cipher)?;
@@ -1015,7 +1015,11 @@ fn seal_original(key: &[u8; 32], nonce: [u8; 8], clear: &[u8]) -> Result<Vec<u8>
     out.extend(tag);
     Ok(out)
 }
-fn open_original(key: &[u8; 32], nonce: [u8; 8], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+pub(super) fn open_original(
+    key: &[u8; 32],
+    nonce: [u8; 8],
+    sealed: &[u8],
+) -> Result<Zeroizing<Vec<u8>>> {
     ensure!(
         (16..=1500).contains(&sealed.len()),
         "Invalid call ciphertext extent"
