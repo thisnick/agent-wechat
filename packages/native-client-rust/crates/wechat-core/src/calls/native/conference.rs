@@ -122,9 +122,12 @@ pub(super) fn observe(inner: &Inner, note: Arc<IncomingNotification>, ttl: Durat
     let Some(core) = inner.core.upgrade() else {
         return;
     };
-    let family = super::super::notifications::call_family_name(note.control.family);
+    let Some(control) = note.control.ilink() else {
+        return;
+    };
+    let family = super::super::notifications::call_family_name(control.family);
     if !inner.config.conference_join_profile {
-        if matches!(note.control.payload, NotificationPayload::Invite(_)) {
+        if matches!(control.payload, NotificationPayload::Invite(_)) {
             core.count_sync(crate::SyncWork::CallNotificationDropped {
                 family,
                 reason: "conference_disabled",
@@ -146,7 +149,7 @@ pub(super) fn observe(inner: &Inner, note: Arc<IncomingNotification>, ttl: Durat
     {
         return;
     }
-    if let Some(source_sender) = note.control.source_sender.as_deref() {
+    if let Some(source_sender) = control.source_sender.as_deref() {
         if source_sender != note.caller_username.as_str() {
             core.count_sync(crate::SyncWork::CallNotificationDropped {
                 family,
@@ -162,9 +165,9 @@ pub(super) fn observe(inner: &Inner, note: Arc<IncomingNotification>, ttl: Durat
     // invitation could still arrive fresh. A delayed retransmission cannot give
     // that same room a new invitation identity.
     pending.retain(|_, item| item.note.lease.current() && Instant::now() < item.retained);
-    match &note.control.payload {
+    match &control.payload {
         NotificationPayload::Invite(_) => {
-            let Ok(context) = note.control.carrier.conference_join_context() else {
+            let Ok(context) = control.carrier.conference_join_context() else {
                 core.count_sync(crate::SyncWork::CallNotificationDropped {
                     family,
                     reason: "invalid_join_context",
@@ -746,7 +749,7 @@ mod tests {
                 own_username: own,
                 caller_username: "caller".into(),
                 original_message: original.into(),
-                control,
+                control: crate::calls::notifications::IncomingControl::ILink(Box::new(control)),
                 core: Arc::downgrade(&self.core),
                 header_from: "test@chatroom".into(),
             })

@@ -13,6 +13,10 @@ pub mod conference;
 pub mod host_policy;
 pub mod host_transport;
 pub mod incoming;
+/// Legacy VoIP (`<voipinvitemsg>`) signaling codecs and XML invitation parsing.
+pub mod legacy;
+/// Legacy VoIP relay media packet (`0x97`/`0x75`/`0xd7`/XOR) and audio framing.
+pub mod legacy_media;
 pub mod personal;
 pub mod relay;
 /// In-band reliable `0x50` messages and their acknowledgements.

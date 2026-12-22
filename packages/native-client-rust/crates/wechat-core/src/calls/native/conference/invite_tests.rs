@@ -424,7 +424,7 @@ async fn expired_conference_invitation_broadcasts_empty_list_on_maintenance() {
         own_username: "self-one".into(),
         caller_username: "caller".into(),
         original_message: original.into(),
-        control,
+        control: crate::calls::notifications::IncomingControl::ILink(Box::new(control)),
         core: Arc::downgrade(&f.core),
         header_from: "caller".into(),
     });

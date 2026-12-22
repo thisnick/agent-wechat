@@ -201,7 +201,7 @@ pub fn selected_policy(snapshot: &AuthSnapshot, command: u16) -> Result<CallHost
     ensure!(
         matches!(
             command,
-            7994 | 8069 | 11421 | 10342 | 9332 | 9262 | 14754 | 10857
+            172 | 173 | 174 | 178 | 305 | 7994 | 8069 | 11421 | 10342 | 9332 | 9262 | 14754 | 10857
         ),
         "Unsupported call host command"
     );
@@ -485,5 +485,36 @@ mod tests {
         }
         assert!(!is_teardown_request(CallHostRoute::AppAuth, &[]).unwrap());
         assert!(is_teardown_request(CallHostRoute::Transfer, &[0xff]).is_err());
+    }
+
+    #[test]
+    fn legacy_voip_routes_and_teardown_classification() {
+        use super::super::legacy::LegacyCallRoute;
+        assert!(LegacyCallRoute::VoipShutDown.is_teardown());
+        assert!(!LegacyCallRoute::VoipAck.is_teardown());
+        assert!(!LegacyCallRoute::VoipSync.is_teardown());
+        assert!(!LegacyCallRoute::VoipHeartBeat.is_teardown());
+        let accept_body = p::message(&[p::uint(3, 42), p::uint(4, 1), p::uint(7, 99)]).unwrap();
+        let reject_body = p::message(&[p::uint(3, 42), p::uint(4, 2), p::uint(7, 99)]).unwrap();
+        assert!(!LegacyCallRoute::VoipAnswer
+            .is_reject_request(&accept_body)
+            .unwrap());
+        assert!(LegacyCallRoute::VoipAnswer
+            .is_reject_request(&reject_body)
+            .unwrap());
+        let state = snapshot(0, 7994);
+        for route in [
+            LegacyCallRoute::VoipAck,
+            LegacyCallRoute::VoipAnswer,
+            LegacyCallRoute::VoipShutDown,
+            LegacyCallRoute::VoipSync,
+            LegacyCallRoute::VoipHeartBeat,
+        ] {
+            assert_eq!(
+                selected_policy(&state, route.command()).unwrap(),
+                CallHostPolicy::Ordinary
+            );
+            assert!(route.path().starts_with("/cgi-bin/micromsg-bin/voip"));
+        }
     }
 }
