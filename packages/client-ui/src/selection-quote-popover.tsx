@@ -1,15 +1,37 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { NativeMessage } from "@agent-wechat/shared";
-import { t } from "./i18n.ts";
+import { subscribeLanguage, t } from "./i18n.ts";
 import { useReply } from "./reply-context.ts";
 import { useForward } from "./forward-context.ts";
-import { canPartialQuoteMessage, resolveDomSelectionQuote, type DomSelectionQuote } from "./selection-quote.ts";
+import { canPartialQuoteMessage, computeSelectionPopoverCoords, resolveDomSelectionQuote, type DomSelectionQuote } from "./selection-quote.ts";
 import { Icon } from "./ui.tsx";
 import "./selection-quote-popover.css";
 
-const EDGE_MARGIN = 12;
-const VERTICAL_GAP = 10;
-const TOP_FLIP_THRESHOLD = 96;
+function sameDomSelection(a: DomSelectionQuote | null, b: DomSelectionQuote | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.message.id === b.message.id &&
+    a.message.serverId === b.message.serverId &&
+    a.messageElement === b.messageElement &&
+    a.partial?.text === b.partial?.text &&
+    a.partial?.occurrence === b.partial?.occurrence &&
+    a.partial?.truncatedBefore === b.partial?.truncatedBefore &&
+    a.partial?.truncatedAfter === b.partial?.truncatedAfter &&
+    a.clip.top === b.clip.top &&
+    a.clip.bottom === b.clip.bottom &&
+    a.clip.left === b.clip.left &&
+    a.clip.right === b.clip.right &&
+    a.rect.top === b.rect.top &&
+    a.rect.bottom === b.rect.bottom &&
+    a.rect.left === b.rect.left &&
+    a.rect.right === b.rect.right &&
+    a.rect.lastLeft === b.rect.lastLeft &&
+    a.rect.lastRight === b.rect.lastRight &&
+    a.rect.boundsLeft === b.rect.boundsLeft &&
+    a.rect.boundsRight === b.rect.boundsRight
+  );
+}
 
 /**
  * Floating hover pill anchored above (or below on coarse pointers / top edge) a single-message
@@ -19,12 +41,14 @@ export function SelectionQuotePopover({ messages, enabled }: { messages: readonl
   const composer = useReply();
   const forward = useForward();
   const active = enabled && !!composer?.enabled && !forward?.selecting;
+  const label = t("messageActions.quoteSelection");
   const [selection, setSelection] = useState<DomSelectionQuote | null>(null);
   const [coords, setCoords] = useState<{ left: number; top: number; placement: "above" | "below" } | null>(null);
   const pillRef = useRef<HTMLDivElement>(null);
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
   const activeArticleRef = useRef<HTMLElement | null>(null);
+  const dismissedRef = useRef(false);
 
   const clear = useCallback(() => {
     setSelection(null);
@@ -32,17 +56,18 @@ export function SelectionQuotePopover({ messages, enabled }: { messages: readonl
   }, []);
 
   const refresh = useCallback(() => {
-    if (!active) {
+    if (!active || dismissedRef.current) {
       clear();
       return;
     }
     const next = resolveDomSelectionQuote(window.getSelection(), messagesRef.current);
-    setSelection(next);
+    setSelection((prev) => (sameDomSelection(prev, next) ? prev : next));
     if (!next) setCoords(null);
   }, [active, clear]);
 
   useEffect(() => {
     if (!active) {
+      dismissedRef.current = false;
       clear();
       return;
     }
@@ -51,25 +76,40 @@ export function SelectionQuotePopover({ messages, enabled }: { messages: readonl
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(refresh);
     };
+    const onSelectionChange = () => {
+      dismissedRef.current = false;
+      schedule();
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        dismissedRef.current = true;
         clear();
-      } else {
-        schedule();
       }
     };
-    document.addEventListener("selectionchange", schedule);
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") schedule();
+    };
+    const visualViewport = window.visualViewport;
+    const unsubscribeLanguage = subscribeLanguage(schedule);
+    document.addEventListener("selectionchange", onSelectionChange);
     document.addEventListener("mouseup", schedule);
-    document.addEventListener("keyup", onKeyDown);
-    window.addEventListener("resize", clear);
-    window.addEventListener("scroll", clear, true);
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("keyup", onKeyUp);
+    window.addEventListener("resize", schedule);
+    window.addEventListener("scroll", schedule, true);
+    visualViewport?.addEventListener("resize", schedule);
+    visualViewport?.addEventListener("scroll", schedule);
     return () => {
       cancelAnimationFrame(frame);
-      document.removeEventListener("selectionchange", schedule);
+      unsubscribeLanguage();
+      document.removeEventListener("selectionchange", onSelectionChange);
       document.removeEventListener("mouseup", schedule);
-      document.removeEventListener("keyup", onKeyDown);
-      window.removeEventListener("resize", clear);
-      window.removeEventListener("scroll", clear, true);
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("scroll", schedule, true);
+      visualViewport?.removeEventListener("resize", schedule);
+      visualViewport?.removeEventListener("scroll", schedule);
     };
   }, [active, clear, refresh]);
 
@@ -104,18 +144,21 @@ export function SelectionQuotePopover({ messages, enabled }: { messages: readonl
   useLayoutEffect(() => {
     if (!selection) return;
     const pill = pillRef.current;
-    const pillWidth = pill?.offsetWidth ?? 88;
-    const pillHeight = pill?.offsetHeight ?? 34;
-    const coarse = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
-    const preferBelow = coarse || selection.rect.top - pillHeight - VERTICAL_GAP < TOP_FLIP_THRESHOLD;
-    const center = preferBelow ? (selection.rect.lastLeft + selection.rect.lastRight) / 2 : (selection.rect.left + selection.rect.right) / 2;
-    const minLeft = EDGE_MARGIN + pillWidth / 2;
-    const maxLeft = Math.max(minLeft, window.innerWidth - EDGE_MARGIN - pillWidth / 2);
-    const left = Math.min(maxLeft, Math.max(minLeft, center));
-    const rawTop = preferBelow ? selection.rect.bottom + VERTICAL_GAP : selection.rect.top - pillHeight - VERTICAL_GAP;
-    const maxTop = Math.max(EDGE_MARGIN, window.innerHeight - pillHeight - EDGE_MARGIN);
-    const top = Math.min(maxTop, Math.max(EDGE_MARGIN, rawTop));
-    setCoords({ left, top, placement: preferBelow ? "below" : "above" });
+    const position = () => {
+      const next = computeSelectionPopoverCoords(
+        selection.rect,
+        selection.clip,
+        { width: pill?.offsetWidth ?? 88, height: pill?.offsetHeight ?? 34 },
+        { width: document.documentElement.clientWidth || window.innerWidth, height: document.documentElement.clientHeight || window.innerHeight },
+        typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches,
+      );
+      setCoords((prev) => (prev && prev.left === next.left && prev.top === next.top && prev.placement === next.placement ? prev : next));
+    };
+    position();
+    if (!pill || typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(position);
+    observer.observe(pill);
+    return () => observer.disconnect();
   }, [selection]);
 
   if (!active || !selection || !composer) return null;
@@ -125,7 +168,7 @@ export function SelectionQuotePopover({ messages, enabled }: { messages: readonl
       ref={pillRef}
       className={`selection-quote-popover${coords?.placement === "below" ? " is-below" : ""}`}
       role="toolbar"
-      aria-label={t("messageActions.quoteSelection")}
+      aria-label={label}
       style={coords ? { left: `${coords.left}px`, top: `${coords.top}px` } : { left: "-9999px", top: "-9999px" }}
     >
       <button
@@ -142,7 +185,7 @@ export function SelectionQuotePopover({ messages, enabled }: { messages: readonl
         }}
       >
         <Icon name="quote" />
-        <span>{t("messageActions.quoteSelection")}</span>
+        <span>{label}</span>
       </button>
     </div>
   );

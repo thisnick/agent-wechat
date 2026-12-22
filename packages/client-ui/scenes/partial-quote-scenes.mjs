@@ -162,6 +162,13 @@ export const partialQuoteScenes = [
       await selectSubstringInMessage(page, world.targetId, "Tuesday", 1);
       const quoteBtn = page.locator(".selection-quote-popover").getByRole("button", { name: "Quote" });
       await expect(quoteBtn).toBeInViewport();
+      // A small scroll adjustment (such as a layout/font reflow or slight scroll) must keep
+      // the popover anchored while the highlighted text remains in view.
+      await page.locator(".messages").evaluate(async (el) => {
+        el.scrollTop = Math.max(0, el.scrollTop - 8);
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      });
+      await expect(quoteBtn).toBeInViewport();
       await quoteBtn.click();
 
       const chip = page.locator(".composer-reply");

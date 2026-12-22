@@ -154,12 +154,116 @@ export function resolveRestoredPartialSelection(message: NativeMessage, partial:
   };
 }
 
+export type SelectionRect = {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  lastLeft: number;
+  lastRight: number;
+  boundsLeft: number;
+  boundsRight: number;
+};
+
+export type SelectionClipBounds = {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+};
+
+export type ClippingAncestorRect = {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  clipsX: boolean;
+  clipsY: boolean;
+};
+
 export type DomSelectionQuote = {
   message: NativeMessage;
   messageElement: HTMLElement;
   partial?: PartialQuoteDraft;
-  rect: { top: number; bottom: number; left: number; right: number; lastLeft: number; lastRight: number };
+  rect: SelectionRect;
+  clip: SelectionClipBounds;
 };
+
+const POPOVER_EDGE_MARGIN = 12;
+const POPOVER_CLIP_INSET = 6;
+const POPOVER_VERTICAL_GAP = 10;
+
+/**
+ * Intersect the viewport with any clipping scroll/overflow ancestors and return the visible
+ * clip bounds when the selection intersects them, or `null` once scrolled out of view.
+ */
+export function resolveVisibleSelectionClip(
+  rect: Pick<SelectionRect, "top" | "bottom" | "boundsLeft" | "boundsRight">,
+  viewport: { width: number; height: number },
+  clippingAncestors: readonly ClippingAncestorRect[],
+): SelectionClipBounds | null {
+  let top = 0;
+  let bottom = viewport.height;
+  let left = 0;
+  let right = viewport.width;
+  for (const ancestor of clippingAncestors) {
+    if (ancestor.clipsY) {
+      top = Math.max(top, ancestor.top);
+      bottom = Math.min(bottom, ancestor.bottom);
+    }
+    if (ancestor.clipsX) {
+      left = Math.max(left, ancestor.left);
+      right = Math.min(right, ancestor.right);
+    }
+  }
+  if (bottom <= top || right <= left) return null;
+  if (rect.bottom <= top || rect.top >= bottom || rect.boundsRight <= left || rect.boundsLeft >= right) {
+    return null;
+  }
+  return { top, bottom, left, right };
+}
+
+/** Position the floating selection pill above or below the highlight within its visible bounds. */
+export function computeSelectionPopoverCoords(
+  rect: SelectionRect,
+  clip: SelectionClipBounds,
+  pill: { width: number; height: number },
+  viewport: { width: number; height: number },
+  coarse: boolean,
+): { left: number; top: number; placement: "above" | "below" } {
+  const topBoundary = Math.max(POPOVER_EDGE_MARGIN, clip.top + POPOVER_CLIP_INSET);
+  const bottomBoundary = Math.min(viewport.height - POPOVER_EDGE_MARGIN, clip.bottom - POPOVER_CLIP_INSET);
+  const aboveTop = rect.top - pill.height - POPOVER_VERTICAL_GAP;
+  const belowTop = rect.bottom + POPOVER_VERTICAL_GAP;
+  const canFitAbove = aboveTop >= topBoundary;
+  const canFitBelow = belowTop + pill.height <= bottomBoundary;
+  const placement: "above" | "below" = coarse ? (canFitBelow || !canFitAbove ? "below" : "above") : canFitAbove || !canFitBelow ? "above" : "below";
+  const center = placement === "below" ? (rect.lastLeft + rect.lastRight) / 2 : (rect.left + rect.right) / 2;
+  const minLeft = POPOVER_EDGE_MARGIN + pill.width / 2;
+  const maxLeft = Math.max(minLeft, viewport.width - POPOVER_EDGE_MARGIN - pill.width / 2);
+  const left = Math.min(maxLeft, Math.max(minLeft, center));
+  const rawTop = placement === "below" ? belowTop : aboveTop;
+  const maxTop = Math.max(topBoundary, bottomBoundary - pill.height);
+  const top = Math.min(maxTop, Math.max(topBoundary, rawTop));
+  return { left, top, placement };
+}
+
+function collectClippingAncestors(element: HTMLElement): ClippingAncestorRect[] {
+  if (typeof getComputedStyle !== "function") return [];
+  const ancestors: ClippingAncestorRect[] = [];
+  let parent = element.parentElement;
+  while (parent && parent !== document.body && parent !== document.documentElement) {
+    const style = getComputedStyle(parent);
+    const clipsX = style.overflowX === "auto" || style.overflowX === "scroll" || style.overflowX === "hidden" || style.overflowX === "clip";
+    const clipsY = style.overflowY === "auto" || style.overflowY === "scroll" || style.overflowY === "hidden" || style.overflowY === "clip";
+    if (clipsX || clipsY) {
+      const r = parent.getBoundingClientRect();
+      ancestors.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right, clipsX, clipsY });
+    }
+    parent = parent.parentElement;
+  }
+  return ancestors;
+}
 
 function partialQuoteContainer(node: Node | null): HTMLElement | null {
   const element = node instanceof Element ? node : node?.parentElement;
@@ -198,21 +302,32 @@ export function resolveDomSelectionQuote(selection: Selection | null, messages: 
   if (partial === null) return null;
 
   const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 || r.height > 0);
-  const first = rects[0] ?? range.getBoundingClientRect();
+  const bounding = range.getBoundingClientRect();
+  const first = rects[0] ?? bounding;
   const last = rects[rects.length - 1] ?? first;
   if (first.width === 0 && first.height === 0) return null;
+  const rect: SelectionRect = {
+    top: first.top,
+    bottom: last.bottom,
+    left: first.left,
+    right: first.right,
+    lastLeft: last.left,
+    lastRight: last.right,
+    boundsLeft: bounding.width > 0 ? bounding.left : Math.min(first.left, last.left),
+    boundsRight: bounding.width > 0 ? bounding.right : Math.max(first.right, last.right),
+  };
+  const viewport = {
+    width: document.documentElement.clientWidth || window.innerWidth,
+    height: document.documentElement.clientHeight || window.innerHeight,
+  };
+  const clip = resolveVisibleSelectionClip(rect, viewport, collectClippingAncestors(startContainer));
+  if (!clip) return null;
   const messageElement = startContainer.closest<HTMLElement>("article.message") ?? startContainer;
   return {
     message,
     messageElement,
     partial,
-    rect: {
-      top: first.top,
-      bottom: last.bottom,
-      left: first.left,
-      right: first.right,
-      lastLeft: last.left,
-      lastRight: last.right,
-    },
+    rect,
+    clip,
   };
 }

@@ -8,8 +8,10 @@ import {
   buildPartialSelectionFromSource,
   buildQuoteSendReference,
   canPartialQuoteMessage,
+  computeSelectionPopoverCoords,
   formatPartialQuoteText,
   resolveRestoredPartialSelection,
+  resolveVisibleSelectionClip,
 } from "../src/selection-quote.ts";
 
 test("mapRenderedSelectionToSource maps emoji display offsets back to exact source tokens", () => {
@@ -140,4 +142,81 @@ test("formatPartialQuoteText, embeddedQuotePreview, and quote validation handle 
   );
   assert.equal(mediaReplyPreview.text, "…Tuesday at 5pm");
   assert.equal(mediaReplyPreview.isPartial, true);
+});
+
+test("resolveVisibleSelectionClip tracks scroll-container visibility and hides out-of-view selections", () => {
+  const viewport = { width: 1280, height: 800 };
+  const messagesClip = [{ top: 104, bottom: 680, left: 320, right: 1280, clipsX: false, clipsY: true }];
+
+  // Selection comfortably inside `.messages` remains visible with the scroller's clip bounds.
+  assert.deepEqual(resolveVisibleSelectionClip({ top: 240, bottom: 260, boundsLeft: 620, boundsRight: 740 }, viewport, messagesClip), {
+    top: 104,
+    bottom: 680,
+    left: 0,
+    right: 1280,
+  });
+
+  // Selection scrolled completely above `.messages` (behind header/banner) hides the popover.
+  assert.equal(resolveVisibleSelectionClip({ top: 80, bottom: 104, boundsLeft: 620, boundsRight: 740 }, viewport, messagesClip), null);
+
+  // Selection scrolled completely below `.messages` (behind composer) hides the popover.
+  assert.equal(resolveVisibleSelectionClip({ top: 680, bottom: 700, boundsLeft: 620, boundsRight: 740 }, viewport, messagesClip), null);
+
+  // Selection partially scrolled into view stays visible so the popover can flip below/above.
+  assert.deepEqual(resolveVisibleSelectionClip({ top: 96, bottom: 118, boundsLeft: 620, boundsRight: 740 }, viewport, messagesClip), {
+    top: 104,
+    bottom: 680,
+    left: 0,
+    right: 1280,
+  });
+});
+
+test("computeSelectionPopoverCoords anchors above on desktop, flips near top clip edge, and respects coarse pointers", () => {
+  const viewport = { width: 1280, height: 800 };
+  const clip = { top: 104, bottom: 680, left: 0, right: 1280 };
+  const pill = { width: 88, height: 34 };
+
+  // Normal desktop highlight sits above and centered on the first line rect.
+  const above = computeSelectionPopoverCoords(
+    { top: 240, bottom: 260, left: 620, right: 740, lastLeft: 620, lastRight: 740, boundsLeft: 620, boundsRight: 740 },
+    clip,
+    pill,
+    viewport,
+    false,
+  );
+  assert.equal(above.placement, "above");
+  assert.equal(above.left, 680);
+  assert.equal(above.top, 196);
+
+  // Near the top of `.messages` (below header + simulator banner), flips cleanly below.
+  const flipped = computeSelectionPopoverCoords(
+    { top: 120, bottom: 140, left: 620, right: 740, lastLeft: 620, lastRight: 740, boundsLeft: 620, boundsRight: 740 },
+    clip,
+    pill,
+    viewport,
+    false,
+  );
+  assert.equal(flipped.placement, "below");
+  assert.equal(flipped.top, 150);
+
+  // Coarse pointer prefers below, but flips above when tight against the composer bottom edge.
+  const coarseNormal = computeSelectionPopoverCoords(
+    { top: 240, bottom: 260, left: 620, right: 740, lastLeft: 620, lastRight: 740, boundsLeft: 620, boundsRight: 740 },
+    clip,
+    pill,
+    viewport,
+    true,
+  );
+  assert.equal(coarseNormal.placement, "below");
+  assert.equal(coarseNormal.top, 270);
+
+  const coarseNearBottom = computeSelectionPopoverCoords(
+    { top: 645, bottom: 665, left: 620, right: 740, lastLeft: 620, lastRight: 740, boundsLeft: 620, boundsRight: 740 },
+    clip,
+    pill,
+    viewport,
+    true,
+  );
+  assert.equal(coarseNearBottom.placement, "above");
+  assert.equal(coarseNearBottom.top, 601);
 });
