@@ -4626,10 +4626,10 @@ forceQr: boolean,
  */
 timeoutSeconds: number,
 /**
- * Name this computer gives WeChat while signing in, up to 100 characters. The default is
- * `agent-wechat`.
+ * Deprecated and ignored; set `computerName` in `server/config.toml` or
+ * `AGENT_WECHAT_COMPUTER_NAME` on the daemon instead.
  */
-computerName: string, };
+computerName?: string, };
 export type MediaKind = "image" | "file" | "video" | "voice" | "sticker";
 export type MediaVariant = "best" | "thumbnail" | "standard" | "original" | "normal" | "encoded";
 export type VideoSendQuality = "normal" | "original";

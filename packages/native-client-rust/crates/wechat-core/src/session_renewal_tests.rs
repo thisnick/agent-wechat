@@ -23,6 +23,7 @@ enum Reply {
 struct Fake {
     reply: StdMutex<Reply>,
     calls: AtomicUsize,
+    names: StdMutex<Vec<String>>,
     core: OnceLock<Weak<Core>>,
     /// For each renewal, whether every send, media and operation gate of the
     /// account was held while it ran.
@@ -33,8 +34,9 @@ impl crate::upstream::Upstream for Fake {
     fn kind(&self) -> crate::upstream::UpstreamKind {
         crate::upstream::UpstreamKind::Native
     }
-    fn renew_session(&self, state: &AccountState, _: &str) -> Result<AccountState> {
+    fn renew_session(&self, state: &AccountState, computer_name: &str) -> Result<AccountState> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        self.names.lock().unwrap().push(computer_name.to_owned());
         let core = self.core.get().and_then(Weak::upgrade).unwrap();
         let operations_held = core
             .operation_gates
@@ -87,6 +89,7 @@ fn lab_with_key(reply: Reply, auto_auth_key: Vec<u8>) -> Lab {
     let fake = Arc::new(Fake {
         reply: StdMutex::new(reply),
         calls: AtomicUsize::new(0),
+        names: StdMutex::new(Vec::new()),
         core: OnceLock::new(),
         gates_held: StdMutex::new(Vec::new()),
     });
@@ -571,4 +574,18 @@ fn retries_double_from_ten_minutes_to_at_most_six_hours() {
         .collect();
     assert_eq!(waits, [10, 20, 40, 80, 160, 320, 360, 360, 360, 360]);
     assert_eq!(retry_delay(u32::MAX), 6 * 60 * MINUTE);
+}
+
+#[tokio::test]
+async fn scheduled_renewal_sends_configured_computer_name() {
+    let lab = lab(Reply::NewSession);
+    lab.core.configure_computer_name("Scheduled Box").unwrap();
+    lab.at(LOGIN + DAY);
+    assert_eq!(
+        lab.check().await,
+        ScheduleCheck::Renewed {
+            at: LOGIN + 2 * DAY
+        }
+    );
+    assert_eq!(lab.fake.names.lock().unwrap().as_slice(), ["Scheduled Box"]);
 }

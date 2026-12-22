@@ -276,6 +276,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
         StatusCode::NOT_IMPLEMENTED,
     ),
     ("invalid_auto_download_limit", StatusCode::BAD_REQUEST),
+    ("invalid_computer_name", StatusCode::BAD_REQUEST),
     ("invalid_group_idempotency_key", StatusCode::BAD_REQUEST),
     ("invalid_group_identity", StatusCode::BAD_REQUEST),
     ("invalid_group_members", StatusCode::BAD_REQUEST),

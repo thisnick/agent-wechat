@@ -4016,9 +4016,11 @@
             "type": "boolean"
           },
           "computerName": {
-            "default": "agent-wechat",
-            "description": "Name this computer gives WeChat while signing in, up to 100 characters. The default is\n`agent-wechat`.",
-            "type": "string"
+            "description": "Deprecated and ignored; set `computerName` in `server/config.toml` or\n`AGENT_WECHAT_COMPUTER_NAME` on the daemon instead.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "forceQr": {
             "default": false,

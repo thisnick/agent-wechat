@@ -1737,7 +1737,8 @@ async fn serve(
     };
     let mut options = wechat_hub::Options::new(&config.data_dir)
         .listen(config.listen)
-        .token(token);
+        .token(token)
+        .computer_name(config.computer_name);
     if let Some(path) = &config.storage_key_file {
         options = options.storage_key_file(path);
     }

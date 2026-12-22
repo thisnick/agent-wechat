@@ -390,7 +390,7 @@ impl Engine {
                 computer_name,
                 saved,
             } => {
-                ensure!(computer_name.len() <= 100, "invalid_computer_name");
+                let computer_name = wechat_core::Core::check_computer_name(&computer_name)?;
                 device.validate()?;
                 seed(&mut db, &account)?;
                 if saved {
