@@ -1,5 +1,5 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import type { NativeMessage } from "@agent-wechat/shared";
+import type { QuoteSendReference } from "@agent-wechat/shared";
 import { richText, t } from "./i18n.ts";
 import type { Connection } from "./connection.ts";
 import type { HubSession, SessionState } from "./session.ts";
@@ -18,6 +18,7 @@ import type { useMessageSelection } from "./message-selection.ts";
 import { MentionEditor } from "./mention-editor.tsx";
 import { allMentionProblem, removeAllMentions, type MentionToken } from "./mentions.ts";
 import { ReplyPreview } from "./chat-message.tsx";
+import { buildQuoteSendReference, type ReplyDraft } from "./selection-quote.ts";
 
 /** The bottom of a conversation: the message composer, or the bar for the selected messages while selecting. */
 export function ChatComposer({
@@ -86,9 +87,9 @@ export function ChatComposer({
   putSticker: (target: string, draft?: StickerDraft) => void;
   contactCardDraft: ContactCardDraft | undefined;
   putContactCard: (target: string, draft?: ContactCardDraft) => void;
-  reply: NativeMessage | undefined;
+  reply: ReplyDraft | undefined;
   replyInvalid: boolean;
-  pendingQuote: RefObject<{ messageId: string; serverId: string } | undefined>;
+  pendingQuote: RefObject<QuoteSendReference | undefined>;
   quoteRestoring: boolean;
   clearReply: () => void;
   attachments: AttachmentDraft;
@@ -103,9 +104,10 @@ export function ChatComposer({
   mentionProblems: Record<string, boolean>;
   setMentionProblems: Dispatch<SetStateAction<Record<string, boolean>>>;
 }) {
-  const replyQuote = reply?.serverId ? { messageId: reply.id, serverId: reply.serverId } : undefined;
+  const replyQuote = reply ? buildQuoteSendReference(reply) : undefined;
   const replyPlan = planComposerReply({
     hasReply: !!reply,
+    hasPartialQuote: !!reply?.partial,
     hasText: !!draft.trim(),
     files: attachments.files,
     hasSticker: !!stickerDraft,
@@ -147,7 +149,7 @@ export function ChatComposer({
               <Button icon="close" label={t("main.removeReply")} onClick={clearReply} />
             </div>
           )}
-          {reply && <ReplyPreview message={reply} name={name} invalid={replyInvalid} cancel={clearReply} />}
+          {reply && <ReplyPreview reply={reply} name={name} invalid={replyInvalid} cancel={clearReply} />}
           <AttachmentTray
             draft={attachments}
             remove={(id) => {

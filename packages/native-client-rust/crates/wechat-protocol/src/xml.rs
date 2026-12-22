@@ -5,7 +5,9 @@
 //! `wechat-profile/src/recalls.rs`; keep control-character and attribute handling in sync.
 use anyhow::{ensure, Result};
 use quick_xml::{
-    events::{attributes::Attribute, BytesDecl, BytesEnd, BytesStart, BytesText, Event},
+    events::{
+        attributes::Attribute, BytesCData, BytesDecl, BytesEnd, BytesStart, BytesText, Event,
+    },
     Writer,
 };
 use std::borrow::Cow;
@@ -99,12 +101,37 @@ impl XmlWriter {
         }
         let sanitized = sanitize_xml_text(value);
         let escaped = quick_xml::escape::escape(sanitized.as_ref());
-        self.write_event(Event::Text(BytesText::from_escaped(escaped.as_ref())));
+        if !escaped.contains('\r') {
+            self.write_event(Event::Text(BytesText::from_escaped(escaped.as_ref())));
+            return;
+        }
+        let preserved = escaped.replace('\r', "&#13;");
+        self.write_event(Event::Text(BytesText::from_escaped(&preserved)));
     }
 
     pub(crate) fn text_element(&mut self, name: &str, value: &str) {
         self.write_event(Event::Start(BytesStart::new(name)));
         self.text(value);
+        self.write_event(Event::End(BytesEnd::new(name)));
+    }
+
+    pub(crate) fn cdata_element(&mut self, name: &str, value: &str) {
+        self.write_event(Event::Start(BytesStart::new(name)));
+        let sanitized = sanitize_xml_text(value);
+        let mut rest = sanitized.as_ref();
+        loop {
+            match rest.find("]]>") {
+                Some(idx) => {
+                    let head = &rest[..idx + 2];
+                    self.write_event(Event::CData(BytesCData::new(head)));
+                    rest = &rest[idx + 2..];
+                }
+                None => {
+                    self.write_event(Event::CData(BytesCData::new(rest)));
+                    break;
+                }
+            }
+        }
         self.write_event(Event::End(BytesEnd::new(name)));
     }
 

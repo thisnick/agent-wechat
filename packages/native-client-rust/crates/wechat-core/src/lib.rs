@@ -139,7 +139,7 @@ mod sticker_metadata_cache;
 pub use sticker_handle::{StickerAccount, StickerId, StickerPackId, StickerPreparationId};
 mod sticker_types;
 mod stickers;
-pub use quote_send::QuoteSendReference;
+pub use quote_send::{QuotePartialSelection, QuoteSendReference};
 pub use sticker_types::*;
 mod message_sessions;
 mod recall_evidence;

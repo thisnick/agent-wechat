@@ -1779,6 +1779,19 @@ all: boolean | null,
  * source, for example when `state` is `unknown`.
  */
 source: string | null, };
+export type NativePartialQuote = {
+/**
+ * Exact verified substring selected from the quoted message.
+ */
+text: string,
+/**
+ * True when the quoted message has text before this excerpt.
+ */
+truncatedBefore: boolean,
+/**
+ * True when the quoted message has text after this excerpt.
+ */
+truncatedAfter: boolean, };
 export type NativeQuoteReference = {
 /**
  * WeChat's ID of the quoted message, as a string.
@@ -1835,7 +1848,12 @@ embeddedSticker?: boolean,
  * Structured read-only summary of the quoted message when carried inside the reply. Omitted
  * otherwise.
  */
-embeddedSummary?: MessageSummary, };
+embeddedSummary?: MessageSummary,
+/**
+ * Verified partial-text excerpt selected from the quoted message, when the reply carries
+ * valid `<partialtext>` metadata. Omitted otherwise.
+ */
+partial?: NativePartialQuote, };
 export type LinkCard = {
 /**
  * Card title. Null when there is none.
@@ -3725,6 +3743,17 @@ export type NativeUploadRelease = {
  * True when this request deleted the upload; false when it was already gone.
  */
 released: boolean, };
+export type QuotePartialSelection = {
+/**
+ * Exact substring of the quoted message to quote. Must be non-empty and shorter than the
+ * full quoted message text.
+ */
+text: string,
+/**
+ * Zero-based occurrence index of `text` within the quoted message. Optional when `text`
+ * appears once; required when `text` appears more than once.
+ */
+occurrence?: number, };
 export type QuoteSendReference = {
 /**
  * ID of the saved message to quote, copied from `id` on the message. Optional when
@@ -3735,7 +3764,12 @@ messageId?: string,
  * Exact server ID of the quoted message, copied as a string from `serverId`. Optional when
  * `messageId` is given; when both are given, the request is refused if they do not match.
  */
-serverId?: string, };
+serverId?: string,
+/**
+ * Optional substring selection within a text-bearing quoted message. Supported on text,
+ * photo, video, media-batch, and sticker replies; rejected on voice replies.
+ */
+partial?: QuotePartialSelection, };
 export type TextMentionPosition = {
 /**
  * UTF-16 offset in the text where the mention starts, at the `@` character.

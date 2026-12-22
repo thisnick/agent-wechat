@@ -890,8 +890,8 @@ impl crate::upstream::Upstream for BoundUpstream {
         if let Some(group) = input.group {
             options = options.with_group(group);
         }
-        if let Some(quote) = input.quote {
-            options = options.with_quote(quote);
+        if let Some(ref quote) = input.quote {
+            options = options.with_quote(quote.clone());
         }
         mirror(&self.client, state, async |request| match input.body {
             MediaBody::File {

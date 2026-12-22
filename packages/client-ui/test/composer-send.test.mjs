@@ -32,6 +32,8 @@ const msg = (id, serverId, overrides = {}) => ({
   ...overrides,
 });
 
+const draftOf = (message, partial) => (partial ? { message, partial } : { message });
+
 function useTestComposer({ harness, account = "acc", selected = "mei", initialReply, initialSticker, initialDraft = "" }) {
   const { attachmentDrafts, connection, session, sessionState } = harness;
   const draftKey = `${account}:${selected}`;
@@ -41,7 +43,7 @@ function useTestComposer({ harness, account = "acc", selected = "mei", initialRe
   const draftsNow = useRef(drafts);
   draftsNow.current = drafts;
   const [mentionDrafts, setMentionDrafts] = useState({});
-  const [replyDrafts, setReplyDrafts] = useState(() => (initialReply ? { [draftKey]: initialReply } : {}));
+  const [replyDrafts, setReplyDrafts] = useState(() => (initialReply ? { [draftKey]: "message" in initialReply ? initialReply : draftOf(initialReply) } : {}));
   const [stickerDrafts, setStickerDrafts] = useState(() => (initialSticker ? { [draftKey]: initialSticker } : {}));
   const pendingQuote = useRef(undefined);
   const [, setQuoteRestoring] = useState(false);
@@ -191,7 +193,7 @@ test("useComposerSend clears the reply at Send so a second send during upload do
 
   const mounted = await mountHook(useTestComposer, { harness, initialReply: target });
   t.after(() => mounted.unmount());
-  assert.equal(mounted.current().reply?.id, target.id);
+  assert.equal(mounted.current().reply?.message.id, target.id);
 
   // Pressing Send consumes the reply from both composer state and cached drafts immediately.
   await mounted.flush(() => {
@@ -254,7 +256,7 @@ test("useComposerSend restores only the reply draft when uploads fail, and never
       mounted.current().send();
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-    assert.equal(mounted.current().reply?.id, target.id, "reply restores when all uploads fail on same thread");
+    assert.equal(mounted.current().reply?.message.id, target.id, "reply restores when all uploads fail on same thread");
     assert.equal(harness.attachmentDrafts.get("acc", "mei").files.length, 0, "items are never restored into the composer");
     await mounted.unmount();
   }
@@ -313,7 +315,7 @@ test("useComposerSend restores only the reply draft when uploads fail, and never
     failUpload = true;
     batchErr = null;
     await mounted.flush(() => {
-      mounted.current().setReplyDrafts({ "acc:mei": target });
+      mounted.current().setReplyDrafts({ "acc:mei": draftOf(target) });
       harness.attachmentDrafts.add("acc", "mei", [photo("1.jpg"), photo("2.jpg"), photo("3.jpg")], supported);
       harness.attachmentDrafts.asSet("acc", "mei", true);
     });
@@ -321,7 +323,7 @@ test("useComposerSend restores only the reply draft when uploads fail, and never
       mounted.current().send();
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-    assert.equal(mounted.current().reply?.id, target.id, "set upload failure restores reply on same thread");
+    assert.equal(mounted.current().reply?.message.id, target.id, "set upload failure restores reply on same thread");
     await mounted.unmount();
   }
 
@@ -346,7 +348,7 @@ test("useComposerSend restores only the reply draft when uploads fail, and never
       await mounted.rerender({ harness, selected: "dan" });
     } else if (mode === "new_reply") {
       await mounted.flush(() => {
-        mounted.current().setReplyDrafts({ "acc:mei": otherReply });
+        mounted.current().setReplyDrafts({ "acc:mei": draftOf(otherReply) });
       });
     } else if (mode === "typed_text") {
       await mounted.flush(() => {
@@ -369,7 +371,7 @@ test("useComposerSend restores only the reply draft when uploads fail, and never
       assert.equal(mounted.current().replyDrafts["acc:mei"], undefined, "thread switch drops reply restore");
       await mounted.unmount();
     } else if (mode === "new_reply") {
-      assert.equal(mounted.current().reply?.id, otherReply.id, "newly selected reply is preserved");
+      assert.equal(mounted.current().reply?.message.id, otherReply.id, "newly selected reply is preserved");
       await mounted.unmount();
     } else if (mode === "typed_text") {
       assert.equal(mounted.current().reply, undefined, "newly typed text is not hijacked by restored reply");
@@ -430,7 +432,7 @@ test("useComposerSend prevents duplicate quotes on rapid double-Send and sticker
     textGate.resolve(true);
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(harness.textSends.length, 1);
-    assert.equal(harness.textSends[0].reply?.id, target.id);
+    assert.equal(harness.textSends[0].reply?.message.id, target.id);
     for (const call of harness.stickerSends) {
       assert.equal(call.quote, undefined, "second same-tick send must not quote the sticker");
     }
@@ -463,7 +465,7 @@ test("useComposerSend prevents duplicate quotes on rapid double-Send and sticker
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     if (scenario === "restore_on_network_error") {
-      assert.equal(mounted.current().reply?.id, target.id, "mounted non-quote sticker failure restores reply for bound retry");
+      assert.equal(mounted.current().reply?.message.id, target.id, "mounted non-quote sticker failure restores reply for bound retry");
       await mounted.unmount();
     } else if (scenario === "drop_on_quote_refusal") {
       assert.equal(mounted.current().reply, undefined, "quote-refused sticker does not restore reply");

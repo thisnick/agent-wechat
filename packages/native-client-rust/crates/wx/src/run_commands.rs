@@ -332,6 +332,8 @@ async fn send(
         group_note_join,
         quote_message_id,
         quote_server_id,
+        quote_text,
+        quote_occurrence,
         mention,
         mention_all,
         media,
@@ -379,7 +381,12 @@ async fn send(
         return send.run(r, settings, detach, wait).await;
     }
     if as_set || media.items.len() > 1 {
-        let quote = client_actions::parse_quote_reference(quote_message_id, quote_server_id)?;
+        let quote = client_actions::parse_quote_reference_with_partial(
+            quote_message_id,
+            quote_server_id,
+            quote_text,
+            quote_occurrence,
+        )?;
         let batch = media_batch_cli::MediaBatchSend {
             thread,
             items: media.items,
@@ -410,6 +417,8 @@ async fn send(
         text,
         quote_message_id,
         quote_server_id,
+        quote_text,
+        quote_occurrence,
         mention,
         mention_all,
         image,

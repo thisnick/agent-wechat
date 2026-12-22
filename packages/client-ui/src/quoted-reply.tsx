@@ -27,7 +27,7 @@ export function QuotedReply({ message, connection, name }: { message: NativeMess
   return (
     <blockquote
       className="quote-preview"
-      aria-label={t("quotedReply.quotedMessage")}
+      aria-label={quote.isPartial ? t("quotedReply.quotedExcerpt") : t("quotedReply.quotedMessage")}
       role={canJump ? "button" : undefined}
       tabIndex={canJump ? 0 : undefined}
       aria-busy={jumping || undefined}

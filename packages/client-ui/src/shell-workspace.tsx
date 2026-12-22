@@ -1,12 +1,12 @@
 import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from "react";
-import type { NativeMessage, NativeThread } from "@agent-wechat/shared";
+import type { NativeThread, QuoteSendReference } from "@agent-wechat/shared";
 import type { AttachmentDraft } from "./attachment-drafts.ts";
 import { CallInlineBanners } from "./calls/call-workspace.tsx";
 import type { CallController } from "./calls/call-controller.ts";
 import { ChatBanners } from "./chat-banners.tsx";
 import { ChatComposer } from "./chat-composer.tsx";
 import { ChatHeader } from "./chat-header.tsx";
-import { canQuoteMediaCapability, canQuoteTextCapability } from "./composer-reply.ts";
+import { canQuoteMediaCapability, canQuotePartialTextCapability, canQuoteTextCapability } from "./composer-reply.ts";
 import type { Connection } from "./connection.ts";
 import type { ContactCardDraft } from "./contact-card-helpers.ts";
 import type { StickerDraft } from "./stickers.tsx";
@@ -29,6 +29,7 @@ import type { MomentNoticesHandle } from "./moments/use-moment-notices.ts";
 import { PhotoViewer } from "./photo-viewer.tsx";
 import { canReply } from "./reply.ts";
 import { ReplyContext } from "./reply-context.ts";
+import type { ReplyDraft } from "./selection-quote.ts";
 import { RouteMessage } from "./route-message.tsx";
 import { router } from "./router.ts";
 import type { ChatsRoute, Route, ViewRoute } from "./routes.ts";
@@ -96,10 +97,10 @@ export type ShellWorkspaceProps = {
   putSticker: (key: string, draft: StickerDraft | undefined) => void;
   contactCardDraft: ContactCardDraft | undefined;
   putContactCard: (key: string, draft: ContactCardDraft | undefined) => void;
-  reply: NativeMessage | undefined;
+  reply: ReplyDraft | undefined;
   replyInvalid: boolean;
-  setReplyDrafts: Dispatch<SetStateAction<Record<string, NativeMessage>>>;
-  pendingQuote: MutableRefObject<{ messageId: string; serverId: string } | undefined>;
+  setReplyDrafts: Dispatch<SetStateAction<Record<string, ReplyDraft>>>;
+  pendingQuote: MutableRefObject<QuoteSendReference | undefined>;
   quoteRestoring: boolean;
   setQuoteRestoring: (value: boolean) => void;
   clearReply: () => void;
@@ -297,13 +298,14 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
         <ReplyContext.Provider
           value={{
             enabled: active && (canQuoteTextCapability(state.capabilities) || canQuoteMediaCapability(state.capabilities)),
-            reply(message) {
+            partialEnabled: active && canQuotePartialTextCapability(state.capabilities),
+            reply(message, partial) {
               if (message.accountId !== state.account || message.threadId !== state.selected || !canReply(message)) return;
               pendingQuote.current = undefined;
               setQuoteRestoring(false);
               setReplyDrafts((replies) => ({
                 ...replies,
-                [draftKey]: message,
+                [draftKey]: { message, ...(partial ? { partial } : {}) },
               }));
               focusMessage();
             },

@@ -22,6 +22,7 @@ import { t } from "./i18n.ts";
 import { messageSummary } from "./thread-preview.ts";
 import { canReply } from "./reply.ts";
 import { isMediaReply, pendingQuotePreview, quoteTargetMatches } from "./quote-preview.ts";
+import { buildQuoteSendReference, partialQuoteErrorMessages, unwrapReplyDraft, type ReplyDraft } from "./selection-quote.ts";
 import { ContactQueries } from "./contact-queries.ts";
 import { StickerJobError } from "./sticker-jobs.ts";
 import { ContactCardSendError } from "./contact-card-helpers.ts";
@@ -146,6 +147,7 @@ export function readableError(error: unknown): string {
           quote_target_mismatch: t("session.quotedMessageChangedSelectAgain"),
           quote_target_ambiguous: t("session.messageCannotIdentifiedReliablyChoose"),
           quote_content_unavailable: t("session.contentMessageCannotQuoted"),
+          ...partialQuoteErrorMessages(),
           quote_sender_unavailable: t("session.senderMessageUnavailable"),
           unsupported_quote_send_kind: t("session.unsupportedQuoteSendKind"),
           unsupported_quote_type: t("session.messageTypeCannotQuotedYet"),
@@ -1333,7 +1335,7 @@ export class HubSession {
       await pause(1500, signal);
     }
   }
-  async send(text: string, replyTo?: NativeMessage, tokens: MentionToken[] = []): Promise<boolean> {
+  async send(text: string, replyTo?: NativeMessage | ReplyDraft, tokens: MentionToken[] = []): Promise<boolean> {
     const account = this.value.account,
       threadId = this.value.selected,
       generation = this.generation;
@@ -1359,31 +1361,32 @@ export class HubSession {
       });
       return false;
     }
-    const target = replyTo && (this.value.messages.find((message) => message.id === replyTo.id) ?? replyTo);
+    const { message: replyMessage, partial: replyPartial } = unwrapReplyDraft(replyTo);
+    const target = replyMessage && (this.value.messages.find((message) => message.id === replyMessage.id) ?? replyMessage);
     if (
       target &&
-      (replyTo?.accountId !== account ||
-        replyTo?.threadId !== threadId ||
+      (replyMessage?.accountId !== account ||
+        replyMessage?.threadId !== threadId ||
         target.accountId !== account ||
         target.threadId !== threadId ||
-        target.serverId !== replyTo?.serverId ||
+        target.serverId !== replyMessage?.serverId ||
         !canReply(target) ||
-        this.value.capabilities.quotedTextSend !== true)
+        this.value.capabilities.quotedTextSend !== true ||
+        (replyPartial && this.value.capabilities.quotedPartialTextSend !== true))
     ) {
-      this.publish({
-        error: t("session.messageCanTQuotedChoose"),
-      });
+      this.publish({ error: t("session.messageCanTQuotedChoose") });
       return false;
     }
-    const quote = target ? { messageId: target.id, serverId: target.serverId! } : undefined;
-    const quotePreview = target
-      ? pendingQuotePreview(
-          target,
-          target.direction === "outgoing"
-            ? t("session.you")
-            : (this.value.contacts.find((contact) => contact.id === target.senderId)?.displayName ?? target.senderId),
-        )
-      : undefined;
+    const quote = target ? buildQuoteSendReference({ message: target, ...(replyPartial ? { partial: replyPartial } : {}) }) : undefined;
+    if (target && !quote) {
+      this.publish({ error: t("session.messageCanTQuotedChoose") });
+      return false;
+    }
+    const senderLabel =
+      target?.direction === "outgoing"
+        ? t("session.you")
+        : (this.value.contacts.find((c) => c.id === target?.senderId)?.displayName ?? target?.senderId ?? null);
+    const quotePreview = target ? pendingQuotePreview(target, senderLabel, replyPartial) : undefined;
     const key = crypto.randomUUID();
     this.publish({
       sends: [...this.value.sends, { key, text, threadId, ...(quote && { quote, quotePreview }), ...(mentions && { mentions }) }],

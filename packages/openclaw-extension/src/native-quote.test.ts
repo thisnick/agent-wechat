@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { NativeMessage } from "@agent-wechat/shared";
 import {
+  hasMediaReplyPartial,
   isMediaReplyReference,
   lostMediaReplyAttribution,
+  quotedContentServerId,
   renderEmbeddedQuote,
   renderMediaReplyAttribution,
   sameEmbeddedQuote,
@@ -146,4 +148,62 @@ test("a media reply tells the model whose message it answers, only when that aut
   assert.deepEqual(authors, [{ senderId: "u2", direction: "incoming" }]);
   const recalled = { body: "[Message recalled]", reason: "message_recalled" };
   assert.equal(await withMediaReplyAttribution({ message: mediaReply(47, quote) }, recalled), recalled);
+});
+
+test("partial-text quotes render the verified excerpt clearly and preserve custody upgrade safety", async () => {
+  const stored = {
+    serverId: "42",
+    type: 1,
+    state: "embedded",
+    senderId: "alice",
+    senderName: "Alice",
+    embeddedText: "Let's meet Tuesday at 3pm or Tuesday at 5pm if late",
+    embeddedImage: false,
+  };
+  const partial = { text: "Tuesday at 5pm", truncatedBefore: true, truncatedAfter: true };
+  const current = { ...stored, partial };
+  assert.equal(sameEmbeddedQuote(stored, current), true);
+  assert.equal(sameEmbeddedQuote(current, { ...current, partial: { ...partial, text: "Tuesday at 3pm" } }), false);
+
+  const quoteMessage = (quote: NonNullable<NativeMessage["quote"]>): NativeMessage => ({
+    id: "m-quote",
+    accountId: "a",
+    threadId: "t",
+    serverId: "99",
+    senderId: "bob",
+    direction: "incoming",
+    type: 49,
+    appMessageType: 57,
+    body: "5pm works!",
+    createdAt: null,
+    mentions: { state: "unknown", all: null, self: null, userIds: [], source: null },
+    version: "v1",
+    media: [],
+    quote,
+  });
+
+  const rendered = renderEmbeddedQuote(quoteMessage(current));
+  assert.equal(rendered.body, "5pm works!\n\n[Quoted excerpt from Alice; embedded in reply]\n…Tuesday at 5pm…\n[/Quoted excerpt]");
+  assert.equal(rendered.image, false);
+
+  // Recalled or unpermitted partial quotes never disclose the excerpt.
+  const unpermitted = renderEmbeddedQuote(quoteMessage(current), false);
+  assert.equal(unpermitted.body, "5pm works!\n\n[Quoted message not permitted]");
+  const recalled = renderEmbeddedQuote(quoteMessage({ ...current, state: "recalled" }), true);
+  assert.equal(recalled.body, "5pm works!\n\n[Quoted message recalled]");
+
+  // Long >16 KiB original text with omitted embeddedText still renders a valid partial excerpt.
+  const longPartial = renderEmbeddedQuote(quoteMessage({ ...current, embeddedText: undefined }));
+  assert.equal(longPartial.body, "5pm works!\n\n[Quoted excerpt from Alice; embedded in reply]\n…Tuesday at 5pm…\n[/Quoted excerpt]");
+
+  // Compact media replies carrying verified `<partialtext>` stay recognized as media replies for
+  // rendering, but are treated as carrying quoted content for custody/recall checks.
+  const mediaPartialQuote = { serverId: "42", type: 1, state: "missing", senderId: "alice", direction: "incoming", partial };
+  const stickerReply = mediaReply(47, mediaPartialQuote);
+  assert.equal(isMediaReplyReference(stickerReply), true);
+  assert.equal(hasMediaReplyPartial(stickerReply), true);
+  assert.equal(quotedContentServerId(stickerReply), "42");
+  assert.equal(lostMediaReplyAttribution(stickerReply, mediaReply(47, undefined)), false);
+  assert.equal(renderMediaReplyAttribution(stickerReply, true), "[Reply to excerpt from alice]\n…Tuesday at 5pm…\n[/Quoted excerpt]");
+  assert.equal(renderMediaReplyAttribution(stickerReply, false), "[Reply to a message; quoted sender not permitted]");
 });

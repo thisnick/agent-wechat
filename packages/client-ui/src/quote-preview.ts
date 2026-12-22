@@ -2,6 +2,7 @@ import { WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE, type NativeMessage, type Nativ
 import { t } from "./i18n.ts";
 import { messagePresentation } from "./message-presentation.ts";
 import { formatSummaryQuote, isKnownSummaryKind } from "./message-summary-text.ts";
+import { formatPartialQuoteText, type PartialQuoteDraft } from "./selection-quote.ts";
 import { messageSummary } from "./thread-preview.ts";
 
 const MEDIA_REPLY_TYPES: readonly number[] = [
@@ -18,8 +19,12 @@ export function isMediaReply(message: Pick<NativeMessage, "type" | "quote" | "re
 }
 
 /** Compact local summary of a reply target while a text or media reply is sending. */
-export function pendingQuotePreview(target: NativeMessage, senderName: string | null): NativeThreadMessage {
+export function pendingQuotePreview(target: NativeMessage, senderName: string | null, partial?: PartialQuoteDraft): NativeThreadMessage {
   const preview = messageSummary(target, senderName);
+  if (partial) {
+    preview.text = formatPartialQuoteText(partial).replace(/\s+/g, " ").slice(0, 240);
+    return preview;
+  }
   if (target.type === WECHAT_MESSAGE_TYPE.APP && target.appMessageType === WECHAT_APP_SUBTYPE.CHAT_HISTORY) {
     preview.text = quotedText(target).replace(/\s+/g, " ").slice(0, 240);
   }
@@ -54,47 +59,53 @@ export function embeddedQuotePreview(parent: NativeMessage, original?: NativeMes
       : undefined;
   if (MEDIA_REPLY_TYPES.includes(parent.type) && state !== "embedded") {
     const matchedOriginal = !recalled && original && quoteTargetMatches(parent, original) ? original : undefined;
+    const partialText = !recalled && quote?.partial?.text ? formatPartialQuoteText(quote.partial) : undefined;
     return {
-      text: recalled ? t("quotePreview.messageRecalled") : matchedOriginal ? quotedText(matchedOriginal) : "",
+      text: recalled ? t("quotePreview.messageRecalled") : partialText ? partialText : matchedOriginal ? quotedText(matchedOriginal) : "",
       senderId: recalled ? undefined : (quote?.senderId ?? matchedOriginal?.senderId ?? undefined),
       senderName,
       own: !recalled && (matchedOriginal?.direction ? matchedOriginal.direction === "outgoing" : quote?.direction === "outgoing"),
       content: undefined,
+      isPartial: !!partialText,
     };
   }
   const valid = ["embedded", "missing", "unsupported"].includes(state);
+  const partialText = !recalled && valid && state === "embedded" && quote?.partial?.text ? formatPartialQuoteText(quote.partial) : undefined;
   const image = !recalled && state === "embedded" && quote?.type === 3 && quote.embeddedImage === true;
   const sticker =
     !recalled && state === "embedded" && (quote?.type === 47 || (quote?.type === 49 && quote.appMessageType === 8)) && quote.embeddedSticker === true;
   const link = !recalled && state === "embedded" && quote?.type === 49 && [3, 4, 5, 51].includes(quote.appMessageType ?? 0) ? quote.embeddedLink : undefined;
   const text = recalled
     ? t("quotePreview.messageRecalled")
-    : valid && state !== "missing" && isKnownSummaryKind(quote?.embeddedSummary)
-      ? formatSummaryQuote(quote!.embeddedSummary!, quote?.direction)
-      : valid && state !== "missing" && quote?.embeddedText
-        ? quote.embeddedText
-        : quote?.type === 3
-          ? t("quotePreview.imageUnavailable")
-          : quote?.type === 34
-            ? t("quotePreview.voiceMessageUnavailable")
-            : [43, 62].includes(quote?.type ?? 0)
-              ? t("quotePreview.videoUnavailable")
-              : quote?.type === 47 || (quote?.type === 49 && quote.appMessageType === 8)
-                ? t("quotePreview.stickerUnavailable")
-                : quote?.type === 49 && quote.appMessageType === 6
-                  ? t("quotePreview.fileUnavailable")
-                  : quote?.type === 48
-                    ? t("quotePreview.locationUnavailable")
-                    : [42, 66, 67].includes(quote?.type ?? 0)
-                      ? t("quotePreview.sharedContactUnavailable")
-                      : quote?.type === 49 && quote.appMessageType === 19
-                        ? t("quotePreview.forwardedMessagesUnavailable")
-                        : t("quotePreview.quotedMessageUnavailable");
+    : partialText
+      ? partialText
+      : valid && state !== "missing" && isKnownSummaryKind(quote?.embeddedSummary)
+        ? formatSummaryQuote(quote!.embeddedSummary!, quote?.direction)
+        : valid && state !== "missing" && quote?.embeddedText
+          ? quote.embeddedText
+          : quote?.type === 3
+            ? t("quotePreview.imageUnavailable")
+            : quote?.type === 34
+              ? t("quotePreview.voiceMessageUnavailable")
+              : [43, 62].includes(quote?.type ?? 0)
+                ? t("quotePreview.videoUnavailable")
+                : quote?.type === 47 || (quote?.type === 49 && quote.appMessageType === 8)
+                  ? t("quotePreview.stickerUnavailable")
+                  : quote?.type === 49 && quote.appMessageType === 6
+                    ? t("quotePreview.fileUnavailable")
+                    : quote?.type === 48
+                      ? t("quotePreview.locationUnavailable")
+                      : [42, 66, 67].includes(quote?.type ?? 0)
+                        ? t("quotePreview.sharedContactUnavailable")
+                        : quote?.type === 49 && quote.appMessageType === 19
+                          ? t("quotePreview.forwardedMessagesUnavailable")
+                          : t("quotePreview.quotedMessageUnavailable");
   return {
     text,
     senderId: recalled ? undefined : quote?.senderId,
     senderName,
     own: !recalled && quote?.direction === "outgoing",
+    isPartial: !!partialText,
     // Assets belong to the reply carrying the embedded descriptor. Changing
     // the renderer does not change the account/message sent to the media API.
     content:

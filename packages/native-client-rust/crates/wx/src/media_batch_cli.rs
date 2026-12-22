@@ -214,18 +214,22 @@ mod tests {
         let q1 = wechat_core::QuoteSendReference {
             message_id: Some("msg_1".into()),
             server_id: Some("1001".into()),
+            partial: None,
         };
         let q2 = wechat_core::QuoteSendReference {
             message_id: Some("msg_2".into()),
             server_id: Some("1002".into()),
+            partial: None,
         };
         let q_msg_only = wechat_core::QuoteSendReference {
             message_id: Some("msg_1".into()),
             server_id: None,
+            partial: None,
         };
         let q_srv_only = wechat_core::QuoteSendReference {
             message_id: None,
             server_id: Some("1001".into()),
+            partial: None,
         };
         let quoted_1 = batch_identity_hash(
             false,

@@ -58,7 +58,7 @@ impl Core {
         let media_quote = request
             .quote
             .as_ref()
-            .map(|reference| self.resolve_media_quote(account, &request.thread_id, reference))
+            .map(|reference| self.resolve_media_quote(account, &request.thread_id, reference, true))
             .transpose()?;
         let (source, original_url, product) = match &request.source {
             StickerSendSource::Saved { sticker_id } => {
@@ -128,7 +128,7 @@ impl Core {
                     &bytes,
                     &sticker,
                     product,
-                    media_quote,
+                    media_quote.clone(),
                 )?;
                 (content_id, source_md5, Some(source_id), xml)
             } else {
@@ -303,7 +303,7 @@ impl Core {
                 &bytes,
                 &sticker,
                 None,
-                plan.media_quote,
+                plan.media_quote.clone(),
             )?;
             plan.source_id = Some(source_id);
             plan.xml = xml;
@@ -335,7 +335,7 @@ impl Core {
                     &mut state,
                     &chunk,
                     &shared,
-                    plan.media_quote,
+                    plan.media_quote.clone(),
                     &mut short_link,
                 )
             })?;
@@ -400,7 +400,7 @@ impl Core {
                 source: source.clone(),
                 offset: chunk.offset,
                 probe: chunk.probe,
-                quote,
+                quote: quote.clone(),
             };
             if let crate::long_link::LongLinkOutcome::Sent(result) = mailbox.submit(piece) {
                 // Mirror the owner's state, including any adopted cookie.
@@ -849,7 +849,7 @@ mod tests {
                                 push.send_sticker_chunk(
                                     &piece.borrowed(),
                                     registration.mailbox.sticker_chunk_size,
-                                    piece.quote,
+                                    piece.quote.clone(),
                                 )
                             })
                             .unwrap();

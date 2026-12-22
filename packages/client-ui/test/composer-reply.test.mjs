@@ -164,12 +164,21 @@ test("buildMediaQuote and clearCachedReplyQuote preserve target attribution and 
     body: "Dinner at seven",
     createdAt: "1700000100",
   };
-  const built = buildMediaQuote(message, (id) => (id === "sim_mei" ? "Mei Chen" : id));
+  const built = buildMediaQuote({ message }, (id) => (id === "sim_mei" ? "Mei Chen" : id));
   assert.deepEqual(built.quote, { messageId: "msg-42", serverId: "9000000000000000042" });
   assert.equal(built.preview.senderName, "Mei Chen");
   assert.equal(built.preview.text, "Dinner at seven");
+  const builtPartial = buildMediaQuote({ message, partial: { text: "seven", truncatedBefore: true, truncatedAfter: false } }, (id) =>
+    id === "sim_mei" ? "Mei Chen" : id,
+  );
+  assert.deepEqual(builtPartial.quote, {
+    messageId: "msg-42",
+    serverId: "9000000000000000042",
+    partial: { text: "seven" },
+  });
+  assert.equal(builtPartial.preview.text, "…seven");
   assert.equal(
-    buildMediaQuote({ ...message, serverId: null }, () => "Mei"),
+    buildMediaQuote({ message: { ...message, serverId: null } }, () => "Mei"),
     undefined,
   );
 
@@ -303,9 +312,13 @@ test("sticker retry blocks when composer reply disagrees with bound attempt and 
 
   // Media quote refusal codes include only quote-target errors from `quote_target` and `resolve_media_quote`.
   assert.deepEqual([...MEDIA_QUOTE_REFUSAL_CODES].sort(), [
+    "invalid_quote_partial_text",
     "invalid_quote_reference",
     "message_recalled",
     "quote_content_unavailable",
+    "quote_partial_text_ambiguous",
+    "quote_partial_text_not_found",
+    "quote_partial_text_unsupported",
     "quote_target_ambiguous",
     "quote_target_mismatch",
     "quote_target_unavailable",
@@ -339,10 +352,39 @@ test("shouldRestoreUnsentMediaReply and removeReplyDraftIfMatches guard reply re
   assert.equal(shouldRestoreUnsentMediaReply({ ...base, hasCurrentReply: true }), false);
   assert.equal(shouldRestoreUnsentMediaReply({ ...base, hasComposerDraft: true }), false);
 
-  const msgA = { id: "msg-a" };
+  const msgA = { message: { id: "msg-a" } };
   const replies = { "acc:mei": msgA };
   assert.equal(removeReplyDraftIfMatches(replies, "acc:mei", "msg-b"), replies);
   assert.deepEqual(removeReplyDraftIfMatches(replies, "acc:mei", "msg-a"), {});
+});
+
+test("partial-text reply allows text, photo, video, and sticker carriers but blocks voice-only sends", () => {
+  const voiceBlocked = planComposerReply({
+    hasReply: true,
+    hasPartialQuote: true,
+    hasText: false,
+    files: [{ kind: "voice" }],
+    hasSticker: false,
+    hasContactCard: false,
+    quotedTextSend: true,
+    quotedMediaSend: true,
+  });
+  assert.equal(voiceBlocked.carrier, "none");
+  assert.equal(voiceBlocked.blocked, true);
+  assert.ok(voiceBlocked.helpText);
+
+  const photoAllowed = planComposerReply({
+    hasReply: true,
+    hasPartialQuote: true,
+    hasText: false,
+    files: [{ kind: "image" }],
+    hasSticker: false,
+    hasContactCard: false,
+    quotedTextSend: true,
+    quotedMediaSend: true,
+  });
+  assert.equal(photoAllowed.carrier, "media");
+  assert.equal(photoAllowed.blocked, false);
 });
 
 test("recalling a quoted original invalidates app quote-reply media without wiping photo/video/voice/sticker replies", async (t) => {

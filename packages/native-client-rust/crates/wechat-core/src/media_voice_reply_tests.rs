@@ -187,7 +187,7 @@ async fn multipart_voice_reply_attaches_quote_only_to_first_part() {
         )
         .unwrap();
     let mut plan = tests::saved_plan(&core, &job.id);
-    assert_eq!(plan.media_quote, Some(expected_quote));
+    assert_eq!(plan.media_quote.as_ref(), Some(&expected_quote));
     plan.voice = vec![
         VoicePart {
             client_id: format!("{}_0", plan.client_id),
@@ -216,7 +216,7 @@ async fn multipart_voice_reply_attaches_quote_only_to_first_part() {
     let submissions = upstream.submissions.lock().unwrap();
     assert_eq!(submissions.len(), 2);
     assert_eq!(submissions[0].kind, "voice");
-    assert_eq!(submissions[0].quote, Some(expected_quote));
+    assert_eq!(submissions[0].quote.as_ref(), Some(&expected_quote));
     assert_eq!(submissions[1].kind, "voice");
     assert_eq!(submissions[1].quote, None);
 
@@ -367,6 +367,7 @@ async fn voice_reply_refuses_invalid_recalled_wrong_thread_and_system_targets() 
         QuoteSendReference {
             message_id: target.message_id.clone(),
             server_id: Some("0".into()),
+            partial: None,
         },
     );
     assert!(codes::INVALID_QUOTE_REFERENCE.is_in(&err), "{err:#}");
@@ -376,6 +377,7 @@ async fn voice_reply_refuses_invalid_recalled_wrong_thread_and_system_targets() 
         QuoteSendReference {
             message_id: target.message_id,
             server_id: Some("9000000000000000999".into()),
+            partial: None,
         },
     );
     assert!(codes::QUOTE_TARGET_MISMATCH.is_in(&err), "{err:#}");
@@ -394,6 +396,7 @@ async fn voice_reply_refuses_invalid_recalled_wrong_thread_and_system_targets() 
         QuoteSendReference {
             message_id: Some(missing_id),
             server_id: Some(QUOTED_SERVER_ID.into()),
+            partial: None,
         },
     );
     assert!(codes::QUOTE_TARGET_UNAVAILABLE.is_in(&err), "{err:#}");

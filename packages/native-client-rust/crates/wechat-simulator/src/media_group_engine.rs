@@ -217,7 +217,7 @@ pub(in crate::engine) fn receive_group(
             &base_xml,
             &group_id,
             declared_count,
-            (index == 0).then_some(first_quote).flatten(),
+            (index == 0).then(|| first_quote.clone()).flatten(),
         )?;
         let full_xml = format!("{envelope}{grouped_xml}");
         let (server_id, command) = store_message(

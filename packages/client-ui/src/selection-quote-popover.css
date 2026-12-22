@@ -1,0 +1,127 @@
+.selection-quote-popover {
+  position: fixed;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow:
+    0 6px 20px #00000022,
+    0 1px 3px #00000014;
+  white-space: nowrap;
+  animation: selection-quote-in 0.1s ease-out;
+}
+
+.selection-quote-popover::before,
+.selection-quote-popover::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  pointer-events: none;
+}
+
+.selection-quote-popover::before {
+  top: calc(100% + 1px);
+  border-top-color: var(--line);
+}
+
+.selection-quote-popover::after {
+  top: 100%;
+  border-top-color: var(--surface);
+}
+
+.selection-quote-popover.is-below::before {
+  top: auto;
+  bottom: calc(100% + 1px);
+  border-top-color: transparent;
+  border-bottom-color: var(--line);
+}
+
+.selection-quote-popover.is-below::after {
+  top: auto;
+  bottom: 100%;
+  border-top-color: transparent;
+  border-bottom-color: var(--surface);
+}
+
+.selection-quote-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--ink);
+  transition: background 0.1s ease;
+}
+
+.selection-quote-btn:hover:not(:disabled) {
+  background: var(--bubble);
+}
+
+.selection-quote-btn .icon {
+  width: 14px;
+  height: 14px;
+  opacity: 0.85;
+}
+
+.dark .selection-quote-popover {
+  box-shadow:
+    0 8px 24px #00000073,
+    0 1px 3px #00000059;
+}
+
+.message.has-selection-quote .message-actions,
+.message.has-selection-quote:hover .message-actions,
+.message.has-selection-quote:focus-within .message-actions {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (pointer: coarse) {
+  .selection-quote-btn {
+    min-height: 36px;
+    padding: 6px 12px;
+  }
+}
+
+.reply-excerpt-badge {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+@keyframes selection-quote-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .selection-quote-popover {
+    animation: none;
+  }
+  .selection-quote-btn {
+    transition: none;
+  }
+}

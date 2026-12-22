@@ -121,6 +121,7 @@ fn quote_target_resolution_accepts_both_or_message_id_only_and_enforces_checks()
             &QuoteSendReference {
                 message_id: Some(target_msg_id.clone()),
                 server_id: Some("9999999999999999999".into()),
+                partial: None,
             },
         )
         .unwrap_err();
@@ -138,6 +139,7 @@ fn quote_target_resolution_accepts_both_or_message_id_only_and_enforces_checks()
     let msg_only = QuoteSendReference {
         message_id: Some(target_msg_id),
         server_id: None,
+        partial: None,
     };
     let resolved_msg = core.quote_target("one", PEER, &msg_only).unwrap();
     assert_eq!(resolved_msg.id, resolved_both.id);
@@ -151,6 +153,7 @@ fn quote_target_resolution_accepts_both_or_message_id_only_and_enforces_checks()
             QuoteSendReference {
                 message_id: other_chat.message_id.clone(),
                 server_id: None,
+                partial: None,
             },
             codes::QUOTE_TARGET_MISMATCH,
         ),
@@ -158,6 +161,7 @@ fn quote_target_resolution_accepts_both_or_message_id_only_and_enforces_checks()
             QuoteSendReference {
                 message_id: Some(unsent_msg_id),
                 server_id: None,
+                partial: None,
             },
             codes::QUOTE_TARGET_UNAVAILABLE,
         ),
@@ -165,6 +169,7 @@ fn quote_target_resolution_accepts_both_or_message_id_only_and_enforces_checks()
             QuoteSendReference {
                 message_id: dup_a.message_id.clone(),
                 server_id: None,
+                partial: None,
             },
             codes::QUOTE_TARGET_AMBIGUOUS,
         ),
@@ -172,6 +177,7 @@ fn quote_target_resolution_accepts_both_or_message_id_only_and_enforces_checks()
             QuoteSendReference {
                 message_id: recalled.message_id.clone(),
                 server_id: None,
+                partial: None,
             },
             codes::MESSAGE_RECALLED,
         ),
@@ -253,6 +259,7 @@ fn quote_target_resolution_accepts_server_id_only_and_rejects_empty_ambiguous_mi
             &QuoteSendReference {
                 message_id: None,
                 server_id: Some(target_srv_id.clone()),
+                partial: None,
             },
         )
         .unwrap();
@@ -278,6 +285,7 @@ fn quote_target_resolution_accepts_server_id_only_and_rejects_empty_ambiguous_mi
         let reference = QuoteSendReference {
             message_id: None,
             server_id: Some(server_id),
+            partial: None,
         };
         let err = core.quote_target("one", PEER, &reference).unwrap_err();
         assert!(
@@ -291,22 +299,27 @@ fn quote_target_resolution_accepts_server_id_only_and_rejects_empty_ambiguous_mi
         QuoteSendReference {
             message_id: None,
             server_id: None,
+            partial: None,
         },
         QuoteSendReference {
             message_id: Some(String::new()),
             server_id: None,
+            partial: None,
         },
         QuoteSendReference {
             message_id: None,
             server_id: Some(String::new()),
+            partial: None,
         },
         QuoteSendReference {
             message_id: Some(String::new()),
             server_id: Some(target_srv_id),
+            partial: None,
         },
         QuoteSendReference {
             message_id: Some(target_msg_id),
             server_id: Some(String::new()),
+            partial: None,
         },
     ] {
         let err = core.quote_target("one", PEER, &invalid).unwrap_err();
@@ -332,10 +345,12 @@ async fn text_and_image_replies_work_with_either_quote_id_and_match_both_ids_wir
     let msg_only = QuoteSendReference {
         message_id: target.message_id.clone(),
         server_id: None,
+        partial: None,
     };
     let srv_only = QuoteSendReference {
         message_id: None,
         server_id: target.server_id.clone(),
+        partial: None,
     };
 
     // Text path: all three shapes produce identical quote XML and accept queued sends.
@@ -397,6 +412,7 @@ async fn text_and_image_replies_work_with_either_quote_id_and_match_both_ids_wir
             QuoteSendReference {
                 message_id: None,
                 server_id: None,
+                partial: None,
             },
         )
         .await
@@ -449,7 +465,7 @@ async fn text_and_image_replies_work_with_either_quote_id_and_match_both_ids_wir
     assert_eq!(submissions.len(), 2);
     assert!(submissions
         .iter()
-        .all(|s| s.kind == "image" && s.quote == Some(expected_quote)));
+        .all(|s| s.kind == "image" && s.quote.as_ref() == Some(&expected_quote)));
 }
 
 #[test]
@@ -457,14 +473,17 @@ fn media_batch_and_sticker_hashes_pin_legacy_both_fields_digests_and_omit_absent
     let both = QuoteSendReference {
         message_id: Some("msg_1".into()),
         server_id: Some("101".into()),
+        partial: None,
     };
     let msg_only = QuoteSendReference {
         message_id: Some("msg_1".into()),
         server_id: None,
+        partial: None,
     };
     let srv_only = QuoteSendReference {
         message_id: None,
         server_id: Some("101".into()),
+        partial: None,
     };
     let legacy = LegacyQuoteSendReference {
         message_id: "msg_1".into(),
@@ -773,6 +792,7 @@ async fn daemon_store_records_legacy_hash_for_sticker_reply_and_accepts_single_i
                 quote: Some(QuoteSendReference {
                     message_id: None,
                     server_id: target.server_id,
+                    partial: None,
                 }),
             },
         )
@@ -803,6 +823,7 @@ async fn queued_message_id_only_text_reply_fails_if_rows_server_id_changes_befor
             QuoteSendReference {
                 message_id: Some(msg_id.clone()),
                 server_id: None,
+                partial: None,
             },
         )
         .await
@@ -855,10 +876,12 @@ async fn quote_target_proves_the_chat_by_its_table_when_the_label_is_gone() {
         QuoteSendReference {
             message_id: target.message_id.clone(),
             server_id: None,
+            partial: None,
         },
         QuoteSendReference {
             message_id: None,
             server_id: target.server_id.clone(),
+            partial: None,
         },
     ];
     for reference in &shapes {
@@ -916,10 +939,12 @@ async fn sealed_text_quote_payloads_decode_with_legacy_two_required_field_struct
     let msg_only = QuoteSendReference {
         message_id: Some(msg_id.clone()),
         server_id: None,
+        partial: None,
     };
     let srv_only = QuoteSendReference {
         message_id: None,
         server_id: Some(srv_id.clone()),
+        partial: None,
     };
 
     let both_intent = core
@@ -1033,6 +1058,7 @@ async fn single_id_media_batch_plan_strips_quote_and_keeps_media_quote() {
                 quote: Some(QuoteSendReference {
                     message_id: None,
                     server_id: target.server_id,
+                    partial: None,
                 }),
                 items: vec![
                     MediaBatchItem {

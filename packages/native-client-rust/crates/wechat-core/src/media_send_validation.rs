@@ -94,7 +94,7 @@ impl Core {
                 matches!(
                     request.kind,
                     MediaKind::Image | MediaKind::Video | MediaKind::Voice
-                ),
+                ) && !(request.kind == MediaKind::Voice && quote.partial.is_some()),
                 codes::UNSUPPORTED_QUOTE_SEND_KIND
             );
             quote.validate()?;

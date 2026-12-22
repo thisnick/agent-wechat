@@ -6,6 +6,20 @@ use ts_rs::TS;
 use wechat_error::codes;
 use wechat_profile::{ListQuery, Message};
 
+/// Selects a verified substring of the quoted message for a partial-text reply.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QuotePartialSelection {
+    /// Exact substring of the quoted message to quote. Must be non-empty and shorter than the
+    /// full quoted message text.
+    pub text: String,
+    /// Zero-based occurrence index of `text` within the quoted message. Optional when `text`
+    /// appears once; required when `text` appears more than once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub occurrence: Option<u32>,
+}
+
 /// Identifies the saved message that a text, image, video, voice, media-batch or sticker reply
 /// quotes, by its stored `messageId`, its `serverId`, or both. Supplying both adds a cross-check
 /// that the saved message still has that server ID. The daemon reads the original itself, so
@@ -23,6 +37,11 @@ pub struct QuoteSendReference {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub server_id: Option<String>,
+    /// Optional substring selection within a text-bearing quoted message. Supported on text,
+    /// photo, video, media-batch, and sticker replies; rejected on voice replies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub partial: Option<QuotePartialSelection>,
 }
 
 fn parse_quote_server_id(server_id: &str) -> Result<u64> {
@@ -37,6 +56,15 @@ fn parse_quote_server_id(server_id: &str) -> Result<u64> {
 }
 
 impl QuoteSendReference {
+    #[cfg(test)]
+    pub(crate) fn both(message_id: String, server_id: &str) -> Self {
+        Self {
+            message_id: Some(message_id),
+            server_id: Some(server_id.into()),
+            partial: None,
+        }
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         ensure!(
             self.message_id.is_some() || self.server_id.is_some(),
@@ -48,8 +76,65 @@ impl QuoteSendReference {
         if let Some(message_id) = &self.message_id {
             source_message_id(message_id).context(codes::INVALID_QUOTE_REFERENCE)?;
         }
+        if let Some(partial) = &self.partial {
+            ensure!(
+                !partial.text.is_empty()
+                    && partial.text.len() <= 16 * 1024
+                    && partial.text.chars().all(|c| {
+                        (!c.is_control() || matches!(c, '\t' | '\n' | '\r'))
+                            && !matches!(c, '\u{fffe}' | '\u{ffff}')
+                    }),
+                codes::INVALID_QUOTE_PARTIAL_TEXT
+            );
+        }
         Ok(())
     }
+}
+
+fn resolve_partial_selection(
+    original: &Message,
+    selection: Option<&QuotePartialSelection>,
+) -> Result<Option<wechat_protocol::quote_send::PartialQuoteText>> {
+    let Some(selection) = selection else {
+        return Ok(None);
+    };
+    let canonical = crate::quotes::canonical_partial_quote_text(original)
+        .context(codes::QUOTE_PARTIAL_TEXT_UNSUPPORTED)?;
+    ensure!(
+        selection.text != canonical,
+        codes::INVALID_QUOTE_PARTIAL_TEXT
+    );
+    let Some(first_char) = selection.text.chars().next() else {
+        bail!(codes::INVALID_QUOTE_PARTIAL_TEXT);
+    };
+    let step = first_char.len_utf8();
+    let target_index = selection.occurrence.unwrap_or(0) as usize;
+    let mut seen = 0usize;
+    let mut start_byte = None;
+    let mut search_from = 0usize;
+    while let Some(rel) = canonical[search_from..].find(&selection.text) {
+        let pos = search_from + rel;
+        if seen == target_index {
+            start_byte = Some(pos);
+        }
+        seen += 1;
+        if selection.occurrence.is_none() {
+            if seen > 1 {
+                bail!(codes::QUOTE_PARTIAL_TEXT_AMBIGUOUS);
+            }
+        } else if seen > target_index {
+            break;
+        }
+        search_from = pos + step;
+    }
+    let start_byte = start_byte.context(codes::QUOTE_PARTIAL_TEXT_NOT_FOUND)?;
+    let partial = wechat_protocol::quote_send::PartialQuoteText::from_byte_range(
+        &canonical,
+        start_byte,
+        start_byte + selection.text.len(),
+    )
+    .context(codes::INVALID_QUOTE_PARTIAL_TEXT)?;
+    Ok(Some(partial))
 }
 #[derive(Serialize, Deserialize)]
 pub(crate) struct ResolvedQuote {
@@ -231,20 +316,12 @@ fn source_content(message: &Message) -> Result<String> {
         content.len() <= max_bytes && !content.contains('\0'),
         codes::QUOTE_CONTENT_UNAVAILABLE
     );
-    let group = message
-        .peer
-        .as_deref()
-        .is_some_and(|s| s.ends_with("@chatroom"));
     let raw_content = content;
-    let content = if group {
-        message
-            .sender
-            .as_ref()
-            .and_then(|sender| content.strip_prefix(&format!("{sender}:\n")))
-            .unwrap_or(content)
-    } else {
-        content
-    };
+    let content = crate::message_summary::strip_group_sender_prefix(
+        message.peer.as_deref(),
+        message.sender.as_deref(),
+        content,
+    );
     if message.message_type == 1 {
         let content = if message.outgoing == Some(true) {
             raw_content
@@ -472,6 +549,7 @@ impl Core {
                 }
             }
         }
+        let partial_text = resolve_partial_selection(&original, target.partial.as_ref())?;
         let source = original.source.text.filter(|s| !s.is_empty());
         ensure!(
             source
@@ -495,6 +573,7 @@ impl Core {
             created_at: u32::try_from(original.create_time)
                 .context(codes::QUOTE_CONTENT_UNAVAILABLE)?,
             msg_source: source,
+            partial_text,
         };
         let resolved_target = QuoteSendReference {
             message_id: Some(match &target.message_id {
@@ -502,6 +581,7 @@ impl Core {
                 None => crate::message_id(&original.id)?,
             }),
             server_id: Some(server_id.into()),
+            partial: target.partial.clone(),
         };
         let requested =
             (target.message_id.is_none() || target.server_id.is_none()).then(|| target.clone());
@@ -517,7 +597,12 @@ impl Core {
         account: &str,
         thread: &str,
         target: &QuoteSendReference,
+        allow_partial: bool,
     ) -> Result<wechat_protocol::media_send::MediaQuote> {
+        ensure!(
+            allow_partial || target.partial.is_none(),
+            codes::UNSUPPORTED_QUOTE_SEND_KIND
+        );
         let original = self.quote_target(account, thread, target)?;
         ensure!(
             (1..crate::downloads::MSG_TYPE_SYSTEM_MIN).contains(&original.message_type)
@@ -528,6 +613,7 @@ impl Core {
                     .is_some_and(|s| s.contains("announcement@all")),
             codes::UNSUPPORTED_QUOTE_TYPE
         );
+        let partial_text = resolve_partial_selection(&original, target.partial.as_ref())?;
         let server_id = original
             .server_message_id
             .as_deref()
@@ -537,8 +623,14 @@ impl Core {
             .ok()
             .filter(|time| (1..=i32::MAX as u32).contains(time))
             .context(codes::QUOTE_CONTENT_UNAVAILABLE)?;
-        wechat_protocol::media_send::MediaQuote::new(server_id, created_at)
-            .context(codes::QUOTE_CONTENT_UNAVAILABLE)
+        let quote = wechat_protocol::media_send::MediaQuote::new(server_id, created_at)
+            .context(codes::QUOTE_CONTENT_UNAVAILABLE)?;
+        match partial_text {
+            Some(partial) => quote
+                .with_partial_text(partial)
+                .context(codes::INVALID_QUOTE_PARTIAL_TEXT),
+            None => Ok(quote),
+        }
     }
 }
 
@@ -681,6 +773,7 @@ mod tests {
         let neither_err = QuoteSendReference {
             message_id: None,
             server_id: None,
+            partial: None,
         }
         .validate()
         .unwrap_err();
@@ -690,6 +783,7 @@ mod tests {
                 let err = QuoteSendReference {
                     message_id,
                     server_id: Some(server.into()),
+                    partial: None,
                 }
                 .validate()
                 .unwrap_err();
@@ -701,6 +795,7 @@ mod tests {
                 let err = QuoteSendReference {
                     message_id: Some(bad_id.into()),
                     server_id,
+                    partial: None,
                 }
                 .validate()
                 .unwrap_err();
@@ -710,16 +805,19 @@ mod tests {
         let both = QuoteSendReference {
             message_id: Some(id.clone()),
             server_id: Some(u64::MAX.to_string()),
+            partial: None,
         };
         both.validate().unwrap();
         let msg_only = QuoteSendReference {
             message_id: Some(id.clone()),
             server_id: None,
+            partial: None,
         };
         msg_only.validate().unwrap();
         let srv_only = QuoteSendReference {
             message_id: None,
             server_id: Some(u64::MAX.to_string()),
+            partial: None,
         };
         srv_only.validate().unwrap();
         assert_eq!(
@@ -805,5 +903,79 @@ mod tests {
         let wrong_subtype = large_19.replace("<type>19</type>", "<type>40</type>");
         assert!(source_content(&message(49, 19, &wrong_subtype)).is_err());
         assert!(source_content(&message(49, 40, &wrong_subtype)).is_err());
+    }
+
+    #[test]
+    fn partial_selection_validates_occurrences_and_rejects_ambiguous_or_non_text() {
+        let text_msg = message(1, 0, "sender:\nMeet Tuesday at 3pm or Tuesday at 5pm");
+        // Unique substring resolves cleanly without occurrence.
+        let unique = resolve_partial_selection(
+            &text_msg,
+            Some(&QuotePartialSelection {
+                text: "5pm".into(),
+                occurrence: None,
+            }),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(unique.start, '5');
+        assert_eq!(unique.end, 'm');
+
+        // Repeated substring without occurrence fails as ambiguous.
+        let err = resolve_partial_selection(
+            &text_msg,
+            Some(&QuotePartialSelection {
+                text: "Tuesday".into(),
+                occurrence: None,
+            }),
+        )
+        .unwrap_err();
+        assert!(codes::QUOTE_PARTIAL_TEXT_AMBIGUOUS.is(&err));
+
+        // Providing occurrence selects the exact 2nd match.
+        let second = resolve_partial_selection(
+            &text_msg,
+            Some(&QuotePartialSelection {
+                text: "Tuesday".into(),
+                occurrence: Some(1),
+            }),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(second.start_index, 1);
+
+        // Full message rejected as invalid_quote_partial_text.
+        let full_err = resolve_partial_selection(
+            &text_msg,
+            Some(&QuotePartialSelection {
+                text: "Meet Tuesday at 3pm or Tuesday at 5pm".into(),
+                occurrence: None,
+            }),
+        )
+        .unwrap_err();
+        assert!(codes::INVALID_QUOTE_PARTIAL_TEXT.is(&full_err));
+
+        // Missing substring or out-of-range occurrence fails as not found.
+        let missing_err = resolve_partial_selection(
+            &text_msg,
+            Some(&QuotePartialSelection {
+                text: "Wednesday".into(),
+                occurrence: None,
+            }),
+        )
+        .unwrap_err();
+        assert!(codes::QUOTE_PARTIAL_TEXT_NOT_FOUND.is(&missing_err));
+
+        // Non-text targets reject partial selections.
+        let img_msg = message(3, 0, "<msg><img md5='a'/></msg>");
+        let img_err = resolve_partial_selection(
+            &img_msg,
+            Some(&QuotePartialSelection {
+                text: "img".into(),
+                occurrence: None,
+            }),
+        )
+        .unwrap_err();
+        assert!(codes::QUOTE_PARTIAL_TEXT_UNSUPPORTED.is(&img_err));
     }
 }

@@ -222,7 +222,7 @@ impl Core {
         let media_quote = request
             .quote
             .as_ref()
-            .map(|reference| self.resolve_media_quote(account, &request.thread_id, reference))
+            .map(|reference| self.resolve_media_quote(account, &request.thread_id, reference, true))
             .transpose()?;
         let media_group = if as_set {
             Some(MediaGroup::new(uuid::Uuid::new_v4(), count as u32)?)
@@ -586,7 +586,11 @@ impl Core {
         let key = format!("__batch:{id}:{index}");
         let Ok(row) = self.store.media_job_by_key(account, &format!("send:{key}")) else {
             let request = plan.request.items[index].send_request(&plan.request.thread_id);
-            let quote = if index == 0 { plan.media_quote } else { None };
+            let quote = if index == 0 {
+                plan.media_quote.clone()
+            } else {
+                None
+            };
             let expires = wechat_protocol::wire::unix_time()?.saturating_add(SET_EXPIRY_SECONDS);
             let group = plan
                 .media_group

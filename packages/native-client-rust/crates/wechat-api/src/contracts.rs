@@ -201,6 +201,23 @@ pub struct NativeQuoteReference {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub embedded_summary: Option<wechat_core::MessageSummary>,
+    /// Verified partial-text excerpt selected from the quoted message, when the reply carries
+    /// valid `<partialtext>` metadata. Omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub partial: Option<NativePartialQuote>,
+}
+
+/// Verified partial-text excerpt selected from a quoted message.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NativePartialQuote {
+    /// Exact verified substring selected from the quoted message.
+    pub text: String,
+    /// True when the quoted message has text before this excerpt.
+    pub truncated_before: bool,
+    /// True when the quoted message has text after this excerpt.
+    pub truncated_after: bool,
 }
 /// A chat in the chat list: a direct chat, a group or a built-in chat such as File Transfer.
 /// Summaries come from saved history and are not refreshed from WeChat.
@@ -901,6 +918,7 @@ pub fn typescript() -> String {
         wechat_core::call_types::CallMediaSyncMode::decl(),
         wechat_core::call_types::CallMediaCommand::decl(),
         NativeMentions::decl(),
+        NativePartialQuote::decl(),
         NativeQuoteReference::decl(),
         wechat_core::LinkCard::decl(),
         wechat_core::LinkMusic::decl(),
@@ -997,6 +1015,7 @@ pub fn typescript() -> String {
         NativeAccountRemovalRequest::decl(),
         NativeAccountRemoval::decl(),
         NativeUploadRelease::decl(),
+        wechat_core::QuotePartialSelection::decl(),
         wechat_core::QuoteSendReference::decl(),
         wechat_core::TextMentionPosition::decl(),
         wechat_core::TextMentions::decl(),

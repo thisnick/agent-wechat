@@ -54,3 +54,39 @@ test("sendText accepts messageId-only, serverId-only, and both quote references 
   }
   assert.equal(requests.length, 5);
 });
+
+test("sendText accepts valid quote.partial selections and rejects malformed partial fields", async () => {
+  const requests = [];
+  const client = new NativeWeChatClient({
+    ...options,
+    fetch: async (_url, init) => {
+      requests.push(JSON.parse(init.body));
+      return Response.json({ id: `partial-${requests.length}`, state: "queued" });
+    },
+  });
+
+  const base = { messageId: "opaque/source?=1", serverId: "101" };
+  await client.sendText("a", "peer", "Reply 1", "p-1", { ...base, partial: { text: "Tuesday" } });
+  await client.sendText("a", "peer", "Reply 2", "p-2", { ...base, partial: { text: "Tuesday", occurrence: 1 } });
+
+  assert.deepEqual(requests, [
+    { kind: "text", threadId: "peer", text: "Reply 1", quote: { ...base, partial: { text: "Tuesday" } } },
+    { kind: "text", threadId: "peer", text: "Reply 2", quote: { ...base, partial: { text: "Tuesday", occurrence: 1 } } },
+  ]);
+
+  for (const partial of [
+    null,
+    "",
+    {},
+    { text: "" },
+    { text: "a".repeat(16385) },
+    { text: "bad\u0000char" },
+    { text: "ok", occurrence: -1 },
+    { text: "ok", occurrence: 1.5 },
+    { text: "ok", occurrence: "0" },
+    { text: "ok", extra: true },
+  ]) {
+    assert.throws(() => client.sendText("a", "peer", "Reply", "bad-partial", { ...base, partial }), /quote message identity/);
+  }
+  assert.equal(requests.length, 2);
+});
