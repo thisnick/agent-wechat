@@ -95,6 +95,11 @@ export function listWeChatAccountIds(cfg: Record<string, unknown>): string[] {
   if (wechat?.accounts === undefined) {
     if (wechat?.defaultAccount !== undefined && wechat.defaultAccount !== DEFAULT_ACCOUNT_ID)
       throw Error("A flat WeChat configuration uses the default account");
+    const native = wechat?.native ?? pluginConfig(cfg)?.native;
+    if (native && (typeof native.accountId !== "string" || !native.accountId.trim())) {
+      const path = wechat?.native ? "channels.agent-wechat" : "plugins.entries.agent-wechat.config";
+      throw Error(`Set ${path}.native.accountId to the daemon account ID for single-account WeChat`);
+    }
     return [DEFAULT_ACCOUNT_ID];
   }
   const ids = helpers.listAccountIds(cfg);

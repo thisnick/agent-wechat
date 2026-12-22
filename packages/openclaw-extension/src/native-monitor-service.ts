@@ -1,7 +1,7 @@
 import { NativeApiError, type NativeMessage } from "@agent-wechat/shared";
 import { NATIVE_CATCH_UP_LIMIT, NATIVE_CATCH_UP_WINDOW_MS, NativeConsumerState } from "./native-consumer-state.ts";
 import { nativeRecallInfo } from "./native-recall-state.ts";
-import { trackWeChatIdentity } from "./account-loop.ts";
+import { initializeWeChatPairGuard, trackWeChatIdentity } from "./account-loop.ts";
 import { resolveWeChatAccount, type WeChatMonitorOptions, type WeChatNativeConfig } from "./types.ts";
 import {
   acceptNativeEvent,
@@ -120,6 +120,7 @@ export async function startNativeMonitor(opts: WeChatMonitorOptions): Promise<vo
   const native = opts.account.native;
   if (!native) throw new Error("Native configuration is missing");
   const host = await ensureNativeHost(native);
+  if (opts.account.named) await initializeWeChatPairGuard(host.client);
   const status = await host.client.status();
   if (typeof status.serverId !== "string") throw new Error("Native daemon identity is missing");
   const state = new NativeConsumerState(native.consumerStateDir, status.serverId, native.accountId);

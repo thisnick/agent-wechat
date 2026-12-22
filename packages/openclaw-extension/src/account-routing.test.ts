@@ -3,7 +3,7 @@ import test from "node:test";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/core";
 import { NativeWeChatClient } from "@agent-wechat/shared";
 import { resolveWeChatToolAccount } from "./account-routing.ts";
-import { suppressWeChatPair, trackWeChatIdentity } from "./account-loop.ts";
+import { suppressWeChatPair, initializeWeChatPairGuard, trackWeChatIdentity } from "./account-loop.ts";
 import { listWeChatAccountIds, resolveWeChatAccount, type WeChatConfig } from "./types.ts";
 import { nativeConfigurationKey, nativeConnectionKey } from "./native-secrets.ts";
 import { wechatPlugin } from "./channel.ts";
@@ -31,6 +31,7 @@ test("channel runtime and both discovery manifests publish the same account sche
   const channel = manifest.channelConfigs["agent-wechat"];
   assert.deepEqual(wechatPlugin.configSchema, channel);
   assert.deepEqual(pkg.openclaw.channelConfigs["agent-wechat"], channel);
+  assert.deepEqual(channel.schema.else.properties.native.required, ["accountId"]);
   assert.deepEqual(Object.keys(channel.schema.properties.accounts.additionalProperties.properties.native.properties), ["accountId", "readPolicy"]);
 });
 
@@ -83,8 +84,9 @@ test("calls belong to the default or one named account", () => {
   assert.throws(() => listWeChatAccountIds(cfg), /only one/);
 });
 
-test("configured senders share a two-way loop budget per room and DM, other senders are unaffected", () => {
+test("configured senders share a two-way loop budget per room and DM, other senders are unaffected", async () => {
   const client = new NativeWeChatClient({ baseUrl: "http://127.0.0.1:6174", token: "fixture".repeat(6) });
+  await initializeWeChatPairGuard(client);
   trackWeChatIdentity(client, "a", "alice");
   trackWeChatIdentity(client, "b", "bob");
   const cfg = { channels: { defaults: { botLoopProtection: { maxEventsPerWindow: 1 } } } };
@@ -118,4 +120,20 @@ test("disabled accounts cannot expose directory entries or report ready", async 
   assert.deepEqual(await directory.listPeers(context), []);
   assert.deepEqual(await directory.listGroups(context), []);
   assert.equal((await wechatPlugin.heartbeat.checkReady(context)).ok, false);
+});
+
+test("flat native settings require an account ID while an unconfigured channel stays inactive", () => {
+  const { channel } = fixture();
+  delete channel.accounts;
+  assert.ok(channel.native);
+  for (const cfg of [{ channels: { "agent-wechat": channel } }, { plugins: { entries: { "agent-wechat": { config: channel } } } }]) {
+    for (const accountId of [undefined, "", "   "]) {
+      channel.native.accountId = accountId;
+      assert.throws(() => listWeChatAccountIds(cfg), /native.accountId/);
+      assert.throws(() => resolveWeChatAccount(cfg), /native.accountId/);
+    }
+    channel.native.accountId = "native-a";
+    assert.equal(resolveWeChatAccount(cfg)?.accountId, "default");
+  }
+  assert.equal(resolveWeChatAccount({ channels: { "agent-wechat": { enabled: false } } }), null);
 });
