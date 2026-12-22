@@ -87,7 +87,7 @@ request GroupNoteSendRequest.threadId | string, required | ID of the group.
 request GroupNoteSendRequest.title | string, nullable | Title of a new note. Required when starting one; refused when joining.
 request LoginRequest | object, rejects unknown fields | Options for signing an account in. Every field is optional.
 request LoginRequest.allowQr | boolean, default true | Whether a QR code may be shown. When false, only a saved login can be used. The default is true.
-request LoginRequest.computerName | string, default agent-wechat | Name this computer gives WeChat while signing in, up to 100 characters. The default is `agent-wechat`.
+request LoginRequest.computerName | string, nullable | Deprecated and ignored; set `computerName` in `server/config.toml` or `AGENT_WECHAT_COMPUTER_NAME` on the daemon instead.
 request LoginRequest.forceQr | boolean, default false | True to skip the saved login and use a QR code, the same as strategy `qr`. The default is false.
 request LoginRequest.qrRefresh | object, default {"maxRefreshes":3,"mode":"auto"}, rejects unknown fields | How an expired QR code is replaced.
 request LoginRequest.qrRefresh.maxRefreshes | integer, min 0, max 255, format uint8, default 3 | How many times to replace an expired QR code automatically, from 0 to 3. The default is 3.

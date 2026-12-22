@@ -13,6 +13,7 @@ listen = "127.0.0.1:6174"
 # dataDir = "/srv/agent-wechat"       # default: ~/.local/share/agent-wechat
 # tokenFile = "/srv/secrets/api-token" # default: <dataDir>/api-token, created on first start
 # sessionRenewalSeconds = 86400        # default; 0 turns scheduled session renewal off
+# computerName = "agent-wechat"        # device name shown in WeChat (1-100 UTF-8 bytes)
 ```
 
 | Setting | Flag | Environment variable |
@@ -24,6 +25,7 @@ listen = "127.0.0.1:6174"
 | `tlsCertFile` | `--tls-cert-file` | |
 | `tlsKeyFile` | `--tls-key-file` | |
 | `sessionRenewalSeconds` | | |
+| `computerName` | | `AGENT_WECHAT_COMPUTER_NAME` |
 
 `listen` stays on loopback. To accept HTTPS connections from other devices, set all three network settings:
 
@@ -36,6 +38,8 @@ tlsKeyFile = "/srv/secrets/private-key.pem"
 Use a separate network port and protect both TLS files so only the server's user can read them. API keys are still required. The CLI trusts normal system CAs; `--ca-cert-file` adds a certificate for one invocation.
 
 Every `sessionRenewalSeconds` (default 86400, at least 300), the daemon asks WeChat for a new session for each connected account with its saved login, the same way it does when WeChat rejects a session. It waits while the account has a call, a send, another change or another request to WeChat in progress. If WeChat doesn't accept the renewal, the account stays signed in, and the daemon tries again after 10 minutes, then twice as long each time, up to 6 hours. `0` turns scheduled renewal off.
+
+`computerName` sets the device name this daemon reports to WeChat for every login and session renewal (default `agent-wechat`, 1 to 100 UTF-8 bytes after trimming, no control characters). `AGENT_WECHAT_COMPUTER_NAME` overrides `config.toml` when set and non-empty. Changes apply on the next login or session renewal after restarting the daemon. Use `config.toml` for systemd (`wx daemon install`) and OpenClaw managed mode, which do not pass shell environment overrides to the daemon; the Desktop app also isolates its local hub from `AGENT_WECHAT_COMPUTER_NAME`.
 
 Relative paths are resolved from the config file's folder. `XDG_CONFIG_HOME` and `XDG_DATA_HOME` move the defaults. Unknown keys are rejected.
 

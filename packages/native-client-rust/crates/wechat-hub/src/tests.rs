@@ -222,6 +222,16 @@ async fn starts_and_stops_from_a_current_thread_runtime() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn starts_with_a_configured_computer_name() {
+    let data = tempfile::tempdir().unwrap();
+    let hub = start(Options::new(data.path().join("hub")).computer_name("My Linux Box"))
+        .await
+        .unwrap();
+    assert_eq!(status(&hub).await["state"], "ready");
+    hub.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn rejects_bad_settings_before_opening_the_data_folder() {
     let data = tempfile::tempdir().unwrap();
     let folder = data.path().join("hub");
@@ -243,6 +253,10 @@ async fn rejects_bad_settings_before_opening_the_data_folder() {
                 certificate,
             ),
         Options::new(&folder).session_renewal(Some(Duration::from_secs(299))),
+        Options::new(&folder).computer_name(""),
+        Options::new(&folder).computer_name("   "),
+        Options::new(&folder).computer_name("bad\nname"),
+        Options::new(&folder).computer_name("a".repeat(101)),
     ];
     for (index, options) in bad.into_iter().enumerate() {
         assert!(

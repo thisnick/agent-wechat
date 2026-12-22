@@ -168,6 +168,7 @@ codes! {
     INVALID_CALL_ACTION = "invalid_call_action",
     INVALID_CALL_INTENT = "invalid_call_intent",
     INVALID_CALL_RESULT = "invalid_call_result",
+    INVALID_COMPUTER_NAME = "invalid_computer_name",
     INVALID_CONTACT_CARD_REQUEST = "invalid_contact_card_request",
     INVALID_CONTACT_IDEMPOTENCY_KEY = "invalid_contact_idempotency_key",
     INVALID_CONTACT_INPUT = "invalid_contact_input",

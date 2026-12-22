@@ -1,0 +1,284 @@
+//! Daemon-wide WeChat device name (`computerName`) configuration and validation.
+
+use crate::Core;
+use anyhow::Result;
+use wechat_error::codes;
+
+impl Core {
+    /// Default device name reported to WeChat during login and session renewal.
+    pub const DEFAULT_COMPUTER_NAME: &str = "agent-wechat";
+
+    /// Check and normalize a daemon computer name without a core: trimmed,
+    /// non-empty, at most 100 UTF-8 bytes and free of control characters.
+    pub fn check_computer_name(name: &str) -> Result<String> {
+        let trimmed = name.trim();
+        anyhow::ensure!(
+            !trimmed.is_empty() && trimmed.len() <= 100 && !trimmed.chars().any(char::is_control),
+            codes::INVALID_COMPUTER_NAME
+        );
+        Ok(trimmed.to_owned())
+    }
+
+    /// Set the device name reported to WeChat for every login and session
+    /// renewal on this daemon. Call it before the account workers start.
+    pub fn configure_computer_name(&self, name: &str) -> Result<()> {
+        let checked = Self::check_computer_name(name)?;
+        *self
+            .computer_name
+            .lock()
+            .map_err(|_| anyhow::anyhow!("computer name configuration unavailable"))? = checked;
+        Ok(())
+    }
+
+    /// The configured device name reported to WeChat for this daemon.
+    pub(crate) fn computer_name(&self) -> String {
+        self.computer_name
+            .lock()
+            .map(|name| name.clone())
+            .unwrap_or_else(|_| Self::DEFAULT_COMPUTER_NAME.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        upstream::{LoginChallenge, Upstream, UpstreamKind},
+        LoginRequest, LoginStrategy, Store,
+    };
+    use anyhow::Result;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+    use wechat_error::ErrorCode;
+    use wechat_protocol::{AccountState, DeviceProfile, Heartbeat, LoginStatus, NativeOptions};
+
+    #[derive(Default)]
+    struct RecordedNames {
+        qr_logins: Mutex<Vec<String>>,
+        saved_logins: Mutex<Vec<String>>,
+        renewals: Mutex<Vec<String>>,
+        reject_heartbeat: std::sync::atomic::AtomicBool,
+    }
+
+    struct StubChallenge;
+
+    impl LoginChallenge for StubChallenge {
+        fn qr_png(&self) -> &[u8] {
+            &[]
+        }
+        fn expires_at(&self) -> u32 {
+            u32::MAX
+        }
+        fn poll(
+            &mut self,
+            _deadline: Instant,
+            _cancelled: Box<dyn Fn() -> bool + Send + Sync>,
+        ) -> Result<LoginStatus> {
+            Ok(LoginStatus::Cancelled)
+        }
+        fn complete(&mut self) -> Result<AccountState> {
+            anyhow::bail!("unused")
+        }
+        fn refresh(&self) -> Result<Box<dyn LoginChallenge>> {
+            anyhow::bail!("unused")
+        }
+    }
+
+    impl Upstream for RecordedNames {
+        fn kind(&self) -> UpstreamKind {
+            UpstreamKind::Native
+        }
+        fn start_qr_login(
+            &self,
+            _account: &str,
+            _options: NativeOptions,
+            _device: DeviceProfile,
+            computer_name: &str,
+            _key_info: &[u8],
+        ) -> Result<Box<dyn LoginChallenge>> {
+            self.qr_logins
+                .lock()
+                .unwrap()
+                .push(computer_name.to_owned());
+            Ok(Box::new(StubChallenge))
+        }
+        fn start_saved_device_login(
+            &self,
+            _account: &str,
+            _state: &AccountState,
+            computer_name: &str,
+        ) -> Result<Box<dyn LoginChallenge>> {
+            self.saved_logins
+                .lock()
+                .unwrap()
+                .push(computer_name.to_owned());
+            Ok(Box::new(StubChallenge))
+        }
+        fn heartbeat(&self, _state: &mut AccountState, _cursor: &[u8]) -> Result<Heartbeat> {
+            if self
+                .reject_heartbeat
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err(wechat_protocol::ServiceRejected::new(
+                    wechat_protocol::Service::Heartbeat,
+                    -13,
+                )
+                .into());
+            }
+            Ok(Heartbeat {
+                next_interval: 60,
+                selector: 0,
+            })
+        }
+        fn renew_session(&self, state: &AccountState, computer_name: &str) -> Result<AccountState> {
+            self.renewals.lock().unwrap().push(computer_name.to_owned());
+            let mut next = state.clone();
+            next.session_key.fill(77);
+            Ok(next)
+        }
+    }
+
+    fn saved_state() -> AccountState {
+        AccountState {
+            schema: 1,
+            device: DeviceProfile::generate("UnifiedPCLinux x86_64".into()).unwrap(),
+            uin: 42,
+            own_username: "wxid_computer_name_test".into(),
+            cookie: vec![1; 15],
+            session_key: vec![2; 16],
+            request_key: vec![3; 24],
+            response_key: vec![4; 24],
+            auto_auth_key: wechat_protocol::protobuf::message(&[
+                wechat_protocol::protobuf::bytes(1, &wechat_protocol::protobuf::buffer(&[5; 32])),
+                wechat_protocol::protobuf::bytes(2, &wechat_protocol::protobuf::buffer(&[6; 16])),
+            ])
+            .unwrap(),
+            key_info: vec![7; 8],
+            database_password: vec![],
+            auth_snapshot: Default::default(),
+            long_host: "long.weixin.qq.com".into(),
+            short_host: "short.weixin.qq.com".into(),
+        }
+    }
+
+    async fn wait_terminal(core: &Core, account: &str, id: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let op = core.store.operation(account, id).unwrap();
+            if matches!(
+                op.state.as_str(),
+                "succeeded" | "failed" | "cancelled" | "expired" | "rejected" | "needs_login"
+            ) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("login operation did not finish in time");
+    }
+
+    #[test]
+    fn validates_trims_and_rejects_invalid_computer_names() {
+        assert_eq!(
+            Core::check_computer_name("  Home Server  ").unwrap(),
+            "Home Server"
+        );
+        // 100 UTF-8 bytes is allowed (33 3-byte CJK chars + 1 ASCII char = 100 bytes).
+        let exact_100 = format!("{}a", "机".repeat(33));
+        assert_eq!(exact_100.len(), 100);
+        assert_eq!(Core::check_computer_name(&exact_100).unwrap(), exact_100);
+
+        let too_long_utf8 = format!("{}ab", "机".repeat(33));
+        assert_eq!(too_long_utf8.len(), 101);
+        for bad in [
+            "",
+            "   ",
+            "\t\n",
+            "bad\0name",
+            "bad\nname",
+            "bad\rname",
+            "bad\tname",
+            "bad\x1bname",
+            &"a".repeat(101),
+            &too_long_utf8,
+        ] {
+            let err = Core::check_computer_name(bad).unwrap_err();
+            assert_eq!(
+                ErrorCode::of(&err),
+                Some(codes::INVALID_COMPUTER_NAME),
+                "expected invalid_computer_name for {bad:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn daemon_computer_name_governs_logins_and_renewals_and_ignores_request_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&dir.path().join("data")).unwrap());
+        store.create_account("one").unwrap();
+        let upstream = Arc::new(RecordedNames::default());
+        let core = Core::with_upstream(store, None, upstream.clone()).unwrap();
+        assert_eq!(core.computer_name(), "agent-wechat");
+        core.configure_computer_name("  Office Linux Box  ")
+            .unwrap();
+        assert_eq!(core.computer_name(), "Office Linux Box");
+
+        // QR login ignores deprecated LoginRequest.computer_name and uses daemon config.
+        let op = core
+            .login(
+                "one",
+                LoginRequest {
+                    strategy: LoginStrategy::Qr,
+                    computer_name: Some("stale-client-name".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        wait_terminal(&core, "one", &op.id).await;
+        assert_eq!(
+            upstream.qr_logins.lock().unwrap().as_slice(),
+            ["Office Linux Box"]
+        );
+
+        // Saved-device login also uses the daemon's configured computer name.
+        core.save_state("one", &saved_state()).unwrap();
+        let op = core
+            .login(
+                "one",
+                LoginRequest {
+                    strategy: LoginStrategy::SavedDevice,
+                    allow_qr: false,
+                    computer_name: Some("agent-wechat".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        wait_terminal(&core, "one", &op.id).await;
+        assert_eq!(
+            upstream.saved_logins.lock().unwrap().as_slice(),
+            ["Office Linux Box"]
+        );
+
+        // Active-session resume renewal on heartbeat -13 uses the daemon's configured name.
+        upstream
+            .reject_heartbeat
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let op = core
+            .login(
+                "one",
+                LoginRequest {
+                    strategy: LoginStrategy::Auto,
+                    computer_name: Some("ignored".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        wait_terminal(&core, "one", &op.id).await;
+        assert_eq!(
+            upstream.renewals.lock().unwrap().as_slice(),
+            ["Office Linux Box"]
+        );
+    }
+}

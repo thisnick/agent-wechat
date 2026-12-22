@@ -469,6 +469,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::INVALID_CALL_ACTION, 400, "invalid_request"),
     (codes::INVALID_CALL_INTENT, 400, "invalid_request"),
     (codes::INVALID_CALL_RESULT, 400, "invalid_request"),
+    (codes::INVALID_COMPUTER_NAME, 400, "invalid_computer_name"),
     (
         codes::INVALID_CONTACT_CARD_REQUEST,
         400,

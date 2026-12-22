@@ -2271,8 +2271,25 @@ mod tests {
             serde_json::from_slice(&repeated.into_body().collect().await.unwrap().to_bytes())
                 .unwrap();
         assert_eq!(first["id"], repeated["id"]);
+        // Deprecated computerName is ignored for both execution and idempotency matching.
+        for ignored in [
+            json!(null),
+            json!("agent-wechat"),
+            json!("other-name"),
+            json!(""),
+            json!("bad\nname"),
+        ] {
+            let mut same = body.clone();
+            same["computerName"] = ignored;
+            let response = app.clone().oneshot(request(&same)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::ACCEPTED);
+            let same_op: Value =
+                serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+                    .unwrap();
+            assert_eq!(first["id"], same_op["id"]);
+        }
         let mut different = body;
-        different["computerName"] = json!("other-name");
+        different["timeoutSeconds"] = json!(60);
         assert_eq!(
             app.oneshot(request(&different)).await.unwrap().status(),
             StatusCode::CONFLICT

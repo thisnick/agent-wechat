@@ -12,6 +12,7 @@ pub mod call_types;
 pub mod calls;
 mod catalog_search;
 mod channels_stream;
+mod computer_name;
 mod contact_cards;
 mod contact_profile;
 mod video_stream;

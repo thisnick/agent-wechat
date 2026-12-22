@@ -516,7 +516,7 @@ impl Core {
             Err(error) if auth_rejected(&error) => {
                 state = self
                     .account_upstream(account)?
-                    .renew_session(&state, "agent-wechat WeCom contacts")?;
+                    .renew_session(&state, &self.computer_name())?;
                 self.openim_work_once(account, &mut state, work, permit)
             }
             other => other,

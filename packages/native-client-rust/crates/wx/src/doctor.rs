@@ -323,6 +323,7 @@ pub(crate) async fn diagnose(
                 tls_cert_file: None,
                 tls_key_file: None,
                 session_renewal_seconds: None,
+                computer_name: wechat_core::Core::DEFAULT_COMPUTER_NAME.to_owned(),
             };
             (fallback, source, Some(err.to_string()))
         }
@@ -395,6 +396,7 @@ pub(crate) async fn diagnose(
                 tls_cert_file: None,
                 tls_key_file: None,
                 session_renewal_seconds: None,
+                computer_name: wechat_core::Core::DEFAULT_COMPUTER_NAME.to_owned(),
             };
             let (_, cs, br, trims) = inspect_folder(
                 &other_cfg,

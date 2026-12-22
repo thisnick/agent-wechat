@@ -614,7 +614,7 @@ impl Core {
             Err(error) if auth_rejected(&error) => {
                 state = self
                     .account_upstream(account)?
-                    .renew_session(&state, "agent-wechat metadata")?;
+                    .renew_session(&state, &self.computer_name())?;
                 capture(&mut state)
             }
             Err(error) => Err(error),
@@ -644,7 +644,7 @@ impl Core {
             Err(error) if auth_rejected(&error) => {
                 state = self
                     .account_upstream(account)?
-                    .renew_session(&state, "agent-wechat OpenIM avatar")?;
+                    .renew_session(&state, &self.computer_name())?;
                 capture(&mut state)
             }
             Err(error) => Err(error),

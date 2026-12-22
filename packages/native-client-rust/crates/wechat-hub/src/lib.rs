@@ -60,6 +60,7 @@ pub struct Options {
     profile_format_key: Option<Zeroizing<[u8; 16]>>,
     network: Option<NetworkListener>,
     session_renewal: Option<Duration>,
+    computer_name: Option<String>,
 }
 
 #[derive(Clone)]
@@ -81,6 +82,7 @@ impl Options {
             profile_format_key: None,
             network: None,
             session_renewal: Some(Core::DEFAULT_SESSION_RENEWAL),
+            computer_name: None,
         }
     }
 
@@ -140,6 +142,14 @@ impl Options {
     /// each time, up to 6 hours.
     pub fn session_renewal(mut self, interval: Option<Duration>) -> Self {
         self.session_renewal = interval;
+        self
+    }
+
+    /// Set the device name reported to WeChat for every login and session renewal on this
+    /// daemon. Must be 1 to 100 UTF-8 bytes after trimming and contain no control characters.
+    /// When omitted, the daemon reports `agent-wechat`.
+    pub fn computer_name(mut self, name: impl Into<String>) -> Self {
+        self.computer_name = Some(name.into());
         self
     }
 }
@@ -247,6 +257,9 @@ fn checked_token(options: &Options) -> Result<String> {
         );
     }
     Core::check_session_renewal(options.session_renewal)?;
+    if let Some(name) = &options.computer_name {
+        Core::check_computer_name(name)?;
+    }
     match &options.token {
         Some(token) => {
             ensure!(
@@ -332,6 +345,9 @@ async fn open(options: &Options, token: &str) -> Result<Opened> {
             core.configure_profile_format_key(&key[..])?;
         }
         core.configure_session_renewal(options.session_renewal)?;
+        if let Some(name) = &options.computer_name {
+            core.configure_computer_name(name)?;
+        }
         let listener = TcpListener::bind(options.listen).await?;
         let address = listener.local_addr()?;
         let network = match &options.network {

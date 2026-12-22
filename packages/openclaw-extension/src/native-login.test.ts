@@ -126,7 +126,7 @@ test("start returns the daemon QR image and reuses the same pending login", asyn
   const logins = f.calls.filter((call) => call[0] === "login");
   assert.equal(logins.length, 1);
   assert.equal(logins[0][1], f.account.native!.accountId);
-  assert.deepEqual(logins[0][2], { allowQr: true, forceQr: false, timeoutSeconds: 10, computerName: "agent-wechat" });
+  assert.deepEqual(logins[0][2], { allowQr: true, forceQr: false, timeoutSeconds: 10 });
   assert.match(logins[0][3], /^[0-9a-f-]{36}$/);
   assert.ok(f.calls.filter((call) => call[0] === "qr").every((call) => call[2] === "operation-1" && call[3] === 2));
 });

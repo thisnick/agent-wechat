@@ -160,7 +160,7 @@ impl Core {
             Err(error) if auth_rejected(&error) => {
                 state = self
                     .account_upstream(account)?
-                    .renew_session(&state, "agent-wechat contact labels")?;
+                    .renew_session(&state, &self.computer_name())?;
                 request(&mut state)?
             }
             Err(error) => return Err(error),
