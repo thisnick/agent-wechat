@@ -587,23 +587,13 @@ fn dispatch_legacy_sync_message(
             room_key: Some(legacy.room_key),
         },
         Ok(None) => {
-            let Some(crate::call_records::CallRecordXml::Bubble(bubble)) =
-                std::str::from_utf8(&message.content)
-                    .ok()
-                    .and_then(crate::call_records::parse)
+            let Some((room_id, room_key)) = std::str::from_utf8(&message.content)
+                .ok()
+                .and_then(crate::call_records::legacy_bubble_cancel_locator)
             else {
                 return;
             };
-            let Ok(room_id) = u32::try_from(bubble.room_id) else {
-                return;
-            };
-            if room_id == 0 {
-                return;
-            }
-            IncomingControl::LegacyCancel {
-                room_id,
-                room_key: None,
-            }
+            IncomingControl::LegacyCancel { room_id, room_key }
         }
         Err(_) => return,
     };

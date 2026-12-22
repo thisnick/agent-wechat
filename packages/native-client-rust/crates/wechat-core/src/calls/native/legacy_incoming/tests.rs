@@ -924,3 +924,41 @@ async fn legacy_voice_cancel_while_ringing_ends_without_shutdown() {
     assert!(routes.contains(&LegacyCallRoute::VoipAck));
     assert!(!routes.contains(&LegacyCallRoute::VoipShutDown));
 }
+
+#[tokio::test]
+async fn legacy_voice_negative_int32_room_id_bubble_cancels_queued_pending() {
+    let fixture = LegacyFixture::new(LegacyCase::AnswerThenCalleeHangup);
+    let mut client = fixture
+        .core
+        .call_service("one")
+        .unwrap()
+        .connect("one", "fixture", true)
+        .await
+        .unwrap();
+    assert!(matches!(
+        client.events.recv().await,
+        Some(CallEvent::Hello { .. })
+    ));
+
+    // Invite with high-bit room id (0x8000_0001) formatted as negative signed int32.
+    let invite_xml = format!(
+        "<voipinvitemsg><roomid>-2147483647</roomid><key>{ROOM_KEY}</key><status>1</status><invite_type>1</invite_type></voipinvitemsg>"
+    );
+    fixture.stage_legacy_xml(&invite_xml, 30, 800);
+    assert!(fixture.snapshot().await.current_pending_offer.is_some());
+
+    // Bubble cancel with mismatched roomkey must NOT cancel the queued invite.
+    let wrong_key_bubble = format!(
+        "<voipmsg type=\"VoIPBubbleMsg\"><VoIPBubbleMsg><roomid>-2147483647</roomid><roomkey>{}</roomkey><room_type>1</room_type></VoIPBubbleMsg></voipmsg>",
+        ROOM_KEY + 1
+    );
+    fixture.stage_legacy_xml(&wrong_key_bubble, 31, 801);
+    assert!(fixture.snapshot().await.current_pending_offer.is_some());
+
+    // Matching negative int32 <roomid> + <roomkey> clears queued call.pending.
+    let bubble_xml = format!(
+        "<voipmsg type=\"VoIPBubbleMsg\"><VoIPBubbleMsg><roomid>-2147483647</roomid><roomkey>{ROOM_KEY}</roomkey><room_type>1</room_type></VoIPBubbleMsg></voipmsg>"
+    );
+    fixture.stage_legacy_xml(&bubble_xml, 32, 802);
+    assert!(fixture.snapshot().await.current_pending_offer.is_none());
+}
