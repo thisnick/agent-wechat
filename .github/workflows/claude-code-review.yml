@@ -147,7 +147,10 @@ jobs:
           # ending a turn to wait for background subagents triggers
           # StructuredOutput early before the subagents finish.
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
-        uses: anthropics/claude-code-action@v1
+        # Temporarily pin to main (Claude Code 2.1.355 + Agent SDK 0.3.355) for
+        # native claude-opus-5-6 support while @v1 is still on v1.0.298 (2.1.345).
+        # Switch back to anthropics/claude-code-action@v1 once v1 includes 2.1.354+.
+        uses: anthropics/claude-code-action@42fe31ceb91c00e91831f65c280aa1daebd1b29f
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
@@ -171,7 +174,7 @@ jobs:
           # through git's --output, or read outside the checkouts through
           # --no-index or /proc / /sys.
           claude_args: |
-            --model claude-opus-5-5
+            --model claude-opus-5-6
             --permission-mode dontAsk
             --add-dir ${{ env.PR_DIR }}
             --add-dir ${{ env.CONTEXT_DIR }}
