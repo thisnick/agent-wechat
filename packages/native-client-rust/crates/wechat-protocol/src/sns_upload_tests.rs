@@ -373,6 +373,39 @@ fn routes_take_a_matching_rule_then_app_dns_then_sns_dns_never_the_chat_group() 
 }
 
 #[test]
+fn non_winning_targetless_rules_do_not_veto_moments_routes() {
+    let account = state();
+    let targetless = |seq, biz, app, file, op| {
+        [
+            p::uint(1, seq),
+            p::uint(2, biz),
+            p::uint(3, app),
+            p::uint(4, file),
+            p::uint(5, op),
+        ]
+        .concat()
+    };
+    let valid = rule([5, 3, 0, 0, 1, 2]);
+    let entries = [entry(2, [5, 5, 5, 5], 443, b"rule")];
+    for other in [
+        targetless(1, 1, 0, 7, 0),
+        targetless(9, 3, 0, 0, 1),
+        rule([1, 1, 0, 7, 0, 0]),
+    ] {
+        let rules = table(UIN, &[other, valid.clone()], &entries);
+        let input = bootstrap(&[(3, group("9.9.9.9", b"sns")), (5, p::buffer(&rules))]);
+        let routed = decode_sns_cdn_routes(&input, &account).unwrap();
+        assert_eq!(routed.photo.config.auth_key, b"rule");
+        assert_eq!(routed.video.config.auth_key, b"rule");
+    }
+    // A higher-priority matching rule without a target still fails rather than
+    // falling through to a lower-priority rule or legacy group.
+    let broken = table(UIN, &[targetless(1, 3, 0, 0, 1), valid], &entries);
+    let input = bootstrap(&[(3, group("9.9.9.9", b"sns")), (5, p::buffer(&broken))]);
+    assert!(decode_sns_cdn_routes(&input, &account).is_err());
+}
+
+#[test]
 fn an_unusable_app_group_neither_blocks_a_rule_nor_the_moments_group() {
     let account = state();
     // AppDnsInfo without an address can't be used.
