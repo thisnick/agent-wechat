@@ -6137,7 +6137,7 @@ markdown: string,
  * embedded players and ID-only media references. Omitted when the article has none.
  */
 media?: Array<ArticleMedia>, };
-export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "moment_notice.read" | "moment_feed.updated" | "moment_feed.read" | "account.push" | "projection.blocked" | "group.refresh_blocked";
+export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "moment_notice.read" | "moment_feed.updated" | "moment_feed.read" | "moment.published" | "account.push" | "projection.blocked" | "group.refresh_blocked";
 export type MessageDirection = "incoming" | "outgoing";
 export type MessageChange = "file_upload_completed" | "file_upload_removed" | "payment_status_changed" | "voice_note_finished" | "chat_history_expanded";
 export type ContactChangeSource = "remote_sync" | "openim";
@@ -6239,6 +6239,7 @@ export type StickerCollectionId = "saved" | "packs";
 export type MetadataKind = "contacts" | "group_catalog" | "contact_catalog" | "members" | "group_detail" | "avatar";
 export type MomentNoticeReadOrigin = "local" | "remote";
 export type MomentFeedReadOrigin = "local" | "remote";
+export type MomentPublishedOrigin = "local" | "remote";
 export type MessageCommittedEvent = {
 /**
  * Whether the message was received or sent.
@@ -6730,6 +6731,35 @@ upTo: number | null,
  * Whether the stored feed indicator changed from unread to read.
  */
 cleared: boolean, };
+export type MomentPublishedEvent = {
+/**
+ * Post ID, an unsigned 64-bit number written in decimal.
+ */
+momentId: string,
+/**
+ * This account's own WeChat ID.
+ */
+author: string,
+/**
+ * Author's display name from WeChat's post object, when given.
+ */
+authorName: string | null,
+/**
+ * Creation time of the post in Unix seconds.
+ */
+createdAt: bigint,
+/**
+ * Where the publish was first observed: `local` when recorded from this
+ * daemon's publish reply, or `remote` when first observed in Moments sync
+ * (usually from another device, though a post sent through this daemon can
+ * occasionally arrive this way).
+ */
+origin: MomentPublishedOrigin,
+/**
+ * ID of the `moment_post` operation when `origin` is `local`. Omitted
+ * when `origin` is `remote`.
+ */
+operationId?: string, };
 /** The data of each documented event kind. */
 export type NativeEventDataMap = {
   "message.committed": MessageCommittedEvent;
@@ -6756,6 +6786,7 @@ export type NativeEventDataMap = {
   "moment_notice.read": MomentNoticeReadEvent;
   "moment_feed.updated": MomentFeedUpdatedEvent;
   "moment_feed.read": MomentFeedReadEvent;
+  "moment.published": MomentPublishedEvent;
 };
 /** An event kind documented for consumers, with a typed payload. */
 export type NativeConsumerEventKind = keyof NativeEventDataMap;
@@ -6766,6 +6797,6 @@ export type NativeEventOf<K extends NativeConsumerEventKind> = Omit<NativeEvent,
 /** A `NativeEvent` of a kind this SDK knows, which narrows on `kind`. */
 export type NativeKnownEvent = { [K in NativeConsumerEventKind]: NativeEventOf<K> }[NativeConsumerEventKind] | (Omit<NativeEvent, "kind"> & { kind: NativeDiagnosticEventKind });
 /** Every consumer event kind. */
-export const NATIVE_CONSUMER_EVENT_KINDS = ["message.committed", "message.updated", "message.recalled", "thread.updated", "thread.read-state", "group.updated", "contact.updated", "friend_request.updated", "contacts.labels.updated", "account.updated", "account.connection", "account.settings_updated", "operation.updated", "send.updated", "job.updated", "media.ready", "favorites.sync", "sticker-collections.changed", "metadata.changed", "moment_notice.committed", "moment_notice.removed", "moment_notice.read", "moment_feed.updated", "moment_feed.read"] as const;
+export const NATIVE_CONSUMER_EVENT_KINDS = ["message.committed", "message.updated", "message.recalled", "thread.updated", "thread.read-state", "group.updated", "contact.updated", "friend_request.updated", "contacts.labels.updated", "account.updated", "account.connection", "account.settings_updated", "operation.updated", "send.updated", "job.updated", "media.ready", "favorites.sync", "sticker-collections.changed", "metadata.changed", "moment_notice.committed", "moment_notice.removed", "moment_notice.read", "moment_feed.updated", "moment_feed.read", "moment.published"] as const;
 /** Every diagnostic event kind. */
 export const NATIVE_DIAGNOSTIC_EVENT_KINDS = ["account.push", "projection.blocked", "group.refresh_blocked"] as const;

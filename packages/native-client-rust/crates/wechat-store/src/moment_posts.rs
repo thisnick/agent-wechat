@@ -375,6 +375,29 @@ pub struct MomentPostFence<'a> {
     pub owner: &'a str,
 }
 
+/// Validate and apply a terminal transition on `moment_posts` and `operations`
+/// within `tx`, returning the updated record and whether this call performed
+/// the initial transition into [`MomentPostPhase::Done`].
+fn finish_moment_post_tx(
+    tx: &rusqlite::Transaction<'_>,
+    account: &str,
+    id: &str,
+    result: &MomentPostResult,
+) -> Result<(StoredMomentPost, bool)> {
+    let prior = read(tx, account, id)?;
+    let note = prior.phase == MomentPostPhase::Done
+        && result.phase == MomentPostPhase::Done
+        && result.moment_id == prior.result.moment_id;
+    if !result.phase.finished() || !(note || prior.phase.allows(result.phase)) {
+        bail!(codes::INVALID_MOMENT_POST_TRANSITION);
+    }
+    write(tx, id, result.phase, false, result)?;
+    let stored = read(tx, account, id)?;
+    let transitioned_to_done =
+        prior.phase != MomentPostPhase::Done && result.phase == MomentPostPhase::Done;
+    Ok((stored, transitioned_to_done))
+}
+
 impl Store {
     /// One Moments post job by its operation ID.
     pub fn moment_post(&self, account: &str, id: &str) -> Result<StoredMomentPost> {
@@ -585,15 +608,30 @@ impl Store {
     ) -> Result<MomentPostJob> {
         self.control(account, |db| {
             let tx = db.transaction()?;
-            let prior = read(&tx, account, id)?;
-            let note = prior.phase == MomentPostPhase::Done
-                && result.phase == MomentPostPhase::Done
-                && result.moment_id == prior.result.moment_id;
-            if !result.phase.finished() || !(note || prior.phase.allows(result.phase)) {
-                bail!(codes::INVALID_MOMENT_POST_TRANSITION);
+            let (stored, _) = finish_moment_post_tx(&tx, account, id, result)?;
+            tx.commit()?;
+            stored.job()
+        })
+    }
+
+    /// End a job and, when it transitions into [`MomentPostPhase::Done`] for
+    /// the first time, atomically append a once-only event under
+    /// `event:{event_key}` in the same transaction. Follow-up `Done -> Done`
+    /// calls (such as recording `profileError`) do not emit the event.
+    pub fn finish_moment_post_and_announce(
+        &self,
+        account: &str,
+        id: &str,
+        result: &MomentPostResult,
+        event_key: &str,
+        event: &impl EventData,
+    ) -> Result<MomentPostJob> {
+        self.control(account, |db| {
+            let tx = db.transaction()?;
+            let (stored, transitioned_to_done) = finish_moment_post_tx(&tx, account, id, result)?;
+            if transitioned_to_done {
+                crate::event_receipts::append_once(&tx, event_key, event)?;
             }
-            write(&tx, id, result.phase, false, result)?;
-            let stored = read(&tx, account, id)?;
             tx.commit()?;
             stored.job()
         })

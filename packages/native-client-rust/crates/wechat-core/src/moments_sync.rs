@@ -23,7 +23,7 @@ use crate::moments_upstream::{MomentsReply, MomentsRequest};
 use crate::{moments, moments_view, Core};
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use wechat_error::{codes, ErrorCode};
 use wechat_profile::{
@@ -438,6 +438,15 @@ impl Core {
             self.write_top_item(account, id, &reply, index, tid, top, author_name)
                 .await?;
         }
+        let deleted_in_reply: BTreeSet<u64> = groups
+            .iter()
+            .filter(|(_, group)| group.current.action_kind() == Some(SnsActionKind::DeletePost))
+            .map(|(_, group)| group.id)
+            .collect();
+        let own_posts =
+            crate::moments_feed_status::self_published_posts(&objects, &own, &deleted_in_reply);
+        self.announce_self_published_posts(account, own_posts)
+            .await?;
         groups.sort_by_key(|(_, group)| group.object_create_time);
         let mut read: BTreeMap<u64, bool> = BTreeMap::new();
         let mut later = Vec::new();
@@ -574,6 +583,27 @@ impl Core {
         Ok(())
     }
 
+    /// Announce remote `moment.published` events for self-authored posts
+    /// observed in a Moments sync reply under the account lock.
+    async fn announce_self_published_posts(
+        self: &Arc<Self>,
+        account: &str,
+        posts: Vec<(u64, crate::MomentPublishedEvent)>,
+    ) -> Result<()> {
+        if posts.is_empty() {
+            return Ok(());
+        }
+        let guard = self.lock_account(account).await?;
+        let core = self.clone();
+        let account_owned = account.to_owned();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let _guard = guard;
+            core.announce_remote_moment_published(&account_owned, posts)
+        })
+        .await
+        .context("account worker stopped")?
+    }
+
     /// Apply Moments sync writes to the profile in one transaction, then
     /// announce the notices they name, both under the account lock. `false`
     /// when the profile refuses the writes for good and nothing was written.
@@ -660,10 +690,15 @@ fn newest_friend_post(
 ) -> Option<(usize, u64, MomentSyncWrite, Option<String>)> {
     let mut newest: Option<(usize, &SnsObject, String)> = None;
     for (position, object) in objects.iter().enumerate() {
+        if object.no_change != 0 {
+            continue;
+        }
         let author = wechat_profile::stage_moment(&moments_view::object_input(object), false)
+            .ok()
             .map(|row| row.user_name)
-            .unwrap_or_else(|_| object.username.clone());
-        if author == own {
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| object.username.clone());
+        if author.is_empty() || author == own {
             continue;
         }
         if newest

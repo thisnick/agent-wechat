@@ -116,11 +116,18 @@ event metadata.changed.kind | string, required, values contacts|group_catalog|co
 event metadata.changed.profileProjection | string, required, values complete|partial | Whether everything fetched was saved.
 event metadata.changed.receiptId | string, required | ID of the fetch.
 event metadata.changed.recordCount | integer, required, min 0, format uint | How many records were saved.
+event moment.published | consumer, data MomentPublishedEvent | This account published a Moments post, observed locally from this daemon's publish reply or via Moments sync.
+event moment.published.author | string, required | This account's own WeChat ID.
+event moment.published.authorName | string, required, nullable | Author's display name from WeChat's post object, when given.
+event moment.published.createdAt | integer, required, format int64 | Creation time of the post in Unix seconds.
+event moment.published.momentId | string, required | Post ID, an unsigned 64-bit number written in decimal.
+event moment.published.operationId | string | ID of the `moment_post` operation when `origin` is `local`. Omitted when `origin` is `remote`.
+event moment.published.origin | string, required, values local|remote | Where the publish was first observed: `local` when recorded from this daemon's publish reply, or `remote` when first observed in Moments sync (usually from another device, though a post sent through this daemon can occasionally arrive this way).
 event moment_feed.read | consumer, data MomentFeedReadEvent | The Moments feed indicator was marked read, here or on another device.
 event moment_feed.read.cleared | boolean, required | Whether the stored feed indicator changed from unread to read.
 event moment_feed.read.origin | string, required, values local|remote | Where the read came from: `local` or `remote`.
 event moment_feed.read.upTo | integer, required, nullable, min 0, format uint32 | Read-through cutoff in Unix seconds: for `local` reads, the value stored in `SnsTopItem_1` (or null when no feed indicator row is stored); for `remote` reads, the cutoff sent by the other device (or the outer status notification timestamp when `<arg>` carried none).
-event moment_feed.updated | consumer, data MomentFeedUpdatedEvent | A newer friend Moments post was observed in Moments sync; multiple posts between syncs coalesce to only the latest post.
+event moment_feed.updated | consumer, data MomentFeedUpdatedEvent | A newer unread friend Moments post was observed in Moments sync; multiple friend posts between syncs coalesce to only the latest post. Self-authored posts emit `moment.published` instead.
 event moment_feed.updated.author | string, required | Author's WeChat ID.
 event moment_feed.updated.authorName | string, required, nullable | Author's display name from the sync object, when given.
 event moment_feed.updated.createdAt | integer, required, format int64 | Creation time of that latest post in Unix seconds.

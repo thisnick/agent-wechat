@@ -1260,3 +1260,168 @@ async fn moments_feed_status_and_remote_timeline_read_sync_through_http_and_simu
     assert_eq!(feed_read_events[1]["data"]["cleared"], true);
     hub.core.shutdown();
 }
+
+impl E2eHub {
+    async fn events_items(&self) -> Vec<Value> {
+        let body: Value = self
+            .client
+            .get(format!("{}/events", self.base))
+            .bearer_auth(self.token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        body["items"].as_array().unwrap().clone()
+    }
+
+    async fn moments_status_json(&self) -> Value {
+        self.client
+            .get(format!("{}/moments/status", self.base))
+            .bearer_auth(self.token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    }
+
+    async fn settle_operation(&self, id: &str) -> wechat_store::Operation {
+        let deadline = std::time::Instant::now() + crate::test_hub::SETTLE_TIMEOUT;
+        loop {
+            let status: wechat_store::Operation = self
+                .client
+                .get(format!("{}/account-operations/{id}", self.base))
+                .bearer_auth(self.token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if status.state == "succeeded" {
+                return status;
+            }
+            assert_ne!(status.state, "failed", "operation {id} failed: {status:?}");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "operation {id} timed out"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn moment_published_emits_for_local_and_remote_self_posts_while_feed_stays_friend_only() {
+    let hub = setup_e2e_hub().await;
+
+    // 1. Local publish through HTTP POST /moments.
+    let posted_op: Value = hub
+        .client
+        .post(format!("{}/moments", hub.base))
+        .bearer_auth(hub.token)
+        .header("Idempotency-Key", "sim-local-publish-1")
+        .json(&json!({
+            "content": { "kind": "text", "text": "Published locally" },
+            "visibility": { "kind": "everyone" }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let op_id = posted_op["id"].as_str().unwrap().to_owned();
+    let settled = hub.settle_operation(&op_id).await;
+    let local_moment_id = settled.result["momentId"].as_str().unwrap().to_owned();
+
+    let items = hub.events_items().await;
+    let published: Vec<&Value> = items
+        .iter()
+        .filter(|e| e["kind"] == "moment.published")
+        .collect();
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0]["data"]["momentId"], local_moment_id);
+    assert_eq!(published[0]["data"]["author"], "sim_personal");
+    assert_eq!(published[0]["data"]["origin"], "local");
+    assert_eq!(published[0]["data"]["operationId"], op_id);
+    assert!(items.iter().all(|e| e["kind"] != "moment_feed.updated"));
+    assert!(hub.moments_status_json().await["feed"].is_null());
+
+    // 2. Remote self-post, cover update (contentStyle 7), and friend post via CmdId 45.
+    let seed = |author: Option<&str>, text: &str, style: Option<u32>, notify: bool| {
+        hub.engine
+            .control(Control::MomentPost {
+                account: "personal".into(),
+                author: author.map(str::to_owned),
+                text: text.into(),
+                notify,
+                location: None,
+                media: Vec::new(),
+                share: None,
+                content_style: style,
+            })
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let remote_self_id = seed(None, "Published on phone", None, false);
+    let _cover_id = seed(None, "", Some(7), false);
+    let friend_id = seed(Some("sim_mei"), "Friend post", None, true);
+
+    let deadline = std::time::Instant::now() + crate::test_hub::SETTLE_TIMEOUT;
+    let items = loop {
+        let items = hub.events_items().await;
+        if items.iter().any(|e| e["kind"] == "moment_feed.updated")
+            && !hub.store.has_pending_moments_sync("personal").unwrap()
+        {
+            // Re-read after observing the staged reply finished so events
+            // emitted after `moment_feed.updated` in the same reply are included.
+            break hub.events_items().await;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "moments sync timed out"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+
+    let published: Vec<&Value> = items
+        .iter()
+        .filter(|e| e["kind"] == "moment.published")
+        .collect();
+    assert_eq!(published.len(), 2);
+    assert_eq!(published[1]["data"]["momentId"], remote_self_id);
+    assert_eq!(published[1]["data"]["author"], "sim_personal");
+    assert_eq!(published[1]["data"]["origin"], "remote");
+    assert!(!published[1]["data"]
+        .as_object()
+        .unwrap()
+        .contains_key("operationId"));
+
+    let feed_updated: Vec<&Value> = items
+        .iter()
+        .filter(|e| e["kind"] == "moment_feed.updated")
+        .collect();
+    assert_eq!(feed_updated.len(), 1);
+    assert_eq!(feed_updated[0]["data"]["latestMomentId"], friend_id);
+    assert_eq!(feed_updated[0]["data"]["author"], "sim_mei");
+
+    let status_after = hub.moments_status_json().await;
+    assert_eq!(status_after["feed"]["hasUnread"], true);
+    assert_eq!(status_after["feed"]["latestMomentId"], friend_id);
+    assert_eq!(status_after["feed"]["author"], "sim_mei");
+    hub.core.shutdown();
+}
