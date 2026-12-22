@@ -1,0 +1,22 @@
+[
+  {
+    "name": "partial-quote",
+    "description": "Highlight a phrase in a message to open the floating Quote pill, stage the partial excerpt in the composer, and send verified partial-text replies.",
+    "viewport": "desktop",
+    "seconds": 28.2,
+    "chapters": [
+      {
+        "title": "Highlight to quote",
+        "at": 0.711
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "partial-quote.gif",
+      "mp4": "partial-quote.mp4",
+      "frames": "partial-quote-frames.png"
+    },
+    "commit": "27d497749386180ccbbfc9ca2040c45f7e77e1a6",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/51000180037"
+  }
+]
