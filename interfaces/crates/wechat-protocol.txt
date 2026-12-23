@@ -75,10 +75,6 @@ const wechat_protocol::favorites::NOTE_LINE_LIMIT | usize | Most characters of o
 const wechat_protocol::favorites::NOTE_MEDIA_LIMIT | usize | Most media attachments one note holds, as the official editor enforces.
 const wechat_protocol::favorites::NOTE_TEXT_LIMIT | usize | Most characters of a note's text the official editor holds.
 const wechat_protocol::favorites::TAG_NAME_LIMIT | usize | Most characters a tag name may have. The official client checks this before it sends a new or renamed tag.
-const wechat_protocol::favorites_ext::ENABLE_FAV_STAR_CGI | u16 | CGI number for `enablefavstar`.
-const wechat_protocol::favorites_ext::ENABLE_FAV_STAR_PATH | &str | Short-link path for `enablefavstar`.
-const wechat_protocol::favorites_ext::STAR_FAV_CGI | u16 | CGI number for `starfav`.
-const wechat_protocol::favorites_ext::STAR_FAV_PATH | &str | Short-link path for `starfav`.
 const wechat_protocol::file_upload::MAX_RESERVED_FILE_BYTES | usize | MISSING DOC
 const wechat_protocol::forward::MAX_COMBINE_FORWARD_ITEMS | usize | Maximum number of source messages packaged into one combine-and-forward (`49/19`) record.
 const wechat_protocol::forward::MAX_FORWARD_APP_MSG_XML_BYTES | usize | Maximum serialized byte length of a forwarded or combined type-`49` app-message XML payload.
@@ -139,20 +135,6 @@ const wechat_protocol::moments::TIMELINE_CGI | u16 | CGI number of the feed requ
 const wechat_protocol::moments::TIMELINE_PATH | &str | Path of the feed request.
 const wechat_protocol::moments::USER_PAGE_CGI | u16 | CGI number of the album request (`mmsnsuserpage`).
 const wechat_protocol::moments::USER_PAGE_PATH | &str | Path of the album request.
-const wechat_protocol::moments_ext::SNS_BGM_SEARCH_CGI | u16 | CGI number for `mmsnsbgmsearch`.
-const wechat_protocol::moments_ext::SNS_BGM_SEARCH_PATH | &str | Short-link path for `mmsnsbgmsearch`.
-const wechat_protocol::moments_ext::SNS_SEARCH_OBJECT_CGI | u16 | CGI number for `mmsnssearchobject`.
-const wechat_protocol::moments_ext::SNS_SEARCH_OBJECT_PATH | &str | Short-link path for `mmsnssearchobject`.
-const wechat_protocol::moments_ext::SNS_STICKY_ON_TOP_CGI | u16 | CGI number for `mmsnsstickyontop`.
-const wechat_protocol::moments_ext::SNS_STICKY_ON_TOP_PATH | &str | Short-link path for `mmsnsstickyontop`.
-const wechat_protocol::moments_ext::SNS_TAG_LIST_CGI | u16 | CGI number for `mmsnstaglist`.
-const wechat_protocol::moments_ext::SNS_TAG_LIST_PATH | &str | Short-link path for `mmsnstaglist`.
-const wechat_protocol::moments_ext::SNS_TAG_MEMBER_OPTION_CGI | u16 | CGI number for `mmsnstagmemberoption`.
-const wechat_protocol::moments_ext::SNS_TAG_MEMBER_OPTION_PATH | &str | Short-link path for `mmsnstagmemberoption`.
-const wechat_protocol::moments_ext::SNS_TAG_OPTION_CGI | u16 | CGI number for `mmsnstagoption`.
-const wechat_protocol::moments_ext::SNS_TAG_OPTION_PATH | &str | Short-link path for `mmsnstagoption`.
-const wechat_protocol::moments_ext::SNS_WITH_TA_PAGE_CGI | u16 | CGI number for `mmsnswithtapage`.
-const wechat_protocol::moments_ext::SNS_WITH_TA_PAGE_PATH | &str | Short-link path for `mmsnswithtapage`.
 const wechat_protocol::music_card::SUBTYPE_MUSIC | u32 | App message subtype of a song card (`49/3`).
 const wechat_protocol::music_card::SUBTYPE_MUSIC_VIDEO | u32 | App message subtype of a music-video card (`49/76`).
 const wechat_protocol::openim::ACCEPT_CGI | (u16, &str) | CGI and path of accepting an incoming WeCom request.
@@ -1768,32 +1750,6 @@ field wechat_protocol::moments::UserPageRequest::first_page_md5 | alloc::string:
 field wechat_protocol::moments::UserPageRequest::max_id | u64 | Field 4: zero for the first page, otherwise the ID of the oldest post already read.
 field wechat_protocol::moments::UserPageRequest::min_filter_id | u64 | Field 6.
 field wechat_protocol::moments::UserPageRequest::username | alloc::string::String | Field 3: whose album.
-field wechat_protocol::moments_ext::SnsBgmItem::begin_time | u32 | Suggested start offset in milliseconds or seconds as returned by the server.
-field wechat_protocol::moments_ext::SnsBgmItem::lyrics | alloc::vec::Vec<alloc::string::String> | Optional lyric lines.
-field wechat_protocol::moments_ext::SnsBgmItem::music_id | alloc::string::String | Track identifier string.
-field wechat_protocol::moments_ext::SnsBgmItem::music_url | core::option::Option<alloc::string::String> | Optional HTTP(S) audio URL.
-field wechat_protocol::moments_ext::SnsBgmItem::singer_name | alloc::string::String | Performer name.
-field wechat_protocol::moments_ext::SnsBgmItem::song_name | alloc::string::String | Song title.
-field wechat_protocol::moments_ext::SnsSearchHit::content_url | core::option::Option<alloc::string::String> | Optional link URL from `contentObject`.
-field wechat_protocol::moments_ext::SnsSearchHit::create_time | u32 | Creation timestamp in Unix seconds.
-field wechat_protocol::moments_ext::SnsSearchHit::feed_id | alloc::string::String | String-formatted 64-bit Moments feed ID.
-field wechat_protocol::moments_ext::SnsSearchHit::nickname | alloc::string::String | Author nickname.
-field wechat_protocol::moments_ext::SnsSearchHit::summary | alloc::string::String | Secondary summary line (with English fallback when author is present).
-field wechat_protocol::moments_ext::SnsSearchHit::thumb_url | core::option::Option<alloc::string::String> | Optional HTTP(S) thumbnail URL.
-field wechat_protocol::moments_ext::SnsSearchHit::title | alloc::string::String | Primary display title (with English fallback when XML is empty).
-field wechat_protocol::moments_ext::SnsSearchHit::username | alloc::string::String | Author username.
-field wechat_protocol::moments_ext::SnsTagEntry::members | alloc::vec::Vec<alloc::string::String> | Member usernames in this tag.
-field wechat_protocol::moments_ext::SnsTagEntry::tag_id | u64 | Server-assigned numeric tag identifier.
-field wechat_protocol::moments_ext::SnsTagEntry::tag_name | alloc::string::String | Tag display name.
-field wechat_protocol::moments_ext::SnsWithTaItem::content_desc | alloc::string::String | Parsed `contentDesc` text from XML payload.
-field wechat_protocol::moments_ext::SnsWithTaItem::create_time | u32 | Creation timestamp in Unix seconds.
-field wechat_protocol::moments_ext::SnsWithTaItem::feed_id | alloc::string::String | String-formatted 64-bit Moments feed ID.
-field wechat_protocol::moments_ext::SnsWithTaItem::nickname | alloc::string::String | Author display nickname.
-field wechat_protocol::moments_ext::SnsWithTaItem::thumb_url | core::option::Option<alloc::string::String> | Optional HTTP(S) thumbnail URL.
-field wechat_protocol::moments_ext::SnsWithTaItem::username | alloc::string::String | Author username.
-field wechat_protocol::moments_ext::SnsWithTaPage::has_more | bool | Whether additional pages remain.
-field wechat_protocol::moments_ext::SnsWithTaPage::items | alloc::vec::Vec<wechat_protocol::moments_ext::SnsWithTaItem> | Matching feed entries on this page.
-field wechat_protocol::moments_ext::SnsWithTaPage::min_feed_id | core::option::Option<alloc::string::String> | Pagination cursor for the next page, when present.
 field wechat_protocol::music_card::MusicCard::album | core::option::Option<alloc::string::String> | Album name (`musicShareItem/mvAlbumName`).
 field wechat_protocol::music_card::MusicCard::app_id | core::option::Option<alloc::string::String> | App ID (`appmsg@appid`). WeChat shows the icon and name registered under it below the card.
 field wechat_protocol::music_card::MusicCard::app_name | core::option::Option<alloc::string::String> | App name as the card states it: `appinfo/appname`, else `sourcedisplayname`. WeChat doesn't show it.
@@ -2418,7 +2374,6 @@ fn wechat_protocol::NativeClient::custom_stickers_raw | async fn(&self, request:
 fn wechat_protocol::NativeClient::download_app_attach_chunk | async fn(&self, request: &wechat_protocol::wire::AppAttachRequest) -> anyhow::Result<wechat_protocol::wire::AppAttachChunk> | Fetch one chunk of an oversized application-message attachment through CGI 221.
 fn wechat_protocol::NativeClient::download_avatars | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::wire::AvatarBytes>> | MISSING DOC
 fn wechat_protocol::NativeClient::download_voice_chunk | async fn(&self, server_message_id: u64, total_length: u32, offset: u32) -> anyhow::Result<wechat_protocol::wire::VoiceChunk> | MISSING DOC
-fn wechat_protocol::NativeClient::enable_fav_star | async fn(&self) -> anyhow::Result<()> | Enable the Favorites star feature (`enablefavstar`, CGI 9565).
 fn wechat_protocol::NativeClient::export_account_state | fn(&self) -> anyhow::Result<wechat_protocol::client::AccountState> | Export secret state for persistence. This snapshot does not transfer ownership or authorize another writer; use quiesce_and_export for handoff.
 fn wechat_protocol::NativeClient::favorites_add | async fn(&self, request: &wechat_protocol::favorites::add::FavoriteAddRequest) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteAddReply> | Add one Favorites item. A non-zero result comes back in [`fav::FavoriteAddReply::ret`], with the item ID when the server still returned one. A rejected session is reported by the transport. Sent once: repeat a lost add with the same [`fav::FavoriteAddRequest::client_id`], as the official client does.
 fn wechat_protocol::NativeClient::favorites_batch_get | async fn(&self, ids: &[u32]) -> anyhow::Result<wechat_protocol::favorites::FavoriteBatch> | Read the detail of up to [`fav::BATCH_GET_LIMIT`] distinct, non-zero item ids. A per-item non-zero status is reported in the result, not as an error; ids the server did not return are listed in [`fav::FavoriteBatch::missing`].
@@ -2509,14 +2464,6 @@ fn wechat_protocol::NativeClient::send_voice | async fn(&self, destination: &str
 fn wechat_protocol::NativeClient::send_voice_with_quote | async fn(&self, destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8], quote: core::option::Option<wechat_protocol::media_send::quote::MediaQuote>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Upload and submit one encoded voice note, optionally carrying a compact reply reference (`<extcommoninfo><refermsg>`) in CGI 127 field 24 on every upload piece.
 fn wechat_protocol::NativeClient::set_sticker_pack_membership_raw | async fn(&self, id: &str, added: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit a single journaled eligible-free membership intent and retain the raw acknowledgement before interpreting acceptance. No automatic retry.
 fn wechat_protocol::NativeClient::shutdown | async fn(&self) -> anyhow::Result<()> | Stop account-bound admission and wait for admitted network workers to finish. Cancelling this future does not reopen admission.
-fn wechat_protocol::NativeClient::sns_bgm_search | async fn(&self, query: &str) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::moments_ext::SnsBgmItem>> | Search Moments background music tracks (`mmsnsbgmsearch`, CGI 11030).
-fn wechat_protocol::NativeClient::sns_search_objects | async fn(&self, query: &str, cursor: &str, filter: &str) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::moments_ext::SnsSearchHit>> | Search Moments posts (`mmsnssearchobject`, CGI 9825).
-fn wechat_protocol::NativeClient::sns_sticky_on_top | async fn(&self, feed_id: u64, sticky: bool) -> anyhow::Result<()> | Pin or unpin a Moments post (`mmsnsstickyontop`, CGI 11969).
-fn wechat_protocol::NativeClient::sns_tag_list | async fn(&self, op_code: u32) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::moments_ext::SnsTagEntry>> | List Moments visibility tags (`mmsnstaglist`, CGI 292).
-fn wechat_protocol::NativeClient::sns_tag_member_option | async fn(&self, op_code: u32, tag_id: u64, tag_name: &str, members: &[alloc::string::String]) -> anyhow::Result<()> | Update membership of a Moments visibility tag (`mmsnstagmemberoption`, CGI 291).
-fn wechat_protocol::NativeClient::sns_tag_option | async fn(&self, op_code: u32, tag_id: u64, tag_name: &str) -> anyhow::Result<core::option::Option<wechat_protocol::moments_ext::SnsTagEntry>> | Create, rename, or delete a Moments visibility tag (`mmsnstagoption`, CGI 290).
-fn wechat_protocol::NativeClient::sns_with_ta_page | async fn(&self, username: &str, max_feed_id: core::option::Option<u64>, page_size: u32) -> anyhow::Result<wechat_protocol::moments_ext::SnsWithTaPage> | Fetch a "with-them" Moments timeline page (`mmsnswithtapage`, CGI 6843).
-fn wechat_protocol::NativeClient::star_fav | async fn(&self, fav_id: u32, star: bool) -> anyhow::Result<()> | Star or unstar a Favorites item (`starfav`, CGI 14387).
 fn wechat_protocol::NativeClient::start_profile_qr_login_async | async fn(&self, device: wechat_protocol::client::DeviceProfile, computer_name: &str, key_info: &[u8]) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously request one QR challenge for an existing installation while retaining its selected key-info.
 fn wechat_protocol::NativeClient::start_profile_saved_device_login_async | async fn(&self, device: &wechat_protocol::client::DeviceProfile, username: &str, auto_auth_key: &[u8], cookie: &[u8], key_info: &[u8], computer_name: &str) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously initiate phone approval from remembered official-profile trust without inventing active session keys.
 fn wechat_protocol::NativeClient::start_qr_login_async | async fn(&self, device: wechat_protocol::client::DeviceProfile, computer_name: &str) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously request one QR challenge for the supplied device using this client's [`crate::transport::ProtocolTransport`]. Display [`LoginAttempt::qr_png`] privately, poll with [`Self::poll_login_async`], then call [`Self::complete_login_async`].
@@ -2961,10 +2908,6 @@ fn wechat_protocol::favorites::is_group | fn(username: &str) -> bool | True for 
 fn wechat_protocol::favorites::next_favorite_note_html_id | fn<'a>(used: impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> alloc::string::String | Choose the next unused `WeNote_N` HTML ID above every `WeNote_*` ID in `used`, starting at `WeNote_1` when none exist yet (wrapping past `u64::MAX` back to `WeNote_1`).
 fn wechat_protocol::favorites::parse_favorite_note | fn(xml: &str) -> anyhow::Result<wechat_protocol::favorites::add::note::edit::FavoriteStoredNote> | Read the fields of a note's `<favitem>` XML that an edit keeps or checks. The server's copy and the client's are both read: the elements the server adds (`<startype>`, `<starbizkey>`, `<recommendtaglist>` and empty tag lists) are ignored. Fails when the XML does not parse or is not a note (`type="18"`).
 fn wechat_protocol::favorites::stored_favorite_media | fn(xml: &str) -> core::option::Option<wechat_protocol::favorites::media_files::FavoriteStoredMedia> | Read a picture or video favorite back from its `<favitem>` XML, as [`super::FavoriteChatItem::xml`] writes it. None for other XML.
-fn wechat_protocol::favorites_ext::decode_enable_fav_star_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode `EnableFavStarResponse` (`enablefavstar`, CGI 9565).
-fn wechat_protocol::favorites_ext::decode_star_fav_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode `StarFavResponse` (`starfav`, CGI 14387).
-fn wechat_protocol::favorites_ext::encode_enable_fav_star_request | fn(state: &wechat_protocol::client::AccountState) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `EnableFavStarRequest` (`enablefavstar`, CGI 9565).
-fn wechat_protocol::favorites_ext::encode_star_fav_request | fn(state: &wechat_protocol::client::AccountState, fav_id: u32, star: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `StarFavRequest` (`starfav`, CGI 14387).
 fn wechat_protocol::file_upload::FileUploadReservation::validate | fn(&self) -> anyhow::Result<()> | MISSING DOC
 fn wechat_protocol::file_upload::decode_file_upload_reservation | fn(input: &[u8]) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | Decode the receipt from one authenticated CGI6691 response. This response has no client-ID echo; the caller must retain its association with the intent.
 fn wechat_protocol::file_upload::file_upload_request | fn(state: &wechat_protocol::client::AccountState, destination: &str, progress_client_id: &str, file_name: &str, plaintext_bytes: usize, md5: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -3189,20 +3132,6 @@ fn wechat_protocol::moments::sync_request | fn(state: &wechat_protocol::client::
 fn wechat_protocol::moments::timeline_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::moments::pages::TimelineRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a feed request. Field 20 (advertising data) is never sent.
 fn wechat_protocol::moments::upload_sns | async fn(routes: &wechat_protocol::media::sns_upload::route::SnsCdnRoutes, upload: &wechat_protocol::media::sns_upload::SnsUpload, streams: &dyn wechat_protocol::transport::StreamTransport, timeout: core::time::Duration) -> anyhow::Result<wechat_protocol::media::sns_upload::SnsUploaded> | Upload one Moments photo or video on `routes`, over `streams`, waiting at most `timeout` for each read or write. Each request is sent once. A refusal is a [`ServiceRejected`] error of the CDN upload service, or a [`crate::CdnHttpStatus`] for a video step; a failure before any byte was written carries [`crate::NativeRequestNotSubmitted`]; any other failure leaves the outcome unknown.
 fn wechat_protocol::moments::user_page_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::moments::pages::UserPageRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Build an album request.
-fn wechat_protocol::moments_ext::decode_sns_bgm_search_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::moments_ext::SnsBgmItem>> | Decode `SnsBgmSearchResponse` (`mmsnsbgmsearch`, CGI 11030).
-fn wechat_protocol::moments_ext::decode_sns_search_object_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::moments_ext::SnsSearchHit>> | Decode `SnsSearchObjectResponse` (`mmsnssearchobject`, CGI 9825).
-fn wechat_protocol::moments_ext::decode_sns_sticky_on_top_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode `SnsStickyOnTopResponse` (`mmsnsstickyontop`, CGI 11969).
-fn wechat_protocol::moments_ext::decode_sns_tag_list_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::moments_ext::SnsTagEntry>> | Decode `SnsTagListResponse` (`mmsnstaglist`, CGI 292).
-fn wechat_protocol::moments_ext::decode_sns_tag_member_option_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode `SnsTagMemberOptionResponse` (`mmsnstagmemberoption`, CGI 291).
-fn wechat_protocol::moments_ext::decode_sns_tag_option_response | fn(raw: &[u8]) -> anyhow::Result<core::option::Option<wechat_protocol::moments_ext::SnsTagEntry>> | Decode `SnsTagOptionResponse` (`mmsnstagoption`, CGI 290).
-fn wechat_protocol::moments_ext::decode_sns_with_ta_page_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments_ext::SnsWithTaPage> | Decode `SnsWithTaPageResponse` (`mmsnswithtapage`, CGI 6843).
-fn wechat_protocol::moments_ext::encode_sns_bgm_search_request | fn(state: &wechat_protocol::client::AccountState, query: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `SnsBgmSearchRequest` (`mmsnsbgmsearch`, CGI 11030).
-fn wechat_protocol::moments_ext::encode_sns_search_object_request | fn(state: &wechat_protocol::client::AccountState, query: &str, cursor: &str, filter: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `SnsSearchObjectRequest` (`mmsnssearchobject`, CGI 9825).
-fn wechat_protocol::moments_ext::encode_sns_sticky_on_top_request | fn(state: &wechat_protocol::client::AccountState, feed_id: u64, sticky: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `SnsStickyOnTopRequest` (`mmsnsstickyontop`, CGI 11969).
-fn wechat_protocol::moments_ext::encode_sns_tag_list_request | fn(state: &wechat_protocol::client::AccountState, op_code: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `SnsTagListRequest` (`mmsnstaglist`, CGI 292).
-fn wechat_protocol::moments_ext::encode_sns_tag_member_option_request | fn(state: &wechat_protocol::client::AccountState, op_code: u32, tag_id: u64, tag_name: &str, members: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `SnsTagMemberOptionRequest` (`mmsnstagmemberoption`, CGI 291).
-fn wechat_protocol::moments_ext::encode_sns_tag_option_request | fn(state: &wechat_protocol::client::AccountState, op_code: u32, tag_id: u64, tag_name: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `SnsTagOptionRequest` (`mmsnstagoption`, CGI 290).
-fn wechat_protocol::moments_ext::encode_sns_with_ta_page_request | fn(state: &wechat_protocol::client::AccountState, username: &str, max_feed_id: core::option::Option<u64>, page_size: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `SnsWithTaPageRequest` (`mmsnswithtapage`, CGI 6843).
 fn wechat_protocol::music_card::MusicCard::cover | fn(&self) -> core::option::Option<&str> | The cover the official client shows: `cover_url`, else `thumbnail_url`.
 fn wechat_protocol::music_card::music_card_xml | fn(sender: &str, draft: &wechat_protocol::music_card::MusicCardDraft) -> anyhow::Result<alloc::string::String> | Build the wire XML of a song or music-video card: `<appmsg>…</appmsg>` followed by `<fromusername>`, with no outer `<msg>`. Send it with AppMsg type `draft.subtype`, and store the account's own copy wrapped in `<msg>`.
 fn wechat_protocol::music_card::parse_music_card | fn(content: &str) -> core::option::Option<wechat_protocol::music_card::MusicCard> | Read a received `49/3` or `49/76` card from the full `<msg>` XML, after any group sender prefix has been removed. Returns `None` for any other subtype, ambiguous or oversized XML, or a card with no title, singer, address or cover.
@@ -3685,11 +3614,6 @@ impl core::clone::Clone for wechat_protocol::moments::TimelineRequest | impl | -
 impl core::clone::Clone for wechat_protocol::moments::UserPage | impl | -
 impl core::clone::Clone for wechat_protocol::moments::UserPageRequest | impl | -
 impl core::clone::Clone for wechat_protocol::moments::UserPageStatus | impl | -
-impl core::clone::Clone for wechat_protocol::moments_ext::SnsBgmItem | impl | -
-impl core::clone::Clone for wechat_protocol::moments_ext::SnsSearchHit | impl | -
-impl core::clone::Clone for wechat_protocol::moments_ext::SnsTagEntry | impl | -
-impl core::clone::Clone for wechat_protocol::moments_ext::SnsWithTaItem | impl | -
-impl core::clone::Clone for wechat_protocol::moments_ext::SnsWithTaPage | impl | -
 impl core::clone::Clone for wechat_protocol::music_card::MusicCard | impl | -
 impl core::clone::Clone for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::clone::Clone for wechat_protocol::openim::ContactSyncScene | impl | -
@@ -3983,11 +3907,6 @@ impl core::cmp::Eq for wechat_protocol::moments::SnsVideoRangeProbe | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SyncItem | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SyncReply | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::UserPageStatus | impl | -
-impl core::cmp::Eq for wechat_protocol::moments_ext::SnsBgmItem | impl | -
-impl core::cmp::Eq for wechat_protocol::moments_ext::SnsSearchHit | impl | -
-impl core::cmp::Eq for wechat_protocol::moments_ext::SnsTagEntry | impl | -
-impl core::cmp::Eq for wechat_protocol::moments_ext::SnsWithTaItem | impl | -
-impl core::cmp::Eq for wechat_protocol::moments_ext::SnsWithTaPage | impl | -
 impl core::cmp::Eq for wechat_protocol::music_card::MusicCard | impl | -
 impl core::cmp::Eq for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::ContactSyncScene | impl | -
@@ -4259,11 +4178,6 @@ impl core::cmp::PartialEq for wechat_protocol::moments::SnsVideoRangeProbe | imp
 impl core::cmp::PartialEq for wechat_protocol::moments::SyncItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SyncReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::UserPageStatus | impl | -
-impl core::cmp::PartialEq for wechat_protocol::moments_ext::SnsBgmItem | impl | -
-impl core::cmp::PartialEq for wechat_protocol::moments_ext::SnsSearchHit | impl | -
-impl core::cmp::PartialEq for wechat_protocol::moments_ext::SnsTagEntry | impl | -
-impl core::cmp::PartialEq for wechat_protocol::moments_ext::SnsWithTaItem | impl | -
-impl core::cmp::PartialEq for wechat_protocol::moments_ext::SnsWithTaPage | impl | -
 impl core::cmp::PartialEq for wechat_protocol::music_card::MusicCard | impl | -
 impl core::cmp::PartialEq for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::ContactSyncScene | impl | -
@@ -4403,11 +4317,6 @@ impl core::default::Default for wechat_protocol::moments::TimelineRequest | impl
 impl core::default::Default for wechat_protocol::moments::UserPage | impl | -
 impl core::default::Default for wechat_protocol::moments::UserPageRequest | impl | -
 impl core::default::Default for wechat_protocol::moments::UserPageStatus | impl | -
-impl core::default::Default for wechat_protocol::moments_ext::SnsBgmItem | impl | -
-impl core::default::Default for wechat_protocol::moments_ext::SnsSearchHit | impl | -
-impl core::default::Default for wechat_protocol::moments_ext::SnsTagEntry | impl | -
-impl core::default::Default for wechat_protocol::moments_ext::SnsWithTaItem | impl | -
-impl core::default::Default for wechat_protocol::moments_ext::SnsWithTaPage | impl | -
 impl core::default::Default for wechat_protocol::music_card::MusicCard | impl | -
 impl core::default::Default for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::default::Default for wechat_protocol::own_profile::ModUserImgSync | impl | -
@@ -4664,11 +4573,6 @@ impl core::fmt::Debug for wechat_protocol::moments::SnsUploadKind | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsUploaded | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsVideoRangeProbe | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::UserPageStatus | impl | -
-impl core::fmt::Debug for wechat_protocol::moments_ext::SnsBgmItem | impl | -
-impl core::fmt::Debug for wechat_protocol::moments_ext::SnsSearchHit | impl | -
-impl core::fmt::Debug for wechat_protocol::moments_ext::SnsTagEntry | impl | -
-impl core::fmt::Debug for wechat_protocol::moments_ext::SnsWithTaItem | impl | -
-impl core::fmt::Debug for wechat_protocol::moments_ext::SnsWithTaPage | impl | -
 impl core::fmt::Debug for wechat_protocol::music_card::MusicCard | impl | -
 impl core::fmt::Debug for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::ContactSyncScene | impl | -
@@ -5084,11 +4988,6 @@ impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsVideoRan
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SyncItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SyncReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::UserPageStatus | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::moments_ext::SnsBgmItem | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::moments_ext::SnsSearchHit | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::moments_ext::SnsTagEntry | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::moments_ext::SnsWithTaItem | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::moments_ext::SnsWithTaPage | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::music_card::MusicCard | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::ContactSyncScene | impl | -
@@ -5316,11 +5215,6 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::mmtls::ShortSession |
 impl serde_core::de::Deserialize<'de> for wechat_protocol::mmtls::Ticket | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::moments::SyncItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::moments::SyncReply | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::moments_ext::SnsBgmItem | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::moments_ext::SnsSearchHit | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::moments_ext::SnsTagEntry | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::moments_ext::SnsWithTaItem | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::moments_ext::SnsWithTaPage | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::ContactSyncScene | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImAccountTypeResource | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImAddOutcome | impl<'de> | -
@@ -5510,11 +5404,6 @@ impl serde_core::ser::Serialize for wechat_protocol::mmtls::ShortSession | impl 
 impl serde_core::ser::Serialize for wechat_protocol::mmtls::Ticket | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::moments::SyncItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::moments::SyncReply | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::moments_ext::SnsBgmItem | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::moments_ext::SnsSearchHit | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::moments_ext::SnsTagEntry | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::moments_ext::SnsWithTaItem | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::moments_ext::SnsWithTaPage | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::ContactSyncScene | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -5614,7 +5503,6 @@ mod wechat_protocol::contact_sync | - | Linux 4.1.13.26 contact stream (CGI8674)
 mod wechat_protocol::crypto | - | Cryptographic primitives shared by MMTLS, business envelopes, media transfers and call packets.
 mod wechat_protocol::custom_stickers | - | Custom collection reads and mutations, separate from sticker chat sends.
 mod wechat_protocol::favorites | - | Favorites: storage usage (CGI 438), the item and tag sync streams (CGI 400) and item details (CGI 402), plus the changes this crate can make: deleting items and adding, removing, renaming and deleting tags (see [`FavoriteChangeReply`]), adding a chat message (see [`FavoriteChatItem`] and [`FavoriteAddRequest`]), with the uploads a picture or video needs first (see [`PreparedFavoriteUpload`]), and editing a note's text (see [`FavoriteStoredNote`] and [`FavoriteEditReply`]).
-mod wechat_protocol::favorites_ext | - | Extended Favorites protocol codecs: star feature enablement (9565) and item starring (14387).
 mod wechat_protocol::file_upload | - | File-upload message reservation. This authenticated request can affect the account's message state; callers must persist its receipt and never retry an uncertain response automatically.
 mod wechat_protocol::forward | - | Wire codecs and XML builders for native message forwarding: - Static location pins (type `48`) over CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`). - Preserved application messages (type `49` subtypes) and combine-and-forward chat history records (type `49` / subtype `19`) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`).
 mod wechat_protocol::location | - | Static location pins (message type 48), read from the message XML without contacting a map service or joining the separate live-location protocol.
@@ -5622,7 +5510,6 @@ mod wechat_protocol::media | - | Bounded native CDN transport. This uses the obs
 mod wechat_protocol::media_send | - | Final media-message metadata. CDN upload and message submission are separate steps; persist source bytes, generated keys and intent before either step.
 mod wechat_protocol::mmtls | - | Fresh pinned MMTLS handshake and authenticated shortlink exchange.
 mod wechat_protocol::moments | - | Moments: reading the account's feed (CGI 211 `mmsnstimeline`), one person's album (CGI 212 `mmsnsuserpage`) and one post (CGI 210 `mmsnsobjectdetail`), the post protobufs they carry, and downloading a post's photos and videos from the Moments CDN; the Moments sync (CGI 214 `mmsnssync`) and the notices it carries; liking and commenting (CGI 213 `mmsnscomment`), unliking, deleting a comment and deleting this account's own post (CGI 218 `mmsnsobjectop`); uploading a post's photos and video and posting (CGI 209 `mmsnspost`).
-mod wechat_protocol::moments_ext | - | Extended Moments protocol codecs: tags (292/290/291), sticky-on-top (11969), "with-them" timeline (6843), BGM search (11030), and object search (9825).
 mod wechat_protocol::music_card | - | Music cards in chat: the app message subtype `3` song card and subtype `76` music-video card.
 mod wechat_protocol::openim | - | WeCom (`@openim`) contacts as the official Linux 4.1.13.26 client handles them: the exact contact lookup (CGI 881), the full contact record, company labels (CGI 453), the two contact sync streams (CGI 810 and 15031), the requests that add or accept a WeCom contact (CGI 667, 243 and 853), and edits and removal (CGI 806).
 mod wechat_protocol::own_profile | - | Personal profile wire codecs for the logged-in account:
@@ -5913,11 +5800,6 @@ struct wechat_protocol::moments::TimelinePage | struct { public fields } | One f
 struct wechat_protocol::moments::TimelineRequest | struct { public fields } | One feed request (`SnsTimeLineRequest`, CGI 211).
 struct wechat_protocol::moments::UserPage | struct { public fields } | One album reply (`SnsUserPageResponse`).
 struct wechat_protocol::moments::UserPageRequest | struct { public fields } | One album request (`SnsUserPageRequest`, CGI 212).
-struct wechat_protocol::moments_ext::SnsBgmItem | struct { public fields } | One background music result returned by `mmsnsbgmsearch` (CGI 11030).
-struct wechat_protocol::moments_ext::SnsSearchHit | struct { public fields } | One Moments search result returned by `mmsnssearchobject` (CGI 9825).
-struct wechat_protocol::moments_ext::SnsTagEntry | struct { public fields } | One Moments visibility tag entry.
-struct wechat_protocol::moments_ext::SnsWithTaItem | struct { public fields } | One feed item returned by `mmsnswithtapage` (CGI 6843).
-struct wechat_protocol::moments_ext::SnsWithTaPage | struct { public fields } | Decoded page from `mmsnswithtapage` (CGI 6843).
 struct wechat_protocol::music_card::MusicCard | #[non_exhaustive] struct { public fields } | A received music card. A field is absent when the card leaves it out or it fails validation; addresses are kept only when they are http or https without credentials. Where a field names two tags, the second is read when the first is missing, as the official client does.
 struct wechat_protocol::music_card::MusicCardDraft | struct { public fields } | A music card to send. Only `subtype`, `title` and `url` are required; the `mv_` fields belong to a music-video card and are refused on a song card.
 struct wechat_protocol::openim::OpenImAccountTypeResource | struct { public fields } | Reply field 3 (`AcctTypeResource`).
