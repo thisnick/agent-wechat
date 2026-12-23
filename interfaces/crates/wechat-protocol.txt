@@ -90,65 +90,6 @@ const wechat_protocol::media::STICKER_HOSTS | &[&str] | Known Tencent sticker CD
 const wechat_protocol::media::TP_MEDIA_HOSTS | &[&str] | Approved Enterprise WeChat (WeCom) media download hosts.
 const wechat_protocol::media_send::MediaGroup::MIN_COUNT | u32 | The fewest items the official client sends as a set.
 const wechat_protocol::media_send::VOICE_UPLOAD_CHUNK_BYTES | usize | Encoded SILK bytes carried by one `uploadvoice` request. A short-link request travels in one MMTLS record of at most 65,519 plaintext bytes, including the route, packet header and envelope, so a 60-second note (about 126-131 KB from the bundled 16 kbit/s profile) cannot use one request. 32 KiB matches the `downloadvoice` range size and leaves room for that overhead.
-const wechat_protocol::miniprogram::CGI_ACCOUNT_SUG_SEARCH | u16 | CGI ID for `accountweappsugsearch`.
-const wechat_protocol::miniprogram::CGI_ACCOUNT_WEB_SEARCH | u16 | CGI ID for `accountwebsearch`.
-const wechat_protocol::miniprogram::CGI_BATCH_GET_DOWNLOAD_URL | u16 | CGI number for `batchgetwxadownloadurl` (1713).
-const wechat_protocol::miniprogram::CGI_BATCH_WXA_ATTR_SYNC | u16 | CGI number for `batchwxaattrsync` (1192).
-const wechat_protocol::miniprogram::CGI_GET_RUNTIME_SESSION | u16 | CGI number for `getruntimesession` (3540).
-const wechat_protocol::miniprogram::CGI_GET_WXA_CDN_DOWNLOAD_URL | u16 | CGI number for `getwxacdndownloadurl` (1139).
-const wechat_protocol::miniprogram::CGI_GET_WXA_USAGE_RECORD | u16 | CGI ID for `getwxausagerecord`.
-const wechat_protocol::miniprogram::CGI_H5_AUTH | u16 | CGI ID for `h5auth`.
-const wechat_protocol::miniprogram::CGI_H5_EXT_TRANSFER | u16 | CGI ID for `transfer/h5exttransfer`.
-const wechat_protocol::miniprogram::CGI_JSAPI_PREVERIFY | u16 | CGI ID for `jsapi-preverify`.
-const wechat_protocol::miniprogram::CGI_JS_AUTHORIZE | u16 | CGI ID for `js-authorize`.
-const wechat_protocol::miniprogram::CGI_JS_AUTHORIZE_CONFIRM | u16 | CGI ID for `js-authorize-confirm`.
-const wechat_protocol::miniprogram::CGI_JS_GET_USER_WX_PHONE | u16 | CGI ID for `js-getuserwxphone`.
-const wechat_protocol::miniprogram::CGI_JS_LOGIN | u16 | CGI ID for `js-login`.
-const wechat_protocol::miniprogram::CGI_JS_OPERATE_WX_DATA | u16 | CGI ID for `js-operatewxdata`.
-const wechat_protocol::miniprogram::CGI_JS_REFRESH_SESSION | u16 | CGI ID for `js-refreshsession`.
-const wechat_protocol::miniprogram::CGI_LAUNCH_BIZ_WXA_APP | u16 | CGI number for `launchbizwxaapp` (1268).
-const wechat_protocol::miniprogram::CGI_LAUNCH_WXA_APP | u16 | CGI number for `launchwxaapp` (1122).
-const wechat_protocol::miniprogram::CGI_MM_PC_WEB_SEARCH | u16 | CGI ID for `mmpcwebsearch`.
-const wechat_protocol::miniprogram::CGI_SEARCH_SUGGESTION | u16 | CGI ID for `searchsuggestion`.
-const wechat_protocol::miniprogram::CGI_UPDATE_WXA_USAGE_RECORD | u16 | CGI ID for `updatewxausagerecord`.
-const wechat_protocol::miniprogram::CGI_WEAPP_SUG_SEARCH | u16 | CGI ID for `weappsugsearch`.
-const wechat_protocol::miniprogram::CGI_WXA_ATTR_SYNC | u16 | CGI number for `wxaattrsync` (1151).
-const wechat_protocol::miniprogram::CGI_WXA_CHECK_SHORT_LINK | u16 | CGI number for `wxaapp_checkshortlink` (4428).
-const wechat_protocol::miniprogram::CGI_WXA_GET_AUTH_INFO | u16 | CGI ID for `wxaapp_getauthinfo`.
-const wechat_protocol::miniprogram::H5_AUTH_CONTEXT | u64 | Context word passed in `H5AuthRequest` field 2.
-const wechat_protocol::miniprogram::H5_TRANSFER_CONTROL_DEFAULT | u64 | Default `jsapi_control_byte` for `H5ExtTransferRequest` field 6.
-const wechat_protocol::miniprogram::MAX_PACKAGE_BYTES | usize | Maximum permitted `.wxapkg` package size (256 MiB).
-const wechat_protocol::miniprogram::PATH_ACCOUNT_SUG_SEARCH | &str | Short-link path for `accountweappsugsearch`.
-const wechat_protocol::miniprogram::PATH_ACCOUNT_WEB_SEARCH | &str | Short-link path for `accountwebsearch`.
-const wechat_protocol::miniprogram::PATH_BATCH_GET_DOWNLOAD_URL | &str | Short-link path for `batchgetwxadownloadurl`.
-const wechat_protocol::miniprogram::PATH_BATCH_WXA_ATTR_SYNC | &str | Short-link path for `batchwxaattrsync`.
-const wechat_protocol::miniprogram::PATH_GET_RUNTIME_SESSION | &str | Short-link path for `getruntimesession`.
-const wechat_protocol::miniprogram::PATH_GET_WXA_CDN_DOWNLOAD_URL | &str | Short-link path for `getwxacdndownloadurl`.
-const wechat_protocol::miniprogram::PATH_GET_WXA_USAGE_RECORD | &str | Short-link path for `getwxausagerecord`.
-const wechat_protocol::miniprogram::PATH_H5_AUTH | &str | Short-link path for `h5auth`.
-const wechat_protocol::miniprogram::PATH_H5_EXT_TRANSFER | &str | Short-link path for `transfer/h5exttransfer`.
-const wechat_protocol::miniprogram::PATH_JSAPI_PREVERIFY | &str | Short-link path for `jsapi-preverify`.
-const wechat_protocol::miniprogram::PATH_JS_AUTHORIZE | &str | Short-link path for `js-authorize`.
-const wechat_protocol::miniprogram::PATH_JS_AUTHORIZE_CONFIRM | &str | Short-link path for `js-authorize-confirm`.
-const wechat_protocol::miniprogram::PATH_JS_GET_USER_WX_PHONE | &str | Short-link path for `js-getuserwxphone`.
-const wechat_protocol::miniprogram::PATH_JS_LOGIN | &str | Short-link path for `js-login`.
-const wechat_protocol::miniprogram::PATH_JS_OPERATE_WX_DATA | &str | Short-link path for `js-operatewxdata`.
-const wechat_protocol::miniprogram::PATH_JS_REFRESH_SESSION | &str | Short-link path for `js-refreshsession`.
-const wechat_protocol::miniprogram::PATH_LAUNCH_BIZ_WXA_APP | &str | Short-link path for `launchbizwxaapp`.
-const wechat_protocol::miniprogram::PATH_LAUNCH_WXA_APP | &str | Short-link path for `launchwxaapp`.
-const wechat_protocol::miniprogram::PATH_MM_PC_WEB_SEARCH | &str | Short-link path for `mmpcwebsearch`.
-const wechat_protocol::miniprogram::PATH_SEARCH_SUGGESTION | &str | Short-link path for `searchsuggestion`.
-const wechat_protocol::miniprogram::PATH_UPDATE_WXA_USAGE_RECORD | &str | Short-link path for `updatewxausagerecord`.
-const wechat_protocol::miniprogram::PATH_WEAPP_SUG_SEARCH | &str | Short-link path for `weappsugsearch`.
-const wechat_protocol::miniprogram::PATH_WXA_ATTR_SYNC | &str | Short-link path for `wxaattrsync`.
-const wechat_protocol::miniprogram::PATH_WXA_CHECK_SHORT_LINK | &str | Short-link path for `wxaapp_checkshortlink`.
-const wechat_protocol::miniprogram::PATH_WXA_GET_AUTH_INFO | &str | Short-link path for `wxaapp_getauthinfo`.
-const wechat_protocol::miniprogram::V1MMWX_MAGIC | &[u8; 6] | 6-byte magic header prefixing encrypted PC/macOS `.wxapkg` packages.
-const wechat_protocol::miniprogram::WXA_RUNTIME_APP_ID | &str | Standard runtime AppID used by `getruntimesession`.
-const wechat_protocol::miniprogram::WXA_SEARCH_BUSINESS_TYPE | u64 | Search business type constant for Mini Programs.
-const wechat_protocol::miniprogram::WXA_SEARCH_CLI_VERSION | u32 | Search client version constant observed in `WebSearchRequest`.
-const wechat_protocol::miniprogram::WXA_SEARCH_SCENE_GLOBAL | u32 | Search scene constant for global search.
-const wechat_protocol::miniprogram::WXA_SEARCH_SCENE_WXAPP | u32 | Search scene constant for Mini Program search.
 const wechat_protocol::mmtls::VERSION | u16 | MISSING DOC
 const wechat_protocol::moments::CHANNELS_POST_TITLE | &str | `<title>` of a Channels post: the official client's notice for clients that can't show it. Its string table also has a wording that says WeChat instead of 微信; which of the two it writes is not determined.
 const wechat_protocol::moments::CHANNELS_POST_URL | &str | `<contentUrl>` of a Channels post, the official client's upgrade page.
@@ -1520,206 +1461,28 @@ field wechat_protocol::media_send::MediaSendResult::client_id_matches | core::op
 field wechat_protocol::media_send::MediaSendResult::server_message_id | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_protocol::media_send::MediaSendResult::service_code | i32 | MISSING DOC
 field wechat_protocol::media_send::MediaSendResult::status | wechat_protocol::media_send::SendStatus | MISSING DOC
-field wechat_protocol::miniprogram::AppConfig::darkmode | core::option::Option<bool> | Whether dark mode is supported.
-field wechat_protocol::miniprogram::AppConfig::entry_page_path | core::option::Option<alloc::string::String> | Entry page path.
-field wechat_protocol::miniprogram::AppConfig::extra | alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value> | Additional unrecognized top-level keys.
-field wechat_protocol::miniprogram::AppConfig::global | core::option::Option<wechat_protocol::miniprogram::wxapkg::GlobalConfig> | Global default configuration.
-field wechat_protocol::miniprogram::AppConfig::lazy_code_loading | core::option::Option<alloc::string::String> | Lazy code loading mode string.
-field wechat_protocol::miniprogram::AppConfig::navigate_to_mini_program_app_id_list | alloc::vec::Vec<alloc::string::String> | Allowed target Mini Program AppIDs for navigation.
-field wechat_protocol::miniprogram::AppConfig::page | alloc::collections::btree::map::BTreeMap<alloc::string::String, wechat_protocol::miniprogram::wxapkg::PageConfigEntry> | Per-page configuration map.
-field wechat_protocol::miniprogram::AppConfig::pages | alloc::vec::Vec<alloc::string::String> | Main package page list.
-field wechat_protocol::miniprogram::AppConfig::permission | serde_json::value::Value | Permission descriptions JSON value.
-field wechat_protocol::miniprogram::AppConfig::plugins | serde_json::value::Value | Declared plugins JSON value.
-field wechat_protocol::miniprogram::AppConfig::preload_rule | alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value> | Sub-package preload rules.
-field wechat_protocol::miniprogram::AppConfig::renderer | core::option::Option<serde_json::value::Value> | Renderer configuration JSON value.
-field wechat_protocol::miniprogram::AppConfig::required_background_modes | alloc::vec::Vec<alloc::string::String> | Required background execution modes.
-field wechat_protocol::miniprogram::AppConfig::resizable | core::option::Option<bool> | Whether window resizing is allowed.
-field wechat_protocol::miniprogram::AppConfig::style | core::option::Option<alloc::string::String> | UI style version.
-field wechat_protocol::miniprogram::AppConfig::sub_packages | alloc::vec::Vec<wechat_protocol::miniprogram::wxapkg::SubPackageEntry> | Sub-package declarations.
-field wechat_protocol::miniprogram::AppConfig::tab_bar | core::option::Option<wechat_protocol::miniprogram::wxapkg::TabBarConfig> | Optional tab bar definition.
-field wechat_protocol::miniprogram::AppConfig::window | core::option::Option<wechat_protocol::miniprogram::wxapkg::WindowConfig> | Top-level window defaults.
-field wechat_protocol::miniprogram::BatchWxaAttrSyncReqItem::app_id | core::option::Option<alloc::string::String> | Optional AppID.
-field wechat_protocol::miniprogram::BatchWxaAttrSyncReqItem::last_attr_version | core::option::Option<alloc::vec::Vec<u8>> | Optional previous sync cursor bytes.
-field wechat_protocol::miniprogram::BatchWxaAttrSyncReqItem::username | core::option::Option<alloc::string::String> | Optional `@app` username.
-field wechat_protocol::miniprogram::CdnDownloadUrlReqSpec::app_id | alloc::string::String | Target AppID.
-field wechat_protocol::miniprogram::CdnDownloadUrlReqSpec::app_version | u32 | Requested version number.
-field wechat_protocol::miniprogram::CdnDownloadUrlReqSpec::module_name | core::option::Option<alloc::string::String> | Optional sub-package module name.
-field wechat_protocol::miniprogram::CdnDownloadUrlReqSpec::package_type | u32 | Package type integer.
-field wechat_protocol::miniprogram::CdnDownloadUrlReqSpec::scene | u32 | Request source scene code.
-field wechat_protocol::miniprogram::CdnDownloadUrlReqSpec::version_md5 | core::option::Option<alloc::string::String> | Optional MD5 digest hint.
-field wechat_protocol::miniprogram::CdnDownloadUrlResult::lifespan | u32 | URL validity duration in seconds.
-field wechat_protocol::miniprogram::CdnDownloadUrlResult::patch_url | alloc::string::String | Optional patch download URL.
-field wechat_protocol::miniprogram::CdnDownloadUrlResult::ret | i64 | Item return code (`0` on success).
-field wechat_protocol::miniprogram::CdnDownloadUrlResult::url | alloc::string::String | Primary download URL.
-field wechat_protocol::miniprogram::CdnDownloadUrlResult::zstd_url | alloc::string::String | Optional zstd download URL.
-field wechat_protocol::miniprogram::CheckShortLinkResult::app_id | alloc::string::String | Resolved AppID.
-field wechat_protocol::miniprogram::CheckShortLinkResult::app_version | u32 | Package version number.
-field wechat_protocol::miniprogram::CheckShortLinkResult::errcode | i64 | JSAPI error code (`0` on success).
-field wechat_protocol::miniprogram::CheckShortLinkResult::errmsg | alloc::string::String | JSAPI error message.
-field wechat_protocol::miniprogram::CheckShortLinkResult::icon_url | alloc::string::String | Icon URL.
-field wechat_protocol::miniprogram::CheckShortLinkResult::nickname | alloc::string::String | Display nickname.
-field wechat_protocol::miniprogram::CheckShortLinkResult::path | alloc::string::String | Resolved page path.
-field wechat_protocol::miniprogram::CheckShortLinkResult::version_type | u32 | Version type (`0` release, `1` debug, `2` trial).
-field wechat_protocol::miniprogram::DownloadUrlItem::app_version | u32 | Version reported in response field 5.
-field wechat_protocol::miniprogram::DownloadUrlItem::errcode | i64 | Per-item error code (`0` on success).
-field wechat_protocol::miniprogram::DownloadUrlItem::is_patch | bool | Whether the URL points to a binary patch.
-field wechat_protocol::miniprogram::DownloadUrlItem::is_zstd | bool | Whether the payload is zstd-compressed.
-field wechat_protocol::miniprogram::DownloadUrlItem::md5 | alloc::string::String | Expected package MD5 digest.
-field wechat_protocol::miniprogram::DownloadUrlItem::module_name | alloc::string::String | Echoed sub-package module name.
-field wechat_protocol::miniprogram::DownloadUrlItem::package_app_id | alloc::string::String | Echoed AppID.
-field wechat_protocol::miniprogram::DownloadUrlItem::package_type | u32 | Echoed package type integer.
-field wechat_protocol::miniprogram::DownloadUrlItem::package_version_type | core::option::Option<u32> | Echoed version type, if present.
-field wechat_protocol::miniprogram::DownloadUrlItem::url | alloc::string::String | Download URL string.
-field wechat_protocol::miniprogram::DownloadUrlReqSpec::app_id | alloc::string::String | Target AppID.
-field wechat_protocol::miniprogram::DownloadUrlReqSpec::app_version | u32 | Requested package version number (`0` implies latest).
-field wechat_protocol::miniprogram::DownloadUrlReqSpec::include_uin | bool | Whether to echo the account UIN in field 7.
-field wechat_protocol::miniprogram::DownloadUrlReqSpec::module_name | core::option::Option<alloc::string::String> | Optional sub-package module name (omitted for integrated package types 0, 12, 22).
-field wechat_protocol::miniprogram::DownloadUrlReqSpec::need_latest_version | bool | Whether to request the latest version.
-field wechat_protocol::miniprogram::DownloadUrlReqSpec::need_zstd | bool | Whether zstd-compressed packages are accepted.
-field wechat_protocol::miniprogram::DownloadUrlReqSpec::package_type | u32 | Package type integer.
-field wechat_protocol::miniprogram::DownloadUrlReqSpec::supported_encrypt_version | core::option::Option<u32> | Optional supported encryption version.
-field wechat_protocol::miniprogram::DownloadUrlReqSpec::username | core::option::Option<alloc::string::String> | Optional Mini Program username.
-field wechat_protocol::miniprogram::DownloadUrlReqSpec::version_type | u32 | Version type (`0` release, `1` debug, `2` trial).
-field wechat_protocol::miniprogram::GlobalConfig::extra | alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value> | Additional unrecognized global keys.
-field wechat_protocol::miniprogram::GlobalConfig::using_components | alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String> | Global custom component mappings.
-field wechat_protocol::miniprogram::GlobalConfig::window | core::option::Option<wechat_protocol::miniprogram::wxapkg::WindowConfig> | Default window options.
-field wechat_protocol::miniprogram::H5AuthSession::enable_dynamic_routing | bool | Whether dynamic routing entries should be honored.
-field wechat_protocol::miniprogram::H5AuthSession::expires_at_unix | u64 | Expiration timestamp in Unix seconds relative to caller-supplied `now_unix`.
-field wechat_protocol::miniprogram::H5AuthSession::pub_key_token | alloc::string::String | Public key token returned by `h5auth`.
-field wechat_protocol::miniprogram::H5AuthSession::routes | alloc::vec::Vec<wechat_protocol::miniprogram::usage_search::TransferCgiRoute> | Dynamic transfer routes returned by the server.
-field wechat_protocol::miniprogram::H5AuthSession::token | alloc::string::String | Short-lived authorization token for `h5exttransfer`.
-field wechat_protocol::miniprogram::H5ExtTransferReply::err_msg | alloc::string::String | Inner error message.
-field wechat_protocol::miniprogram::H5ExtTransferReply::resp_json | alloc::string::String | JSON payload returned by the proxied service.
-field wechat_protocol::miniprogram::H5ExtTransferReply::ret | i32 | Inner JSAPI return code.
-field wechat_protocol::miniprogram::JsApiPreVerifyResult::errcode | i64 | Inner JSAPI error code.
-field wechat_protocol::miniprogram::JsApiPreVerifyResult::errmsg | alloc::string::String | Inner JSAPI error message.
-field wechat_protocol::miniprogram::JsApiPreVerifyResult::verify_ok | bool | `true` when pre-verification succeeded (`errcode == 0` or absent inner header).
-field wechat_protocol::miniprogram::JsAuthorizeResult::app_icon_url | alloc::string::String | Icon URL of the Mini Program.
-field wechat_protocol::miniprogram::JsAuthorizeResult::app_name | alloc::string::String | Display name of the Mini Program.
-field wechat_protocol::miniprogram::JsAuthorizeResult::errcode | i64 | Inner JSAPI error code.
-field wechat_protocol::miniprogram::JsAuthorizeResult::errmsg | alloc::string::String | Inner JSAPI error message.
-field wechat_protocol::miniprogram::JsAuthorizeResult::scopes | alloc::vec::Vec<wechat_protocol::miniprogram::auth::WxaAuthItem> | Requested authorization scopes.
-field wechat_protocol::miniprogram::JsLoginResult::app_icon_url | alloc::string::String | Icon URL of the Mini Program.
-field wechat_protocol::miniprogram::JsLoginResult::app_name | alloc::string::String | Display name of the Mini Program.
-field wechat_protocol::miniprogram::JsLoginResult::code | alloc::string::String | Temporary login code returned to the Mini Program.
-field wechat_protocol::miniprogram::JsLoginResult::errcode | i64 | Inner JSAPI error code (`0` means success).
-field wechat_protocol::miniprogram::JsLoginResult::errmsg | alloc::string::String | Inner JSAPI error message.
-field wechat_protocol::miniprogram::JsLoginResult::open_id | alloc::string::String | OpenID issued for the app.
-field wechat_protocol::miniprogram::JsOperateWxDataResult::app_icon_url | alloc::string::String | Icon URL of the Mini Program.
-field wechat_protocol::miniprogram::JsOperateWxDataResult::app_name | alloc::string::String | Display name of the Mini Program.
-field wechat_protocol::miniprogram::JsOperateWxDataResult::data_utf8 | alloc::string::String | UTF-8 JSON payload returned by the backend.
-field wechat_protocol::miniprogram::JsOperateWxDataResult::errcode | i64 | Inner JSAPI error code.
-field wechat_protocol::miniprogram::JsOperateWxDataResult::errmsg | alloc::string::String | Inner JSAPI error message.
-field wechat_protocol::miniprogram::JsOperateWxDataResult::scope | alloc::string::String | Scope name when authorization is required.
-field wechat_protocol::miniprogram::JsOperateWxDataResult::scope_desc | alloc::string::String | Scope description when authorization is required.
-field wechat_protocol::miniprogram::JsRefreshSessionResult::errcode | i64 | Inner JSAPI error code.
-field wechat_protocol::miniprogram::JsRefreshSessionResult::errmsg | alloc::string::String | Inner JSAPI error message.
-field wechat_protocol::miniprogram::JsRefreshSessionResult::session_expire_in | u32 | Remaining session lifetime in seconds.
-field wechat_protocol::miniprogram::LaunchActionResult::action_code | u32 | Server action code (`1` allow launch).
-field wechat_protocol::miniprogram::LaunchActionResult::alert_msg | alloc::string::String | Optional alert dialog body.
-field wechat_protocol::miniprogram::LaunchActionResult::alert_title | alloc::string::String | Optional alert dialog title.
-field wechat_protocol::miniprogram::LaunchActionResult::open_id | alloc::string::String | Account-scoped OpenID for this Mini Program.
-field wechat_protocol::miniprogram::LaunchActionResult::open_url | alloc::string::String | Optional redirect URL.
-field wechat_protocol::miniprogram::LaunchBusinessWxaappResult::app_id | alloc::string::String | Target AppID.
-field wechat_protocol::miniprogram::LaunchBusinessWxaappResult::errcode | i32 | Business error code.
-field wechat_protocol::miniprogram::LaunchBusinessWxaappResult::errmsg | alloc::string::String | Business error message.
-field wechat_protocol::miniprogram::LaunchBusinessWxaappResult::lite_app_id | core::option::Option<alloc::string::String> | Optional LiteApp identifier.
-field wechat_protocol::miniprogram::LaunchBusinessWxaappResult::lite_app_page | core::option::Option<alloc::string::String> | Optional LiteApp page name.
-field wechat_protocol::miniprogram::LaunchBusinessWxaappResult::lite_app_query | core::option::Option<alloc::string::String> | Optional LiteApp query string.
-field wechat_protocol::miniprogram::LaunchBusinessWxaappResult::path | alloc::string::String | Target page path without query string.
-field wechat_protocol::miniprogram::LaunchBusinessWxaappResult::path_and_query | alloc::string::String | Target page path and query string.
-field wechat_protocol::miniprogram::MiniProgramMetadata::app_id | alloc::string::String | Mini Program AppID.
-field wechat_protocol::miniprogram::MiniProgramMetadata::app_service_type | core::option::Option<u32> | Optional app service type code (`4` for mini game).
-field wechat_protocol::miniprogram::MiniProgramMetadata::app_version | u32 | Latest released version number.
-field wechat_protocol::miniprogram::MiniProgramMetadata::biz_domains | alloc::vec::Vec<alloc::string::String> | Allowed web-view business domains.
-field wechat_protocol::miniprogram::MiniProgramMetadata::download_domains | alloc::vec::Vec<alloc::string::String> | Allowed download domains.
-field wechat_protocol::miniprogram::MiniProgramMetadata::extra_status | alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String> | Local status map (skipped during serialization).
-field wechat_protocol::miniprogram::MiniProgramMetadata::has_separated_plugins | bool | Whether separated plugins are declared.
-field wechat_protocol::miniprogram::MiniProgramMetadata::icon_url | alloc::string::String | Icon URL.
-field wechat_protocol::miniprogram::MiniProgramMetadata::last_attr_version_b64 | core::option::Option<alloc::string::String> | Base64-encoded incremental sync cursor.
-field wechat_protocol::miniprogram::MiniProgramMetadata::modules | alloc::vec::Vec<wechat_protocol::miniprogram::attr::WxaModuleInfo> | Sub-package module entries.
-field wechat_protocol::miniprogram::MiniProgramMetadata::nickname | alloc::string::String | Display nickname.
-field wechat_protocol::miniprogram::MiniProgramMetadata::open_url_domains | alloc::vec::Vec<alloc::string::String> | Allowed open-URL domains.
-field wechat_protocol::miniprogram::MiniProgramMetadata::plugins | alloc::vec::Vec<wechat_protocol::miniprogram::attr::WxaPluginInfo> | Plugin entries.
-field wechat_protocol::miniprogram::MiniProgramMetadata::request_domains | alloc::vec::Vec<alloc::string::String> | Allowed HTTPS request domains.
-field wechat_protocol::miniprogram::MiniProgramMetadata::signature | alloc::string::String | Description/signature text.
-field wechat_protocol::miniprogram::MiniProgramMetadata::tcp_domains | alloc::vec::Vec<alloc::string::String> | Allowed TCP domains.
-field wechat_protocol::miniprogram::MiniProgramMetadata::udp_domains | alloc::vec::Vec<alloc::string::String> | Allowed UDP domains.
-field wechat_protocol::miniprogram::MiniProgramMetadata::upload_domains | alloc::vec::Vec<alloc::string::String> | Allowed upload domains.
-field wechat_protocol::miniprogram::MiniProgramMetadata::use_module | bool | Whether the Mini Program uses modular packages.
-field wechat_protocol::miniprogram::MiniProgramMetadata::username | alloc::string::String | `@app` username.
-field wechat_protocol::miniprogram::MiniProgramMetadata::version_md5 | alloc::string::String | Main package MD5 digest.
-field wechat_protocol::miniprogram::MiniProgramMetadata::widgets | alloc::vec::Vec<wechat_protocol::miniprogram::attr::WxaWidgetInfo> | Root widget entries.
-field wechat_protocol::miniprogram::MiniProgramMetadata::without_lib_md5 | alloc::string::String | Without-lib main package MD5 digest.
-field wechat_protocol::miniprogram::MiniProgramMetadata::ws_request_domains | alloc::vec::Vec<alloc::string::String> | Allowed WebSocket domains.
-field wechat_protocol::miniprogram::MiniProgramPackage::app_id | alloc::string::String | AppID bound to the package.
-field wechat_protocol::miniprogram::MiniProgramPackage::config | wechat_protocol::miniprogram::wxapkg::AppConfig | Parsed `/app-config.json` metadata.
-field wechat_protocol::miniprogram::MiniProgramPackage::files | alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::vec::Vec<u8>> | Map of normalized `/path` entries to raw file bytes.
-field wechat_protocol::miniprogram::PageConfigEntry::extra | alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value> | Additional unrecognized page keys.
-field wechat_protocol::miniprogram::PageConfigEntry::using_components | alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String> | Declared custom component mappings.
-field wechat_protocol::miniprogram::PageConfigEntry::window | core::option::Option<wechat_protocol::miniprogram::wxapkg::WindowConfig> | Optional window override for this page.
-field wechat_protocol::miniprogram::SubPackageEntry::extra | alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value> | Additional unrecognized sub-package keys.
-field wechat_protocol::miniprogram::SubPackageEntry::independent | core::option::Option<bool> | Whether the sub-package is independent.
-field wechat_protocol::miniprogram::SubPackageEntry::name | core::option::Option<alloc::string::String> | Optional sub-package alias.
-field wechat_protocol::miniprogram::SubPackageEntry::pages | alloc::vec::Vec<alloc::string::String> | Page paths relative to `root`.
-field wechat_protocol::miniprogram::SubPackageEntry::root | alloc::string::String | Root directory of the sub-package.
-field wechat_protocol::miniprogram::TabBarConfig::background_color | core::option::Option<alloc::string::String> | Tab bar background color.
-field wechat_protocol::miniprogram::TabBarConfig::border_style | core::option::Option<alloc::string::String> | Tab bar border style.
-field wechat_protocol::miniprogram::TabBarConfig::color | core::option::Option<alloc::string::String> | Inactive item text color.
-field wechat_protocol::miniprogram::TabBarConfig::custom | core::option::Option<bool> | Whether the Mini Program renders a custom tab bar.
-field wechat_protocol::miniprogram::TabBarConfig::extra | alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value> | Additional unrecognized tab bar keys.
-field wechat_protocol::miniprogram::TabBarConfig::list | alloc::vec::Vec<wechat_protocol::miniprogram::wxapkg::TabBarItem> | Ordered tab bar items.
-field wechat_protocol::miniprogram::TabBarConfig::position | core::option::Option<alloc::string::String> | Tab bar position (`top` or `bottom`).
-field wechat_protocol::miniprogram::TabBarConfig::selected_color | core::option::Option<alloc::string::String> | Active item text color.
-field wechat_protocol::miniprogram::TabBarItem::icon_data | core::option::Option<alloc::string::String> | Base64-encoded inactive icon data.
-field wechat_protocol::miniprogram::TabBarItem::icon_path | core::option::Option<alloc::string::String> | Package path to inactive icon asset.
-field wechat_protocol::miniprogram::TabBarItem::page_path | alloc::string::String | Target route path.
-field wechat_protocol::miniprogram::TabBarItem::selected_icon_data | core::option::Option<alloc::string::String> | Base64-encoded selected icon data.
-field wechat_protocol::miniprogram::TabBarItem::selected_icon_path | core::option::Option<alloc::string::String> | Package path to selected icon asset.
-field wechat_protocol::miniprogram::TabBarItem::text | alloc::string::String | Display label.
-field wechat_protocol::miniprogram::TransferCgiRoute::cgi_id | u16 | Dynamic short-link CGI ID.
-field wechat_protocol::miniprogram::TransferCgiRoute::cgi_url | alloc::string::String | Dynamic short-link CGI path.
-field wechat_protocol::miniprogram::TransferCgiRoute::scope | alloc::string::String | Scope string identifying the target route.
-field wechat_protocol::miniprogram::WindowConfig::background_color | core::option::Option<alloc::string::String> | Page background color.
-field wechat_protocol::miniprogram::WindowConfig::background_text_style | core::option::Option<alloc::string::String> | Pull-down loading text style.
-field wechat_protocol::miniprogram::WindowConfig::disable_swipe_back | core::option::Option<bool> | Whether swipe-back navigation is disabled.
-field wechat_protocol::miniprogram::WindowConfig::enable_pull_down_refresh | core::option::Option<bool> | Whether pull-to-refresh is enabled.
-field wechat_protocol::miniprogram::WindowConfig::extra | alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value> | Additional unrecognized configuration keys.
-field wechat_protocol::miniprogram::WindowConfig::home_button | core::option::Option<bool> | Whether the home button is shown.
-field wechat_protocol::miniprogram::WindowConfig::navigation_bar_background_color | core::option::Option<alloc::string::String> | Navigation bar background hex color.
-field wechat_protocol::miniprogram::WindowConfig::navigation_bar_text_style | core::option::Option<alloc::string::String> | Navigation bar foreground style (`black` or `white`).
-field wechat_protocol::miniprogram::WindowConfig::navigation_bar_title_text | core::option::Option<alloc::string::String> | Navigation bar title text.
-field wechat_protocol::miniprogram::WindowConfig::navigation_style | core::option::Option<alloc::string::String> | Navigation style (`default` or `custom`).
-field wechat_protocol::miniprogram::WxaAuthItem::scope | alloc::string::String | Scope identifier (for example `scope.userInfo`).
-field wechat_protocol::miniprogram::WxaAuthItem::scope_desc | alloc::string::String | Human-readable description of the scope.
-field wechat_protocol::miniprogram::WxaAuthItem::state | u32 | Server authorization state integer.
-field wechat_protocol::miniprogram::WxaGetAuthInfoResult::errcode | i64 | Inner JSAPI error code.
-field wechat_protocol::miniprogram::WxaGetAuthInfoResult::errmsg | alloc::string::String | Inner JSAPI error message.
-field wechat_protocol::miniprogram::WxaGetAuthInfoResult::items | alloc::vec::Vec<wechat_protocol::miniprogram::auth::WxaAuthItem> | Authorization scope entries.
-field wechat_protocol::miniprogram::WxaModuleInfo::has_separated_plugins | bool | Whether the module declares separated plugins.
-field wechat_protocol::miniprogram::WxaModuleInfo::independent | bool | Whether the module is independent.
-field wechat_protocol::miniprogram::WxaModuleInfo::md5 | alloc::string::String | Full module MD5 digest.
-field wechat_protocol::miniprogram::WxaModuleInfo::name | alloc::string::String | Module name (empty or `__APP__` for main package).
-field wechat_protocol::miniprogram::WxaModuleInfo::widgets | alloc::vec::Vec<wechat_protocol::miniprogram::attr::WxaWidgetInfo> | Associated widget descriptors.
-field wechat_protocol::miniprogram::WxaModuleInfo::without_lib_md5 | alloc::string::String | Without-lib MD5 digest, if provided.
-field wechat_protocol::miniprogram::WxaPluginInfo::inner_version | u32 | Plugin inner version number.
-field wechat_protocol::miniprogram::WxaPluginInfo::md5 | alloc::string::String | Plugin package MD5 digest.
-field wechat_protocol::miniprogram::WxaPluginInfo::prefix_path | alloc::string::String | Prefix path where plugin files mount.
-field wechat_protocol::miniprogram::WxaPluginInfo::provider | alloc::string::String | Plugin provider AppID.
-field wechat_protocol::miniprogram::WxaUsageRecordItem::app_id | alloc::string::String | AppID when present and valid (`wx...`).
-field wechat_protocol::miniprogram::WxaUsageRecordItem::app_version | u32 | App version number.
-field wechat_protocol::miniprogram::WxaUsageRecordItem::icon_url | alloc::string::String | Optional icon URL populated by higher layers.
-field wechat_protocol::miniprogram::WxaUsageRecordItem::is_star | bool | Whether this entry is starred.
-field wechat_protocol::miniprogram::WxaUsageRecordItem::nickname | alloc::string::String | Optional display nickname populated by higher layers.
-field wechat_protocol::miniprogram::WxaUsageRecordItem::update_time | u32 | Last-used Unix timestamp in seconds.
-field wechat_protocol::miniprogram::WxaUsageRecordItem::username | alloc::string::String | Original Mini Program username (`gh_...@app`).
-field wechat_protocol::miniprogram::WxaUsageRecordItem::version_type | u32 | Package version type (`0` = release, `1` = debug, `2` = trial).
-field wechat_protocol::miniprogram::WxaUsageRecordList::errcode | i64 | Inner JSAPI error code.
-field wechat_protocol::miniprogram::WxaUsageRecordList::errmsg | alloc::string::String | Inner JSAPI error message.
-field wechat_protocol::miniprogram::WxaUsageRecordList::recent | alloc::vec::Vec<wechat_protocol::miniprogram::usage_search::WxaUsageRecordItem> | Deduplicated recent Mini Program entries sorted by `update_time` descending.
-field wechat_protocol::miniprogram::WxaUsageRecordList::starred | alloc::vec::Vec<wechat_protocol::miniprogram::usage_search::WxaUsageRecordItem> | Starred Mini Program entries.
-field wechat_protocol::miniprogram::WxaWidgetInfo::md5 | alloc::string::String | Package MD5 digest string.
-field wechat_protocol::miniprogram::WxaWidgetInfo::package_type | u32 | Package type integer.
+field wechat_protocol::miniprogram::MiniProgramDomains::download | alloc::vec::Vec<alloc::string::String> | Downloads.
+field wechat_protocol::miniprogram::MiniProgramDomains::request | alloc::vec::Vec<alloc::string::String> | HTTPS requests.
+field wechat_protocol::miniprogram::MiniProgramDomains::upload | alloc::vec::Vec<alloc::string::String> | Uploads.
+field wechat_protocol::miniprogram::MiniProgramDomains::web_socket | alloc::vec::Vec<alloc::string::String> | WebSocket connections.
+field wechat_protocol::miniprogram::MiniProgramDomains::web_view | alloc::vec::Vec<alloc::string::String> | Pages the program may show in a web view.
+field wechat_protocol::miniprogram::MiniProgramInfo::app_id | alloc::string::String | Public AppID.
+field wechat_protocol::miniprogram::MiniProgramInfo::description | alloc::string::String | The developer's description. May be empty.
+field wechat_protocol::miniprogram::MiniProgramInfo::domains | wechat_protocol::miniprogram::MiniProgramDomains | Addresses the program may connect to.
+field wechat_protocol::miniprogram::MiniProgramInfo::icon_url | core::option::Option<alloc::string::String> | Address of the icon, when the program has one.
+field wechat_protocol::miniprogram::MiniProgramInfo::name | alloc::string::String | Display name.
+field wechat_protocol::miniprogram::MiniProgramInfo::release | core::option::Option<wechat_protocol::miniprogram::MiniProgramRelease> | The released version. `None` when nothing is released.
+field wechat_protocol::miniprogram::MiniProgramInfo::username | alloc::string::String | WeChat username, `gh_…@app`.
+field wechat_protocol::miniprogram::MiniProgramPackageLink::url | alloc::string::String | The address, exactly as WeChat sent it. Check it before use.
+field wechat_protocol::miniprogram::MiniProgramRelease::label | core::option::Option<alloc::string::String> | The developer's own version text, when there is one.
+field wechat_protocol::miniprogram::MiniProgramRelease::md5 | alloc::string::String | MD5 of the whole package, as 32 lowercase hex digits.
+field wechat_protocol::miniprogram::MiniProgramRelease::size_bytes | core::option::Option<u32> | Size of the whole package in bytes, when WeChat gives it.
+field wechat_protocol::miniprogram::MiniProgramRelease::subpackages | alloc::vec::Vec<wechat_protocol::miniprogram::MiniProgramSubpackage> | Parts the program loads on demand. The whole package contains them too.
+field wechat_protocol::miniprogram::MiniProgramRelease::version | u32 | WeChat's version number.
+field wechat_protocol::miniprogram::MiniProgramSubpackage::independent | bool | Whether the part can run without the main part.
+field wechat_protocol::miniprogram::MiniProgramSubpackage::md5 | core::option::Option<alloc::string::String> | MD5 of the part's own package, when WeChat gives it.
+field wechat_protocol::miniprogram::MiniProgramSubpackage::root | alloc::string::String | Root path inside the package.
+field wechat_protocol::miniprogram::MiniProgramSubpackage::size_bytes | core::option::Option<u32> | Size of the part's own package in bytes, when WeChat gives it.
 field wechat_protocol::mmtls::AsyncSession::certificate_region | u32 | Server certificate region advertised during the handshake.
 field wechat_protocol::mmtls::AsyncSession::certificate_version | u32 | Server certificate pin version verified during the handshake.
 field wechat_protocol::mmtls::AsyncSession::short | wechat_protocol::mmtls::ShortSession | Resumption ticket and access PSK issued by this long-link handshake.
@@ -2529,6 +2292,8 @@ fn wechat_protocol::AsyncAccountRequest::lookup_openim_contact_raw | async fn(&m
 fn wechat_protocol::AsyncAccountRequest::lookup_room | async fn(&mut self, room: &str, version: u32) -> anyhow::Result<wechat_protocol::wire::RoomRoster> | Read one group's member roster.
 fn wechat_protocol::AsyncAccountRequest::lookup_room_raw | async fn(&mut self, room: &str, version: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Read one group's member roster as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::lookup_room_receipt | async fn(&mut self, room: &str, version: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::RoomRoster>> | Read one group's member roster with its raw reply bytes.
+fn wechat_protocol::AsyncAccountRequest::mini_program_info | async fn(&mut self, app_id: &str) -> anyhow::Result<wechat_protocol::miniprogram::MiniProgramInfo> | Read a Mini Program's public information by AppID.
+fn wechat_protocol::AsyncAccountRequest::mini_program_package_link | async fn(&mut self, app_id: &str, version: u32, md5: &str) -> anyhow::Result<wechat_protocol::miniprogram::MiniProgramPackageLink> | Ask where to download the whole package of a Mini Program's released version.
 fn wechat_protocol::AsyncAccountRequest::moments_cdn_routes | async fn(&mut self) -> anyhow::Result<wechat_protocol::media::sns_upload::route::SnsCdnRoutes> | Read the Moments upload routes of `getcdndns`.
 fn wechat_protocol::AsyncAccountRequest::moments_comment | async fn(&mut self, request: &wechat_protocol::moments::actions::CommentRequest) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Like or comment on a Moments post, once.
 fn wechat_protocol::AsyncAccountRequest::moments_object_detail | async fn(&mut self, id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Read one Moments post; `None` when the server returns no post.
@@ -2617,8 +2382,6 @@ fn wechat_protocol::NativeClient::account_identity | fn(&self) -> anyhow::Result
 fn wechat_protocol::NativeClient::account_lease | fn(&self) -> anyhow::Result<wechat_protocol::client::account::AccountLease> | MISSING DOC
 fn wechat_protocol::NativeClient::account_status | fn(&self) -> anyhow::Result<wechat_protocol::client::account::AccountStatus> | MISSING DOC
 fn wechat_protocol::NativeClient::act_on_transfer | async fn(&self, transfer: &wechat_protocol::payments::TransferRef, action: wechat_protocol::payments::TransferAction) -> anyhow::Result<wechat_protocol::payments::TransferActionReply> | Accept or refuse a received transfer (command 85). This moves money and carries no request ID, so the service can't recognize a repeat: after any error the outcome is uncertain. Never send it again; query the transfer instead.
-fn wechat_protocol::NativeClient::batch_get_wxa_download_urls | async fn(&self, specs: &[wechat_protocol::miniprogram::download::DownloadUrlReqSpec], scene: u32) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::miniprogram::download::DownloadUrlItem>> | Fetch download URLs for one or more `.wxapkg` packages (`batchgetwxadownloadurl`, CGI 1713).
-fn wechat_protocol::NativeClient::batch_sync_wxa_attributes | async fn(&self, items: &[wechat_protocol::miniprogram::attr::BatchWxaAttrSyncReqItem]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::miniprogram::attr::MiniProgramMetadata>> | Batch-sync metadata for multiple Mini Programs (`batchwxaattrsync`, CGI 1192).
 fn wechat_protocol::NativeClient::call_live_sync_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F, C>(&self, request: alloc::vec::Vec<u8>, before_submit: F, cancellation: C) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static, C: core::future::future::Future<Output = ()> + core::marker::Send + 'static | Poll call notifications with caller cancellation and account shutdown. Interruption is not proof that the read-only request was never submitted.
 fn wechat_protocol::NativeClient::call_live_sync_observed | #[cfg(not(target_arch = \"wasm32\"))] async fn<F, C, O>(&self, request: alloc::vec::Vec<u8>, wait_timeout: core::time::Duration, before_submit: F, cancellation: C, retain_reply: O) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static, C: core::future::future::Future<Output = ()> + core::marker::Send + 'static, O: core::ops::function::Fn(&[u8]) -> anyhow::Result<()> + core::marker::Send + core::marker::Sync + 'static | Poll call notifications with independent wait timeout, cancellation, and a reply-retention observer invoked before adopting any updated cookie.
 fn wechat_protocol::NativeClient::call_live_sync_with_wait_timeout | #[cfg(not(target_arch = \"wasm32\"))] async fn<F, C>(&self, request: alloc::vec::Vec<u8>, wait_timeout: core::time::Duration, before_submit: F, cancellation: C) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static, C: core::future::future::Future<Output = ()> + core::marker::Send + 'static | Keep the handshake deadline independent of the long read-only wait. The caller owns any retry/reconciliation policy; this submits at most once.
@@ -2629,7 +2392,6 @@ fn wechat_protocol::NativeClient::cdn_config | async fn(&self) -> anyhow::Result
 fn wechat_protocol::NativeClient::channels_media | async fn(&self, post: &wechat_protocol::client::channels::ChannelsPost, ticket: &wechat_protocol::client::channels::ChannelsTicket, page: &wechat_protocol::client::channels::ChannelsPage) -> anyhow::Result<wechat_protocol::client::channels::ChannelsMedia> | Request a Channels post's detail and return its single video's fresh playback material. Submitted once.
 fn wechat_protocol::NativeClient::channels_page | async fn(&self, post: &wechat_protocol::client::channels::ChannelsPost) -> anyhow::Result<wechat_protocol::client::channels::ChannelsPage> | Request the authenticated page address for a Channels post. Submitted once.
 fn wechat_protocol::NativeClient::channels_ticket | async fn(&self) -> anyhow::Result<wechat_protocol::client::channels::ChannelsTicket> | Request a new H5 ticket for Channels post lookups. Submitted once, without renewal or retry.
-fn wechat_protocol::NativeClient::check_wxa_short_link | async fn(&self, short_link: &str, scene: u32, business_type: u32) -> anyhow::Result<wechat_protocol::miniprogram::attr::CheckShortLinkResult> | Resolve a Mini Program short link (`wxaapp_checkshortlink`, CGI 4428).
 fn wechat_protocol::NativeClient::complete_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::AccountState> | Asynchronously exchange an approved challenge for secret account credentials once using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::contact_rpc_raw | async fn(&self, request: &wechat_protocol::client::contact_requests::ContactRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Return authenticated contact reply bytes for protected caller-owned receipt storage.
 fn wechat_protocol::NativeClient::custom_stickers_raw | async fn(&self, request: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Return one custom-list or metadata reply for caller-owned receipt retention. The request must come from the bounded custom-sticker builders.
@@ -2650,21 +2412,14 @@ fn wechat_protocol::NativeClient::favorites_sync_page | async fn(&self, selector
 fn wechat_protocol::NativeClient::favorites_touch | async fn(&self, id: u32, update_time: u32) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteTouchReply> | Move one Favorites item's time to `update_time` (Unix seconds), as the official client does when a message already in Favorites is added again. A non-zero result comes back in [`fav::FavoriteTouchReply::ret`].
 fn wechat_protocol::NativeClient::from_account_with_transport | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Bind an accepted account to a client backed by a pluggable [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::from_account_with_transport_and_persistence | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport, persistence: alloc::sync::Arc<dyn wechat_protocol::client::account::AccountPersistence>) -> anyhow::Result<Self> | Bind an accepted account with both a pluggable [`crate::transport::ProtocolTransport`] and a data-only persistence callback. Construction performs no network operation or initial write.
-fn wechat_protocol::NativeClient::get_wxa_cdn_download_url | async fn(&self, spec: wechat_protocol::miniprogram::download::CdnDownloadUrlReqSpec) -> anyhow::Result<wechat_protocol::miniprogram::download::CdnDownloadUrlResult> | Fetch a CDN download URL for one `.wxapkg` package (`getwxacdndownloadurl`, CGI 1139).
-fn wechat_protocol::NativeClient::get_wxa_runtime_session | async fn(&self, app_id: &str) -> anyhow::Result<alloc::string::String> | Obtain a Mini Program runtime session identifier (`getruntimesession`, CGI 3540).
-fn wechat_protocol::NativeClient::get_wxa_usage_records | async fn(&self, history_count: u32) -> anyhow::Result<wechat_protocol::miniprogram::usage_search::WxaUsageRecordList> | Fetch starred and recent Mini Program usage records (`getwxausagerecord`, CGI 1148).
 fn wechat_protocol::NativeClient::group_detail_raw | async fn(&self, group_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::group_inventory | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::client::group_inventory::GroupMetadataPage> | MISSING DOC
 fn wechat_protocol::NativeClient::group_mutation_raw | async fn(&self, request: &wechat_protocol::client::group_mutation::GroupRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::group_qr_code_raw | async fn(&self, group_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Fetch a joined group's invite QR code (CGI 168) and return the raw reply for [`crate::decode_group_qr_code`].
-fn wechat_protocol::NativeClient::h5_auth | async fn(&self, now_unix: u64) -> anyhow::Result<wechat_protocol::miniprogram::usage_search::H5AuthSession> | Obtain a short-lived `h5auth` token and dynamic routing table (CGI 5805).
-fn wechat_protocol::NativeClient::h5_ext_transfer | async fn(&self, auth: &wechat_protocol::miniprogram::usage_search::H5AuthSession, scope: &str, target_cgi_id: u32, target_url: &str, req_json: &str, h5_url: &str, control_byte: u64) -> anyhow::Result<wechat_protocol::miniprogram::usage_search::H5ExtTransferReply> | Forward a proxied JSON request through `h5exttransfer` (CGI 6673 or dynamic route).
 fn wechat_protocol::NativeClient::heartbeat | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::Heartbeat> | MISSING DOC
 fn wechat_protocol::NativeClient::init_contacts | async fn(&self, contact_sequence: u32, room_sequence: u32) -> anyhow::Result<wechat_protocol::wire::InitContactPage> | MISSING DOC
 fn wechat_protocol::NativeClient::init_contacts_receipt | async fn(&self, contact_sequence: u32, room_sequence: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::InitContactPage>> | MISSING DOC
 fn wechat_protocol::NativeClient::large_cdn_config | async fn(&self, route: wechat_protocol::media::large_cdn_config::LargeCdnRoute) -> anyhow::Result<wechat_protocol::media::CdnConfig> | MISSING DOC
-fn wechat_protocol::NativeClient::launch_business_wxa_app | async fn(&self, business_type: &str, query: &str, referrer_appid: &str, referrer_url: &str, source: u32) -> anyhow::Result<wechat_protocol::miniprogram::attr::LaunchBusinessWxaappResult> | Resolve a business Mini Program launch target (`launchbizwxaapp`, CGI 1268).
-fn wechat_protocol::NativeClient::launch_wxa_app | async fn(&self, app_id: &str, version_type: u32, app_version: u32, scene: u32, page_path: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::miniprogram::attr::LaunchActionResult> | Request launch authorization for a Mini Program (`launchwxaapp`, CGI 1122).
 fn wechat_protocol::NativeClient::logout | async fn(&self) -> anyhow::Result<wechat_protocol::client::logout::LogoutReply> | Fence admission, drain prior requests, then submit logout at most once. The owner stays stopped after rejection, cancellation or uncertainty; this operation does not revoke remembered-device trust or delete profiles.
 fn wechat_protocol::NativeClient::lookup_contacts | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<wechat_protocol::wire::ContactLookup> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_contacts_raw | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2674,6 +2429,8 @@ fn wechat_protocol::NativeClient::lookup_openim_contact_raw | async fn(&self, us
 fn wechat_protocol::NativeClient::lookup_room | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<wechat_protocol::wire::RoomRoster> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_room_raw | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_room_receipt | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::RoomRoster>> | MISSING DOC
+fn wechat_protocol::NativeClient::mini_program_info | async fn(&self, app_id: &str) -> anyhow::Result<wechat_protocol::miniprogram::MiniProgramInfo> | Read a Mini Program's public information by AppID (`wxaattrsync`). It doesn't open the program.
+fn wechat_protocol::NativeClient::mini_program_package_link | async fn(&self, app_id: &str, version: u32, md5: &str) -> anyhow::Result<wechat_protocol::miniprogram::MiniProgramPackageLink> | Ask where to download the whole package of a Mini Program's released `version` (`getwxacdndownloadurl`). `md5` is that version's checksum from [`mini_program_info`](Self::mini_program_info).
 fn wechat_protocol::NativeClient::moments_cdn_routes | async fn(&self) -> anyhow::Result<wechat_protocol::media::sns_upload::route::SnsCdnRoutes> | Read the Moments upload routes of a `getcdndns` reply (CGI 379), see [`moments::decode_sns_cdn_routes`].
 fn wechat_protocol::NativeClient::moments_comment | async fn(&self, request: &wechat_protocol::moments::actions::CommentRequest) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Like or comment on a Moments post, once. Returns the post as the server now has it, or `None` when the reply carries none.
 fn wechat_protocol::NativeClient::moments_object_detail | async fn(&self, id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Read one Moments post. `None` when the server returns no post for the ID.
@@ -2748,23 +2505,12 @@ fn wechat_protocol::NativeClient::stopped | async fn(&self) -> anyhow::Result<()
 fn wechat_protocol::NativeClient::sync | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one sync page using the owned account. The application still owns command retention, projection and committing the returned cursor.
 fn wechat_protocol::NativeClient::sync_scene | async fn(&self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | MISSING DOC
 fn wechat_protocol::NativeClient::sync_typing_tickets | async fn(&self, synckey: u64, scene: u32) -> anyhow::Result<wechat_protocol::typing::TypingTicketSyncReply> | Sync per-contact typing tickets (CGI 17849, `bypinfosynctypingcontactticket`).
-fn wechat_protocol::NativeClient::sync_wxa_attributes | async fn(&self, username: core::option::Option<&str>, app_id: core::option::Option<&str>, scene: u32, last_attr_version: core::option::Option<&[u8]>) -> anyhow::Result<wechat_protocol::miniprogram::attr::MiniProgramMetadata> | Fetch or incrementally sync Mini Program metadata (`wxaattrsync`, CGI 1151).
 fn wechat_protocol::NativeClient::update_own_profile_oplogs | async fn(&self, ops: &[wechat_protocol::own_profile::OwnProfileOplog]) -> anyhow::Result<wechat_protocol::own_profile::OwnProfileOplogReply> | Submit one or more personal-profile oplog operations via CGI 681 (`oplog`) and decode the per-operation server results.
-fn wechat_protocol::NativeClient::update_wxa_usage_record | async fn(&self, username: &str, version_type: u32, record_type: u32, scene: u32, is_delete: bool) -> anyhow::Result<(i64, alloc::string::String)> | Add or delete a starred or recent Mini Program record (`updatewxausagerecord`, CGI 1149).
 fn wechat_protocol::NativeClient::upload_own_avatar | async fn(&self, jpeg_bytes: &[u8]) -> anyhow::Result<wechat_protocol::own_profile::UploadedAvatar> | Upload a prepared JPEG or PNG avatar via CGI 157 (`uploadhdheadimg`, direct chunked `UploadMode = 0`) and return the final server-assigned URLs.
 fn wechat_protocol::NativeClient::upload_sticker_chunk | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<wechat_protocol::sticker_upload::StickerUploadAcknowledgement> | Upload one direct custom-sticker chunk. Journal before submission and retain the receipt; failure does not authorize an automatic resend.
 fn wechat_protocol::NativeClient::upload_sticker_chunk_raw | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one direct custom-sticker upload chunk and return its raw acknowledgement for retention before validation. Journal each attempted offset; an error after submission has an uncertain outcome.
 fn wechat_protocol::NativeClient::with_request_options | fn(&self, options: wechat_protocol::client::NativeOptions) -> anyhow::Result<Self> | Change transport deadlines/budgets for a handle while retaining the same account owner, configured transport, and admission rules. This never imports credential state.
 fn wechat_protocol::NativeClient::with_transport | fn(options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Validate transport options and bind a pluggable [`crate::transport::ProtocolTransport`] for asynchronous login bootstrap. Construction itself makes no network request.
-fn wechat_protocol::NativeClient::wxa_get_auth_info | async fn(&self, app_id: &str, username: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::miniprogram::auth::WxaGetAuthInfoResult> | Query Mini Program authorization settings (`wxaapp_getauthinfo`, CGI 1115).
-fn wechat_protocol::NativeClient::wxa_js_authorize | async fn(&self, app_id: &str, scopes: &[alloc::string::String], version_type: u32, scene: u32) -> anyhow::Result<wechat_protocol::miniprogram::auth::JsAuthorizeResult> | Request Mini Program scope authorization (`js-authorize`, CGI 1157).
-fn wechat_protocol::NativeClient::wxa_js_authorize_confirm | async fn(&self, app_id: &str, scopes: &[alloc::string::String], allow: bool, version_type: u32, scene: u32) -> anyhow::Result<(i64, alloc::string::String)> | Confirm or deny Mini Program scope authorization (`js-authorize-confirm`, CGI 1158).
-fn wechat_protocol::NativeClient::wxa_js_get_user_wx_phone | async fn(&self, app_id: &str, data: &[u8]) -> anyhow::Result<wechat_protocol::miniprogram::auth::JsOperateWxDataResult> | Call `js-getuserwxphone` (CGI 1141).
-fn wechat_protocol::NativeClient::wxa_js_login | async fn(&self, app_id: &str, scopes: &[alloc::string::String], version_type: u32, scene: u32) -> anyhow::Result<wechat_protocol::miniprogram::auth::JsLoginResult> | Execute Mini Program `wx.login` (`js-login`, CGI 1029).
-fn wechat_protocol::NativeClient::wxa_js_operate_wx_data | async fn(&self, app_id: &str, data: &[u8], grant_scope: core::option::Option<&str>, version_type: u32, scene: u32) -> anyhow::Result<wechat_protocol::miniprogram::auth::JsOperateWxDataResult> | Call `js-operatewxdata` (CGI 1133).
-fn wechat_protocol::NativeClient::wxa_js_refresh_session | async fn(&self, app_id: &str, version_type: u32, scene: u32) -> anyhow::Result<wechat_protocol::miniprogram::auth::JsRefreshSessionResult> | Refresh a Mini Program login session (`js-refreshsession`, CGI 1196).
-fn wechat_protocol::NativeClient::wxa_jsapi_preverify | async fn(&self, app_id: &str, url: &str, jsapi_list: &[alloc::string::String], scene: u32) -> anyhow::Result<wechat_protocol::miniprogram::auth::JsApiPreVerifyResult> | Pre-verify JSAPI permissions (`jsapi-preverify`, CGI 1093).
-fn wechat_protocol::NativeClient::wxa_web_search | async fn(&self, cgi_id: u16, path: &'static str, keyword: &str, offset: u32, business_type: u64, scene: u32, search_id: &str, session_id: &str, language: &str) -> anyhow::Result<(u32, alloc::string::String, bool)> | Call a direct `mmsearch-bin` CGI (`6423`, `1161`, `13348`, `19524`, or `23542`).
 fn wechat_protocol::PendingLogout::submit | async fn(self) -> anyhow::Result<wechat_protocol::client::logout::LogoutReply> | Wait for requests admitted before the reservation, then submit the logout once on the configured transport.
 fn wechat_protocol::PendingLogout::submit_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(self, before_submit: F) -> anyhow::Result<wechat_protocol::client::logout::LogoutReply> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Recheck the embedding application's committed logout operation immediately before business handoff. This token is consumed even on failure; neither a cancelled waiter nor an uncertain response permits automatic resubmission.
 fn wechat_protocol::Service::label | fn(self) -> &'static str | Label used at the start of the error message.
@@ -3333,65 +3079,6 @@ fn wechat_protocol::media_send::local_voice_xml | fn(encoded_bytes: usize, durat
 fn wechat_protocol::media_send::share_send_request | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, created_at: u32, content: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::media_send::share_xml | fn(sender: &str, title: &str, url: &str, description: core::option::Option<&str>, thumbnail_url: core::option::Option<&str>) -> anyhow::Result<alloc::string::String> | Generic URL shares use app subtype 5. Metadata is supplied by the caller; composing or sending a card never fetches the target page or thumbnail.
 fn wechat_protocol::media_send::video_send_request | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, video: &wechat_protocol::media::UploadedVideo, play_seconds: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
-fn wechat_protocol::miniprogram::AppConfig::normalized_entry_page | fn(&self) -> alloc::string::String | Return the normalized entry page route, falling back to `"pages/index/index"`.
-fn wechat_protocol::miniprogram::H5AuthSession::is_valid | fn(&self, now_unix: u64) -> bool | Returns `true` when the token is non-empty and has at least 30 seconds remaining.
-fn wechat_protocol::miniprogram::H5AuthSession::resolve_route | fn(&self, scope: &str) -> (u16, alloc::string::String) | Resolve `(cgi_id, cgi_url)` for `scope`, falling back to `h5exttransfer` (6673).
-fn wechat_protocol::miniprogram::MiniProgramPackage::build_plain_wxapkg | fn(entries: &[(&str, &[u8])]) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a plaintext `.wxapkg` container from `(path, bytes)` entries.
-fn wechat_protocol::miniprogram::MiniProgramPackage::from_plain_wxapkg | fn(data: &[u8], app_id: &str) -> anyhow::Result<Self> | Unpack a plaintext `.wxapkg` buffer beginning with `0xBE`.
-fn wechat_protocol::miniprogram::MiniProgramPackage::from_raw_wxapkg | fn(raw: &[u8], app_id: &str) -> anyhow::Result<Self> | Decrypt if `V1MMWX`-wrapped, then unpack a `.wxapkg` container.
-fn wechat_protocol::miniprogram::MiniProgramPackage::get_file | fn(&self, path: &str) -> core::option::Option<&[u8]> | Look up a file by asset path.
-fn wechat_protocol::miniprogram::decode_batch_get_download_url_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::miniprogram::download::DownloadUrlItem>> | Decode `BatchGetDownloadUrlResponse` (CGI 1713).
-fn wechat_protocol::miniprogram::decode_batch_wxa_attr_sync_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::miniprogram::attr::MiniProgramMetadata>> | Decode `BatchWxaAttrSyncResponse` (CGI 1192).
-fn wechat_protocol::miniprogram::decode_check_short_link_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::miniprogram::attr::CheckShortLinkResult> | Decode `CheckShortLinkResp` (CGI 4428).
-fn wechat_protocol::miniprogram::decode_get_runtime_session_response | fn(raw: &[u8]) -> anyhow::Result<alloc::string::String> | Decode `GetRuntimeSessionResponse` (CGI 3540) and return the session ID.
-fn wechat_protocol::miniprogram::decode_get_wxa_cdn_download_url_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::miniprogram::download::CdnDownloadUrlResult> | Decode `GetWxaAppCDNDownloadUrlResponse` (CGI 1139).
-fn wechat_protocol::miniprogram::decode_get_wxa_usage_record_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::miniprogram::usage_search::WxaUsageRecordList> | Decode `GetWxaUsageRecordResponse` (CGI 1148).
-fn wechat_protocol::miniprogram::decode_h5_auth_response | fn(raw: &[u8], now_unix: u64) -> anyhow::Result<wechat_protocol::miniprogram::usage_search::H5AuthSession> | Decode `H5AuthResponse` (CGI 5805) using caller-supplied `now_unix`.
-fn wechat_protocol::miniprogram::decode_h5_ext_transfer_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::miniprogram::usage_search::H5ExtTransferReply> | Decode `H5ExtTransferResponse` (CGI 6673).
-fn wechat_protocol::miniprogram::decode_js_authorize_confirm_response | fn(raw: &[u8]) -> anyhow::Result<(i64, alloc::string::String)> | Decode `JSAuthorizeConfirmResponse` (CGI 1158).
-fn wechat_protocol::miniprogram::decode_js_authorize_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::miniprogram::auth::JsAuthorizeResult> | Decode `JSAuthorizeResponse` (CGI 1157).
-fn wechat_protocol::miniprogram::decode_js_login_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::miniprogram::auth::JsLoginResult> | Decode `JSLoginResponse` (CGI 1029).
-fn wechat_protocol::miniprogram::decode_js_operate_wx_data_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::miniprogram::auth::JsOperateWxDataResult> | Decode `JSOperateWxDataResponse` (CGI 1133 and CGI 1141).
-fn wechat_protocol::miniprogram::decode_js_refresh_session_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::miniprogram::auth::JsRefreshSessionResult> | Decode `JSRefreshSessionResponse` (CGI 1196).
-fn wechat_protocol::miniprogram::decode_jsapi_preverify_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::miniprogram::auth::JsApiPreVerifyResult> | Decode `JSAPIPreVerifyResponse` (CGI 1093).
-fn wechat_protocol::miniprogram::decode_launch_business_wxaapp_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::miniprogram::attr::LaunchBusinessWxaappResult> | Decode `LaunchBusinessWxaappResponse` (CGI 1268).
-fn wechat_protocol::miniprogram::decode_launch_wxa_app_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::miniprogram::attr::LaunchActionResult> | Decode `LaunchWxaAppResponse` (CGI 1122).
-fn wechat_protocol::miniprogram::decode_update_wxa_usage_record_response | fn(raw: &[u8]) -> anyhow::Result<(i64, alloc::string::String)> | Decode `UpdateWxaUsageRecordResponse` (CGI 1149).
-fn wechat_protocol::miniprogram::decode_web_search_response | fn(raw: &[u8]) -> anyhow::Result<(u32, alloc::string::String, bool)> | Decode `WebSearchResponse`, returning `(offset, json_payload, has_more)`.
-fn wechat_protocol::miniprogram::decode_wxa_attr_sync_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::miniprogram::attr::MiniProgramMetadata> | Decode `WxaAttrSyncResponse` (CGI 1151).
-fn wechat_protocol::miniprogram::decode_wxa_attr_sync_response_merging | fn(raw: &[u8], base: core::option::Option<&wechat_protocol::miniprogram::attr::MiniProgramMetadata>) -> anyhow::Result<wechat_protocol::miniprogram::attr::MiniProgramMetadata> | Decode `WxaAttrSyncResponse` (CGI 1151), optionally merging over prior metadata.
-fn wechat_protocol::miniprogram::decode_wxa_get_auth_info_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::miniprogram::auth::WxaGetAuthInfoResult> | Decode `WxaAppGetAuthInfoResp` (CGI 1115).
-fn wechat_protocol::miniprogram::decrypt_wxapkg_if_needed | fn(raw: &[u8], app_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Decrypt a `.wxapkg` buffer if it carries the `V1MMWX` envelope, or return plaintext bytes unchanged when they already begin with `0xBE`.
-fn wechat_protocol::miniprogram::encode_batch_get_download_url_requests | fn(account: &wechat_protocol::client::AccountState, specs: &[wechat_protocol::miniprogram::download::DownloadUrlReqSpec], scene: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `BatchGetDownloadUrlRequest` (CGI 1713) using the account's native profile.
-fn wechat_protocol::miniprogram::encode_batch_wxa_attr_sync_request | fn(account: &wechat_protocol::client::AccountState, items: &[wechat_protocol::miniprogram::attr::BatchWxaAttrSyncReqItem]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `BatchWxaAttrSyncRequest` (CGI 1192).
-fn wechat_protocol::miniprogram::encode_check_short_link_request | fn(account: &wechat_protocol::client::AccountState, short_link: &str, scene: u32, business_type: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `CheckShortLinkReq` (CGI 4428).
-fn wechat_protocol::miniprogram::encode_get_runtime_session_request | fn(account: &wechat_protocol::client::AccountState, app_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetRuntimeSessionRequest` (CGI 3540).
-fn wechat_protocol::miniprogram::encode_get_wxa_cdn_download_url_request | fn(account: &wechat_protocol::client::AccountState, spec: &wechat_protocol::miniprogram::download::CdnDownloadUrlReqSpec) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetWxaAppCDNDownloadUrlRequest` (CGI 1139).
-fn wechat_protocol::miniprogram::encode_get_wxa_usage_record_request | fn(account: &wechat_protocol::client::AccountState, history_count: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetWxaUsageRecordRequest` (CGI 1148).
-fn wechat_protocol::miniprogram::encode_h5_auth_request | fn(account: &wechat_protocol::client::AccountState) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `H5AuthRequest` (CGI 5805).
-fn wechat_protocol::miniprogram::encode_h5_ext_transfer_request | fn(account: &wechat_protocol::client::AccountState, auth_token: &str, scope: &str, target_cgi_id: u32, target_url: &str, req_json: &str, h5_url: &str, control_byte: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `H5ExtTransferRequest` (CGI 6673 or dynamic route from `h5auth`).
-fn wechat_protocol::miniprogram::encode_js_authorize_confirm_request | fn(account: &wechat_protocol::client::AccountState, app_id: &str, scopes: &[alloc::string::String], opt: u32, version_type: u32, scene: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `JSAuthorizeConfirmRequest` (CGI 1158). `opt` is `1` to allow or `2` to deny.
-fn wechat_protocol::miniprogram::encode_js_authorize_request | fn(account: &wechat_protocol::client::AccountState, app_id: &str, scopes: &[alloc::string::String], version_type: u32, scene: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `JSAuthorizeRequest` (CGI 1157).
-fn wechat_protocol::miniprogram::encode_js_get_user_wx_phone_request | fn(account: &wechat_protocol::client::AccountState, app_id: &str, data: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `JSOperateWxDataRequest` for `js-getuserwxphone` (CGI 1141).
-fn wechat_protocol::miniprogram::encode_js_login_request | fn(account: &wechat_protocol::client::AccountState, app_id: &str, scopes: &[alloc::string::String], version_type: u32, scene: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `JSLoginRequest` (CGI 1029).
-fn wechat_protocol::miniprogram::encode_js_operate_wx_data_request | fn(account: &wechat_protocol::client::AccountState, app_id: &str, data: &[u8], grant_scope: core::option::Option<&str>, version_type: u32, scene: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `JSOperateWxDataRequest` (CGI 1133).
-fn wechat_protocol::miniprogram::encode_js_refresh_session_request | fn(account: &wechat_protocol::client::AccountState, app_id: &str, version_type: u32, scene: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `JSRefreshSessionRequest` (CGI 1196).
-fn wechat_protocol::miniprogram::encode_jsapi_preverify_request | fn(account: &wechat_protocol::client::AccountState, app_id: &str, url: &str, jsapi_list: &[alloc::string::String], scene: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `JSAPIPreVerifyRequest` (CGI 1093).
-fn wechat_protocol::miniprogram::encode_launch_business_wxaapp_request | fn(account: &wechat_protocol::client::AccountState, business_type: &str, query: &str, referrer_appid: &str, referrer_url: &str, source: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `LaunchBusinessWxaappRequest` (CGI 1268).
-fn wechat_protocol::miniprogram::encode_launch_wxa_app_request | fn(account: &wechat_protocol::client::AccountState, app_id: &str, version_type: u32, app_version: u32, scene: u32, page_path: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `LaunchWxaAppRequest` (CGI 1122).
-fn wechat_protocol::miniprogram::encode_update_wxa_usage_record_request | fn(account: &wechat_protocol::client::AccountState, username: &str, version_type: u32, record_type: u32, scene: u32, is_delete: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `UpdateWxaUsageRecordRequest` (CGI 1149).
-fn wechat_protocol::miniprogram::encode_web_search_request | fn(keyword: &str, offset: u32, business_type: u64, scene: u32, search_id: &str, session_id: &str, language: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `WebSearchRequest` for direct `mmsearch-bin` CGIs (6423, 1161, 13348, 19524, 23542).
-fn wechat_protocol::miniprogram::encode_wxa_attr_sync_request | fn(account: &wechat_protocol::client::AccountState, username: core::option::Option<&str>, app_id: core::option::Option<&str>, scene: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `WxaAttrSyncRequest` (CGI 1151) for a cold sync.
-fn wechat_protocol::miniprogram::encode_wxa_attr_sync_request_with_version | fn(account: &wechat_protocol::client::AccountState, username: core::option::Option<&str>, app_id: core::option::Option<&str>, scene: u32, last_attr_version: core::option::Option<&[u8]>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `WxaAttrSyncRequest` (CGI 1151) with an optional incremental version cursor.
-fn wechat_protocol::miniprogram::encode_wxa_get_auth_info_request | fn(account: &wechat_protocol::client::AccountState, app_id: &str, username: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `WxaAppGetAuthInfoReq` (CGI 1115).
-fn wechat_protocol::miniprogram::hmac_sha1 | fn(key: &[u8], message: &[u8]) -> [u8; 20] | Compute an RFC 2104 HMAC-SHA1 tag (used only for legacy `.wxapkg` key derivation).
-fn wechat_protocol::miniprogram::mask_mobile_number | fn(mobile: &str) -> alloc::string::String | Mask a numeric phone number for authorization display (for example `138****0000`).
-fn wechat_protocol::miniprogram::mime_type_for_path | fn(path: &str) -> &'static str | Return a best-effort MIME type for a `.wxapkg` asset path.
-fn wechat_protocol::miniprogram::normalize_asset_path | fn(path: &str) -> alloc::string::String | Normalize a package asset path to start with a single `/`.
-fn wechat_protocol::miniprogram::normalize_route | fn(route: &str) -> alloc::string::String | Normalize a Mini Program route by stripping leading slashes and trailing `.html`.
-fn wechat_protocol::miniprogram::parse_app_config | fn(bytes: &[u8]) -> wechat_protocol::miniprogram::wxapkg::AppConfig | Parse `/app-config.json` resiliently without letting one mismatched key clear other sections.
-fn wechat_protocol::miniprogram::pbkdf2_hmac_sha1 | fn(password: &[u8], salt: &[u8], iterations: u32, out: &mut [u8]) -> anyhow::Result<()> | Derive a key using pure-Rust RFC 2898 PBKDF2-HMAC-SHA1 (no external `ring` dependency).
-fn wechat_protocol::miniprogram::sha1 | fn(data: &[u8]) -> [u8; 20] | Compute an RFC 3174 SHA-1 digest (used only for legacy `.wxapkg` key derivation).
 fn wechat_protocol::mmtls::AsyncSession::close | async fn(self) -> anyhow::Result<()> | Best-effort graceful close of the underlying stream.
 fn wechat_protocol::mmtls::AsyncSession::connect | async fn(host: &str, timeout: core::time::Duration, receive_budget: usize, streams: &dyn wechat_protocol::transport::StreamTransport, clock: alloc::sync::Arc<dyn wechat_protocol::transport::Clock>) -> anyhow::Result<Self> | Open and authenticate an MMTLS long-link session over `streams`, enforcing host allowlists, pinned ECDSA verification, Finished MACs, and the handshake receive budget.
 fn wechat_protocol::mmtls::AsyncSession::poll_application | async fn(&mut self, timeout: core::time::Duration) -> anyhow::Result<core::option::Option<wechat_protocol::mmtls::Longlink>> | Bounded async wait for the next decrypted long-link packet. Partial encrypted records and application packets survive a timeout.
@@ -3904,38 +3591,12 @@ impl core::clone::Clone for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::clone::Clone for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::clone::Clone for wechat_protocol::media_send::MediaSendResult | impl | -
 impl core::clone::Clone for wechat_protocol::media_send::SendStatus | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::AppConfig | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::BatchWxaAttrSyncReqItem | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::CdnDownloadUrlReqSpec | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::CdnDownloadUrlResult | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::CheckShortLinkResult | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::DownloadUrlItem | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::DownloadUrlReqSpec | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::GlobalConfig | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::H5AuthSession | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::H5ExtTransferReply | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::JsApiPreVerifyResult | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::JsAuthorizeResult | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::JsLoginResult | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::JsOperateWxDataResult | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::JsRefreshSessionResult | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::LaunchActionResult | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::LaunchBusinessWxaappResult | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::MiniProgramMetadata | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::MiniProgramPackage | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::PageConfigEntry | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::SubPackageEntry | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::TabBarConfig | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::TabBarItem | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::TransferCgiRoute | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::WindowConfig | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::WxaAuthItem | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::WxaGetAuthInfoResult | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::WxaModuleInfo | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::WxaPluginInfo | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::WxaUsageRecordItem | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::WxaUsageRecordList | impl | -
-impl core::clone::Clone for wechat_protocol::miniprogram::WxaWidgetInfo | impl | -
+impl core::clone::Clone for wechat_protocol::miniprogram::MiniProgramDomains | impl | -
+impl core::clone::Clone for wechat_protocol::miniprogram::MiniProgramInfo | impl | -
+impl core::clone::Clone for wechat_protocol::miniprogram::MiniProgramPackageLink | impl | -
+impl core::clone::Clone for wechat_protocol::miniprogram::MiniProgramRelease | impl | -
+impl core::clone::Clone for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
+impl core::clone::Clone for wechat_protocol::miniprogram::MiniProgramSubpackage | impl | -
 impl core::clone::Clone for wechat_protocol::mmtls::Record | impl | -
 impl core::clone::Clone for wechat_protocol::mmtls::ShortSession | impl | -
 impl core::clone::Clone for wechat_protocol::mmtls::Ticket | impl | -
@@ -4240,30 +3901,12 @@ impl core::cmp::Eq for wechat_protocol::media_send::MediaGroup | impl | -
 impl core::cmp::Eq for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::cmp::Eq for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::cmp::Eq for wechat_protocol::media_send::SendStatus | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::BatchWxaAttrSyncReqItem | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::CdnDownloadUrlReqSpec | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::CdnDownloadUrlResult | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::CheckShortLinkResult | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::DownloadUrlItem | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::DownloadUrlReqSpec | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::H5AuthSession | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::H5ExtTransferReply | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::JsApiPreVerifyResult | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::JsAuthorizeResult | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::JsLoginResult | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::JsOperateWxDataResult | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::JsRefreshSessionResult | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::LaunchActionResult | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::LaunchBusinessWxaappResult | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::MiniProgramMetadata | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::TransferCgiRoute | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::WxaAuthItem | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::WxaGetAuthInfoResult | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::WxaModuleInfo | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::WxaPluginInfo | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::WxaUsageRecordItem | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::WxaUsageRecordList | impl | -
-impl core::cmp::Eq for wechat_protocol::miniprogram::WxaWidgetInfo | impl | -
+impl core::cmp::Eq for wechat_protocol::miniprogram::MiniProgramDomains | impl | -
+impl core::cmp::Eq for wechat_protocol::miniprogram::MiniProgramInfo | impl | -
+impl core::cmp::Eq for wechat_protocol::miniprogram::MiniProgramPackageLink | impl | -
+impl core::cmp::Eq for wechat_protocol::miniprogram::MiniProgramRelease | impl | -
+impl core::cmp::Eq for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
+impl core::cmp::Eq for wechat_protocol::miniprogram::MiniProgramSubpackage | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::CommentKind | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::CommentRequest | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::ObjectOp | impl | -
@@ -4535,30 +4178,12 @@ impl core::cmp::PartialEq for wechat_protocol::media_send::MediaGroup | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media_send::SendStatus | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::BatchWxaAttrSyncReqItem | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::CdnDownloadUrlReqSpec | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::CdnDownloadUrlResult | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::CheckShortLinkResult | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::DownloadUrlItem | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::DownloadUrlReqSpec | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::H5AuthSession | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::H5ExtTransferReply | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::JsApiPreVerifyResult | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::JsAuthorizeResult | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::JsLoginResult | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::JsOperateWxDataResult | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::JsRefreshSessionResult | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::LaunchActionResult | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::LaunchBusinessWxaappResult | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::MiniProgramMetadata | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::TransferCgiRoute | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::WxaAuthItem | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::WxaGetAuthInfoResult | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::WxaModuleInfo | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::WxaPluginInfo | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::WxaUsageRecordItem | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::WxaUsageRecordList | impl | -
-impl core::cmp::PartialEq for wechat_protocol::miniprogram::WxaWidgetInfo | impl | -
+impl core::cmp::PartialEq for wechat_protocol::miniprogram::MiniProgramDomains | impl | -
+impl core::cmp::PartialEq for wechat_protocol::miniprogram::MiniProgramInfo | impl | -
+impl core::cmp::PartialEq for wechat_protocol::miniprogram::MiniProgramPackageLink | impl | -
+impl core::cmp::PartialEq for wechat_protocol::miniprogram::MiniProgramRelease | impl | -
+impl core::cmp::PartialEq for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
+impl core::cmp::PartialEq for wechat_protocol::miniprogram::MiniProgramSubpackage | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::CommentKind | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::CommentRequest | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::ObjectOp | impl | -
@@ -4710,35 +4335,7 @@ impl core::default::Default for wechat_protocol::favorites::FavoriteStoredNote |
 impl core::default::Default for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::default::Default for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::default::Default for wechat_protocol::media_send::MediaSendOptions | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::AppConfig | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::BatchWxaAttrSyncReqItem | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::CdnDownloadUrlReqSpec | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::CdnDownloadUrlResult | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::CheckShortLinkResult | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::DownloadUrlItem | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::DownloadUrlReqSpec | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::GlobalConfig | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::H5ExtTransferReply | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::JsApiPreVerifyResult | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::JsAuthorizeResult | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::JsLoginResult | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::JsOperateWxDataResult | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::JsRefreshSessionResult | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::LaunchActionResult | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::LaunchBusinessWxaappResult | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::MiniProgramMetadata | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::PageConfigEntry | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::SubPackageEntry | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::TabBarConfig | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::TabBarItem | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::WindowConfig | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::WxaAuthItem | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::WxaGetAuthInfoResult | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::WxaModuleInfo | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::WxaPluginInfo | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::WxaUsageRecordItem | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::WxaUsageRecordList | impl | -
-impl core::default::Default for wechat_protocol::miniprogram::WxaWidgetInfo | impl | -
+impl core::default::Default for wechat_protocol::miniprogram::MiniProgramDomains | impl | -
 impl core::default::Default for wechat_protocol::moments::PostChannelsLive | impl | -
 impl core::default::Default for wechat_protocol::moments::PostChannelsMedia | impl | -
 impl core::default::Default for wechat_protocol::moments::PostChannelsVideo | impl | -
@@ -4804,6 +4401,7 @@ impl core::error::Error for wechat_protocol::media::LargeFileDownloadError | imp
 impl core::error::Error for wechat_protocol::media::LargeFileUploadFailure | impl | -
 impl core::error::Error for wechat_protocol::media::RangeUnsupported | impl | -
 impl core::error::Error for wechat_protocol::media::VideoRepresentationMismatch | impl | -
+impl core::error::Error for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
 impl core::error::Error for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
 impl core::error::Error for wechat_protocol::moments::SnsRouteStale | impl | -
 impl core::error::Error for wechat_protocol::openim::OpenImServiceError | impl | -
@@ -4991,38 +4589,12 @@ impl core::fmt::Debug for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::fmt::Debug for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::fmt::Debug for wechat_protocol::media_send::MediaSendResult | impl | -
 impl core::fmt::Debug for wechat_protocol::media_send::SendStatus | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::AppConfig | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::BatchWxaAttrSyncReqItem | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::CdnDownloadUrlReqSpec | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::CdnDownloadUrlResult | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::CheckShortLinkResult | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::DownloadUrlItem | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::DownloadUrlReqSpec | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::GlobalConfig | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::H5AuthSession | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::H5ExtTransferReply | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::JsApiPreVerifyResult | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::JsAuthorizeResult | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::JsLoginResult | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::JsOperateWxDataResult | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::JsRefreshSessionResult | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::LaunchActionResult | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::LaunchBusinessWxaappResult | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::MiniProgramMetadata | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::MiniProgramPackage | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::PageConfigEntry | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::SubPackageEntry | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::TabBarConfig | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::TabBarItem | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::TransferCgiRoute | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::WindowConfig | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::WxaAuthItem | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::WxaGetAuthInfoResult | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::WxaModuleInfo | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::WxaPluginInfo | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::WxaUsageRecordItem | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::WxaUsageRecordList | impl | -
-impl core::fmt::Debug for wechat_protocol::miniprogram::WxaWidgetInfo | impl | -
+impl core::fmt::Debug for wechat_protocol::miniprogram::MiniProgramDomains | impl | -
+impl core::fmt::Debug for wechat_protocol::miniprogram::MiniProgramInfo | impl | -
+impl core::fmt::Debug for wechat_protocol::miniprogram::MiniProgramPackageLink | impl | -
+impl core::fmt::Debug for wechat_protocol::miniprogram::MiniProgramRelease | impl | -
+impl core::fmt::Debug for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
+impl core::fmt::Debug for wechat_protocol::miniprogram::MiniProgramSubpackage | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::CommentKind | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::ObjectOp | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::PostChannelsLive | impl | -
@@ -5157,6 +4729,7 @@ impl core::fmt::Display for wechat_protocol::media::RangeUnsupported | impl | -
 impl core::fmt::Display for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::fmt::Display for wechat_protocol::media_send::MediaGroup | impl | -
 impl core::fmt::Display for wechat_protocol::media_send::MediaQuote | impl | -
+impl core::fmt::Display for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
 impl core::fmt::Display for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
 impl core::fmt::Display for wechat_protocol::moments::SnsRouteStale | impl | -
 impl core::fmt::Display for wechat_protocol::openim::OpenImServiceError | impl | -
@@ -5246,6 +4819,7 @@ impl core::marker::Copy for wechat_protocol::media::MediaQuality | impl | -
 impl core::marker::Copy for wechat_protocol::media::SourceEvidence | impl | -
 impl core::marker::Copy for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::marker::Copy for wechat_protocol::media_send::MediaGroup | impl | -
+impl core::marker::Copy for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
 impl core::marker::Copy for wechat_protocol::moments::CommentKind | impl | -
 impl core::marker::Copy for wechat_protocol::moments::ObjectOp | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsActionKind | impl | -
@@ -5430,30 +5004,12 @@ impl core::marker::StructuralPartialEq for wechat_protocol::media_send::MediaGro
 impl core::marker::StructuralPartialEq for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media_send::SendStatus | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::BatchWxaAttrSyncReqItem | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::CdnDownloadUrlReqSpec | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::CdnDownloadUrlResult | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::CheckShortLinkResult | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::DownloadUrlItem | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::DownloadUrlReqSpec | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::H5AuthSession | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::H5ExtTransferReply | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::JsApiPreVerifyResult | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::JsAuthorizeResult | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::JsLoginResult | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::JsOperateWxDataResult | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::JsRefreshSessionResult | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::LaunchActionResult | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::LaunchBusinessWxaappResult | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::MiniProgramMetadata | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::TransferCgiRoute | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::WxaAuthItem | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::WxaGetAuthInfoResult | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::WxaModuleInfo | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::WxaPluginInfo | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::WxaUsageRecordItem | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::WxaUsageRecordList | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::WxaWidgetInfo | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::MiniProgramDomains | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::MiniProgramInfo | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::MiniProgramPackageLink | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::MiniProgramRelease | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::MiniProgramSubpackage | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::CommentKind | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::CommentRequest | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::ObjectOp | impl | -
@@ -5715,34 +5271,6 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::media_send::MediaGrou
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media_send::MediaQuote | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media_send::MediaSendResult | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media_send::SendStatus | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::AppConfig | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::CdnDownloadUrlResult | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::CheckShortLinkResult | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::DownloadUrlItem | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::GlobalConfig | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::H5AuthSession | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::H5ExtTransferReply | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::JsApiPreVerifyResult | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::JsAuthorizeResult | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::JsLoginResult | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::JsOperateWxDataResult | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::JsRefreshSessionResult | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::LaunchActionResult | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::LaunchBusinessWxaappResult | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::MiniProgramMetadata | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::PageConfigEntry | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::SubPackageEntry | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::TabBarConfig | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::TabBarItem | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::TransferCgiRoute | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::WindowConfig | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::WxaAuthItem | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::WxaGetAuthInfoResult | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::WxaModuleInfo | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::WxaPluginInfo | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::WxaUsageRecordItem | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::WxaUsageRecordList | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::miniprogram::WxaWidgetInfo | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::mmtls::ShortSession | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::mmtls::Ticket | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::moments::SyncItem | impl<'de> | -
@@ -5932,34 +5460,6 @@ impl serde_core::ser::Serialize for wechat_protocol::media_send::MediaGroup | im
 impl serde_core::ser::Serialize for wechat_protocol::media_send::MediaQuote | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media_send::MediaSendResult | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media_send::SendStatus | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::AppConfig | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::CdnDownloadUrlResult | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::CheckShortLinkResult | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::DownloadUrlItem | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::GlobalConfig | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::H5AuthSession | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::H5ExtTransferReply | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::JsApiPreVerifyResult | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::JsAuthorizeResult | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::JsLoginResult | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::JsOperateWxDataResult | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::JsRefreshSessionResult | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::LaunchActionResult | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::LaunchBusinessWxaappResult | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::MiniProgramMetadata | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::PageConfigEntry | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::SubPackageEntry | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::TabBarConfig | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::TabBarItem | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::TransferCgiRoute | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::WindowConfig | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::WxaAuthItem | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::WxaGetAuthInfoResult | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::WxaModuleInfo | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::WxaPluginInfo | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::WxaUsageRecordItem | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::WxaUsageRecordList | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::miniprogram::WxaWidgetInfo | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::mmtls::ShortSession | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::mmtls::Ticket | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::moments::SyncItem | impl | -
@@ -6068,7 +5568,7 @@ mod wechat_protocol::forward | - | Wire codecs and XML builders for native messa
 mod wechat_protocol::location | - | Static location pins (message type 48), read from the message XML without contacting a map service or joining the separate live-location protocol.
 mod wechat_protocol::media | - | Bounded native CDN transport. This uses the observed HTTP carrier on port 443, not HTTPS. Media encryption and advertised size/digests are checked separately.
 mod wechat_protocol::media_send | - | Final media-message metadata. CDN upload and message submission are separate steps; persist source bytes, generated keys and intent before either step.
-mod wechat_protocol::miniprogram | - | Mini Program (`wxa*`) protocol codecs, H5 transfer/search codecs, `.wxapkg` container parser/builder, and `V1MMWX` package decryption (pure-Rust PBKDF2-HMAC-SHA1 + AES-256-CBC).
+mod wechat_protocol::miniprogram | - | Looking up a Mini Program: its public information and where its package can be downloaded.
 mod wechat_protocol::mmtls | - | Fresh pinned MMTLS handshake and authenticated shortlink exchange.
 mod wechat_protocol::moments | - | Moments: reading the account's feed (CGI 211 `mmsnstimeline`), one person's album (CGI 212 `mmsnsuserpage`) and one post (CGI 210 `mmsnsobjectdetail`), the post protobufs they carry, and downloading a post's photos and videos from the Moments CDN; the Moments sync (CGI 214 `mmsnssync`) and the notices it carries; liking and commenting (CGI 213 `mmsnscomment`), unliking, deleting a comment and deleting this account's own post (CGI 218 `mmsnsobjectop`); uploading a post's photos and video and posting (CGI 209 `mmsnspost`).
 mod wechat_protocol::music_card | - | Music cards in chat: the app message subtype `3` song card and subtype `76` music-video card.
@@ -6320,38 +5820,12 @@ struct wechat_protocol::media_send::MediaQuote | struct { private fields } | Com
 struct wechat_protocol::media_send::MediaSendOptions | struct { private fields } | Optional `<extcommoninfo>` metadata attached to an outgoing photo or video: a media set, a compact reply reference, or both on the first item of a replying set.
 struct wechat_protocol::media_send::MediaSendResult | struct { public fields } | MISSING DOC
 struct wechat_protocol::media_send::VoiceUpload | struct<'a> { private fields } | One voice note submitted through `uploadvoice`. A note of at most [`VOICE_UPLOAD_CHUNK_BYTES`] uses a single request with the end flag set. A larger note is sent as consecutive byte ranges (offset/length) under the same client message ID; only the last range sets the end flag, and later ranges carry a server message ID returned for an earlier range. Each range is submitted once: an error after any submission is an uncertain outcome.
-struct wechat_protocol::miniprogram::AppConfig | struct { public fields } | Resilient representation of `/app-config.json`.
-struct wechat_protocol::miniprogram::BatchWxaAttrSyncReqItem | struct { public fields } | One entry in a `BatchWxaAttrSyncRequest` (CGI 1192).
-struct wechat_protocol::miniprogram::CdnDownloadUrlReqSpec | struct { public fields } | Request specification for `getwxacdndownloadurl` (CGI 1139).
-struct wechat_protocol::miniprogram::CdnDownloadUrlResult | struct { public fields } | Decoded response from `getwxacdndownloadurl` (CGI 1139).
-struct wechat_protocol::miniprogram::CheckShortLinkResult | struct { public fields } | Decoded response from `wxaapp_checkshortlink` (CGI 4428).
-struct wechat_protocol::miniprogram::DownloadUrlItem | struct { public fields } | Decoded item returned by `batchgetwxadownloadurl` (CGI 1713).
-struct wechat_protocol::miniprogram::DownloadUrlReqSpec | struct { public fields } | One package download descriptor for `batchgetwxadownloadurl` (CGI 1713).
-struct wechat_protocol::miniprogram::GlobalConfig | struct { public fields } | Global defaults section inside `app-config.json`.
-struct wechat_protocol::miniprogram::H5AuthSession | struct { public fields } | Cached `h5auth` token and dynamic transfer routing table.
-struct wechat_protocol::miniprogram::H5ExtTransferReply | struct { public fields } | Decoded `JsApiResponse` inside `H5ExtTransferResponse` (CGI 6673).
-struct wechat_protocol::miniprogram::JsApiPreVerifyResult | struct { public fields } | Decoded reply from `jsapi-preverify` (CGI 1093).
-struct wechat_protocol::miniprogram::JsAuthorizeResult | struct { public fields } | Decoded reply from `js-authorize` (CGI 1157).
-struct wechat_protocol::miniprogram::JsLoginResult | struct { public fields } | Decoded reply from `js-login` (CGI 1029).
-struct wechat_protocol::miniprogram::JsOperateWxDataResult | struct { public fields } | Decoded reply from `js-operatewxdata` (CGI 1133) and `js-getuserwxphone` (CGI 1141).
-struct wechat_protocol::miniprogram::JsRefreshSessionResult | struct { public fields } | Decoded reply from `js-refreshsession` (CGI 1196).
-struct wechat_protocol::miniprogram::LaunchActionResult | struct { public fields } | Decoded launch decision from `launchwxaapp` (CGI 1122).
-struct wechat_protocol::miniprogram::LaunchBusinessWxaappResult | struct { public fields } | Decoded response from `launchbizwxaapp` (CGI 1268).
-struct wechat_protocol::miniprogram::MiniProgramMetadata | struct { public fields } | Synchronized Mini Program attribute metadata.
-struct wechat_protocol::miniprogram::MiniProgramPackage | struct { public fields } | Unpacked `.wxapkg` Mini Program package.
-struct wechat_protocol::miniprogram::PageConfigEntry | struct { public fields } | Per-page configuration entry inside `app-config.json`.
-struct wechat_protocol::miniprogram::SubPackageEntry | struct { public fields } | Sub-package descriptor inside `app-config.json`.
-struct wechat_protocol::miniprogram::TabBarConfig | struct { public fields } | Tab bar configuration inside `app-config.json`.
-struct wechat_protocol::miniprogram::TabBarItem | struct { public fields } | One tab entry inside `tabBar.list`.
-struct wechat_protocol::miniprogram::TransferCgiRoute | struct { public fields } | Dynamic transfer route returned inside `H5AuthResponse.transfer_cgi_info_list`.
-struct wechat_protocol::miniprogram::WindowConfig | struct { public fields } | Navigation bar and viewport options from `app-config.json`.
-struct wechat_protocol::miniprogram::WxaAuthItem | struct { public fields } | One authorization scope entry returned by `wxaapp_getauthinfo` or `js-authorize`.
-struct wechat_protocol::miniprogram::WxaGetAuthInfoResult | struct { public fields } | Decoded reply from `wxaapp_getauthinfo` (CGI 1115).
-struct wechat_protocol::miniprogram::WxaModuleInfo | struct { public fields } | Sub-package module descriptor inside `WxaAppVersionInfo`.
-struct wechat_protocol::miniprogram::WxaPluginInfo | struct { public fields } | Plugin dependency descriptor inside `WxaAppVersionInfo`.
-struct wechat_protocol::miniprogram::WxaUsageRecordItem | struct { public fields } | One starred or recent Mini Program entry from `getwxausagerecord` (CGI 1148).
-struct wechat_protocol::miniprogram::WxaUsageRecordList | struct { public fields } | Decoded reply from `getwxausagerecord` (CGI 1148).
-struct wechat_protocol::miniprogram::WxaWidgetInfo | struct { public fields } | Widget descriptor inside `WxaAppVersionInfo`.
+struct wechat_protocol::miniprogram::MiniProgramDomains | struct { public fields } | Addresses a Mini Program may connect to, by use.
+struct wechat_protocol::miniprogram::MiniProgramInfo | struct { public fields } | A Mini Program's public information.
+struct wechat_protocol::miniprogram::MiniProgramPackageLink | struct { public fields } | A temporary, signed download address for a package. `Debug` output leaves the address out.
+struct wechat_protocol::miniprogram::MiniProgramRelease | struct { public fields } | A Mini Program's released version.
+struct wechat_protocol::miniprogram::MiniProgramReplyInvalid | struct unit | WeChat's reply about a Mini Program could not be read.
+struct wechat_protocol::miniprogram::MiniProgramSubpackage | struct { public fields } | One part of a Mini Program that is loaded on demand.
 struct wechat_protocol::mmtls::AsyncSession | struct { private fields } | Asynchronous MMTLS long-link session backed by a pluggable [`AsyncByteStream`].
 struct wechat_protocol::mmtls::Cursor | struct<'a> { private fields } | MISSING DOC
 struct wechat_protocol::mmtls::Longlink | struct { public fields } | MISSING DOC
@@ -6555,7 +6029,7 @@ variant wechat_protocol::Service::GroupQrCode | - | A group's invite QR code.
 variant wechat_protocol::Service::Heartbeat | - | Persistent-connection heartbeat.
 variant wechat_protocol::Service::LargeFileUpload | - | Large-file upload.
 variant wechat_protocol::Service::LoginPoll | - | Polling an issued login challenge.
-variant wechat_protocol::Service::MiniProgram | - | Mini Program (`wxa*`), H5 transfer, and web search CGIs.
+variant wechat_protocol::Service::MiniProgram | - | Mini Program information and package addresses (`wxaattrsync`, `getwxacdndownloadurl`).
 variant wechat_protocol::Service::Moments | - | Moments timeline, detail and single-object actions.
 variant wechat_protocol::Service::NativeEnvelope | - | Outer response envelope of an authenticated or prelogin request.
 variant wechat_protocol::Service::OwnProfile | - | Logged-in account's personal profile (`getprofile` and self oplogs).

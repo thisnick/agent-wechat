@@ -72,7 +72,7 @@ pub enum Service {
     UploadAvatar,
     /// Logged-in account's personal QR code (`getqrcode`).
     OwnQrCode,
-    /// Mini Program (`wxa*`), H5 transfer, and web search CGIs.
+    /// Mini Program information and package addresses (`wxaattrsync`, `getwxacdndownloadurl`).
     MiniProgram,
 }
 
@@ -181,6 +181,7 @@ impl ServiceRejected {
                     | Service::OwnProfile
                     | Service::UploadAvatar
                     | Service::OwnQrCode
+                    | Service::MiniProgram
             )
     }
 }
@@ -299,6 +300,7 @@ mod tests {
             Service::OwnProfile,
             Service::UploadAvatar,
             Service::OwnQrCode,
+            Service::MiniProgram,
         ] {
             assert!(is_session_rejected(
                 &ServiceRejected::new(service, -13).into()
