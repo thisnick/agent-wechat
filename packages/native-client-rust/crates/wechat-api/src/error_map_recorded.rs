@@ -416,6 +416,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (codes::GROUP_PIN_ID_INVALID, 400, "group_pin_id_invalid"),
+    (
+        codes::GROUP_PIN_LIMIT_REACHED,
+        409,
+        "group_pin_limit_reached",
+    ),
     (codes::GROUP_PIN_NOT_FOUND, 404, "group_pin_not_found"),
     (codes::GROUP_PIN_REJECTED, 502, "group_pin_rejected"),
     (codes::GROUP_PIN_UNCERTAIN, 502, "group_pin_uncertain"),

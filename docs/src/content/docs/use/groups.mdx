@@ -113,7 +113,7 @@ Over HTTP, `GET /accounts/$ACCOUNT/groups/GROUP_ID/qr-code` returns the image, u
 
 ### Pinned messages
 
-Pin a message to keep it at the top of a group for every member. Pinned messages are kept by WeChat, so the list is read live each time.
+Pin a message to keep it at the top of a group for every member. WeChat decides who can pin, normally the group's owner and admins. When it refuses, you get `group_pin_rejected`. The list is read live from WeChat each time.
 
 ```bash
 wx groups pins list '123456@chatroom'
@@ -121,9 +121,13 @@ wx groups pins add '123456@chatroom' MESSAGE_ID
 wx groups pins remove '123456@chatroom' PIN_ID
 ```
 
-Get `MESSAGE_ID` from `wx messages list`, and `PIN_ID` from the `id` in the pin list. Pinning a message that is already pinned returns its pin, so after a lost response, run the same command again. Only text messages can be pinned; pins of other messages are listed and can be removed.
+Get `MESSAGE_ID` from `wx messages list`, and `PIN_ID` from the `id` in the pin list. Pinning a message that is already pinned returns its pin, so after a lost response, run the same command again. You can pin most messages, including photos, voice messages, files and links. Red packets, transfers, split bills, personal contact cards, upload notices, recalled messages and messages that weren't sent can't be pinned, and are refused with `group_pin_unsupported_message` or `message_recalled`.
 
-Over HTTP, use `GET` and `POST /accounts/$ACCOUNT/groups/GROUP_ID/pins` with `{"messageId": ...}`, and `DELETE /accounts/$ACCOUNT/groups/GROUP_ID/pins/PIN_ID`.
+A group holds five pins. A sixth is refused with `group_pin_limit_reached`, which names the earliest pin. To replace that one, add `--replace-earliest`.
+
+When someone pins or unpins a message, the group's history shows a notice. It doesn't count as unread.
+
+Over HTTP, use `GET` and `POST /accounts/$ACCOUNT/groups/GROUP_ID/pins` with `{"messageId": ..., "replaceEarliest": true}` (`replaceEarliest` is optional), and `DELETE /accounts/$ACCOUNT/groups/GROUP_ID/pins/PIN_ID`.
 
 ### Notifications
 

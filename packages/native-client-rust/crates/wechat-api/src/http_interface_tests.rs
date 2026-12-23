@@ -672,6 +672,7 @@ fn openapi() -> Value {
                     "code": {"type": "string", "description": "A stable, machine-readable error code."},
                     "reason": {"type": "string", "description": "Optional machine-readable factual reason narrowing `code`, such as an `ArticleUnavailableReason` for `article_unavailable`."},
                     "upstreamStatus": {"type": "integer", "minimum": 100, "maximum": 599, "description": "Optional upstream HTTP status code when the failure was a non-success HTTP response (set for `article_unavailable` with `reason: \"http_status\"`)."},
+                    "pin": {"allOf": [{"$ref": "#/components/schemas/GroupPin"}], "description": "For `group_pin_limit_reached`: the pin that would be replaced."},
                 },
             }},
         }),

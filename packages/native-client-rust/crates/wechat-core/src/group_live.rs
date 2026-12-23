@@ -1,5 +1,5 @@
 //! Live requests about one joined group, such as its invite QR code and its
-//! pinned messages, whose replies are not stored.
+//! pinned messages.
 use super::*;
 
 /// A joined group and the account writer lock, held by one blocking worker.

@@ -650,6 +650,7 @@ pub(crate) fn normalized_message(
             plain_system_notice(text)
                 .map(str::to_owned)
                 .or_else(|| crate::payments::stored_notice(text))
+                .or_else(|| crate::group_pin_notices::stored_notice(text, own))
         })
     } else {
         None

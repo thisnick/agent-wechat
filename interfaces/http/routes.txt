@@ -86,7 +86,8 @@ request GroupNoteSendRequest.text | string, required | Your entry. One line.
 request GroupNoteSendRequest.threadId | string, required | ID of the group.
 request GroupNoteSendRequest.title | string, nullable | Title of a new note. Required when starting one; refused when joining.
 request GroupPinRequest | object, rejects unknown fields | The message to pin in a group.
-request GroupPinRequest.messageId | string, required | ID of a text message in this group's saved history.
+request GroupPinRequest.messageId | string, required | ID of a message in this group's saved history.
+request GroupPinRequest.replaceEarliest | boolean, nullable | A group holds at most five pins. When true, a message pinned in a full group replaces the earliest pin. When false or omitted, that is refused with `group_pin_limit_reached`, whose `pin` is the one that would be replaced.
 request LoginRequest | object, rejects unknown fields | Options for signing an account in. Every field is optional.
 request LoginRequest.allowQr | boolean, default true | Whether a QR code may be shown. When false, only a saved login can be used. The default is true.
 request LoginRequest.computerName | string, nullable | Deprecated and ignored; set `computerName` in `server/config.toml` or `AGENT_WECHAT_COMPUTER_NAME` on the daemon instead.
@@ -791,9 +792,9 @@ response FavoriteTagsChange.tags[].id | integer, required, nullable, min 0, form
 response FavoriteTagsChange.tags[].name | string, required | Tag name.
 response FavoriteTagsChange.tags[].outcome | string, required, values applied|refused|unconfirmed | `applied` when WeChat accepted it, or `unconfirmed` for a new tag WeChat did not report back. The favorite's tag list updates with the sync that follows.
 response GroupPin | object | A message pinned at the top of a group for every member.
-response GroupPin.id | integer, required, format int32 | Pin ID: the pin's number in this group. Use it to remove the pin.
+response GroupPin.id | integer, required, min 0, format uint32 | Pin ID: the pin's number in this group. A later pin has a higher number. Use it to remove the pin.
 response GroupPin.messageId | string, required, nullable | ID of the pinned message on this daemon. Null when the daemon has no copy it can read, for example because the message was sent before the account joined.
-response GroupPin.messageType | integer, required, format int32 | The pinned message's WeChat type; 1 is text.
+response GroupPin.messageType | integer, required, min 0, format uint32 | The pinned message's WeChat type; 1 is text and 49 is every application message, such as a link or a file.
 response GroupPin.pinnedById | string, required | ID of the member who pinned it.
 response GroupPin.senderId | string, required, nullable | ID of the member who sent the message. Null when WeChat doesn't name them.
 response GroupPin.serverId | string, required | The pinned message's WeChat server ID, an unsigned 64-bit number written in decimal.
@@ -801,9 +802,9 @@ response GroupPin.summary | string, required | The text WeChat shows for the pin
 response GroupPinList | object | The messages pinned in a group, in the order WeChat lists them.
 response GroupPinList.items | array of object, required | One entry for each pinned message. Empty when nothing is pinned.
 response GroupPinList.items[] | object | A message pinned at the top of a group for every member.
-response GroupPinList.items[].id | integer, required, format int32 | Pin ID: the pin's number in this group. Use it to remove the pin.
+response GroupPinList.items[].id | integer, required, min 0, format uint32 | Pin ID: the pin's number in this group. A later pin has a higher number. Use it to remove the pin.
 response GroupPinList.items[].messageId | string, required, nullable | ID of the pinned message on this daemon. Null when the daemon has no copy it can read, for example because the message was sent before the account joined.
-response GroupPinList.items[].messageType | integer, required, format int32 | The pinned message's WeChat type; 1 is text.
+response GroupPinList.items[].messageType | integer, required, min 0, format uint32 | The pinned message's WeChat type; 1 is text and 49 is every application message, such as a link or a file.
 response GroupPinList.items[].pinnedById | string, required | ID of the member who pinned it.
 response GroupPinList.items[].senderId | string, required, nullable | ID of the member who sent the message. Null when WeChat doesn't name them.
 response GroupPinList.items[].serverId | string, required | The pinned message's WeChat server ID, an unsigned 64-bit number written in decimal.
@@ -3164,7 +3165,7 @@ route GET /v1/accounts/{a}/forwards/by-idempotency-key | scope read and send, qu
 route GET /v1/accounts/{a}/groups | scope read, query PageQuery, response NativeGroupPage, sdk response NativePage<NativeGroup> | List the saved groups.
 route GET /v1/accounts/{a}/groups/{id} | scope read, response NativeGroup, sdk response NativeGroup | Show one saved group.
 route GET /v1/accounts/{a}/groups/{id}/members/{username} | scope read, response NativeGroupMemberLookup, sdk response NativeGroupMemberLookup | Show one member of a group.
-route GET /v1/accounts/{a}/groups/{id}/pins | scope read, response GroupPinList, sdk response GroupPinList | List the messages pinned at the top of a joined group, read live from WeChat. Nothing is saved.
+route GET /v1/accounts/{a}/groups/{id}/pins | scope read, response GroupPinList, sdk response GroupPinList | List the messages pinned at the top of a joined group, read live from WeChat.
 route GET /v1/accounts/{a}/groups/{id}/qr-code | scope admin, response image/* | Fetch a joined group's invite QR code live from WeChat, as an image (PNG unless WeChat sends another format). It is valid for about 7 days and is not saved. When WeChat sends the code's text, the `X-QR-Code-Url` header carries it.
 route GET /v1/accounts/{a}/groups/{room}/lookup | scope read, query RoomQuery, response untyped | Fetch one group's member list live from WeChat, without saving it, optionally from a known member-list version.
 route GET /v1/accounts/{a}/groups/{room}/members | scope read, query PageQuery, response NativeGroupMemberPage, sdk response NativePage<NativeGroupMember> | List the members of a group.
@@ -3245,7 +3246,7 @@ route POST /v1/accounts/{a}/group-sync | scope read, response untyped, status 20
 route POST /v1/accounts/{a}/groups | scope admin, idempotency key required, request NativeGroupCreateRequest, response NativeOperation, status 202, sdk request NativeGroupCreateRequest, sdk response NativeOperation | Create a group chat with the chosen members. Poll the returned operation.
 route POST /v1/accounts/{a}/groups/{id}/leave | scope admin, idempotency key required, response NativeOperation, status 202, sdk response NativeOperation | Leave a group.
 route POST /v1/accounts/{a}/groups/{id}/members/refresh | scope read, response untyped, status 202, sdk response NativeOperation | Ask WeChat for the latest member list of one group. Poll the returned operation.
-route POST /v1/accounts/{a}/groups/{id}/pins | scope admin, request GroupPinRequest, response GroupPin, sdk request GroupPinRequest, sdk response GroupPin | Pin a saved text message at the top of a joined group for every member, and return the pin. A message that is already pinned is returned as it is, so no Idempotency-Key is needed; after `group_pin_uncertain`, send the request again.
+route POST /v1/accounts/{a}/groups/{id}/pins | scope admin, request GroupPinRequest, response GroupPin, sdk request GroupPinRequest, sdk response GroupPin | Pin a saved message at the top of a joined group for every member, and return the pin. A message that is already pinned is returned as it is, so no Idempotency-Key is needed; after `group_pin_uncertain`, send the request again. A group holds five pins: a sixth is refused with `group_pin_limit_reached`, which names the earliest pin, unless `replaceEarliest` is true. WeChat decides who may change pins, and its refusal is `group_pin_rejected`.
 route POST /v1/accounts/{a}/groups/{id}/refresh | scope read, response untyped, status 202, sdk response NativeOperation | Ask WeChat for the latest details of one group. Poll the returned operation.
 route POST /v1/accounts/{a}/groups/{room}/members | scope admin, idempotency key required, request NativeGroupMembersRequest, response NativeOperation, status 202, sdk response NativeOperation | Add members to a group.
 route POST /v1/accounts/{a}/jobs/{id}/cancel | deprecated alias, scope varies, response MediaJob, sdk response MediaJob | Deprecated alias of POST /v1/accounts/{a}/media-jobs/{id}/cancel. Ask a media job to stop. Scope: Needs media or send, then the job kind decides: send, sticker_saved and sticker_pack jobs need send; other jobs need media.

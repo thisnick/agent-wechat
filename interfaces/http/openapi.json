@@ -52,6 +52,14 @@
                 "description": "A stable, machine-readable error code.",
                 "type": "string"
               },
+              "pin": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/GroupPin"
+                  }
+                ],
+                "description": "For `group_pin_limit_reached`: the pin that would be replaced."
+              },
               "reason": {
                 "description": "Optional machine-readable factual reason narrowing `code`, such as an `ArticleUnavailableReason` for `article_unavailable`.",
                 "type": "string"
@@ -3719,8 +3727,9 @@
         "description": "A message pinned at the top of a group for every member.",
         "properties": {
           "id": {
-            "description": "Pin ID: the pin's number in this group. Use it to remove the pin.",
-            "format": "int32",
+            "description": "Pin ID: the pin's number in this group. A later pin has a higher number. Use it to remove\nthe pin.",
+            "format": "uint32",
+            "minimum": 0,
             "type": "integer"
           },
           "messageId": {
@@ -3731,8 +3740,9 @@
             ]
           },
           "messageType": {
-            "description": "The pinned message's WeChat type; 1 is text.",
-            "format": "int32",
+            "description": "The pinned message's WeChat type; 1 is text and 49 is every application message, such as a\nlink or a file.",
+            "format": "uint32",
+            "minimum": 0,
             "type": "integer"
           },
           "pinnedById": {
@@ -3787,8 +3797,15 @@
         "description": "The message to pin in a group.",
         "properties": {
           "messageId": {
-            "description": "ID of a text message in this group's saved history.",
+            "description": "ID of a message in this group's saved history.",
             "type": "string"
+          },
+          "replaceEarliest": {
+            "description": "A group holds at most five pins. When true, a message pinned in a full group replaces the\nearliest pin. When false or omitted, that is refused with `group_pin_limit_reached`, whose\n`pin` is the one that would be replaced.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -18762,7 +18779,7 @@
             ]
           }
         ],
-        "summary": "List the messages pinned at the top of a joined group, read live from WeChat. Nothing is saved.",
+        "summary": "List the messages pinned at the top of a joined group, read live from WeChat.",
         "tags": [
           "groups"
         ],
@@ -18829,7 +18846,7 @@
             ]
           }
         ],
-        "summary": "Pin a saved text message at the top of a joined group for every member, and return the pin. A message that is already pinned is returned as it is, so no Idempotency-Key is needed; after `group_pin_uncertain`, send the request again.",
+        "summary": "Pin a saved message at the top of a joined group for every member, and return the pin. A message that is already pinned is returned as it is, so no Idempotency-Key is needed; after `group_pin_uncertain`, send the request again. A group holds five pins: a sixth is refused with `group_pin_limit_reached`, which names the earliest pin, unless `replaceEarliest` is true. WeChat decides who may change pins, and its refusal is `group_pin_rejected`.",
         "tags": [
           "groups"
         ],

@@ -1,6 +1,7 @@
 import type {
   GroupPin,
   GroupPinList,
+  GroupPinRequest,
   NativeGroup,
   NativeGroupCreateRequest,
   NativeGroupMember,
@@ -123,11 +124,14 @@ export class NativeGroupMethods extends NativeDaemonMethods {
     return this.request(`v1/accounts/${id(accountId)}/groups/${id(groupId)}/pins`, { signal });
   }
   /**
-   * Pin a saved text message for every member of the group. A message that is already pinned is returned
-   * as it is, so after an uncertain result, send it again.
+   * Pin a saved message for every member of the group. A message that is already pinned is returned as it
+   * is, so after an uncertain result, send it again. A group holds five pins: a sixth fails with
+   * `group_pin_limit_reached`, whose error has the earliest `pin`, unless `replaceEarliest` is true.
    */
-  pinGroupMessage(accountId: string, groupId: string, messageId: string, signal?: AbortSignal): Promise<GroupPin> {
-    return this.request(`v1/accounts/${id(accountId)}/groups/${id(groupId)}/pins`, { method: "POST", body: JSON.stringify({ messageId }), signal });
+  pinGroupMessage(accountId: string, groupId: string, messageId: string, options: { replaceEarliest?: boolean; signal?: AbortSignal } = {}): Promise<GroupPin> {
+    const { replaceEarliest, signal } = options;
+    const body: GroupPinRequest = replaceEarliest === undefined ? { messageId } : { messageId, replaceEarliest };
+    return this.request(`v1/accounts/${id(accountId)}/groups/${id(groupId)}/pins`, { method: "POST", body: JSON.stringify(body), signal });
   }
   /** Remove a pin for every member of the group. `pinId` is the pin's `id` in the list. */
   unpinGroupMessage(accountId: string, groupId: string, pinId: number, signal?: AbortSignal): Promise<GroupPin> {

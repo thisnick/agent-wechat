@@ -6,15 +6,17 @@ use ts_rs::TS;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupPin {
-    /// Pin ID: the pin's number in this group. Use it to remove the pin.
-    pub id: i32,
+    /// Pin ID: the pin's number in this group. A later pin has a higher number. Use it to remove
+    /// the pin.
+    pub id: u32,
     /// ID of the pinned message on this daemon. Null when the daemon has no copy it can
     /// read, for example because the message was sent before the account joined.
     pub message_id: Option<String>,
     /// The pinned message's WeChat server ID, an unsigned 64-bit number written in decimal.
     pub server_id: String,
-    /// The pinned message's WeChat type; 1 is text.
-    pub message_type: i32,
+    /// The pinned message's WeChat type; 1 is text and 49 is every application message, such as a
+    /// link or a file.
+    pub message_type: u32,
     /// The text WeChat shows for the pin.
     pub summary: String,
     /// ID of the member who sent the message. Null when WeChat doesn't name them.
@@ -35,6 +37,28 @@ pub struct GroupPinList {
 #[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GroupPinRequest {
-    /// ID of a text message in this group's saved history.
+    /// ID of a message in this group's saved history.
     pub message_id: String,
+    /// A group holds at most five pins. When true, a message pinned in a full group replaces the
+    /// earliest pin. When false or omitted, that is refused with `group_pin_limit_reached`, whose
+    /// `pin` is the one that would be replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub replace_earliest: Option<bool>,
 }
+
+/// The group already holds five pins, so pinning another message would replace
+/// the earliest one, which the request didn't allow.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupPinLimit {
+    /// The pin that would be replaced.
+    pub earliest: GroupPin,
+}
+
+impl std::fmt::Display for GroupPinLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        wechat_error::codes::GROUP_PIN_LIMIT_REACHED.fmt(f)
+    }
+}
+
+impl std::error::Error for GroupPinLimit {}

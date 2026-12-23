@@ -1,5 +1,6 @@
 //! Messages pinned in a joined group. WeChat keeps the list, so each call reads
-//! it live and nothing is stored here.
+//! it live. Like the official client, it then saves the list in the profile's
+//! record of the group, and nowhere else.
 //!
 //! A change reads the list first and sends nothing when the group already is as
 //! asked, sends its request once, and then reads the list again: the list, not
@@ -7,8 +8,13 @@
 //! therefore safe, also after a lost reply.
 use super::live::LiveGroup;
 use super::*;
-use crate::{downloads::MSG_TYPE_TEXT, GroupPin, GroupPinList};
+use crate::peer_classification::PeerBusinessKind;
+use crate::{GroupPin, GroupPinLimit, GroupPinList, GroupPinRequest};
 use wechat_protocol::{GroupPinChange, ServiceRejected};
+
+/// How many messages a group can have pinned. WeChat makes room for one more
+/// by removing the earliest pin.
+const MAX_PINS: usize = 5;
 
 impl Core {
     /// The messages pinned in a group this account has joined.
@@ -26,26 +32,38 @@ impl Core {
         .await
     }
 
-    /// Pin a stored text message, or return its pin when it already has one.
+    /// Pin a stored message, or return its pin when it already has one. In a
+    /// full group this replaces the earliest pin, which the caller must allow.
     pub(crate) async fn pin_group_message(
         self: &Arc<Self>,
         account: &str,
         group: &str,
-        message_id: &str,
+        request: &GroupPinRequest,
     ) -> Result<GroupPin> {
         let changing = self.lock_operation(account, "group_pins").await?;
-        let message_id = message_id.to_owned();
+        let message_id = request.message_id.clone();
+        let replace_earliest = request.replace_earliest.unwrap_or_default();
         self.live_group(account, group, "group_pins", move |live| {
             let _changing = changing;
             let change = live.pin_of_message(&message_id)?;
             let listed = |pins: Vec<wechat_protocol::GroupPin>| {
                 pins.into_iter()
-                    .find(|pin| pin.server_id == change.server_id)
+                    .find(|pin| pin.server_id == change.server_id())
             };
-            let pin = match listed(live.pins()?) {
-                Some(pin) => pin,
-                None => live.change(&change, listed)?,
-            };
+            let pins = live.pins()?;
+            let earliest = (pins.len() >= MAX_PINS)
+                .then(|| pins.iter().min_by_key(|pin| pin.id).cloned())
+                .flatten();
+            if let Some(pin) = listed(pins) {
+                return Ok(live.payload(&pin));
+            }
+            if let Some(earliest) = earliest.filter(|_| !replace_earliest) {
+                return Err(GroupPinLimit {
+                    earliest: live.payload(&earliest),
+                }
+                .into());
+            }
+            let pin = live.change(&change, listed)?;
             Ok(live.payload(&pin))
         })
         .await
@@ -56,7 +74,7 @@ impl Core {
         self: &Arc<Self>,
         account: &str,
         group: &str,
-        pin_id: i32,
+        pin_id: u32,
     ) -> Result<GroupPin> {
         let changing = self.lock_operation(account, "group_pins").await?;
         self.live_group(account, group, "group_pins", move |live| {
@@ -66,11 +84,10 @@ impl Core {
                 .into_iter()
                 .find(|pin| pin.id == pin_id)
                 .context(codes::GROUP_PIN_NOT_FOUND)?;
-            let created_at = live
-                .stored_message(pin.server_id)
-                .and_then(|message| u32::try_from(message.create_time).ok())
-                .unwrap_or_default();
-            live.change(&GroupPinChange::unpin(&pin, created_at), |pins| {
+            let unpin = GroupPinChange::Unpin {
+                server_id: pin.server_id,
+            };
+            live.change(&unpin, |pins| {
                 pins.iter()
                     .all(|listed| listed.server_id != pin.server_id)
                     .then_some(())
@@ -84,13 +101,30 @@ impl Core {
 impl LiveGroup {
     fn pins(&mut self) -> Result<Vec<wechat_protocol::GroupPin>> {
         let raw = self.request(|upstream, state, group| upstream.group_detail_raw(state, group))?;
-        wechat_protocol::decode_group_pins(&raw).map_err(|error| {
+        let pins = wechat_protocol::decode_group_pins(&raw).map_err(|error| {
             if authentication_required(&error) {
                 error
             } else {
                 error.context(codes::GROUP_PINS_UNAVAILABLE)
             }
-        })
+        })?;
+        self.save_details(&raw);
+        Ok(pins)
+    }
+
+    /// Save the details the pins came with in the profile. The pins are known
+    /// either way, so a failure is only logged and the next read saves them.
+    ///
+    /// This leaves the group's revision alone: a changed one would make a group
+    /// change or refresh that is under way drop its own result.
+    fn save_details(&self, raw: &[u8]) {
+        let intent = format!("group-pins:{}", uuid::Uuid::new_v4());
+        let saved = self
+            .core
+            .project_group_detail(&self.account, &self.group, raw, 0, &intent);
+        if let Err(error) = saved {
+            eprintln!("[wechat-groups] a group's pinned messages were not saved: {error:#}");
+        }
     }
 
     /// Send one change, then read the list once for `applied` to find its
@@ -127,9 +161,7 @@ impl LiveGroup {
         })
     }
 
-    /// The request that pins a stored message of this group. Only text is
-    /// supported: how WeChat words the summary of other messages, which every
-    /// member sees, is not established.
+    /// The request that pins a stored message of this group.
     fn pin_of_message(&self, message_id: &str) -> Result<GroupPinChange> {
         let id = crate::source_message_id(message_id).context(codes::MESSAGE_NOT_FOUND)?;
         // The message table is named after its chat.
@@ -167,33 +199,23 @@ impl LiveGroup {
             )?,
             codes::MESSAGE_RECALLED
         );
-        ensure!(
-            message.message_type == MSG_TYPE_TEXT,
-            codes::GROUP_PIN_UNSUPPORTED_MESSAGE
-        );
         let sender = match message.outgoing {
             Some(true) => Some(own.as_str()),
-            _ => message.sender.as_deref(),
+            _ => message.sender.as_deref().filter(|id| !id.is_empty()),
         }
         .context(codes::GROUP_PIN_UNSUPPORTED_MESSAGE)?;
-        let content = message.content.text.as_deref().unwrap_or_default();
-        let text = if message.outgoing == Some(true) {
-            content
-        } else {
-            crate::message_summary::strip_group_sender_prefix(
-                Some(&self.group),
-                Some(sender),
-                content,
-            )
-        };
-        ensure!(!text.is_empty(), codes::GROUP_PIN_UNSUPPORTED_MESSAGE);
-        Ok(GroupPinChange::pin(
+        let summary = crate::group_pin_summary::pin_summary(&message, Some(&own), |id| {
+            let metadata = reader.peer_metadata(&[id.to_owned()]).unwrap_or_default();
+            crate::peer_classification::peer_classification(id, metadata.get(id)).business_kind
+                == Some(PeerBusinessKind::ServiceAccount)
+        })
+        .context(codes::GROUP_PIN_UNSUPPORTED_MESSAGE)?;
+        Ok(GroupPinChange::Pin {
             server_id,
-            i32::try_from(message.message_type)?,
-            text.to_owned(),
-            sender.to_owned(),
-            u32::try_from(message.create_time)?,
-        ))
+            message_type: u32::try_from(message.message_type)?,
+            summary,
+            sender: sender.to_owned(),
+        })
     }
 
     /// This account's copy of a pinned message. The pin stands on its own, so

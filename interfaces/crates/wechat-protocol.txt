@@ -205,7 +205,7 @@ enum wechat_protocol::AccountInterrupted | #[non_exhaustive] enum | Why the acco
 enum wechat_protocol::AccountLifecycle | enum | MISSING DOC
 enum wechat_protocol::ContactMark | enum | A contact setting kept as one `contact.flag` bit.
 enum wechat_protocol::GroupMutation | enum | MISSING DOC
-enum wechat_protocol::GroupPinAction | enum | Whether a request pins the message or removes its pin.
+enum wechat_protocol::GroupPinChange | #[non_exhaustive] enum | One pin or unpin request.
 enum wechat_protocol::LoginStatus | enum | MISSING DOC
 enum wechat_protocol::Service | #[non_exhaustive] enum | The response boundary that reported a non-zero service code.
 enum wechat_protocol::calls::audio_packet::LiveMediaError | #[non_exhaustive] enum | Why a `Live96` call failed, for the causes that callers handle differently.
@@ -447,18 +447,17 @@ field wechat_protocol::GroupMutationReply::name_initials | core::option::Option<
 field wechat_protocol::GroupMutationReply::name_pinyin | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_protocol::GroupMutationReply::service_code | i32 | MISSING DOC
 field wechat_protocol::GroupMutationReply::uncertain | bool | MISSING DOC
-field wechat_protocol::GroupPin::id | i32 | The pin's own number in the group.
-field wechat_protocol::GroupPin::message_type | i32 | The pinned message's WeChat type; 1 is text.
+field wechat_protocol::GroupPin::id | u32 | The pin's own number in the group. A later pin has a higher number.
+field wechat_protocol::GroupPin::message_type | u32 | The pinned message's WeChat type without an app subtype: 1 is text and 49 is every application message.
 field wechat_protocol::GroupPin::pinned_by | alloc::string::String | Username of the member who pinned the message.
 field wechat_protocol::GroupPin::sender | alloc::string::String | Username of the member who sent the message.
 field wechat_protocol::GroupPin::server_id | u64 | Server ID of the pinned message.
 field wechat_protocol::GroupPin::summary | alloc::string::String | The text WeChat shows for the pin.
-field wechat_protocol::GroupPinChange::action | wechat_protocol::client::group_detail::group_pins::GroupPinAction | Pin or unpin.
-field wechat_protocol::GroupPinChange::created_at | u32 | When the message was sent, in Unix seconds; 0 when it is not known.
-field wechat_protocol::GroupPinChange::message_type | i32 | The message's WeChat type; 1 is text.
-field wechat_protocol::GroupPinChange::sender | alloc::string::String | Username of the member who sent the message.
-field wechat_protocol::GroupPinChange::server_id | u64 | Server ID of the message.
-field wechat_protocol::GroupPinChange::summary | alloc::string::String | The text to show for the pin.
+field wechat_protocol::GroupPinChange::Pin::message_type | u32 | The message's WeChat type without an app subtype; 49 for every application message.
+field wechat_protocol::GroupPinChange::Pin::sender | alloc::string::String | Username of the member who sent the message.
+field wechat_protocol::GroupPinChange::Pin::server_id | u64 | Server ID of the message.
+field wechat_protocol::GroupPinChange::Pin::summary | alloc::string::String | The text to show for the pin.
+field wechat_protocol::GroupPinChange::Unpin::server_id | u64 | Server ID of the message.
 field wechat_protocol::GroupQrCode::image | alloc::vec::Vec<u8> | The finished image (response field 2). Empty when WeChat sent only `url`.
 field wechat_protocol::GroupQrCode::url | core::option::Option<alloc::string::String> | The text the code holds (response field 9), when WeChat sent it.
 field wechat_protocol::GroupRpc::body | alloc::vec::Vec<u8> | MISSING DOC
@@ -2361,8 +2360,7 @@ fn wechat_protocol::DeviceProfile::generate | fn(device_type: alloc::string::Str
 fn wechat_protocol::DeviceProfile::validate | fn(&self) -> anyhow::Result<()> | MISSING DOC
 fn wechat_protocol::GroupMutation::target | fn(&self) -> core::option::Option<&str> | MISSING DOC
 fn wechat_protocol::GroupMutation::validate | fn(&self, own: &str) -> anyhow::Result<()> | MISSING DOC
-fn wechat_protocol::GroupPinChange::pin | fn(server_id: u64, message_type: i32, summary: alloc::string::String, sender: alloc::string::String, created_at: u32) -> Self | Pin a message.
-fn wechat_protocol::GroupPinChange::unpin | fn(pin: &wechat_protocol::client::group_detail::group_pins::GroupPin, created_at: u32) -> Self | Remove a listed pin. `created_at` is the message's own time, or 0 when it is not known: the list does not carry it.
+fn wechat_protocol::GroupPinChange::server_id | fn(&self) -> u64 | Server ID of the message to pin or unpin.
 fn wechat_protocol::Heartbeat::requests_message_sync | fn(&self) -> bool | Whether this heartbeat's selector asks for message work: bit 1, 2 or 4.
 fn wechat_protocol::Heartbeat::requests_moments_sync | fn(&self) -> bool | Whether this heartbeat's selector has the Moments sync bit, [`SYNC_SELECTOR`], as the official client's periodic check reads it.
 fn wechat_protocol::LoginAttempt::lan_login_state | fn(&self) -> core::option::Option<&'static str> | MISSING DOC
@@ -2843,7 +2841,8 @@ fn wechat_protocol::decode_group_inventory | fn(raw: &[u8]) -> anyhow::Result<we
 fn wechat_protocol::decode_group_member_pinyin | fn(rpc: &wechat_protocol::client::group_mutation::GroupRpc, raw: &[u8], requested: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::client::group_mutation::GroupMemberPinyin>> | Decode server-supplied nickname pinyin (`MemberResp` fields 4 and 5) from an accepted `CreateChatRoom` (CGI 119) or `AddChatRoomMember` (CGI 120) reply. Returns an empty list for other group RPCs or non-zero service codes.
 fn wechat_protocol::decode_group_mutation | fn(rpc: &wechat_protocol::client::group_mutation::GroupRpc, raw: &[u8], requested: &[alloc::string::String]) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupMutationReply> | MISSING DOC
 fn wechat_protocol::decode_group_pin_change | fn(raw: &[u8]) -> anyhow::Result<()> | Check a CGI 11965 reply. A refusal is a [`ServiceRejected`]. The reply's only other field is the pin's number, which the group's list also gives.
-fn wechat_protocol::decode_group_pins | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::client::group_detail::group_pins::GroupPin>> | Read the pinned messages from a group's details (CGI 223), in the order WeChat lists them. The list is a length-prefixed buffer in field 14, absent or empty when nothing is pinned.
+fn wechat_protocol::decode_group_pin_list | fn(list: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::client::group_detail::group_pins::GroupPin>> | Read an encoded pin list, from [`group_pin_list`] or from the copy the Linux client keeps in its profile.
+fn wechat_protocol::decode_group_pins | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::client::group_detail::group_pins::GroupPin>> | Read the pinned messages from a group's details (CGI 223), in the order WeChat lists them.
 fn wechat_protocol::decode_group_qr_code | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::client::group_detail::GroupQrCode> | Decode a CGI 168 reply. Linux reads only fields 2 (image) and 9 (URL) besides the base response; a reply with neither is an error.
 fn wechat_protocol::favorites::FavoriteAddReply::applied | fn(&self) -> bool | True when the server added the favorite.
 fn wechat_protocol::favorites::FavoriteChangeResult::applied | fn(&self) -> bool | True when the server made the change for this id.
@@ -2943,7 +2942,8 @@ fn wechat_protocol::group_contact_request | fn(record: &wechat_protocol::wire::C
 fn wechat_protocol::group_detail_request | fn(state: &wechat_protocol::client::AccountState, group: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::group_inventory_request | fn(state: &wechat_protocol::client::AccountState, cursor: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::group_mutation_requests | fn(state: &wechat_protocol::client::AccountState, action: &wechat_protocol::client::group_mutation::GroupMutation, minimized: bool) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::client::group_mutation::GroupRpc>> | Steps are separate requests. An uncertain step must stop the entire flow. A known cleanup rejection can be retained while a later quit is attempted.
-fn wechat_protocol::group_pin_change_request | fn(state: &wechat_protocol::client::AccountState, group: &str, change: &wechat_protocol::client::group_detail::group_pins::GroupPinChange) -> anyhow::Result<alloc::vec::Vec<u8>> | Build the CGI 11965 (`chatroomtopmsg`) request that pins or unpins a message.
+fn wechat_protocol::group_pin_change_request | fn(state: &wechat_protocol::client::AccountState, group: &str, change: &wechat_protocol::client::group_detail::group_pins::GroupPinChange) -> anyhow::Result<alloc::vec::Vec<u8>> | Build the CGI 11965 (`chatroomtopmsg`) request that pins or unpins a message, with the fields the Linux client sends. An unpin names only the message: its type is 0, and its summary and sender are present and empty.
+fn wechat_protocol::group_pin_list | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | The pin list in a group's details (CGI 223) as WeChat encoded it, for [`decode_group_pin_list`]. It is a length-prefixed buffer in field 14, absent or empty when nothing is pinned.
 fn wechat_protocol::group_qr_code_request | fn(state: &wechat_protocol::client::AccountState, group: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Build the CGI 168 (`getqrcode`) request the Linux Group Info dialog sends for a group's invite code: the group as an `SKBuiltinString` in field 2, the constant 994 in field 3 and an explicit 0 in field 4.
 fn wechat_protocol::is_retryable_login_poll_error | fn(error: &anyhow::Error) -> bool | Polling an issued login challenge is repeatable. This does not authorize retrying QR creation, credential exchange, sends or rejected authentication.
 fn wechat_protocol::is_session_rejected | fn(error: &anyhow::Error) -> bool | True when the error shows that the service no longer accepts the account's session: a [`ServiceRejected`] for which [`ServiceRejected::is_session_rejected`] holds, or an [`OpenImServiceError`](crate::OpenImServiceError) with the same code.
@@ -3399,7 +3399,6 @@ impl core::clone::Clone for wechat_protocol::GroupMetadataPage | impl | -
 impl core::clone::Clone for wechat_protocol::GroupMutation | impl | -
 impl core::clone::Clone for wechat_protocol::GroupMutationReply | impl | -
 impl core::clone::Clone for wechat_protocol::GroupPin | impl | -
-impl core::clone::Clone for wechat_protocol::GroupPinAction | impl | -
 impl core::clone::Clone for wechat_protocol::GroupPinChange | impl | -
 impl core::clone::Clone for wechat_protocol::GroupQrCode | impl | -
 impl core::clone::Clone for wechat_protocol::GroupRpc | impl | -
@@ -3758,7 +3757,6 @@ impl core::cmp::Eq for wechat_protocol::GroupMemberPinyin | impl | -
 impl core::cmp::Eq for wechat_protocol::GroupMemberResult | impl | -
 impl core::cmp::Eq for wechat_protocol::GroupMutation | impl | -
 impl core::cmp::Eq for wechat_protocol::GroupPin | impl | -
-impl core::cmp::Eq for wechat_protocol::GroupPinAction | impl | -
 impl core::cmp::Eq for wechat_protocol::GroupPinChange | impl | -
 impl core::cmp::Eq for wechat_protocol::GroupQrCode | impl | -
 impl core::cmp::Eq for wechat_protocol::LoginStatus | impl | -
@@ -4027,7 +4025,6 @@ impl core::cmp::PartialEq for wechat_protocol::GroupMemberPinyin | impl | -
 impl core::cmp::PartialEq for wechat_protocol::GroupMemberResult | impl | -
 impl core::cmp::PartialEq for wechat_protocol::GroupMutation | impl | -
 impl core::cmp::PartialEq for wechat_protocol::GroupPin | impl | -
-impl core::cmp::PartialEq for wechat_protocol::GroupPinAction | impl | -
 impl core::cmp::PartialEq for wechat_protocol::GroupPinChange | impl | -
 impl core::cmp::PartialEq for wechat_protocol::GroupQrCode | impl | -
 impl core::cmp::PartialEq for wechat_protocol::LoginStatus | impl | -
@@ -4412,7 +4409,6 @@ impl core::fmt::Debug for wechat_protocol::ContactRequestReply | impl | -
 impl core::fmt::Debug for wechat_protocol::DeviceProfile | impl | -
 impl core::fmt::Debug for wechat_protocol::GroupMemberPinyin | impl | -
 impl core::fmt::Debug for wechat_protocol::GroupPin | impl | -
-impl core::fmt::Debug for wechat_protocol::GroupPinAction | impl | -
 impl core::fmt::Debug for wechat_protocol::GroupPinChange | impl | -
 impl core::fmt::Debug for wechat_protocol::GroupQrCode | impl | -
 impl core::fmt::Debug for wechat_protocol::Heartbeat | impl | -
@@ -4737,7 +4733,6 @@ impl core::marker::Copy for wechat_protocol::AccountLifecycle | impl | -
 impl core::marker::Copy for wechat_protocol::CdnHttpStatus | impl | -
 impl core::marker::Copy for wechat_protocol::ContactMark | impl | -
 impl core::marker::Copy for wechat_protocol::ContactPrivacySettings | impl | -
-impl core::marker::Copy for wechat_protocol::GroupPinAction | impl | -
 impl core::marker::Copy for wechat_protocol::LoginStatus | impl | -
 impl core::marker::Copy for wechat_protocol::OpenImServiceError | impl | -
 impl core::marker::Copy for wechat_protocol::Service | impl | -
@@ -4844,7 +4839,6 @@ impl core::marker::StructuralPartialEq for wechat_protocol::GroupMemberPinyin | 
 impl core::marker::StructuralPartialEq for wechat_protocol::GroupMemberResult | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::GroupMutation | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::GroupPin | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::GroupPinAction | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::GroupPinChange | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::GroupQrCode | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::LoginStatus | impl | -
@@ -5150,7 +5144,6 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::GroupMemberResult | i
 impl serde_core::de::Deserialize<'de> for wechat_protocol::GroupMetadataPage | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::GroupMutation | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::GroupMutationReply | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::GroupPinAction | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::GroupPinChange | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::GroupRpc | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::Heartbeat | impl<'de> | -
@@ -5341,7 +5334,6 @@ impl serde_core::ser::Serialize for wechat_protocol::GroupMemberResult | impl | 
 impl serde_core::ser::Serialize for wechat_protocol::GroupMetadataPage | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::GroupMutation | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::GroupMutationReply | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::GroupPinAction | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::GroupPinChange | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::GroupRpc | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::Heartbeat | impl | -
@@ -5602,7 +5594,6 @@ struct wechat_protocol::GroupMemberResult | struct { public fields } | MISSING D
 struct wechat_protocol::GroupMetadataPage | struct { public fields } | MISSING DOC
 struct wechat_protocol::GroupMutationReply | struct { public fields } | MISSING DOC
 struct wechat_protocol::GroupPin | #[non_exhaustive] struct { public fields } | One message pinned in a group, as the group's details list it.
-struct wechat_protocol::GroupPinChange | #[non_exhaustive] struct { public fields } | One pin or unpin request: the action and the message it is about.
 struct wechat_protocol::GroupQrCode | #[non_exhaustive] struct { public fields } | A group's invite QR code as WeChat returned it. Linux shows `image` when it has bytes and otherwise draws a code from `url`; it stores neither.
 struct wechat_protocol::GroupRpc | struct { public fields } | MISSING DOC
 struct wechat_protocol::Heartbeat | struct { public fields } | MISSING DOC
@@ -5976,8 +5967,8 @@ variant wechat_protocol::GroupMutation::RemoveMembers | { public fields } | MISS
 variant wechat_protocol::GroupMutation::Rename | { public fields } | MISSING DOC
 variant wechat_protocol::GroupMutation::SaveToContacts | { public fields } | Show or hide a joined group under Contacts → Groups. Membership is unchanged either way.
 variant wechat_protocol::GroupMutation::SetAnnouncement | { public fields } | Publish a text-only announcement, as the Linux editor's publisher sends it without attachments. Built with [`group_announcement_request`].
-variant wechat_protocol::GroupPinAction::Pin | - | Pin the message for every member.
-variant wechat_protocol::GroupPinAction::Unpin | - | Remove the message's pin for every member.
+variant wechat_protocol::GroupPinChange::Pin | { public fields } | Pin a message for every member. In a group with five pins, WeChat removes the earliest one.
+variant wechat_protocol::GroupPinChange::Unpin | { public fields } | Remove a message's pin for every member.
 variant wechat_protocol::LoginStatus::Approved | - | MISSING DOC
 variant wechat_protocol::LoginStatus::Cancelled | - | MISSING DOC
 variant wechat_protocol::LoginStatus::Completed | - | MISSING DOC

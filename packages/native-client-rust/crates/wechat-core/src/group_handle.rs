@@ -96,21 +96,27 @@ impl GroupAccount {
     pub async fn qr_code(&self, id: &str) -> Result<crate::GroupQrImage> {
         self.core.group_qr_code(&self.account, id).await
     }
-    /// The messages pinned in a joined group, read live from WeChat. Nothing is
-    /// saved.
+    /// The messages pinned in a joined group, read live from WeChat and saved
+    /// in the profile.
     pub async fn pins(&self, id: &str) -> Result<crate::GroupPinList> {
         self.core.group_pins(&self.account, id).await
     }
-    /// Pin a stored text message for every member of its group, and return its
-    /// pin. A message that is already pinned is returned without a request.
-    pub async fn pin_message(&self, id: &str, message_id: &str) -> Result<crate::GroupPin> {
+    /// Pin a stored message for every member of its group, and return its pin.
+    /// A message that is already pinned is returned without a request, and a
+    /// full group is a [`crate::GroupPinLimit`] unless `request` allows
+    /// replacing its earliest pin.
+    pub async fn pin_message(
+        &self,
+        id: &str,
+        request: &crate::GroupPinRequest,
+    ) -> Result<crate::GroupPin> {
         self.core
-            .pin_group_message(&self.account, id, message_id)
+            .pin_group_message(&self.account, id, request)
             .await
     }
     /// Remove a pin, named by its ID in the list, for every member of the
     /// group, and return the pin that was removed.
-    pub async fn unpin_message(&self, id: &str, pin_id: i32) -> Result<crate::GroupPin> {
+    pub async fn unpin_message(&self, id: &str, pin_id: u32) -> Result<crate::GroupPin> {
         self.core
             .unpin_group_message(&self.account, id, pin_id)
             .await

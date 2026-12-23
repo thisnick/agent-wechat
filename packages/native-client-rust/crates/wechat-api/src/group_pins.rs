@@ -1,5 +1,6 @@
 //! Messages pinned at the top of a group for every member. WeChat keeps the
-//! list, so each request reads it live and nothing is saved.
+//! list, so each request reads it live; like the official client, the daemon also
+//! saves it in the profile.
 //!
 //! Pinning and unpinning take no `Idempotency-Key`: the daemon reads the list
 //! first and sends nothing when the message already is as asked, so repeating
@@ -32,7 +33,7 @@ pub(crate) const ROUTES: &[Route] = &[
         response: Body::Type("GroupPinList"),
         status: 200,
         sdk: &[("response", "GroupPinList")],
-        summary: "List the messages pinned at the top of a joined group, read live from WeChat. Nothing is saved.",
+        summary: "List the messages pinned at the top of a joined group, read live from WeChat.",
     },
     Route {
         method: "POST",
@@ -46,7 +47,7 @@ pub(crate) const ROUTES: &[Route] = &[
         response: Body::Type("GroupPin"),
         status: 200,
         sdk: &[("request", "GroupPinRequest"), ("response", "GroupPin")],
-        summary: "Pin a saved text message at the top of a joined group for every member, and return the pin. A message that is already pinned is returned as it is, so no Idempotency-Key is needed; after `group_pin_uncertain`, send the request again.",
+        summary: "Pin a saved message at the top of a joined group for every member, and return the pin. A message that is already pinned is returned as it is, so no Idempotency-Key is needed; after `group_pin_uncertain`, send the request again. A group holds five pins: a sixth is refused with `group_pin_limit_reached`, which names the earliest pin, unless `replaceEarliest` is true. WeChat decides who may change pins, and its refusal is `group_pin_rejected`.",
     },
     Route {
         method: "DELETE",
@@ -81,7 +82,7 @@ async fn add(
 ) -> ApiResult<Json<wechat_core::GroupPin>> {
     c.require(Some(&a), "admin")?;
     let groups = app.core.groups(&a);
-    Ok(Json(groups.pin_message(&id, &input.message_id).await?))
+    Ok(Json(groups.pin_message(&id, &input).await?))
 }
 
 async fn remove(
@@ -90,7 +91,7 @@ async fn remove(
     Path((a, id, pin)): Path<(String, String, String)>,
 ) -> ApiResult<Json<wechat_core::GroupPin>> {
     c.require(Some(&a), "admin")?;
-    let pin: i32 = pin
+    let pin: u32 = pin
         .parse()
         .map_err(|_| anyhow::Error::from(codes::GROUP_PIN_ID_INVALID))?;
     Ok(Json(app.core.groups(&a).unpin_message(&id, pin).await?))

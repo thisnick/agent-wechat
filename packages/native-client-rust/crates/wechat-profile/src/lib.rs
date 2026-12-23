@@ -51,6 +51,8 @@ mod favorites;
 pub use favorites::*;
 mod file_uploads;
 pub use file_uploads::*;
+mod group_detail_record;
+pub use group_detail_record::*;
 mod images;
 mod initialize;
 mod keys;

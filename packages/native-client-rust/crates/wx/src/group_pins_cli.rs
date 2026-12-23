@@ -8,13 +8,16 @@ pub(crate) enum GroupPinCommand {
         /// Group ID from wx groups list.
         id: String,
     },
-    /// Pin a text message for every member of the group. A message that is already pinned is
-    /// returned as it is, so running this again is safe.
+    /// Pin a message for every member of the group. A message that is already pinned is returned
+    /// as it is, so running this again is safe. A group holds five pins.
     Add {
         /// Group ID from wx groups list.
         id: String,
-        /// ID of a saved text message in the group, from wx messages list.
+        /// ID of a saved message in the group, from wx messages list.
         message_id: String,
+        /// When the group already has five pins, replace the earliest one instead of refusing.
+        #[arg(long)]
+        replace_earliest: bool,
     },
     /// Remove a pin for every member of the group. A pin that is already gone is reported as
     /// `group_pin_not_found`.
@@ -22,8 +25,7 @@ pub(crate) enum GroupPinCommand {
         /// Group ID from wx groups list.
         id: String,
         /// Pin ID from wx groups pins list.
-        #[arg(allow_negative_numbers = true)]
-        pin_id: i32,
+        pin_id: u32,
     },
 }
 
@@ -34,10 +36,14 @@ pub(crate) async fn pins(r: &Remote, command: GroupPinCommand) -> Result<Value> 
             format!("groups/{}/pins", encode(&id)),
             None,
         ),
-        GroupPinCommand::Add { id, message_id } => (
+        GroupPinCommand::Add {
+            id,
+            message_id,
+            replace_earliest,
+        } => (
             reqwest::Method::POST,
             format!("groups/{}/pins", encode(&id)),
-            Some(json!({"messageId":message_id})),
+            Some(json!({"messageId":message_id,"replaceEarliest":replace_earliest})),
         ),
         GroupPinCommand::Remove { id, pin_id } => (
             reqwest::Method::DELETE,
@@ -73,7 +79,14 @@ mod tests {
         ));
         assert!(matches!(
             parse(&["add", "g@chatroom", "msg_1"]).unwrap(),
-            GroupPinCommand::Add { message_id, .. } if message_id == "msg_1"
+            GroupPinCommand::Add { message_id, replace_earliest: false, .. } if message_id == "msg_1"
+        ));
+        assert!(matches!(
+            parse(&["add", "g@chatroom", "msg_1", "--replace-earliest"]).unwrap(),
+            GroupPinCommand::Add {
+                replace_earliest: true,
+                ..
+            }
         ));
         assert!(matches!(
             parse(&["remove", "g@chatroom", "4"]).unwrap(),

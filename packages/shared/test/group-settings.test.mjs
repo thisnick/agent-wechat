@@ -45,12 +45,27 @@ test("group pins are read, added by message and removed by pin ID without a key"
   });
   await client.groupPins("a", "room@chatroom");
   await client.pinGroupMessage("a", "room@chatroom", "msg_1");
+  await client.pinGroupMessage("a", "room@chatroom", "msg_1", { replaceEarliest: true });
   await client.unpinGroupMessage("a", "room@chatroom", 4);
   assert.throws(() => client.unpinGroupMessage("a", "room@chatroom", "msg_1"), /integer/);
   const path = "/v1/accounts/a/groups/room%40chatroom/pins";
   assert.deepEqual(calls, [
     ["GET", path, null, undefined],
     ["POST", path, null, { messageId: "msg_1" }],
+    ["POST", path, null, { messageId: "msg_1", replaceEarliest: true }],
     ["DELETE", `${path}/4`, null, undefined],
   ]);
+});
+
+test("a full group's error has the pin another one would replace", async () => {
+  const pin = { id: 4, messageId: null, serverId: "900", messageType: 1, summary: "hello", senderId: null, pinnedById: "ada" };
+  const client = new NativeWeChatClient({
+    ...options,
+    fetch: async () => Response.json({ error: { code: "group_pin_limit_reached", pin } }, { status: 409 }),
+  });
+  await assert.rejects(client.pinGroupMessage("a", "room@chatroom", "msg_1"), (error) => {
+    assert.equal(error.code, "group_pin_limit_reached");
+    assert.deepEqual(error.pin, pin);
+    return true;
+  });
 });

@@ -135,6 +135,7 @@ codes! {
     GROUP_NOTE_UNAVAILABLE = "group_note_unavailable",
     GROUP_OPERATION_IDENTITY_CONFLICT = "group_operation_identity_conflict",
     GROUP_PIN_ID_INVALID = "group_pin_id_invalid",
+    GROUP_PIN_LIMIT_REACHED = "group_pin_limit_reached",
     GROUP_PIN_NOT_FOUND = "group_pin_not_found",
     GROUP_PIN_REJECTED = "group_pin_rejected",
     GROUP_PIN_UNCERTAIN = "group_pin_uncertain",

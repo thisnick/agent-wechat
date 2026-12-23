@@ -519,6 +519,7 @@ fn stored_session_summary(msg: &wechat_profile::Message, own: Option<&str>) -> S
         SYSTEM_TYPE_MIN => crate::profile::plain_system_notice(content)
             .map(str::to_owned)
             .or_else(|| crate::payments::stored_notice(content))
+            .or_else(|| crate::group_pin_notices::stored_notice(content, own))
             .unwrap_or_default(),
         kind if CONTACT_CARD_TYPES.contains(&kind) => {
             crate::contact_cards::session_summary_for_card(

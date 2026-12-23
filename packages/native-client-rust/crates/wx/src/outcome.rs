@@ -52,6 +52,9 @@ struct DaemonErrorBody {
     reason: Option<Value>,
     #[serde(default)]
     upstream_status: Option<Value>,
+    /// The pin that `group_pin_limit_reached` is about.
+    #[serde(default)]
+    pin: Option<Value>,
 }
 
 fn safe_error_token(value: Option<&Value>) -> Option<String> {
@@ -124,6 +127,10 @@ pub fn daemon_failure(status: reqwest::StatusCode, body: &Value) -> anyhow::Erro
         }
         (None, None) => format!("daemon request failed ({status}): {code}"),
     };
+    let message = match parsed.as_ref().and_then(|err| err.pin.as_ref()) {
+        Some(pin) => format!("{message}: {}", full_group(pin)),
+        None => message,
+    };
     Error {
         exit,
         code,
@@ -134,6 +141,22 @@ pub fn daemon_failure(status: reqwest::StatusCode, body: &Value) -> anyhow::Erro
         next: Vec::new(),
     }
     .into()
+}
+
+/// Which pin a full group would lose, on one line.
+fn full_group(pin: &Value) -> String {
+    let summary: String = pin["summary"]
+        .as_str()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(80)
+        .collect();
+    let id = pin["id"].as_u64().unwrap_or_default();
+    format!("the group has five pins, and another would replace pin {id} ({summary}). Run it again with --replace-earliest to allow that")
 }
 
 pub fn classify(error: &anyhow::Error) -> (i32, String) {

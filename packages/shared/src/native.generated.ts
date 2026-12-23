@@ -323,7 +323,8 @@ extra?: string,
 text: string, };
 export type GroupPin = {
 /**
- * Pin ID: the pin's number in this group. Use it to remove the pin.
+ * Pin ID: the pin's number in this group. A later pin has a higher number. Use it to remove
+ * the pin.
  */
 id: number,
 /**
@@ -336,7 +337,8 @@ messageId: string | null,
  */
 serverId: string,
 /**
- * The pinned message's WeChat type; 1 is text.
+ * The pinned message's WeChat type; 1 is text and 49 is every application message, such as a
+ * link or a file.
  */
 messageType: number,
 /**
@@ -358,9 +360,15 @@ export type GroupPinList = {
 items: Array<GroupPin>, };
 export type GroupPinRequest = {
 /**
- * ID of a text message in this group's saved history.
+ * ID of a message in this group's saved history.
  */
-messageId: string, };
+messageId: string,
+/**
+ * A group holds at most five pins. When true, a message pinned in a full group replaces the
+ * earliest pin. When false or omitted, that is refused with `group_pin_limit_reached`, whose
+ * `pin` is the one that would be replaced.
+ */
+replaceEarliest?: boolean, };
 export type StickerSyncRequest = {
 /**
  * Collections to reconcile: `saved`, `added` or `all`.

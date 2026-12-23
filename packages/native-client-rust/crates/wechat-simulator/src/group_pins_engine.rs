@@ -1,7 +1,10 @@
 //! Messages pinned in the simulator's groups, in the reply layouts the
 //! protocol crate reads.
 use super::*;
-use wechat_protocol::{GroupPinAction, GroupPinChange};
+use wechat_protocol::GroupPinChange;
+
+/// WeChat keeps five pins for a group.
+const MAX_PINS: i64 = 5;
 
 pub(super) fn create(db: &Connection) -> Result<()> {
     db.execute_batch(
@@ -25,10 +28,10 @@ pub(super) fn list(db: &Connection, account: &str, room: &str) -> Result<Vec<u8>
     let mut items = Vec::new();
     while let Some(row) = rows.next()? {
         let item = p::message(&[
-            p::int32(1, row.get(0)?),
+            p::uint(1, row.get::<_, u32>(0)?.into()),
             p::bytes(2, row.get::<_, String>(1)?.as_bytes()),
             p::uint(3, row.get::<_, String>(2)?.parse()?),
-            p::int32(4, row.get(3)?),
+            p::uint(4, row.get::<_, u32>(3)?.into()),
             p::bytes(5, row.get::<_, String>(4)?.as_bytes()),
             p::bytes(6, row.get::<_, String>(5)?.as_bytes()),
             p::bytes(7, &[]),
@@ -38,7 +41,7 @@ pub(super) fn list(db: &Connection, account: &str, room: &str) -> Result<Vec<u8>
     p::message(&items)
 }
 
-/// Pin or unpin a message. The reply carries the pin's number, as WeChat's does.
+/// Pin or unpin a message. A sixth pin removes the earliest one. The reply carries the pin's number, as WeChat's does.
 pub(super) fn change(
     db: &Connection,
     session: &Session,
@@ -51,18 +54,26 @@ pub(super) fn change(
         room.ends_with("@chatroom"),
         "invalid_simulator_group_request"
     );
-    let server_id = change.server_id.to_string();
-    let current: Option<i32> = db
+    let server_id = change.server_id().to_string();
+    let current: Option<u32> = db
         .query_row(
             "SELECT id FROM group_message_pins WHERE account=?1 AND room=?2 AND server_id=?3",
             params![session.account, room, server_id],
             |row| row.get(0),
         )
         .optional()?;
-    let id = match (change.action, current) {
-        (GroupPinAction::Pin, Some(id)) => id,
-        (GroupPinAction::Pin, None) => {
-            let id: i32 = db.query_row(
+    let id = match (change, current) {
+        (GroupPinChange::Pin { .. }, Some(id)) => id,
+        (
+            GroupPinChange::Pin {
+                message_type,
+                summary,
+                sender,
+                ..
+            },
+            None,
+        ) => {
+            let id: u32 = db.query_row(
                 "SELECT COALESCE(MAX(id),0)+1 FROM group_message_pins WHERE account=?1 AND room=?2",
                 params![session.account, room],
                 |row| row.get(0),
@@ -76,15 +87,21 @@ pub(super) fn change(
                     room,
                     id,
                     server_id,
-                    change.message_type,
-                    change.summary,
-                    change.sender,
+                    message_type,
+                    summary,
+                    sender,
                     own(&session.account)
                 ],
             )?;
+            db.execute(
+                "DELETE FROM group_message_pins WHERE account=?1 AND room=?2 AND id NOT IN(
+                    SELECT id FROM group_message_pins WHERE account=?1 AND room=?2
+                    ORDER BY id DESC LIMIT ?3)",
+                params![session.account, room, MAX_PINS],
+            )?;
             id
         }
-        (GroupPinAction::Unpin, current) => {
+        (_, current) => {
             db.execute(
                 "DELETE FROM group_message_pins WHERE account=?1 AND room=?2 AND server_id=?3",
                 params![session.account, room, server_id],
@@ -92,7 +109,7 @@ pub(super) fn change(
             current.unwrap_or_default()
         }
     };
-    p::message(&[p::bytes(1, &p::int32(1, 0)), p::int32(2, id)])
+    p::message(&[p::bytes(1, &p::int32(1, 0)), p::uint(2, id.into())])
 }
 
 #[cfg(test)]
@@ -121,7 +138,13 @@ mod tests {
             pins()
         };
         assert!(pins().is_empty());
-        let pin = GroupPinChange::pin(u64::MAX, 1, "Bring water".into(), "sim_mei".into(), 1);
+        let pin_message = |server_id| GroupPinChange::Pin {
+            server_id,
+            message_type: 1,
+            summary: "Bring water".into(),
+            sender: "sim_mei".into(),
+        };
+        let pin = pin_message(u64::MAX);
         let listed = send(&pin);
         assert_eq!(send(&pin), listed);
         assert_eq!(listed.len(), 1);
@@ -129,7 +152,16 @@ mod tests {
         assert_eq!(listed[0].summary, "Bring water");
         assert_eq!(listed[0].sender, "sim_mei");
         assert_eq!(listed[0].pinned_by, own("personal"));
-        assert!(send(&GroupPinChange::unpin(&listed[0], 1)).is_empty());
+        let unpin = GroupPinChange::Unpin {
+            server_id: u64::MAX,
+        };
+        assert!(send(&unpin).is_empty());
+        for server_id in 1..=5 {
+            send(&pin_message(server_id));
+        }
+        // The sixth pin replaces the first.
+        let servers: Vec<_> = send(&pin_message(6)).iter().map(|p| p.server_id).collect();
+        assert_eq!(servers, [6, 5, 4, 3, 2]);
         assert!(change(&db, &session, "sim_mei", &pin).is_err());
     }
 }
