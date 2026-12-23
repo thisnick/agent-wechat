@@ -6,7 +6,8 @@ import { NativeApiError, type MessageForwardMode, type MessageForwardRequest, ty
 import { normalizeWeChatId, resolveWeChatIngress, resolveWeChatPolicyContext } from "./access-control.ts";
 import { ensureNativeHost } from "./native-host.ts";
 import { getWeChatRuntime } from "./runtime.ts";
-import { resolveWeChatAccount, type ResolvedWeChatAccount } from "./types.ts";
+import type { ResolvedWeChatAccount } from "./types.ts";
+import { resolveWeChatToolAccount } from "./account-routing.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
 import { isMediaReplyReference } from "./native-quote.ts";
 
@@ -84,7 +85,7 @@ export function createNativeForwardTools(
 ): ChannelAgentTool[] {
   const currentConfig = () => context.getRuntimeConfig?.() ?? context.runtimeConfig ?? context.config;
   if (!currentConfig()) return [];
-  const selected = resolveWeChatAccount(currentConfig() as Record<string, unknown>);
+  const selected = resolveWeChatToolAccount(currentConfig(), context);
   if (
     !selected?.enabled ||
     !selected.native ||
@@ -223,7 +224,7 @@ export function createNativeForwardTools(
             context.assertInvocationCurrent?.();
           }
           const cfg = currentConfig();
-          const account = resolveWeChatAccount(cfg as Record<string, unknown>);
+          const account = resolveWeChatToolAccount(cfg, context);
           if (
             !account?.enabled ||
             !account.native ||

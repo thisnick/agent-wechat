@@ -1,7 +1,7 @@
 ---
 title: 记住之前的通话
 description: 为每个联系人保留一个智能体会话，总结每次通话，并在下次通话开始时带上最近的上下文。
-sourceHash: "f94f68a04eee"
+sourceHash: "973c1ce9bef1"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -43,7 +43,7 @@ import { Aside } from '@astrojs/starlight/components';
 | `realtime.recentContext.enabled` | `false` | 向语音模型提供最近三次通话的摘要，以及与来电者最新的聊天消息。 |
 | `realtime.recentContext.maxMessages` | `10` | 包含多少条聊天消息，取值 1 到 50。回顾内容会被截短到约 3,000 个字符，并保留最新的消息。 |
 
-你用 `wechat_call` 发起的通话，也会把摘要报告给发起通话的会话，这样智能体就能告诉你通话进行得如何。
+你用 `wechat_call` 发起或加入的通话，也会把结果报告给发起通话的会话，并唤醒它，让智能体可以把情况告诉你。结果包括摘要（如有），以及通话未接通、被取消、失败或没有摘要的情况。
 
 <Aside title="补充说明">
 - 所有者和其他来电者从不共用会话。不是所有者的来电者会得到一个单独的只读会话。

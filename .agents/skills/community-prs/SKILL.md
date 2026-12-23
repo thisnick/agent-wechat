@@ -35,7 +35,7 @@ Without T3's thread tools, give the maintainer the finished per-PR prompts inste
 
 Wait for the PR threads' Phase 1 briefs with `t3_thread_wait` (honor `next`—never poll in a loop), then read each result with `t3_thread_read`.
 
-Give the maintainer one concise dashboard:
+Give the maintainer one concise dashboard. Start with one table: PR, attention label ([references/attention-label.md](references/attention-label.md)), one-line reason, and what the maintainer needs to do. List RED and YELLOW first, and check that the threads applied the labels the same way. The labels stay in these reports; don't add them on GitHub. Then add only what the table doesn't cover, and leave other details in the PR threads:
 
 1. **Per-PR summary** (compact table or 3–4 tight bullets per PR): clickable thread `link` verbatim; TL;DR (what/why/how); quality/Claude-review status; architecture/pattern changes, projection/storage impacts, official-client comparison needs, and API/CLI/desktop/OpenClaw follow-ups (one line if none); validation plan; and anything only the maintainer can test.
 2. **Cross-PR notes** (omit if none): conflicting files, stacked dependencies, or pattern mismatches across the batch.

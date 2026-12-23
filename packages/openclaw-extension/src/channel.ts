@@ -3,16 +3,16 @@ import type { ChannelPlugin } from "openclaw/plugin-sdk/core";
 import { DEFAULT_ACCOUNT_ID } from "openclaw/plugin-sdk/account-id";
 import { createChannelMessageAdapterFromOutbound } from "openclaw/plugin-sdk/channel-outbound";
 import type { ResolvedWeChatAccount } from "./types.ts";
-import { resolveWeChatAccount } from "./types.ts";
+import { defaultWeChatAccountId, hasNamedWeChatAccounts, listWeChatAccountIds, resolveWeChatAccount } from "./types.ts";
 import { getWeChatRuntime } from "./runtime.ts";
 
 import { collectWeChatStatusIssues } from "./status.ts";
 import { isNativeTombstone, type NativeContact, type NativeGroup } from "@agent-wechat/shared";
 import { normalizeWeChatCommandBody, normalizeWeChatId } from "./access-control.ts";
 import { createWeChatMediaHandlers, wechatMediaActions } from "./outbound-options.ts";
-import { nativeConfigSchema } from "./native-config.ts";
+import manifest from "../openclaw.plugin.json" with { type: "json" };
 import { ensureNativeHost } from "./native-host.ts";
-import { startNativeMonitor } from "./native-monitor.ts";
+import { startNativeMonitor } from "./native-monitor-service.ts";
 import { nativeLoginStart, nativeLoginWait } from "./native-login.ts";
 import { createWeChatDurableFinal } from "./native-outbound-recovery.ts";
 import { createWeChatMessagingAdapter } from "./native-target.ts";
@@ -57,53 +57,18 @@ export const wechatPlugin: ChannelPlugin<ResolvedWeChatAccount> = {
   reload: { configPrefixes: ["channels.agent-wechat"] },
   actions: wechatMediaActions,
 
-  configSchema: {
-    uiHints: { "native.token": { sensitive: true } },
-    schema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        backend: { type: "string", enum: ["native"] },
-        native: nativeConfigSchema,
-        enabled: { type: "boolean" },
-        dmPolicy: {
-          type: "string",
-          enum: ["open", "allowlist", "disabled"],
-        },
-        allowFrom: { type: "array", items: { type: "string" } },
-        groupPolicy: {
-          type: "string",
-          enum: ["open", "allowlist", "disabled"],
-        },
-        groupAllowFrom: { type: "array", items: { type: "string" } },
-        groups: {
-          type: "object",
-          additionalProperties: {
-            type: "object",
-            properties: {
-              enabled: { type: "boolean" },
-              requireMention: { type: "boolean" },
-              groupPolicy: {
-                type: "string",
-                enum: ["open", "allowlist", "disabled"],
-              },
-              allowFrom: { type: "array", items: { type: "string" } },
-            },
-          },
-        },
-        mediaMaxMb: { type: "integer", minimum: 1, maximum: 1024 },
-      },
-    },
-  },
+  configSchema: manifest.channelConfigs["agent-wechat"],
 
   // ---- Config adapter ----
   config: {
-    listAccountIds: (_cfg) => [DEFAULT_ACCOUNT_ID],
+    listAccountIds: listWeChatAccountIds,
+    defaultAccountId: defaultWeChatAccountId,
+    resolveAllowFrom: ({ cfg, accountId }) => resolveWeChatAccount(cfg, accountId)?.allowFrom,
     resolveAccount: (cfg, accountId) => {
       const account = resolveWeChatAccount(cfg as unknown as Record<string, unknown>, accountId ?? undefined);
       if (!account) {
         return {
-          accountId: accountId ?? DEFAULT_ACCOUNT_ID,
+          accountId: accountId ?? defaultWeChatAccountId(cfg),
           backend: "native" as const,
           enabled: false,
           serverUrl: "",
@@ -124,20 +89,23 @@ export const wechatPlugin: ChannelPlugin<ResolvedWeChatAccount> = {
 
   // ---- Security adapter ----
   security: {
-    resolveDmPolicy: ({ account }) => ({
-      policy: account.dmPolicy ?? "disabled",
-      allowFrom: account.allowFrom ?? [],
-      allowFromPath: "channels.agent-wechat.allowFrom",
-      policyPath: "channels.agent-wechat.dmPolicy",
-      approveHint: "Add the wxid to channels.agent-wechat.allowFrom",
-      normalizeEntry: (raw: string) => raw.replace(/^(agent-)?wechat:/i, "").trim(),
-    }),
+    resolveDmPolicy: ({ account }) => {
+      const path = account.named ? `channels.agent-wechat.accounts.${account.accountId}` : "channels.agent-wechat";
+      return {
+        policy: account.dmPolicy ?? "disabled",
+        allowFrom: account.allowFrom ?? [],
+        allowFromPath: `${path}.allowFrom`,
+        policyPath: `${path}.dmPolicy`,
+        approveHint: `Add the wxid to ${path}.allowFrom`,
+        normalizeEntry: (raw: string) => raw.replace(/^(agent-)?wechat:/i, "").trim(),
+      };
+    },
   },
 
   // ---- Groups adapter ----
   groups: {
-    resolveRequireMention: ({ cfg, groupId }) => {
-      const wechat = (cfg as any)?.channels?.["agent-wechat"];
+    resolveRequireMention: ({ cfg, groupId, accountId }) => {
+      const wechat = resolveWeChatAccount(cfg, accountId);
       if (!wechat) return true;
       if (!groupId) {
         return wechat.groups?.["*"]?.requireMention ?? true;
@@ -217,6 +185,7 @@ export const wechatPlugin: ChannelPlugin<ResolvedWeChatAccount> = {
     collectStatusIssues: collectWeChatStatusIssues,
     buildAccountSnapshot: ({ account, runtime }) => ({
       accountId: account?.accountId ?? "default",
+      name: account?.name,
       backend: "native",
       handoffUnconfirmed: (runtime as any)?.handoffUnconfirmed,
       enabled: account?.enabled ?? false,
@@ -224,19 +193,20 @@ export const wechatPlugin: ChannelPlugin<ResolvedWeChatAccount> = {
       running: runtime?.running ?? false,
       connected: runtime?.connected ?? false,
       linked: runtime?.linked ?? false,
+      lastError: runtime?.lastError,
     }),
   },
   directory: {
-    self: async ({ cfg }) => {
-      const account = resolveWeChatAccount(cfg as Record<string, unknown>);
-      if (!account?.native) return null;
+    self: async ({ cfg, accountId }) => {
+      const account = resolveWeChatAccount(cfg, accountId);
+      if (!account?.enabled || !account.native) return null;
       const { client } = await ensureNativeHost(account.native);
       const status = await client.account(account.native.accountId);
-      return typeof status.username === "string" ? { kind: "user" as const, id: status.username } : null;
+      return typeof status.ownUsername === "string" ? { kind: "user" as const, id: status.ownUsername } : null;
     },
-    listPeers: async ({ cfg, query, limit }) => {
-      const account = resolveWeChatAccount(cfg as Record<string, unknown>);
-      if (!account?.native) return [];
+    listPeers: async ({ cfg, accountId, query, limit }) => {
+      const account = resolveWeChatAccount(cfg, accountId);
+      if (!account?.enabled || !account.native) return [];
       const { client } = await ensureNativeHost(account.native);
       const page = await client.contacts(account.native.accountId, { query: query ?? undefined, limit: Math.min(limit ?? 50, 200) });
       return page.items
@@ -244,9 +214,9 @@ export const wechatPlugin: ChannelPlugin<ResolvedWeChatAccount> = {
         .slice(0, limit ?? 50)
         .map((item) => ({ kind: "user" as const, id: item.id, name: item.displayName ?? item.id }));
     },
-    listGroups: async ({ cfg, query, limit }) => {
-      const account = resolveWeChatAccount(cfg as Record<string, unknown>);
-      if (!account?.native) return [];
+    listGroups: async ({ cfg, accountId, query, limit }) => {
+      const account = resolveWeChatAccount(cfg, accountId);
+      if (!account?.enabled || !account.native) return [];
       const { client } = await ensureNativeHost(account.native);
       const page = await client.groups(account.native.accountId, { query: query ?? undefined, limit: Math.min(limit ?? 50, 200) });
       return page.items
@@ -256,9 +226,9 @@ export const wechatPlugin: ChannelPlugin<ResolvedWeChatAccount> = {
     },
   },
   heartbeat: {
-    checkReady: async ({ cfg }) => {
-      const account = resolveWeChatAccount(cfg as Record<string, unknown>);
-      if (!account?.native) return { ok: false, reason: "wechat-not-configured" };
+    checkReady: async ({ cfg, accountId }) => {
+      const account = resolveWeChatAccount(cfg, accountId);
+      if (!account?.enabled || !account.native) return { ok: false, reason: "wechat-not-configured" };
       try {
         const { client } = await ensureNativeHost(account.native);
         const status = await client.account(account.native.accountId);
@@ -274,7 +244,9 @@ export const wechatPlugin: ChannelPlugin<ResolvedWeChatAccount> = {
       sendWeChatHeartbeatTypingGuarded({ cfg, to, accountId, signal, assertPlatformSendAuthorized }),
   },
   setup: {
-    applyAccountConfig: ({ cfg, input }: { cfg: any; accountId?: string; input: any }) => {
+    applyAccountConfig: ({ cfg, accountId, input }: { cfg: any; accountId?: string; input: any }) => {
+      if (hasNamedWeChatAccounts(cfg) || (accountId && accountId !== DEFAULT_ACCOUNT_ID))
+        throw Error("Configure named WeChat accounts in channels.agent-wechat.accounts");
       const native = input.native ?? cfg.channels?.["agent-wechat"]?.native;
       if (!native)
         throw new Error(

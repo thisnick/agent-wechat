@@ -27,7 +27,12 @@ Return a tight brief covering only what applies (omit irrelevant sections):
 1. **TL;DR**
    - In 3–5 plain sentences: what this PR does, why it's needed (what `origin/[base]` does today
      and what problem this solves), and how it implements the change at a high level.
-2. **Code quality & design**
+2. **Attention label**
+   - Apply `git show origin/main:.agents/skills/community-prs/references/attention-label.md`. Give
+     the label, a one-line reason, the `wx` command or API route that reaches the code, the proposed
+     command and its closest siblings if placement applies, and the next step.
+   - Keep code quality findings out of the label; they go in the next section.
+3. **Code quality & design**
    - **If a Claude review (`<!-- claude-review -->`) is already posted:** follow it instead of
      redoing a full code review. Summarize only its real blockers/important findings (and review
      only commits added after the last Claude review, or flag anything in the review that is
@@ -35,7 +40,7 @@ Return a tight brief covering only what applies (omit irrelevant sections):
    - **If no Claude review has been posted yet:** do a concise code quality and design review using
      the bar in `git show origin/main:.github/claude-review/instructions.md` (real bugs, risks, and
      design flaws only; skip nits and anything CI/linters enforce).
-3. **Architecture, patterns, projection & surfaces**
+4. **Architecture, patterns, projection & surfaces**
    - What architecture, layer ownership, or public contracts change, and how does it conform
      to—or diverge from—existing repo patterns (resource-oriented HTTP routes, crate boundaries,
      UI/CLI primitives)?
@@ -51,11 +56,11 @@ Return a tight brief covering only what applies (omit irrelevant sections):
      new payload states). Name only the surfaces that need follow-up or a scope decision.
    - If a check above has no impact, say so in one line (or one line for the whole section if none
      apply).
-4. **Key design decisions**
+5. **Key design decisions**
    - Only decisions that genuinely need the maintainer (product/API/architecture tradeoffs, merge
      as-is vs reshape vs decline), in one numbered list with a clear recommendation for each.
    - Do not invent filler questions or generic checklists.
-5. **Validation & test plan**
+6. **Validation & test plan**
    - What needs to be proven (bug reproduction on `origin/[base]`, before/after numbers for perf
      claims, official-client comparison, unit/smoke/Boat/Revyl/lab checks, UI scenes/journeys) and
      how to test it.

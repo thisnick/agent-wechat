@@ -308,3 +308,15 @@ test("missing or foreign originals cannot confirm queued quoted replies", async 
     if (result?.status === "unresolved") assert.equal(result.retryable, false);
   }
 });
+
+test("recovery inspects only the queued named account and preserves its original key", async () => {
+  const { ctx, hook, calls } = fixture();
+  const channel = ctx.cfg.channels["agent-wechat"];
+  delete channel.native.accountId;
+  channel.accounts = { first: { native: { accountId: "another" } }, second: { native: { accountId: "account" } } };
+  await hook(ctx);
+  assert.deepEqual(calls, []);
+  const result = await hook({ ...ctx, accountId: "second" });
+  assert.equal(result?.status, "sent");
+  assert.deepEqual(calls[0], ["inspect", "account", nativeOutboundKey("retained-queue")]);
+});
