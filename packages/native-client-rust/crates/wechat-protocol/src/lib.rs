@@ -80,6 +80,7 @@ pub mod business;
 
 pub mod calls;
 pub mod channels_card;
+pub mod chat_enhancements;
 pub mod chat_history;
 mod client;
 mod errors;
