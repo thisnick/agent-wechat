@@ -49,5 +49,32 @@ OpenClaw finds `wx` on `PATH`, or set `executable` to its full path. Log in to t
 - **The token is passed to the child over a pipe**, not as a file, argument or environment variable. A `serverConfig` used with managed mode must not set `tokenFile`.
 - **External mode never stops or logs out** the daemon. Stopping the Gateway only closes its connection.
 - **For a remote daemon**, see [Reach it from other machines](/start/remote/) for HTTPS and token setup.
-- One OpenClaw channel uses one WeChat account.
 </Aside>
+
+## Run several accounts
+
+Keep one managed or external daemon connection under `channels.agent-wechat.native`. Move its `accountId` into each account entry and use a token that covers those accounts. For example, merge this into your OpenClaw configuration with the connection settings above.
+
+```json
+{
+  "channels": {
+    "agent-wechat": {
+      "defaultAccount": "sales",
+      "accounts": {
+        "sales": { "native": { "accountId": "wx-sales" }, "dmPolicy": "allowlist", "allowFrom": ["wxid_a"] },
+        "support": { "native": { "accountId": "wx-support" }, "dmPolicy": "allowlist", "allowFrom": ["wxid_b"] }
+      }
+    }
+  },
+  "bindings": [
+    { "agentId": "sales-agent", "match": { "channel": "agent-wechat", "accountId": "sales" } },
+    { "agentId": "support-agent", "match": { "channel": "agent-wechat", "accountId": "support" } }
+  ]
+}
+```
+
+Use a different daemon account ID for each entry. Each account inherits messaging rules and media limits unless it replaces them. A replacement list or group map replaces the whole value. You can set a display `name` for each account. To enable calling, move `calls` under exactly one account, such as `accounts.sales.calls`. With named accounts, channel-level and plugin-level `calls` are invalid. Changing `defaultAccount` leaves calls on the account you chose.
+
+With named accounts, OpenClaw must identify the WeChat account for the current turn before the agent can use WeChat tools such as archive search or login. These tools use only that account and are unavailable in sessions on other channels, even when the same agent handles both.
+
+If two accounts share an agent, set `session.dmScope` to `per-account-channel-peer` to keep their direct messages separate. The same group shares a session on that agent.

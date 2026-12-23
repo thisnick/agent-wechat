@@ -45,6 +45,7 @@ jobs:
               ;;
             tools)
               node packages/openclaw-extension/test/smoke/gateway.mjs
+              node packages/openclaw-extension/test/smoke/multi-account.mjs
               node packages/openclaw-extension/test/smoke/conference-model.mjs
               node packages/openclaw-extension/test/smoke/history-model.mjs
               node packages/openclaw-extension/test/smoke/recall-model.mjs
