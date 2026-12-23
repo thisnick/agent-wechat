@@ -10,9 +10,6 @@ pub use group_mutation::*;
 #[path = "group_detail.rs"]
 mod group_detail;
 pub use group_detail::*;
-#[path = "group_pins.rs"]
-mod group_pins;
-pub use group_pins::*;
 #[path = "group_inventory.rs"]
 mod group_inventory;
 pub use group_inventory::*;

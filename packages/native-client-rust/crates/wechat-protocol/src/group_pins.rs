@@ -92,10 +92,13 @@ pub fn group_pin_change_request(
         group.ends_with("@chatroom") && group.len() > 9,
         "invalid_group_identity"
     );
-    ordinary_identity(&change.sender)?;
     ensure!(change.server_id != 0, "invalid_group_pin");
     let action = match change.action {
-        GroupPinAction::Pin => 1,
+        GroupPinAction::Pin => {
+            ordinary_identity(&change.sender)?;
+            1
+        }
+        // Sent back as the list gave it, also without a sender.
         GroupPinAction::Unpin => 2,
     };
     p::message(&[
@@ -299,8 +302,10 @@ mod tests {
         assert_eq!(raw[0], 0x0a);
         assert_eq!(usize::from(raw[1]) + 2 + expected.len(), raw.len());
 
-        let listed = decode_group_pins(TWO_PINS).unwrap().remove(1);
-        let unpin = GroupPinChange::unpin(&listed, 0);
+        let listed = decode_group_pins(TWO_PINS).unwrap();
+        let no_sender = GroupPinChange::unpin(&listed[0], 0);
+        assert!(group_pin_change_request(&state, "g@chatroom", &no_sender).is_ok());
+        let unpin = GroupPinChange::unpin(&listed[1], 0);
         let raw = group_pin_change_request(&state, "g@chatroom", &unpin).unwrap();
         assert!(raw
             .windows(6)

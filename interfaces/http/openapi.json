@@ -3724,7 +3724,7 @@
             "type": "integer"
           },
           "messageId": {
-            "description": "ID of the pinned message on this daemon. Null when the message is not in the account's\nsaved history, for example because it was sent before the account joined.",
+            "description": "ID of the pinned message on this daemon. Null when the daemon has no copy it can\nread, for example because the message was sent before the account joined.",
             "type": [
               "string",
               "null"

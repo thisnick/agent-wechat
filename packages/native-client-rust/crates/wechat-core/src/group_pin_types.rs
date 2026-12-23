@@ -8,8 +8,8 @@ use ts_rs::TS;
 pub struct GroupPin {
     /// Pin ID: the pin's number in this group. Use it to remove the pin.
     pub id: i32,
-    /// ID of the pinned message on this daemon. Null when the message is not in the account's
-    /// saved history, for example because it was sent before the account joined.
+    /// ID of the pinned message on this daemon. Null when the daemon has no copy it can
+    /// read, for example because the message was sent before the account joined.
     pub message_id: Option<String>,
     /// The pinned message's WeChat server ID, an unsigned 64-bit number written in decimal.
     pub server_id: String,

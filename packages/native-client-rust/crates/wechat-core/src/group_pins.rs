@@ -20,10 +20,7 @@ impl Core {
         self.live_group(account, group, "group_pins", |live| {
             let pins = live.pins()?;
             Ok(GroupPinList {
-                items: pins
-                    .iter()
-                    .map(|pin| live.payload(pin))
-                    .collect::<Result<_>>()?,
+                items: pins.iter().map(|pin| live.payload(pin)).collect(),
             })
         })
         .await
@@ -49,7 +46,7 @@ impl Core {
                 Some(pin) => pin,
                 None => live.change(&change, listed)?,
             };
-            live.payload(&pin)
+            Ok(live.payload(&pin))
         })
         .await
     }
@@ -70,7 +67,7 @@ impl Core {
                 .find(|pin| pin.id == pin_id)
                 .context(codes::GROUP_PIN_NOT_FOUND)?;
             let created_at = live
-                .stored_message(pin.server_id)?
+                .stored_message(pin.server_id)
                 .and_then(|message| u32::try_from(message.create_time).ok())
                 .unwrap_or_default();
             live.change(&GroupPinChange::unpin(&pin, created_at), |pins| {
@@ -78,7 +75,7 @@ impl Core {
                     .all(|listed| listed.server_id != pin.server_id)
                     .then_some(())
             })?;
-            live.payload(&pin)
+            Ok(live.payload(&pin))
         })
         .await
     }
@@ -88,17 +85,18 @@ impl LiveGroup {
     fn pins(&mut self) -> Result<Vec<wechat_protocol::GroupPin>> {
         let raw = self.request(|upstream, state, group| upstream.group_detail_raw(state, group))?;
         wechat_protocol::decode_group_pins(&raw).map_err(|error| {
-            if ServiceRejected::find(&error).is_some() {
-                error.context(codes::GROUP_PINS_UNAVAILABLE)
-            } else {
+            if authentication_required(&error) {
                 error
+            } else {
+                error.context(codes::GROUP_PINS_UNAVAILABLE)
             }
         })
     }
 
-    /// Send one change, then read the list until `applied` finds its result.
-    /// A refusal and a request that was never sent are reported as such; any
-    /// other outcome the list does not confirm is uncertain.
+    /// Send one change, then read the list once for `applied` to find its
+    /// result in. A refusal and a request that stopped before it was sent keep
+    /// their own error; any other outcome the list does not confirm is
+    /// uncertain.
     fn change<T>(
         &mut self,
         change: &GroupPinChange,
@@ -198,29 +196,31 @@ impl LiveGroup {
         ))
     }
 
-    fn stored_message(&self, server_id: u64) -> Result<Option<wechat_profile::Message>> {
+    /// This account's copy of a pinned message. The pin stands on its own, so
+    /// history that can't be read counts as having no copy, as do two copies,
+    /// which don't say which one is meant.
+    fn stored_message(&self, server_id: u64) -> Option<wechat_profile::Message> {
         let mut found = self
             .core
-            .profile_reader_owned(&self.account)?
-            .messages_by_server_id(&self.group, &server_id.to_string(), None)?;
-        // Two stored copies do not say which one is meant.
-        Ok(found.pop().filter(|_| found.is_empty()))
+            .profile_reader_owned(&self.account)
+            .ok()?
+            .messages_by_server_id(&self.group, &server_id.to_string(), None)
+            .ok()?;
+        found.pop().filter(|_| found.is_empty())
     }
 
-    fn payload(&self, pin: &wechat_protocol::GroupPin) -> Result<GroupPin> {
-        let message_id = self
-            .stored_message(pin.server_id)?
-            .map(|message| crate::message_id(&message.id))
-            .transpose()?;
-        Ok(GroupPin {
+    fn payload(&self, pin: &wechat_protocol::GroupPin) -> GroupPin {
+        GroupPin {
             id: pin.id,
-            message_id,
+            message_id: self
+                .stored_message(pin.server_id)
+                .and_then(|message| crate::message_id(&message.id).ok()),
             server_id: pin.server_id.to_string(),
             message_type: pin.message_type,
             summary: pin.summary.clone(),
             sender_id: pin.sender.clone(),
             pinned_by_id: pin.pinned_by.clone(),
-        })
+        }
     }
 }
 

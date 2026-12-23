@@ -14,6 +14,8 @@ const OWN: &str = "synthetic_self";
 /// How the server answers the next change; otherwise it applies it.
 enum Answer {
     Refused,
+    /// Applied, but every later read of the list is refused.
+    ListRefused,
     /// The reply is lost, after the change was applied or before.
     Lost {
         applied: bool,
@@ -23,6 +25,8 @@ enum Answer {
 
 #[derive(Default)]
 struct Server {
+    /// The base code of every list reply.
+    list_code: Mutex<i32>,
     pins: Mutex<Vec<(i32, GroupPinChange)>>,
     sent: Mutex<Vec<GroupPinChange>>,
     next: Mutex<Option<Answer>>,
@@ -71,7 +75,7 @@ impl crate::upstream::Upstream for Server {
             })
             .collect();
         p::message(&[
-            p::bytes(1, &p::int32(1, 0)),
+            p::bytes(1, &p::int32(1, *self.list_code.lock().unwrap())),
             p::bytes(14, &p::buffer(&items.concat())),
         ])
     }
@@ -96,6 +100,11 @@ impl crate::upstream::Upstream for Server {
                     self.apply(change);
                 }
                 bail!("the reply was lost")
+            }
+            Some(Answer::ListRefused) => {
+                *self.list_code.lock().unwrap() = -1;
+                self.apply(change);
+                0
             }
             _ => {
                 self.apply(change);
@@ -260,9 +269,35 @@ async fn only_text_messages_of_the_joined_group_can_be_pinned() {
         let error = core.pin_group_message("one", ROOM, id).await.unwrap_err();
         assert!(codes::MESSAGE_NOT_FOUND.is(&error), "{error:#}");
     }
+    let recalled = message(&core, 1, ROOM, OWN, "peer:\noops", 902);
+    core.apply_confirmed_recall("one", ROOM, "902", None, "live", "receipt")
+        .unwrap();
+    let error = core
+        .pin_group_message("one", ROOM, &recalled)
+        .await
+        .unwrap_err();
+    assert!(codes::MESSAGE_RECALLED.is(&error), "{error:#}");
     let error = core.group_pins("one", "peer").await.unwrap_err();
     assert!(codes::INVALID_GROUP_IDENTITY.is(&error));
     let error = core.group_pins("one", "other@chatroom").await.unwrap_err();
     assert!(codes::GROUP_CONTACT_UNAVAILABLE.is(&error));
     assert!(server.sent().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreadable_list_is_never_taken_for_an_empty_one() {
+    let (_temp, core, server) = joined();
+    let id = message(&core, 1, ROOM, OWN, "peer:\nhello", 900);
+    server.answer_next(Answer::ListRefused);
+    let error = core.pin_group_message("one", ROOM, &id).await.unwrap_err();
+    assert!(codes::GROUP_PIN_UNCERTAIN.is(&error));
+    let error = core.pin_group_message("one", ROOM, &id).await.unwrap_err();
+    assert!(codes::GROUP_PINS_UNAVAILABLE.is(&error));
+
+    // A rejected session keeps its own error, which asks for a new login.
+    *server.list_code.lock().unwrap() = wechat_protocol::ServiceRejected::SESSION_REJECTED;
+    let error = core.group_pins("one", ROOM).await.unwrap_err();
+    assert!(authentication_required(&error));
+    assert!(!codes::GROUP_PINS_UNAVAILABLE.is_in(&error));
+    assert_eq!(server.sent().len(), 1);
 }

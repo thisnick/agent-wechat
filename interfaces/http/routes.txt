@@ -792,7 +792,7 @@ response FavoriteTagsChange.tags[].name | string, required | Tag name.
 response FavoriteTagsChange.tags[].outcome | string, required, values applied|refused|unconfirmed | `applied` when WeChat accepted it, or `unconfirmed` for a new tag WeChat did not report back. The favorite's tag list updates with the sync that follows.
 response GroupPin | object | A message pinned at the top of a group for every member.
 response GroupPin.id | integer, required, format int32 | Pin ID: the pin's number in this group. Use it to remove the pin.
-response GroupPin.messageId | string, required, nullable | ID of the pinned message on this daemon. Null when the message is not in the account's saved history, for example because it was sent before the account joined.
+response GroupPin.messageId | string, required, nullable | ID of the pinned message on this daemon. Null when the daemon has no copy it can read, for example because the message was sent before the account joined.
 response GroupPin.messageType | integer, required, format int32 | The pinned message's WeChat type; 1 is text.
 response GroupPin.pinnedById | string, required | ID of the member who pinned it.
 response GroupPin.senderId | string, required | ID of the member who sent the message.
@@ -802,7 +802,7 @@ response GroupPinList | object | The messages pinned in a group, in the order We
 response GroupPinList.items | array of object, required | One entry for each pinned message. Empty when nothing is pinned.
 response GroupPinList.items[] | object | A message pinned at the top of a group for every member.
 response GroupPinList.items[].id | integer, required, format int32 | Pin ID: the pin's number in this group. Use it to remove the pin.
-response GroupPinList.items[].messageId | string, required, nullable | ID of the pinned message on this daemon. Null when the message is not in the account's saved history, for example because it was sent before the account joined.
+response GroupPinList.items[].messageId | string, required, nullable | ID of the pinned message on this daemon. Null when the daemon has no copy it can read, for example because the message was sent before the account joined.
 response GroupPinList.items[].messageType | integer, required, format int32 | The pinned message's WeChat type; 1 is text.
 response GroupPinList.items[].pinnedById | string, required | ID of the member who pinned it.
 response GroupPinList.items[].senderId | string, required | ID of the member who sent the message.
