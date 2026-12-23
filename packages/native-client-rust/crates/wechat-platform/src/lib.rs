@@ -418,6 +418,11 @@ pub fn process_identity(pid: u32) -> Option<(String, std::path::PathBuf)> {
     {
         windows::process_identity(pid)
     }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let _ = pid;
+        None
+    }
 }
 
 /// Atomically publish a new directory, refusing any existing destination.
@@ -438,7 +443,7 @@ pub fn publish_directory(source: &Path, destination: &Path) -> io::Result<()> {
                 libc::c_ulong::from(libc::RENAME_NOREPLACE),
             )
         };
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         let result = unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_EXCL) };
         if result != 0 {
             return Err(io::Error::last_os_error());
