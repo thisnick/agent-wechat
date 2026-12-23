@@ -262,6 +262,35 @@ impl ProfileReader {
         Ok(out)
     }
 
+    /// Which of these stored posts (at most [`MAX_MOMENT_ROWS`]) their authors
+    /// pinned to the top of their albums (`isTop`), as of when each post was
+    /// last stored. Posts that are not stored or are unreadable are left out.
+    pub fn pinned_moments(&self, tids: &[u64]) -> Result<Vec<u64>> {
+        if tids.len() > MAX_MOMENT_ROWS {
+            return Err(ProfileError::InvalidQuery);
+        }
+        if tids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(db) = self.sns()? else {
+            return Ok(Vec::new());
+        };
+        let mut query = db.prepare("SELECT content FROM SnsTimeLine WHERE tid=?1")?;
+        let mut out = Vec::new();
+        for &tid in tids {
+            let content: Option<Option<String>> = query
+                .query_row([tid_parts(tid).0], |r| r.get(0))
+                .optional()?;
+            if content
+                .flatten()
+                .is_some_and(|c| super::pins::is_pinned(&c))
+            {
+                out.push(tid);
+            }
+        }
+        Ok(out)
+    }
+
     /// The Channels media and playback metadata of these stored posts (at most
     /// [`MAX_MOMENT_ROWS`]), as [`MomentChannelsPost::parse`] reads them,
     /// paired with their post IDs. Posts that are not stored, are unreadable

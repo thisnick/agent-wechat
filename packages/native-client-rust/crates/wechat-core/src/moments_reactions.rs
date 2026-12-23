@@ -18,6 +18,7 @@ use std::sync::Arc;
 use wechat_error::codes;
 use wechat_profile::{MomentEdit, MomentInteraction, MomentPost, MomentTimeline};
 use wechat_protocol::moments::{CommentKind, CommentRequest, ObjectOp, SnsObject};
+use wechat_protocol::AccountState;
 
 /// The sequence in like and comment client IDs. The official client counts
 /// from zero in each process, as this does.
@@ -148,12 +149,32 @@ impl Core {
         account: &str,
         request: MomentsRequest,
     ) -> Result<MomentsReply> {
+        self.moments_exchange(
+            account,
+            |core, account, state| {
+                core.moments_read(account, state, request)
+                    .map_err(failed("reaction"))
+            },
+            |_, _, _, reply| Ok(reply),
+        )
+        .await
+    }
+
+    /// Run `send`'s requests on one session, then `store` what they gave
+    /// while the account is still held. Nothing is stored for a session that
+    /// signed out or changed while the requests were out.
+    pub(crate) async fn moments_exchange<R: Send + 'static, T: Send + 'static>(
+        self: &Arc<Self>,
+        account: &str,
+        send: impl FnOnce(&Core, &str, &mut AccountState) -> Result<R> + Send + 'static,
+        store: impl FnOnce(&Core, &str, &AccountState, R) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
         self.session_request(account, "moments", |fence| async move {
             let guard = self.lock_account(account).await?;
             let core = self.clone();
             let account = account.to_owned();
             let runtime = tokio::runtime::Handle::current();
-            tokio::task::spawn_blocking(move || -> Result<MomentsReply> {
+            tokio::task::spawn_blocking(move || -> Result<T> {
                 let mut permit = AccountNetworkPermit {
                     guard: Some(guard),
                     runtime,
@@ -166,14 +187,11 @@ impl Core {
                     .runtime(&account, "account-state")?
                     .context(codes::AUTH_REQUIRED)?;
                 let desired = core.store.runtime(&account, "desired")?;
-                let reply = permit.transfer(&core, &account, || {
-                    core.moments_read(&account, &mut state, request)
-                        .map_err(failed("reaction"))
-                });
+                let reply = permit.transfer(&core, &account, || send(&core, &account, &mut state));
                 // Keep what the request changed in the account state, also
                 // after a failure.
                 core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
-                reply
+                store(&core, &account, &state, reply?)
             })
             .await
             .context("account worker stopped")?
@@ -254,13 +272,15 @@ impl Core {
             let cards = moments_view::cards(&reader, [(id, &post)])?;
             let channels = moments_view::channels_posts(&reader, [(id, &post)])?;
             let files = moments_view::media_files(&reader, [(id, &post)])?;
-            Ok(moments_view::moment(
+            let mut moment = moments_view::moment(
                 &post,
                 cards.get(&id),
                 channels.get(&id),
                 files.get(&id),
                 own.as_deref(),
-            ))
+            );
+            moment.pinned = moments_view::pinned(&reader, &[id])?.contains(&id);
+            Ok(moment)
         })
         .await
     }

@@ -14,12 +14,21 @@ fn top(n: u64, author: &str) -> SnsObject {
 }
 
 fn page(ids: &[u64], continue_id: u64, next: u64) -> PinnedPage {
-    PinnedPage {
-        objects: ids.iter().map(|n| top(*n, FRIEND)).collect(),
-        continue_id,
-        next,
-        ..Default::default()
-    }
+    let mut page = PinnedPage::default();
+    page.objects = ids.iter().map(|n| top(*n, FRIEND)).collect();
+    page.continue_id = continue_id;
+    page.next = next;
+    page
+}
+
+/// `page` with a post that could not be read, of this ID when it has one.
+fn with_skipped(mut page: PinnedPage, id: Option<u64>) -> PinnedPage {
+    page.skipped = vec![SkippedObject {
+        index: 0,
+        id: id.map(|n| BIG + n),
+        error: "unreadable".into(),
+    }];
+    page
 }
 
 fn id(n: u64) -> String {
@@ -72,8 +81,8 @@ async fn a_pin_is_stored_once_wechat_accepts_it() {
     assert!(core.pin_moment("one", &id(1), true).await.unwrap().pinned);
     // The own album is read in full next time.
     assert!(core.moments_memory("one").albums.is_empty());
-    let stored = core.stored_moment("one", BIG + 1).await.unwrap().unwrap();
-    assert!(stored.is_top);
+    let reader = core.profile_reader_owned("one").unwrap();
+    assert_eq!(reader.pinned_moments(&[BIG + 1]).unwrap(), [BIG + 1]);
     // Again, and taking it away, are sent as asked.
     assert!(core.pin_moment("one", &id(1), true).await.unwrap().pinned);
     assert!(!core.pin_moment("one", &id(1), false).await.unwrap().pinned);
@@ -155,7 +164,7 @@ async fn a_pinned_list_that_does_not_end_stops_at_the_request_limit() {
         .unwrap()
         .extend([page(&[9], 0, 5), page(&[8], 0, 5)]);
     let read = core.moments_page("one", query(None, 10)).await.unwrap();
-    assert_eq!(ids(&read), [9, 8]);
+    assert_eq!((ids(&read), read.next), (vec![9, 8], None));
     assert_eq!(lab.asked().len(), 2);
     let endless = (1..=40).map(|n| page(&[100 - n], 0, n));
     lab.pinned.lock().unwrap().extend(endless);
@@ -167,11 +176,13 @@ async fn a_pinned_list_that_does_not_end_stops_at_the_request_limit() {
 async fn an_album_first_page_stores_its_pinned_posts() {
     let lab = Arc::new(MomentsLab::default());
     let (_temporary, core) = fixture(lab.clone());
-    let album = |objects: &[u64], pinned: &[u64], next: u64| UserPage {
-        objects: objects.iter().map(|n| post(BIG + n, FRIEND)).collect(),
-        pinned: pinned.iter().map(|n| top(*n, FRIEND)).collect(),
-        pinned_next: next,
-        ..Default::default()
+    let album = |objects: &[u64], pinned: PinnedPage| {
+        let page = UserPage {
+            objects: objects.iter().map(|n| post(BIG + n, FRIEND)).collect(),
+            first_page_md5: "hash".into(),
+            ..Default::default()
+        };
+        (page, pinned)
     };
     let read = |before: Option<u64>| {
         let before = before.map(id);
@@ -181,19 +192,74 @@ async fn an_album_first_page_stores_its_pinned_posts() {
     lab.albums
         .lock()
         .unwrap()
-        .push_back(album(&[9, 8], &[9, 3], 0));
+        .push_back(album(&[9, 8], page(&[9, 3], 0, 0)));
     assert_eq!(ids(&read(None).await.unwrap()), [9, 8]);
     assert_eq!(listed(&core, FRIEND), [9, 3]);
     // A later page says nothing about pins.
-    lab.albums.lock().unwrap().push_back(album(&[7, 3], &[], 0));
+    lab.albums
+        .lock()
+        .unwrap()
+        .push_back(album(&[7, 3], page(&[], 0, 0)));
     assert_eq!(ids(&read(Some(8)).await.unwrap()), [7, 3]);
     assert_eq!(listed(&core, FRIEND), [9, 3]);
     // Post 9 is no longer pinned: it leaves the list and stays in the album.
     lab.albums
         .lock()
         .unwrap()
-        .push_back(album(&[9, 8], &[3], 0));
+        .push_back(album(&[9, 8], page(&[3], 0, 0)));
     assert_eq!(ids(&read(None).await.unwrap())[..2], [9, 8]);
     assert_eq!(listed(&core, FRIEND), [3]);
     assert!(core.stored_moment("one", BIG + 9).await.unwrap().is_some());
+    assert!(core.moments_memory("one").albums.contains_key(FRIEND));
+    // A pinned post that could not be read is asked for again.
+    core.remember_moments("one", |m| m.albums.clear());
+    let unread = with_skipped(page(&[3], 0, 0), Some(5));
+    lab.albums.lock().unwrap().push_back(album(&[9, 8], unread));
+    read(None).await.unwrap();
+    assert!(core.moments_memory("one").albums.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pinned_post_that_cannot_be_read_removes_and_hides_nothing() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    let read = |answer: PinnedPage| {
+        lab.pinned.lock().unwrap().push_back(answer);
+        core.moments_page("one", query(None, 10))
+    };
+    assert_eq!(ids(&read(page(&[9, 5], 0, 0)).await.unwrap()), [9, 5]);
+    // Without an ID it may be post 5, which stays; the new post 1 is listed.
+    let answer = with_skipped(page(&[9, 1], 0, 0), None);
+    let list = read(answer).await.unwrap();
+    assert_eq!((ids(&list), list.next), (vec![9, 5, 1], None));
+    // With its ID, that post alone is kept.
+    let answer = with_skipped(page(&[9], 0, 0), Some(5));
+    let list = read(answer).await.unwrap();
+    assert_eq!((ids(&list), list.next), (vec![9, 5], None));
+    // Pages of exactly the list's length name no empty page after it.
+    lab.pinned.lock().unwrap().push_back(page(&[9, 5], 0, 0));
+    let list = core.moments_page("one", query(None, 2)).await.unwrap();
+    assert_eq!((ids(&list), list.next), (vec![9, 5], None));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nothing_is_stored_after_a_sign_out_during_the_request() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    lab.posts
+        .lock()
+        .unwrap()
+        .insert(BIG + 1, post(BIG + 1, OWN));
+    assert!(!core.moment("one", &id(1), false).await.unwrap().pinned);
+    let sign_out = core.clone();
+    *lab.before_answer.lock().unwrap() = Some(Box::new(move || {
+        let store = &sign_out.store;
+        store
+            .put_runtime("one", "logout-epoch", b"later-generation")
+            .unwrap();
+    }));
+    assert!(core.pin_moment("one", &id(1), true).await.is_err());
+    let reader = core.profile_reader_owned("one").unwrap();
+    assert!(reader.pinned_moments(&[BIG + 1]).unwrap().is_empty());
+    assert!(reader.moment(BIG + 1).unwrap().is_some());
 }

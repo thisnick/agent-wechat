@@ -20,12 +20,19 @@ pub(crate) struct MomentsLab {
     pub(crate) posts: Mutex<BTreeMap<u64, SnsObject>>,
     pub(crate) comment: Mutex<Option<Result<Option<SnsObject>, i32>>>,
     pub(crate) object_op: Mutex<Option<i32>>,
+    /// Run once before a pin is answered.
+    pub(crate) before_answer: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The code a pin is refused with, or `None` to accept it.
     pub(crate) pin: Mutex<Option<i32>>,
     /// The next replies to pinned-posts requests.
     pub(crate) pinned: Mutex<VecDeque<wechat_protocol::moments::PinnedPage>>,
     /// The next replies to album requests.
-    pub(crate) albums: Mutex<VecDeque<wechat_protocol::moments::UserPage>>,
+    pub(crate) albums: Mutex<
+        VecDeque<(
+            wechat_protocol::moments::UserPage,
+            wechat_protocol::moments::PinnedPage,
+        )>,
+    >,
     pub(crate) asked: Mutex<Vec<MomentsRequest>>,
     /// While set, a sync request waits until it is cleared.
     pub(crate) hold: std::sync::atomic::AtomicBool,
@@ -85,16 +92,21 @@ impl crate::upstream::Upstream for MomentsLab {
                 None => Ok(MomentsReply::ObjectOp),
                 Some(code) => Err(rejected(code)),
             },
-            MomentsRequest::Pin(..) => match *self.pin.lock().unwrap() {
-                None => Ok(MomentsReply::Pinned),
-                Some(code) => Err(rejected(code)),
-            },
+            MomentsRequest::Pin(..) => {
+                if let Some(run) = self.before_answer.lock().unwrap().take() {
+                    run();
+                }
+                match *self.pin.lock().unwrap() {
+                    None => Ok(MomentsReply::Pinned),
+                    Some(code) => Err(rejected(code)),
+                }
+            }
             MomentsRequest::PinnedPosts(..) => match self.pinned.lock().unwrap().pop_front() {
                 Some(page) => Ok(MomentsReply::PinnedPosts(page)),
                 None => Err(rejected(-1)),
             },
             MomentsRequest::UserPage(_) => match self.albums.lock().unwrap().pop_front() {
-                Some(page) => Ok(MomentsReply::UserPage(page)),
+                Some((page, pinned)) => Ok(MomentsReply::UserPage(page, pinned)),
                 None => Err(rejected(-1)),
             },
             _ => Err(rejected(-1)),

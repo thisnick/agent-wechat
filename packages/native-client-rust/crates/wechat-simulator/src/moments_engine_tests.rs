@@ -418,9 +418,12 @@ fn own_posts_are_pinned_and_listed_first_in_the_album_reply() {
         pin(id, true);
     }
     assert_eq!(pinned(), [second, first]);
-    let own = album(&engine, &session, "sim_personal");
-    assert_eq!((own.objects.len(), own.pinned.len()), (2, 2));
-    assert_eq!(own.pinned_next, 0);
+    let request = MomentsRpc::Album {
+        username: "sim_personal".into(),
+        max_id: 0,
+    };
+    let own = m::decode_user_page_pinned(&rpc(&engine, &session, request)).unwrap();
+    assert_eq!((own.objects.len(), own.next), (2, 0));
     pin(second, false);
     assert_eq!(pinned(), [first]);
     let request = Request::Moments {

@@ -44,8 +44,9 @@ pub enum MomentsRequest {
 pub enum MomentsReply {
     /// A feed page.
     Timeline(TimelinePage),
-    /// An album page.
-    UserPage(UserPage),
+    /// An album page,
+    /// with the pinned posts it carried.
+    UserPage(UserPage, PinnedPage),
     /// The post, or `None` when the server has none with that ID. Boxed:
     /// a post is much larger than a page reply.
     ObjectDetail(Option<Box<SnsObject>>),
@@ -73,7 +74,10 @@ impl MomentsRequest {
     pub(crate) async fn send(&self, request: &mut AsyncAccountRequest) -> Result<MomentsReply> {
         Ok(match self {
             Self::Timeline(read) => MomentsReply::Timeline(request.moments_timeline(read).await?),
-            Self::UserPage(read) => MomentsReply::UserPage(request.moments_user_page(read).await?),
+            Self::UserPage(read) => {
+                let (page, pinned) = request.moments_user_page_with_pinned(read).await?;
+                MomentsReply::UserPage(page, pinned)
+            }
             Self::ObjectDetail(id) => {
                 MomentsReply::ObjectDetail(request.moments_object_detail(*id).await?.map(Box::new))
             }
@@ -107,9 +111,9 @@ impl MomentsReply {
             _ => bail!(MISMATCHED),
         }
     }
-    pub(crate) fn user_page(self) -> Result<UserPage> {
+    pub(crate) fn user_page(self) -> Result<(UserPage, PinnedPage)> {
         match self {
-            Self::UserPage(page) => Ok(page),
+            Self::UserPage(page, pinned) => Ok((page, pinned)),
             _ => bail!(MISMATCHED),
         }
     }

@@ -587,7 +587,10 @@ impl Upstream for SimulatorUpstream {
             }
             MomentsRequest::Post(_) => MomentsReply::Posted(Box::new(moments::decode_post(&raw)?)),
             MomentsRequest::Timeline(_) => MomentsReply::Timeline(moments::decode_timeline(&raw)?),
-            MomentsRequest::UserPage(_) => MomentsReply::UserPage(moments::decode_user_page(&raw)?),
+            MomentsRequest::UserPage(_) => MomentsReply::UserPage(
+                moments::decode_user_page(&raw)?,
+                moments::decode_user_page_pinned(&raw)?,
+            ),
             MomentsRequest::Pin(..) => {
                 moments::decode_pin(&raw)?;
                 MomentsReply::Pinned

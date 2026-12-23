@@ -112,9 +112,6 @@ pub struct MomentPost {
     pub username: String,
     /// Creation time in Unix seconds.
     pub create_time: u32,
-    /// Whether the author pinned the post to the top of their album
-    /// (`isTop`).
-    pub is_top: bool,
     /// Post text.
     pub content_desc: String,
     /// `ContentObject` type: 1 photos, 2 text, 3 link, 15 video, and others.
@@ -229,7 +226,6 @@ impl MomentPost {
             id: as_u64(t.str("id")),
             username: t.str("username").to_owned(),
             create_time: as_u32(t.str("createTime")),
-            is_top: as_i32(t.str("isTop")) != 0,
             content_desc: t.str("contentDesc").to_owned(),
             content_type,
             content_sub_style: as_u32(c.str("contentSubStyle")),

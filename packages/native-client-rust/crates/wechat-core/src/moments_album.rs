@@ -33,10 +33,6 @@ pub(crate) fn collect(
         page.continue_id = reply.continue_id;
         page.code = reply.code;
         page.ret_tips = reply.ret_tips;
-        // The official client takes the pinned posts of the last reply too.
-        page.pinned = reply.pinned;
-        page.pinned_next = reply.pinned_next;
-        page.pinned_skipped = reply.pinned_skipped;
         if last {
             break;
         }

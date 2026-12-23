@@ -31,6 +31,29 @@ impl NativeClient {
         &self,
         request: &moments::UserPageRequest,
     ) -> Result<moments::UserPage> {
+        self.user_page_rpc(request, moments::decode_user_page).await
+    }
+
+    /// [`Self::moments_user_page`] together with the pinned posts the reply
+    /// carries, which the official client reads from an album's first page.
+    pub async fn moments_user_page_with_pinned(
+        &self,
+        request: &moments::UserPageRequest,
+    ) -> Result<(moments::UserPage, moments::PinnedPage)> {
+        self.user_page_rpc(request, |raw| {
+            Ok((
+                moments::decode_user_page(raw)?,
+                moments::decode_user_page_pinned(raw)?,
+            ))
+        })
+        .await
+    }
+
+    async fn user_page_rpc<T: crate::transport::MaybeSend + 'static>(
+        &self,
+        request: &moments::UserPageRequest,
+        decode: impl FnOnce(&[u8]) -> Result<T> + crate::transport::MaybeSend + 'static,
+    ) -> Result<T> {
         let request = request.clone();
         self.account_single_rpc(
             move |state| {
@@ -40,7 +63,7 @@ impl NativeClient {
                     moments::user_page_request(state, &request)?,
                 ))
             },
-            |_, raw| moments::decode_user_page(&raw),
+            move |_, raw| decode(&raw),
         )
         .await
     }

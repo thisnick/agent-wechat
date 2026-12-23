@@ -449,7 +449,7 @@ impl Core {
                     first_page_md5: sent.clone(),
                     ..Default::default()
                 };
-                let first = self
+                let (first, mut pinned) = self
                     .moments_read(account, state, MomentsRequest::UserPage(request.clone()))
                     .and_then(MomentsReply::user_page)
                     .map_err(failed("album"))?;
@@ -461,9 +461,13 @@ impl Core {
                         max_id,
                         ..request.clone()
                     };
-                    self.moments_read(account, state, MomentsRequest::UserPage(request))
+                    let (page, pins) = self
+                        .moments_read(account, state, MomentsRequest::UserPage(request))
                         .and_then(MomentsReply::user_page)
-                        .map_err(failed("album"))
+                        .map_err(failed("album"))?;
+                    // The official client takes the last reply's pinned posts.
+                    pinned = pins;
+                    Ok(page)
                 })?;
                 let unchanged = anchor == 0
                     && page.objects.is_empty()
@@ -474,9 +478,9 @@ impl Core {
                     prunes_older: page.prunes_older(),
                     notice: page.notice().map(str::to_owned),
                     pinned: (anchor == 0).then_some(PinnedPosts {
-                        objects: page.pinned,
-                        skipped: page.pinned_skipped,
-                        complete: page.pinned_next == 0,
+                        objects: pinned.objects,
+                        skipped: pinned.skipped,
+                        complete: pinned.next == 0,
                     }),
                 };
                 log_skipped("album", &page.skipped);
@@ -619,9 +623,10 @@ impl Core {
         };
         // Before the page, as the official client writes them: a post no longer
         // pinned that the page lists is stored again with it.
+        let mut pins_stored = true;
         if let (Some(album), MomentTimeline::Album(author)) = (&album, timeline) {
             if let Some(pinned) = &album.pinned {
-                self.store_pinned(account, own, author, pinned)?;
+                pins_stored = self.store_pinned(account, own, author, pinned)?;
             }
         }
         if unknown {
@@ -640,11 +645,13 @@ impl Core {
         if let Some(below) = extra {
             wechat_profile::apply_moments_page(&location, &keys, timeline, below, &[], &options)?;
         }
-        // Only a page whose every post was stored may be answered with
+        // Only a page whose every post, pinned ones included, was stored may be answered with
         // "unchanged" later: a post kept instead (one that failed to store or
         // could not be decoded) may be the newest, and no "unchanged" reply
         // would bring it. Only a stored reply's session is sent again.
-        if let Some(md5) = first_page_md5.filter(|_| failed == 0 && skipped.is_empty()) {
+        if let Some(md5) =
+            first_page_md5.filter(|_| failed == 0 && skipped.is_empty() && pins_stored)
+        {
             self.remember_first_page(account, timeline, md5);
         }
         self.remember_session(account, session);
@@ -784,7 +791,7 @@ impl Core {
         let end = self.album_end(account, &timeline);
         let a = account.to_owned();
         self.read(account, move |core| {
-            page::stored_page(core, &a, &timeline, before, limit, end)
+            page::stored_page(core, &a, &timeline, before, limit, end, false)
         })
         .await
     }

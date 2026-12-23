@@ -322,6 +322,9 @@ impl AsyncAccountRequest {
         /// Read one page of one person's Moments album.
         moments_user_page(request: &crate::moments::UserPageRequest) -> crate::moments::UserPage);
     scoped!(
+        /// Read one page of one person's Moments album with the pinned posts it carries.
+        moments_user_page_with_pinned(request: &crate::moments::UserPageRequest) -> (crate::moments::UserPage, crate::moments::PinnedPage));
+    scoped!(
         /// Read one Moments post; `None` when the server returns no post.
         moments_object_detail(id: u64) -> Option<crate::moments::SnsObject>);
     scoped!(

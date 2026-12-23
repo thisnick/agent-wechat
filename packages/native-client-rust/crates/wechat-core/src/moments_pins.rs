@@ -39,68 +39,57 @@ impl Core {
             let post = self.live_moment_post(account, id).await?;
             let (own, _) = self.moments_self(account).await?;
             ensure!(post.username == own, codes::MOMENT_NOT_OWN);
-            self.moments_send(account, MomentsRequest::Pin(id, pinned))
-                .await
-                .and_then(MomentsReply::pinned)?;
-            self.store_pin(account, own, id, pinned).await?;
+            self.moments_exchange(
+                account,
+                move |core, account, state| {
+                    core.moments_read(account, state, MomentsRequest::Pin(id, pinned))
+                        .and_then(MomentsReply::pinned)
+                        .map_err(failed("pin"))
+                },
+                move |core, account, state, ()| {
+                    core.store_pin(account, &state.own_username, id, pinned)
+                },
+            )
+            .await?;
             self.stored_moment_payload(account, id).await
         }
         .await
         .map_err(coded)
     }
 
-    /// Store a pin WeChat accepted, or its removal.
-    async fn store_pin(
-        self: &Arc<Self>,
-        account: &str,
-        own: String,
-        id: u64,
-        pinned: bool,
-    ) -> Result<()> {
+    /// Store a pin WeChat accepted, or its removal. The caller holds the
+    /// account.
+    fn store_pin(&self, account: &str, own: &str, id: u64, pinned: bool) -> Result<()> {
         if pinned {
             // The next read of the own album must not be answered with
             // "unchanged": it brings the pinned list.
             self.remember_moments(account, |m| {
-                m.albums.remove(&own);
+                m.albums.remove(own);
             });
         }
-        let guard = self.lock_account(account).await?;
-        let core = self.clone();
-        let account = account.to_owned();
-        tokio::task::spawn_blocking(move || -> Result<()> {
-            let _guard = guard;
-            let row = match core.profile_reader_owned(&account)?.moment_content(id)? {
-                Some(content) => wechat_profile::stage_moment_pin(&content, pinned)?,
-                None => None,
-            };
-            let (location, keys) = core.profile_location_keys(&account)?;
-            let options = core.write_options(&account, INTENT)?;
-            wechat_profile::apply_moment_pin(
-                &location,
-                &keys,
-                (&own, id),
-                row.as_ref(),
-                pinned,
-                &options,
-            )?;
-            Ok(())
-        })
-        .await
-        .context("account worker stopped")?
+        let row = match self.profile_reader_owned(account)?.moment_content(id)? {
+            Some(content) => wechat_profile::stage_moment_pin(&content, pinned)?,
+            None => None,
+        };
+        let (location, keys) = self.profile_location_keys(account)?;
+        let options = self.write_options(account, INTENT)?;
+        let post = (own, id);
+        wechat_profile::apply_moment_pin(&location, &keys, post, row.as_ref(), pinned, &options)?;
+        Ok(())
     }
 
     /// Store a person's pinned posts. When one of them could not be read and
     /// has no ID, the list is only added to: that post cannot be told apart
-    /// from one no longer pinned.
+    /// from one no longer pinned. Returns whether every post was stored.
     pub(super) fn store_pinned(
         &self,
         account: &str,
         own: &str,
         author: &str,
         pinned: &PinnedPosts,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         log_skipped("pinned", &pinned.skipped);
-        let (rows, _) =
+        let (rows, failed) =
             self.stage_moments(account, own, "pinned", &pinned.objects, &pinned.skipped);
         let (location, keys) = self.profile_location_keys(account)?;
         let options = self.write_options(account, INTENT)?;
@@ -109,7 +98,7 @@ impl Core {
             wechat_profile::apply_moments_page_keeping_window(
                 &location, &keys, &list, 0, &rows, &options,
             )?;
-            return Ok(());
+            return Ok(false);
         }
         wechat_profile::apply_pinned_moments(
             &location,
@@ -119,30 +108,16 @@ impl Core {
             pinned.complete,
             &options,
         )?;
-        // Where the list ends, so its last page names no further one.
-        let end = rows.iter().map(|row| row.tid).min();
-        let MomentTimeline::Album(list) = list else {
-            return Ok(());
-        };
-        self.remember_moments(account, |m| match end.filter(|_| pinned.complete) {
-            Some(below) => {
-                m.ends.insert(
-                    list,
-                    ListEnd {
-                        below,
-                        notice: None,
-                    },
-                );
-            }
-            None => {
-                m.ends.remove(&list);
-            }
-        });
-        Ok(())
+        Ok(failed == 0 && pinned.skipped.is_empty())
     }
 
     /// Read every pinned post of `author` from WeChat.
-    async fn fetch_pinned(self: &Arc<Self>, account: &str, author: &str) -> Result<PinnedPosts> {
+    fn fetch_pinned(
+        &self,
+        account: &str,
+        state: &mut AccountState,
+        author: &str,
+    ) -> Result<PinnedPosts> {
         let mut pinned = PinnedPosts {
             objects: Vec::new(),
             skipped: Vec::new(),
@@ -152,9 +127,9 @@ impl Core {
         for _ in 0..MAX_REQUESTS {
             let request = MomentsRequest::PinnedPosts(author.to_owned(), cursor);
             let page = self
-                .moments_send(account, request)
-                .await
-                .and_then(MomentsReply::pinned_posts)?;
+                .moments_read(account, state, request)
+                .and_then(MomentsReply::pinned_posts)
+                .map_err(failed("pinned-posts"))?;
             pinned.objects.extend(page.objects);
             pinned.skipped.extend(page.skipped);
             // A page that goes on is read to its end before the next one.
@@ -194,25 +169,30 @@ impl Core {
             bail!(codes::INVALID_MOMENTS_REQUEST);
         };
         if refresh || before.is_none() {
-            let pinned = self.fetch_pinned(account, &author).await?;
-            let guard = self.lock_account(account).await?;
-            let (core, account, author) = (self.clone(), account.to_owned(), author.clone());
-            tokio::task::spawn_blocking(move || -> Result<()> {
-                let _guard = guard;
-                let state = core.account_state(&account)?;
-                core.ensure_moments_database(&account, &state)?;
-                core.store_pinned(&account, &state.own_username, &author, &pinned)
-            })
-            .await
-            .context("account worker stopped")??;
+            let (asked, kept) = (author.clone(), author.clone());
+            self.moments_exchange(
+                account,
+                move |core, account, state| core.fetch_pinned(account, state, &asked),
+                move |core, account, state, pinned| {
+                    core.ensure_moments_database(account, state)?;
+                    core.store_pinned(account, &state.own_username, &kept, &pinned)
+                },
+            )
+            .await?;
         }
         let list = MomentTimeline::pinned(&author);
-        let end = self.album_end(account, &list);
         let a = account.to_owned();
         self.read(account, move |core| {
-            let mut page = page::stored_page(core, &a, &list, before, limit, end)?;
+            // Only a first page asks WeChat, and for the whole list, so what is
+            // stored below a gap is the list as far as it is known.
+            let mut page = page::stored_page(core, &a, &list, before, limit, None, true)?;
             for post in &mut page.items {
                 post.pinned = true;
+            }
+            if let Some(next) = &page.next {
+                let below = Some(parse_id(next)?);
+                let rest = core.profile_reader_owned(&a)?.moments(&list, below, 1)?;
+                page.next = page.next.filter(|_| !rest.is_empty());
             }
             Ok(page)
         })

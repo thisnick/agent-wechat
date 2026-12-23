@@ -128,15 +128,6 @@ pub struct UserPage {
     pub status: UserPageStatus,
     /// Posts in field 4 that could not be decoded and are left out of `objects`.
     pub skipped: Vec<SkippedObject>,
-    /// Field 19: the posts the person pinned, newest first. The official
-    /// client reads them only from a first page.
-    pub pinned: Vec<SnsObject>,
-    /// Field 20: 0 when `pinned` holds every pinned post, otherwise more of
-    /// them are read with [`pinned_request`](super::pinned_request).
-    pub pinned_next: u64,
-    /// Posts in field 19 that could not be decoded and are left out of
-    /// `pinned`.
-    pub pinned_skipped: Vec<SkippedObject>,
 }
 
 /// How the official Linux client classifies an album reply, from its code and
@@ -321,7 +312,8 @@ pub fn user_page_request(state: &AccountState, request: &UserPageRequest) -> Res
 /// Any other nonzero code is a [`ServiceRejected`](crate::ServiceRejected)
 /// error; a reply that cannot be decoded is raised with the code
 /// `moments_reply_invalid`. A post that cannot be decoded is skipped (see
-/// [`UserPage::skipped`]).
+/// [`UserPage::skipped`]). Pinned posts are read by
+/// [`decode_user_page_pinned`](super::decode_user_page_pinned).
 pub fn decode_user_page(raw: &[u8]) -> Result<UserPage> {
     let m = reply(raw, "SnsUserPageResponse")?;
     let code = base_code(&m)?;
@@ -329,7 +321,6 @@ pub fn decode_user_page(raw: &[u8]) -> Result<UserPage> {
         return Err(crate::ServiceRejected::new(crate::Service::Moments, code).into());
     }
     let page = || -> Result<UserPage> {
-        let (pinned, pinned_skipped) = objects(&m, 19, "TopList")?;
         let (objects, skipped) = objects(&m, 4, "ObjectList")?;
         let status = UserPageStatus::from_code(code, objects.len()).unwrap_or_default();
         Ok(UserPage {
@@ -342,9 +333,6 @@ pub fn decode_user_page(raw: &[u8]) -> Result<UserPage> {
             code,
             status,
             skipped,
-            pinned,
-            pinned_next: m.u64(20),
-            pinned_skipped,
         })
     };
     page().context(REPLY_INVALID)

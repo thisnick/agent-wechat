@@ -27,8 +27,7 @@ fn a_pin_changes_only_is_top_in_an_official_row() {
         content,
         TEXT_POST.replace("<isTop>0</isTop>", "<isTop>1</isTop>")
     );
-    assert!(MomentPost::parse(&content).unwrap().is_top);
-    assert!(!MomentPost::parse(TEXT_POST).unwrap().is_top);
+    assert!(pins::is_pinned(&content) && !pins::is_pinned(TEXT_POST));
     // Nothing to change, and back again.
     assert!(stage_moment_pin(&content, true).unwrap().is_none());
     let row = stage_moment_pin(&content, false).unwrap().unwrap();
@@ -90,8 +89,12 @@ fn an_unpin_removes_one_row_and_moves_its_gap() {
     // A new pin marks the post and adds no row, as the official client.
     change(5, true);
     assert_eq!(pinned(&location, &keys), [(3, 1)]);
-    let read = reader(&location, &keys).moment(BIG + 5).unwrap().unwrap();
-    assert!(read.is_top);
+    let posts = [BIG + 1, BIG + 3, BIG + 5, BIG + 8];
+    let read = reader(&location, &keys).pinned_moments(&posts).unwrap();
+    assert_eq!(read, [BIG + 5]);
+    // An author whose list name could not be read back is refused.
+    let long = "a".repeat(510);
+    assert!(apply_pinned_moments(&location, &keys, &long, &[], true, &options).is_err());
     // The row must be the named post's.
     let other = post(BIG + 9, AUTHOR);
     let wrong = (AUTHOR, BIG + 5);

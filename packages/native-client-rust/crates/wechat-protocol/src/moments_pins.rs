@@ -1,7 +1,7 @@
 //! Pinning this account's own post to the top of its album (CGI 11969
 //! `mmsnsstickyontop`) and reading the posts a person pinned (CGI 7678
 //! `mmsnstoplist`). An album's first page also carries them, see
-//! [`UserPage::pinned`](super::UserPage::pinned).
+//! [`decode_user_page_pinned`].
 //!
 //! The fields each request sets follow the official Linux 4.1.13.26 client.
 use super::object::{Message, SnsObject};
@@ -45,8 +45,10 @@ pub const PINNED_CGI: u16 = 7678;
 /// Path of the pinned-posts request.
 pub const PINNED_PATH: &str = "/cgi-bin/micromsg-bin/mmsnstoplist";
 
-/// One pinned-posts reply (`SnsTopListResponse`).
+/// A person's pinned posts, from one pinned-posts reply (`SnsTopListResponse`)
+/// or from an album reply ([`decode_user_page_pinned`]).
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub struct PinnedPage {
     /// Field 2: the person's pinned posts, newest first as the server orders
     /// them.
@@ -84,6 +86,22 @@ pub fn decode_pinned(raw: &[u8]) -> Result<PinnedPage> {
         objects,
         continue_id: m.u64(3),
         next: m.u64(4),
+        skipped,
+    })
+}
+
+/// Decode the pinned posts of an album reply, which
+/// [`decode_user_page`](super::decode_user_page) leaves out: the posts of field
+/// 19, and in field 20 the cursor to read more of them with
+/// [`pinned_request`], 0 when these are all. The official client reads them
+/// only from an album's first page.
+pub fn decode_user_page_pinned(raw: &[u8]) -> Result<PinnedPage> {
+    let m = super::pages::reply(raw, "SnsUserPageResponse")?;
+    let (objects, skipped) = super::pages::objects(&m, 19, "TopList").context(REPLY_INVALID)?;
+    Ok(PinnedPage {
+        objects,
+        continue_id: 0,
+        next: m.u64(20),
         skipped,
     })
 }

@@ -168,7 +168,8 @@ impl crate::upstream::Upstream for Server {
                 Err(refused())
             }
             MomentsRequest::UserPage(_) => Ok(MomentsReply::UserPage(
-                wechat_protocol::moments::UserPage::default(),
+                Default::default(),
+                Default::default(),
             )),
             MomentsRequest::ObjectDetail(id) => match *self.detail.lock().unwrap() {
                 Detail::Missing => Ok(MomentsReply::ObjectDetail(None)),

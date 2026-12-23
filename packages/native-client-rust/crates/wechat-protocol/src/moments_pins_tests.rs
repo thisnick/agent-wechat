@@ -85,12 +85,13 @@ fn an_album_reply_carries_its_pinned_posts() {
         hex("a00105"),
     ]
     .concat();
-    let page = decode_user_page(&raw).unwrap();
-    assert_eq!((page.objects.len(), page.pinned.len()), (1, 1));
-    assert_eq!((page.pinned[0].id, page.pinned_next), (ID, 5));
+    assert_eq!(decode_user_page(&raw).unwrap().objects.len(), 1);
+    let pinned = decode_user_page_pinned(&raw).unwrap();
+    assert_eq!((pinned.objects.len(), pinned.objects[0].id), (1, ID));
+    assert_eq!((pinned.continue_id, pinned.next), (0, 5));
     // Pinned posts alone do not make a page with more posts.
     let raw = [hex("0a020800"), object_field("9a01")].concat();
-    let page = decode_user_page(&raw).unwrap();
-    assert_eq!((page.pinned.len(), page.pinned_next), (1, 0));
-    assert_eq!(page.status, UserPageStatus::End);
+    assert_eq!(decode_user_page(&raw).unwrap().status, UserPageStatus::End);
+    let pinned = decode_user_page_pinned(&raw).unwrap();
+    assert_eq!((pinned.objects.len(), pinned.next), (1, 0));
 }

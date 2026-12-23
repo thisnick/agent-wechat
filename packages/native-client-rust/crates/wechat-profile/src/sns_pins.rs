@@ -19,6 +19,31 @@ pub fn stage_moment_pin(content: &str, pinned: bool) -> Result<Option<StagedMome
     })
 }
 
+/// The `user_name` an author's pinned posts are listed under.
+pub(super) fn list_name(author: &str) -> String {
+    format!("{author}_user_top")
+}
+
+/// [`list_name`], refused when it could not be read back.
+fn pinned_list(author: &str) -> Result<String> {
+    crate::projection::identity(author)?;
+    let list = list_name(author);
+    crate::projection::identity(&list)?;
+    Ok(list)
+}
+
+/// Whether stored content says its author pinned the post (`isTop`). Content
+/// that cannot be read says no.
+pub(super) fn is_pinned(content: &str) -> bool {
+    let mut pinned = false;
+    // Nothing is changed, so nothing is written again.
+    let _ = super::restage(content, |overlay, _| {
+        pinned = overlay.is_top;
+        false
+    });
+    pinned
+}
+
 /// Store the posts `author` pinned, as an album's first page or the
 /// pinned-posts request gives them.
 ///
@@ -43,14 +68,14 @@ pub fn apply_pinned_moments(
     if rows.len() > MAX_PINNED_ROWS {
         return Err(ProfileError::ResourceLimit);
     }
-    crate::projection::identity(author)?;
-    let timeline = MomentTimeline::pinned(author);
+    let list = pinned_list(author)?;
+    let timeline = MomentTimeline::Album(list.clone());
     let mut db = open(location, keys, options)?;
     let tx = db.transaction()?;
     if !rows.is_empty() {
         write_page(&tx, &timeline, 0, rows, true)?;
     }
-    if let (true, MomentTimeline::Album(list)) = (complete, &timeline) {
+    if complete {
         match rows.iter().map(|row| row.tid).min() {
             Some(oldest) => {
                 let (_, high, low) = tid_parts(oldest);
@@ -89,7 +114,7 @@ pub fn apply_moment_pin(
     pinned: bool,
     options: &WriteOptions,
 ) -> Result<()> {
-    crate::projection::identity(author)?;
+    let list = pinned_list(author)?;
     if tid == 0 || row.is_some_and(|row| row.tid != tid) {
         return Err(ProfileError::InvalidMetadata);
     }
@@ -98,7 +123,7 @@ pub fn apply_moment_pin(
     if let Some(row) = row {
         super::db::put_post(&tx, row)?;
     }
-    if let (false, MomentTimeline::Album(list)) = (pinned, MomentTimeline::pinned(author)) {
+    if !pinned {
         let (_, high, low) = tid_parts(tid);
         let flag: Option<Option<i64>> = tx
             .query_row(

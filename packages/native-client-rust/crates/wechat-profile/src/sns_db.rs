@@ -28,7 +28,7 @@ impl MomentTimeline {
     /// client lists them as an album of its own, with `_user_top` after the
     /// WeChat ID.
     pub fn pinned(author: &str) -> Self {
-        Self::Album(format!("{author}_user_top"))
+        Self::Album(super::pins::list_name(author))
     }
     fn table(&self) -> &'static str {
         match self {

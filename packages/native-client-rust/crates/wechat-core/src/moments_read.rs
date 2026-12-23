@@ -290,6 +290,7 @@ impl Core {
                 own.as_deref(),
             );
             moment.deleted = read.deleted;
+            moment.pinned = moments_view::pinned(&reader, &[id])?.contains(&id);
             Ok(moment)
         })
         .await
