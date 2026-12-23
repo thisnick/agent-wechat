@@ -1,5 +1,6 @@
 # Public API of the wechat-protocol crate (default features, x86_64-unknown-linux-gnu). Generated from rustdoc JSON; do not edit.
 # Run `pnpm interfaces` after changing the crate. Format: ITEM | SIGNATURE | DOC SUMMARY
+const wechat_protocol::BATCH_RECALL_MAX | usize | Most messages one batch recall accepts. This is this client's own bound; the service's limit is not known.
 const wechat_protocol::MAX_CONTACT_REMARK_BYTES | usize | Longest personal remark accepted for submission, in UTF-8 bytes.
 const wechat_protocol::MAX_GROUP_ANNOUNCEMENT_CHARS | usize | Longest announcement the Linux editor saves, in characters.
 const wechat_protocol::MAX_MESSAGE_BYTES | usize | MISSING DOC
@@ -42,23 +43,6 @@ const wechat_protocol::calls::video_packet::P2S_SCENE_NORMAL | u32 | `video_p2s.
 const wechat_protocol::calls::video_packet::VIDEO_ARQ_RESPONSE_PREFIX | u8 | First byte of a `0x67` ARQ response (retransmitted RSM video packet).
 const wechat_protocol::calls::video_qos::POST_DROP_KEYFRAME_HOLD_MS | u64 | Longest time received P-frames are held after an unrecovered frame loss while waiting for a keyframe. Shared by the receive path, which keeps showing the last good picture, and by P2S telemetry, so both agree on frames lost in the network. Frames the daemon drops from its own queue are held by the receive path only.
 const wechat_protocol::channels_card::CHANNELS_POST_SUBTYPE | i32 | App-message subtype of a Channels post card.
-const wechat_protocol::chat_enhancements::ADD_FORCE_PUSH_CMD_ID | u32 | Oplog command ID for adding a force-push alert.
-const wechat_protocol::chat_enhancements::BATCH_REVOKE_MSG_CGI | u16 | CGI number for `batchrevokemsg` (24609).
-const wechat_protocol::chat_enhancements::BATCH_REVOKE_MSG_PATH | &str | Short-link path for `batchrevokemsg`.
-const wechat_protocol::chat_enhancements::CLEAR_REMIND_CGI | u16 | CGI number for `clearremind` (7295).
-const wechat_protocol::chat_enhancements::CLEAR_REMIND_PATH | &str | Short-link path for `clearremind`.
-const wechat_protocol::chat_enhancements::DEL_FORCE_PUSH_CMD_ID | u32 | Oplog command ID for removing a force-push alert.
-const wechat_protocol::chat_enhancements::GET_FORCE_PUSH_CGI | u16 | CGI number for `getforcepush` (691).
-const wechat_protocol::chat_enhancements::GET_FORCE_PUSH_PATH | &str | Short-link path for `getforcepush`.
-const wechat_protocol::chat_enhancements::GET_REMIND_CGI | u16 | CGI number for `getremind` (866).
-const wechat_protocol::chat_enhancements::GET_REMIND_PATH | &str | Short-link path for `getremind`.
-const wechat_protocol::chat_enhancements::MASS_SEND_CGI | u16 | CGI number for `masssend` (193).
-const wechat_protocol::chat_enhancements::MASS_SEND_CHUNK_BYTES | usize | Maximum payload chunk bytes per `masssend` RPC (32 KiB).
-const wechat_protocol::chat_enhancements::MASS_SEND_PATH | &str | Short-link path for `masssend`.
-const wechat_protocol::chat_enhancements::OPLOG_CGI | u16 | CGI number for `oplog` (681).
-const wechat_protocol::chat_enhancements::OPLOG_PATH | &str | Short-link path for `oplog`.
-const wechat_protocol::chat_enhancements::SET_MSG_REMIND_CGI | u16 | CGI number for `setmsgremind` (525).
-const wechat_protocol::chat_enhancements::SET_MSG_REMIND_PATH | &str | Short-link path for `setmsgremind`.
 const wechat_protocol::chat_history::MAX_DEPTH | usize | Deepest nesting level whose items are read; deeper histories are marked `ChatHistoryUnavailable::DepthLimit`.
 const wechat_protocol::chat_history::MAX_ITEMS | usize | Most items read from one message, counting every nesting level.
 const wechat_protocol::chat_history::MAX_XML_BYTES | usize | Largest XML read at one nesting level.
@@ -365,6 +349,9 @@ field wechat_protocol::AuthSnapshot::response | alloc::vec::Vec<u8> | MISSING DO
 field wechat_protocol::AuthSnapshot::update_mask | u32 | MISSING DOC
 field wechat_protocol::AvatarBytes::bytes | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::AvatarBytes::username | alloc::string::String | MISSING DOC
+field wechat_protocol::BatchMessageRecall::peer_username | alloc::string::String | The chat all the messages are in.
+field wechat_protocol::BatchMessageRecall::requested_at | u32 | Current time in Unix seconds.
+field wechat_protocol::BatchMessageRecall::server_ids | alloc::vec::Vec<alloc::string::String> | Server ID of each message as an exact decimal string, without repeats.
 field wechat_protocol::CdnHttpStatus::status | u16 | The HTTP status.
 field wechat_protocol::ChannelsMedia::cdn_file_size | core::option::Option<u64> | Byte length the reply advertises for the CDN copy, when present.
 field wechat_protocol::ChannelsMedia::duration_seconds | core::option::Option<u32> | Play length in seconds, when present.
@@ -954,31 +941,6 @@ field wechat_protocol::channels_card::ChannelsPostCard::description | core::opti
 field wechat_protocol::channels_card::ChannelsPostCard::duration_seconds | core::option::Option<u32> | Video length in seconds (`videoPlayDuration` of the first media item), when positive.
 field wechat_protocol::channels_card::ChannelsPostCard::publisher | core::option::Option<alloc::string::String> | Publisher name (`nickname`).
 field wechat_protocol::channels_card::ChannelsPostCard::video | core::option::Option<wechat_protocol::client::channels::ChannelsPost> | The post's single video, when the card describes exactly one retrievable video (`feedType` 4, `mediaCount` 1, `mediaType` 4). Use it with the Channels video lookup.
-field wechat_protocol::chat_enhancements::ForcePushItem::create_time | u32 | Creation timestamp in Unix seconds.
-field wechat_protocol::chat_enhancements::ForcePushItem::desc | alloc::string::String | Alert description wording.
-field wechat_protocol::chat_enhancements::ForcePushItem::expired_time | u32 | Expiration timestamp in Unix seconds.
-field wechat_protocol::chat_enhancements::ForcePushItem::extinfo | alloc::string::String | Optional extension metadata string.
-field wechat_protocol::chat_enhancements::ForcePushItem::force_push_id | alloc::string::String | Unique force-push identifier.
-field wechat_protocol::chat_enhancements::ForcePushItem::user_icon | alloc::string::String | Avatar or icon URL.
-field wechat_protocol::chat_enhancements::ForcePushItem::username | alloc::string::String | Target contact username.
-field wechat_protocol::chat_enhancements::MassSendChunkRequest::chunk | alloc::vec::Vec<u8> | Chunk bytes for this request.
-field wechat_protocol::chat_enhancements::MassSendChunkRequest::client_id | alloc::string::String | Caller-supplied client message identifier.
-field wechat_protocol::chat_enhancements::MassSendChunkRequest::msg_type | u32 | Message type (`1` text, `3` image).
-field wechat_protocol::chat_enhancements::MassSendChunkRequest::recipients | alloc::vec::Vec<alloc::string::String> | Semicolon-delimited recipient list.
-field wechat_protocol::chat_enhancements::MassSendChunkRequest::start_pos | usize | Byte offset of this chunk in `total_len`.
-field wechat_protocol::chat_enhancements::MassSendChunkRequest::total_len | usize | Total payload length across all chunks.
-field wechat_protocol::chat_enhancements::MsgRemindItem::chat_name | alloc::string::String | Conversation username.
-field wechat_protocol::chat_enhancements::MsgRemindItem::desc | alloc::string::String | Reminder description text.
-field wechat_protocol::chat_enhancements::MsgRemindItem::new_msg_id | u64 | Associated server message ID (`NewMsgId`).
-field wechat_protocol::chat_enhancements::MsgRemindItem::remind_id | alloc::string::String | Server or client reminder ID.
-field wechat_protocol::chat_enhancements::MsgRemindItem::title | alloc::string::String | Reminder title text.
-field wechat_protocol::chat_enhancements::MsgRemindItem::trigger_time | u32 | Scheduled trigger timestamp in Unix seconds.
-field wechat_protocol::chat_enhancements::SetMsgRemindRequest::chat_name | alloc::string::String | Conversation username where the message lives.
-field wechat_protocol::chat_enhancements::SetMsgRemindRequest::desc | alloc::string::String | Reminder description.
-field wechat_protocol::chat_enhancements::SetMsgRemindRequest::new_msg_id | u64 | Associated server message ID (`NewMsgId`).
-field wechat_protocol::chat_enhancements::SetMsgRemindRequest::remind_id | alloc::string::String | Caller-supplied stable reminder ID.
-field wechat_protocol::chat_enhancements::SetMsgRemindRequest::title | alloc::string::String | Reminder title.
-field wechat_protocol::chat_enhancements::SetMsgRemindRequest::trigger_time | u32 | Target trigger time in Unix seconds.
 field wechat_protocol::chat_history::ChatHistory::items | alloc::vec::Vec<wechat_protocol::chat_history::ChatHistoryItem> | The forwarded messages in order. A nested history's messages are inside its item.
 field wechat_protocol::chat_history::ChatHistory::title | core::option::Option<alloc::string::String> | Title the sender's client gave the history, such as `Chat history of Alice and Bob`. None when it has none.
 field wechat_protocol::chat_history::ChatHistory::truncated | bool | True when limits left items out: at most 500 items are read across all levels, at most 256 KiB of item text, and at most 1 MiB of XML per level and 2 MiB in all.
@@ -2330,6 +2292,7 @@ fn wechat_protocol::AsyncAccountRequest::own_qr_code_raw | async fn(&mut self, s
 fn wechat_protocol::AsyncAccountRequest::query_red_packet_detail | async fn(&mut self, request: &wechat_protocol::red_packets::RedPacketDetailRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketDetailReply> | Query a red packet's receipt totals and claim records (`qrydetailwxhb`).
 fn wechat_protocol::AsyncAccountRequest::query_transfer | async fn(&mut self, transfer: &wechat_protocol::payments::TransferRef) -> anyhow::Result<wechat_protocol::payments::TransferQuery> | Ask for a received transfer's status. It moves no money.
 fn wechat_protocol::AsyncAccountRequest::recall_message | async fn(&mut self, request: &wechat_protocol::client::revoke::MessageRecall) -> anyhow::Result<wechat_protocol::client::revoke::MessageRecallReply> | Recall one sent message.
+fn wechat_protocol::AsyncAccountRequest::recall_messages | async fn(&mut self, request: &wechat_protocol::client::batch_revoke::BatchMessageRecall) -> anyhow::Result<alloc::vec::Vec<core::option::Option<wechat_protocol::client::revoke::MessageRecallReply>>> | Recall several sent messages of one chat. `None` marks an unknown outcome.
 fn wechat_protocol::AsyncAccountRequest::receive_red_packet | async fn(&mut self, red_packet: &wechat_protocol::red_packets::RedPacketRef) -> anyhow::Result<wechat_protocol::red_packets::RedPacketReceiveReply> | Inspect a red packet's cover status (`receivewxhb`). Moves no money.
 fn wechat_protocol::AsyncAccountRequest::remove_contact | async fn(&mut self, username: &str) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupMutationReply> | Remove this account's contact relationship once.
 fn wechat_protocol::AsyncAccountRequest::reserve_file_upload | async fn(&mut self, destination: &str, client_id: &str, name: &str, length: usize, md5: &str) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | Reserve a file upload before sending a large file.
@@ -2375,6 +2338,7 @@ fn wechat_protocol::AsyncPushConnection::send_sticker_chunk_raw_with_size | asyn
 fn wechat_protocol::AsyncPushConnection::send_sticker_chunk_with_quote_raw | async fn(&mut self, chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>, size: wechat_protocol::sticker_send::StickerChunkSize, quote: core::option::Option<wechat_protocol::media_send::quote::MediaQuote>) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled sticker probe or byte continuation on this long link, encoded with `size` and optionally carrying a compact reply reference. Retain the raw reply before validating it with the same size's `decode_acknowledgement`.
 fn wechat_protocol::AsyncPushConnection::send_typing | async fn(&mut self, status: wechat_protocol::typing::TypingStatus, receiver: &str, ticket: &[u8]) -> anyhow::Result<u32> | Send a one-way typing or voice-recording indicator frame (`cmdId = 636`) on this long link without awaiting a reply.
 fn wechat_protocol::AsyncPushConnection::sync | async fn(&mut self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one NewSync page over this long-link connection (CGI 138 / command 121).
+fn wechat_protocol::BatchMessageRecall::validate | fn(&self) -> anyhow::Result<()> | Check the chat, the time and every server ID before any request.
 fn wechat_protocol::CdnHttpStatus::find | fn(error: &anyhow::Error) -> core::option::Option<&Self> | Find this error anywhere in an error and its causes.
 fn wechat_protocol::CdnHttpStatus::is_refusal | fn(&self) -> bool | True for a status from 400 to 499: the CDN refused the request without acting on it.
 fn wechat_protocol::ChannelsMedia::decode_key | fn(&self) -> u64 | Seed of the prefix keystream.
@@ -2400,8 +2364,6 @@ fn wechat_protocol::NativeClient::account_identity | fn(&self) -> anyhow::Result
 fn wechat_protocol::NativeClient::account_lease | fn(&self) -> anyhow::Result<wechat_protocol::client::account::AccountLease> | MISSING DOC
 fn wechat_protocol::NativeClient::account_status | fn(&self) -> anyhow::Result<wechat_protocol::client::account::AccountStatus> | MISSING DOC
 fn wechat_protocol::NativeClient::act_on_transfer | async fn(&self, transfer: &wechat_protocol::payments::TransferRef, action: wechat_protocol::payments::TransferAction) -> anyhow::Result<wechat_protocol::payments::TransferActionReply> | Accept or refuse a received transfer (command 85). This moves money and carries no request ID, so the service can't recognize a repeat: after any error the outcome is uncertain. Never send it again; query the transfer instead.
-fn wechat_protocol::NativeClient::add_force_push | async fn(&self, force_push_id: &str, duration_secs: i32, desc: core::option::Option<&str>) -> anyhow::Result<()> | Add a force-push alert via `oplog` (CGI 681, cmdId 213).
-fn wechat_protocol::NativeClient::batch_revoke_msgs | async fn(&self, chat_name: &str, msg_ids: &[u64], now_secs: u64) -> anyhow::Result<u32> | Batch-recall messages (`batchrevokemsg`, CGI 24609).
 fn wechat_protocol::NativeClient::call_live_sync_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F, C>(&self, request: alloc::vec::Vec<u8>, before_submit: F, cancellation: C) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static, C: core::future::future::Future<Output = ()> + core::marker::Send + 'static | Poll call notifications with caller cancellation and account shutdown. Interruption is not proof that the read-only request was never submitted.
 fn wechat_protocol::NativeClient::call_live_sync_observed | #[cfg(not(target_arch = \"wasm32\"))] async fn<F, C, O>(&self, request: alloc::vec::Vec<u8>, wait_timeout: core::time::Duration, before_submit: F, cancellation: C, retain_reply: O) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static, C: core::future::future::Future<Output = ()> + core::marker::Send + 'static, O: core::ops::function::Fn(&[u8]) -> anyhow::Result<()> + core::marker::Send + core::marker::Sync + 'static | Poll call notifications with independent wait timeout, cancellation, and a reply-retention observer invoked before adopting any updated cookie.
 fn wechat_protocol::NativeClient::call_live_sync_with_wait_timeout | #[cfg(not(target_arch = \"wasm32\"))] async fn<F, C>(&self, request: alloc::vec::Vec<u8>, wait_timeout: core::time::Duration, before_submit: F, cancellation: C) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static, C: core::future::future::Future<Output = ()> + core::marker::Send + 'static | Keep the handshake deadline independent of the long read-only wait. The caller owns any retry/reconciliation policy; this submits at most once.
@@ -2412,7 +2374,6 @@ fn wechat_protocol::NativeClient::cdn_config | async fn(&self) -> anyhow::Result
 fn wechat_protocol::NativeClient::channels_media | async fn(&self, post: &wechat_protocol::client::channels::ChannelsPost, ticket: &wechat_protocol::client::channels::ChannelsTicket, page: &wechat_protocol::client::channels::ChannelsPage) -> anyhow::Result<wechat_protocol::client::channels::ChannelsMedia> | Request a Channels post's detail and return its single video's fresh playback material. Submitted once.
 fn wechat_protocol::NativeClient::channels_page | async fn(&self, post: &wechat_protocol::client::channels::ChannelsPost) -> anyhow::Result<wechat_protocol::client::channels::ChannelsPage> | Request the authenticated page address for a Channels post. Submitted once.
 fn wechat_protocol::NativeClient::channels_ticket | async fn(&self) -> anyhow::Result<wechat_protocol::client::channels::ChannelsTicket> | Request a new H5 ticket for Channels post lookups. Submitted once, without renewal or retry.
-fn wechat_protocol::NativeClient::clear_msg_reminds | async fn(&self) -> anyhow::Result<()> | Clear all scheduled message reminders (`clearremind`, CGI 7295).
 fn wechat_protocol::NativeClient::complete_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::AccountState> | Asynchronously exchange an approved challenge for secret account credentials once using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::contact_rpc_raw | async fn(&self, request: &wechat_protocol::client::contact_requests::ContactRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Return authenticated contact reply bytes for protected caller-owned receipt storage.
 fn wechat_protocol::NativeClient::custom_stickers_raw | async fn(&self, request: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Return one custom-list or metadata reply for caller-owned receipt retention. The request must come from the bounded custom-sticker builders.
@@ -2433,8 +2394,6 @@ fn wechat_protocol::NativeClient::favorites_sync_page | async fn(&self, selector
 fn wechat_protocol::NativeClient::favorites_touch | async fn(&self, id: u32, update_time: u32) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteTouchReply> | Move one Favorites item's time to `update_time` (Unix seconds), as the official client does when a message already in Favorites is added again. A non-zero result comes back in [`fav::FavoriteTouchReply::ret`].
 fn wechat_protocol::NativeClient::from_account_with_transport | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Bind an accepted account to a client backed by a pluggable [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::from_account_with_transport_and_persistence | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport, persistence: alloc::sync::Arc<dyn wechat_protocol::client::account::AccountPersistence>) -> anyhow::Result<Self> | Bind an accepted account with both a pluggable [`crate::transport::ProtocolTransport`] and a data-only persistence callback. Construction performs no network operation or initial write.
-fn wechat_protocol::NativeClient::get_force_push_list | async fn(&self) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::chat_enhancements::ForcePushItem>> | List active force-push alerts (`getforcepush`, CGI 691).
-fn wechat_protocol::NativeClient::get_msg_reminds | async fn(&self, offset: u32, limit: u32) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::chat_enhancements::MsgRemindItem>> | List scheduled message reminders (`getremind`, CGI 866).
 fn wechat_protocol::NativeClient::group_detail_raw | async fn(&self, group_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::group_inventory | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::client::group_inventory::GroupMetadataPage> | MISSING DOC
 fn wechat_protocol::NativeClient::group_mutation_raw | async fn(&self, request: &wechat_protocol::client::group_mutation::GroupRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2477,10 +2436,10 @@ fn wechat_protocol::NativeClient::query_red_packet_detail | async fn(&self, requ
 fn wechat_protocol::NativeClient::query_transfer | async fn(&self, transfer: &wechat_protocol::payments::TransferRef) -> anyhow::Result<wechat_protocol::payments::TransferQuery> | Ask the service for a received transfer's status (command 84). It moves no money and may be repeated.
 fn wechat_protocol::NativeClient::quiesce_and_export | async fn(&self) -> anyhow::Result<wechat_protocol::client::AccountState> | Stop and drain the client, then move its credentials out exactly once. All cloned handles remain stopped and cannot export the transferred state.
 fn wechat_protocol::NativeClient::recall_message | async fn(&self, request: &wechat_protocol::client::revoke::MessageRecall) -> anyhow::Result<wechat_protocol::client::revoke::MessageRecallReply> | MISSING DOC
+fn wechat_protocol::NativeClient::recall_messages | async fn(&self, request: &wechat_protocol::client::batch_revoke::BatchMessageRecall) -> anyhow::Result<alloc::vec::Vec<core::option::Option<wechat_protocol::client::revoke::MessageRecallReply>>> | Recall several own messages of one chat (`batchrevokemsg`, CGI 24609).
 fn wechat_protocol::NativeClient::receive_red_packet | async fn(&self, red_packet: &wechat_protocol::red_packets::RedPacketRef) -> anyhow::Result<wechat_protocol::red_packets::RedPacketReceiveReply> | Inspect a red packet's cover status (`receivewxhb`, CGI 1581). It moves no money and returns the `timingIdentifier` needed to open it.
 fn wechat_protocol::NativeClient::refresh_qr_login_async | async fn(&self, attempt: &wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously replace an expired, unscanned QR challenge while preserving installation key-info.
 fn wechat_protocol::NativeClient::remove_contact | async fn(&self, username: &str) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupMutationReply> | Remove this account's relationship, preserving remote and local chat history.
-fn wechat_protocol::NativeClient::remove_force_push | async fn(&self, force_push_id: &str) -> anyhow::Result<()> | Remove a force-push alert via `oplog` (CGI 681, cmdId 214).
 fn wechat_protocol::NativeClient::renew_session | async fn(&self, computer_name: &str) -> anyhow::Result<()> | Explicitly renew this account once. Concurrent requests from the prior credential generation cannot submit or adopt responses after acceptance. There is no QR fallback and no retry after an uncertain auth outcome.
 fn wechat_protocol::NativeClient::request | async fn<T, F>(&self, operation: F) -> anyhow::Result<T> where F: core::ops::async_function::AsyncFnOnce(&mut wechat_protocol::client::account::scoped::AsyncAccountRequest) -> anyhow::Result<T> | Execute one scoped account operation on this client's [`crate::transport::ProtocolTransport`], with the same admission, credential-generation, storage and handoff barriers as the ordinary account operations.
 fn wechat_protocol::NativeClient::reserve_file_upload | async fn(&self, destination: &str, progress_client_id: &str, file_name: &str, plaintext_bytes: usize, md5: &str) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | MISSING DOC
@@ -2498,7 +2457,6 @@ fn wechat_protocol::NativeClient::send_image_with_group | async fn(&self, destin
 fn wechat_protocol::NativeClient::send_image_with_options | async fn(&self, destination: &str, client_id: &str, upload: &wechat_protocol::media::UploadedImage, options: wechat_protocol::media_send::quote::MediaSendOptions) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit the uploaded image copies with optional `<extcommoninfo>` metadata (a media set, a compact reply reference, or both on the first item of a replying set).
 fn wechat_protocol::NativeClient::send_location | async fn(&self, destination: &str, content_xml: &str, created_at: u32, client_message_id: u32) -> anyhow::Result<wechat_protocol::wire::TextSendResult> | Submit one static location message (`Type` 48) over CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`). No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_location_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(&self, destination: &str, content_xml: &str, created_at: u32, client_message_id: u32, before_submit: F) -> anyhow::Result<wechat_protocol::wire::TextSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Submit one static location message (`Type` 48) with a final pre-submission guard invoked right before transport handoff. No automatic renewal or retry is performed.
-fn wechat_protocol::NativeClient::send_mass_chunk | async fn(&self, req: &wechat_protocol::chat_enhancements::MassSendChunkRequest) -> anyhow::Result<core::option::Option<u64>> | Upload and submit one `masssend` (CGI 193) chunk.
 fn wechat_protocol::NativeClient::send_pat | async fn(&self, chat: &str, patted: &str, client_id: &str) -> anyhow::Result<wechat_protocol::pat::SendPatResponse> | Send one pat: `chat` is the peer in a direct chat or the chatroom in a group, `patted` the member being patted. A lost reply is an uncertain outcome; never retry it. The reply carries the server-worded sysmsg and the pat's server message ID, which the sender's devices don't get through sync.
 fn wechat_protocol::NativeClient::send_quote | async fn(&self, destination: &str, client_id: &str, created_at: u32, content: &str, source: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | MISSING DOC
 fn wechat_protocol::NativeClient::send_share | async fn(&self, destination: &str, client_id: &str, created_at: u32, content: &str) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | MISSING DOC
@@ -2511,7 +2469,6 @@ fn wechat_protocol::NativeClient::send_video_with_group | async fn(&self, destin
 fn wechat_protocol::NativeClient::send_video_with_options | async fn(&self, destination: &str, client_id: &str, upload: &wechat_protocol::media::UploadedVideo, play_seconds: u32, options: wechat_protocol::media_send::quote::MediaSendOptions) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit an uploaded video with optional `<extcommoninfo>` metadata (a media set, a compact reply reference, or both on the first item of a replying set).
 fn wechat_protocol::NativeClient::send_voice | async fn(&self, destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8]) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Upload and submit one encoded voice note.
 fn wechat_protocol::NativeClient::send_voice_with_quote | async fn(&self, destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8], quote: core::option::Option<wechat_protocol::media_send::quote::MediaQuote>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Upload and submit one encoded voice note, optionally carrying a compact reply reference (`<extcommoninfo><refermsg>`) in CGI 127 field 24 on every upload piece.
-fn wechat_protocol::NativeClient::set_msg_remind | async fn(&self, req: &wechat_protocol::chat_enhancements::SetMsgRemindRequest) -> anyhow::Result<core::option::Option<alloc::string::String>> | Create a scheduled message reminder (`setmsgremind`, CGI 525).
 fn wechat_protocol::NativeClient::set_sticker_pack_membership_raw | async fn(&self, id: &str, added: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit a single journaled eligible-free membership intent and retain the raw acknowledgement before interpreting acceptance. No automatic retry.
 fn wechat_protocol::NativeClient::shutdown | async fn(&self) -> anyhow::Result<()> | Stop account-bound admission and wait for admitted network workers to finish. Cancelling this future does not reopen admission.
 fn wechat_protocol::NativeClient::start_profile_qr_login_async | async fn(&self, device: wechat_protocol::client::DeviceProfile, computer_name: &str, key_info: &[u8]) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously request one QR challenge for an existing installation while retaining its selected key-info.
@@ -2811,21 +2768,6 @@ fn wechat_protocol::calls::voice_offer::VoiceOffer::from_owned_random_video_hd |
 fn wechat_protocol::calls::voice_offer::VoiceOffer::internal_channel_identity | fn(&self) -> &[u8; 12] | MISSING DOC
 fn wechat_protocol::calls::voice_offer::VoiceOffer::sdk_info | fn(&self) -> &[u8] | MISSING DOC
 fn wechat_protocol::channels_card::parse_channels_post_card | fn(content: &str) -> core::option::Option<wechat_protocol::channels_card::ChannelsPostCard> | Read a Channels post card from a full `<msg><appmsg>` body with subtype `51`, after any group sender prefix has been removed. None for other subtypes, a card with no description, publisher or video, ambiguous XML or oversized input.
-fn wechat_protocol::chat_enhancements::decode_batch_revoke_msg | fn(raw: &[u8]) -> anyhow::Result<u32> | Decode a `batchrevokemsg` (CGI 24609) response and return the revoked item count.
-fn wechat_protocol::chat_enhancements::decode_get_force_push | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::chat_enhancements::ForcePushItem>> | Decode a `getforcepush` (CGI 691) response payload.
-fn wechat_protocol::chat_enhancements::decode_get_remind | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::chat_enhancements::MsgRemindItem>> | Decode a `getremind` (CGI 866) response payload.
-fn wechat_protocol::chat_enhancements::decode_mass_send | fn(raw: &[u8]) -> anyhow::Result<core::option::Option<u64>> | Decode a `masssend` (CGI 193) reply and return the server `NewMsgId`, if assigned.
-fn wechat_protocol::chat_enhancements::decode_message_action_ok | fn(raw: &[u8]) -> anyhow::Result<()> | Decode a `BaseResponse`-only chat-enhancement reply.
-fn wechat_protocol::chat_enhancements::decode_message_action_oplog_ok | fn(raw: &[u8]) -> anyhow::Result<()> | Decode a CGI 681 (`oplog`) reply for force-push actions.
-fn wechat_protocol::chat_enhancements::decode_set_msg_remind | fn(raw: &[u8]) -> anyhow::Result<core::option::Option<alloc::string::String>> | Decode a `setmsgremind` (CGI 525) response and return the server reminder ID, if present.
-fn wechat_protocol::chat_enhancements::encode_add_force_push_oplog | fn(force_push_id: &str, duration_secs: i32, desc: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `oplog` (CGI 681, cmdId 213) request adding a force-push alert.
-fn wechat_protocol::chat_enhancements::encode_batch_revoke_msg | fn(state: &wechat_protocol::client::AccountState, chat_name: &str, msg_ids: &[u64], now_secs: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `batchrevokemsg` (CGI 24609) request payload.
-fn wechat_protocol::chat_enhancements::encode_clear_remind | fn(state: &wechat_protocol::client::AccountState) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `clearremind` (CGI 7295) request payload.
-fn wechat_protocol::chat_enhancements::encode_del_force_push_oplog | fn(force_push_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `oplog` (CGI 681, cmdId 214) request removing a force-push alert.
-fn wechat_protocol::chat_enhancements::encode_get_force_push | fn(state: &wechat_protocol::client::AccountState) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `getforcepush` (CGI 691) request payload.
-fn wechat_protocol::chat_enhancements::encode_get_remind | fn(state: &wechat_protocol::client::AccountState, offset: u32, limit: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `getremind` (CGI 866) request payload.
-fn wechat_protocol::chat_enhancements::encode_mass_send_chunk | fn(state: &wechat_protocol::client::AccountState, req: &wechat_protocol::chat_enhancements::MassSendChunkRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode one `masssend` (CGI 193) request chunk.
-fn wechat_protocol::chat_enhancements::encode_set_msg_remind | fn(state: &wechat_protocol::client::AccountState, req: &wechat_protocol::chat_enhancements::SetMsgRemindRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `setmsgremind` (CGI 525) request payload.
 fn wechat_protocol::chat_history::item_media | fn(content: &str, id: &str) -> core::option::Option<(wechat_protocol::chat_history::ChatHistoryItem, wechat_protocol::chat_history::ItemMedia)> | One listed item and its download fields. None when `id` names no item `read` lists, so an item ID can only reach a `<dataitem>` the history shows.
 fn wechat_protocol::chat_history::read | fn(content: &str) -> core::option::Option<wechat_protocol::chat_history::ForwardedChatHistory> | Reads a subtype-19 message, or a subtype-40 stub whose real type is 19 (or that carries an inline `<recorditem>` without a conflicting `<realinnertype>`), after any group sender prefix has been removed. None for anything else.
 fn wechat_protocol::chat_history::same_history | fn(a: &str, b: &str) -> bool | Whether two messages carry the same history: the same title and, item by item, the same sender, title, text and nesting, compared exactly. Other item fields are left out, as a sent history's echo may differ in them.
@@ -3423,6 +3365,7 @@ impl core::clone::Clone for wechat_protocol::AppAttachChunk | impl | -
 impl core::clone::Clone for wechat_protocol::AppAttachRequest | impl | -
 impl core::clone::Clone for wechat_protocol::AuthSnapshot | impl | -
 impl core::clone::Clone for wechat_protocol::AvatarBytes | impl | -
+impl core::clone::Clone for wechat_protocol::BatchMessageRecall | impl | -
 impl core::clone::Clone for wechat_protocol::CdnHttpStatus | impl | -
 impl core::clone::Clone for wechat_protocol::ChannelsPost | impl | -
 impl core::clone::Clone for wechat_protocol::ChannelsTicket | impl | -
@@ -3518,10 +3461,6 @@ impl core::clone::Clone for wechat_protocol::calls::video_qos::KeyframeRequestRe
 impl core::clone::Clone for wechat_protocol::calls::video_qos::ScheduledIRequest | impl | -
 impl core::clone::Clone for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::clone::Clone for wechat_protocol::channels_card::ChannelsPostCard | impl | -
-impl core::clone::Clone for wechat_protocol::chat_enhancements::ForcePushItem | impl | -
-impl core::clone::Clone for wechat_protocol::chat_enhancements::MassSendChunkRequest | impl | -
-impl core::clone::Clone for wechat_protocol::chat_enhancements::MsgRemindItem | impl | -
-impl core::clone::Clone for wechat_protocol::chat_enhancements::SetMsgRemindRequest | impl | -
 impl core::clone::Clone for wechat_protocol::chat_history::ChatHistory | impl | -
 impl core::clone::Clone for wechat_protocol::chat_history::ChatHistoryItem | impl | -
 impl core::clone::Clone for wechat_protocol::chat_history::ChatHistoryItemKind | impl | -
@@ -3795,6 +3734,7 @@ impl core::cmp::Eq for wechat_protocol::AccountLifecycle | impl | -
 impl core::cmp::Eq for wechat_protocol::AccountStatus | impl | -
 impl core::cmp::Eq for wechat_protocol::AppAttachChunk | impl | -
 impl core::cmp::Eq for wechat_protocol::AppAttachRequest | impl | -
+impl core::cmp::Eq for wechat_protocol::BatchMessageRecall | impl | -
 impl core::cmp::Eq for wechat_protocol::CdnHttpStatus | impl | -
 impl core::cmp::Eq for wechat_protocol::ChannelsPost | impl | -
 impl core::cmp::Eq for wechat_protocol::ContactMark | impl | -
@@ -3862,10 +3802,6 @@ impl core::cmp::Eq for wechat_protocol::calls::video_qos::KeyframeRequestReason 
 impl core::cmp::Eq for wechat_protocol::calls::video_qos::ScheduledIRequest | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::cmp::Eq for wechat_protocol::channels_card::ChannelsPostCard | impl | -
-impl core::cmp::Eq for wechat_protocol::chat_enhancements::ForcePushItem | impl | -
-impl core::cmp::Eq for wechat_protocol::chat_enhancements::MassSendChunkRequest | impl | -
-impl core::cmp::Eq for wechat_protocol::chat_enhancements::MsgRemindItem | impl | -
-impl core::cmp::Eq for wechat_protocol::chat_enhancements::SetMsgRemindRequest | impl | -
 impl core::cmp::Eq for wechat_protocol::chat_history::ChatHistory | impl | -
 impl core::cmp::Eq for wechat_protocol::chat_history::ChatHistoryItem | impl | -
 impl core::cmp::Eq for wechat_protocol::chat_history::ChatHistoryItemKind | impl | -
@@ -4065,6 +4001,7 @@ impl core::cmp::PartialEq for wechat_protocol::AccountLifecycle | impl | -
 impl core::cmp::PartialEq for wechat_protocol::AccountStatus | impl | -
 impl core::cmp::PartialEq for wechat_protocol::AppAttachChunk | impl | -
 impl core::cmp::PartialEq for wechat_protocol::AppAttachRequest | impl | -
+impl core::cmp::PartialEq for wechat_protocol::BatchMessageRecall | impl | -
 impl core::cmp::PartialEq for wechat_protocol::CdnHttpStatus | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ChannelsPost | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ContactMark | impl | -
@@ -4132,10 +4069,6 @@ impl core::cmp::PartialEq for wechat_protocol::calls::video_qos::KeyframeRequest
 impl core::cmp::PartialEq for wechat_protocol::calls::video_qos::ScheduledIRequest | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::cmp::PartialEq for wechat_protocol::channels_card::ChannelsPostCard | impl | -
-impl core::cmp::PartialEq for wechat_protocol::chat_enhancements::ForcePushItem | impl | -
-impl core::cmp::PartialEq for wechat_protocol::chat_enhancements::MassSendChunkRequest | impl | -
-impl core::cmp::PartialEq for wechat_protocol::chat_enhancements::MsgRemindItem | impl | -
-impl core::cmp::PartialEq for wechat_protocol::chat_enhancements::SetMsgRemindRequest | impl | -
 impl core::cmp::PartialEq for wechat_protocol::chat_history::ChatHistory | impl | -
 impl core::cmp::PartialEq for wechat_protocol::chat_history::ChatHistoryItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::chat_history::ChatHistoryItemKind | impl | -
@@ -4358,7 +4291,6 @@ impl core::default::Default for wechat_protocol::calls::video_packet::VideoRotat
 impl core::default::Default for wechat_protocol::calls::video_packet::VideoS2pCommand | impl | -
 impl core::default::Default for wechat_protocol::calls::video_qos::VideoNackTracker | impl | -
 impl core::default::Default for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
-impl core::default::Default for wechat_protocol::chat_enhancements::ForcePushItem | impl | -
 impl core::default::Default for wechat_protocol::chat_history::ItemMedia | impl | -
 impl core::default::Default for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::default::Default for wechat_protocol::custom_stickers::StickerSources | impl | -
@@ -4449,6 +4381,7 @@ impl core::fmt::Debug for wechat_protocol::AccountStatus | impl | -
 impl core::fmt::Debug for wechat_protocol::AppAttachChunk | impl | -
 impl core::fmt::Debug for wechat_protocol::AppAttachRequest | impl | -
 impl core::fmt::Debug for wechat_protocol::AuthSnapshot | impl | -
+impl core::fmt::Debug for wechat_protocol::BatchMessageRecall | impl | -
 impl core::fmt::Debug for wechat_protocol::CdnHttpStatus | impl | -
 impl core::fmt::Debug for wechat_protocol::ChannelsMedia | impl | -
 impl core::fmt::Debug for wechat_protocol::ChannelsPage | impl | -
@@ -4525,10 +4458,6 @@ impl core::fmt::Debug for wechat_protocol::calls::video_qos::KeyframeRequestReas
 impl core::fmt::Debug for wechat_protocol::calls::video_qos::ScheduledIRequest | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::fmt::Debug for wechat_protocol::channels_card::ChannelsPostCard | impl | -
-impl core::fmt::Debug for wechat_protocol::chat_enhancements::ForcePushItem | impl | -
-impl core::fmt::Debug for wechat_protocol::chat_enhancements::MassSendChunkRequest | impl | -
-impl core::fmt::Debug for wechat_protocol::chat_enhancements::MsgRemindItem | impl | -
-impl core::fmt::Debug for wechat_protocol::chat_enhancements::SetMsgRemindRequest | impl | -
 impl core::fmt::Debug for wechat_protocol::chat_history::ChatHistory | impl | -
 impl core::fmt::Debug for wechat_protocol::chat_history::ChatHistoryItem | impl | -
 impl core::fmt::Debug for wechat_protocol::chat_history::ChatHistoryItemKind | impl | -
@@ -4884,6 +4813,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::AccountLifecycle | i
 impl core::marker::StructuralPartialEq for wechat_protocol::AccountStatus | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::AppAttachChunk | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::AppAttachRequest | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::BatchMessageRecall | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::CdnHttpStatus | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ChannelsPost | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ContactMark | impl | -
@@ -4951,10 +4881,6 @@ impl core::marker::StructuralPartialEq for wechat_protocol::calls::video_qos::Ke
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::video_qos::ScheduledIRequest | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::channels_card::ChannelsPostCard | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::chat_enhancements::ForcePushItem | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::chat_enhancements::MassSendChunkRequest | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::chat_enhancements::MsgRemindItem | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::chat_enhancements::SetMsgRemindRequest | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::chat_history::ChatHistory | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::chat_history::ChatHistoryItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::chat_history::ChatHistoryItemKind | impl | -
@@ -5219,8 +5145,6 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::SyncBatch | impl<'de>
 impl serde_core::de::Deserialize<'de> for wechat_protocol::SyncCommand | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::TextSendResult | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::VoiceChunk | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::chat_enhancements::ForcePushItem | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::chat_enhancements::MsgRemindItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_card::ContactCardProfile | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_labels::ContactLabel | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_sync::ContactSyncBatch | impl<'de> | -
@@ -5410,8 +5334,6 @@ impl serde_core::ser::Serialize for wechat_protocol::SyncBatch | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::SyncCommand | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::TextSendResult | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::VoiceChunk | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::chat_enhancements::ForcePushItem | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::chat_enhancements::MsgRemindItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::contact_sync::ContactSyncBatch | impl | -
@@ -5585,7 +5507,6 @@ mod wechat_protocol::calls::video_packet | - | Video packetization, reassembly a
 mod wechat_protocol::calls::video_qos | - | Deterministic video ARQ/NACK, P2S QoS telemetry and keyframe-recovery state machines.
 mod wechat_protocol::calls::voice_offer | - | Local voice advertisements are distinct from returned selected capabilities. A fresh offer advertises only the supported Opus17 bit. The server's selected codec number, packet format and channel flags require separate admission.
 mod wechat_protocol::channels_card | - | Reading a received Channels post card (app message subtype `51`) from its `<finderFeed>`. A Channels card's own `title` and `url` hold WeChat's upgrade notice for clients that cannot render the post, so the card is read from `finderFeed` instead. Nothing here contacts Channels.
-mod wechat_protocol::chat_enhancements | - | Message reminders, batch recall, force-push alerts, and mass-send codecs.
 mod wechat_protocol::chat_history | - | Combine and Forward chat histories: appmsg 49/19, and 49/40 stubs that carry one inline.
 mod wechat_protocol::contact_card | - | Contact-card metadata extraction and XML serialization for CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`) sends.
 mod wechat_protocol::contact_fields | - | Readers for individual fields of contact sync commands (ModContact, command 2, and DelContact, command 4) and of their field controls (ModContact field 89) on Linux 4.1.13.26.
@@ -5632,6 +5553,7 @@ struct wechat_protocol::AsyncAccountRequest | struct { private fields } | A sing
 struct wechat_protocol::AsyncPushConnection | struct { private fields } | Persistent asynchronous account notification connection backed by a pluggable [`crate::transport::ProtocolTransport`].
 struct wechat_protocol::AuthSnapshot | struct { public fields } | Raw accepted auth sections, retained only inside the encrypted account state. The update mask describes native application gates; presence alone does not mean an optional section changed active account credentials.
 struct wechat_protocol::AvatarBytes | struct { public fields } | MISSING DOC
+struct wechat_protocol::BatchMessageRecall | struct { public fields } | Own messages of one chat to recall in one request.
 struct wechat_protocol::CdnHttpStatus | struct { public fields } | The CDN answered a request with an HTTP status other than 200.
 struct wechat_protocol::ChannelsMedia | struct { private fields } | Fresh playback material for a post's single video, kept together as returned.
 struct wechat_protocol::ChannelsPage | struct (_) | The authenticated page address for one post. Credential material, not a share link.
@@ -5755,10 +5677,6 @@ struct wechat_protocol::calls::video_qos::VideoP2sAccumulator | struct { private
 struct wechat_protocol::calls::voice_offer::VideoOfferOptions | struct { public fields } | Advertised standard video codec capabilities for an engine capability offer.
 struct wechat_protocol::calls::voice_offer::VoiceOffer | struct { private fields } | Owned request metadata for one call generation. It intentionally has no `Clone` or `Debug`: create a fresh identity for each new call. The embedding owner must supply new random bytes and keep this value until that call ends.
 struct wechat_protocol::channels_card::ChannelsPostCard | #[non_exhaustive] struct { public fields } | A received Channels post card. `Debug` output leaves out the cover URL, which may be signed, and the post identifiers.
-struct wechat_protocol::chat_enhancements::ForcePushItem | struct { public fields } | One active force-push alert entry returned by `getforcepush` (CGI 691).
-struct wechat_protocol::chat_enhancements::MassSendChunkRequest | struct { public fields } | Parameters for one `masssend` (CGI 193) upload chunk.
-struct wechat_protocol::chat_enhancements::MsgRemindItem | struct { public fields } | One scheduled message reminder returned by `getremind` (CGI 866).
-struct wechat_protocol::chat_enhancements::SetMsgRemindRequest | struct { public fields } | Parameters for creating a message reminder (`setmsgremind`, CGI 525).
 struct wechat_protocol::chat_history::ChatHistory | #[non_exhaustive] struct { public fields } | A forwarded chat history, the messages a Combine and Forward message carries.
 struct wechat_protocol::chat_history::ChatHistoryItem | #[non_exhaustive] struct { public fields } | One forwarded message inside a chat history.
 struct wechat_protocol::chat_history::ForwardedChatHistory | #[non_exhaustive] struct { public fields } | A Combine and Forward message as read once from its XML.
@@ -6057,7 +5975,6 @@ variant wechat_protocol::Service::GroupQrCode | - | A group's invite QR code.
 variant wechat_protocol::Service::Heartbeat | - | Persistent-connection heartbeat.
 variant wechat_protocol::Service::LargeFileUpload | - | Large-file upload.
 variant wechat_protocol::Service::LoginPoll | - | Polling an issued login challenge.
-variant wechat_protocol::Service::MessageAction | - | Message reminders, batch recall, force-push, and mass-send.
 variant wechat_protocol::Service::Moments | - | Moments timeline, detail and single-object actions.
 variant wechat_protocol::Service::NativeEnvelope | - | Outer response envelope of an authenticated or prelogin request.
 variant wechat_protocol::Service::OwnProfile | - | Logged-in account's personal profile (`getprofile` and self oplogs).
