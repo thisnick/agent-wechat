@@ -5857,7 +5857,7 @@
             "type": "array"
           },
           "pinned": {
-            "description": "Whether the author pinned the post to the top of their album, as WeChat\nsaid when the post was last read.",
+            "description": "Whether the author pinned the post to the top of their album, as WeChat\nlast said: with the post for one of this account's own, or with its\nauthor's album or pinned posts for anyone else's.",
             "type": "boolean"
           },
           "share": {

@@ -984,7 +984,7 @@ response Moment.media[].height | integer, required, nullable, min 0, format uint
 response Moment.media[].index | integer, required, min 0, format uint32 | Position in the post, used in the content route.
 response Moment.media[].kind | string, required, values image|video | Photo or video.
 response Moment.media[].width | integer, required, nullable, min 0, format uint32 | Width in pixels, when advertised.
-response Moment.pinned | boolean, required | Whether the author pinned the post to the top of their album, as WeChat said when the post was last read.
+response Moment.pinned | boolean, required | Whether the author pinned the post to the top of their album, as WeChat last said: with the post for one of this account's own, or with its author's album or pinned posts for anyone else's.
 response Moment.share | object, required, nullable | What the post shares, for a post that shares something: a link, an article, a Channels post or live stream, a song, a Ting item, a Mini Program, a LiteApp or a note.
 response Moment.share.album | string, nullable | A song's album.
 response Moment.share.appId | string, nullable | The app: a song's app ID, a Mini Program's user name or a LiteApp's ID.
@@ -1101,7 +1101,7 @@ response MomentPage.items[].media[].height | integer, required, nullable, min 0,
 response MomentPage.items[].media[].index | integer, required, min 0, format uint32 | Position in the post, used in the content route.
 response MomentPage.items[].media[].kind | string, required, values image|video | Photo or video.
 response MomentPage.items[].media[].width | integer, required, nullable, min 0, format uint32 | Width in pixels, when advertised.
-response MomentPage.items[].pinned | boolean, required | Whether the author pinned the post to the top of their album, as WeChat said when the post was last read.
+response MomentPage.items[].pinned | boolean, required | Whether the author pinned the post to the top of their album, as WeChat last said: with the post for one of this account's own, or with its author's album or pinned posts for anyone else's.
 response MomentPage.items[].share | object, required, nullable | What the post shares, for a post that shares something: a link, an article, a Channels post or live stream, a song, a Ting item, a Mini Program, a LiteApp or a note.
 response MomentPage.items[].share.album | string, nullable | A song's album.
 response MomentPage.items[].share.appId | string, nullable | The app: a song's app ID, a Mini Program's user name or a LiteApp's ID.

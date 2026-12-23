@@ -5643,7 +5643,8 @@ comments: Array<MomentComment>,
 likedByMe: boolean,
 /**
  * Whether the author pinned the post to the top of their album, as WeChat
- * said when the post was last read.
+ * last said: with the post for one of this account's own, or with its
+ * author's album or pinned posts for anyone else's.
  */
 pinned: boolean,
 /**
