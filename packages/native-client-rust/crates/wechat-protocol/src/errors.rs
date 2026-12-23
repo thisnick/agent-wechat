@@ -62,6 +62,8 @@ pub enum Service {
     Favorites,
     /// A group's invite QR code.
     GroupQrCode,
+    /// A group's pinned messages: reading the list, pinning and unpinning.
+    GroupPins,
     /// Web page authorization (`geta8key` family).
     WebView,
     /// Per-contact typing ticket sync (`bypinfosynctypingcontactticket`).
@@ -72,8 +74,6 @@ pub enum Service {
     UploadAvatar,
     /// Logged-in account's personal QR code (`getqrcode`).
     OwnQrCode,
-    /// Advanced chatroom management (admins, owner, pins, tools, facing create).
-    GroupAdvanced,
 }
 
 impl Service {
@@ -108,12 +108,12 @@ impl Service {
             Self::Moments => "Moments service",
             Self::Favorites => "Favorites service",
             Self::GroupQrCode => "Group QR code",
+            Self::GroupPins => "Group pins",
             Self::WebView => "Web page authorization",
             Self::TypingTicketSync => "Typing ticket sync service",
             Self::OwnProfile => "Own profile service",
             Self::UploadAvatar => "Avatar upload service",
             Self::OwnQrCode => "Own QR code",
-            Self::GroupAdvanced => "Group advanced service",
         }
     }
 }

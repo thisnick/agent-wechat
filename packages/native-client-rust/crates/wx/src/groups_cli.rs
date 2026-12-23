@@ -2,6 +2,10 @@
 //! changes.
 use super::*;
 
+#[path = "group_pins_cli.rs"]
+mod pins;
+pub(crate) use pins::{pins, GroupPinCommand};
+
 #[derive(Subcommand)]
 pub(crate) enum GroupCommand {
     /// List saved entries with optional pagination.
@@ -73,6 +77,11 @@ pub(crate) enum GroupCommand {
         /// Save the image (usually PNG) to this new file.
         #[arg(long)]
         output: PathBuf,
+    },
+    /// List, add or remove the messages pinned at the top of a group for every member.
+    Pins {
+        #[command(subcommand)]
+        command: GroupPinCommand,
     },
     /// List a group under Contacts → Groups in WeChat. Membership is unchanged.
     SaveToContacts {

@@ -111,6 +111,20 @@ wx groups qr-code '123456@chatroom' --output group-qr.png
 
 Over HTTP, `GET /accounts/$ACCOUNT/groups/GROUP_ID/qr-code` returns the image, usually a PNG, with its type in `Content-Type`. When WeChat sends the code's text, the `X-QR-Code-Url` response header carries it.
 
+### Pinned messages
+
+Pin a message to keep it at the top of a group for every member. Pinned messages are kept by WeChat, so the list is read live each time.
+
+```bash
+wx groups pins list '123456@chatroom'
+wx groups pins add '123456@chatroom' MESSAGE_ID
+wx groups pins remove '123456@chatroom' PIN_ID
+```
+
+Get `MESSAGE_ID` from `wx messages list`, and `PIN_ID` from the `id` in the pin list. Pinning a message that is already pinned returns its pin, so after a lost response, run the same command again. Only text messages can be pinned; pins of other messages are listed and can be removed.
+
+Over HTTP, use `GET` and `POST /accounts/$ACCOUNT/groups/GROUP_ID/pins` with `{"messageId": ...}`, and `DELETE /accounts/$ACCOUNT/groups/GROUP_ID/pins/PIN_ID`.
+
 ### Notifications
 
 Mute or unmute a group chat with `wx chats mute` and `wx chats unmute`. These set a value, so they take no idempotency key; run the command again to retry. Over HTTP, send `PUT /accounts/$ACCOUNT/threads/GROUP_ID/notifications` with `{"muted": true}` or `{"muted": false}`.

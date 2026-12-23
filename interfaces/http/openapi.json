@@ -3715,6 +3715,84 @@
         ],
         "type": "object"
       },
+      "GroupPin": {
+        "description": "A message pinned at the top of a group for every member.",
+        "properties": {
+          "id": {
+            "description": "Pin ID: the pin's number in this group. Use it to remove the pin.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "messageId": {
+            "description": "ID of the pinned message on this daemon. Null when the message is not in the account's\nsaved history, for example because it was sent before the account joined.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "messageType": {
+            "description": "The pinned message's WeChat type; 1 is text.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "pinnedById": {
+            "description": "ID of the member who pinned it.",
+            "type": "string"
+          },
+          "senderId": {
+            "description": "ID of the member who sent the message.",
+            "type": "string"
+          },
+          "serverId": {
+            "description": "The pinned message's WeChat server ID, an unsigned 64-bit number written in decimal.",
+            "type": "string"
+          },
+          "summary": {
+            "description": "The text WeChat shows for the pin.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "messageId",
+          "serverId",
+          "messageType",
+          "summary",
+          "senderId",
+          "pinnedById"
+        ],
+        "type": "object"
+      },
+      "GroupPinList": {
+        "description": "The messages pinned in a group, in the order WeChat lists them.",
+        "properties": {
+          "items": {
+            "description": "One entry for each pinned message. Empty when nothing is pinned.",
+            "items": {
+              "$ref": "#/components/schemas/GroupPin"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "GroupPinRequest": {
+        "additionalProperties": false,
+        "description": "The message to pin in a group.",
+        "properties": {
+          "messageId": {
+            "description": "ID of a text message in this group's saved history.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "messageId"
+        ],
+        "type": "object"
+      },
       "ImageSendQuality": {
         "description": "Which image copies are offered: standard and thumbnail previews, optionally with a\nfull-resolution original.",
         "oneOf": [
@@ -18629,6 +18707,205 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/groups/{id}/pins": {
+      "get": {
+        "operationId": "listGroupPins",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Group ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupPinList"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "List the messages pinned at the top of a joined group, read live from WeChat. Nothing is saved.",
+        "tags": [
+          "groups"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/GroupPinList"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "pinGroupMessage",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Group ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupPinRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupPin"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Pin a saved text message at the top of a joined group for every member, and return the pin. A message that is already pinned is returned as it is, so no Idempotency-Key is needed; after `group_pin_uncertain`, send the request again.",
+        "tags": [
+          "groups"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/GroupPinRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/GroupPin"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/groups/{id}/pins/{pin}": {
+      "delete": {
+        "operationId": "unpinGroupMessage",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Group ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pin ID, from the group's pin list.",
+            "in": "path",
+            "name": "pin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupPin"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Remove a pin from a joined group for every member, and return the removed pin. A pin that is already gone is `group_pin_not_found`, so no Idempotency-Key is needed.",
+        "tags": [
+          "groups"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/GroupPin"
           }
         ]
       }

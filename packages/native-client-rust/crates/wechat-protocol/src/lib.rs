@@ -95,7 +95,6 @@ pub mod crypto;
 pub mod favorites;
 pub mod file_upload;
 pub mod forward;
-pub mod group_advanced;
 pub mod location;
 pub mod media;
 pub mod media_send;

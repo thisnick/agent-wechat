@@ -627,6 +627,15 @@ wx groups my-name --detach | switch | Return as soon as the work is queued inste
 wx groups my-name --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx groups my-name <DISPLAY_NAME> | position 2, required | Your new display name in this group
 wx groups my-name <ID> | position 1, required | Group ID from wx groups list
+wx groups pins | - | List, add or remove the messages pinned at the top of a group for every member
+wx groups pins add | - | Pin a text message for every member of the group. A message that is already pinned is returned as it is, so running this again is safe
+wx groups pins add <ID> | position 1, required | Group ID from wx groups list
+wx groups pins add <MESSAGE_ID> | position 2, required | ID of a saved text message in the group, from wx messages list
+wx groups pins list | - | List the messages pinned in a joined group, read live from WeChat
+wx groups pins list <ID> | position 1, required | Group ID from wx groups list
+wx groups pins remove | - | Remove a pin for every member of the group. A pin that is already gone is reported as `group_pin_not_found`
+wx groups pins remove <ID> | position 1, required | Group ID from wx groups list
+wx groups pins remove <PIN_ID> | position 2, required | Pin ID from wx groups pins list
 wx groups qr-code | - | Save a joined group's invite QR code, fetched live from WeChat. It is valid for about 7 days
 wx groups qr-code --output | required, takes <OUTPUT> | Save the image (usually PNG) to this new file
 wx groups qr-code <ID> | position 1, required | Group ID from wx groups list

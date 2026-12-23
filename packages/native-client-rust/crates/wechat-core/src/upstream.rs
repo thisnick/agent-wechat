@@ -124,6 +124,15 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
+    /// Pin or unpin one group message (CGI 11965), as the raw service reply.
+    fn group_pin_change_raw(
+        &self,
+        _state: &mut AccountState,
+        _room: &str,
+        _change: &wechat_protocol::GroupPinChange,
+    ) -> Result<Vec<u8>> {
+        bail!(unavailable(self.kind()))
+    }
     fn group_qr_code_raw(&self, _state: &mut AccountState, _room: &str) -> Result<Vec<u8>> {
         bail!(
             "{}",

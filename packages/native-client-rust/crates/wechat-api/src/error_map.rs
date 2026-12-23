@@ -94,6 +94,14 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("chat_history_item_not_found", StatusCode::NOT_FOUND),
     ("contact_card_avatar_unavailable", StatusCode::NOT_FOUND),
     ("contact_discovery_rejected", StatusCode::BAD_GATEWAY),
+    ("group_pin_id_invalid", StatusCode::BAD_REQUEST),
+    ("group_pin_not_found", StatusCode::NOT_FOUND),
+    // WeChat refused to pin or unpin the message; nothing changed.
+    ("group_pin_rejected", StatusCode::BAD_GATEWAY),
+    // The change was sent but the group's list does not show its result.
+    ("group_pin_uncertain", StatusCode::BAD_GATEWAY),
+    ("group_pin_unsupported_message", StatusCode::BAD_REQUEST),
+    ("group_pins_unavailable", StatusCode::BAD_GATEWAY),
     ("group_qr_code_unavailable", StatusCode::BAD_GATEWAY),
     ("no_own_profile_change", StatusCode::BAD_REQUEST),
     ("own_avatar_not_set", StatusCode::NOT_FOUND),

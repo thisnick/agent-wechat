@@ -33,3 +33,24 @@ test("group remark and save-to-contacts send no key, publishing an announcement 
   assert.equal(qr.contentType, "image/png");
   assert.equal(qr.url, "https://weixin.qq.com/g/synthetic");
 });
+
+test("group pins are read, added by message and removed by pin ID without a key", async () => {
+  const calls = [];
+  const client = new NativeWeChatClient({
+    ...options,
+    fetch: async (url, init) => {
+      calls.push([init.method ?? "GET", new URL(url).pathname, init.headers.get("Idempotency-Key"), init.body && JSON.parse(init.body)]);
+      return Response.json({ items: [] });
+    },
+  });
+  await client.groupPins("a", "room@chatroom");
+  await client.pinGroupMessage("a", "room@chatroom", "msg_1");
+  await client.unpinGroupMessage("a", "room@chatroom", 4);
+  assert.throws(() => client.unpinGroupMessage("a", "room@chatroom", "msg_1"), /integer/);
+  const path = "/v1/accounts/a/groups/room%40chatroom/pins";
+  assert.deepEqual(calls, [
+    ["GET", path, null, undefined],
+    ["POST", path, null, { messageId: "msg_1" }],
+    ["DELETE", `${path}/4`, null, undefined],
+  ]);
+});

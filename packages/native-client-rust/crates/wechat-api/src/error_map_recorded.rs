@@ -415,6 +415,16 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         500,
         "operation_failed",
     ),
+    (codes::GROUP_PIN_ID_INVALID, 400, "group_pin_id_invalid"),
+    (codes::GROUP_PIN_NOT_FOUND, 404, "group_pin_not_found"),
+    (codes::GROUP_PIN_REJECTED, 502, "group_pin_rejected"),
+    (codes::GROUP_PIN_UNCERTAIN, 502, "group_pin_uncertain"),
+    (
+        codes::GROUP_PIN_UNSUPPORTED_MESSAGE,
+        400,
+        "group_pin_unsupported_message",
+    ),
+    (codes::GROUP_PINS_UNAVAILABLE, 502, "group_pins_unavailable"),
     (codes::GROUP_PROJECTION_SUPERSEDED, 500, "operation_failed"),
     (
         codes::GROUP_QR_CODE_UNAVAILABLE,

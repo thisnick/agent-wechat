@@ -313,6 +313,16 @@ async function quoteMentionJourney() {
   const source = await settle(await a.sendText(account, room, "Original synthetic quote target", "quote-mentions-source"));
   const original = await a.message(account, source.localMessageId);
   const quote = { messageId: original.id, serverId: original.serverId };
+  // The SDK and the CLI see and change the same pins, and a repeat keeps the pin.
+  assert.deepEqual((await a.groupPins(account, room)).items, []);
+  const pin = await a.pinGroupMessage(account, room, original.id);
+  assert.deepEqual([pin.messageId, pin.serverId, pin.summary], [original.id, original.serverId, "Original synthetic quote target"]);
+  const wxPins = (...args) =>
+    runCli(["--server", hub.ready.endpoint, "--token-file", hub.ready.tokenFile, "--account", account, "groups", "pins", ...args]);
+  assert.deepEqual(await wxPins("add", room, original.id), pin);
+  assert.deepEqual((await wxPins("list", room)).items, [pin]);
+  assert.deepEqual(await wxPins("remove", room, String(pin.id)), pin);
+  assert.deepEqual((await a.groupPins(account, room)).items, []);
   const cliSend = (text, key, mentions, reference = quote, threadId = room, allowNeedsReview = false) =>
     runCli(
       [

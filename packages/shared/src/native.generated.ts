@@ -321,6 +321,46 @@ extra?: string,
  * Your entry. One line.
  */
 text: string, };
+export type GroupPin = {
+/**
+ * Pin ID: the pin's number in this group. Use it to remove the pin.
+ */
+id: number,
+/**
+ * ID of the pinned message on this daemon. Null when the message is not in the account's
+ * saved history, for example because it was sent before the account joined.
+ */
+messageId: string | null,
+/**
+ * The pinned message's WeChat server ID, an unsigned 64-bit number written in decimal.
+ */
+serverId: string,
+/**
+ * The pinned message's WeChat type; 1 is text.
+ */
+messageType: number,
+/**
+ * The text WeChat shows for the pin.
+ */
+summary: string,
+/**
+ * ID of the member who sent the message.
+ */
+senderId: string,
+/**
+ * ID of the member who pinned it.
+ */
+pinnedById: string, };
+export type GroupPinList = {
+/**
+ * One entry for each pinned message. Empty when nothing is pinned.
+ */
+items: Array<GroupPin>, };
+export type GroupPinRequest = {
+/**
+ * ID of a text message in this group's saved history.
+ */
+messageId: string, };
 export type StickerSyncRequest = {
 /**
  * Collections to reconcile: `saved`, `added` or `all`.

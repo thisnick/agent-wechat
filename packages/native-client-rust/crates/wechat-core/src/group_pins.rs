@@ -1,0 +1,229 @@
+//! Messages pinned in a joined group. WeChat keeps the list, so each call reads
+//! it live and nothing is stored here.
+//!
+//! A change reads the list first and sends nothing when the group already is as
+//! asked, sends its request once, and then reads the list again: the list, not
+//! the reply, shows whether the change happened. Repeating a change is
+//! therefore safe, also after a lost reply.
+use super::live::LiveGroup;
+use super::*;
+use crate::{downloads::MSG_TYPE_TEXT, GroupPin, GroupPinList};
+use wechat_protocol::{GroupPinChange, ServiceRejected};
+
+impl Core {
+    /// The messages pinned in a group this account has joined.
+    pub(crate) async fn group_pins(
+        self: &Arc<Self>,
+        account: &str,
+        group: &str,
+    ) -> Result<GroupPinList> {
+        self.live_group(account, group, "group_pins", |live| {
+            let pins = live.pins()?;
+            Ok(GroupPinList {
+                items: pins
+                    .iter()
+                    .map(|pin| live.payload(pin))
+                    .collect::<Result<_>>()?,
+            })
+        })
+        .await
+    }
+
+    /// Pin a stored text message, or return its pin when it already has one.
+    pub(crate) async fn pin_group_message(
+        self: &Arc<Self>,
+        account: &str,
+        group: &str,
+        message_id: &str,
+    ) -> Result<GroupPin> {
+        let changing = self.lock_operation(account, "group_pins").await?;
+        let message_id = message_id.to_owned();
+        self.live_group(account, group, "group_pins", move |live| {
+            let _changing = changing;
+            let change = live.pin_of_message(&message_id)?;
+            let listed = |pins: Vec<wechat_protocol::GroupPin>| {
+                pins.into_iter()
+                    .find(|pin| pin.server_id == change.server_id)
+            };
+            let pin = match listed(live.pins()?) {
+                Some(pin) => pin,
+                None => live.change(&change, listed)?,
+            };
+            live.payload(&pin)
+        })
+        .await
+    }
+
+    /// Remove the pin with this ID, whoever pinned the message.
+    pub(crate) async fn unpin_group_message(
+        self: &Arc<Self>,
+        account: &str,
+        group: &str,
+        pin_id: i32,
+    ) -> Result<GroupPin> {
+        let changing = self.lock_operation(account, "group_pins").await?;
+        self.live_group(account, group, "group_pins", move |live| {
+            let _changing = changing;
+            let pin = live
+                .pins()?
+                .into_iter()
+                .find(|pin| pin.id == pin_id)
+                .context(codes::GROUP_PIN_NOT_FOUND)?;
+            let created_at = live
+                .stored_message(pin.server_id)?
+                .and_then(|message| u32::try_from(message.create_time).ok())
+                .unwrap_or_default();
+            live.change(&GroupPinChange::unpin(&pin, created_at), |pins| {
+                pins.iter()
+                    .all(|listed| listed.server_id != pin.server_id)
+                    .then_some(())
+            })?;
+            live.payload(&pin)
+        })
+        .await
+    }
+}
+
+impl LiveGroup {
+    fn pins(&mut self) -> Result<Vec<wechat_protocol::GroupPin>> {
+        let raw = self.request(|upstream, state, group| upstream.group_detail_raw(state, group))?;
+        wechat_protocol::decode_group_pins(&raw).map_err(|error| {
+            if ServiceRejected::find(&error).is_some() {
+                error.context(codes::GROUP_PINS_UNAVAILABLE)
+            } else {
+                error
+            }
+        })
+    }
+
+    /// Send one change, then read the list until `applied` finds its result.
+    /// A refusal and a request that was never sent are reported as such; any
+    /// other outcome the list does not confirm is uncertain.
+    fn change<T>(
+        &mut self,
+        change: &GroupPinChange,
+        applied: impl FnOnce(Vec<wechat_protocol::GroupPin>) -> Option<T>,
+    ) -> Result<T> {
+        let sent = self
+            .request(|upstream, state, group| upstream.group_pin_change_raw(state, group, change))
+            .and_then(|raw| wechat_protocol::decode_group_pin_change(&raw));
+        let lost = match sent {
+            Ok(()) => None,
+            Err(error)
+                if error.is::<wechat_protocol::NativeRequestNotSubmitted>()
+                    || authentication_required(&error) =>
+            {
+                return Err(error)
+            }
+            Err(error) if ServiceRejected::find(&error).is_some() => {
+                return Err(error.context(codes::GROUP_PIN_REJECTED))
+            }
+            Err(error) => Some(error),
+        };
+        let pins = self
+            .pins()
+            .map_err(|error| error.context(codes::GROUP_PIN_UNCERTAIN))?;
+        applied(pins).ok_or_else(|| match lost {
+            Some(error) => error.context(codes::GROUP_PIN_UNCERTAIN),
+            None => codes::GROUP_PIN_UNCERTAIN.into(),
+        })
+    }
+
+    /// The request that pins a stored message of this group. Only text is
+    /// supported: how WeChat words the summary of other messages, which every
+    /// member sees, is not established.
+    fn pin_of_message(&self, message_id: &str) -> Result<GroupPinChange> {
+        let id = crate::source_message_id(message_id).context(codes::MESSAGE_NOT_FOUND)?;
+        // The message table is named after its chat.
+        ensure!(
+            id.table == crate::quote_send::message_table(&self.group),
+            codes::MESSAGE_NOT_FOUND
+        );
+        let own = self
+            .core
+            .profile_username(&self.account)?
+            .context(codes::AUTH_REQUIRED)?;
+        let reader = self.core.profile_reader_owned(&self.account)?;
+        let message = match reader.message(&id, Some(&own)) {
+            Ok(message) => message,
+            Err(
+                wechat_profile::ProfileError::NotCached
+                | wechat_profile::ProfileError::InvalidQuery,
+            ) => bail!(codes::MESSAGE_NOT_FOUND),
+            Err(error) => return Err(error.into()),
+        };
+        // A message without a server ID was never accepted by WeChat.
+        let server_id = message
+            .server_message_id
+            .as_deref()
+            .and_then(|id| id.parse::<u64>().ok())
+            .filter(|id| *id != 0)
+            .context(codes::GROUP_PIN_UNSUPPORTED_MESSAGE)?;
+        ensure!(
+            !self.core.quote_is_recalled(
+                &self.account,
+                &self.group,
+                &server_id.to_string(),
+                &reader,
+                Some(&own)
+            )?,
+            codes::MESSAGE_RECALLED
+        );
+        ensure!(
+            message.message_type == MSG_TYPE_TEXT,
+            codes::GROUP_PIN_UNSUPPORTED_MESSAGE
+        );
+        let sender = match message.outgoing {
+            Some(true) => Some(own.as_str()),
+            _ => message.sender.as_deref(),
+        }
+        .context(codes::GROUP_PIN_UNSUPPORTED_MESSAGE)?;
+        let content = message.content.text.as_deref().unwrap_or_default();
+        let text = if message.outgoing == Some(true) {
+            content
+        } else {
+            crate::message_summary::strip_group_sender_prefix(
+                Some(&self.group),
+                Some(sender),
+                content,
+            )
+        };
+        ensure!(!text.is_empty(), codes::GROUP_PIN_UNSUPPORTED_MESSAGE);
+        Ok(GroupPinChange::pin(
+            server_id,
+            i32::try_from(message.message_type)?,
+            text.to_owned(),
+            sender.to_owned(),
+            u32::try_from(message.create_time)?,
+        ))
+    }
+
+    fn stored_message(&self, server_id: u64) -> Result<Option<wechat_profile::Message>> {
+        let mut found = self
+            .core
+            .profile_reader_owned(&self.account)?
+            .messages_by_server_id(&self.group, &server_id.to_string(), None)?;
+        // Two stored copies do not say which one is meant.
+        Ok(found.pop().filter(|_| found.is_empty()))
+    }
+
+    fn payload(&self, pin: &wechat_protocol::GroupPin) -> Result<GroupPin> {
+        let message_id = self
+            .stored_message(pin.server_id)?
+            .map(|message| crate::message_id(&message.id))
+            .transpose()?;
+        Ok(GroupPin {
+            id: pin.id,
+            message_id,
+            server_id: pin.server_id.to_string(),
+            message_type: pin.message_type,
+            summary: pin.summary.clone(),
+            sender_id: pin.sender.clone(),
+            pinned_by_id: pin.pinned_by.clone(),
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "group_pins_tests.rs"]
+mod tests;

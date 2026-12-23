@@ -437,6 +437,10 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(heartbeat(cursor: &[u8]) -> wechat_protocol::Heartbeat => heartbeat);
     forward!(group_mutation_raw(request: &wechat_protocol::GroupRpc) -> Vec<u8> => group_mutation_raw);
     forward!(group_detail_raw(room: &str) -> Vec<u8> => group_detail_raw);
+    forward!(group_pin_change_raw(
+        room: &str,
+        change: &wechat_protocol::GroupPinChange
+    ) -> Vec<u8> => group_pin_change_raw);
     forward!(group_qr_code_raw(room: &str) -> Vec<u8> => group_qr_code_raw);
     forward!(own_profile_raw() -> Vec<u8> => own_profile_raw);
     forward!(own_profile_oplog_raw(

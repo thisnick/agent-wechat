@@ -572,5 +572,9 @@ pub(super) fn detail(db: &Connection, session: &Session, room: &str) -> Result<V
         p::uint(3, version.into()),
         p::bytes(4, own(&session.account).as_bytes()),
         p::uint(5, clock(db)?.into()),
+        p::bytes(
+            14,
+            &p::buffer(&group_pins::list(db, &session.account, room)?),
+        ),
     ])
 }

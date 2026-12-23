@@ -143,6 +143,11 @@ pub enum Request {
         session: Session,
         room: String,
     },
+    GroupPinChange {
+        session: Session,
+        room: String,
+        change: wechat_protocol::GroupPinChange,
+    },
     GroupQrCode {
         session: Session,
         room: String,
@@ -227,6 +232,7 @@ impl Request {
             Self::GroupMutation { .. } => "group_mutation",
             Self::ContactMutation { .. } => "contact_mutation",
             Self::GroupDetail { .. } => "group_detail",
+            Self::GroupPinChange { .. } => "group_pin_change",
             Self::GroupQrCode { .. } => "group_qr_code",
             Self::OwnProfile { .. } => "own_profile",
             Self::OwnProfileOplog { .. } => "own_profile_oplog",

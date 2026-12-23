@@ -18,6 +18,8 @@ const SERVER_ID_BASE: u64 = 9_007_199_254_740_993;
 mod contacts;
 #[path = "favorites_engine.rs"]
 mod favorites;
+#[path = "group_pins_engine.rs"]
+mod group_pins;
 #[path = "group_engine.rs"]
 mod groups;
 #[path = "media_engine.rs"]
@@ -100,6 +102,7 @@ impl Engine {
         contacts::openim::create(&db)?;
         favorites::create(&db)?;
         red_packets::init(&db)?;
+        group_pins::create(&db)?;
         // Member and detail versions advance when another member changes a group.
         let versioned: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('groups') WHERE name='version')",
@@ -211,6 +214,13 @@ impl Engine {
                 take_metadata_fault(&db, &session.account, MetadataKind::GroupDetail)?;
                 Ok(serde_json::to_value(groups::detail(&db, &session, &room)?)?)
             }
+            Request::GroupPinChange {
+                session,
+                room,
+                change,
+            } => Ok(serde_json::to_value(group_pins::change(
+                &db, &session, &room, &change,
+            )?)?),
             Request::GroupQrCode { session, room } => {
                 check_session(&db, &session)?;
                 validate_destination(&db, &session.account, &room)?;
