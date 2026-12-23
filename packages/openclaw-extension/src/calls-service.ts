@@ -934,7 +934,9 @@ export class NativeCallService {
     access.signal?.addEventListener("abort", aborted, { once: true });
     try {
       if (access.parentSession) {
-        active.reportTarget = await captureCallReportTarget(this.currentConfig(), this.runtime, access.parentSession, (line) => this.warn(line));
+        active.reportTarget = await captureCallReportTarget(this.currentConfig(), this.runtime, access.parentSession, (line) => this.warn(line), {
+          signal: access.signal,
+        });
         assertAllowed();
         if (!this.current(active)) throw Error("Calling preflight superseded");
       }
@@ -1004,7 +1006,9 @@ export class NativeCallService {
     access.signal?.addEventListener("abort", aborted, { once: true });
     try {
       if (access.parentSession) {
-        active.reportTarget = await captureCallReportTarget(this.currentConfig(), this.runtime, access.parentSession, (line) => this.warn(line));
+        active.reportTarget = await captureCallReportTarget(this.currentConfig(), this.runtime, access.parentSession, (line) => this.warn(line), {
+          signal: access.signal,
+        });
         access.signal?.throwIfAborted();
         access.assertCurrent();
         if (!this.current(active)) throw Error("Calling preflight superseded");

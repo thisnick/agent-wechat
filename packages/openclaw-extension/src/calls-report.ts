@@ -34,7 +34,30 @@ export type OriginCallReportInput = {
   summaryFailed: boolean;
 };
 
+const CAPTURE_TARGET_TIMEOUT_MS = 2_000;
 const codeOf = (error: unknown): string => (error instanceof NativeCallError ? `:${error.code}` : "");
+
+async function boundedCapture<T>(promise: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
+  signal?.throwIfAborted();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(Error("Originating session target capture timed out")), ms);
+        timer.unref?.();
+        if (signal) {
+          onAbort = () => reject(signal.reason ?? Error("Aborted"));
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+  }
+}
 
 function systemEventsOf(runtime: PluginRuntime): CallSystemEvents | undefined {
   return runtime.system as CallSystemEvents | undefined;
@@ -50,6 +73,7 @@ export async function captureCallReportTarget(
   runtime: PluginRuntime,
   parentSession: CallParentSession,
   warn: (line: string) => void,
+  options?: { signal?: AbortSignal; timeoutMs?: number },
 ): Promise<CallReportTarget | undefined> {
   const parent = await resolveDialingSession(cfg, runtime, parentSession);
   if (!parent) return undefined;
@@ -59,7 +83,9 @@ export async function captureCallReportTarget(
     return { parentSession: pinnedParent };
   }
   try {
-    const expectedTarget = await system.captureSessionEventTarget(parent.agentId, parent.key);
+    const capture = system.captureSessionEventTarget(parent.agentId, parent.key);
+    void capture.catch(() => {});
+    const expectedTarget = await boundedCapture(capture, options?.timeoutMs ?? CAPTURE_TARGET_TIMEOUT_MS, options?.signal);
     return { parentSession: pinnedParent, expectedTarget };
   } catch {
     // Do not fall back to background re-capture or untargeted enqueueSessionEvent:

@@ -6,7 +6,7 @@ import { NativeCallError, type CallConferenceInvitation } from "@agent-wechat/sh
 import { resolveWeChatAccount } from "./types.ts";
 import { NativeCallService } from "./calls-service.ts";
 import { registerNativeCallTool } from "./calls-tool.ts";
-import { formatOriginCallReport, type CallSessionEventReceipt, type CallSessionEventTarget } from "./calls-report.ts";
+import { captureCallReportTarget, formatOriginCallReport, type CallSessionEventReceipt, type CallSessionEventTarget } from "./calls-report.ts";
 import { accepted, configuration, Control, offer, until, view, voiceFactory } from "./calls-service.test-helpers.ts";
 
 type SessionEventEnqueueOptions = Parameters<PluginRuntime["system"]["enqueueSessionEvent"]>[1];
@@ -588,4 +588,23 @@ test("formatOriginCallReport formats duration limits, uncertain outcomes, and co
     }),
     /conference in room@chatroom you joined failed before connecting/,
   );
+});
+
+test("captureCallReportTarget times out cleanly when captureSessionEventTarget stalls", async () => {
+  const cfg = configuration();
+  const parentKey = "agent:main:agent-wechat:direct:owner";
+  const host = makeSessionEventRuntime({
+    sessions: { [parentKey]: "s-stall" },
+    captureHook: () => new Promise<CallSessionEventTarget>(() => {}),
+  });
+  const warns: string[] = [];
+  const target = await captureCallReportTarget(
+    cfg as unknown as OpenClawConfig,
+    host.runtime,
+    { key: parentKey, expectedSessionId: "s-stall" },
+    (line) => warns.push(line),
+    { timeoutMs: 25 },
+  );
+  assert.equal(target, undefined);
+  assert.deepEqual(warns, ["could not capture originating session target"]);
 });
