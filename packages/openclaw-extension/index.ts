@@ -64,20 +64,22 @@ const plugin: {
         const account = accounts.find((entry) => entry?.calls) ?? accounts[0];
         if (account?.native && account.enabled) await ensureNativeHost(account.native);
         if (account?.native && account.enabled && account.calls) {
-          calls = new NativeCallService(account, context.config, api.runtime, {
+          const started = new NativeCallService(account, context.config, api.runtime, {
             logAudioTrace: (line) => context.logger.info(line),
             warn: (line) => context.logger.warn(line),
             info: (line) => context.logger.info(line),
             runInBackgroundContext: api.lifecycle?.runInBackgroundContext,
             stateDir: context.stateDir,
           });
-          await calls.start();
-          if (calls.status().state === "unavailable") context.logger.warn("WeChat calling unavailable; messaging remains active");
+          calls = started;
+          await started.start();
+          if (calls === started && started.status().state === "unavailable") context.logger.warn("WeChat calling unavailable; messaging remains active");
         }
       },
       stop: async () => {
-        await calls?.stop();
+        const activeCalls = calls;
         calls = undefined;
+        await activeCalls?.stop();
         stopFacade();
         stopPreparedBoundary();
         await stopNativeHost();

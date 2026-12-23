@@ -1,12 +1,17 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { stopNativeHost } from "./native-host.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { OpenClawConfig } from "openclaw/plugin-sdk/core";
+import type { OpenClawConfig, OpenClawPluginApi, OpenClawPluginToolContext, PluginRuntime } from "openclaw/plugin-sdk/core";
 import { NativeWeChatClient } from "@agent-wechat/shared";
 import { resolveWeChatToolAccount } from "./account-routing.ts";
 import { suppressWeChatPair, initializeWeChatPairGuard, trackWeChatIdentity } from "./account-loop.ts";
+import { NativeCallService } from "./calls-service.ts";
+import { registerNativeCallTool } from "./calls-tool.ts";
 import { listWeChatAccountIds, resolveWeChatAccount, type WeChatConfig } from "./types.ts";
 import { nativeConfigurationKey, nativeConnectionKey } from "./native-secrets.ts";
 import { wechatPlugin } from "./channel.ts";
@@ -35,6 +40,7 @@ test("channel runtime and both discovery manifests publish the same account sche
   assert.deepEqual(wechatPlugin.configSchema, channel);
   assert.deepEqual(pkg.openclaw.channelConfigs["agent-wechat"], channel);
   assert.deepEqual(channel.schema.else.properties.native.required, ["accountId"]);
+  assert.equal(channel.schema.else.properties.defaultAccount.const, "default");
   assert.deepEqual(Object.keys(channel.schema.properties.accounts.additionalProperties.properties.native.properties), ["accountId", "readPolicy"]);
 });
 
@@ -190,4 +196,131 @@ test("directory.self uses the daemon ownUsername field for the selected account"
   const self = wechatPlugin.directory?.self;
   assert.ok(self);
   assert.deepEqual(await self({ cfg, accountId: "work", runtime: { log: () => {}, error: () => {}, exit: () => {} } }), { kind: "user", id: "wxid_work" });
+});
+
+test("resolveOutboundSessionRoute handles flat, named, disabled and cross-agent targets without leaking another agent's store", async () => {
+  const sdkDist = fileURLToPath(new URL("../", import.meta.resolve("openclaw/plugin-sdk/channel-outbound")));
+  const sessionFile = (await readdir(sdkDist)).find((name) => /^outbound-session-.*\.mjs$/.test(name));
+  assert.ok(sessionFile);
+  const hostModule = await import(pathToFileURL(join(sdkDist, sessionFile)).href);
+  const resolveHostOutbound = Object.values(hostModule).find((value) => typeof value === "function" && value.name === "resolveOutboundSessionRoute") as (
+    params: Record<string, unknown>,
+  ) => Promise<{ sessionKey: string; recipientSessionExact?: boolean; chatType: string; from: string; to: string } | null>;
+  assert.equal(typeof resolveHostOutbound, "function");
+
+  const flatCfg: OpenClawConfig = {
+    session: { dmScope: "per-account-channel-peer" },
+    channels: {
+      "agent-wechat": {
+        native: { mode: "managed", dataDir: "/unused", accountId: "flat-wx", token: "synthetic".repeat(5), consumerStateDir: "/unused" },
+      },
+    },
+  };
+  const flatDm = await resolveHostOutbound({ cfg: flatCfg, channel: "agent-wechat", agentId: "main", target: "wechat:wxid_peer", plugin: wechatPlugin });
+  assert.ok(flatDm);
+  assert.equal(flatDm.sessionKey, "agent:main:agent-wechat:default:direct:wxid_peer");
+  assert.equal(flatDm.recipientSessionExact, true);
+  assert.equal(flatDm.from, "wechat:wxid_peer");
+  assert.equal(flatDm.to, "wechat:wxid_peer");
+
+  const flatGroup = await resolveHostOutbound({ cfg: flatCfg, channel: "agent-wechat", agentId: "main", target: "room@chatroom", plugin: wechatPlugin });
+  assert.ok(flatGroup);
+  assert.equal(flatGroup.sessionKey, "agent:main:agent-wechat:group:room@chatroom");
+  assert.equal(flatGroup.chatType, "group");
+  assert.equal(flatGroup.from, "wechat:group:room@chatroom");
+
+  const { cfg, channel } = fixture();
+  cfg.session = { dmScope: "per-account-channel-peer" };
+  cfg.bindings = [
+    { agentId: "alice", match: { channel: "agent-wechat", accountId: "personal" } },
+    { agentId: "bob", match: { channel: "agent-wechat", accountId: "work" } },
+  ];
+  const ownRoute = await resolveHostOutbound({
+    cfg,
+    channel: "agent-wechat",
+    agentId: "bob",
+    accountId: "work",
+    target: "wxid_peer",
+    plugin: wechatPlugin,
+  });
+  assert.ok(ownRoute);
+  assert.equal(ownRoute.sessionKey, "agent:bob:agent-wechat:work:direct:wxid_peer");
+  assert.equal(ownRoute.recipientSessionExact, true);
+
+  // Sending from alice through bob's bound account keeps alice's session key and downgrades exactness.
+  const crossAgent = await resolveHostOutbound({
+    cfg,
+    channel: "agent-wechat",
+    agentId: "alice",
+    accountId: "work",
+    target: "wxid_peer",
+    plugin: wechatPlugin,
+  });
+  assert.ok(crossAgent);
+  assert.equal(crossAgent.sessionKey, "agent:alice:agent-wechat:work:direct:wxid_peer");
+  assert.equal(crossAgent.recipientSessionExact, false);
+
+  assert.ok(channel.accounts);
+  channel.accounts.work.enabled = false;
+  assert.equal(await resolveHostOutbound({ cfg, channel: "agent-wechat", agentId: "bob", accountId: "work", target: "wxid_peer", plugin: wechatPlugin }), null);
+  assert.equal(
+    await resolveHostOutbound({ cfg, channel: "agent-wechat", agentId: "alice", accountId: "missing", target: "wxid_peer", plugin: wechatPlugin }),
+    null,
+  );
+  assert.equal(
+    await resolveHostOutbound({ cfg, channel: "agent-wechat", agentId: "alice", accountId: "personal", target: "wechat:", plugin: wechatPlugin }),
+    null,
+  );
+});
+
+test("wechat_call refuses a stale calling service bound to another account after config reload", async () => {
+  const voice = {
+    enabled: true,
+    agentId: "voice-agent",
+    outboundPolicy: "allowlist" as const,
+    outboundAllowTo: ["wxid_peer"],
+    outboundToolAllowFrom: ["owner"],
+    realtime: { provider: "openai", providers: { openai: { apiKey: "synthetic-key" } } },
+  };
+  const personalFixture = fixture();
+  assert.ok(personalFixture.channel.accounts);
+  personalFixture.channel.accounts.personal.calls = { voice };
+  const personalAccount = resolveWeChatAccount(personalFixture.cfg, "personal");
+  assert.ok(personalAccount);
+  const personalService = new NativeCallService(personalAccount, personalFixture.cfg, {} as PluginRuntime);
+
+  const workFixture = fixture();
+  assert.ok(workFixture.channel.accounts);
+  workFixture.channel.accounts.work.calls = { voice };
+  const workAccount = resolveWeChatAccount(workFixture.cfg, "work");
+  assert.ok(workAccount);
+  const workService = new NativeCallService(workAccount, workFixture.cfg, {} as PluginRuntime);
+
+  let activeService: NativeCallService | undefined = personalService;
+  let createTool!: (ctx: OpenClawPluginToolContext<2>) => Array<{ execute(id: string, args: unknown): Promise<unknown> }>;
+  registerNativeCallTool(
+    {
+      registerTool(factory: { create(ctx: OpenClawPluginToolContext<2>): Array<{ execute(id: string, args: unknown): Promise<unknown> }> }) {
+        createTool = factory.create;
+      },
+    } as unknown as OpenClawPluginApi,
+    () => activeService,
+  );
+
+  const workContext: OpenClawPluginToolContext<2> = {
+    config: workFixture.cfg,
+    messageChannel: "agent-wechat",
+    agentAccountId: "work",
+    agentId: "bob",
+    requesterSenderId: "owner",
+    senderIsOwner: true,
+    assertInvocationCurrent() {},
+  };
+  const [workTool] = createTool(workContext);
+  assert.ok(workTool);
+  await assert.rejects(workTool.execute("stale-service", { action: "status" }), /Calling service unavailable/);
+
+  activeService = workService;
+  const result = (await workTool.execute("matched-service", { action: "status" })) as { details: { state: string } };
+  assert.equal(result.details.state, "disabled");
 });

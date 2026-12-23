@@ -1,8 +1,7 @@
-import type { ChannelPlugin } from "openclaw/plugin-sdk/core";
-import { resolveAgentRoute } from "openclaw/plugin-sdk/routing";
+import { buildChannelOutboundSessionRoute, type ChannelPlugin } from "openclaw/plugin-sdk/core";
 import { NativeApiError, type NativeWeChatClient } from "@agent-wechat/shared";
 import { ensureNativeHost } from "./native-host.ts";
-import { hasNamedWeChatAccounts, resolveWeChatAccount, type ResolvedWeChatAccount } from "./types.ts";
+import { resolveWeChatAccount, type ResolvedWeChatAccount } from "./types.ts";
 
 type Messaging = NonNullable<ChannelPlugin<ResolvedWeChatAccount>["messaging"]>;
 type TargetClient = Pick<NativeWeChatClient, "contact" | "thread">;
@@ -32,23 +31,21 @@ export function createWeChatMessagingAdapter(resolveClient: ResolveClient = conf
     normalizeTarget: normalizeWeChatTarget,
     inferTargetChatType: ({ to }) => (normalizeWeChatTarget(to)?.endsWith("@chatroom") ? "group" : "direct"),
     resolveOutboundSessionRoute: ({ cfg, accountId, agentId, target, resolvedTarget }) => {
-      if (!hasNamedWeChatAccounts(cfg)) return null;
       const account = resolveWeChatAccount(cfg, accountId);
       const id = normalizeWeChatTarget(resolvedTarget?.to ?? target);
-      if (!account?.enabled || !id) throw Error("A permitted WeChat account and destination are required");
+      if (!account?.enabled || !id) return null;
       const kind = id.endsWith("@chatroom") ? "group" : "direct";
-      const peer = { kind, id } as const;
-      const route = resolveAgentRoute({ cfg, channel: "agent-wechat", accountId: account.accountId, peer, defaultAgentId: agentId });
-      const sessionKey = route.sessionKey;
-      return {
-        sessionKey,
-        baseSessionKey: sessionKey,
+      return buildChannelOutboundSessionRoute({
+        cfg,
+        agentId,
+        channel: "agent-wechat",
+        accountId: account.accountId,
         recipientSessionExact: true,
-        peer,
+        peer: { kind, id },
         chatType: kind,
         from: kind === "group" ? `wechat:group:${id}` : `wechat:${id}`,
         to: `wechat:${id}`,
-      };
+      });
     },
     targetResolver: {
       // Treat targets as native IDs and validate them here, including malformed

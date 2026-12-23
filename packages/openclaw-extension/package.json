@@ -1231,6 +1231,9 @@
           },
           "else": {
             "properties": {
+              "defaultAccount": {
+                "const": "default"
+              },
               "native": {
                 "required": [
                   "accountId"
