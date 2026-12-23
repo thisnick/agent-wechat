@@ -14,6 +14,15 @@ use serde::{Deserialize, Serialize};
 #[path = "openim_chatroom.rs"]
 mod chatroom;
 pub use chatroom::*;
+#[path = "openim_chatroom_admin.rs"]
+mod chatroom_admin;
+pub use chatroom_admin::*;
+#[path = "openim_kefu.rs"]
+mod kefu;
+pub use kefu::*;
+#[cfg(test)]
+#[path = "openim_chatroom_admin_tests.rs"]
+mod chatroom_admin_tests;
 #[path = "openim_oplog.rs"]
 mod oplog;
 pub use oplog::*;
