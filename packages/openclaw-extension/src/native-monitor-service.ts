@@ -45,6 +45,10 @@ function createAccountProcessor(
   const process = async () => {
     const cfg = core.config.current();
     const account = currentAccount(cfg);
+    // Login can finish without closing the event stream. Learn our identity before the first turn.
+    const beforeDispatch = account.named ? await host.client.account(native.accountId) : undefined;
+    if (opts.abortSignal.aborted) return;
+    if (beforeDispatch) trackWeChatIdentity(host.client, native.accountId, beforeDispatch.ownUsername);
     for (const item of state.items().filter((value) => value.state === "received")) {
       // A recall, a replacement or the catch-up limit may have settled it since this pass began.
       if (state.get(item.id)?.revision !== item.revision || state.get(item.id)?.state !== "received") continue;
@@ -103,10 +107,10 @@ function createAccountProcessor(
       opts.log?.error?.("Native read projection is pending; thread read receipt retained for retry");
     }
     const handoffUnconfirmed = native.readPolicy === "on_model_dispatch" && state.items().some((value) => value.handoffUnconfirmed);
-    const accountStatus = await host.client.account(native.accountId);
-    if (account.named && !opts.abortSignal.aborted) trackWeChatIdentity(host.client, native.accountId, accountStatus.username);
+    const accountStatus = beforeDispatch ?? (await host.client.account(native.accountId));
     opts.setStatus({
       accountId: account.accountId,
+      name: account.name,
       running: true,
       connected: ready(),
       linked: accountStatus.authenticated === true && accountStatus.connection === "online",
@@ -205,7 +209,7 @@ export async function startNativeMonitor(opts: WeChatMonitorOptions): Promise<vo
           onResume: (from, to) =>
             warn(`WeChat event position ${from === "0" ? "was new" : `${from} had expired`}; resumed at ${to}, the start of the last 24 hours`),
         });
-        if (opts.account.named) trackWeChatIdentity(host.client, native.accountId, (await host.client.account(native.accountId)).username);
+        if (opts.account.named) trackWeChatIdentity(host.client, native.accountId, (await host.client.account(native.accountId)).ownUsername);
         startup = false;
         reportSkipped();
         intakeReady = true;

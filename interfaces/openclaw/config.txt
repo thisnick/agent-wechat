@@ -73,6 +73,7 @@ channel agent-wechat.accounts.*.groups.*.enabled | boolean | Allow this account 
 channel agent-wechat.accounts.*.groups.*.groupPolicy | string, values open|allowlist|disabled | Override the account group access policy for this group.
 channel agent-wechat.accounts.*.groups.*.requireMention | boolean | Require a mention of this account before answering in this group.
 channel agent-wechat.accounts.*.mediaMaxMb | integer, min 1, max 1024 | Maximum inbound attachment size this account keeps in OpenClaw storage, in MiB.
+channel agent-wechat.accounts.*.name | string | Display name for this WeChat account in channel status.
 channel agent-wechat.accounts.*.native | object, required | Select a daemon account and optionally override read receipts.
 channel agent-wechat.accounts.*.native.accountId | string, required, min length 1 | Account ID registered with the shared daemon.
 channel agent-wechat.accounts.*.native.readPolicy | string, values never|on_inbound|on_model_dispatch | Override the channel read policy for this account.
@@ -136,7 +137,7 @@ channel agent-wechat.calls.voice.transcription.apiKey | - | Optional OpenClaw Se
 channel agent-wechat.calls.voice.transcription.language | string, min length 1, max length 200 | MISSING DESCRIPTION
 channel agent-wechat.calls.voice.transcription.model | string, min length 1, max length 200 | MISSING DESCRIPTION
 channel agent-wechat.calls.voice.transcription.provider | string, min length 1, max length 200, default openai | Registered realtime transcription provider for agent mode.
-channel agent-wechat.defaultAccount | string | Named account used for operator requests that omit an account.
+channel agent-wechat.defaultAccount | string, pattern ^(?!(?:constructor|prototype)$)[a-z0-9][a-z0-9_-]{0,63}$ | Named account used for operator requests that omit an account.
 channel agent-wechat.dmPolicy | string, values open|allowlist|disabled | MISSING DESCRIPTION
 channel agent-wechat.enabled | boolean | MISSING DESCRIPTION
 channel agent-wechat.groupAllowFrom | array | MISSING DESCRIPTION

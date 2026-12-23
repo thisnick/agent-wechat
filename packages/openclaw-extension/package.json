@@ -636,7 +636,8 @@
             },
             "defaultAccount": {
               "type": "string",
-              "description": "Named account used for operator requests that omit an account."
+              "description": "Named account used for operator requests that omit an account.",
+              "pattern": "^(?!(?:constructor|prototype)$)[a-z0-9][a-z0-9_-]{0,63}$"
             },
             "accounts": {
               "type": "object",
@@ -1190,10 +1191,18 @@
                         "description": "Video call permissions."
                       }
                     }
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "Display name for this WeChat account in channel status."
                   }
                 }
               },
-              "minProperties": 1
+              "minProperties": 1,
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^(?!(?:constructor|prototype)$)[a-z0-9][a-z0-9_-]{0,63}$"
+              }
             }
           },
           "if": {
@@ -1213,6 +1222,11 @@
                   ]
                 }
               }
+            },
+            "not": {
+              "required": [
+                "calls"
+              ]
             }
           },
           "else": {
@@ -1236,6 +1250,15 @@
             "sensitive": true
           },
           "accounts.*.calls.voice.realtime.providers.google.apiKey": {
+            "sensitive": true
+          },
+          "calls.voice.transcription.apiKey": {
+            "sensitive": true
+          },
+          "calls.voice.realtime.providers.openai.apiKey": {
+            "sensitive": true
+          },
+          "calls.voice.realtime.providers.google.apiKey": {
             "sensitive": true
           }
         }

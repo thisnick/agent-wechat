@@ -185,6 +185,7 @@ export const wechatPlugin: ChannelPlugin<ResolvedWeChatAccount> = {
     collectStatusIssues: collectWeChatStatusIssues,
     buildAccountSnapshot: ({ account, runtime }) => ({
       accountId: account?.accountId ?? "default",
+      name: account?.name,
       backend: "native",
       handoffUnconfirmed: (runtime as any)?.handoffUnconfirmed,
       enabled: account?.enabled ?? false,
@@ -201,7 +202,7 @@ export const wechatPlugin: ChannelPlugin<ResolvedWeChatAccount> = {
       if (!account?.enabled || !account.native) return null;
       const { client } = await ensureNativeHost(account.native);
       const status = await client.account(account.native.accountId);
-      return typeof status.username === "string" ? { kind: "user" as const, id: status.username } : null;
+      return typeof status.ownUsername === "string" ? { kind: "user" as const, id: status.ownUsername } : null;
     },
     listPeers: async ({ cfg, accountId, query, limit }) => {
       const account = resolveWeChatAccount(cfg, accountId);

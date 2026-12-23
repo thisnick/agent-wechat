@@ -15,6 +15,7 @@ export async function initializeWeChatPairGuard(client: NativeWeChatClient) {
   if (clients.has(client)) return;
   try {
     const runtime = await import("openclaw/plugin-sdk/pair-loop-guard-runtime");
+    if (clients.has(client)) return;
     const guard = runtime.createPairLoopGuard();
     if (typeof guard.recordAndCheck !== "function" || typeof runtime.resolvePairLoopGuardSettings !== "function")
       throw Error("Incompatible pair loop guard API");

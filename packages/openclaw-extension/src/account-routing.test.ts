@@ -1,3 +1,6 @@
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { stopNativeHost } from "./native-host.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/core";
@@ -69,25 +72,40 @@ test("reject duplicate consumers and unknown defaults before startup", () => {
   assert.throws(() => resolveWeChatAccount(cfg, "personal"), /distinct/);
 });
 
-test("calls belong to the default or one named account", () => {
+test("only a named account can enable calls in a multi-account channel", () => {
   const { cfg, channel } = fixture();
   assert.ok(channel.accounts);
   channel.calls = { video: { enabled: true } };
-  assert.ok(resolveWeChatAccount(cfg, "personal")?.calls);
-  assert.equal(resolveWeChatAccount(cfg, "work")?.calls, undefined);
+  assert.throws(() => listWeChatAccountIds(cfg), /accounts.<id>.calls/);
   channel.accounts.work.calls = channel.calls;
-  assert.throws(() => listWeChatAccountIds(cfg), /only one/);
   delete channel.calls;
+  channel.defaultAccount = "personal";
   assert.ok(resolveWeChatAccount(cfg, "work")?.calls);
   assert.equal(resolveWeChatAccount(cfg, "personal")?.calls, undefined);
   channel.accounts.personal.calls = {};
   assert.throws(() => listWeChatAccountIds(cfg), /only one/);
 });
 
+test("account keys, default selection and secret hints match discovery", () => {
+  const { schema, uiHints } = manifest.channelConfigs["agent-wechat"];
+  assert.deepEqual(schema.then.not.required, ["calls"]);
+  const { accounts, defaultAccount } = schema.properties;
+  assert.equal(accounts.propertyNames.pattern, defaultAccount.pattern);
+  const pattern = new RegExp(defaultAccount.pattern);
+  for (const key of ["sales-1", "a_b", "a".repeat(64), "a".repeat(65), "BAD", "constructor", "prototype", "_bad", "bad.id"]) {
+    const { cfg, channel } = fixture();
+    channel.accounts = { [key]: { native: { accountId: "wx" } } };
+    if (pattern.test(key)) assert.deepEqual(listWeChatAccountIds(cfg), [key]);
+    else assert.throws(() => listWeChatAccountIds(cfg));
+  }
+  for (const [key, hint] of Object.entries(manifest.uiHints)) {
+    assert.deepEqual(Object.entries(uiHints).find(([path]) => path === key)?.[1], hint);
+  }
+});
+
 test("configured senders share a two-way loop budget per room and DM, other senders are unaffected", async () => {
   const client = new NativeWeChatClient({ baseUrl: "http://127.0.0.1:6174", token: "fixture".repeat(6) });
-  await initializeWeChatPairGuard(client);
-  trackWeChatIdentity(client, "a", "alice");
+  await Promise.all([initializeWeChatPairGuard(client).then(() => trackWeChatIdentity(client, "a", "alice")), initializeWeChatPairGuard(client)]);
   trackWeChatIdentity(client, "b", "bob");
   const cfg = { channels: { defaults: { botLoopProtection: { maxEventsPerWindow: 1 } } } };
   const input = { accountId: "a", senderId: "bob", threadId: "room", id: "1" };
@@ -98,13 +116,16 @@ test("configured senders share a two-way loop budget per room and DM, other send
   assert.equal(suppressWeChatPair(client, cfg, { ...input, senderId: "alice", accountId: "b", threadId: "alice" }, false), true);
 });
 
-test("legacy calling fallback also counts toward the single calling account", () => {
+test("legacy calls work only for flat configurations", () => {
   const { cfg, channel } = fixture();
   assert.ok(channel.accounts);
-  channel.accounts.work.calls = { video: { enabled: true } };
+
   cfg.plugins = { entries: { "agent-wechat": { config: { calls: { video: { enabled: true } } } } } };
-  assert.throws(() => listWeChatAccountIds(cfg), /only one/);
+  assert.throws(() => listWeChatAccountIds(cfg), /accounts.<id>.calls/);
   delete channel.accounts;
+  assert.ok(channel.native);
+  channel.native.accountId = "flat";
+  assert.ok(resolveWeChatAccount(cfg)?.calls);
   channel.defaultAccount = "work";
   assert.throws(() => listWeChatAccountIds(cfg), /flat/);
 });
@@ -136,4 +157,37 @@ test("flat native settings require an account ID while an unconfigured channel s
     assert.equal(resolveWeChatAccount(cfg)?.accountId, "default");
   }
   assert.equal(resolveWeChatAccount({ channels: { "agent-wechat": { enabled: false } } }), null);
+});
+
+test("directory.self uses the daemon ownUsername field for the selected account", async (t) => {
+  const server = createServer((req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (req.url === "/v1/status")
+      return res.end(
+        JSON.stringify({
+          version: {
+            product: "agent-wechat",
+            backend: "native",
+            apiVersion: 1,
+            version: "4.0.0",
+            capabilities: ["serve", "events", "profile-read", "text-send", "native-login"],
+          },
+        }),
+      );
+    if (req.url === "/v1/accounts/native-b") return res.end(JSON.stringify({ id: "native-b", ownUsername: "wxid_work" }));
+    res.writeHead(404).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    server.close();
+    await stopNativeHost();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const { cfg, channel } = fixture();
+  channel.native = { mode: "external", endpoint: `http://127.0.0.1:${address.port}`, token: "synthetic".repeat(5), consumerStateDir: "/unused" };
+  const self = wechatPlugin.directory?.self;
+  assert.ok(self);
+  assert.deepEqual(await self({ cfg, accountId: "work", runtime: { log: () => {}, error: () => {}, exit: () => {} } }), { kind: "user", id: "wxid_work" });
 });

@@ -73,7 +73,7 @@ Keep one managed or external daemon connection under `channels.agent-wechat.nati
 }
 ```
 
-Use a different daemon account ID for each entry. Each account inherits messaging rules and media limits unless it replaces them. A replacement list or group map replaces the whole value. Configure `calls` once, at channel level for the default account or under one named account.
+Use a different daemon account ID for each entry. Each account inherits messaging rules and media limits unless it replaces them. A replacement list or group map replaces the whole value. You can set a display `name` for each account. To enable calling, move `calls` under exactly one account, such as `accounts.sales.calls`. With named accounts, channel-level and plugin-level `calls` are invalid. Changing `defaultAccount` leaves calls on the account you chose.
 
 With named accounts, OpenClaw must identify the WeChat account for the current turn before the agent can use WeChat tools such as archive search or login. These tools use only that account and are unavailable in sessions on other channels, even when the same agent handles both.
 

@@ -39,6 +39,7 @@ async function listen(server) {
 
 function simulate() {
   const streams = new Map();
+  const signedIn = new Set(["native-b"]);
   const offline = new Set();
   const messages = new Map();
   const sends = [];
@@ -72,7 +73,15 @@ function simulate() {
       const prefix = `/v1/accounts/${account.id}`;
       assert.ok(url.pathname === prefix || url.pathname.startsWith(`${prefix}/`), "Unknown account path");
       const path = url.pathname.slice(prefix.length);
-      if (!path) return json(response, { id: account.id, authenticated: true, connection: "online", username: `identity-${account.id}` });
+      if (!path) {
+        const authenticated = signedIn.has(account.id);
+        return json(response, {
+          id: account.id,
+          authenticated,
+          connection: authenticated ? "online" : "disconnected",
+          ownUsername: authenticated ? `identity-${account.id}` : null,
+        });
+      }
       if (path === "/events/stream") {
         if (offline.has(account.id)) return json(response, { error: { code: "fixture_offline" } }, 503);
         response.writeHead(200, { "content-type": "text/event-stream" });
@@ -138,7 +147,7 @@ function simulate() {
     offline.add(accountId);
     streams.get(accountId)?.destroy();
   }
-  return { server, streams, sends, errors, models, acks, emit, disconnect };
+  return { server, signedIn, streams, sends, errors, models, acks, emit, disconnect };
 }
 
 async function readBody(request) {
@@ -219,6 +228,7 @@ function config(directory, endpoint, port) {
           Object.entries(accounts).map(([name, { id }]) => [
             name,
             {
+              name: `Fixture ${name}`,
               allowFrom: name === "personal" ? [peer, "personal-only"] : [peer],
               native: { accountId: id },
             },
@@ -276,15 +286,22 @@ try {
     }
   };
   await until("two account event streams", () => fixture.streams.size === 2);
-  fixture.emit("personal", "1", peer, "personal-inbound test-account-tool");
+  const originalStream = fixture.streams.get("native-a");
   fixture.emit("work", "1", peer, "work-inbound test-account-tool");
-  await until("a reply from each bound agent", () => fixture.sends.filter(({ text }) => text.startsWith("reply-from-")).length === 2);
-  fixture.emit("personal", "2", peer, "personal-group-inbound", room);
-  fixture.emit("work", "2", peer, "work-group-inbound", room);
-  await until("a group reply from each bound agent", () => fixture.sends.filter(({ threadId }) => threadId === room).length === 2);
-  fixture.emit("personal", "3", "identity-native-b", "allowed-pair", room);
-  await until("a permitted sibling starts a turn", () => fixture.sends.length === 5);
-  fixture.emit("work", "3", "identity-native-a", "must-not-dispatch", room);
+  await until("work replies while personal is logged out", () => fixture.sends.length === 1);
+  fixture.signedIn.add("native-a");
+  fixture.emit("personal", "1", "identity-native-b", "allowed-pair", room);
+  await until("first sibling turn after login", () => fixture.sends.length === 2);
+  assert.equal(fixture.streams.get("native-a"), originalStream);
+  fixture.emit("work", "2", "identity-native-a", "must-not-dispatch", room);
+  fixture.emit("personal", "2", peer, "personal-inbound test-account-tool");
+  await until("a reply from each bound agent", () => fixture.sends.filter(({ threadId }) => threadId === peer).length === 2);
+  fixture.emit("personal", "3", peer, "personal-group-inbound", room);
+  fixture.emit("work", "3", peer, "work-group-inbound", room);
+  await until(
+    "a group reply from each bound agent",
+    () => fixture.sends.some(({ accountId, threadId }) => accountId === "native-b" && threadId === room) && fixture.sends.length >= 5,
+  );
   fixture.emit("work", "4", "personal-only", "must-not-dispatch");
   await until("denied account event acknowledged", () => fixture.acks.get("native-b") === "4");
   const cli = (args) => exec(process.execPath, [entry, ...args], { env, timeout: 20000 });
@@ -293,6 +310,7 @@ try {
     return JSON.parse(status).channelAccounts["agent-wechat"];
   };
   const snapshots = await getSnapshots();
+  assert.deepEqual(snapshots.map(({ name }) => name).sort(), ["Fixture personal", "Fixture work"]);
   assert.deepEqual(snapshots.map(({ accountId, connected, linked }) => [accountId, connected, linked]).sort(), [
     ["personal", true, true],
     ["work", true, true],

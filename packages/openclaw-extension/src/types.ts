@@ -45,6 +45,7 @@ export type WeChatConfig = {
 };
 
 type WeChatAccountConfig = Omit<WeChatConfig, "defaultAccount" | "accounts" | "backend" | "native"> & {
+  name?: string;
   native: Pick<WeChatNativeConfig, "accountId" | "readPolicy">;
 };
 
@@ -54,6 +55,7 @@ export type ResolvedWeChatAccount = {
   native?: WeChatNativeConfig;
   accountId: string;
   named?: boolean;
+  name?: string;
   enabled: boolean;
   serverUrl: string;
   dmPolicy: WeChatDmPolicy;
@@ -88,6 +90,7 @@ function pluginConfig(cfg: Record<string, unknown>) {
   return (cfg as { plugins?: { entries?: { "agent-wechat"?: { config?: WeChatConfig } } } }).plugins?.entries?.["agent-wechat"]?.config;
 }
 
+const accountKey = /^(?!(?:constructor|prototype)$)[a-z0-9][a-z0-9_-]{0,63}$/;
 const helpers = createAccountListHelpers("agent-wechat");
 
 export function listWeChatAccountIds(cfg: Record<string, unknown>): string[] {
@@ -102,23 +105,27 @@ export function listWeChatAccountIds(cfg: Record<string, unknown>): string[] {
     }
     return [DEFAULT_ACCOUNT_ID];
   }
-  const ids = helpers.listAccountIds(cfg);
+  if (wechat.calls !== undefined || pluginConfig(cfg)?.calls !== undefined)
+    throw Error("With named WeChat accounts, configure calls only under accounts.<id>.calls");
+  if (wechat.defaultAccount !== undefined && !accountKey.test(wechat.defaultAccount)) throw Error("Invalid channels.agent-wechat.defaultAccount");
+
   if (!Object.keys(wechat.accounts).length || !wechat.native || wechat.native.accountId !== undefined)
     throw Error("Configure the shared native connection and set native.accountId only under each WeChat account");
-  let calls = (wechat.calls ?? pluginConfig(cfg)?.calls) ? 1 : 0;
+  let calls = 0;
   const nativeIds = new Set<string>();
   for (const [id, { native, calls: accountCalls }] of Object.entries(wechat.accounts)) {
-    if (normalizeOptionalAccountId(id) !== id) throw Error("Use lowercase OpenClaw account IDs in channels.agent-wechat.accounts");
+    if (!accountKey.test(id)) throw Error("Use lowercase OpenClaw account IDs in channels.agent-wechat.accounts");
     if (
       !native?.accountId?.trim() ||
       native.accountId.trim() !== native.accountId ||
       Object.keys(native).some((key) => !["accountId", "readPolicy"].includes(key))
     )
       throw Error("Each WeChat account needs native.accountId and may only override native.readPolicy");
-    if (accountCalls && ++calls > 1) throw Error("Configure calls on only one WeChat account or at channel level");
+    if (accountCalls && ++calls > 1) throw Error("Configure calls on only one WeChat account");
     if (nativeIds.has(native.accountId)) throw Error("Each WeChat account must use a distinct native.accountId");
     nativeIds.add(native.accountId);
   }
+  const ids = helpers.listAccountIds(cfg);
   if (wechat.defaultAccount !== undefined && !ids.includes(wechat.defaultAccount))
     throw Error("channels.agent-wechat.defaultAccount must name a configured account");
   return ids;
@@ -147,7 +154,7 @@ export function resolveWeChatAccount(cfg: Record<string, unknown>, accountId?: s
   if (!shared || !nativeId) return null;
   const path = wechat?.native ? "channels.agent-wechat" : "plugins.entries.agent-wechat.config";
   const native = bindNativeSecretContext({ ...shared, accountId: nativeId, readPolicy: named?.native.readPolicy ?? shared.readPolicy }, cfg, `${path}.native`);
-  const calls = named?.calls ?? (id === helpers.resolveDefaultAccountId(cfg) ? (wechat?.calls ?? plugin?.calls) : undefined);
+  const calls = named ? named.calls : (wechat?.calls ?? plugin?.calls);
   const serverUrl = native.mode === "external" ? (native.endpoint ?? "") : `http://${native.listen ?? "127.0.0.1:6174"}`;
   if (!serverUrl) return null;
 
@@ -158,6 +165,7 @@ export function resolveWeChatAccount(cfg: Record<string, unknown>, accountId?: s
     native,
     accountId: id,
     named: Boolean(named),
+    name: named?.name,
     enabled: wechat?.enabled !== false && named?.enabled !== false,
     serverUrl,
     dmPolicy: normalizeDmPolicy(policy.dmPolicy),
