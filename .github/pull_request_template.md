@@ -5,6 +5,8 @@ you actually ran. "Tests pass" on its own isn't enough evidence.
 
 - For a new feature or a change of design, agree on the approach in an issue
   before you open the PR.
+- A new feature needs both an API route and a `wx` command, unless they don't
+  fit, such as a display language. Library code that neither uses isn't enough.
 - Test with a test account. Send only to your own File Transfer chat
   (filehelper) or to people who agreed to receive test messages.
 - Never paste tokens, keys, wxids, phone numbers, names or message text.
@@ -71,6 +73,9 @@ the change. Include:
 - the profile: created by agent-wechat (`wx auth login`) or official (`--official`)
 - where you sent anything
 - media and voice: whether it played or opened on the receiving phone
+- screenshots, for a feature or a significant code change
+- a screenshot and a video for a UI change, or a screenshot for an OpenClaw
+  change, and how someone would use it
 
 If you didn't do a live run, say so and why.
 -->
