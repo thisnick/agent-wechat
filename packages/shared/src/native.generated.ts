@@ -376,8 +376,9 @@ title: string | null,
  */
 description: string | null,
 /**
- * Whether the favorite has a star. Null when the stored copy does not
- * say: the favorite is pending, or was stored without WeChat's star field.
+ * Whether the favorite has a star. Null when that isn't known: the
+ * favorite is still pending, or the official Linux client saved it, which
+ * leaves the star out. Null doesn't mean it has no star.
  */
 starred: boolean | null,
 /**
@@ -596,8 +597,9 @@ title: string | null,
  */
 description: string | null,
 /**
- * Whether the favorite has a star. Null when the stored copy does not
- * say: the favorite is pending, or was stored without WeChat's star field.
+ * Whether the favorite has a star. Null when that isn't known: the
+ * favorite is still pending, or the official Linux client saved it, which
+ * leaves the star out. Null doesn't mean it has no star.
  */
 starred: boolean | null,
 /**
@@ -855,10 +857,10 @@ export type FavoriteTagsChange = {
 id: number,
 /**
  * Whether the favorite now has a star, when the request set it and WeChat
- * accepted it; null when the request changed tags. The favorite itself
- * shows it with the sync that follows.
+ * accepted it; left out when the request changed tags. The favorite
+ * itself shows it with the sync that follows.
  */
-starred: boolean | null,
+starred?: boolean,
 /**
  * Each tag added or removed, adds first, in request order. Empty when the
  * request set the star.

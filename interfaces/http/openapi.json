@@ -2322,7 +2322,7 @@
             "description": "Where the favorite was saved from."
           },
           "starred": {
-            "description": "Whether the favorite has a star. Null when the stored copy does not\nsay: the favorite is pending, or was stored without WeChat's star field.",
+            "description": "Whether the favorite has a star. Null when that isn't known: the\nfavorite is still pending, or the official Linux client saved it, which\nleaves the star out. Null doesn't mean it has no star.",
             "type": [
               "boolean",
               "null"
@@ -3289,7 +3289,7 @@
             "description": "Where the favorite was saved from."
           },
           "starred": {
-            "description": "Whether the favorite has a star. Null when the stored copy does not\nsay: the favorite is pending, or was stored without WeChat's star field.",
+            "description": "Whether the favorite has a star. Null when that isn't known: the\nfavorite is still pending, or the official Linux client saved it, which\nleaves the star out. Null doesn't mean it has no star.",
             "type": [
               "boolean",
               "null"
@@ -3504,7 +3504,7 @@
             ]
           },
           "starred": {
-            "description": "Whether the favorite now has a star, when the request set it and WeChat\naccepted it; null when the request changed tags. The favorite itself\nshows it with the sync that follows.",
+            "description": "Whether the favorite now has a star, when the request set it and WeChat\naccepted it; left out when the request changed tags. The favorite\nitself shows it with the sync that follows.",
             "type": [
               "boolean",
               "null"
@@ -3520,7 +3520,6 @@
         },
         "required": [
           "id",
-          "starred",
           "tags",
           "profileError"
         ],

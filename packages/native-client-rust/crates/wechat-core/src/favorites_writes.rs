@@ -107,8 +107,10 @@ pub struct FavoriteTagsChange {
     /// Favorite ID.
     pub id: u32,
     /// Whether the favorite now has a star, when the request set it and WeChat
-    /// accepted it; null when the request changed tags. The favorite itself
-    /// shows it with the sync that follows.
+    /// accepted it; left out when the request changed tags. The favorite
+    /// itself shows it with the sync that follows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub starred: Option<bool>,
     /// Each tag added or removed, adds first, in request order. Empty when the
     /// request set the star.

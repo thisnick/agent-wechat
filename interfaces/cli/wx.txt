@@ -521,9 +521,9 @@ wx favorites download --output | takes <PATH> | Save the downloaded file, archiv
 wx favorites download --standard | switch | Prefer a smaller copy when offered (thumbnail or cover for pictures, videos, sights and Channels favorites); otherwise download the original
 wx favorites download --wait | takes <SECONDS>, default 60 | Seconds to wait for media retrieval before returning; work continues after the wait ends
 wx favorites download <FAVORITE_ID> | position 1, required, repeatable | One or more favorite IDs from wx favorites list
-wx favorites get | - | Get one favorite with the fields of its type
+wx favorites get | - | Get one favorite with the fields of its type. Starred is unknown (null with --json) while it is pending, or when its stored copy doesn't say
 wx favorites get <ID> | position 1, required | Favorite ID from favorites list
-wx favorites list | - | List favorites, newest change first, and start reading changes from WeChat in the background
+wx favorites list | - | List favorites, newest change first, and start reading changes from WeChat in the background. Starred is unknown (null with --json) while a favorite is pending, or when its stored copy doesn't say
 wx favorites list --cursor | takes <CURSOR> | Continue from the nextCursor of the previous page
 wx favorites list --limit | takes <LIMIT> | How many favorites to show, from 1 to 200 (default 50)
 wx favorites list --tag | takes <TAG> | Only favorites with this tag, by name or ID

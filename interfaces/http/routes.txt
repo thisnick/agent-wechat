@@ -675,7 +675,7 @@ response Favorite.source | object, required | Where the favorite was saved from.
 response Favorite.source.chat | string, required, nullable | ID of the group it was saved from. Null when it was not saved from a group.
 response Favorite.source.from | string, required, nullable | ID of the account whose message or post was saved. Null when unknown.
 response Favorite.source.sourceId | string, required, nullable | WeChat's own identifier for the saved message or source. Null when none.
-response Favorite.starred | boolean, required, nullable | Whether the favorite has a star. Null when the stored copy does not say: the favorite is pending, or was stored without WeChat's star field.
+response Favorite.starred | boolean, required, nullable | Whether the favorite has a star. Null when that isn't known: the favorite is still pending, or the official Linux client saved it, which leaves the star out. Null doesn't mean it has no star.
 response Favorite.status | string, required, values pending|complete | Whether the favorite's details are stored yet.
 response Favorite.tags | array of object, required | The favorite's tags, in the order WeChat lists them.
 response Favorite.tags[] | object | A tag on a favorite.
@@ -731,7 +731,7 @@ response FavoriteAdd.favorite.source | object, required | Where the favorite was
 response FavoriteAdd.favorite.source.chat | string, required, nullable | ID of the group it was saved from. Null when it was not saved from a group.
 response FavoriteAdd.favorite.source.from | string, required, nullable | ID of the account whose message or post was saved. Null when unknown.
 response FavoriteAdd.favorite.source.sourceId | string, required, nullable | WeChat's own identifier for the saved message or source. Null when none.
-response FavoriteAdd.favorite.starred | boolean, required, nullable | Whether the favorite has a star. Null when the stored copy does not say: the favorite is pending, or was stored without WeChat's star field.
+response FavoriteAdd.favorite.starred | boolean, required, nullable | Whether the favorite has a star. Null when that isn't known: the favorite is still pending, or the official Linux client saved it, which leaves the star out. Null doesn't mean it has no star.
 response FavoriteAdd.favorite.status | string, required, values pending|complete | Whether the favorite's details are stored yet.
 response FavoriteAdd.favorite.tags | array of object, required | The favorite's tags, in the order WeChat lists them.
 response FavoriteAdd.favorite.tags[] | object | A tag on a favorite.
@@ -760,7 +760,7 @@ response FavoriteList.items[].source | object, required | Where the favorite was
 response FavoriteList.items[].source.chat | string, required, nullable | ID of the group it was saved from. Null when it was not saved from a group.
 response FavoriteList.items[].source.from | string, required, nullable | ID of the account whose message or post was saved. Null when unknown.
 response FavoriteList.items[].source.sourceId | string, required, nullable | WeChat's own identifier for the saved message or source. Null when none.
-response FavoriteList.items[].starred | boolean, required, nullable | Whether the favorite has a star. Null when the stored copy does not say: the favorite is pending, or was stored without WeChat's star field.
+response FavoriteList.items[].starred | boolean, required, nullable | Whether the favorite has a star. Null when that isn't known: the favorite is still pending, or the official Linux client saved it, which leaves the star out. Null doesn't mean it has no star.
 response FavoriteList.items[].status | string, required, values pending|complete | Whether the favorite's details are stored yet.
 response FavoriteList.items[].tags | array of object, required | The favorite's tags, in the order WeChat lists them.
 response FavoriteList.items[].tags[] | object | A tag on a favorite.
@@ -789,7 +789,7 @@ response FavoriteTags.tags[].name | string, required | Tag name.
 response FavoriteTagsChange | object | The outcome of adding and removing a favorite's tags, or of starring it.
 response FavoriteTagsChange.id | integer, required, min 0, format uint32 | Favorite ID.
 response FavoriteTagsChange.profileError | string, required, nullable | Why the tags WeChat created could not be stored in the profile; null when they were. The next sync stores them.
-response FavoriteTagsChange.starred | boolean, required, nullable | Whether the favorite now has a star, when the request set it and WeChat accepted it; null when the request changed tags. The favorite itself shows it with the sync that follows.
+response FavoriteTagsChange.starred | boolean, nullable | Whether the favorite now has a star, when the request set it and WeChat accepted it; left out when the request changed tags. The favorite itself shows it with the sync that follows.
 response FavoriteTagsChange.tags | array of object, required | Each tag added or removed, adds first, in request order. Empty when the request set the star.
 response FavoriteTagsChange.tags[] | object | One tag added to or removed from a favorite.
 response FavoriteTagsChange.tags[].action | string, required, values add|remove | Added or removed.

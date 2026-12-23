@@ -14,7 +14,7 @@ use note_args::{AddNoteArgs, NoteBlockArg, SetNoteArgs};
 
 #[derive(Subcommand)]
 pub enum FavoriteCommand {
-    /// List favorites, newest change first, and start reading changes from WeChat in the background.
+    /// List favorites, newest change first, and start reading changes from WeChat in the background. Starred is unknown (null with --json) while a favorite is pending, or when its stored copy doesn't say.
     List {
         /// Only favorites of this type, such as text, image, link, file, location or chat_history.
         #[arg(long = "type", value_name = "TYPE")]
@@ -29,7 +29,7 @@ pub enum FavoriteCommand {
         #[arg(long)]
         cursor: Option<String>,
     },
-    /// Get one favorite with the fields of its type.
+    /// Get one favorite with the fields of its type. Starred is unknown (null with --json) while it is pending, or when its stored copy doesn't say.
     Get {
         /// Favorite ID from favorites list.
         id: u32,

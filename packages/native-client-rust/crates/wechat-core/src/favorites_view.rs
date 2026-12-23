@@ -219,8 +219,9 @@ pub struct FavoriteSummary {
     /// Description or text; a link's page description when the favorite has
     /// none of its own. Null when there is none or the favorite is pending.
     pub description: Option<String>,
-    /// Whether the favorite has a star. Null when the stored copy does not
-    /// say: the favorite is pending, or was stored without WeChat's star field.
+    /// Whether the favorite has a star. Null when that isn't known: the
+    /// favorite is still pending, or the official Linux client saved it, which
+    /// leaves the star out. Null doesn't mean it has no star.
     pub starred: Option<bool>,
     /// The favorite's tags, in the order WeChat lists them.
     pub tags: Vec<FavoriteTagRef>,
