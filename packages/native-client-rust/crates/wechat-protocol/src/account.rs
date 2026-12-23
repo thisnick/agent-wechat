@@ -969,6 +969,8 @@ mod pat_operations;
 mod payment_operations;
 #[path = "account_voice.rs"]
 mod voice_operations;
+#[path = "account_voice_trans.rs"]
+mod voice_trans_operations;
 #[path = "account_webview.rs"]
 mod webview_operations;
 
