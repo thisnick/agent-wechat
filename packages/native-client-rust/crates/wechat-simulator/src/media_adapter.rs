@@ -305,9 +305,12 @@ pub(super) fn submit(
         options = options.with_quote(quote);
     }
     if let Some(ext) = options.ext_common_info_xml() {
+        let voice_has_partial = options.quote().and_then(|q| q.partial_text()).is_some();
         ensure!(
             matches!(input.body, MediaBody::Image(_) | MediaBody::Video { .. })
-                || (matches!(input.body, MediaBody::Voice { .. }) && input.group.is_none()),
+                || (matches!(input.body, MediaBody::Voice { .. })
+                    && input.group.is_none()
+                    && !voice_has_partial),
             codes::UNSUPPORTED_SIMULATOR_OPERATION
         );
         // WeChat stores `<extcommoninfo>` inside `<msg>`, after the media element.
@@ -518,7 +521,7 @@ mod tests {
                     reservation: None,
                 },
                 group: None,
-                quote: Some(quote),
+                quote: Some(quote.clone()),
             },
         )
         .unwrap_err();
@@ -592,7 +595,7 @@ mod tests {
                     duration_ms: 1000,
                 },
                 group: None,
-                quote: Some(quote),
+                quote: Some(quote.clone()),
             },
         )
         .unwrap();

@@ -1,16 +1,116 @@
 //! Moments feed indicator (`SnsTopItem_1`) status, local mark-read, and
-//! once-only `moment_feed.updated` announcements.
+//! once-only `moment_feed.updated` and `moment.published` announcements.
 use crate::moments::coded;
 use crate::moments_types::{
     MomentFeedIndicator, MomentFeedRead, MomentFeedReadSyncState, MomentsStatus,
     MAX_MOMENT_FEED_READ_UP_TO,
 };
-use crate::{Core, MomentFeedReadEvent, MomentFeedReadOrigin, MomentFeedUpdatedEvent};
+use crate::{
+    Core, MomentFeedReadEvent, MomentFeedReadOrigin, MomentFeedUpdatedEvent, MomentPublishedEvent,
+    MomentPublishedOrigin,
+};
 use anyhow::{Context, Result};
+use std::collections::BTreeSet;
 use std::sync::Arc;
+use wechat_protocol::moments::SnsObject;
 
 /// Durable intent name for marking the Moments feed indicator read locally.
 const FEED_READ_INTENT: &str = "moments-feed-read";
+/// `<ContentObject><contentStyle>` value for Moments album cover updates, which
+/// WeChat publishes via CGI 209 and are not ordinary published Moments posts.
+const CONTENT_STYLE_COVER: u32 = 7;
+
+/// Shared once-only event key suffix (stored under `event:moment-published:{tid}`)
+/// used by both local publish and Moments sync so a self-authored post emits at
+/// most once.
+pub(crate) fn moment_published_event_key(tid: u64) -> String {
+    format!("moment-published:{tid}")
+}
+
+/// Build the `moment.published` payload for an accepted local post.
+pub(crate) fn local_published_event(
+    operation_id: &str,
+    plan_own: &str,
+    plan_create_time: u32,
+    object: &SnsObject,
+) -> MomentPublishedEvent {
+    let author = wechat_profile::stage_moment(&crate::moments_view::object_input(object), false)
+        .ok()
+        .map(|row| row.user_name)
+        .filter(|name| !name.is_empty())
+        .or_else(|| (!object.username.is_empty()).then(|| object.username.clone()))
+        .unwrap_or_else(|| plan_own.to_owned());
+    let author_name = (!object.nickname.is_empty()).then(|| object.nickname.clone());
+    let created_at = i64::from(if object.create_time != 0 {
+        object.create_time
+    } else {
+        plan_create_time
+    });
+    MomentPublishedEvent {
+        moment_id: object.id.to_string(),
+        author,
+        author_name,
+        created_at,
+        origin: MomentPublishedOrigin::Local,
+        operation_id: Some(operation_id.to_owned()),
+    }
+}
+
+/// Self-authored Moments posts observed in a sync reply's `CmdId 45` objects,
+/// excluding album cover updates (`contentStyle == 7`), deleted/unchanged
+/// objects, and posts deleted in the same reply, ordered by
+/// `(create_time, original_index)`.
+pub(crate) fn self_published_posts(
+    objects: &[SnsObject],
+    own: &str,
+    deleted_in_reply: &BTreeSet<u64>,
+) -> Vec<(u64, MomentPublishedEvent)> {
+    let mut matched: Vec<(u32, usize, u64, MomentPublishedEvent)> = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        if object.id == 0
+            || object.delete_flag != 0
+            || object.no_change != 0
+            || deleted_in_reply.contains(&object.id)
+        {
+            continue;
+        }
+        let parsed = (!object.object_desc.is_empty())
+            .then(|| {
+                wechat_profile::MomentPost::parse(&String::from_utf8_lossy(&object.object_desc))
+                    .ok()
+            })
+            .flatten();
+        if parsed
+            .as_ref()
+            .is_some_and(|post| post.content_type == CONTENT_STYLE_COVER)
+        {
+            continue;
+        }
+        let author = parsed
+            .as_ref()
+            .map(|post| post.username.as_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&object.username);
+        if author != own {
+            continue;
+        }
+        let author_name = (!object.nickname.is_empty()).then(|| object.nickname.clone());
+        let event = MomentPublishedEvent {
+            moment_id: object.id.to_string(),
+            author: author.to_owned(),
+            author_name,
+            created_at: i64::from(object.create_time),
+            origin: MomentPublishedOrigin::Remote,
+            operation_id: None,
+        };
+        matched.push((object.create_time, index, object.id, event));
+    }
+    matched.sort_by_key(|(create_time, index, _, _)| (*create_time, *index));
+    matched
+        .into_iter()
+        .map(|(_, _, tid, event)| (tid, event))
+        .collect()
+}
 
 impl Core {
     /// Read local Moments feed indicator (`SnsTopItem_1`) and unread
@@ -144,6 +244,24 @@ impl Core {
             created_at: i64::from(indicator.create_time),
         };
         self.store.append_event_once(account, &key, &event)?;
+        Ok(())
+    }
+
+    /// Announce `moment.published` (`origin: remote`) once per self-authored
+    /// post observed in Moments sync (`CmdId 45`), skipping any post that
+    /// already has a local deletion receipt. Called under the account lock.
+    pub(crate) fn announce_remote_moment_published(
+        &self,
+        account: &str,
+        posts: Vec<(u64, MomentPublishedEvent)>,
+    ) -> Result<()> {
+        for (tid, event) in posts {
+            if self.has_deletion_receipt(account, tid)? {
+                continue;
+            }
+            let key = moment_published_event_key(tid);
+            self.store.append_event_once(account, &key, &event)?;
+        }
         Ok(())
     }
 }

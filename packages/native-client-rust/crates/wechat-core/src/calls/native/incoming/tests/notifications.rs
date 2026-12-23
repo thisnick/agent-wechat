@@ -87,7 +87,7 @@ impl Fixture {
             own_username: OWN.into(),
             caller_username: PEER.into(),
             original_message: raw.into(),
-            control,
+            control: crate::calls::notifications::IncomingControl::ILink(Box::new(control)),
             core: Arc::downgrade(&self.core),
             header_from: message.from,
         }

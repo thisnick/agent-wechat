@@ -247,7 +247,13 @@ mod tests {
             probe: true,
         };
         assert_eq!(
-            sticker_send_body(&base, &chunk, StickerChunkSize::Standard, Some(quote)).unwrap(),
+            sticker_send_body(
+                &base,
+                &chunk,
+                StickerChunkSize::Standard,
+                Some(quote.clone())
+            )
+            .unwrap(),
             [
                 &outer_prefix[..],
                 &[0x1a, 0xe5, 0x01],
@@ -259,7 +265,13 @@ mod tests {
         );
         chunk.probe = false;
         assert_eq!(
-            sticker_send_body(&base, &chunk, StickerChunkSize::Standard, Some(quote)).unwrap(),
+            sticker_send_body(
+                &base,
+                &chunk,
+                StickerChunkSize::Standard,
+                Some(quote.clone())
+            )
+            .unwrap(),
             [
                 &outer_prefix[..],
                 &[0x1a, 0xe8, 0x01],
@@ -573,7 +585,7 @@ mod tests {
             probe: true,
         };
         let raw_probe = client
-            .send_sticker_chunk_with_quote_raw(&chunk, Some(quote))
+            .send_sticker_chunk_with_quote_raw(&chunk, Some(quote.clone()))
             .await
             .unwrap();
         assert_eq!(

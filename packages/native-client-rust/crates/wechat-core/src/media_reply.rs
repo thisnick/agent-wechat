@@ -5,15 +5,17 @@
 use crate::downloads::{
     MSG_TYPE_IMAGE, MSG_TYPE_STICKER, MSG_TYPE_SYSTEM_MIN, MSG_TYPE_VIDEO, MSG_TYPE_VOICE,
 };
-use crate::quotes::{child, leaf};
+use crate::quotes::{canonical_partial_quote_text, child, leaf};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use wechat_profile::Message;
+use wechat_protocol::quote_send::PartialQuoteText;
 
 type Key = (String, String);
 
-/// The chat and server ID this message replies to, when it is a reply of a supported kind.
-fn reference(msg: &Message) -> Option<Key> {
+/// The chat, server ID, and optional `<partialtext>` this message replies to, when it is a reply
+/// of a supported kind.
+fn reference(msg: &Message) -> Option<(Key, Option<PartialQuoteText>)> {
     let payload = match msg.message_type {
         MSG_TYPE_STICKER => "emoji",
         MSG_TYPE_IMAGE => "img",
@@ -50,7 +52,12 @@ fn reference(msg: &Message) -> Option<Key> {
     if msg.server_message_id.as_ref() == Some(&server) {
         return None;
     }
-    Some((thread.to_owned(), server))
+    let partial = if msg.message_type == MSG_TYPE_VOICE {
+        None
+    } else {
+        child(node, "partialtext").and_then(|p| PartialQuoteText::parse_xml(&xml[p.range()]))
+    };
+    Some(((thread.to_owned(), server), partial))
 }
 
 pub(super) fn attach(mut row: Value, quote: Option<Value>) -> Value {
@@ -74,20 +81,23 @@ pub(super) fn resolve(
     let refs: Vec<_> = messages
         .iter()
         .enumerate()
-        .filter_map(|(i, m)| Some((i, reference(m)?)))
+        .filter_map(|(i, m)| {
+            let (target, partial) = reference(m)?;
+            Some((i, target, partial))
+        })
         .collect();
     let targets: Vec<_> = refs
         .iter()
-        .map(|(_, target)| target.clone())
+        .map(|(_, target, _)| target.clone())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let mut matches = BTreeMap::new();
+    let mut matches: BTreeMap<Key, Option<(Message, String, bool)>> = BTreeMap::new();
     for chunk in targets.chunks(200) {
         let Ok(recalled) = core.store.recalled_targets(account, chunk) else {
             continue;
         };
-        let mut batch = BTreeMap::new();
+        let mut batch: BTreeMap<Key, Option<(Message, String, bool)>> = BTreeMap::new();
         let result = reader.visit_messages_by_server_ids::<anyhow::Error>(chunk, own, |original| {
             let (Some(thread), Some(server)) = (&original.peer, &original.server_message_id) else {
                 return Ok(());
@@ -97,11 +107,12 @@ pub(super) fn resolve(
             let cleared = recalled.contains(&key)
                 || super::official_recall(&original).is_some()
                 || (pending && core.observe_profile_recall(account, &original)?.is_some());
+            let server = server.clone();
             // A second row with the same ID makes the reference ambiguous.
             batch
                 .entry(key)
                 .and_modify(|entry| *entry = None)
-                .or_insert_with(|| quote(&original, server, cleared));
+                .or_insert_with(|| Some((original, server, cleared)));
             Ok(())
         });
         if result.is_ok() {
@@ -109,11 +120,19 @@ pub(super) fn resolve(
         }
     }
     refs.into_iter()
-        .filter_map(|(i, target)| Some((i, matches.get(&target)?.clone()?)))
+        .filter_map(|(i, target, partial)| {
+            let (original, server, cleared) = matches.get(&target)?.as_ref()?;
+            Some((i, quote(original, server, *cleared, partial.as_ref())?))
+        })
         .collect()
 }
 
-fn quote(original: &Message, server: &str, cleared: bool) -> Option<Value> {
+fn quote(
+    original: &Message,
+    server: &str,
+    cleared: bool,
+    partial: Option<&PartialQuoteText>,
+) -> Option<Value> {
     let kind = original.message_type;
     if cleared {
         // The row's type, as the API lists it: the original's, or the recall notice's once the
@@ -124,10 +143,26 @@ fn quote(original: &Message, server: &str, cleared: bool) -> Option<Value> {
     if sender.is_empty() || !(1..MSG_TYPE_SYSTEM_MIN).contains(&kind) {
         return None;
     }
-    // The reply carries no embedded body. Only return attribution.
-    Some(json!({
+    // The reply carries no embedded body. Only return attribution, plus a verified partial
+    // excerpt when the reply itself carried a matching `<partialtext>` descriptor.
+    let mut value = json!({
         "serverId": server, "type": kind, "state": "missing",
         "senderId": sender,
         "direction": if original.outgoing? { "outgoing" } else { "incoming" }
-    }))
+    });
+    if let Some(partial) = partial {
+        if let Some(resolved) = canonical_partial_quote_text(original).and_then(|text| {
+            partial
+                .resolve(&text)
+                .filter(|r| r.text.len() <= 16384)
+                .map(|r| (r.text.to_owned(), r.truncated_before, r.truncated_after))
+        }) {
+            value["partial"] = json!({
+                "text": resolved.0,
+                "truncatedBefore": resolved.1,
+                "truncatedAfter": resolved.2,
+            });
+        }
+    }
+    Some(value)
 }

@@ -469,6 +469,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::INVALID_CALL_ACTION, 400, "invalid_request"),
     (codes::INVALID_CALL_INTENT, 400, "invalid_request"),
     (codes::INVALID_CALL_RESULT, 400, "invalid_request"),
+    (codes::INVALID_COMPUTER_NAME, 400, "invalid_computer_name"),
     (
         codes::INVALID_CONTACT_CARD_REQUEST,
         400,
@@ -581,6 +582,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::INVALID_PAT_REQUEST, 400, "invalid_pat_request"),
     (codes::INVALID_PIN_RECEIPT, 400, "invalid_request"),
+    (
+        codes::INVALID_QUOTE_PARTIAL_TEXT,
+        400,
+        "invalid_quote_partial_text",
+    ),
     (
         codes::INVALID_QUOTE_REFERENCE,
         400,

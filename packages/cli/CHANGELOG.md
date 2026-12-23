@@ -1,5 +1,27 @@
 # @agent-wechat/cli
 
+## 4.14.0
+
+### Minor Changes
+
+- [#1369](https://github.com/thisnick/agent-wechat/pull/1369) [`c169832`](https://github.com/thisnick/agent-wechat/commit/c1698324ca3a3ed57cd3625f20a212748675dc88) Thanks [@thisnick](https://github.com/thisnick)! - Allow configuring the device name (`computerName`) that the daemon reports to WeChat via `server/config.toml` or `AGENT_WECHAT_COMPUTER_NAME` (default `agent-wechat`, 1–100 UTF-8 bytes, no control characters), and use it across all logins and session renewals without subsystem suffixes. Deprecate and ignore `computerName` on `POST /v1/accounts/{account}/auth/login`, stop sending a hardcoded `computerName` from the OpenClaw plugin, and isolate the Desktop app's bundled hub from `AGENT_WECHAT_COMPUTER_NAME`.
+
+- [#1370](https://github.com/thisnick/agent-wechat/pull/1370) [`7f15c64`](https://github.com/thisnick/agent-wechat/commit/7f15c64893d9cb78b7602b3715c37b5aa08139b3) Thanks [@thisnick](https://github.com/thisnick)! - Support incoming legacy VoIP (`<voipinvitemsg>`) voice calls through the existing call WebSocket v4 `call.pending` / `call.offered` / `call.answer` / `call.reject` / `call.hangup` lifecycle, implementing legacy MMTLS signaling (`voipack`, `voipanswer`, `voipsync`, `voipheartbeat`, `voipshutdown`), legacy UDP relay check-in (`business_type = 0`) and packet encryption (`LegacyXor` / `0xd7` and `0x97` / `0x75`), and streaming wideband SILK v3 / Opus compressed-RTP voice audio.
+
+- [#1375](https://github.com/thisnick/agent-wechat/pull/1375) [`7ba95d2`](https://github.com/thisnick/agent-wechat/commit/7ba95d28e977ddfcafcb8e521d67759993c00b22) Thanks [@thisnick](https://github.com/thisnick)! - Add the `moment.published` consumer SSE event so clients listening on `/v1/accounts/{account}/events/stream` know when the account owner publishes a Moments post, while keeping `SnsTopItem_1`, `GET /v1/accounts/{account}/moments/status`, and `moment_feed.updated` strictly friend-only.
+
+  - **Local publish:** When `POST /v1/accounts/{account}/moments` is accepted, the daemon atomically transitions the `moment_post` operation to `done` and emits `moment.published` with `origin: "local"` and `operationId`.
+  - **Moments sync:** Self-authored posts observed in Moments sync (`CmdId 45`) emit `moment.published` with `origin: "remote"` (omitting `operationId`), skipping album cover updates (`contentStyle == 7`) and posts with a local deletion receipt. Both paths share the `event:moment-published:{momentId}` once-only receipt so a local publish followed by a sync echo or replay emits at most once.
+  - **SDK & docs:** Export `MomentPublishedEvent` and `MomentPublishedOrigin` in `@agent-wechat/shared` (`knownEvent` / `isEventKind` narrow on `"moment.published"`) and clarify friend-only vs self-published Moments event semantics in the English docs.
+
+- [#1368](https://github.com/thisnick/agent-wechat/pull/1368) [`104d75c`](https://github.com/thisnick/agent-wechat/commit/104d75caf19f274d1b9e15c6ed864d35fbe47019) Thanks [@thisnick](https://github.com/thisnick)! - Add end-to-end support for WeChat partial-text quoted replies (`<partialtext>`): verify and expose selected quoted excerpts on receive (`NativeQuoteReference.partial`) across text and photo/video/sticker replies, pass quoted excerpts accurately to OpenClaw agents, send verified partial quotes via API (`QuoteSendReference.partial`) and CLI (`wx messages send --quote-text/--quote-occurrence`, `wx stickers send`), and add a selection-hover Quote pill and partial-quote composer preview in the client UI.
+
+### Patch Changes
+
+- [#1373](https://github.com/thisnick/agent-wechat/pull/1373) [`fa5f60c`](https://github.com/thisnick/agent-wechat/commit/fa5f60ca014f0466f6877e622ed18cf9b55d2a19) Thanks [@thisnick](https://github.com/thisnick)! - Allow CDN routing rules in `getcdndns` tables to omit optional predicate fields (defaulting to wildcard `0`), and allow non-winning rules to omit the target field or carry target `0`, matching WeChat's `svrkit.CDNRuleInfo` schema so large-file uploads/downloads and Moments routing no longer fail during preparation when an unrelated or lower-priority rule lacks a target. Winning rules with a missing or zero target, priority ties, and malformed fields still fail. Thanks to @terry2265899.
+
+- [#1366](https://github.com/thisnick/agent-wechat/pull/1366) [`6766632`](https://github.com/thisnick/agent-wechat/commit/67666328ba6207c4b719c1d4bb0a10569abad622) Thanks [@thisnick](https://github.com/thisnick)! - Fall back to atomic POSIX directory `rename` on Linux when `renameat2(RENAME_EXCHANGE)` is unsupported by the kernel or filesystem (such as btrfs on kernels older than 4.7, including Synology DSM 7), allowing fresh managed profile creation to succeed instead of failing into `profileRecoveryPending`. Thanks to @MingqianLi-Pitt.
+
 ## 4.13.0
 
 ### Minor Changes

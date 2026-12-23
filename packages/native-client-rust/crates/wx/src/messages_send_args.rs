@@ -46,6 +46,14 @@ pub(crate) struct MessageSendArgs {
     /// give this, --quote-message-id, or both to cross-check.
     #[arg(long, requires = "quotable", conflicts_with_all = ["share", "music", "contact_card", "file", "pat"])]
     pub(crate) quote_server_id: Option<String>,
+    /// Exact substring of the quoted message to quote partially (with --text, --image or
+    /// --video; not supported with --voice).
+    #[arg(long, value_name = "TEXT", requires = "quote_target", conflicts_with_all = ["voice", "share", "music", "contact_card", "file", "pat"])]
+    pub(crate) quote_text: Option<String>,
+    /// 1-based occurrence number of --quote-text when it appears more than once in the quoted
+    /// message.
+    #[arg(long, value_name = "N", requires = "quote_text", value_parser = clap::value_parser!(u32).range(1..))]
+    pub(crate) quote_occurrence: Option<u32>,
     /// Mention a group member by account ID; repeat for multiple members.
     #[arg(long, requires = "text", conflicts_with_all = ["mention_all", "share", "contact_card", "image", "file", "video", "voice"])]
     pub(crate) mention: Vec<String>,
@@ -202,6 +210,11 @@ impl clap::Args for MediaArgs {
                     .args(["text", "image", "video", "voice"])
                     .multiple(true),
             )
+            .group(
+                clap::ArgGroup::new("quote_target")
+                    .args(["quote_message_id", "quote_server_id"])
+                    .multiple(true),
+            )
     }
     fn augment_args_for_update(command: clap::Command) -> clap::Command {
         Self::augment_args(command)
@@ -355,6 +368,60 @@ mod tests {
                 assert!(send_args(&bad).is_err(), "{bad:?}");
             }
         }
+
+        // Partial quote flags work with text/image/video, require a quote target, and reject voice.
+        let partial_text = send_args(&[
+            "--text",
+            "reply",
+            "--quote-message-id",
+            "msg_1",
+            "--quote-text",
+            "Tuesday",
+            "--quote-occurrence",
+            "2",
+        ])
+        .unwrap();
+        assert_eq!(partial_text.quote_text.as_deref(), Some("Tuesday"));
+        assert_eq!(partial_text.quote_occurrence, Some(2));
+        assert!(send_args(&[
+            "--image",
+            "a.jpg",
+            "--quote-server-id",
+            "42",
+            "--quote-text",
+            "Tuesday",
+        ])
+        .is_ok());
+        assert!(send_args(&["--text", "reply", "--quote-text", "Tuesday"]).is_err());
+        assert!(send_args(&[
+            "--text",
+            "reply",
+            "--quote-message-id",
+            "msg_1",
+            "--quote-occurrence",
+            "1",
+        ])
+        .is_err());
+        assert!(send_args(&[
+            "--text",
+            "reply",
+            "--quote-message-id",
+            "msg_1",
+            "--quote-text",
+            "Tuesday",
+            "--quote-occurrence",
+            "0",
+        ])
+        .is_err());
+        assert!(send_args(&[
+            "--voice",
+            "a.wav",
+            "--quote-message-id",
+            "msg_1",
+            "--quote-text",
+            "Tuesday",
+        ])
+        .is_err());
     }
 
     #[test]

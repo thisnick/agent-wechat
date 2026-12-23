@@ -1,7 +1,7 @@
 ---
 title: 发送消息
 description: 发送文本、引用回复、@ 提醒和链接卡片，收款或退还转账，撤回你发出的消息，以及在朋友圈中发表、点赞或评论。
-sourceHash: "dd7406f0421d"
+sourceHash: "c8d871cd7713"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -82,14 +82,21 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json
 
    ```bash
    wx messages send CHAT_ID --text "Agreed" \
-     --quote-message-id MESSAGE_ID --quote-server-id SERVER_ID --detach
+     --quote-message-id MESSAGE_ID --detach
    wx messages send CHAT_ID --image ./photo.jpg \
-     --quote-message-id MESSAGE_ID --quote-server-id SERVER_ID --wait 3600
+     --quote-server-id SERVER_ID --wait 3600
    wx messages send CHAT_ID --voice ./note.wav \
      --quote-message-id MESSAGE_ID --quote-server-id SERVER_ID --wait 300
    ```
 
    表情使用 `wx stickers send` 的相同参数。发送多张照片或视频时，或音频超过 60 秒被拆分为多条语音时，只有第一项会带上回复。
+
+   若要引用文字消息中的某一部分，请添加 `--quote-text`（如果该短语出现多次，还需添加从 1 开始计数的 `--quote-occurrence`）。部分文字引用适用于 `--text`、`--image`、`--video`、多项照片/视频发送，以及 `wx stickers send`（不适用于 `--voice`）：
+
+   ```bash
+   wx messages send CHAT_ID --text "5pm works!" \
+     --quote-message-id MESSAGE_ID --quote-text "Tuesday at 5pm" --detach
+   ```
 
 </TabItem>
 <TabItem label="HTTP API">
@@ -106,8 +113,12 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 
 令牌需要 `read` 和 `send` 权限范围。文件和其他发送类型不能携带 `quote`（会以 `unsupported_quote_send_kind` 失败）。在 `media_batch` 中，或音频超过 60 秒被拆分为多条语音时，只有第一项会带上回复。
 
+要在 `text`、`image`、`video`、`media_batch` 或 `sticker` 发送中引用文字消息的某个片段（不适用于 `voice`），请在 `quote` 中添加 `"partial": {"text": "..."}`（如果该片段出现多次，还需添加从 0 开始计数的 `"occurrence"`）。
+
 </TabItem>
 </Tabs>
+
+在桌面或 Web 应用中，选中消息内的文字并点击浮动的**引用**按钮，即可只引用该片段。
 
 被引用的原消息必须保存在同一个聊天中。缺失、已撤回或不匹配的原消息会被拒绝。对于文字回复，以下原消息类型可以被引用（照片、视频、语音和表情的回复可以指向聊天中任何已保存的非系统消息）：
 
@@ -464,6 +475,7 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments/
 - **无法发表音乐、听一听、小程序和视频号长视频卡片。** 官方桌面客户端同样无法发布这些卡片，它只能显示。
 - **封面地址如果带有端口、登录信息或内网 IP 地址，会被立即拒绝**（`invalid_moment_cover_url`）。无法下载的封面，包括主机名指向内网地址的封面，会在发送任何内容之前导致发表失败（`moment_cover_unavailable`）。
 - **已删除的动态会从信息流和相册中消失。** 在 30 天内按 ID 读取时，它会返回并标记为 `deleted: true`；一旦 Profile 不再保存该动态，则只返回其 ID、作者和时间。其照片和视频不再提供。
+- **为你自己的动态关注事件流。** 通过本 Daemon 发布的动态被接受后，[事件流](/use/read/#follow-new-messages)会为每个动态 ID 触发一次 `moment.published`，其中 `origin` 为 `"local"`，并带有 `operationId`（而 `moment_feed.updated` 仅涵盖未读的好友动态）。通过朋友圈同步首次观察到的、由你自己发布的动态，会触发 `origin` 为 `"remote"` 且不带 `operationId` 的 `moment.published`（通常是来自其他设备的动态；不过，通过本 Daemon 发送的动态偶尔也会在较早的同步回传或响应丢失后以这种方式到达）。在手机上发布的动态所对应的事件，尚未经过真实账号的确认。
 </Aside>
 
 ## 朋友圈点赞与评论 \{#react-to-moments}

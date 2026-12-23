@@ -7,17 +7,19 @@
 //! 8.0.80). When a photo or video reply is also the first item of a media set, `<refermsg>`
 //! precedes `<groupinfo>` and `<media_expire_at>` inside the same `<extcommoninfo>` element.
 use super::MediaGroup;
+use crate::partial_quote::PartialQuoteText;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// Compact reply reference to an earlier saved message, carried in `<extcommoninfo><refermsg>` by
 /// a photo, video, voice or sticker reply.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "MediaQuoteFields", into = "MediaQuoteFields")]
 pub struct MediaQuote {
     server_id: u64,
     created_at: u32,
+    partial_text: Option<PartialQuoteText>,
 }
 
 impl MediaQuote {
@@ -36,7 +38,15 @@ impl MediaQuote {
         Ok(Self {
             server_id,
             created_at,
+            partial_text: None,
         })
+    }
+
+    /// Attach a verified partial-text selection for photo, video, or sticker replies.
+    pub fn with_partial_text(mut self, partial: PartialQuoteText) -> Result<Self> {
+        partial.validate()?;
+        self.partial_text = Some(partial);
+        Ok(self)
     }
 
     /// The quoted message's server message ID.
@@ -49,12 +59,21 @@ impl MediaQuote {
         self.created_at
     }
 
+    /// Optional verified partial-text selection carried by a photo, video, or sticker reply.
+    pub fn partial_text(&self) -> Option<&PartialQuoteText> {
+        self.partial_text.as_ref()
+    }
+
     pub(crate) fn write_refermsg(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "<refermsg><svrid>{}</svrid><createtime>{}</createtime></refermsg>",
+            "<refermsg><svrid>{}</svrid><createtime>{}</createtime>",
             self.server_id, self.created_at
-        )
+        )?;
+        if let Some(partial) = &self.partial_text {
+            f.write_str(&partial.to_xml_string())?;
+        }
+        f.write_str("</refermsg>")
     }
 
     /// The request field carrying the reply reference (`field` 16 on `EmojiUploadInfoReq`,
@@ -79,6 +98,8 @@ impl fmt::Display for MediaQuote {
 struct MediaQuoteFields {
     server_id: String,
     created_at: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    partial_text: Option<PartialQuoteText>,
 }
 
 impl TryFrom<MediaQuoteFields> for MediaQuote {
@@ -90,7 +111,11 @@ impl TryFrom<MediaQuoteFields> for MediaQuote {
             server_id.to_string() == value.server_id,
             "A media reply server ID must be a canonical unsigned decimal integer"
         );
-        Self::new(server_id, value.created_at)
+        let quote = Self::new(server_id, value.created_at)?;
+        match value.partial_text {
+            Some(partial) => quote.with_partial_text(partial),
+            None => Ok(quote),
+        }
     }
 }
 
@@ -99,13 +124,14 @@ impl From<MediaQuote> for MediaQuoteFields {
         Self {
             server_id: value.server_id.to_string(),
             created_at: value.created_at,
+            partial_text: value.partial_text,
         }
     }
 }
 
 /// Optional `<extcommoninfo>` metadata attached to an outgoing photo or video: a media set, a
 /// compact reply reference, or both on the first item of a replying set.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct MediaSendOptions {
     group: Option<MediaGroup>,
     quote: Option<MediaQuote>,
@@ -135,8 +161,8 @@ impl MediaSendOptions {
     }
 
     /// The reply reference, when attached.
-    pub fn quote(&self) -> Option<MediaQuote> {
-        self.quote
+    pub fn quote(&self) -> Option<&MediaQuote> {
+        self.quote.as_ref()
     }
 
     /// Combined `<extcommoninfo>` XML element for the attached metadata, or `None` when empty.
@@ -144,11 +170,11 @@ impl MediaSendOptions {
         if self.quote.is_none() && self.group.is_none() {
             return None;
         }
-        struct Combined(MediaSendOptions);
-        impl fmt::Display for Combined {
+        struct Combined<'a>(&'a MediaSendOptions);
+        impl fmt::Display for Combined<'_> {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("<extcommoninfo>")?;
-                if let Some(quote) = self.0.quote {
+                if let Some(quote) = &self.0.quote {
                     quote.write_refermsg(f)?;
                 }
                 if let Some(group) = self.0.group {
@@ -157,7 +183,7 @@ impl MediaSendOptions {
                 f.write_str("</extcommoninfo>")
             }
         }
-        Some(Combined(*self).to_string())
+        Some(Combined(self).to_string())
     }
 
     /// The request field carrying `<extcommoninfo>`: `field` is 56 for an image and 58 for a
@@ -247,7 +273,7 @@ mod tests {
         assert_eq!(max_valid.created_at(), i32::MAX as u32);
 
         let saved = sample_quote();
-        let json = serde_json::to_value(saved).unwrap();
+        let json = serde_json::to_value(&saved).unwrap();
         assert_eq!(
             json,
             serde_json::json!({
@@ -256,6 +282,18 @@ mod tests {
             })
         );
         assert_eq!(serde_json::from_value::<MediaQuote>(json).unwrap(), saved);
+
+        let partial = PartialQuoteText::from_byte_range("hello world", 0, 5).unwrap();
+        let with_partial = sample_quote().with_partial_text(partial.clone()).unwrap();
+        assert_eq!(with_partial.partial_text(), Some(&partial));
+        let partial_json = serde_json::to_value(&with_partial).unwrap();
+        assert_eq!(
+            serde_json::from_value::<MediaQuote>(partial_json).unwrap(),
+            with_partial
+        );
+        assert!(with_partial
+            .to_string()
+            .contains("<partialtext><start><![CDATA[h]]></start><end><![CDATA[o]]></end>"));
         for bad in [
             serde_json::json!({"serverId": "0", "createdAt": QUOTED_TIME}),
             serde_json::json!({"serverId": "0123", "createdAt": QUOTED_TIME}),
@@ -292,7 +330,7 @@ mod tests {
             .with_group(sample_group())
             .with_quote(sample_quote());
         assert_eq!(combined.group(), Some(sample_group()));
-        assert_eq!(combined.quote(), Some(sample_quote()));
+        assert_eq!(combined.quote(), Some(&sample_quote()));
         assert_eq!(
             combined.ext_common_info_xml().as_deref(),
             Some(

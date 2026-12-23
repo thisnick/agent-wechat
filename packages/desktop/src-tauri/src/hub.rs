@@ -450,6 +450,7 @@ pub async fn start(
         "AGENT_WECHAT_SERVER_CONFIG",
         "AGENT_WECHAT_CONFIG",
         "AGENT_WECHAT_DATA_DIR",
+        "AGENT_WECHAT_COMPUTER_NAME",
     ] {
         command.env_remove(variable);
     }

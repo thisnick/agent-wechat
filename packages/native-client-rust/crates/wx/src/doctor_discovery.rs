@@ -223,6 +223,7 @@ fn base_env_without_overrides(env: &Environment) -> Environment {
         data_home: env.data_home.clone(),
         server_config: None,
         data_dir: None,
+        computer_name: None,
     }
 }
 

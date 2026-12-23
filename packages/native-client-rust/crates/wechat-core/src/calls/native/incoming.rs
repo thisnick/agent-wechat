@@ -2,13 +2,14 @@
 //! this actor serializes that intent with authenticated cancellation and sync.
 use super::*;
 use crate::calls::notifications::{
-    IncomingCancellation, IncomingNotification, IncomingPreparation, IncomingRequest,
+    IncomingCancellation, IncomingControl, IncomingNotification, IncomingPreparation,
+    IncomingRequest,
 };
 use std::sync::mpsc::RecvTimeoutError;
 use wechat_calls::session::{IncomingPhase, NativeIncomingSession};
 use wechat_protocol::calls::incoming::NotificationPayload;
 
-type PreparationReply =
+pub(super) type PreparationReply =
     Arc<Mutex<Option<oneshot::Sender<std::result::Result<IncomingPreparation, CallServiceError>>>>>;
 const FIRST_ANSWER_WINDOW: Duration = Duration::from_secs(3);
 
@@ -25,9 +26,12 @@ pub(super) fn supported(inner: &Inner, authority: &AccountAuthority, caller: &st
 fn known_invitation(note: &IncomingNotification) -> bool {
     // Only the selected conference bytes describe the admitted operation.
     // Opaque outer-carrier fields remain in the original notification; the
-    // The verified ACK binds the room and our member before an offer is published.
-    matches!(&note.control.payload, NotificationPayload::Invite(invite) if invite.unknown_fields.is_empty())
-        && note.control.conference.unknown_fields.is_empty()
+    // verified ACK binds the room and our member before an offer is published.
+    let Some(control) = note.control.ilink() else {
+        return false;
+    };
+    matches!(&control.payload, NotificationPayload::Invite(invite) if invite.unknown_fields.is_empty())
+        && control.conference.unknown_fields.is_empty()
 }
 
 #[expect(clippy::too_many_lines)]
@@ -35,6 +39,10 @@ pub(super) async fn prepare(
     inner: Arc<Inner>,
     request: IncomingRequest,
 ) -> std::result::Result<IncomingPreparation, CallServiceError> {
+    if let IncomingControl::Legacy(invite) = &request.notification.control {
+        let invite = invite.clone();
+        return super::legacy_incoming::prepare(inner, request, invite).await;
+    }
     if !known_invitation(&request.notification)
         || !supported(
             &inner,
@@ -51,19 +59,19 @@ pub(super) async fn prepare(
     let Some(core) = inner.core.upgrade() else {
         return Ok(IncomingPreparation::Ignored);
     };
+    let Some(control) = request.notification.control.ilink() else {
+        return Ok(IncomingPreparation::Ignored);
+    };
     if !request
         .notification
         .core
         .upgrade()
         .is_some_and(|source| Arc::ptr_eq(&source, &core))
-        || !matches!(
-            request.notification.control.payload,
-            NotificationPayload::Invite(_)
-        )
+        || !matches!(control.payload, NotificationPayload::Invite(_))
     {
         return Ok(IncomingPreparation::Ignored);
     }
-    let NotificationPayload::Invite(invite) = &request.notification.control.payload else {
+    let NotificationPayload::Invite(invite) = &control.payload else {
         return Ok(IncomingPreparation::Ignored);
     };
     let (Some(room), Some(room_key), Some(member)) =
@@ -215,7 +223,7 @@ pub(super) async fn prepare(
     receive.await.unwrap_or(Ok(IncomingPreparation::Uncertain))
 }
 
-fn reply_prepared(prepared: &PreparationReply, outcome: IncomingPreparation) -> bool {
+pub(super) fn reply_prepared(prepared: &PreparationReply, outcome: IncomingPreparation) -> bool {
     prepared
         .lock()
         .ok()
@@ -321,7 +329,13 @@ impl Actor {
         if self.drain_commands()? {
             return Ok(());
         }
-        let NotificationPayload::Invite(invite) = &self.request.notification.control.payload else {
+        let Some(NotificationPayload::Invite(invite)) = self
+            .request
+            .notification
+            .control
+            .ilink()
+            .map(|c| &c.payload)
+        else {
             bail!("Incoming invitation unavailable")
         };
         let is_video = self.worker.call_type == CallType::Video;
@@ -717,23 +731,31 @@ impl Actor {
                     .is_some_and(|core| Arc::ptr_eq(&core, &self.core)),
             "Incoming cancellation authority mismatch"
         );
+        let note_ctrl = note
+            .control
+            .ilink()
+            .context("Incoming cancellation payload mismatch")?;
         ensure!(
-            note.control.conference.unknown_fields.is_empty()
-                && note
-                    .control
+            note_ctrl.conference.unknown_fields.is_empty()
+                && note_ctrl
                     .carrier
                     .fields()
                     .iter()
                     .all(|field| (1..=2).contains(&field.number)),
             "Unknown incoming cancellation carrier fields"
         );
-        let NotificationPayload::Cancel(cancel) = &note.control.payload else {
+        let NotificationPayload::Cancel(cancel) = &note_ctrl.payload else {
             bail!("Incoming cancellation payload mismatch")
         };
         let ended = if let Some(session) = self.session.as_mut() {
             session.retire_cancel(&self.state, self.authority, cancel)?
         } else {
-            let NotificationPayload::Invite(invite) = &self.request.notification.control.payload
+            let Some(NotificationPayload::Invite(invite)) = self
+                .request
+                .notification
+                .control
+                .ilink()
+                .map(|c| &c.payload)
             else {
                 bail!("Missing original invitation")
             };
@@ -1166,7 +1188,7 @@ pub(super) struct Mailbox {
     delivery: Mutex<()>,
 }
 impl Mailbox {
-    fn new(room: u64, room_key: u64, member: u32) -> (Arc<Self>, Receiver<Command>) {
+    pub(super) fn new(room: u64, room_key: u64, member: u32) -> (Arc<Self>, Receiver<Command>) {
         let (send, receive) = mpsc::sync_channel(8);
         (
             Arc::new(Self {
@@ -1184,7 +1206,7 @@ impl Mailbox {
     pub(super) fn cancellation_pending(&self) -> bool {
         self.pending_cancellations.load(Ordering::Acquire) != 0
     }
-    fn publish_member(&self, member: u32) -> Result<()> {
+    pub(super) fn publish_member(&self, member: u32) -> Result<()> {
         let _delivery = self
             .delivery
             .lock()
@@ -1192,20 +1214,26 @@ impl Mailbox {
         self.member.store(member, Ordering::Release);
         Ok(())
     }
-    fn next(&self, command: Command) -> Command {
+    pub(super) fn next(&self, command: Command) -> Command {
         if matches!(&command, Command::Cancel { fenced: true, .. }) {
             self.pending_cancellations.fetch_sub(1, Ordering::AcqRel);
         }
         command
     }
     fn fences_submission(&self, note: &IncomingNotification) -> bool {
-        let NotificationPayload::Cancel(cancel) = &note.control.payload else {
+        if let Some((room_id, room_key)) = note.control.legacy_cancel() {
+            return u64::from(room_id) == self.room
+                && room_key.is_none_or(|key| key == self.room_key);
+        }
+        let Some(ctrl) = note.control.ilink() else {
+            return true;
+        };
+        let NotificationPayload::Cancel(cancel) = &ctrl.payload else {
             return true;
         };
         if !cancel.unknown_fields.is_empty()
-            || !note.control.conference.unknown_fields.is_empty()
-            || note
-                .control
+            || !ctrl.conference.unknown_fields.is_empty()
+            || ctrl
                 .carrier
                 .fields()
                 .iter()

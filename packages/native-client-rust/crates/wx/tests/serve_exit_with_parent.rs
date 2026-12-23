@@ -56,6 +56,7 @@ fn serve_under_shell(root: &Path, port: u16, flags: &[&str]) -> (std::process::C
         .env_remove("AGENT_WECHAT_TOKEN_FILE")
         .env_remove("AGENT_WECHAT_SERVER_CONFIG")
         .env_remove("AGENT_WECHAT_DATA_DIR")
+        .env_remove("AGENT_WECHAT_COMPUTER_NAME")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

@@ -263,6 +263,21 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "quote_content_unavailable",
     ),
     (
+        codes::QUOTE_PARTIAL_TEXT_AMBIGUOUS,
+        400,
+        "quote_partial_text_ambiguous",
+    ),
+    (
+        codes::QUOTE_PARTIAL_TEXT_NOT_FOUND,
+        400,
+        "quote_partial_text_not_found",
+    ),
+    (
+        codes::QUOTE_PARTIAL_TEXT_UNSUPPORTED,
+        400,
+        "quote_partial_text_unsupported",
+    ),
+    (
         codes::QUOTE_SENDER_UNAVAILABLE,
         409,
         "quote_sender_unavailable",

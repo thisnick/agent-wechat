@@ -701,6 +701,32 @@ impl AsyncAccountRequest {
             .await
     }
 
+    /// Execute one legacy VoIP signaling request, retaining the verified reply
+    /// before its cookie is adopted.
+    pub async fn call_legacy_rpc<F, O>(
+        &mut self,
+        route: crate::calls::legacy::LegacyCallRoute,
+        request: Vec<u8>,
+        before_submit: F,
+        retain_reply: O,
+    ) -> Result<Vec<u8>>
+    where
+        F: FnOnce() -> Result<()> + MaybeSend + 'static,
+        O: Fn(&[u8]) -> Result<()> + MaybeSend + MaybeSync + 'static,
+    {
+        self.client
+            .call_rpc_async(
+                self.client.transport.clone(),
+                (route.command(), route.path()),
+                request,
+                self.client.options.timeout,
+                before_submit,
+                retain_reply,
+                None::<std::future::Pending<()>>,
+            )
+            .await
+    }
+
     /// Poll call notifications until a reply, `wait_timeout`, account shutdown
     /// or `cancellation` resolves. See [`NativeClient::call_live_sync_observed`].
     pub async fn call_live_sync<F, C, O>(

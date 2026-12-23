@@ -5,12 +5,16 @@ use super::*;
 use wechat_error::codes;
 
 /// Appends the event unless `event:{key}` already records it.
-fn append_once(
+pub(crate) fn append_once(
     tx: &rusqlite::Transaction<'_>,
     key: &str,
     data: &impl EventData,
 ) -> Result<Option<Event>> {
     let receipt = format!("event:{key}");
+    anyhow::ensure!(
+        receipt.len() <= crate::MAX_RUNTIME_KEY,
+        codes::RUNTIME_KEY_TOO_LONG
+    );
     let exists: i64 = tx.query_row(
         "SELECT count(*) FROM runtime WHERE key=?1",
         [&receipt],

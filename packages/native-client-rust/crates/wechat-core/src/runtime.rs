@@ -231,6 +231,7 @@ pub struct CoreShared {
     pub(crate) renewed_sessions: Mutex<BTreeMap<String, session_auth::RenewedSession>>,
     /// Scheduled session renewal's interval and the requests it waits for.
     session_renewal: session_auth::SessionRenewal,
+    pub(crate) computer_name: Mutex<String>,
     pub(crate) official_profiles: AsyncMutex<()>,
     pub stopping: AtomicBool,
     pub(crate) read_pools: Mutex<BTreeMap<String, Arc<crate::read_view::ReadPool>>>,
@@ -277,10 +278,11 @@ pub struct LoginRequest {
     #[serde(default = "deadline")]
     #[ts(type = "number")]
     pub timeout_seconds: u64,
-    /// Name this computer gives WeChat while signing in, up to 100 characters. The default is
-    /// `agent-wechat`.
-    #[serde(default = "computer")]
-    pub computer_name: String,
+    /// Deprecated and ignored; set `computerName` in `server/config.toml` or
+    /// `AGENT_WECHAT_COMPUTER_NAME` on the daemon instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub computer_name: Option<String>,
 }
 /// How to sign in.
 #[derive(
@@ -339,9 +341,6 @@ fn yes() -> bool {
 fn deadline() -> u64 {
     300
 }
-fn computer() -> String {
-    "agent-wechat".into()
-}
 impl Default for LoginRequest {
     fn default() -> Self {
         Self {
@@ -350,7 +349,7 @@ impl Default for LoginRequest {
             allow_qr: true,
             force_qr: false,
             timeout_seconds: 300,
-            computer_name: computer(),
+            computer_name: None,
         }
     }
 }
@@ -492,6 +491,7 @@ impl Core {
                 account_wakers: Mutex::new(BTreeMap::new()),
                 renewed_sessions: Mutex::new(BTreeMap::new()),
                 session_renewal: session_auth::SessionRenewal::new(),
+                computer_name: Mutex::new(Self::DEFAULT_COMPUTER_NAME.into()),
                 call_epochs: Mutex::new(BTreeMap::new()),
                 upstream,
                 leases: Mutex::new(leases),
@@ -976,9 +976,8 @@ impl Core {
         if request.force_qr {
             request.strategy = LoginStrategy::Qr;
         }
+        request.computer_name = None;
         if !(10..=900).contains(&request.timeout_seconds)
-            || request.computer_name.is_empty()
-            || request.computer_name.len() > 100
             || request.qr_refresh.max_refreshes > 3
             || (request.strategy == LoginStrategy::Qr && !request.allow_qr)
         {
@@ -1087,6 +1086,7 @@ impl Core {
         }
         let start = Instant::now();
         let account = op.account_id.clone();
+        let computer_name = self.computer_name();
         self.reset_native_account(&account);
         let previous = self.state_unfenced(&account).ok();
         if let Some(state) = &previous {
@@ -1101,13 +1101,12 @@ impl Core {
             let mut state = saved.clone();
             let cursor = self.cursor(&account)?;
             let upstream = self.account_upstream(&account)?;
+            let name = computer_name.clone();
             let validated = blocking(move || {
                 let client = upstream;
                 match client.heartbeat(&mut state, &cursor) {
                     Ok(_) => Ok(state),
-                    Err(error) if auth_rejected(&error) => {
-                        client.renew_session(&state, "agent-wechat")
-                    }
+                    Err(error) if auth_rejected(&error) => client.renew_session(&state, &name),
                     Err(e) => Err(e),
                 }
             })
@@ -1153,7 +1152,7 @@ impl Core {
         {
             self.progress(&op, "resuming", json!({"method":"saved_device"}))?;
             let state = state.clone();
-            let name = request.computer_name.clone();
+            let name = computer_name.clone();
             let upstream = self.upstream.clone();
             let login_account = account.clone();
             match blocking(move || upstream.start_saved_device_login(&login_account, &state, &name))
@@ -1167,7 +1166,7 @@ impl Core {
             self.progress(&op, "resuming", json!({"method":"official_saved_device"}))?;
             let mut device = DeviceProfile::generate("UnifiedPCLinux x86_64".into())?;
             device.device_id = saved.identity.request_device_id()?.to_vec();
-            let name = request.computer_name.clone();
+            let name = computer_name.clone();
             let options = self.official_login_options(&account)?;
             let upstream = self.upstream.clone();
             match blocking(move || {
@@ -1227,7 +1226,7 @@ impl Core {
                     bail!(codes::ACCOUNT_DEVICE_MISMATCH);
                 }
             }
-            let name = request.computer_name.clone();
+            let name = computer_name.clone();
             let prefer_files = self.prefer_profile_login_files(&account, previous.is_some())?;
             let key_info = zeroize::Zeroizing::new(if prefer_files {
                 self.official_login_key_info(&account)?
@@ -4914,10 +4913,7 @@ pub(crate) mod tests {
                 "frozen-quote",
                 "synthetic@chatroom",
                 "Reply",
-                crate::QuoteSendReference {
-                    message_id: Some(crate::message_id(&original).unwrap()),
-                    server_id: Some("8999".into()),
-                },
+                crate::QuoteSendReference::both(crate::message_id(&original).unwrap(), "8999"),
                 Some(mentions.clone()),
             )
             .await
@@ -5234,10 +5230,7 @@ pub(crate) mod tests {
                 "combined-original",
             )
             .unwrap();
-        let target = crate::QuoteSendReference {
-            message_id: Some(crate::message_id(&original).unwrap()),
-            server_id: Some("780".into()),
-        };
+        let target = crate::QuoteSendReference::both(crate::message_id(&original).unwrap(), "780");
         let mentions = crate::TextMentions {
             user_ids: vec!["member_a".into()],
             all: false,
@@ -5446,10 +5439,10 @@ pub(crate) mod tests {
                 "original-fixture",
             )
             .unwrap();
-        let target = crate::QuoteSendReference {
-            message_id: Some(crate::message_id(&original).unwrap()),
-            server_id: Some("18446744073709551610".into()),
-        };
+        let target = crate::QuoteSendReference::both(
+            crate::message_id(&original).unwrap(),
+            "18446744073709551610",
+        );
         let first = core
             .send_quoted_text("one", "quote-key", "peer", "Reply & <text>", target.clone())
             .await
@@ -5480,10 +5473,8 @@ pub(crate) mod tests {
                 "own-group-quote-source",
             )
             .unwrap();
-        let group_target = crate::QuoteSendReference {
-            message_id: Some(crate::message_id(&group_source).unwrap()),
-            server_id: Some("780".into()),
-        };
+        let group_target =
+            crate::QuoteSendReference::both(crate::message_id(&group_source).unwrap(), "780");
         let group_quote = core
             .resolve_quote(
                 "one",
@@ -5568,10 +5559,8 @@ pub(crate) mod tests {
                 "recall-quote-fixture",
             )
             .unwrap();
-        let recall_target = crate::QuoteSendReference {
-            message_id: Some(crate::message_id(&recall_source).unwrap()),
-            server_id: Some("789".into()),
-        };
+        let recall_target =
+            crate::QuoteSendReference::both(crate::message_id(&recall_source).unwrap(), "789");
         let canceled = core
             .send_quoted_text(
                 "one",

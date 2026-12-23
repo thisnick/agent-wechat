@@ -419,3 +419,105 @@ fn a_deletion_receipt_is_removed_after_thirty_days() {
     settle(now + 32 * day);
     assert!(store.runtime("one", key).unwrap().is_none());
 }
+
+#[derive(Serialize)]
+struct PublishedStub<'a> {
+    #[serde(rename = "momentId")]
+    moment_id: &'a str,
+}
+
+impl EventPayload for PublishedStub<'_> {
+    const KIND: EventKind = EventKind::MomentPublished;
+}
+
+#[test]
+fn finish_moment_post_and_announce_is_atomic_and_emits_only_on_first_done() {
+    let (_temp, store) = store();
+    authorize(&store);
+    create(&store, "p1", "k1");
+    assert!(store
+        .begin_moment_post_step("one", "p1", MomentPostPhase::Posting, &fence())
+        .unwrap());
+    let tid = "14200000000000000301";
+    let key = format!("moment-published:{tid}");
+    let receipt = format!("event:{key}");
+    let done = MomentPostResult {
+        phase: MomentPostPhase::Done,
+        moment_id: Some(tid.into()),
+        remote_outcome: MomentPostOutcome::Accepted,
+        ..Default::default()
+    };
+    let payload = PublishedStub { moment_id: tid };
+    let published_count = |store: &Store| {
+        store
+            .events("one", 0, 100)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.kind == EventKind::MomentPublished.as_str())
+            .count()
+    };
+
+    // Abort when writing the receipt: the whole transaction rolls back.
+    let trigger = format!(
+        "CREATE TEMP TRIGGER fail_pub BEFORE INSERT ON runtime \
+         WHEN NEW.key='{receipt}' BEGIN SELECT RAISE(ABORT, 'stopped'); END;"
+    );
+    store
+        .control("one", |db| Ok(db.execute_batch(&trigger)?))
+        .unwrap();
+    assert!(store
+        .finish_moment_post_and_announce("one", "p1", &done, &key, &payload)
+        .is_err());
+    assert_eq!(
+        store.moment_post("one", "p1").unwrap().phase,
+        MomentPostPhase::Posting
+    );
+    assert_eq!(published_count(&store), 0);
+    assert!(store.runtime("one", &receipt).unwrap().is_none());
+    store
+        .control("one", |db| Ok(db.execute_batch("DROP TRIGGER fail_pub")?))
+        .unwrap();
+
+    // First transition into Done commits both operation state and event once.
+    let job = store
+        .finish_moment_post_and_announce("one", "p1", &done, &key, &payload)
+        .unwrap();
+    assert_eq!(job.state, MomentPostState::Succeeded);
+    assert_eq!(published_count(&store), 1);
+    assert!(store.runtime("one", &receipt).unwrap().is_some());
+
+    // Follow-up Done -> Done (e.g. profile_error) never emits, even with a fresh key.
+    let mut with_err = done.clone();
+    with_err.profile_error = Some("moments_request_failed".into());
+    store
+        .finish_moment_post_and_announce("one", "p1", &with_err, "moment-published:other", &payload)
+        .unwrap();
+    assert_eq!(published_count(&store), 1);
+    assert!(store
+        .runtime("one", "event:moment-published:other")
+        .unwrap()
+        .is_none());
+
+    // Non-Done terminal transitions do not emit moment.published.
+    create(&store, "p2", "k2");
+    let failed = MomentPostResult {
+        phase: MomentPostPhase::Failed,
+        remote_outcome: MomentPostOutcome::NotAttempted,
+        ..Default::default()
+    };
+    store
+        .finish_moment_post_and_announce("one", "p2", &failed, "moment-published:999", &payload)
+        .unwrap();
+    assert_eq!(published_count(&store), 1);
+
+    // Pre-existing receipt still transitions to Done without duplicating the event.
+    create(&store, "p3", "k3");
+    assert!(store
+        .begin_moment_post_step("one", "p3", MomentPostPhase::Posting, &fence())
+        .unwrap());
+    let job3 = store
+        .finish_moment_post_and_announce("one", "p3", &done, &key, &payload)
+        .unwrap();
+    assert_eq!(job3.state, MomentPostState::Succeeded);
+    assert_eq!(published_count(&store), 1);
+}

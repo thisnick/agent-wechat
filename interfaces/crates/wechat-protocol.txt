@@ -6,6 +6,21 @@ const wechat_protocol::MAX_MESSAGE_BYTES | usize | MISSING DOC
 const wechat_protocol::ServiceRejected::SESSION_REJECTED | i32 | Code the session boundaries return when they no longer accept the account's credentials.
 const wechat_protocol::calls::app_session::AUTH_COMMAND | u16 | MISSING DOC
 const wechat_protocol::calls::app_session::AUTH_PATH | &str | MISSING DOC
+const wechat_protocol::calls::legacy::DEFAULT_LINUX_CAP_INFO | [u8; 36] | Default 36-byte legacy VoIP capability structure advertised in `VoipAck` and `VoipAnswer` (`VoipRelayData` type `3`), advertising both wideband SILK (`0x2`) and wideband Opus (`0x40000`) in `u32[4]`.
+const wechat_protocol::calls::legacy::LEGACY_RET_ROOM_CLOSED_214 | i32 | Legacy VoIP heartbeat/sync return code indicating the room is no longer active.
+const wechat_protocol::calls::legacy::LEGACY_RET_ROOM_CLOSED_222 | i32 | Legacy VoIP sync return code indicating the caller cancelled or closed the room.
+const wechat_protocol::calls::legacy::LEGACY_RET_ROOM_CLOSED_231 | i32 | Legacy VoIP sync server return code indicating the room is already closed.
+const wechat_protocol::calls::legacy::LEGACY_RET_ROOM_CLOSED_242 | i32 | Alternate legacy VoIP sync server return code indicating the room is closed.
+const wechat_protocol::calls::legacy::VOIP_INVITE_MESSAGE_TYPE | i32 | `AddMsg` message type carrying legacy VoIP invitations and call bubbles.
+const wechat_protocol::calls::legacy_media::LEGACY_DATA_TYPE_AUDIO | u8 | Wire `data_type` byte for legacy voice audio datagrams.
+const wechat_protocol::calls::legacy_media::LEGACY_HEADER_75 | usize | Cleartext header length of a `0x75` packet.
+const wechat_protocol::calls::legacy_media::LEGACY_HEADER_97 | usize | Cleartext header length of a `0x97` packet.
+const wechat_protocol::calls::legacy_media::LEGACY_MAGIC_75 | u8 | Wire header magic for legacy ChaCha20-Poly1305 v1 (`encrypt_strategy == 5`).
+const wechat_protocol::calls::legacy_media::LEGACY_MAGIC_97 | u8 | Wire header magic for legacy ChaCha20-Poly1305 v2 (`encrypt_strategy == 6`).
+const wechat_protocol::calls::legacy_media::LEGACY_MAGIC_D7 | u8 | Wire header magic for legacy 64-bit room-ID XOR/RC4 packet (`encrypt_strategy < 5`).
+const wechat_protocol::calls::legacy_media::LEGACY_PT_OPUS_WB | u8 | RTP payload type for wideband Opus (`16 kHz / 20 ms`, codec `17`).
+const wechat_protocol::calls::legacy_media::LEGACY_PT_SILK_WB | u8 | Primary RTP payload type for wideband SILK v3 (`16 kHz / 20 ms`, codec `4`).
+const wechat_protocol::calls::legacy_media::LEGACY_PT_SILK_WB_ALT | u8 | Alternate RTP payload type for wideband SILK v3 (`16 kHz / 20 ms`, codec `4`).
 const wechat_protocol::calls::signaling::MAX_SIGNALING_BYTES | usize | Local budget for a complete encoded signaling message, including its body.
 const wechat_protocol::calls::video_arq::ARQ_CACHE_MAX_AGE_MS | u64 | How long a sent packet stays available for retransmission.
 const wechat_protocol::calls::video_arq::ARQ_CACHE_MAX_PACKETS | usize | Most sent packets kept for retransmission.
@@ -199,10 +214,18 @@ enum wechat_protocol::calls::host_policy::CallHostRoute | enum | Fixed host CGI/
 enum wechat_protocol::calls::host_transport::CallHostStage | enum | MISSING DOC
 enum wechat_protocol::calls::incoming::CarrierKind | enum | MISSING DOC
 enum wechat_protocol::calls::incoming::NotificationPayload | enum | MISSING DOC
+enum wechat_protocol::calls::legacy::LegacyAckStatus | #[non_exhaustive] enum | Callee acknowledgement status sent in `voipack` (CGI `305`).
+enum wechat_protocol::calls::legacy::LegacyAnswerChoice | #[non_exhaustive] enum | Callee decision sent in `voipanswer` (CGI `172`).
+enum wechat_protocol::calls::legacy::LegacyCallRoute | #[non_exhaustive] enum | Host CGI/path pairs for legacy VoIP MMTLS signaling requests.
+enum wechat_protocol::calls::legacy::LegacyPeerStatus | #[non_exhaustive] enum | Parsed peer status value from a legacy `VoipSync` command item (`cmd_id == 1`).
+enum wechat_protocol::calls::legacy::LegacySyncCommand | #[non_exhaustive] enum | One decoded item from a `voipsync` (CGI `174`) `CmdList`.
+enum wechat_protocol::calls::legacy_media::LegacyAudioCodec | #[non_exhaustive] enum | Negotiated legacy voice codec carried inside compressed-RTP audio packets.
+enum wechat_protocol::calls::legacy_media::LegacyEnvelopeKind | #[non_exhaustive] enum | Envelope format selected for outbound legacy relay media datagrams.
 enum wechat_protocol::calls::personal::CallMediaMode | enum | Selected room media mode for direct invite, ringing acknowledgement and join.
 enum wechat_protocol::calls::personal::CancelReason | enum | MISSING DOC
 enum wechat_protocol::calls::personal::HostOperation | enum | Host operation identity. Inner Cloud command IDs are a different namespace.
 enum wechat_protocol::calls::personal::RemoteExitReason | enum | Remote-last-member cleanup uses a distinct source table from local Hangup.
+enum wechat_protocol::calls::relay::RelayBusinessType | #[non_exhaustive] enum | Relay check-in business type carried in `RelayC2SHeader.f3`.
 enum wechat_protocol::calls::relay::RelayProgress | enum | MISSING DOC
 enum wechat_protocol::calls::signaling::CallOperation | enum | Fixed command/path pairs; these do not select audio versus video.
 enum wechat_protocol::calls::system_message::NotificationFamily | #[non_exhaustive] enum | Top-level call system message family.
@@ -635,6 +658,65 @@ field wechat_protocol::calls::incoming::InviteNotification::usernames | alloc::v
 field wechat_protocol::calls::incoming::InviteNotification::wechat_group_id | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_protocol::calls::incoming::NotificationPayload::Cancel::0 | wechat_protocol::calls::incoming::CancelNotification | -
 field wechat_protocol::calls::incoming::NotificationPayload::Invite::0 | wechat_protocol::calls::incoming::InviteNotification | -
+field wechat_protocol::calls::legacy::LegacyAckResponse::pre_connect | u32 | Whether the server enabled ringing pre-connect (`f6`).
+field wechat_protocol::calls::legacy::LegacyAckResponse::relay_data | core::option::Option<wechat_protocol::calls::legacy::relay_data::LegacyRelayData> | Optional relay configuration carried in the acknowledgement (`f5`).
+field wechat_protocol::calls::legacy::LegacyAckResponse::ret | i32 | `BaseResponse.Ret` status code (`0` on success).
+field wechat_protocol::calls::legacy::LegacyAckResponse::room_id | u32 | Room ID echoed by the server.
+field wechat_protocol::calls::legacy::LegacyAckResponse::room_key | u64 | Room key echoed by the server.
+field wechat_protocol::calls::legacy::LegacyAckResponse::room_member_id | u32 | Callee's assigned member index inside the room (`f4`).
+field wechat_protocol::calls::legacy::LegacyAnswerResponse::relay_data | core::option::Option<wechat_protocol::calls::legacy::relay_data::LegacyRelayData> | Optional relay configuration carried in the answer response (`f7`).
+field wechat_protocol::calls::legacy::LegacyAnswerResponse::ret | i32 | `BaseResponse.Ret` status code (`0` on success).
+field wechat_protocol::calls::legacy::LegacyAnswerResponse::room_id | u32 | Room ID echoed by the server (`f4`).
+field wechat_protocol::calls::legacy::LegacyAnswerResponse::room_key | u64 | Room key echoed by the server (`f5`).
+field wechat_protocol::calls::legacy::LegacyAnswerResponse::room_member_id | u32 | Callee's assigned member index inside the room (`f6`).
+field wechat_protocol::calls::legacy::LegacyHeartBeatResponse::ret | i32 | `BaseResponse.Ret` status code (`0` on success).
+field wechat_protocol::calls::legacy::LegacyHeartBeatResponse::room_id | u32 | Room ID echoed by the server (`f2`).
+field wechat_protocol::calls::legacy::LegacyHeartBeatResponse::room_key | u64 | Room key echoed by the server (`f3`).
+field wechat_protocol::calls::legacy::LegacyHeartBeatResponse::timestamp | u32 | Server timestamp echoed in `f4`.
+field wechat_protocol::calls::legacy::LegacyPeerStatus::Other::0 | u32 | -
+field wechat_protocol::calls::legacy::LegacyRelayData::cap_info | core::option::Option<alloc::vec::Vec<u8>> | Peer's legacy `CapInfo` bytes when present.
+field wechat_protocol::calls::legacy::LegacyRelayData::client_head_signs | core::option::Option<alloc::vec::Vec<u8>> | Optional relay client head-signs buffer (`f10`).
+field wechat_protocol::calls::legacy::LegacyRelayData::encrypt_key | core::option::Option<zeroize::Zeroizing<alloc::vec::Vec<u8>>> | 32-byte ChaCha20-Poly1305 media key (`f23`), if supplied.
+field wechat_protocol::calls::legacy::LegacyRelayData::encrypt_strategy | core::option::Option<u32> | Encryption strategy selector (`f18`: `0` for legacy XOR, `5` for `0x75`, `6` for `0x97`).
+field wechat_protocol::calls::legacy::LegacyRelayData::peer_id | core::option::Option<alloc::vec::Vec<u8>> | Peer's 12-byte legacy `PeerId` when present.
+field wechat_protocol::calls::legacy::LegacyRelayData::punch_svr_addrs | alloc::vec::Vec<core::net::socket_addr::SocketAddr> | UDP punch/STUN endpoints (`PunchSvrAddr`, `f5`).
+field wechat_protocol::calls::legacy::LegacyRelayData::sending_type | core::option::Option<u32> | Server-assigned `SendingType` (`f3`).
+field wechat_protocol::calls::legacy::LegacyRelayData::tcp_svr_addrs | alloc::vec::Vec<core::net::socket_addr::SocketAddr> | TCP relay endpoints (`TcpSvrAddr`, `f12`).
+field wechat_protocol::calls::legacy::LegacyRelayData::voip_svr_addrs | alloc::vec::Vec<core::net::socket_addr::SocketAddr> | UDP relay server endpoints (`VoipSvrAddr`, `f4`).
+field wechat_protocol::calls::legacy::LegacyShutDownResponse::ret | i32 | `BaseResponse.Ret` status code (`0` on success).
+field wechat_protocol::calls::legacy::LegacyShutDownResponse::room_id | u32 | Room ID echoed by the server (`f2`).
+field wechat_protocol::calls::legacy::LegacyShutDownResponse::room_key | u64 | Room key echoed by the server (`f3`).
+field wechat_protocol::calls::legacy::LegacySyncCommand::ClientStatus::0 | alloc::vec::Vec<u8> | -
+field wechat_protocol::calls::legacy::LegacySyncCommand::Other::0 | u32 | -
+field wechat_protocol::calls::legacy::LegacySyncCommand::OtherRelay::data | alloc::vec::Vec<u8> | Raw payload bytes.
+field wechat_protocol::calls::legacy::LegacySyncCommand::OtherRelay::relay_type | u32 | `VoipRelayData.Type` (`1`, `2`, `3`, `6`, ...).
+field wechat_protocol::calls::legacy::LegacySyncCommand::RelayData::0 | alloc::boxed::Box<wechat_protocol::calls::legacy::relay_data::LegacyRelayData> | -
+field wechat_protocol::calls::legacy::LegacySyncCommand::Status::status | wechat_protocol::calls::legacy::LegacyPeerStatus | Decoded peer status code.
+field wechat_protocol::calls::legacy::LegacySyncCommand::Status::username | alloc::string::String | Username reported inside the status item.
+field wechat_protocol::calls::legacy::LegacySyncResponse::commands | alloc::vec::Vec<wechat_protocol::calls::legacy::LegacySyncCommand> | Decoded commands from `CmdList` (`f5`).
+field wechat_protocol::calls::legacy::LegacySyncResponse::continue_flag | u32 | Server `ContinueFlag` (`f7`).
+field wechat_protocol::calls::legacy::LegacySyncResponse::ret | i32 | `BaseResponse.Ret` status code (`0` on success; `214`/`222`/`231`/`242` indicate closed room).
+field wechat_protocol::calls::legacy::LegacySyncResponse::room_id | u32 | Room ID echoed by the server (`f3`).
+field wechat_protocol::calls::legacy::LegacySyncResponse::room_key | u64 | Room key echoed by the server (`f8`).
+field wechat_protocol::calls::legacy::LegacySyncResponse::sync_key_buf | core::option::Option<alloc::vec::Vec<u8>> | Encoded `SyncKey` bytes returned in `f4` (`SKBuiltinBuffer_t`).
+field wechat_protocol::calls::legacy::LegacyVoiceInvite::invite_type | u32 | Invitation media kind (`1` for voice, `0` for video).
+field wechat_protocol::calls::legacy::LegacyVoiceInvite::room_id | u32 | Non-zero 32-bit legacy VoIP room identifier.
+field wechat_protocol::calls::legacy::LegacyVoiceInvite::room_key | u64 | Non-zero 64-bit legacy VoIP room key.
+field wechat_protocol::calls::legacy::LegacyVoiceInvite::status | u32 | Invitation status field (`1` for a live ringing invitation).
+field wechat_protocol::calls::legacy_media::LegacyAudioPacket::codec | wechat_protocol::calls::legacy_media::LegacyAudioCodec | Audio codec identified by the RTP payload type byte.
+field wechat_protocol::calls::legacy_media::LegacyAudioPacket::frames | alloc::vec::Vec<&'a [u8]> | Individual encoded codec frames extracted from the packet body.
+field wechat_protocol::calls::legacy_media::LegacyAudioPacket::payload_type | u8 | Compressed RTP payload type byte (`0x74`, `0x77`, or `0x7a`).
+field wechat_protocol::calls::legacy_media::LegacyAudioPacket::pk_type | u8 | Compressed RTP packet marker (`0x85`, `0x95`, `0x87`, `0x97`, `0x88`, `0x98`).
+field wechat_protocol::calls::legacy_media::LegacyAudioPacket::sequence | u16 | 16-bit big-endian RTP sequence number.
+field wechat_protocol::calls::legacy_media::LegacyAudioPacket::timestamp | u32 | 32-bit big-endian RTP timestamp (`+320` per 20 ms at 16 kHz).
+field wechat_protocol::calls::legacy_media::OpenedLegacyPacket::conn_id | u8 | Connection identifier (`0` for `0x75`).
+field wechat_protocol::calls::legacy_media::OpenedLegacyPacket::data_type | u8 | Wire `data_type` byte (for example `0x51`, `0x55`, `0x56`, `0x76`, `0x93`, `0xd9`).
+field wechat_protocol::calls::legacy_media::OpenedLegacyPacket::magic | u8 | Wire envelope magic (`0x97`, `0x75`, `0xd7`, or 32-bit `data_type` such as `0x76`).
+field wechat_protocol::calls::legacy_media::OpenedLegacyPacket::member_flag | u8 | High flag bit from the member byte (`header_member >> 7`).
+field wechat_protocol::calls::legacy_media::OpenedLegacyPacket::member_idx | u8 | Sender member index (`header_member & 0x7f`).
+field wechat_protocol::calls::legacy_media::OpenedLegacyPacket::room_id | u64 | Big-endian room identifier from the packet header.
+field wechat_protocol::calls::legacy_media::OpenedLegacyPacket::seq | u16 | Per-type sequence counter used in the AEAD nonce (or outer `sn` for `LegacyXor`).
+field wechat_protocol::calls::legacy_media::OpenedLegacyPacket::sn | u16 | Outer clear packet sequence (`sn`).
 field wechat_protocol::calls::personal::CallMediaMode::Video::camera_enabled | bool | True when local camera video is initially enabled.
 field wechat_protocol::calls::personal::HostRequest::longpoll_seconds | core::option::Option<u32> | MISSING DOC
 field wechat_protocol::calls::personal::HostRequest::operation | wechat_protocol::calls::personal::HostOperation | MISSING DOC
@@ -1882,6 +1964,11 @@ field wechat_protocol::protobuf::Value::Fixed64::0 | [u8; 8] | -
 field wechat_protocol::protobuf::Value::Varint::0 | u64 | -
 field wechat_protocol::push::Notification::command | u32 | MISSING DOC
 field wechat_protocol::push::Notification::selector | u32 | MISSING DOC
+field wechat_protocol::quote_send::PartialQuoteText::end | char | Last Unicode scalar value of the selected excerpt.
+field wechat_protocol::quote_send::PartialQuoteText::end_index | u32 | Zero-based occurrence index of `end` at the end of the selected excerpt.
+field wechat_protocol::quote_send::PartialQuoteText::quote_md5 | alloc::string::String | Lowercase 32-character hexadecimal MD5 digest of the UTF-8 bytes of the selected excerpt.
+field wechat_protocol::quote_send::PartialQuoteText::start | char | First Unicode scalar value of the selected excerpt.
+field wechat_protocol::quote_send::PartialQuoteText::start_index | u32 | Zero-based count of occurrences of `start` before the selected excerpt.
 field wechat_protocol::quote_send::QuoteReference::chat_user | alloc::string::String | MISSING DOC
 field wechat_protocol::quote_send::QuoteReference::content | alloc::string::String | MISSING DOC
 field wechat_protocol::quote_send::QuoteReference::created_at | u32 | MISSING DOC
@@ -1889,7 +1976,13 @@ field wechat_protocol::quote_send::QuoteReference::display_name | alloc::string:
 field wechat_protocol::quote_send::QuoteReference::from_user | alloc::string::String | MISSING DOC
 field wechat_protocol::quote_send::QuoteReference::message_type | i32 | MISSING DOC
 field wechat_protocol::quote_send::QuoteReference::msg_source | core::option::Option<alloc::string::String> | MISSING DOC
+field wechat_protocol::quote_send::QuoteReference::partial_text | core::option::Option<wechat_protocol::partial_quote::PartialQuoteText> | Optional verified partial-text selection within the quoted message.
 field wechat_protocol::quote_send::QuoteReference::server_id | alloc::string::String | MISSING DOC
+field wechat_protocol::quote_send::ResolvedPartialQuote::end_byte | usize | Exclusive UTF-8 byte end offset of `text` within the quoted message.
+field wechat_protocol::quote_send::ResolvedPartialQuote::start_byte | usize | Inclusive UTF-8 byte start offset of `text` within the quoted message.
+field wechat_protocol::quote_send::ResolvedPartialQuote::text | &'a str | Exact verified substring within the quoted message text.
+field wechat_protocol::quote_send::ResolvedPartialQuote::truncated_after | bool | True when the quoted message has text after this excerpt.
+field wechat_protocol::quote_send::ResolvedPartialQuote::truncated_before | bool | True when the quoted message has text before this excerpt.
 field wechat_protocol::read_control::RemoteMomentFeedRead::up_to | u32 | Read-through cutoff in Unix seconds selected from `<arg>`, or the outer `AddMessage.created_at` when `<arg>` is empty or holds no positive timestamp in `1..=0x7fff_fffe`.
 field wechat_protocol::read_control::RemoteMomentNoticesRead::up_to | core::option::Option<u32> | Read-through cutoff in Unix seconds from `<arg>`, or `None` when `<arg>` is empty or `0` (meaning mark all unread notices read).
 field wechat_protocol::read_control::RemoteThreadRead::thread | alloc::string::String | Peer or group username of the conversation.
@@ -2138,6 +2231,7 @@ fn wechat_protocol::AccountState::validate | fn(&self) -> anyhow::Result<()> | M
 fn wechat_protocol::AsyncAccountRequest::accept_contact_request | async fn(&mut self, input: &wechat_protocol::client::contact_requests::AcceptContactRequest) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRequestReply> | Accept the supplied incoming request once, without profile writeback.
 fn wechat_protocol::AsyncAccountRequest::account | fn(&self) -> anyhow::Result<wechat_protocol::client::AccountState> | A copy of the request's account state for protocol preparation and journal binding. It is secret, not an independent owner or a handoff. Unavailable while an operation is running.
 fn wechat_protocol::AsyncAccountRequest::act_on_transfer | async fn(&mut self, transfer: &wechat_protocol::payments::TransferRef, action: wechat_protocol::payments::TransferAction) -> anyhow::Result<wechat_protocol::payments::TransferActionReply> | Accept or refuse a received transfer. Never resend it after an error.
+fn wechat_protocol::AsyncAccountRequest::call_legacy_rpc | async fn<F, O>(&mut self, route: wechat_protocol::calls::legacy::LegacyCallRoute, request: alloc::vec::Vec<u8>, before_submit: F, retain_reply: O) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static, O: core::ops::function::Fn(&[u8]) -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + wechat_protocol::transport::MaybeSync + 'static | Execute one legacy VoIP signaling request, retaining the verified reply before its cookie is adopted.
 fn wechat_protocol::AsyncAccountRequest::call_live_sync | async fn<F, C, O>(&mut self, request: alloc::vec::Vec<u8>, wait_timeout: core::time::Duration, before_submit: F, cancellation: C, retain_reply: O) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static, C: core::future::future::Future<Output = ()> + wechat_protocol::transport::MaybeSend + 'static, O: core::ops::function::Fn(&[u8]) -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + wechat_protocol::transport::MaybeSync + 'static | Poll call notifications until a reply, `wait_timeout`, account shutdown or `cancellation` resolves. See [`NativeClient::call_live_sync_observed`].
 fn wechat_protocol::AsyncAccountRequest::call_rpc | async fn<F, O>(&mut self, route: wechat_protocol::calls::host_policy::CallHostRoute, request: alloc::vec::Vec<u8>, before_submit: F, retain_reply: O) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static, O: core::ops::function::Fn(&[u8]) -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + wechat_protocol::transport::MaybeSync + 'static | Execute one call request, retaining the verified reply before its cookie is adopted. See [`NativeClient::call_rpc_observed`].
 fn wechat_protocol::AsyncAccountRequest::cdn_config | async fn(&mut self) -> anyhow::Result<wechat_protocol::media::CdnConfig> | Read the account's CDN configuration.
@@ -2485,6 +2579,35 @@ fn wechat_protocol::calls::incoming::NotificationCarrier::conference_notificatio
 fn wechat_protocol::calls::incoming::NotificationCarrier::decode | fn(kind: wechat_protocol::calls::incoming::CarrierKind, input: &[u8]) -> anyhow::Result<Self> | MISSING DOC
 fn wechat_protocol::calls::incoming::NotificationCarrier::fields | fn(&self) -> &[wechat_protocol::protobuf::Field] | MISSING DOC
 fn wechat_protocol::calls::incoming::NotificationCarrier::kind | fn(&self) -> wechat_protocol::calls::incoming::CarrierKind | MISSING DOC
+fn wechat_protocol::calls::legacy::LegacyCallRoute::command | const fn(self) -> u16 | Numeric MMTLS CGI command identifier for this legacy route.
+fn wechat_protocol::calls::legacy::LegacyCallRoute::is_reject_request | fn(self, raw: &[u8]) -> anyhow::Result<bool> | Whether `raw` is a well-formed callee rejection request on this route.
+fn wechat_protocol::calls::legacy::LegacyCallRoute::is_teardown | const fn(self) -> bool | Whether this route performs terminal call teardown (`voipshutdown`).
+fn wechat_protocol::calls::legacy::LegacyCallRoute::path | const fn(self) -> &'static str | Short-link URI path for this legacy route.
+fn wechat_protocol::calls::legacy::LegacyPeerStatus::from_code | const fn(code: u32) -> Self | Convert a wire `VoipStatusItem` code into a [`LegacyPeerStatus`].
+fn wechat_protocol::calls::legacy::LegacyPeerStatus::is_terminal | const fn(self) -> bool | Whether this peer status terminates the call.
+fn wechat_protocol::calls::legacy::LegacyVoiceInvite::is_live_invite | const fn(&self) -> bool | Whether this legacy invitation represents a live incoming ring (`status == 1`).
+fn wechat_protocol::calls::legacy::LegacyVoiceInvite::is_voice | const fn(&self) -> bool | Whether this legacy invitation is for a voice-only call.
+fn wechat_protocol::calls::legacy::decode_legacy_invite | fn(message: &wechat_protocol::wire::AddMessage) -> anyhow::Result<core::option::Option<wechat_protocol::calls::legacy::LegacyVoiceInvite>> | Parse an `AddMsg` (`message_type == VOIP_INVITE_MESSAGE_TYPE`) for a legacy `<voipinvitemsg>` invitation. Returns `Ok(None)` for other message types or non-invite type-50 forms (such as `<voipmsg type="VoIPBubbleMsg">`).
+fn wechat_protocol::calls::legacy::decode_multi_relay_data | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::calls::legacy::relay_data::LegacyRelayData> | Decode a `VoipMultiRelayData` protobuf message.
+fn wechat_protocol::calls::legacy::decode_voip_ack_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::calls::legacy::LegacyAckResponse> | Decode a `voipack` (CGI `305`) response protobuf.
+fn wechat_protocol::calls::legacy::decode_voip_answer_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::calls::legacy::LegacyAnswerResponse> | Decode a `voipanswer` (CGI `172`) response protobuf.
+fn wechat_protocol::calls::legacy::decode_voip_heartbeat_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::calls::legacy::LegacyHeartBeatResponse> | Decode a `voipheartbeat` (CGI `178`) response protobuf.
+fn wechat_protocol::calls::legacy::decode_voip_shutdown_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::calls::legacy::LegacyShutDownResponse> | Decode a `voipshutdown` (CGI `173`) response protobuf.
+fn wechat_protocol::calls::legacy::decode_voip_sync_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::calls::legacy::LegacySyncResponse> | Decode a `voipsync` (CGI `174`) response protobuf.
+fn wechat_protocol::calls::legacy::encode_voip_ack_request | fn(state: &wechat_protocol::client::AccountState, room_id: u32, room_key: u64, caller_username: &str, ack_status: wechat_protocol::calls::legacy::LegacyAckStatus, peer_id: &[u8], cap_info: &[u8], timestamp_ms: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `voipack` (CGI `305`) request protobuf.
+fn wechat_protocol::calls::legacy::encode_voip_answer_request | fn(state: &wechat_protocol::client::AccountState, room_id: u32, room_key: u64, choice: wechat_protocol::calls::legacy::LegacyAnswerChoice, only_audio: bool, peer_id: &[u8], cap_info: &[u8], timestamp_ms: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `voipanswer` (CGI `172`) request protobuf.
+fn wechat_protocol::calls::legacy::encode_voip_heartbeat_request | fn(state: &wechat_protocol::client::AccountState, room_id: u32, room_key: u64, timestamp_ms: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `voipheartbeat` (CGI `178`) request protobuf.
+fn wechat_protocol::calls::legacy::encode_voip_shutdown_request | fn(state: &wechat_protocol::client::AccountState, room_id: u32, room_key: u64, duration_sec: u32, timestamp_ms: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `voipshutdown` (CGI `173`) request protobuf.
+fn wechat_protocol::calls::legacy::encode_voip_sync_request | fn(state: &wechat_protocol::client::AccountState, room_id: u32, room_key: u64, sync_key_buf: &[u8], timestamp_ms: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `voipsync` (CGI `174`) request protobuf.
+fn wechat_protocol::calls::legacy::is_legacy_room_closed | const fn(ret: i32) -> bool | Whether a legacy VoIP CGI `BaseResponse.Ret` indicates the room has already ended.
+fn wechat_protocol::calls::legacy::legacy_peer_supports_opus | fn(cap_info: &[u8]) -> bool | Return `true` when the peer's 36-byte legacy `CapInfo` advertises wideband Opus (`0x40000` in `u32[4]`, falling back to `u32[3]` when `u32[4] == 0`), matching the legacy voice audio capability layout.
+fn wechat_protocol::calls::legacy::merge_voip_sync_key | fn(current: &[u8], incoming: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Merge an incoming `SyncKey` protobuf into the current `SyncKey` bytes, retaining the highest value per numeric key.
+fn wechat_protocol::calls::legacy_media::LegacyRelayCipher::new | fn(key: core::option::Option<[u8; 32]>, nonce_base: u64, room_id: u64, own_member: u8, conn_id: u8, envelope: wechat_protocol::calls::legacy_media::LegacyEnvelopeKind) -> anyhow::Result<Self> | Construct a cipher for a legacy VoIP relay connection using an optional 32-byte `EncryptKey` from `VoipMultiRelayData` and `nonce_base = room_key`.
+fn wechat_protocol::calls::legacy_media::LegacyRelayCipher::open | fn(&self, packet: &[u8]) -> anyhow::Result<core::option::Option<wechat_protocol::calls::legacy_media::OpenedLegacyPacket>> | Open an inbound legacy relay datagram (`0x97`, `0x75`, `0xd7`, or 32-bit legacy XOR/RC4 such as `0x76`, `0x93`, `0xd9`). Returns `Ok(None)` for packets echoed back with our own member index.
+fn wechat_protocol::calls::legacy_media::LegacyRelayCipher::seal | fn(&mut self, data_type: u8, plaintext: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Seal one legacy plaintext payload with `data_type` into a UDP datagram.
+fn wechat_protocol::calls::legacy_media::OpenedLegacyPacket::payload | fn(&self) -> &[u8] | Decrypted plaintext bytes (starting with the 1-byte channel payload type).
+fn wechat_protocol::calls::legacy_media::pack_legacy_audio | fn(codec: wechat_protocol::calls::legacy_media::LegacyAudioCodec, sequence: u16, timestamp: u32, frame: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode one wideband audio frame into legacy compressed-RTP format (`pkType = 0x85`).
+fn wechat_protocol::calls::legacy_media::parse_legacy_audio | fn(payload: &[u8]) -> anyhow::Result<wechat_protocol::calls::legacy_media::LegacyAudioPacket<'_>> | Parse an inbound legacy voice audio plaintext payload (`payload[0] == 0x01`).
 fn wechat_protocol::calls::personal::CallMediaMode::av_status | const fn(self) -> u64 | Initial `av_status` bitmask (`bit 0 = microphone`, `bit 1 = main camera`).
 fn wechat_protocol::calls::personal::CallMediaMode::room_type | const fn(self) -> u64 | Wire `room_type` enum value (`1` for video-capable, `2` for voice-only).
 fn wechat_protocol::calls::personal::HostOperation::command | const fn(self) -> u16 | MISSING DOC
@@ -2509,11 +2632,14 @@ fn wechat_protocol::calls::personal::join_with_mode | fn(inputs: &wechat_protoco
 fn wechat_protocol::calls::personal::live_sync | fn(live_id: u64, cookies: &[u8], timeout_seconds: u32, sdk_task: u32) -> anyhow::Result<wechat_protocol::calls::personal::HostRequest> | Prepare one caller LiveSync. `timeout_seconds` is source-selected (3..50), distinct from the outer request deadline. Cookies remain uncommitted until the owner has handled the entire response batch.
 fn wechat_protocol::calls::personal::reject | fn(inputs: &wechat_protocol::calls::personal::VoiceInputs<'_>, room: wechat_protocol::calls::personal::VoiceRoom, sdk_task: u32) -> anyhow::Result<wechat_protocol::calls::signaling::CloudRequest> | Decline an already-ACKed callee with source Reject reason1. Pre-ACK busy uses a different operation and is not implied by this builder.
 fn wechat_protocol::calls::personal::switch_av | fn(inputs: &wechat_protocol::calls::personal::VoiceInputs<'_>, room: wechat_protocol::calls::personal::VoiceRoom, microphone_enabled: bool, camera_enabled: bool, timestamp: u64, sdk_task: u32) -> anyhow::Result<wechat_protocol::calls::signaling::CloudRequest> | Prepare a direct-call `SwitchAV` (`3197`) request toggling microphone and camera bits.
+fn wechat_protocol::calls::relay::RelayBusinessType::wire_value | const fn(self) -> u16 | Wire integer value encoded in `RelayC2SHeader.f3`.
 fn wechat_protocol::calls::relay::RelayTarget::from_strategy | fn(room_id: u64, room_key: u64, own_member: u16, strategy: &[u8], connection_index: usize, udp_index: usize) -> anyhow::Result<Self> | Extract a UDP relay check-in target from a Strategy message without requiring field 10 (`media_key`). Used for ringing pre-connect when `ConfAck` carries relay endpoints ahead of `Join`.
 fn wechat_protocol::calls::relay::RoomInputs::body | fn(&self) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
+fn wechat_protocol::calls::relay::RoomInputs::body_with_business | fn(&self, business_type: wechat_protocol::calls::relay::RelayBusinessType) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode the inner `RelayC2SCheckinReq` protobuf for the selected relay business/encrypt type.
 fn wechat_protocol::calls::relay::RoomInputs::initial | fn(selected: &wechat_protocol::calls::relay::SelectedRelay, network_type: u16, header_timestamp: u32, body_timestamp: u32) -> Self | MISSING DOC
 fn wechat_protocol::calls::relay::RoomInputs::initial_for_target | fn(target: &wechat_protocol::calls::relay::RelayTarget, network_type: u16, header_timestamp: u32, body_timestamp: u32) -> Self | Build initial check-in inputs from a [`RelayTarget`] without requiring media keys.
 fn wechat_protocol::calls::relay::RoomInputs::random_bytes_needed | fn(&self) -> anyhow::Result<usize> | MISSING DOC
+fn wechat_protocol::calls::relay::RoomInputs::random_bytes_needed_for_business | fn(&self, business_type: wechat_protocol::calls::relay::RelayBusinessType) -> anyhow::Result<usize> | Return the TEA padding byte count needed for the selected relay business/encrypt type.
 fn wechat_protocol::calls::relay::SelectedRelay::from_strategy | fn(room_id: u64, room_key: u64, own_member: u16, strategy: &[u8], connection_index: usize, udp_index: usize) -> anyhow::Result<Self> | Strategy field15 contains modern connection records (with field1 legacy UDP addresses used only when field15 is empty). Indices must be chosen by the caller from the current admitted Strategy, not by retries.
 fn wechat_protocol::calls::relay::SelectedRelay::strategy_candidates | fn(strategy: &[u8]) -> anyhow::Result<alloc::vec::Vec<(usize, usize, core::net::socket_addr::SocketAddr)>> | List valid UDP relay candidates as `(connection_index, udp_index, endpoint)` from an admitted Strategy in server order.
 fn wechat_protocol::calls::relay::SelectedRelay::target | fn(&self) -> wechat_protocol::calls::relay::RelayTarget | Return the check-in target metadata for this selected relay (without media key material).
@@ -2522,6 +2648,7 @@ fn wechat_protocol::calls::relay::TwoRttRelay::continuation_random_bytes_needed 
 fn wechat_protocol::calls::relay::TwoRttRelay::is_ready | fn(&self) -> bool | MISSING DOC
 fn wechat_protocol::calls::relay::TwoRttRelay::merge_fallback_random_bytes_needed | fn(&self, header_timestamp: u32, body_timestamp: u32) -> anyhow::Result<usize> | Return the random padding byte count needed to rebuild the initial check-in packet with `merge_mode` cleared for 2-RTT fallback.
 fn wechat_protocol::calls::relay::TwoRttRelay::new | fn(room: wechat_protocol::calls::relay::RoomInputs, room_key: u64, endpoint: core::net::socket_addr::SocketAddr, epoch: wechat_protocol::calls::relay::RelayEpoch, deadline_ms: u64) -> anyhow::Result<Self> | Create a relay check-in state machine bound to the selected IPv4 or IPv6 UDP endpoint.
+fn wechat_protocol::calls::relay::TwoRttRelay::new_with_business_type | fn(room: wechat_protocol::calls::relay::RoomInputs, room_key: u64, endpoint: core::net::socket_addr::SocketAddr, epoch: wechat_protocol::calls::relay::RelayEpoch, deadline_ms: u64, business_type: wechat_protocol::calls::relay::RelayBusinessType) -> anyhow::Result<Self> | Create a relay check-in state machine using a caller-selected [`RelayBusinessType`].
 fn wechat_protocol::calls::relay::TwoRttRelay::prepare_continuation | fn(&mut self, epoch: wechat_protocol::calls::relay::RelayEpoch, now_ms: u64, header_timestamp: u32, body_timestamp: u32, random: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::calls::relay::TwoRttRelay::prepare_initial | fn(&mut self, epoch: wechat_protocol::calls::relay::RelayEpoch, now_ms: u64, random: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::calls::relay::TwoRttRelay::prepare_merge_fallback | fn(&mut self, epoch: wechat_protocol::calls::relay::RelayEpoch, now_ms: u64, header_timestamp: u32, body_timestamp: u32, random: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Clear `merge_mode` after a 1-RTT timeout and rebuild the initial check-in packet for standard 2-RTT fallback.
@@ -2893,11 +3020,13 @@ fn wechat_protocol::media_send::MediaGroup::new | fn(id: uuid::Uuid, count: u32)
 fn wechat_protocol::media_send::MediaGroup::with_media_expire_at | fn(self, unix_seconds: u32) -> Self | The same set with `<media_expire_at>`, a Unix time in seconds. The official client sets it on every item of a set to 14 days after sending. Zero leaves it out, as the official client does.
 fn wechat_protocol::media_send::MediaQuote::created_at | fn(&self) -> u32 | The quoted message's creation time, in Unix seconds.
 fn wechat_protocol::media_send::MediaQuote::new | fn(server_id: u64, created_at: u32) -> anyhow::Result<Self> | Reference the saved message with `server_id` and creation time `created_at` in Unix seconds. Both values must be nonzero, and `created_at` must fit in a positive 32-bit signed timestamp.
+fn wechat_protocol::media_send::MediaQuote::partial_text | fn(&self) -> core::option::Option<&wechat_protocol::partial_quote::PartialQuoteText> | Optional verified partial-text selection carried by a photo, video, or sticker reply.
 fn wechat_protocol::media_send::MediaQuote::server_id | fn(&self) -> u64 | The quoted message's server message ID.
+fn wechat_protocol::media_send::MediaQuote::with_partial_text | fn(self, partial: wechat_protocol::partial_quote::PartialQuoteText) -> anyhow::Result<Self> | Attach a verified partial-text selection for photo, video, or sticker replies.
 fn wechat_protocol::media_send::MediaSendOptions::ext_common_info_xml | fn(&self) -> core::option::Option<alloc::string::String> | Combined `<extcommoninfo>` XML element for the attached metadata, or `None` when empty.
 fn wechat_protocol::media_send::MediaSendOptions::group | fn(&self) -> core::option::Option<wechat_protocol::media_send::group::MediaGroup> | The set metadata, when attached.
 fn wechat_protocol::media_send::MediaSendOptions::new | fn() -> Self | Empty options for an ordinary photo or video without a set or reply reference.
-fn wechat_protocol::media_send::MediaSendOptions::quote | fn(&self) -> core::option::Option<wechat_protocol::media_send::quote::MediaQuote> | The reply reference, when attached.
+fn wechat_protocol::media_send::MediaSendOptions::quote | fn(&self) -> core::option::Option<&wechat_protocol::media_send::quote::MediaQuote> | The reply reference, when attached.
 fn wechat_protocol::media_send::MediaSendOptions::with_group | fn(self, group: wechat_protocol::media_send::group::MediaGroup) -> Self | Attach the photo or video to a set of photos and videos.
 fn wechat_protocol::media_send::MediaSendOptions::with_quote | fn(self, quote: wechat_protocol::media_send::quote::MediaQuote) -> Self | Mark the photo or video as a reply to an earlier message.
 fn wechat_protocol::media_send::VoiceUpload::accept_reply | fn(&mut self, input: &[u8]) -> anyhow::Result<core::option::Option<wechat_protocol::media_send::MediaSendResult>> | Apply the reply for the request built last. Returns the note's result after the final range, or `None` when the next range must be sent. A rejection after an earlier range was accepted needs review, because the server already holds part of the note under this client message ID.
@@ -3079,6 +3208,10 @@ fn wechat_protocol::push::Notification::is_openim_sync_notice | fn(&self) -> boo
 fn wechat_protocol::push::Notification::is_typing_ticket_notice | fn(&self) -> bool | True for a [`TYPING_TICKET_NOTICE`]: refresh typing tickets via CGI 17849 (`bypinfosynctypingcontactticket`) with scene 3.
 fn wechat_protocol::push::Notification::requests_message_sync | fn(&self) -> bool | True for a sync notice (command 24) whose selector asks for message work: bit 1, 2 or 4.
 fn wechat_protocol::push::Notification::requests_moments_sync | fn(&self) -> bool | True for a sync notice (command 24) whose selector has the Moments sync bit, [`SYNC_SELECTOR`](crate::moments::SYNC_SELECTOR).
+fn wechat_protocol::quote_send::PartialQuoteText::from_byte_range | fn(full_text: &str, start_byte: usize, end_byte: usize) -> anyhow::Result<Self> | Compute `<partialtext>` metadata for a non-empty proper byte range inside `full_text`.
+fn wechat_protocol::quote_send::PartialQuoteText::parse_xml | fn(xml: &str) -> core::option::Option<Self> | Parse a `<partialtext>...</partialtext>` XML fragment, returning `None` if malformed or incomplete.
+fn wechat_protocol::quote_send::PartialQuoteText::resolve | fn<'a>(&self, full_text: &'a str) -> core::option::Option<wechat_protocol::partial_quote::ResolvedPartialQuote<'a>> | Verify and resolve this partial selection against `full_text`. Returns `None` if indices are out of range, inverted, or the UTF-8 MD5 does not match.
+fn wechat_protocol::quote_send::PartialQuoteText::validate | fn(&self) -> anyhow::Result<()> | Validate that boundary characters and MD5 format conform to WeChat's `<partialtext>` rules.
 fn wechat_protocol::quote_send::QuoteReference::validate | fn(&self) -> anyhow::Result<()> | MISSING DOC
 fn wechat_protocol::quote_send::quote_send_request | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, created_at: u32, content: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit the persisted quote XML with the reply subtype in AppMsg.Type. Reference MsgSource inside the XML is separate from outgoing MsgSource.
 fn wechat_protocol::quote_send::quote_send_request_with_source | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, created_at: u32, content: &str, source: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Outgoing source belongs to this reply; embedded reference source stays in XML.
@@ -3097,6 +3230,10 @@ fn wechat_protocol::red_packets::RedPacketRef::is_group | fn(&self) -> bool | Wh
 fn wechat_protocol::red_packets::RedPacketRef::validate | fn(&self) -> anyhow::Result<()> | Check that all required identifiers are bounded and free of control or whitespace characters, and that the conversation is an ordinary 1:1 or `@chatroom` chat.
 fn wechat_protocol::remove_contact_request | fn(username: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Prepare account-scoped contact removal; preserves the other account's relationship.
 fn wechat_protocol::send_contact_request_rpc | fn(state: &wechat_protocol::client::AccountState, input: &wechat_protocol::client::contact_requests::SendContactRequest) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Prepare operation 2 using the discovery ticket; no automatic fallback or retry.
+fn wechat_protocol::silk::SilkFrameDecoder::decode_frame | fn(&mut self, frame: &[u8]) -> anyhow::Result<alloc::vec::Vec<i16>> | Decode one raw SILK frame (up to 1020 bytes, or an empty slice for PLC concealment) into mono 16 kHz PCM.
+fn wechat_protocol::silk::SilkFrameDecoder::new | fn() -> anyhow::Result<Self> | Create a streaming 16 kHz SILK v3 frame decoder.
+fn wechat_protocol::silk::SilkFrameEncoder::encode_frame | fn(&mut self, pcm: &[i16]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode one 20 ms (320-sample) mono 16 kHz PCM frame into raw SILK frame bytes.
+fn wechat_protocol::silk::SilkFrameEncoder::new | fn(bit_rate: u32) -> anyhow::Result<Self> | Create a streaming 16 kHz / 20 ms SILK v3 encoder at `bit_rate` bits/sec (`5000..=100000`).
 fn wechat_protocol::silk::decode | #[cfg(feature = \"voice-silk\")] fn(input: &[u8]) -> anyhow::Result<alloc::vec::Vec<i16>> | Decode a validated `#!SILK_V3` voice note into mono 16 kHz signed 16-bit PCM using the bundled SILK C decoder. Requires the `voice-silk` feature.
 fn wechat_protocol::silk::encode | #[cfg(feature = \"voice-silk\")] fn(pcm: &[i16]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode mono 16 kHz signed 16-bit PCM into a framed `#!SILK_V3` voice note using the bundled SILK C encoder. Requires the `voice-silk` feature.
 fn wechat_protocol::silk::is_silk | fn(input: &[u8]) -> bool | Returns true when `input` begins with a WeChat SILK v3 header (either with its leading byte prefix or bare `#!SILK_V3`).
@@ -3281,11 +3418,20 @@ impl core::clone::Clone for wechat_protocol::calls::host_transport::CallHostRpcE
 impl core::clone::Clone for wechat_protocol::calls::host_transport::CallHostStage | impl | -
 impl core::clone::Clone for wechat_protocol::calls::incoming::CarrierKind | impl | -
 impl core::clone::Clone for wechat_protocol::calls::incoming::ConferenceJoinContext | impl | -
+impl core::clone::Clone for wechat_protocol::calls::legacy::LegacyAckStatus | impl | -
+impl core::clone::Clone for wechat_protocol::calls::legacy::LegacyAnswerChoice | impl | -
+impl core::clone::Clone for wechat_protocol::calls::legacy::LegacyCallRoute | impl | -
+impl core::clone::Clone for wechat_protocol::calls::legacy::LegacyPeerStatus | impl | -
+impl core::clone::Clone for wechat_protocol::calls::legacy::LegacyRelayData | impl | -
+impl core::clone::Clone for wechat_protocol::calls::legacy::LegacyVoiceInvite | impl | -
+impl core::clone::Clone for wechat_protocol::calls::legacy_media::LegacyAudioCodec | impl | -
+impl core::clone::Clone for wechat_protocol::calls::legacy_media::LegacyEnvelopeKind | impl | -
 impl core::clone::Clone for wechat_protocol::calls::personal::CallMediaMode | impl | -
 impl core::clone::Clone for wechat_protocol::calls::personal::CancelReason | impl | -
 impl core::clone::Clone for wechat_protocol::calls::personal::HostOperation | impl | -
 impl core::clone::Clone for wechat_protocol::calls::personal::RemoteExitReason | impl | -
 impl core::clone::Clone for wechat_protocol::calls::personal::VoiceRoom | impl | -
+impl core::clone::Clone for wechat_protocol::calls::relay::RelayBusinessType | impl | -
 impl core::clone::Clone for wechat_protocol::calls::relay::RelayEpoch | impl | -
 impl core::clone::Clone for wechat_protocol::calls::relay::RelayProgress | impl | -
 impl core::clone::Clone for wechat_protocol::calls::relay::RelayTarget | impl | -
@@ -3510,7 +3656,9 @@ impl core::clone::Clone for wechat_protocol::payments::TransferState | impl | -
 impl core::clone::Clone for wechat_protocol::protobuf::Field | impl | -
 impl core::clone::Clone for wechat_protocol::protobuf::Value | impl | -
 impl core::clone::Clone for wechat_protocol::push::Notification | impl | -
+impl core::clone::Clone for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::clone::Clone for wechat_protocol::quote_send::QuoteReference | impl | -
+impl core::clone::Clone for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
 impl core::clone::Clone for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::clone::Clone for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::clone::Clone for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -3609,11 +3757,20 @@ impl core::cmp::Eq for wechat_protocol::calls::host_policy::CallHostRoute | impl
 impl core::cmp::Eq for wechat_protocol::calls::host_transport::CallHostRpcError | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::host_transport::CallHostStage | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::incoming::CarrierKind | impl | -
+impl core::cmp::Eq for wechat_protocol::calls::legacy::LegacyAckStatus | impl | -
+impl core::cmp::Eq for wechat_protocol::calls::legacy::LegacyAnswerChoice | impl | -
+impl core::cmp::Eq for wechat_protocol::calls::legacy::LegacyCallRoute | impl | -
+impl core::cmp::Eq for wechat_protocol::calls::legacy::LegacyPeerStatus | impl | -
+impl core::cmp::Eq for wechat_protocol::calls::legacy::LegacyVoiceInvite | impl | -
+impl core::cmp::Eq for wechat_protocol::calls::legacy_media::LegacyAudioCodec | impl | -
+impl core::cmp::Eq for wechat_protocol::calls::legacy_media::LegacyAudioPacket | impl<'a> | -
+impl core::cmp::Eq for wechat_protocol::calls::legacy_media::LegacyEnvelopeKind | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::personal::CallMediaMode | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::personal::CancelReason | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::personal::HostOperation | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::personal::RemoteExitReason | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::personal::VoiceRoom | impl | -
+impl core::cmp::Eq for wechat_protocol::calls::relay::RelayBusinessType | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::relay::RelayEpoch | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::relay::RelayProgress | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::relay::RelayTarget | impl | -
@@ -3790,7 +3947,9 @@ impl core::cmp::Eq for wechat_protocol::payments::TransferState | impl | -
 impl core::cmp::Eq for wechat_protocol::protobuf::Field | impl | -
 impl core::cmp::Eq for wechat_protocol::protobuf::Value | impl | -
 impl core::cmp::Eq for wechat_protocol::push::Notification | impl | -
+impl core::cmp::Eq for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::cmp::Eq for wechat_protocol::quote_send::QuoteReference | impl | -
+impl core::cmp::Eq for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -3864,11 +4023,20 @@ impl core::cmp::PartialEq for wechat_protocol::calls::host_policy::CallHostRoute
 impl core::cmp::PartialEq for wechat_protocol::calls::host_transport::CallHostRpcError | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::host_transport::CallHostStage | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::incoming::CarrierKind | impl | -
+impl core::cmp::PartialEq for wechat_protocol::calls::legacy::LegacyAckStatus | impl | -
+impl core::cmp::PartialEq for wechat_protocol::calls::legacy::LegacyAnswerChoice | impl | -
+impl core::cmp::PartialEq for wechat_protocol::calls::legacy::LegacyCallRoute | impl | -
+impl core::cmp::PartialEq for wechat_protocol::calls::legacy::LegacyPeerStatus | impl | -
+impl core::cmp::PartialEq for wechat_protocol::calls::legacy::LegacyVoiceInvite | impl | -
+impl core::cmp::PartialEq for wechat_protocol::calls::legacy_media::LegacyAudioCodec | impl | -
+impl core::cmp::PartialEq for wechat_protocol::calls::legacy_media::LegacyAudioPacket | impl<'a> | -
+impl core::cmp::PartialEq for wechat_protocol::calls::legacy_media::LegacyEnvelopeKind | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::personal::CallMediaMode | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::personal::CancelReason | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::personal::HostOperation | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::personal::RemoteExitReason | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::personal::VoiceRoom | impl | -
+impl core::cmp::PartialEq for wechat_protocol::calls::relay::RelayBusinessType | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::relay::RelayEpoch | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::relay::RelayProgress | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::relay::RelayTarget | impl | -
@@ -4050,7 +4218,9 @@ impl core::cmp::PartialEq for wechat_protocol::payments::TransferState | impl | 
 impl core::cmp::PartialEq for wechat_protocol::protobuf::Field | impl | -
 impl core::cmp::PartialEq for wechat_protocol::protobuf::Value | impl | -
 impl core::cmp::PartialEq for wechat_protocol::push::Notification | impl | -
+impl core::cmp::PartialEq for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::cmp::PartialEq for wechat_protocol::quote_send::QuoteReference | impl | -
+impl core::cmp::PartialEq for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -4241,10 +4411,19 @@ impl core::fmt::Debug for wechat_protocol::calls::host_transport::CallHostRpcErr
 impl core::fmt::Debug for wechat_protocol::calls::host_transport::CallHostStage | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::host_transport::CallLiveSyncInterrupted | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::incoming::CarrierKind | impl | -
+impl core::fmt::Debug for wechat_protocol::calls::legacy::LegacyAckStatus | impl | -
+impl core::fmt::Debug for wechat_protocol::calls::legacy::LegacyAnswerChoice | impl | -
+impl core::fmt::Debug for wechat_protocol::calls::legacy::LegacyCallRoute | impl | -
+impl core::fmt::Debug for wechat_protocol::calls::legacy::LegacyPeerStatus | impl | -
+impl core::fmt::Debug for wechat_protocol::calls::legacy::LegacyVoiceInvite | impl | -
+impl core::fmt::Debug for wechat_protocol::calls::legacy_media::LegacyAudioCodec | impl | -
+impl core::fmt::Debug for wechat_protocol::calls::legacy_media::LegacyAudioPacket | impl<'a> | -
+impl core::fmt::Debug for wechat_protocol::calls::legacy_media::LegacyEnvelopeKind | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::personal::CallMediaMode | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::personal::CancelReason | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::personal::HostOperation | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::personal::RemoteExitReason | impl | -
+impl core::fmt::Debug for wechat_protocol::calls::relay::RelayBusinessType | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::relay::RelayEpoch | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::relay::RelayProgress | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::rudp::RudpAckTracker | impl | -
@@ -4432,7 +4611,9 @@ impl core::fmt::Debug for wechat_protocol::payments::TransferQuery | impl | -
 impl core::fmt::Debug for wechat_protocol::payments::TransferRef | impl | -
 impl core::fmt::Debug for wechat_protocol::payments::TransferState | impl | -
 impl core::fmt::Debug for wechat_protocol::push::Notification | impl | -
+impl core::fmt::Debug for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::fmt::Debug for wechat_protocol::quote_send::QuoteReference | impl | -
+impl core::fmt::Debug for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -4517,6 +4698,7 @@ impl core::hash::Hash for wechat_protocol::favorites::FavoriteTagOperation | imp
 impl core::hash::Hash for wechat_protocol::media_send::MediaGroup | impl | -
 impl core::hash::Hash for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::hash::Hash for wechat_protocol::media_send::MediaSendOptions | impl | -
+impl core::hash::Hash for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::hash::Hash for wechat_protocol::typing::TypingStatus | impl | -
 impl core::marker::Copy for wechat_protocol::AccountInterrupted | impl | -
 impl core::marker::Copy for wechat_protocol::AccountLifecycle | impl | -
@@ -4535,11 +4717,18 @@ impl core::marker::Copy for wechat_protocol::calls::host_policy::CallHostPolicy 
 impl core::marker::Copy for wechat_protocol::calls::host_policy::CallHostRoute | impl | -
 impl core::marker::Copy for wechat_protocol::calls::host_transport::CallHostStage | impl | -
 impl core::marker::Copy for wechat_protocol::calls::incoming::CarrierKind | impl | -
+impl core::marker::Copy for wechat_protocol::calls::legacy::LegacyAckStatus | impl | -
+impl core::marker::Copy for wechat_protocol::calls::legacy::LegacyAnswerChoice | impl | -
+impl core::marker::Copy for wechat_protocol::calls::legacy::LegacyCallRoute | impl | -
+impl core::marker::Copy for wechat_protocol::calls::legacy::LegacyPeerStatus | impl | -
+impl core::marker::Copy for wechat_protocol::calls::legacy_media::LegacyAudioCodec | impl | -
+impl core::marker::Copy for wechat_protocol::calls::legacy_media::LegacyEnvelopeKind | impl | -
 impl core::marker::Copy for wechat_protocol::calls::personal::CallMediaMode | impl | -
 impl core::marker::Copy for wechat_protocol::calls::personal::CancelReason | impl | -
 impl core::marker::Copy for wechat_protocol::calls::personal::HostOperation | impl | -
 impl core::marker::Copy for wechat_protocol::calls::personal::RemoteExitReason | impl | -
 impl core::marker::Copy for wechat_protocol::calls::personal::VoiceRoom | impl | -
+impl core::marker::Copy for wechat_protocol::calls::relay::RelayBusinessType | impl | -
 impl core::marker::Copy for wechat_protocol::calls::relay::RelayEpoch | impl | -
 impl core::marker::Copy for wechat_protocol::calls::relay::RelayProgress | impl | -
 impl core::marker::Copy for wechat_protocol::calls::signaling::CallOperation | impl | -
@@ -4577,8 +4766,6 @@ impl core::marker::Copy for wechat_protocol::media::MediaQuality | impl | -
 impl core::marker::Copy for wechat_protocol::media::SourceEvidence | impl | -
 impl core::marker::Copy for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::marker::Copy for wechat_protocol::media_send::MediaGroup | impl | -
-impl core::marker::Copy for wechat_protocol::media_send::MediaQuote | impl | -
-impl core::marker::Copy for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::marker::Copy for wechat_protocol::moments::CommentKind | impl | -
 impl core::marker::Copy for wechat_protocol::moments::ObjectOp | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsActionKind | impl | -
@@ -4607,6 +4794,8 @@ impl core::marker::Copy for wechat_protocol::transport::TransportError | impl | 
 impl core::marker::Copy for wechat_protocol::typing::TypingStatus | impl | -
 impl core::marker::Copy for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
 impl core::marker::Copy for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
+impl core::marker::Send for wechat_protocol::silk::SilkFrameDecoder | impl | -
+impl core::marker::Send for wechat_protocol::silk::SilkFrameEncoder | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::AccountIdentity | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::AccountInterrupted | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::AccountLifecycle | impl | -
@@ -4644,11 +4833,20 @@ impl core::marker::StructuralPartialEq for wechat_protocol::calls::host_policy::
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::host_transport::CallHostRpcError | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::host_transport::CallHostStage | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::incoming::CarrierKind | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::calls::legacy::LegacyAckStatus | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::calls::legacy::LegacyAnswerChoice | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::calls::legacy::LegacyCallRoute | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::calls::legacy::LegacyPeerStatus | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::calls::legacy::LegacyVoiceInvite | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::calls::legacy_media::LegacyAudioCodec | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::calls::legacy_media::LegacyAudioPacket | impl<'a> | -
+impl core::marker::StructuralPartialEq for wechat_protocol::calls::legacy_media::LegacyEnvelopeKind | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::personal::CallMediaMode | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::personal::CancelReason | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::personal::HostOperation | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::personal::RemoteExitReason | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::personal::VoiceRoom | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::calls::relay::RelayBusinessType | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::relay::RelayEpoch | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::relay::RelayProgress | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::relay::RelayTarget | impl | -
@@ -4830,7 +5028,9 @@ impl core::marker::StructuralPartialEq for wechat_protocol::payments::TransferSt
 impl core::marker::StructuralPartialEq for wechat_protocol::protobuf::Field | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::protobuf::Value | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::push::Notification | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::quote_send::QuoteReference | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -4884,6 +5084,8 @@ impl core::ops::drop::Drop for wechat_protocol::media::PreparedUpload | impl | -
 impl core::ops::drop::Drop for wechat_protocol::media::TpMediaDescriptor | impl | -
 impl core::ops::drop::Drop for wechat_protocol::media::VoiceCdnDescriptor | impl | -
 impl core::ops::drop::Drop for wechat_protocol::mmtls::ShortSession | impl | -
+impl core::ops::drop::Drop for wechat_protocol::silk::SilkFrameDecoder | impl | -
+impl core::ops::drop::Drop for wechat_protocol::silk::SilkFrameEncoder | impl | -
 impl core::str::traits::FromStr for wechat_protocol::StickerId | impl | -
 impl core::str::traits::FromStr for wechat_protocol::StickerPackId | impl | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::AcceptContactRequest | impl<'de> | -
@@ -5035,6 +5237,7 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::own_profile::OwnQrCod
 impl serde_core::de::Deserialize<'de> for wechat_protocol::own_profile::UploadedAvatar | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::payments::TransferAction | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::payments::TransferRef | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::quote_send::PartialQuoteText | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::quote_send::QuoteReference | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::HongBaoResult | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacketBase | impl<'de> | -
@@ -5223,6 +5426,7 @@ impl serde_core::ser::Serialize for wechat_protocol::own_profile::OwnQrCodeStyle
 impl serde_core::ser::Serialize for wechat_protocol::own_profile::UploadedAvatar | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::payments::TransferAction | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::payments::TransferRef | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::quote_send::QuoteReference | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::red_packets::HongBaoResult | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketBase | impl | -
@@ -5278,6 +5482,8 @@ mod wechat_protocol::calls::conference | - | Voice conference creation and addit
 mod wechat_protocol::calls::host_policy | - | Inspect the active authentication response before selecting a call host RPC. A selected Ax route must not silently fall back to ordinary host packing. This module selects no keys, prepares no request and performs no transport.
 mod wechat_protocol::calls::host_transport | - | Call-specific ordinary reply policy and non-sensitive transport diagnostics. A verified host transport may return either owned ordinary key mode. This does not change request selection or authorize Ax/app/media key substitution.
 mod wechat_protocol::calls::incoming | - | Offline incoming call carriers and conference notification envelopes.
+mod wechat_protocol::calls::legacy | - | Legacy VoIP (`<voipinvitemsg>`) signaling codecs and XML invitation parsing. Offline codecs for legacy VoIP (`<voipinvitemsg>`) invitations and MMTLS signaling CGIs (`voipack`, `voipanswer`, `voipsync`, `voipheartbeat`, `voipshutdown`).
+mod wechat_protocol::calls::legacy_media | - | Legacy VoIP relay media packet (`0x97`/`0x75`/`0xd7`/XOR) and audio framing. Legacy VoIP relay data packet codecs (`0x97`/`0x75` ChaCha20-Poly1305 and legacy `0x76`/`0xd7` RC4-subheader + strided-XOR packets) plus legacy compressed-RTP audio framing (`0x85`/`0x95`/`0x87`/`0x97`, Opus `0x74` and SILK `0x77`/`0x7a`).
 mod wechat_protocol::calls::personal | - | Personal-call request codecs. Preparation performs no transport or account I/O.
 mod wechat_protocol::calls::relay | - | Selected IPv4/IPv6 relay setup: initial check-in, at most one learned continuation (or direct 1-RTT merged check-in) and explicit Ready. CRC/TEA structural checks are not media AEAD. The host owns sockets, current account/key generations, time and randomness.
 mod wechat_protocol::calls::rudp | - | In-band reliable `0x50` messages and their acknowledgements. In-band reliable messages on Live96 packed kind `0x50` (relay command `0xd9`).
@@ -5410,6 +5616,16 @@ struct wechat_protocol::calls::incoming::ConferenceJoinContext | struct { public
 struct wechat_protocol::calls::incoming::ConferenceNotification | struct { public fields } | Conference envelope. Unsupported kinds remain readable as raw numbers and bytes; [`Self::payload`] refuses to invent a supported control for them.
 struct wechat_protocol::calls::incoming::InviteNotification | struct { public fields } | Presence and full integer widths are preserved. This is not an admitted invitation: missing identities, unknown enums and peer/account bindings require independent validation before a controller can ring.
 struct wechat_protocol::calls::incoming::NotificationCarrier | struct { private fields } | Opaque outer fields survive without assigning semantics to unnamed slots. These fields and the forwarded bytes can contain private call information; none of the data-bearing notification types implement `Debug`.
+struct wechat_protocol::calls::legacy::LegacyAckResponse | #[non_exhaustive] struct { public fields } | Decoded `voipack` (CGI `305`) response.
+struct wechat_protocol::calls::legacy::LegacyAnswerResponse | #[non_exhaustive] struct { public fields } | Decoded `voipanswer` (CGI `172`) response.
+struct wechat_protocol::calls::legacy::LegacyHeartBeatResponse | #[non_exhaustive] struct { public fields } | Decoded `voipheartbeat` (CGI `178`) response.
+struct wechat_protocol::calls::legacy::LegacyRelayData | #[non_exhaustive] struct { public fields } | Relay and encryption parameters extracted from `VoipMultiRelayData`.
+struct wechat_protocol::calls::legacy::LegacyShutDownResponse | #[non_exhaustive] struct { public fields } | Decoded `voipshutdown` (CGI `173`) response.
+struct wechat_protocol::calls::legacy::LegacySyncResponse | #[non_exhaustive] struct { public fields } | Decoded `voipsync` (CGI `174`) response.
+struct wechat_protocol::calls::legacy::LegacyVoiceInvite | #[non_exhaustive] struct { public fields } | Decoded `<voipinvitemsg>` payload carried inside an `AddMsg` with `message_type == VOIP_INVITE_MESSAGE_TYPE`.
+struct wechat_protocol::calls::legacy_media::LegacyAudioPacket | #[non_exhaustive] struct<'a> { public fields } | Parsed legacy voice audio payload carrying one or more codec frames.
+struct wechat_protocol::calls::legacy_media::LegacyRelayCipher | struct { private fields } | Stateful packet sealer/opener for one legacy VoIP relay connection.
+struct wechat_protocol::calls::legacy_media::OpenedLegacyPacket | #[non_exhaustive] struct { private fields } | Decrypted payload opened from a legacy `0x97`, `0x75`, `0xd7`, or `0x76` relay datagram. Plaintext contents intentionally have no `Debug` representation.
 struct wechat_protocol::calls::personal::HostRequest | struct { private fields } | Encoded inner host operation. It does not imply authorization to dispatch. Bodies may contain private identities and are deliberately not Debug.
 struct wechat_protocol::calls::personal::InviteResponse | struct { public fields } | Raw caller response, distinct from the callee Join response. Decode after host CommonResponse authentication and success; it does not install a room. Secret room values and original fields deliberately have no Debug output.
 struct wechat_protocol::calls::personal::JoinClientResponse | struct { public fields } | Caller client context retains original Strategy separately from later current capability/AV snapshots. Retry seconds are not IM mode or a sync deadline.
@@ -5616,7 +5832,9 @@ struct wechat_protocol::payments::TransferQuery | struct { public fields } | Rep
 struct wechat_protocol::payments::TransferRef | struct { public fields } | A received transfer, as its message's `<wcpayinfo>` names it.
 struct wechat_protocol::protobuf::Field | struct { public fields } | MISSING DOC
 struct wechat_protocol::push::Notification | struct { public fields } | MISSING DOC
+struct wechat_protocol::quote_send::PartialQuoteText | struct { public fields } | Verified partial-text selection metadata carried inside `<refermsg><partialtext>`.
 struct wechat_protocol::quote_send::QuoteReference | struct { public fields } | A reference to the immediate selected message. App messages retain raw type 49 here; their application subtype belongs in their serialized content.
+struct wechat_protocol::quote_send::ResolvedPartialQuote | struct<'a> { public fields } | Verified excerpt resolved from a [`PartialQuoteText`] against the quoted message's full text.
 struct wechat_protocol::read_control::RemoteMomentFeedRead | struct { public fields } | Cross-device Moments feed read notification (`AddMsg` type 51, opcode 9, function `MomentsTimelineStatus`).
 struct wechat_protocol::read_control::RemoteMomentNoticesRead | struct { public fields } | Cross-device Moments notice read notification (`AddMsg` type 51, opcode 7, function `MomentsUnreadMsgStatus`).
 struct wechat_protocol::read_control::RemoteThreadRead | struct { public fields } | A conversation another device of this account marked read.
@@ -5634,6 +5852,8 @@ struct wechat_protocol::red_packets::RedPacketOpenRequest | struct { public fiel
 struct wechat_protocol::red_packets::RedPacketRealNameInfo | struct { public fields } | Real-name verification guidance returned by `openwxhb` (`real_name_info`).
 struct wechat_protocol::red_packets::RedPacketReceiveReply | struct { public fields } | Reply to `receivewxhb` (CGI 1581).
 struct wechat_protocol::red_packets::RedPacketRef | struct { public fields } | An eligible ordinary red packet, as its `49/2001` (`sceneid=1002`) message names it in `<wcpayinfo><nativeurl>`.
+struct wechat_protocol::silk::SilkFrameDecoder | #[cfg(feature = \"voice-silk\")] struct { private fields } | Streaming 16 kHz / 20 ms SILK v3 frame decoder for real-time voice calls. Requires the `voice-silk` feature.
+struct wechat_protocol::silk::SilkFrameEncoder | #[cfg(feature = \"voice-silk\")] struct { private fields } | Streaming 16 kHz / 20 ms (320-sample) SILK v3 frame encoder for real-time voice calls. Requires the `voice-silk` feature.
 struct wechat_protocol::sticker_packs::StickerPackCaption | struct { public fields } | Localized captions supplied for one pack item.
 struct wechat_protocol::sticker_packs::StickerPackCaptions | struct { public fields } | Caption response retained separately from pack content readiness.
 struct wechat_protocol::sticker_packs::StickerPackDetail | struct { public fields } | Pack detail, independent of account membership and downloaded content.
@@ -5783,6 +6003,32 @@ variant wechat_protocol::calls::incoming::CarrierKind::Cancel | - | MISSING DOC
 variant wechat_protocol::calls::incoming::CarrierKind::Invite | - | MISSING DOC
 variant wechat_protocol::calls::incoming::NotificationPayload::Cancel | (wechat_protocol::calls::incoming::CancelNotification) | MISSING DOC
 variant wechat_protocol::calls::incoming::NotificationPayload::Invite | (wechat_protocol::calls::incoming::InviteNotification) | MISSING DOC
+variant wechat_protocol::calls::legacy::LegacyAckStatus::Busy | = 2 | Callee is busy on another call.
+variant wechat_protocol::calls::legacy::LegacyAckStatus::Ringing | = 1 | Callee is ringing and prepared to receive relay pre-connect data.
+variant wechat_protocol::calls::legacy::LegacyAnswerChoice::Accept | = 1 | Accept the incoming legacy call.
+variant wechat_protocol::calls::legacy::LegacyAnswerChoice::Reject | = 2 | Reject the incoming legacy call.
+variant wechat_protocol::calls::legacy::LegacyCallRoute::VoipAck | - | Legacy VoIP callee ringing acknowledgement (`voipack`, CGI `305`).
+variant wechat_protocol::calls::legacy::LegacyCallRoute::VoipAnswer | - | Legacy VoIP callee accept/reject (`voipanswer`, CGI `172`).
+variant wechat_protocol::calls::legacy::LegacyCallRoute::VoipHeartBeat | - | Legacy VoIP active-call heartbeat (`voipheartbeat`, CGI `178`).
+variant wechat_protocol::calls::legacy::LegacyCallRoute::VoipShutDown | - | Legacy VoIP session shutdown (`voipshutdown`, CGI `173`).
+variant wechat_protocol::calls::legacy::LegacyCallRoute::VoipSync | - | Legacy VoIP signaling state sync (`voipsync`, CGI `174`).
+variant wechat_protocol::calls::legacy::LegacyPeerStatus::Accept | - | Peer accepted the call (`1`).
+variant wechat_protocol::calls::legacy::LegacyPeerStatus::AckBusy | - | Peer acknowledged ringing as busy (`8`).
+variant wechat_protocol::calls::legacy::LegacyPeerStatus::Acked | - | Peer acknowledged ringing (`6`).
+variant wechat_protocol::calls::legacy::LegacyPeerStatus::Cancel | - | Peer cancelled or ignored the call (`3`).
+variant wechat_protocol::calls::legacy::LegacyPeerStatus::Other | (u32) | Unclassified status code preserved verbatim.
+variant wechat_protocol::calls::legacy::LegacyPeerStatus::Reject | - | Peer rejected the call (`2`).
+variant wechat_protocol::calls::legacy::LegacyPeerStatus::ShutDown | - | Peer shut down / hung up the call (`4`).
+variant wechat_protocol::calls::legacy::LegacySyncCommand::ClientStatus | (alloc::vec::Vec<u8>) | Client status update (`cmd_id == 3`).
+variant wechat_protocol::calls::legacy::LegacySyncCommand::Other | (u32) | Unhandled sync command identifier.
+variant wechat_protocol::calls::legacy::LegacySyncCommand::OtherRelay | { public fields } | Peer identity / capability / other relay blob (`cmd_id == 2`, `relay_type != 5`).
+variant wechat_protocol::calls::legacy::LegacySyncCommand::RelayData | (alloc::boxed::Box<wechat_protocol::calls::legacy::relay_data::LegacyRelayData>) | Relay configuration update (`cmd_id == 2`, `relay_type == 5`).
+variant wechat_protocol::calls::legacy::LegacySyncCommand::Status | { public fields } | Peer status update (`cmd_id == 1`).
+variant wechat_protocol::calls::legacy_media::LegacyAudioCodec::Opus | - | Wideband Opus (`16 kHz / 20 ms`, payload type `0x74`).
+variant wechat_protocol::calls::legacy_media::LegacyAudioCodec::Silk | - | Wideband SILK v3 (`16 kHz / 20 ms`, payload type `0x77` / `0x7a`).
+variant wechat_protocol::calls::legacy_media::LegacyEnvelopeKind::LegacyXor | - | Legacy 32-bit/64-bit relay data packet with RC4 subheader and 30/16 strided XOR (`encrypt_strategy == 0` / `< 5`).
+variant wechat_protocol::calls::legacy_media::LegacyEnvelopeKind::V75 | - | Magic `0x75`, 15-byte big-endian header (`encrypt_strategy == 5`).
+variant wechat_protocol::calls::legacy_media::LegacyEnvelopeKind::V97 | - | Magic `0x97`, 17-byte big-endian header (`encrypt_strategy == 6`).
 variant wechat_protocol::calls::personal::CallMediaMode::Video | { public fields } | Video-capable room (`room_type = 1`, `av_status = 3` with camera enabled or `1` with camera muted).
 variant wechat_protocol::calls::personal::CallMediaMode::Voice | - | Voice-only room (`room_type = 2`, `av_status = 1`).
 variant wechat_protocol::calls::personal::CancelReason::Local | - | MISSING DOC
@@ -5797,6 +6043,8 @@ variant wechat_protocol::calls::personal::HostOperation::RingingAck | - | MISSIN
 variant wechat_protocol::calls::personal::RemoteExitReason::LastPeerLeft | - | MISSING DOC
 variant wechat_protocol::calls::personal::RemoteExitReason::PeerBusy | - | MISSING DOC
 variant wechat_protocol::calls::personal::RemoteExitReason::PeerRejected | - | MISSING DOC
+variant wechat_protocol::calls::relay::RelayBusinessType::ILink | - | iLink personal/group relay check-in (`business_type = 10`).
+variant wechat_protocol::calls::relay::RelayBusinessType::LegacyVoip | - | Legacy 1:1 VoIP relay check-in (`business_type = 0`).
 variant wechat_protocol::calls::relay::RelayProgress::DuplicateCheckin | - | MISSING DOC
 variant wechat_protocol::calls::relay::RelayProgress::FirstCheckin | - | MISSING DOC
 variant wechat_protocol::calls::relay::RelayProgress::Opaque | - | MISSING DOC

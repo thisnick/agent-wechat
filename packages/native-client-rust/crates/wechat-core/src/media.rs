@@ -1303,9 +1303,12 @@ impl Core {
         }
         let media_quote = match (pre_resolved_quote, request.quote.as_ref()) {
             (Some(quote), _) => Some(quote),
-            (None, Some(reference)) => {
-                Some(self.resolve_media_quote(account, &request.thread_id, reference)?)
-            }
+            (None, Some(reference)) => Some(self.resolve_media_quote(
+                account,
+                &request.thread_id,
+                reference,
+                request.kind != MediaKind::Voice,
+            )?),
             (None, None) => None,
         };
         let id = format!("job_{}", uuid::Uuid::new_v4());

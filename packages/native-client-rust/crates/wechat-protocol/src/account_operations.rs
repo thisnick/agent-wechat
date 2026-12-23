@@ -1211,7 +1211,7 @@ impl NativeClient {
     {
         self.call_rpc_async(
             self.transport.clone(),
-            route,
+            (route.command(), route.path()),
             request,
             self.options.timeout,
             before_submit,
@@ -1374,9 +1374,10 @@ impl NativeClient {
             !wait_timeout.is_zero() && wait_timeout <= Duration::from_secs(120),
             "Invalid call poll wait timeout"
         );
+        let live = crate::calls::host_policy::CallHostRoute::LiveSync;
         self.call_rpc_async(
             self.transport.clone(),
-            crate::calls::host_policy::CallHostRoute::LiveSync,
+            (live.command(), live.path()),
             request,
             wait_timeout,
             before_submit,
@@ -1387,10 +1388,10 @@ impl NativeClient {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn call_rpc_async<F, O, C>(
+    pub(super) async fn call_rpc_async<F, O, C>(
         &self,
         transport: crate::transport::ProtocolTransport,
-        route: crate::calls::host_policy::CallHostRoute,
+        (command, path): (u16, &'static str),
         request: Vec<u8>,
         exchange_timeout: Duration,
         before_submit: F,
@@ -1402,19 +1403,17 @@ impl NativeClient {
         O: Fn(&[u8]) -> Result<()> + MaybeSend + MaybeSync + 'static,
         C: Future<Output = ()> + MaybeSend + 'static,
     {
-        use crate::calls::{
-            host_policy::{selected_policy, CallHostPolicy},
-            host_transport::{CallHostRpcError, CallHostStage},
-        };
+        use crate::calls::host_policy::{selected_policy, CallHostPolicy};
+        use crate::calls::host_transport::{CallHostRpcError, CallHostStage};
         let options = self.options.clone();
         let runner = transport.clone();
         self.run_account_exchange(&runner, move |mut parts| async move {
             let request = Zeroizing::new(request);
             let result = async {
                 let state = &mut parts.state;
-                crate::mmtls::validate_short_route(route.path())
+                crate::mmtls::validate_short_route(path)
                     .map_err(|error| CallHostRpcError::from_cause(CallHostStage::Route, &error))?;
-                let policy = selected_policy(&state.auth_snapshot, route.command())
+                let policy = selected_policy(&state.auth_snapshot, command)
                     .map_err(|_| CallHostRpcError::new(CallHostStage::Route, "policy", None))?;
                 if policy != CallHostPolicy::Ordinary {
                     return Err(CallHostRpcError::new(
@@ -1433,7 +1432,7 @@ impl NativeClient {
                 .await
                 .map_err(|error| CallHostRpcError::from_cause(CallHostStage::Handshake, &error))?;
                 let packet =
-                    crate::business::AuthenticatedPacket::prepare(state, route.command(), &request)
+                    crate::business::AuthenticatedPacket::prepare(state, command, &request)
                         .map_err(|error| {
                             CallHostRpcError::from_cause(CallHostStage::Prepare, &error)
                         })?;
@@ -1452,7 +1451,7 @@ impl NativeClient {
                 let exchange_future = crate::mmtls::short_exchange_async(
                     &short,
                     &state.short_host,
-                    route.path(),
+                    path,
                     &packet.packet,
                     exchange_timeout,
                     &*transport.http,
@@ -1472,11 +1471,8 @@ impl NativeClient {
                         CallHostRpcError::from_cause(CallHostStage::Exchange, &error).into()
                     }
                 })?;
-                let (plain, cookie) = crate::calls::host_transport::decode_verified_reply(
-                    state,
-                    route.command(),
-                    &reply,
-                )?;
+                let (plain, cookie) =
+                    crate::calls::host_transport::decode_verified_reply(state, command, &reply)?;
                 retain_reply(&plain)?;
                 if !cookie.is_empty() {
                     state.cookie = cookie;

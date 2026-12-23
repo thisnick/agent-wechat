@@ -228,7 +228,7 @@ impl Core {
                     group: None,
                     // If audio longer than 60 seconds is split into several voice notes,
                     // only the first note carries the reply reference.
-                    quote: (index == 0).then_some(plan.media_quote).flatten(),
+                    quote: (index == 0).then(|| plan.media_quote.clone()).flatten(),
                 },
             );
             let receipt = match result {
@@ -665,7 +665,7 @@ impl Core {
                 created_at: plan.created_at,
                 body,
                 group: plan.media_group,
-                quote: plan.media_quote,
+                quote: plan.media_quote.clone(),
             },
         );
         match result {

@@ -45,7 +45,6 @@ export async function nativeLoginStart(
       allowQr: true,
       forceQr: options.force === true,
       timeoutSeconds: Math.max(10, Math.min(900, Math.ceil((options.timeoutMs ?? 300000) / 1000))),
-      computerName: "agent-wechat",
     },
     randomUUID(),
   );

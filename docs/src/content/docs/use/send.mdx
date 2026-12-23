@@ -90,6 +90,13 @@ The token needs `send` scope, and no `Idempotency-Key` is needed. Refresh every 
 
    Stickers take the same flags on `wx stickers send`. When sending several photos or videos together, or when audio longer than 60 seconds is split into multiple voice notes, only the first item carries the reply.
 
+   To quote a specific part of a text message, add `--quote-text` (and 1-based `--quote-occurrence` if the phrase appears more than once). Partial-text quotes work on `--text`, `--image`, `--video`, multi-item photo/video sends, and `wx stickers send` (not `--voice`):
+
+   ```bash
+   wx messages send CHAT_ID --text "5pm works!" \
+     --quote-message-id MESSAGE_ID --quote-text "Tuesday at 5pm" --detach
+   ```
+
 </TabItem>
 <TabItem label="HTTP API">
 
@@ -105,8 +112,12 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 
 The token needs `read` and `send` scope. Files and other send kinds cannot carry `quote` (they fail with `unsupported_quote_send_kind`). In a `media_batch`, or when audio longer than 60 seconds is split into multiple voice notes, only the first item carries the reply.
 
+To quote a specific substring of a text message on `text`, `image`, `video`, `media_batch`, or `sticker` sends (not `voice`), add `"partial": {"text": "..."}` (plus 0-based `"occurrence"` when the substring appears more than once) inside `quote`.
+
 </TabItem>
 </Tabs>
+
+In the desktop or web app, highlight text inside a message and click the floating **Quote** button to quote just that excerpt.
 
 The original has to be saved in the same chat. Missing, recalled or mismatched originals are rejected. For text replies, these original kinds can be quoted (photo, video, voice and sticker replies can target any saved non-system message in the chat):
 
@@ -463,6 +474,7 @@ Visibility is `everyone` (the default), `only_me`, `visible_to` or `hidden_from`
 - **Music, Ting, Mini Program and Channels long-video cards can't be posted.** The official desktop client can't publish them either; it only shows them.
 - **A cover address with a port, a sign-in part or a private IP address is refused right away** (`invalid_moment_cover_url`). A cover that can't be downloaded, including one whose host name leads to a private address, fails the post before anything is sent (`moment_cover_unavailable`).
 - **A deleted post drops out of your feed and album.** Read by its ID within 30 days, it comes back marked `deleted: true`, with only its ID, author and time once the profile no longer holds it; its photos and video aren't served.
+- **Follow the event stream for your own posts.** When a post published through this daemon is accepted, the [event stream](/use/read/#follow-new-messages) emits `moment.published` once per post ID with `origin: "local"` and `operationId` (instead of `moment_feed.updated`, which covers unread friend posts only). Self-authored posts first observed through Moments sync emit `moment.published` with `origin: "remote"` and no `operationId` (usually posts from another device, though a post sent through this daemon can occasionally arrive this way after an early sync echo or a lost reply). Events for posts made on your phone haven't been confirmed with a live account yet.
 </Aside>
 
 ## React to Moments

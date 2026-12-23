@@ -659,6 +659,8 @@ pub async fn send(
         text,
         quote_message_id,
         quote_server_id,
+        None,
+        None,
         mention,
         mention_all,
         image,
@@ -688,6 +690,8 @@ pub async fn send_with_replay_status(
     text: Option<String>,
     quote_message_id: Option<String>,
     quote_server_id: Option<String>,
+    quote_text: Option<String>,
+    quote_occurrence: Option<u32>,
     mention: Vec<String>,
     mention_all: bool,
     image: Option<PathBuf>,
@@ -714,9 +718,21 @@ pub async fn send_with_replay_status(
     } else {
         None
     };
-    let quote = parse_quote_reference(quote_message_id, quote_server_id)?;
+    let quote = parse_quote_reference_with_partial(
+        quote_message_id,
+        quote_server_id,
+        quote_text,
+        quote_occurrence,
+    )?;
     if quote.is_some() && text.is_none() && image.is_none() && video.is_none() && voice.is_none() {
         bail!("quote requires --text, --image, --video or --voice");
+    }
+    if quote
+        .as_ref()
+        .is_some_and(|reference| reference.partial.is_some())
+        && voice.is_some()
+    {
+        bail!("--quote-text is not supported with --voice");
     }
     let inputs = [
         image.map(|p| ("image", p)),
@@ -794,7 +810,7 @@ pub async fn send_with_replay_status(
 
 mod submission;
 use submission::submit_payload;
-pub(crate) use submission::{parse_quote_reference, receipt};
+pub(crate) use submission::{parse_quote_reference_with_partial, receipt};
 /// Read a file to send as `kind`, with its file name, within the daemon's limit for that kind.
 pub(crate) fn read_send_source(kind: &str, path: &std::path::Path) -> Result<(Vec<u8>, String)> {
     let max_source_bytes = send_kind_source_limit(kind)?;

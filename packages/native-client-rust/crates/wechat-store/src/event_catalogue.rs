@@ -110,11 +110,15 @@ event_kinds! {
     MomentNoticeRemoved = "moment_notice.removed", Consumer;
     /// Moments notices were marked read, here or on another device.
     MomentNoticeRead = "moment_notice.read", Consumer;
-    /// A newer friend Moments post was observed in Moments sync; multiple
-    /// posts between syncs coalesce to only the latest post.
+    /// A newer unread friend Moments post was observed in Moments sync;
+    /// multiple friend posts between syncs coalesce to only the latest post.
+    /// Self-authored posts emit `moment.published` instead.
     MomentFeedUpdated = "moment_feed.updated", Consumer;
     /// The Moments feed indicator was marked read, here or on another device.
     MomentFeedRead = "moment_feed.read", Consumer;
+    /// This account published a Moments post, observed locally from this
+    /// daemon's publish reply or via Moments sync.
+    MomentPublished = "moment.published", Consumer;
     /// The persistent connection to WeChat connected or is reconnecting.
     AccountPush = "account.push", Diagnostic;
     /// Sync commands could not be projected into the profile.

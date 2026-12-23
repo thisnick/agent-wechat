@@ -21,12 +21,12 @@ import { DesktopWelcome } from "./desktop-ui.tsx";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { NativeApiError, type NativeMessage } from "@agent-wechat/shared";
+import { NativeApiError, type QuoteSendReference } from "@agent-wechat/shared";
 import { bootstrap, type Connection } from "./connection.ts";
 import { readableError, type Account } from "./session.ts";
 import { ErrorNotice, Icon, Welcome } from "./ui.tsx";
 import { useContactCardDrafts, useStickerDrafts } from "./composer-drafts.ts";
-import { canQuoteMediaCapability, canQuoteTextCapability } from "./composer-reply.ts";
+import { canQuoteMediaCapability, canQuotePartialTextCapability, canQuoteTextCapability } from "./composer-reply.ts";
 import { useComposerSend } from "./composer-send.ts";
 import { ShareContactCardDialog } from "./contact-cards.tsx";
 import type { ShareCardAttempt, ShareCardTarget } from "./contact-card-helpers.ts";
@@ -39,6 +39,7 @@ import { router, useHash, useRoute } from "./router.ts";
 import { formatRoute, isChatsRoute, isViewRoute, parseRoute, type ChatsRoute, type Route, type ViewRoute } from "./routes.ts";
 import { conversationAvailable } from "./route-targets.ts";
 import { canReply } from "./reply.ts";
+import { buildQuoteSendReference, resolveRestoredPartialSelection, type ReplyDraft } from "./selection-quote.ts";
 import { DownloadMessagesDialog } from "./download-messages.tsx";
 import { ForwardMessagesDialog } from "./forward-messages.tsx";
 import { useMessageSelection } from "./message-selection.ts";
@@ -714,10 +715,10 @@ function Chats({
   const [mentionDrafts, setMentionDrafts] = useState<Record<string, MentionToken[]>>({});
   const [mentionProblems, setMentionProblems] = useState<Record<string, boolean>>({});
   const [mentionOpen, setMentionOpen] = useState(0);
-  const [replyDrafts, setReplyDrafts] = useState<Record<string, NativeMessage>>({});
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, ReplyDraft>>({});
   const [draftReady, setDraftReady] = useState("");
   const [quoteRestoring, setQuoteRestoring] = useState(false);
-  const pendingQuote = useRef<{ messageId: string; serverId: string } | undefined>(undefined);
+  const pendingQuote = useRef<QuoteSendReference | undefined>(undefined);
 
   const messageInput = useRef<HTMLTextAreaElement>(null);
   const composerInput = useRef<HTMLDivElement>(null);
@@ -786,7 +787,7 @@ function Chats({
       thread = state.selected;
     const saved = connection.cache.readState<{
       text: string;
-      quote?: { messageId: string; serverId: string };
+      quote?: QuoteSendReference;
       mentionTokens?: MentionToken[];
     }>(account, thread, "drafts");
     let cancelled = false;
@@ -799,18 +800,19 @@ function Chats({
       delete next[draftKey];
       return next;
     });
-    pendingQuote.current = saved?.quote;
-    setQuoteRestoring(!!saved?.quote);
+    const restorableQuote = saved?.quote?.messageId && saved.quote.serverId ? saved.quote : undefined;
+    pendingQuote.current = restorableQuote;
+    setQuoteRestoring(!!restorableQuote);
     setDrafts((values) => ({
       ...values,
       [draftKey]: typeof saved?.text === "string" ? saved.text : (values[draftKey] ?? ""),
     }));
     setDraftReady(draftKey);
-    if (saved?.quote) {
-      const quote = saved.quote;
+    if (restorableQuote) {
+      const quote = restorableQuote;
       let resolved = false;
       const existing = state.messages.find((message) => message.id === quote.messageId);
-      void (existing ? Promise.resolve(existing) : session.client.message(account, quote.messageId))
+      void (existing ? Promise.resolve(existing) : session.client.message(account, quote.messageId!))
         .then((message) => {
           if (
             !cancelled &&
@@ -820,8 +822,10 @@ function Chats({
             message.serverId === quote.serverId &&
             canReply(message)
           ) {
+            const partial = resolveRestoredPartialSelection(message, quote.partial);
+            if (quote.partial && !partial) return;
             resolved = true;
-            setReplyDrafts((values) => ({ ...values, [draftKey]: message }));
+            setReplyDrafts((values) => ({ ...values, [draftKey]: { message, ...(partial ? { partial } : {}) } }));
           }
         })
         .catch(() => {})
@@ -837,14 +841,22 @@ function Chats({
     };
   }, [state.account, state.selected, connection]);
   const savedReply = replyDrafts[draftKey];
-  const reply = savedReply && (state.messages.find((message) => message.id === savedReply.id) ?? savedReply);
+  const liveReplyMessage = savedReply && (state.messages.find((message) => message.id === savedReply.message.id) ?? savedReply.message);
+  const reply: ReplyDraft | undefined =
+    savedReply && liveReplyMessage ? { message: liveReplyMessage, ...(savedReply.partial ? { partial: savedReply.partial } : {}) } : undefined;
   const canQuoteText = canQuoteTextCapability(state.capabilities);
   const canQuoteMedia = canQuoteMediaCapability(state.capabilities);
-  const replyInvalid = !!reply && (!canReply(reply) || reply.serverId !== savedReply?.serverId || (!canQuoteText && !canQuoteMedia));
+  const canQuotePartialText = canQuotePartialTextCapability(state.capabilities);
+  const replyInvalid =
+    !!reply &&
+    (!canReply(reply.message) ||
+      reply.message.serverId !== savedReply?.message.serverId ||
+      (!canQuoteText && !canQuoteMedia) ||
+      (!!reply.partial && !canQuotePartialText));
   useEffect(() => {
     if (draftReady !== draftKey || !state.account || !state.selected) return;
     if (mentionProblems[draftKey]) return;
-    const quote = savedReply?.serverId ? { messageId: savedReply.id, serverId: savedReply.serverId } : pendingQuote.current;
+    const quote = savedReply ? buildQuoteSendReference(savedReply) : pendingQuote.current;
     connection.cache.writeState(
       state.account,
       state.selected,

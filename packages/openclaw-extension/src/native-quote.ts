@@ -8,7 +8,22 @@ const MEDIA_REPLY_TYPES: ReadonlySet<number> = new Set([
   WECHAT_MESSAGE_TYPE.VIDEO,
   WECHAT_MESSAGE_TYPE.STICKER,
 ]);
-const MEDIA_REPLY_FIELDS: ReadonlySet<string> = new Set(["serverId", "type", "state", "senderId", "direction"]);
+const MEDIA_REPLY_FIELDS: ReadonlySet<string> = new Set(["serverId", "type", "state", "senderId", "direction", "partial"]);
+
+function formatPartialQuoteExcerpt(partial: Quote["partial"]): string | undefined {
+  if (
+    !partial ||
+    typeof partial !== "object" ||
+    typeof partial.text !== "string" ||
+    !partial.text ||
+    partial.text.length > 16384 ||
+    typeof partial.truncatedBefore !== "boolean" ||
+    typeof partial.truncatedAfter !== "boolean"
+  ) {
+    return undefined;
+  }
+  return `${partial.truncatedBefore ? "…" : ""}${partial.text}${partial.truncatedAfter ? "…" : ""}`;
+}
 
 /**
  * A photo, voice note, video or sticker sent as a reply. WeChat carries only the original's server ID and
@@ -26,18 +41,24 @@ export function isMediaReplyReference(message: Pick<NativeMessage, "type" | "quo
   );
 }
 
-/**
- * The daemon looks the attribution up when the message is read, so it can disappear later, for
- * example when the original is deleted locally. Only that loss is accepted on a re-read; a
- * changed target or a quote with content still holds the input.
- */
-export function lostMediaReplyAttribution(stored: NativeMessage, current: NativeMessage): boolean {
-  return current.type === stored.type && current.quote == null && isMediaReplyReference(stored);
+/** True when a compact media reply carries a verified partial-text excerpt of the original. */
+export function hasMediaReplyPartial(message: Pick<NativeMessage, "type" | "quote">): boolean {
+  return isMediaReplyReference(message) && message.quote?.partial != null;
 }
 
-/** Server ID of the quoted message whose content this message carries; none for a media reply. */
+/**
+ * The daemon looks the attribution up when the message is read, so it can disappear later, for
+ * example when the original is deleted locally. Only attribution-only loss is accepted on a
+ * re-read; a changed target or a quote carrying original content (including a verified partial
+ * excerpt) still holds the input.
+ */
+export function lostMediaReplyAttribution(stored: NativeMessage, current: NativeMessage): boolean {
+  return current.type === stored.type && current.quote == null && isMediaReplyReference(stored) && !hasMediaReplyPartial(stored);
+}
+
+/** Server ID of the quoted message whose content this message carries; none for an attribution-only media reply. */
 export function quotedContentServerId(message: NativeMessage): string | undefined {
-  return message.quote && !isMediaReplyReference(message) ? message.quote.serverId : undefined;
+  return message.quote && (!isMediaReplyReference(message) || hasMediaReplyPartial(message)) ? message.quote.serverId : undefined;
 }
 
 /** The line that tells the model which message a photo, voice note, video or sticker replies to. */
@@ -47,6 +68,10 @@ export function renderMediaReplyAttribution(message: NativeMessage, permitted: b
   if (quote.state === "recalled") return "[Reply to a recalled message]";
   if (!permitted) return "[Reply to a message; quoted sender not permitted]";
   const author = quote.direction === "outgoing" ? "this account" : (quote.senderId ?? "unknown sender");
+  const partialExcerpt = formatPartialQuoteExcerpt(quote.partial);
+  if (partialExcerpt) {
+    return `[Reply to excerpt from ${author}]\n${partialExcerpt}\n[/Quoted excerpt]`;
+  }
   const label = quote.type === WECHAT_MESSAGE_TYPE.STICKER ? "sticker" : quotedLabel(quote);
   return `[Reply to ${label} from ${author}]`;
 }
@@ -117,7 +142,7 @@ export function sameEmbeddedQuote(stored: NonNullable<NativeMessage["quote"]>, c
   const compared = { ...current };
   // Older queued inputs do not consume these additive display fields. Keep
   // comparing every field they did receive; never replace their saved excerpt.
-  for (const field of ["embeddedLink", "embeddedSticker", "embeddedSummary", "senderName"] as const) {
+  for (const field of ["embeddedLink", "embeddedSticker", "embeddedSummary", "senderName", "partial"] as const) {
     if (!Object.hasOwn(stored, field)) delete compared[field];
   }
   return JSON.stringify(stored) === JSON.stringify(compared);
@@ -144,7 +169,8 @@ export function renderEmbeddedQuote(message: NativeMessage, permitted = true, im
     return unavailable("invalid");
   const label = quotedLabel(source);
   const image = state === "embedded" && source.type === 3 && source.embeddedImage === true;
-  if (state === "embedded" && !image && !source.embeddedText && !source.embeddedSummary) return unavailable("invalid");
+  const partialExcerpt = state === "embedded" && !image ? formatPartialQuoteExcerpt(source.partial) : undefined;
+  if (state === "embedded" && !image && !source.embeddedText && !source.embeddedSummary && !partialExcerpt) return unavailable("invalid");
   const content =
     state === "missing"
       ? ""
@@ -160,6 +186,13 @@ export function renderEmbeddedQuote(message: NativeMessage, permitted = true, im
     typeof suppliedName === "string" && suppliedName.trim() && suppliedName.length <= 4096 && !/[\u0000-\u001f\u007f-\u009f]/.test(suppliedName)
       ? suppliedName
       : (source.senderId ?? "unknown sender");
+  if (partialExcerpt) {
+    return {
+      body: `${comment}${comment ? "\n\n" : ""}[Quoted excerpt from ${author}; embedded in reply]\n${partialExcerpt}\n[/Quoted excerpt]`,
+      image: false,
+      quote: { state, type: source.type, senderId: source.senderId ?? undefined },
+    };
+  }
   return {
     body: `${comment}${comment ? "\n\n" : ""}[Quoted ${label} from ${author}; embedded in reply]\n${[content, status].filter(Boolean).join("\n")}\n[/Quoted message]`,
     image,

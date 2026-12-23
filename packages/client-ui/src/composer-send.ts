@@ -1,5 +1,5 @@
 import { useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
-import type { NativeMessage, QuoteSendReference } from "@agent-wechat/shared";
+import type { QuoteSendReference } from "@agent-wechat/shared";
 import { sendAttachmentBatch, type AttachmentBatchSendResult, type AttachmentDraft } from "./attachment-drafts.ts";
 import {
   buildMediaQuote,
@@ -15,6 +15,7 @@ import type { ContactCardDraft } from "./contact-card-helpers.ts";
 import type { MediaOutbox } from "./media-outbox.ts";
 import type { MentionToken } from "./mentions.ts";
 import { canReply } from "./reply.ts";
+import { buildQuoteSendReference, type ReplyDraft } from "./selection-quote.ts";
 import { readableError, type HubSession, type SessionState } from "./session.ts";
 import type { StickerDraft } from "./stickers.tsx";
 
@@ -33,13 +34,13 @@ export type ComposerSendParams = {
   stickerDraftsNow: MutableRefObject<Record<string, StickerDraft>>;
   contactCardDraft: ContactCardDraft | undefined;
   contactCardDraftsNow: MutableRefObject<Record<string, ContactCardDraft>>;
-  reply: NativeMessage | undefined;
+  reply: ReplyDraft | undefined;
   replyInvalid: boolean;
   canQuoteText: boolean;
   canQuoteMedia: boolean;
   pendingQuote: MutableRefObject<QuoteSendReference | undefined>;
   setQuoteRestoring: Dispatch<SetStateAction<boolean>>;
-  setReplyDrafts: Dispatch<SetStateAction<Record<string, NativeMessage>>>;
+  setReplyDrafts: Dispatch<SetStateAction<Record<string, ReplyDraft>>>;
   setDrafts: Dispatch<SetStateAction<Record<string, string>>>;
   setMentionDrafts: Dispatch<SetStateAction<Record<string, MentionToken[]>>>;
   changeDraft: (next: string, mentions?: MentionToken[]) => void;
@@ -96,7 +97,7 @@ function didMediaAccept(outbox: MediaOutbox | null, beforeKeys: Set<string> | nu
   );
 }
 
-type ClearedReplyRef = MutableRefObject<{ target: string; ref: NativeMessage } | null>;
+type ClearedReplyRef = MutableRefObject<{ target: string; ref: ReplyDraft } | null>;
 
 function clearSentReplyState(
   params: Pick<ComposerSendParams, "connection" | "draftKeyNow" | "pendingQuote" | "setQuoteRestoring" | "setReplyDrafts">,
@@ -125,19 +126,19 @@ function restoreUnsentReplyState(
   target: string,
   accountId: string,
   threadId: string,
-  original: NativeMessage,
+  original: ReplyDraft,
   result: AttachmentBatchSendResult,
   requireEmptyComposer: boolean,
 ) {
   const canRestore = (hasCurrentReply: boolean) => {
     const current = params.session.snapshot();
-    const live = current.messages.find((message) => message.id === original.id);
+    const live = current.messages.find((message) => message.id === original.message.id);
     const sameSession =
       current.account === accountId &&
       current.selected === threadId &&
       current.accounts.find((item) => item.id === accountId)?.authenticated !== false &&
       current.selectedGroup?.isInGroup !== false &&
-      (!live || (canReply(live) && live.serverId === original.serverId));
+      (!live || (canReply(live) && live.serverId === original.message.serverId));
     const hasComposerDraft =
       requireEmptyComposer &&
       (Boolean(params.draftsNow.current[target]?.trim()) ||
@@ -168,7 +169,7 @@ function restoreUnsentReplyState(
  */
 export function useComposerSend(params: ComposerSendParams): () => void {
   const mounted = useRef(true);
-  const clearedReply = useRef<{ target: string; ref: NativeMessage } | null>(null);
+  const clearedReply = useRef<{ target: string; ref: ReplyDraft } | null>(null);
   if (clearedReply.current && (clearedReply.current.target !== params.draftKey || params.reply !== clearedReply.current.ref)) {
     clearedReply.current = null;
   }
@@ -183,9 +184,10 @@ export function useComposerSend(params: ComposerSendParams): () => void {
     const { connection, session, state, draftKey, attachments, stickerDraft, contactCardDraft, pendingQuote } = params;
     const text = params.draftsNow.current[draftKey] ?? params.draft;
     const reply = params.reply && clearedReply.current?.target === draftKey && clearedReply.current.ref === params.reply ? undefined : params.reply;
-    const replyQuote = reply?.serverId ? { messageId: reply.id, serverId: reply.serverId } : undefined;
+    const replyQuote = reply ? buildQuoteSendReference(reply) : undefined;
     const replyPlan = planComposerReply({
       hasReply: !!reply,
+      hasPartialQuote: !!reply?.partial,
       hasText: !!text.trim(),
       files: attachments.files,
       hasSticker: !!stickerDraft,
@@ -217,7 +219,7 @@ export function useComposerSend(params: ComposerSendParams): () => void {
       stagedCard = contactCardDraft;
     const mediaReply = replyPlan.carrier === "media" ? buildMediaQuote(reply, params.name) : undefined;
     const stickerQuote = replyPlan.carrier === "sticker" ? replyQuote : undefined;
-    const stickerQuoteLabel = stickerQuote ? replyTargetLabel(reply, params.name) : undefined;
+    const stickerQuoteLabel = stickerQuote ? replyTargetLabel(reply?.message, params.name) : undefined;
     const batch = attachments.files.length ? connection.attachmentDrafts.claim(accountId, threadId) : null;
     if (attachments.files.length && !batch) return;
     const outbox = batch ? connection.mediaOutbox(batch.account) : null;
@@ -230,7 +232,7 @@ export function useComposerSend(params: ComposerSendParams): () => void {
       params.clearReply();
     } else if (reply && (mediaReply || stickerQuote)) {
       clearedReply.current = { target: sendTarget, ref: reply };
-      clearSentReplyState(params, mounted, sendTarget, accountId, threadId, reply.id);
+      clearSentReplyState(params, mounted, sendTarget, accountId, threadId, reply.message.id);
       if (mediaReply) params.focusMessage();
     }
     const beforeTextSendKeys = text.trim() ? new Set(session.snapshot().sends.map((item) => item.key)) : null;

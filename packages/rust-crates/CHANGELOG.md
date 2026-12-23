@@ -1,5 +1,19 @@
 # @agent-wechat/rust-crates
 
+## 4.14.0
+
+### Minor Changes
+
+- [#1370](https://github.com/thisnick/agent-wechat/pull/1370) [`7f15c64`](https://github.com/thisnick/agent-wechat/commit/7f15c64893d9cb78b7602b3715c37b5aa08139b3) Thanks [@thisnick](https://github.com/thisnick)! - Support incoming legacy VoIP (`<voipinvitemsg>`) voice calls through the existing call WebSocket v4 `call.pending` / `call.offered` / `call.answer` / `call.reject` / `call.hangup` lifecycle, implementing legacy MMTLS signaling (`voipack`, `voipanswer`, `voipsync`, `voipheartbeat`, `voipshutdown`), legacy UDP relay check-in (`business_type = 0`) and packet encryption (`LegacyXor` / `0xd7` and `0x97` / `0x75`), and streaming wideband SILK v3 / Opus compressed-RTP voice audio.
+
+- [#1368](https://github.com/thisnick/agent-wechat/pull/1368) [`104d75c`](https://github.com/thisnick/agent-wechat/commit/104d75caf19f274d1b9e15c6ed864d35fbe47019) Thanks [@thisnick](https://github.com/thisnick)! - Add end-to-end support for WeChat partial-text quoted replies (`<partialtext>`): verify and expose selected quoted excerpts on receive (`NativeQuoteReference.partial`) across text and photo/video/sticker replies, pass quoted excerpts accurately to OpenClaw agents, send verified partial quotes via API (`QuoteSendReference.partial`) and CLI (`wx messages send --quote-text/--quote-occurrence`, `wx stickers send`), and add a selection-hover Quote pill and partial-quote composer preview in the client UI.
+
+### Patch Changes
+
+- [#1373](https://github.com/thisnick/agent-wechat/pull/1373) [`fa5f60c`](https://github.com/thisnick/agent-wechat/commit/fa5f60ca014f0466f6877e622ed18cf9b55d2a19) Thanks [@thisnick](https://github.com/thisnick)! - Allow CDN routing rules in `getcdndns` tables to omit optional predicate fields (defaulting to wildcard `0`), and allow non-winning rules to omit the target field or carry target `0`, matching WeChat's `svrkit.CDNRuleInfo` schema so large-file uploads/downloads and Moments routing no longer fail during preparation when an unrelated or lower-priority rule lacks a target. Winning rules with a missing or zero target, priority ties, and malformed fields still fail. Thanks to @terry2265899.
+
+- [#1366](https://github.com/thisnick/agent-wechat/pull/1366) [`6766632`](https://github.com/thisnick/agent-wechat/commit/67666328ba6207c4b719c1d4bb0a10569abad622) Thanks [@thisnick](https://github.com/thisnick)! - Fall back to atomic POSIX directory `rename` on Linux when `renameat2(RENAME_EXCHANGE)` is unsupported by the kernel or filesystem (such as btrfs on kernels older than 4.7, including Synology DSM 7), allowing fresh managed profile creation to succeed instead of failing into `profileRecoveryPending`. Thanks to @MingqianLi-Pitt.
+
 ## 4.13.0
 
 ### Minor Changes

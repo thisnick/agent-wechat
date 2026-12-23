@@ -1264,5 +1264,123 @@ async fn lists_leave_out_a_deleted_post_the_album_still_holds() {
     );
 }
 
+fn published_events(core: &Core) -> Vec<crate::MomentPublishedEvent> {
+    core.store
+        .events("one", 0, 200)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == wechat_store::EventKind::MomentPublished.as_str())
+        .map(|e| serde_json::from_value(e.data).unwrap())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_publish_emits_moment_published_once_and_dedups_sync_echo() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    let job = post(&core, "pub-1", text("hello")).await;
+    assert_eq!(job.result.phase, MomentPostPhase::Done);
+    let expected = crate::MomentPublishedEvent {
+        moment_id: NEW_POST.to_string(),
+        author: SELF.into(),
+        author_name: None,
+        created_at: 1_790_000_000,
+        origin: crate::MomentPublishedOrigin::Local,
+        operation_id: Some(job.operation.id.clone()),
+    };
+    assert_eq!(published_events(&core), vec![expected.clone()]);
+    // Feed status and moment_feed.updated stay strictly friend-only.
+    assert_eq!(core.moments_status("one").await.unwrap().feed, None);
+    assert!(!core
+        .store
+        .events("one", 0, 200)
+        .unwrap()
+        .iter()
+        .any(|e| e.kind == wechat_store::EventKind::MomentFeedUpdated.as_str()));
+
+    // A later CmdId 45 echo of the same post ID must not emit a second event.
+    let echo = server.posted.lock().unwrap().clone().unwrap();
+    let payload = wechat_protocol::protobuf::message(&[
+        wechat_protocol::protobuf::uint(1, echo.id),
+        wechat_protocol::protobuf::bytes(2, echo.username.as_bytes()),
+        wechat_protocol::protobuf::bytes(3, b"Me"),
+        wechat_protocol::protobuf::uint(4, u64::from(echo.create_time)),
+        wechat_protocol::protobuf::bytes(5, &wechat_protocol::protobuf::buffer(&echo.object_desc)),
+    ])
+    .unwrap();
+    let reply = wechat_protocol::moments::SyncReply {
+        commands: vec![wechat_protocol::moments::SyncItem {
+            id: wechat_protocol::moments::SYNC_CMD_OBJECT,
+            payload,
+        }],
+        ..Default::default()
+    };
+    core.stage_moments_reply("one", &reply).unwrap();
+    core.apply_staged_moments("one").await.unwrap();
+    assert_eq!(published_events(&core), vec![expected]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_or_uncertain_posts_emit_nothing_and_profile_error_does_not_reemit() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    *server.post.lock().unwrap() = Answer::Refuse;
+    let refused = post(&core, "refused", text("nope")).await;
+    assert_eq!(refused.result.phase, MomentPostPhase::Failed);
+    *server.post.lock().unwrap() = Answer::Lose;
+    let lost = post(&core, "lost", text("maybe")).await;
+    assert_eq!(lost.result.phase, MomentPostPhase::NeedsReview);
+    assert!(published_events(&core).is_empty());
+
+    // Accepted post whose follow-up profile write fails records profile_error
+    // via Done -> Done without emitting a second moment.published event.
+    *server.post.lock().unwrap() = Answer::Accept;
+    *server.sign_out_on_accept.lock().unwrap() = Some(core.store.clone());
+    let done = post(&core, "ok-with-profile-err", text("sent")).await;
+    assert_eq!(done.result.phase, MomentPostPhase::Done);
+    assert!(done.result.profile_error.is_some());
+    assert_eq!(published_events(&core).len(), 1);
+}
+
+#[test]
+fn local_published_event_resolves_author_name_and_time_fallbacks() {
+    use crate::moments_feed_status::local_published_event;
+    // XML username wins over object.username and plan.own; nickname and create_time kept.
+    let mut xml_obj = object(NEW_POST, "wxid_xml", "hi");
+    xml_obj.username = "wxid_proto".into();
+    xml_obj.nickname = "Display".into();
+    let ev = local_published_event("op-1", "wxid_plan_own", 1_700_000_123, &xml_obj);
+    assert_eq!(ev.author, "wxid_xml");
+    assert_eq!(ev.author_name.as_deref(), Some("Display"));
+    assert_eq!(ev.created_at, 1_790_000_000);
+    assert_eq!(ev.origin, crate::MomentPublishedOrigin::Local);
+    assert_eq!(ev.operation_id.as_deref(), Some("op-1"));
+
+    // Unparseable XML falls back to object.username; zero create_time falls back to plan.
+    let proto_obj = SnsObject {
+        id: NEW_POST,
+        username: "wxid_proto".into(),
+        nickname: String::new(),
+        create_time: 0,
+        object_desc: b"not-xml".to_vec(),
+        ..Default::default()
+    };
+    let ev = local_published_event("op-2", "wxid_plan_own", 1_700_000_123, &proto_obj);
+    assert_eq!(ev.author, "wxid_proto");
+    assert_eq!(ev.author_name, None);
+    assert_eq!(ev.created_at, 1_700_000_123);
+
+    // Empty XML username and empty object.username fall back to plan.own.
+    let empty_obj = SnsObject {
+        id: NEW_POST,
+        username: String::new(),
+        create_time: 0,
+        object_desc: b"<TimelineObject><username></username></TimelineObject>".to_vec(),
+        ..Default::default()
+    };
+    let ev = local_published_event("op-3", "wxid_plan_own", 1_700_000_123, &empty_obj);
+    assert_eq!(ev.author, "wxid_plan_own");
+}
+
 #[path = "moments_post_cards_tests.rs"]
 mod cards;

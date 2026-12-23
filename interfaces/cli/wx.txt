@@ -799,7 +799,9 @@ wx messages send --music-video | switch | Send a music-video card instead of a s
 wx messages send --pat | takes <USER_ID> | Pat this member of the chat
 wx messages send --pat-message | takes <MESSAGE_ID> | Message whose sender you pat; defaults to their latest message
 wx messages send --quote-message-id | takes <QUOTE_MESSAGE_ID> | Stored message ID to reply to (with --text, --image, --video or --voice); give this, --quote-server-id, or both to cross-check
+wx messages send --quote-occurrence | takes <N> | 1-based occurrence number of --quote-text when it appears more than once in the quoted message
 wx messages send --quote-server-id | takes <QUOTE_SERVER_ID> | Exact server ID of the message to reply to (with --text, --image, --video or --voice); give this, --quote-message-id, or both to cross-check
+wx messages send --quote-text | takes <TEXT> | Exact substring of the quoted message to quote partially (with --text, --image or --video; not supported with --voice)
 wx messages send --share | takes <SHARE> | Send this URL as a shared link card; --title is required
 wx messages send --singer | takes <SINGER> | Singer shown on the music card
 wx messages send --text | takes <TEXT> | Send this text message
@@ -1064,7 +1066,9 @@ wx stickers send --detach | switch | Return the queued job without waiting
 wx stickers send --idempotency-key | takes <IDEMPOTENCY_KEY> | Stable submission key; reuse the key after an uncertain response
 wx stickers send --pack | takes <PACK> | Official pack identity; omit to select Saved
 wx stickers send --quote-message-id | takes <QUOTE_MESSAGE_ID> | Stored message ID to reply to; give this, --quote-server-id, or both to cross-check
+wx stickers send --quote-occurrence | takes <N> | 1-based occurrence number of --quote-text when it appears more than once in the quoted message
 wx stickers send --quote-server-id | takes <QUOTE_SERVER_ID> | Exact server ID of the message to reply to; give this, --quote-message-id, or both to cross-check
+wx stickers send --quote-text | takes <TEXT> | Exact substring of the quoted message to quote partially
 wx stickers send --to | required, takes <TO> | Intended contact or chat identity
 wx stickers send --wait | takes <WAIT>, default 30 | Seconds to wait; work continues after the client stops waiting
 wx stickers send <ID> | position 1, required | Stable sticker content identity

@@ -1,6 +1,6 @@
 {
   "name": "@agent-wechat/agent-wechat",
-  "version": "4.13.0",
+  "version": "4.14.0",
   "license": "MIT",
   "type": "module",
   "files": [
@@ -17,7 +17,7 @@
     "@agent-wechat/shared": "workspace:*",
     "@types/node": "^22",
     "esbuild": "^0.25.0",
-    "openclaw": "2026.12.11",
+    "openclaw": "2026.12.17",
     "typescript": "^5.4.5"
   },
   "openclaw": {

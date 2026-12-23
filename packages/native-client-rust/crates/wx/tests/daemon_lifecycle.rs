@@ -59,6 +59,7 @@ impl DaemonEnv {
             .env_remove("AGENT_WECHAT_TOKEN_FILE")
             .env_remove("AGENT_WECHAT_SERVER_CONFIG")
             .env_remove("AGENT_WECHAT_DATA_DIR")
+            .env_remove("AGENT_WECHAT_COMPUTER_NAME")
             .env_remove("AGENT_WECHAT_CONFIG")
             .env_remove("AGENT_WECHAT_URL")
             .env_remove("AGENT_WECHAT_SERVER");
@@ -161,4 +162,58 @@ fn daemon_restart_install_refusal_and_uninstall_preserve_ownership_and_data() {
         assert_eq!(again["state"], "not_installed");
         assert_eq!(again["dataPreserved"], true);
     }
+}
+
+#[test]
+fn config_show_reports_computer_name_and_empty_env_falls_back() {
+    let root = wechat_platform::private_tempdir("wx-config-show-").unwrap();
+    let env = DaemonEnv::new(root.path());
+    let default = env.run_json(&["config", "show"]);
+    assert_eq!(default["computerName"], "agent-wechat");
+
+    let cfg_path = env.config_home.join("agent-wechat/server/config.toml");
+    std::fs::create_dir_all(cfg_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &cfg_path,
+        "schemaVersion = 1\ncomputerName = \"Home Box\"\n",
+    )
+    .unwrap();
+
+    let from_toml = env.run_json(&["config", "show"]);
+    assert_eq!(from_toml["computerName"], "Home Box");
+
+    let run_with_computer_env = |value: &str| {
+        Command::new(env!("CARGO_BIN_EXE_wx"))
+            .arg("--json")
+            .arg("--data-dir")
+            .arg(&env.data_dir)
+            .arg("--listen")
+            .arg(&env.listen)
+            .args(["config", "show"])
+            .env("HOME", &env.home)
+            .env("XDG_CONFIG_HOME", &env.config_home)
+            .env("XDG_DATA_HOME", env.home.join(".local/share"))
+            .env("XDG_RUNTIME_DIR", &env.runtime_dir)
+            .env("AGENT_WECHAT_COMPUTER_NAME", value)
+            .env_remove("AGENT_WECHAT_SERVER_CONFIG")
+            .env_remove("AGENT_WECHAT_DATA_DIR")
+            .output()
+            .unwrap()
+    };
+
+    // Empty env var is treated as unset and falls back to server/config.toml.
+    let empty_env = run_with_computer_env("");
+    assert!(empty_env.status.success());
+    let empty_json: Value = serde_json::from_slice(&empty_env.stdout).unwrap();
+    assert_eq!(empty_json["computerName"], "Home Box");
+
+    // Non-empty env var overrides server/config.toml and is trimmed.
+    let override_env = run_with_computer_env("  Env Box  ");
+    assert!(override_env.status.success());
+    let override_json: Value = serde_json::from_slice(&override_env.stdout).unwrap();
+    assert_eq!(override_json["computerName"], "Env Box");
+
+    // Whitespace-only env var fails configuration validation with exit code 2.
+    let invalid_env = run_with_computer_env("   ");
+    assert_eq!(invalid_env.status.code(), Some(2));
 }

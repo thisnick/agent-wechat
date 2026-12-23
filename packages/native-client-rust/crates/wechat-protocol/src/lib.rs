@@ -104,6 +104,7 @@ pub mod music_card;
 mod notice;
 pub mod openim;
 pub mod own_profile;
+mod partial_quote;
 pub mod pat;
 pub mod payments;
 pub use openim::{OpenImContact, OpenImServiceError};

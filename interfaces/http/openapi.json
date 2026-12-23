@@ -4016,9 +4016,11 @@
             "type": "boolean"
           },
           "computerName": {
-            "default": "agent-wechat",
-            "description": "Name this computer gives WeChat while signing in, up to 100 characters. The default is\n`agent-wechat`.",
-            "type": "string"
+            "description": "Deprecated and ignored; set `computerName` in `server/config.toml` or\n`AGENT_WECHAT_COMPUTER_NAME` on the daemon instead.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "forceQr": {
             "default": false,
@@ -10231,6 +10233,29 @@
         ],
         "description": "One entry on a page: the resource itself, or a tombstone when the resource has been removed\nsince the list was first read."
       },
+      "NativePartialQuote": {
+        "description": "Verified partial-text excerpt selected from a quoted message.",
+        "properties": {
+          "text": {
+            "description": "Exact verified substring selected from the quoted message.",
+            "type": "string"
+          },
+          "truncatedAfter": {
+            "description": "True when the quoted message has text after this excerpt.",
+            "type": "boolean"
+          },
+          "truncatedBefore": {
+            "description": "True when the quoted message has text before this excerpt.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "text",
+          "truncatedBefore",
+          "truncatedAfter"
+        ],
+        "type": "object"
+      },
       "NativeQuoteReference": {
         "description": "The message a reply refers to. Any content comes only from the excerpt carried inside the reply,\nnever from a saved copy of the original. A photo, voice note, video or sticker sent as a reply\ncarries only the original's ID: its `type`, `senderId` and `direction` then come from the single\noriginal saved in the same chat with that ID, `state` is `missing`, and no content is given.",
         "properties": {
@@ -10295,6 +10320,17 @@
               "string",
               "null"
             ]
+          },
+          "partial": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NativePartialQuote"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Verified partial-text excerpt selected from the quoted message, when the reply carries\nvalid `<partialtext>` metadata. Omitted otherwise."
           },
           "senderId": {
             "default": null,
@@ -11847,6 +11883,29 @@
           }
         ]
       },
+      "QuotePartialSelection": {
+        "additionalProperties": false,
+        "description": "Selects a verified substring of the quoted message for a partial-text reply.",
+        "properties": {
+          "occurrence": {
+            "description": "Zero-based occurrence index of `text` within the quoted message. Optional when `text`\nappears once; required when `text` appears more than once.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "Exact substring of the quoted message to quote. Must be non-empty and shorter than the\nfull quoted message text.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
       "QuoteSendReference": {
         "additionalProperties": false,
         "description": "Identifies the saved message that a text, image, video, voice, media-batch or sticker reply\nquotes, by its stored `messageId`, its `serverId`, or both. Supplying both adds a cross-check\nthat the saved message still has that server ID. The daemon reads the original itself, so\ncallers never supply its content.",
@@ -11857,6 +11916,17 @@
               "string",
               "null"
             ]
+          },
+          "partial": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuotePartialSelection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional substring selection within a text-bearing quoted message. Supported on text,\nphoto, video, media-batch, and sticker replies; rejected on voice replies."
           },
           "serverId": {
             "description": "Exact server ID of the quoted message, copied as a string from `serverId`. Optional when\n`messageId` is given; when both are given, the request is refused if they do not match.",

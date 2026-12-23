@@ -94,6 +94,12 @@ impl<'a> VoiceUpload<'a> {
 
     /// Build the request for the next unsent range.
     pub fn request(&self, state: &AccountState) -> Result<Vec<u8>> {
+        ensure!(
+            self.quote
+                .as_ref()
+                .is_none_or(|quote| quote.partial_text().is_none()),
+            "unsupported_quote_send_kind"
+        );
         let range = self.range();
         let chunk = &self.encoded[range.clone()];
         let client = self.client_id.as_bytes();
@@ -123,7 +129,7 @@ impl<'a> VoiceUpload<'a> {
             parts.push(p::bytes(18, &p::buffer(client)));
         }
         parts.push(p::bytes(21, &[]));
-        if let Some(quote) = self.quote {
+        if let Some(quote) = &self.quote {
             // Official Android 8.0.80 sends <extcommoninfo> in CGI 127 field 24 on every piece.
             parts.push(quote.request_field(24));
         }

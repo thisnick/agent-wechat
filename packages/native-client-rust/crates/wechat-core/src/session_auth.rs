@@ -233,7 +233,8 @@ impl Core {
         let renewed = async {
             let state = self.session_state(account, fence)?;
             let upstream = self.account_upstream(account)?;
-            let state = blocking(move || upstream.renew_session(&state, "agent-wechat")).await?;
+            let computer_name = self.computer_name();
+            let state = blocking(move || upstream.renew_session(&state, &computer_name)).await?;
             let renewed = authorization(&state)?;
             // A reply that changes no key leaves the rejected session in place.
             anyhow::ensure!(renewed != fence.authorization, "renewal changed nothing");

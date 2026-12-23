@@ -70,7 +70,11 @@ use wechat_protocol::NativeOptions;
 mod admission;
 mod conference;
 mod incoming;
-use admission::{admission_open, live_sync_interrupt, ControlAdmission};
+mod legacy_incoming;
+mod legacy_media;
+use admission::{
+    admission_open, live_sync_interrupt, retain_host_result, AnyCallRoute, ControlAdmission,
+};
 mod media;
 use wechat_calls::native_media::{
     preconnect_relay, PreconnectedRelay, SubmissionGate as SendAdmission,
@@ -975,6 +979,15 @@ trait TestCallIo: Send + Sync {
         request: &[u8],
         handoff: &mut dyn FnMut() -> Result<()>,
     ) -> Result<Vec<u8>>;
+    fn call_legacy(
+        &self,
+        _state: &mut AccountState,
+        _route: wechat_protocol::calls::legacy::LegacyCallRoute,
+        _request: &[u8],
+        _handoff: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<Vec<u8>> {
+        bail!("Unexpected legacy call route in test host")
+    }
 }
 const CALL_RPC_TIMEOUT: Duration = Duration::from_secs(12);
 
@@ -992,8 +1005,9 @@ struct FencedTransport {
     test_io: Option<Arc<dyn TestCallIo>>,
 }
 impl FencedTransport {
-    fn pre_answer_poll(&self, route: CallHostRoute) -> bool {
-        route == CallHostRoute::LiveSync && matches!(self.admission, ControlAdmission::Incoming(_))
+    fn pre_answer_poll(&self, route: AnyCallRoute) -> bool {
+        route.is_ilink(CallHostRoute::LiveSync)
+            && matches!(self.admission, ControlAdmission::Incoming(_))
     }
     /// Resolves when a joined conference should stop its live-sync poll.
     fn conference_interrupt(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
@@ -1050,68 +1064,6 @@ impl FencedTransport {
         admission_open(&self.worker, &self.admission, teardown, rejecting)
     }
 }
-impl FencedTransport {
-    /// Operational evidence is independent of account-state adoption. In
-    /// particular a valid reply survives a later writer/authority failure.
-    fn retain_host_result(
-        account: &str,
-        call_id: &str,
-        core: &Core,
-        action: &str,
-        route: CallHostRoute,
-        result: &Result<Vec<u8>>,
-        handed_off: bool,
-    ) -> Result<()> {
-        match result {
-            Ok(reply) => {
-                let label = format!("call-reply:{}:{action}", call_id);
-                let encrypted = core.vault.seal(account, &label, reply)?;
-                core.store.finish_call_action(
-                    account,
-                    call_id,
-                    action,
-                    "received",
-                    Some(&encrypted),
-                )?;
-                Ok(())
-            }
-            Err(error) => {
-                let local_stop = error.is::<CallRpcNotSubmitted>() && !handed_off;
-                if local_stop {
-                    core.store.put_runtime(account,&format!("call-host-diagnostic:{}:{action}",call_id),&serde_json::to_vec(&serde_json::json!({"cgi":route.command(),"stage":"presubmit","code":"admission_revoked","mayHaveSubmitted":false}))?)?;
-                }
-                if let Some(error) =
-                    error.downcast_ref::<wechat_protocol::calls::host_transport::CallHostRpcError>()
-                {
-                    let diagnostic = serde_json::to_vec(
-                        &serde_json::json!({"cgi":route.command(),"stage":error.stage.as_str(),"code":error.code,"value":error.value,"cryptoStep":error.crypto_step,"mayHaveSubmitted":handed_off || error.may_have_submitted()}),
-                    )?;
-                    core.store.put_runtime(
-                        account,
-                        &format!("call-host-diagnostic:{}:{action}", call_id),
-                        &diagnostic,
-                    )?;
-                }
-                if local_stop {
-                    core.store
-                        .finish_call_action_not_submitted(account, call_id, action)?;
-                    return Ok(());
-                }
-                if route == CallHostRoute::LiveSync {
-                    // Missing a read-only poll reply cannot revoke the known
-                    // room's separately fenced cleanup. Retain its uncertainty
-                    // without acknowledging it or granting a retry.
-                    core.store
-                        .finish_interrupted_live_sync(account, call_id, action)?;
-                    return Ok(());
-                }
-                core.store
-                    .finish_call_action(account, call_id, action, "needs_review", None)?;
-                Ok(())
-            }
-        }
-    }
-}
 fn call_timing_enabled() -> bool {
     std::env::var("WX_CALL_TIMING").as_deref() == Ok("1")
 }
@@ -1136,7 +1088,7 @@ impl PersonalTransport for FencedTransport {
             exchange_finished: None,
             lock2_started: None,
         });
-        let result = self.call_rpc_inner(state, route, request, &mut timing);
+        let result = self.call_rpc_inner(state, AnyCallRoute::ILink(route), request, &mut timing);
         if let Some(t) = timing {
             let end = Instant::now();
             eprintln!(
@@ -1153,11 +1105,21 @@ impl PersonalTransport for FencedTransport {
 }
 
 impl FencedTransport {
+    pub(super) fn call_legacy_rpc(
+        &self,
+        state: &mut AccountState,
+        route: wechat_protocol::calls::legacy::LegacyCallRoute,
+        request: &[u8],
+    ) -> Result<Vec<u8>> {
+        let mut timing = None;
+        self.call_rpc_inner(state, AnyCallRoute::Legacy(route), request, &mut timing)
+    }
+
     #[expect(clippy::too_many_lines)]
     fn call_rpc_inner(
         &self,
         state: &mut AccountState,
-        route: CallHostRoute,
+        route: AnyCallRoute,
         request: &[u8],
         timing: &mut Option<RpcTiming>,
     ) -> Result<Vec<u8>> {
@@ -1166,7 +1128,7 @@ impl FencedTransport {
         if !self.worker.authorized() || core.stopping.load(Ordering::Acquire) {
             return Err(CallRpcNotSubmitted.into());
         }
-        if route == CallHostRoute::ConferenceJoin
+        if route.is_ilink(CallHostRoute::ConferenceJoin)
             && !self
                 .worker
                 .conference
@@ -1175,8 +1137,8 @@ impl FencedTransport {
         {
             return Err(CallRpcNotSubmitted.into());
         }
-        let teardown = is_teardown_request(route, request)?;
-        let rejecting = is_reject_request(route, request)?;
+        let teardown = route.is_teardown(request)?;
+        let rejecting = route.is_reject(request)?;
         if !self.admits(teardown, rejecting) {
             return Err(CallRpcNotSubmitted.into());
         }
@@ -1259,7 +1221,7 @@ impl FencedTransport {
                     if !admission_open(&worker, &admission, teardown, rejecting) {
                         return Err(CallRpcNotSubmitted.into());
                     }
-                    if route == CallHostRoute::ConferenceJoin
+                    if route.is_ilink(CallHostRoute::ConferenceJoin)
                         && !worker
                             .conference
                             .as_ref()
@@ -1268,7 +1230,7 @@ impl FencedTransport {
                         return Err(CallRpcNotSubmitted.into());
                     }
                     handed_off.store(true, Ordering::Release);
-                    if !matches!(route, CallHostRoute::AppAuth | CallHostRoute::LiveSync) {
+                    if !route.is_non_mutating() {
                         worker.mutations_submitted.store(true, Ordering::Release);
                     }
                     Ok(())
@@ -1282,12 +1244,17 @@ impl FencedTransport {
             self.test_io
                 .as_ref()
                 .context("Missing synthetic call host")
-                .and_then(|io| {
-                    if self.pre_answer_poll(route) && io.park_incoming_sync() {
+                .and_then(|io| match route {
+                    AnyCallRoute::ILink(r)
+                        if self.pre_answer_poll(route) && io.park_incoming_sync() =>
+                    {
+                        let _ = r;
                         handoff()?;
                         self.wait_for_incoming_sync(std::future::pending())
-                    } else {
-                        io.call(&mut exchanged, route, request, &mut handoff)
+                    }
+                    AnyCallRoute::ILink(r) => io.call(&mut exchanged, r, request, &mut handoff),
+                    AnyCallRoute::Legacy(r) => {
+                        io.call_legacy(&mut exchanged, r, request, &mut handoff)
                     }
                 })
         };
@@ -1305,7 +1272,7 @@ impl FencedTransport {
                 );
                 move |reply: &[u8]| {
                     crate::async_bridge::blocking_section(|| {
-                        Self::retain_host_result(
+                        retain_host_result(
                             &account,
                             &call_id,
                             &core,
@@ -1327,7 +1294,8 @@ impl FencedTransport {
                         operation
                             .call_live_sync(request, self.timeout, handoff, incoming, retain)
                             .await
-                    } else if route == CallHostRoute::LiveSync && self.worker.is_conference() {
+                    } else if route.is_ilink(CallHostRoute::LiveSync) && self.worker.is_conference()
+                    {
                         operation
                             .call_live_sync(
                                 request,
@@ -1337,7 +1305,7 @@ impl FencedTransport {
                                 retain,
                             )
                             .await
-                    } else if route == CallHostRoute::LiveSync {
+                    } else if route.is_ilink(CallHostRoute::LiveSync) {
                         operation
                             .call_live_sync(
                                 request,
@@ -1348,7 +1316,14 @@ impl FencedTransport {
                             )
                             .await
                     } else {
-                        operation.call_rpc(route, request, handoff, retain).await
+                        match route {
+                            AnyCallRoute::ILink(r) => {
+                                operation.call_rpc(r, request, handoff, retain).await
+                            }
+                            AnyCallRoute::Legacy(r) => {
+                                operation.call_legacy_rpc(r, request, handoff, retain).await
+                            }
+                        }
                     }
                 }),
             )
@@ -1364,7 +1339,7 @@ impl FencedTransport {
         // writer must not discard an authenticated reply. These are operational
         // sealed receipts, never account/profile state or mutation permission.
         let handed_off = handed_off.load(Ordering::Acquire);
-        if route == CallHostRoute::LiveSync
+        if route.is_ilink(CallHostRoute::LiveSync)
             && handed_off
             && result
                 .as_ref()
@@ -1375,7 +1350,7 @@ impl FencedTransport {
             return result;
         }
         #[cfg(test)]
-        let retained = Self::retain_host_result(
+        let retained = retain_host_result(
             &self.account,
             &self.call_id,
             &core,
@@ -1388,7 +1363,7 @@ impl FencedTransport {
         let retained = if reply_retained.load(Ordering::Acquire) {
             Ok(())
         } else {
-            Self::retain_host_result(
+            retain_host_result(
                 &self.account,
                 &self.call_id,
                 &core,

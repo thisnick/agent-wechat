@@ -8,6 +8,7 @@ pub(super) struct BoundUpstream {
     client: NativeClient,
     transport: wechat_protocol::transport::ProtocolTransport,
     public_http: Arc<dyn wechat_protocol::transport::HttpTransport>,
+    computer_name: String,
 }
 
 struct PersistAccount {
@@ -127,6 +128,7 @@ impl Core {
                 .protocol_transport()
                 .context("Native account owners need the upstream's protocol transport")?,
             public_http: crate::upstream::public_media_http(&*self.upstream)?,
+            computer_name: self.computer_name(),
         }))
     }
 
@@ -299,7 +301,10 @@ fn mirror<T>(
 
 /// Fetch a fresh [`wechat_protocol::media::CdnConfig`] asynchronously on
 /// `client`, renewing the session once on a media auth rejection.
-async fn load_cdn_config_async(client: &NativeClient) -> Result<wechat_protocol::media::CdnConfig> {
+async fn load_cdn_config_async(
+    client: &NativeClient,
+    computer_name: &str,
+) -> Result<wechat_protocol::media::CdnConfig> {
     let request_once = || async {
         let mut response = None;
         let committed = client
@@ -326,7 +331,7 @@ async fn load_cdn_config_async(client: &NativeClient) -> Result<wechat_protocol:
     match request_once().await {
         Ok(config) => Ok(config),
         Err(error) if crate::media::is_media_auth_rejected(&error) => {
-            if let Err(renew_error) = client.renew_session("agent-wechat media").await {
+            if let Err(renew_error) = client.renew_session(computer_name).await {
                 if renew_error.is::<wechat_protocol::AccountPersistenceFailed>() {
                     client.stop()?;
                 }
@@ -614,7 +619,8 @@ impl crate::upstream::Upstream for BoundUpstream {
         prepared: &wechat_protocol::favorites::PreparedFavoriteSource,
     ) -> Result<wechat_protocol::favorites::FavoriteCdnFile> {
         let outcome = block_on(async {
-            let mut configuration = load_cdn_config_async(&self.client).await?;
+            let mut configuration =
+                load_cdn_config_async(&self.client, &self.computer_name).await?;
             let cdn = wechat_protocol::media::CdnClient::new(
                 configuration.clone(),
                 crate::upstream::media::CDN_TIMEOUT,
@@ -624,7 +630,7 @@ impl crate::upstream::Upstream for BoundUpstream {
                 prepared,
                 &*self.transport.http,
                 &*self.transport.clock,
-                || load_cdn_config_async(&self.client),
+                || load_cdn_config_async(&self.client, &self.computer_name),
             )
             .await
         });
@@ -797,7 +803,7 @@ impl crate::upstream::Upstream for BoundUpstream {
         match load(state) {
             Ok(value) => Ok(value),
             Err(error) if crate::media::is_media_auth_rejected(&error) => {
-                *state = self.renew_session(state, "agent-wechat media")?;
+                *state = self.renew_session(state, &self.computer_name)?;
                 load(state)
             }
             Err(error) => Err(error),
@@ -842,7 +848,7 @@ impl crate::upstream::Upstream for BoundUpstream {
             }) {
                 Ok(page) => break page,
                 Err(error) if !renewed && crate::media::is_media_auth_rejected(&error) => {
-                    *state = self.renew_session(state, "agent-wechat media")?;
+                    *state = self.renew_session(state, &self.computer_name)?;
                     *cached_ticket = None;
                     renewed = true;
                 }
@@ -865,7 +871,7 @@ impl crate::upstream::Upstream for BoundUpstream {
                 }) {
                     Ok(ticket) => return Ok(ticket),
                     Err(error) if !renewed && crate::media::is_media_auth_rejected(&error) => {
-                        *state = self.renew_session(state, "agent-wechat media")?;
+                        *state = self.renew_session(state, &self.computer_name)?;
                         renewed = true;
                     }
                     Err(error) => return Err(channels_stage(error, "channels_ticket_failed")),
@@ -884,8 +890,8 @@ impl crate::upstream::Upstream for BoundUpstream {
         if let Some(group) = input.group {
             options = options.with_group(group);
         }
-        if let Some(quote) = input.quote {
-            options = options.with_quote(quote);
+        if let Some(ref quote) = input.quote {
+            options = options.with_quote(quote.clone());
         }
         mirror(&self.client, state, async |request| match input.body {
             MediaBody::File {

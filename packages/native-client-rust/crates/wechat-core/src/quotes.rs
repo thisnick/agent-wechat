@@ -14,6 +14,8 @@ pub(crate) struct AppMessage {
     pub sender_name: Option<String>,
     pub link: Option<crate::links::ParsedLink>,
     pub sticker: Option<crate::stickers::SharedSticker>,
+    pub partial: Option<wechat_protocol::quote_send::PartialQuoteText>,
+    pub raw_announcement_text: Option<String>,
 }
 
 pub(crate) fn child<'a, 'input>(
@@ -209,7 +211,71 @@ pub(crate) fn app_message_with_context(
         sender_name: child(app, "refermsg")
             .and_then(|r| crate::links::text(r, "displayname", 4096))
             .filter(|s| !s.chars().any(char::is_control)),
+        partial: child(app, "refermsg")
+            .and_then(|r| child(r, "partialtext"))
+            .and_then(|node| {
+                wechat_protocol::quote_send::PartialQuoteText::parse_xml(&content[node.range()])
+            }),
+        raw_announcement_text: (subtype == 87)
+            .then(|| {
+                child(app, "textannouncement")
+                    .and_then(leaf)
+                    .filter(|s| !s.is_empty() && s.len() <= 16384 && !s.contains('\0'))
+            })
+            .flatten(),
     })
+}
+
+/// Canonical plain text of a stored message against which WeChat computes `<partialtext>`.
+pub(crate) fn canonical_partial_quote_text(msg: &wechat_profile::Message) -> Option<String> {
+    let raw = msg.content.text.as_deref()?;
+    if raw.len() > 128 * 1024 || raw.contains('\0') {
+        return None;
+    }
+    let stripped = if msg.outgoing == Some(true) {
+        raw
+    } else {
+        crate::message_summary::strip_group_sender_prefix(
+            msg.peer.as_deref(),
+            msg.sender.as_deref(),
+            raw,
+        )
+    };
+    if msg.message_type == 1 {
+        return (!stripped.is_empty()).then(|| stripped.to_owned());
+    }
+    if msg.message_type != 49 {
+        return None;
+    }
+    let app = message_app(msg)?;
+    match app.subtype {
+        1 | crate::group_notes::SUBTYPE => app.text,
+        57 => app.title,
+        87 => app.raw_announcement_text,
+        _ => None,
+    }
+    .filter(|s| !s.is_empty())
+}
+
+fn canonical_embedded_text<'a>(
+    kind: i32,
+    app: &'a AppMessage,
+    card: Option<&'a AppMessage>,
+) -> Option<&'a str> {
+    if kind == 1 {
+        return app.embedded.as_deref().filter(|s| !s.is_empty());
+    }
+    if kind != 49 {
+        return None;
+    }
+    let card = card?;
+    match card.subtype {
+        1 | crate::group_notes::SUBTYPE => card.text.as_deref(),
+        57 => card.title.as_deref(),
+        87 => card.raw_announcement_text.as_deref(),
+        _ => None,
+    }
+    .filter(|s| !s.is_empty())
 }
 
 fn embedded_content(app: &AppMessage) -> Option<&str> {
@@ -337,13 +403,30 @@ pub(crate) fn embedded_quote(app: &AppMessage, own: Option<&str>) -> Option<Valu
         || embedded_summary.is_some()
         || sticker
         || card.as_ref().is_some_and(|c| {
-            matches!(c.subtype, 1 | 3..=5 | 19 | 51 | 74 | 87)
+            matches!(c.subtype, 1 | 3..=5 | 19 | 51 | 57 | 74 | 87)
                 || crate::music_cards::is_music_video(c.subtype)
                 || crate::message_summary::is_supported_extended_quoted_app_subtype(c.subtype)
         });
+    let resolved_partial = supported
+        .then(|| {
+            let partial = app.partial.as_ref()?;
+            let resolved = canonical_embedded_text(*kind, app, card.as_ref())
+                .and_then(|t| partial.resolve(t))?;
+            (resolved.text.len() <= 16384).then_some((
+                resolved.text.to_owned(),
+                resolved.truncated_before,
+                resolved.truncated_after,
+            ))
+        })
+        .flatten();
     let state = if !supported {
         "unsupported"
-    } else if text.is_some() || embedded_summary.is_some() || image || sticker {
+    } else if text.is_some()
+        || embedded_summary.is_some()
+        || image
+        || sticker
+        || resolved_partial.is_some()
+    {
         "embedded"
     } else {
         "missing"
@@ -364,6 +447,13 @@ pub(crate) fn embedded_quote(app: &AppMessage, own: Option<&str>) -> Option<Valu
     }
     if let Some(summary) = &embedded_summary {
         quote["embeddedSummary"] = json!(summary);
+    }
+    if let Some((partial_text, truncated_before, truncated_after)) = resolved_partial {
+        quote["partial"] = json!({
+            "text": partial_text,
+            "truncatedBefore": truncated_before,
+            "truncatedAfter": truncated_after,
+        });
     }
     Some(quote)
 }
@@ -905,5 +995,164 @@ mod tests {
             assert_eq!(quote["state"], if expected.is_some() { "embedded" } else { "missing" });
             assert!(quote["embeddedLink"].is_null());
         }
+    }
+
+    #[test]
+    fn partial_quote_verifies_text_announcement_and_falls_back_on_mismatch() {
+        let full = "Meet Tuesday at 3pm or Tuesday at 5pm 🙂";
+        let start = full.rfind("Tuesday").unwrap();
+        let partial = wechat_protocol::quote_send::PartialQuoteText::from_byte_range(
+            full,
+            start,
+            start + "Tuesday at 5pm".len(),
+        )
+        .unwrap();
+        let parent = app_message(&format!(
+            "<msg><appmsg><type>57</type><title>5pm works</title><refermsg><type>1</type><svrid>100</svrid><fromusr>alice</fromusr><content>{full}</content><partialtext><start><![CDATA[{}]]></start><end><![CDATA[{}]]></end><startindex>{}</startindex><endindex>{}</endindex><quotemd5>{}</quotemd5></partialtext></refermsg></appmsg></msg>",
+            partial.start, partial.end, partial.start_index, partial.end_index, partial.quote_md5
+        ))
+        .unwrap();
+        let quote = embedded_quote(&parent, None).unwrap();
+        assert_eq!(quote["embeddedText"], full);
+        assert_eq!(
+            quote["partial"],
+            json!({"text": "Tuesday at 5pm", "truncatedBefore": true, "truncatedAfter": true})
+        );
+
+        // Tampered MD5 silently falls back to full embeddedText without `partial`.
+        let bad_md5 = app_message(&format!(
+            "<msg><appmsg><type>57</type><title>5pm works</title><refermsg><type>1</type><svrid>100</svrid><fromusr>alice</fromusr><content>{full}</content><partialtext><start><![CDATA[T]]></start><end><![CDATA[m]]></end><startindex>1</startindex><endindex>1</endindex><quotemd5>{}</quotemd5></partialtext></refermsg></appmsg></msg>",
+            "0".repeat(32)
+        ))
+        .unwrap();
+        let bad_quote = embedded_quote(&bad_md5, None).unwrap();
+        assert_eq!(bad_quote["embeddedText"], full);
+        assert!(bad_quote.get("partial").is_none());
+
+        // Group Announcement (49/87) resolves against raw <textannouncement>, not "[Group announcement]\n".
+        let raw_announcement = "Office closes at 6pm on Friday";
+        let ann_partial = wechat_protocol::quote_send::PartialQuoteText::from_byte_range(
+            raw_announcement,
+            raw_announcement.find("6pm").unwrap(),
+            raw_announcement.find("6pm").unwrap() + "6pm".len(),
+        )
+        .unwrap();
+        let inner = format!(
+            "<msg><appmsg><type>87</type><textannouncement>{raw_announcement}</textannouncement></appmsg></msg>"
+        )
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+        let ann_parent = app_message(&format!(
+            "<msg><appmsg><type>57</type><title>Noted</title><refermsg><type>49</type><svrid>101</svrid><fromusr>room@chatroom</fromusr><chatusr>alice</chatusr><content>{inner}</content><partialtext><start><![CDATA[{}]]></start><end><![CDATA[{}]]></end><startindex>{}</startindex><endindex>{}</endindex><quotemd5>{}</quotemd5></partialtext></refermsg></appmsg></msg>",
+            ann_partial.start, ann_partial.end, ann_partial.start_index, ann_partial.end_index, ann_partial.quote_md5
+        ))
+        .unwrap();
+        let ann_quote = embedded_quote(&ann_parent, None).unwrap();
+        assert_eq!(
+            ann_quote["partial"],
+            json!({"text": "6pm", "truncatedBefore": true, "truncatedAfter": true})
+        );
+    }
+
+    #[test]
+    fn partial_quote_handles_nested_reply_long_text_and_crlf() {
+        // Partially quoting another 49/57 reply resolves against its <title>.
+        let reply_title = "Let's confirm Tuesday at 5pm";
+        let nested_partial = wechat_protocol::quote_send::PartialQuoteText::from_byte_range(
+            reply_title,
+            reply_title.find("Tuesday").unwrap(),
+            reply_title.len(),
+        )
+        .unwrap();
+        let nested_inner =
+            format!("<msg><appmsg><type>57</type><title>{reply_title}</title></appmsg></msg>")
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+        let nested_parent = app_message(&format!(
+            "<msg><appmsg><type>57</type><title>Confirmed</title><refermsg><type>49</type><svrid>102</svrid><fromusr>alice</fromusr><content>{nested_inner}</content><partialtext><start><![CDATA[{}]]></start><end><![CDATA[{}]]></end><startindex>{}</startindex><endindex>{}</endindex><quotemd5>{}</quotemd5></partialtext></refermsg></appmsg></msg>",
+            nested_partial.start, nested_partial.end, nested_partial.start_index, nested_partial.end_index, nested_partial.quote_md5
+        ))
+        .unwrap();
+        let nested_quote = embedded_quote(&nested_parent, None).unwrap();
+        assert_eq!(nested_quote["state"], "embedded");
+        assert_eq!(nested_quote["embeddedText"], reply_title);
+        assert_eq!(
+            nested_quote["partial"],
+            json!({"text": "Tuesday at 5pm", "truncatedBefore": true, "truncatedAfter": false})
+        );
+
+        // Plain text >16 KiB keeps embeddedText null while resolving a <=16 KiB partial excerpt.
+        let long_text = format!("{}Tuesday at 5pm{}", "a".repeat(17_000), "b".repeat(500));
+        let long_start = long_text.find("Tuesday").unwrap();
+        let long_partial = wechat_protocol::quote_send::PartialQuoteText::from_byte_range(
+            &long_text,
+            long_start,
+            long_start + "Tuesday at 5pm".len(),
+        )
+        .unwrap();
+        let long_xml = wechat_protocol::quote_send::quote_xml(
+            "bob",
+            "Got it",
+            &wechat_protocol::quote_send::QuoteReference {
+                message_type: 1,
+                server_id: "103".into(),
+                from_user: "alice".into(),
+                chat_user: "alice".into(),
+                display_name: "Alice".into(),
+                content: long_text,
+                created_at: 1_700_000_000,
+                msg_source: None,
+                partial_text: Some(long_partial),
+            },
+        )
+        .unwrap();
+        let long_quote = embedded_quote(
+            &app_message(&format!("<msg>{long_xml}</msg>")).unwrap(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(long_quote["state"], "embedded");
+        assert!(long_quote["embeddedText"].is_null());
+        assert_eq!(
+            long_quote["partial"],
+            json!({"text": "Tuesday at 5pm", "truncatedBefore": true, "truncatedAfter": true})
+        );
+
+        // CRLF content round-trips through quote_xml without XML 1.0 §2.11 breaking MD5 verification.
+        let crlf_text = "First line\r\nSecond line\r\nThird line";
+        let crlf_start = crlf_text.find("line\r\nSecond").unwrap();
+        let crlf_partial = wechat_protocol::quote_send::PartialQuoteText::from_byte_range(
+            crlf_text,
+            crlf_start,
+            crlf_start + "line\r\nSecond".len(),
+        )
+        .unwrap();
+        let crlf_xml = wechat_protocol::quote_send::quote_xml(
+            "bob",
+            "Replying to CRLF",
+            &wechat_protocol::quote_send::QuoteReference {
+                message_type: 1,
+                server_id: "104".into(),
+                from_user: "alice".into(),
+                chat_user: "alice".into(),
+                display_name: "Alice".into(),
+                content: crlf_text.into(),
+                created_at: 1_700_000_000,
+                msg_source: None,
+                partial_text: Some(crlf_partial),
+            },
+        )
+        .unwrap();
+        let crlf_quote = embedded_quote(
+            &app_message(&format!("<msg>{crlf_xml}</msg>")).unwrap(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            crlf_quote["partial"],
+            json!({"text": "line\r\nSecond", "truncatedBefore": true, "truncatedAfter": true})
+        );
     }
 }

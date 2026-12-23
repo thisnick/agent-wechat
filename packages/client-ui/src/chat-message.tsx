@@ -21,6 +21,7 @@ import { patTargetOf } from "./pats.ts";
 import { PendingMessage, type PendingStatus } from "./pending-send.tsx";
 import { isMediaReply, quotedText } from "./quote-preview.ts";
 import { PendingQuote, QuotedReply } from "./quoted-reply.tsx";
+import { canPartialQuoteMessage, formatPartialQuoteText, type ReplyDraft } from "./selection-quote.ts";
 import type { PendingSend } from "./session.ts";
 import { SharedLink } from "./shared-link.tsx";
 import { SystemNotice } from "./system-notice.tsx";
@@ -145,30 +146,21 @@ export function Pending({ send, check, cancel, dismiss }: { send: PendingSend; c
   );
 }
 
-export function ReplyPreview({
-  message,
-  name,
-  invalid,
-  cancel,
-}: {
-  message: NativeMessage;
-  name: (id: string) => string;
-  invalid: boolean;
-  cancel: () => void;
-}) {
+export function ReplyPreview({ reply, name, invalid, cancel }: { reply: ReplyDraft; name: (id: string) => string; invalid: boolean; cancel: () => void }) {
+  const { message, partial } = reply;
   const navigation = useConversationNavigation();
   const sender = message.direction === "outgoing" ? t("main.you") : name(message.senderId || message.threadId);
+  const previewText = partial ? formatPartialQuoteText(partial) : quotedText(message);
   return (
-    <div className="composer-reply" role="region" aria-label={t("main.replyingMessage")}>
-      <Icon name="reply" />
+    <div className="composer-reply" role="region" aria-label={partial ? t("quotedReply.quotedExcerpt") : t("main.replyingMessage")}>
+      <Icon name={partial ? "quote" : "reply"} />
       <button className="reply-source" onClick={() => void navigation?.jump(message)}>
-        <strong>{sender}</strong>
+        <strong>
+          {sender}
+          {partial && <span className="reply-excerpt-badge">{t("quotedReply.excerpt")}</span>}
+        </strong>
         <span>
-          {invalid
-            ? message.recall
-              ? t("main.messageRecalled")
-              : t("main.messageUnavailable")
-            : emojiText(quotedText(message).replace(/\s+/g, " ").slice(0, 240))}
+          {invalid ? (message.recall ? t("main.messageRecalled") : t("main.messageUnavailable")) : emojiText(previewText.replace(/\s+/g, " ").slice(0, 240))}
         </span>
       </button>
       <Button icon="close" label={t("main.cancelReply")} onClick={cancel} />
@@ -279,7 +271,7 @@ export function Message({
               <div className="bubble recalled">{recallText(m)}</div>
             ) : presentation === "text" ? (
               <div className="bubble">
-                <p>
+                <p data-partial-quote-message-id={canPartialQuoteMessage(m) ? m.id : undefined}>
                   {textLink ? (
                     <a href={textLink.href} target="_blank" rel="noopener noreferrer">
                       {m.body}
@@ -303,7 +295,9 @@ export function Message({
                     {t("main.forwardedMessages")}
                   </div>
                 )}
-                <p>{emojiText(m.body || (presentation === "reply" ? t("main.replyTextUnavailable") : t("main.forwardedContentUnavailable")))}</p>
+                <p data-partial-quote-message-id={presentation === "reply" && canPartialQuoteMessage(m) ? m.id : undefined}>
+                  {emojiText(m.body || (presentation === "reply" ? t("main.replyTextUnavailable") : t("main.forwardedContentUnavailable")))}
+                </p>
               </div>
             ) : presentation === "link" && m.link ? (
               <SharedLink message={m} connection={connection} />

@@ -657,9 +657,11 @@ fn cancellation_note(
         own_username: "synthetic_self".into(),
         caller_username: String::new(),
         original_message: Arc::from(raw.commands[0].payload.clone()),
-        control: wechat_protocol::calls::system_message::decode_system_control(&message)
-            .unwrap()
-            .unwrap(),
+        control: IncomingControl::ILink(Box::new(
+            wechat_protocol::calls::system_message::decode_system_control(&message)
+                .unwrap()
+                .unwrap(),
+        )),
         core: Arc::downgrade(&f.core),
         header_from: message.from,
     }
@@ -822,4 +824,92 @@ async fn unregistered_synchronous_preparation_ignores_or_ends_without_false_canc
             .mark_registered());
         assert_eq!(f.backend.stopped.load(Ordering::SeqCst), 0);
     }
+}
+
+fn legacy_batch(
+    room: u32,
+    key: u64,
+    status: u32,
+    invite_type: u32,
+    created_at: u64,
+    from: &str,
+) -> SyncBatch {
+    let xml = format!(
+        "<voipinvitemsg><roomid>{room}</roomid><key>{key}</key><status>{status}</status><invite_type>{invite_type}</invite_type></voipinvitemsg>"
+    );
+    let payload = p::message(&[
+        p::uint(1, 1),
+        p::bytes(2, &p::message(&[p::bytes(1, from.as_bytes())]).unwrap()),
+        p::bytes(3, &p::message(&[p::bytes(1, b"synthetic_self")]).unwrap()),
+        p::uint(4, crate::call_records::CALL_RECORD_TYPE as u64),
+        p::bytes(5, &p::message(&[p::bytes(1, xml.as_bytes())]).unwrap()),
+        p::uint(6, 0),
+        p::uint(7, 0),
+        p::bytes(8, &p::buffer(&[])),
+        p::uint(9, created_at),
+        p::uint(12, u64::from(room)),
+    ])
+    .unwrap();
+    SyncBatch {
+        code: 0,
+        flags: 0,
+        cursor: vec![(room & 0xff) as u8, invite_type as u8],
+        commands: vec![SyncCommand { id: 5, payload }],
+        continuation: false,
+    }
+}
+
+#[tokio::test]
+async fn legacy_voice_invite_stages_pending_offer_while_video_and_stale_are_ignored() {
+    let mut f = Fixture::new();
+    f.live();
+    let mut owner = f.client(true).await;
+    ready(&f, &mut owner, CallReadyScope::All).await;
+    let now = chrono::Utc::now().timestamp() as u64;
+
+    // Stale (>60s), video (invite_type=0), non-live (status=0), and chatroom are ignored.
+    f.stage(legacy_batch(
+        10,
+        100,
+        1,
+        1,
+        now.saturating_sub(120),
+        "synthetic_peer",
+    ));
+    f.stage(legacy_batch(11, 101, 1, 0, now, "synthetic_peer"));
+    f.stage(legacy_batch(12, 102, 0, 1, now, "synthetic_peer"));
+    f.stage(legacy_batch(13, 103, 1, 1, now, "group@chatroom"));
+    settle().await;
+    assert_eq!(f.backend.prepared.load(Ordering::SeqCst), 0);
+
+    // Fresh direct legacy voice invite prepares and offers normally.
+    f.stage(legacy_batch(42, 9999, 1, 1, now, "synthetic_peer"));
+    let preparation = tokio::time::timeout(Duration::from_secs(1), f.attempts.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        preparation.request.notification.caller_username,
+        "synthetic_peer"
+    );
+    let legacy = preparation
+        .request
+        .notification
+        .control
+        .legacy()
+        .expect("legacy invite payload");
+    assert_eq!(legacy.room_id, 42);
+    assert_eq!(legacy.room_key, 9999);
+    preparation.reply.send(IncomingPreparation::Acked).unwrap();
+    settle().await;
+    let snapshot = f
+        .core
+        .call_service("one")
+        .unwrap()
+        .current("one", "fixture")
+        .await
+        .unwrap();
+    let offer = snapshot.current_offer.expect("offered legacy call");
+    assert_eq!(offer.caller_id, "synthetic_peer");
+    assert_eq!(offer.call_type, CallType::Voice);
 }

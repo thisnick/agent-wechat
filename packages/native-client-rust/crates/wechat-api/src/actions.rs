@@ -151,6 +151,7 @@ async fn capabilities(
             "quotedTextSend": true,
             "quotedTextSendScopes": ["read", "send"],
             "quotedTextSendLiveValidated": false,
+            "quotedPartialTextSend": true,
             // Covers quoted image, video, voice, media_batch, and sticker sends.
             "quotedMediaSend": true,
             "quotedMediaSendScopes": ["read", "send"],
@@ -203,6 +204,7 @@ async fn capabilities(
         "quotedTextSend": true,
         "quotedTextSendScopes": ["read", "send"],
         "quotedTextSendLiveValidated": false,
+        "quotedPartialTextSend": true,
         // Covers quoted image, video, voice, media_batch, and sticker sends.
         "quotedMediaSend": true,
         "quotedMediaSendScopes": ["read", "send"],

@@ -26,6 +26,7 @@ pub struct Environment {
     pub data_home: Option<PathBuf>,
     pub server_config: Option<PathBuf>,
     pub data_dir: Option<PathBuf>,
+    pub computer_name: Option<std::ffi::OsString>,
 }
 
 impl Environment {
@@ -53,6 +54,7 @@ impl Environment {
             }),
             server_config: value("AGENT_WECHAT_SERVER_CONFIG"),
             data_dir: value("AGENT_WECHAT_DATA_DIR"),
+            computer_name: std::env::var_os("AGENT_WECHAT_COMPUTER_NAME").filter(|s| !s.is_empty()),
         }
     }
 }
@@ -70,6 +72,7 @@ struct FileConfig {
     storage_key_file: Option<PathBuf>,
     profile_format_key_file: Option<PathBuf>,
     session_renewal_seconds: Option<u64>,
+    computer_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -90,6 +93,8 @@ pub struct ServerConfig {
     /// Seconds between scheduled session renewals; `0` turns them off and `None`
     /// keeps the backend's default.
     pub session_renewal_seconds: Option<u64>,
+    /// Device name reported to WeChat for every login and session renewal.
+    pub computer_name: String,
 }
 
 fn absolute(path: &Path, base: &Path) -> Result<PathBuf> {
@@ -245,6 +250,27 @@ pub fn resolve_with_source(
     {
         bail!("network listener requires a separate, nonzero port");
     }
+    let file_computer_name = file
+        .computer_name
+        .as_deref()
+        .map(wechat_core::Core::check_computer_name)
+        .transpose()
+        .context("invalid computerName in server configuration")?;
+    let env_computer_name = match &env.computer_name {
+        Some(raw) => {
+            let text = raw
+                .to_str()
+                .context("AGENT_WECHAT_COMPUTER_NAME must be valid UTF-8")?;
+            Some(
+                wechat_core::Core::check_computer_name(text)
+                    .context("invalid AGENT_WECHAT_COMPUTER_NAME")?,
+            )
+        }
+        None => None,
+    };
+    let computer_name = env_computer_name
+        .or(file_computer_name)
+        .unwrap_or_else(|| wechat_core::Core::DEFAULT_COMPUTER_NAME.to_owned());
     Ok((
         ServerConfig {
             schema_version: 1,
@@ -260,6 +286,7 @@ pub fn resolve_with_source(
             tls_cert_file,
             tls_key_file,
             session_renewal_seconds: file.session_renewal_seconds,
+            computer_name,
         },
         source,
     ))
@@ -326,6 +353,52 @@ mod tests {
         assert_eq!(off.session_renewal_seconds, Some(0));
         std::fs::write(&config, "schemaVersion=1\nsessionRenewalSeconds=-1\n").unwrap();
         assert!(resolve(&Overrides::default(), &env, t.path()).is_err());
+    }
+    #[test]
+    fn computer_name_follows_env_then_file_then_default_and_validates() {
+        let t = tempfile::tempdir().unwrap();
+        let config = t.path().join("server.toml");
+        let base_env = Environment {
+            home: Some(t.path().to_owned()),
+            server_config: Some(config.clone()),
+            ..Default::default()
+        };
+        std::fs::write(&config, "schemaVersion=1\n").unwrap();
+        assert_eq!(
+            resolve(&Overrides::default(), &base_env, t.path())
+                .unwrap()
+                .computer_name,
+            "agent-wechat"
+        );
+        std::fs::write(&config, "schemaVersion=1\ncomputerName='  Home Box  '\n").unwrap();
+        assert_eq!(
+            resolve(&Overrides::default(), &base_env, t.path())
+                .unwrap()
+                .computer_name,
+            "Home Box"
+        );
+        let env_override = Environment {
+            computer_name: Some("  Work Linux  ".into()),
+            ..base_env.clone()
+        };
+        assert_eq!(
+            resolve(&Overrides::default(), &env_override, t.path())
+                .unwrap()
+                .computer_name,
+            "Work Linux"
+        );
+        for bad in ["", "   ", "bad\nname", &"a".repeat(101)] {
+            std::fs::write(&config, format!("schemaVersion=1\ncomputerName={bad:?}\n")).unwrap();
+            assert!(resolve(&Overrides::default(), &base_env, t.path()).is_err());
+        }
+        std::fs::write(&config, "schemaVersion=1\n").unwrap();
+        for bad in ["   ", "bad\0name", &"a".repeat(101)] {
+            let bad_env = Environment {
+                computer_name: Some(bad.into()),
+                ..base_env.clone()
+            };
+            assert!(resolve(&Overrides::default(), &bad_env, t.path()).is_err());
+        }
     }
     #[test]
     fn explicit_missing_unknown_and_newer_configs_fail_before_mutation() {

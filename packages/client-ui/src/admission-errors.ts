@@ -8,6 +8,10 @@ import { NativeApiError } from "@agent-wechat/shared";
  */
 export const MEDIA_QUOTE_REFUSAL_CODES = [
   "invalid_quote_reference",
+  "invalid_quote_partial_text",
+  "quote_partial_text_ambiguous",
+  "quote_partial_text_not_found",
+  "quote_partial_text_unsupported",
   "unsupported_quote_type",
   "quote_target_unavailable",
   "quote_target_mismatch",

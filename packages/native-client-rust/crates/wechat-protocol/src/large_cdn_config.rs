@@ -192,6 +192,87 @@ mod tests {
     }
 
     #[test]
+    fn non_winning_targetless_or_optional_predicate_rules_do_not_veto_valid_routes() {
+        let configs = [config(1, [8, 8, 8, 8], &[1; 73])];
+        let targetless = |seq, file, op| {
+            let mut bytes = rule(seq, 1, 0, file, op, 1);
+            bytes.truncate(bytes.len() - p::uint(6, 1).len());
+            bytes
+        };
+        // Hand-written `svrkit.CDNRuleInfo` wire bytes (tags 1=0x08, 2=0x10,
+        // 4=0x20, 6=0x30) not produced by our encoder:
+        // - unrelated rule: seq=1, biz=1, file=4, omitting app/op/proid
+        // - valid file rule: seq=2, biz=1, file=7, proid=1, omitting wildcard app/op
+        let hand_unrelated = hex::decode("080110012004").unwrap();
+        let hand_valid_file = hex::decode("0802100120073001").unwrap();
+        let valid_file = rule(2, 1, 0, 7, 0, 1);
+        for route in [LargeCdnRoute::Upload, LargeCdnRoute::Download] {
+            for valid in [&valid_file, &hand_valid_file] {
+                for other in [
+                    hand_unrelated.clone(),
+                    targetless(1, 4, 0),
+                    targetless(3, 7, 0),
+                    rule(1, 1, 0, 4, 0, 0),
+                    rule(3, 1, 0, 7, 0, 0),
+                ] {
+                    for rules in [[other.clone(), valid.clone()], [valid.clone(), other]] {
+                        let cfg =
+                            decode_large_cdn_config(&bootstrap(&rules, &configs), &state(), route)
+                                .unwrap();
+                        assert_eq!(cfg.front_id, 1001);
+                    }
+                }
+            }
+            for broken in [
+                targetless(1, 7, 0),
+                targetless(2, 7, 0),
+                rule(1, 1, 0, 7, 0, 0),
+                rule(2, 1, 0, 7, 0, 0),
+                [targetless(1, 4, 0), p::bytes(6, b"bad")].concat(),
+                [rule(1, 1, 0, 4, 0, 1), p::uint(6, 2)].concat(),
+                [targetless(1, 4, 0), p::uint(6, 1u64 << 32)].concat(),
+                // Field 1 (sequence) remains required in `svrkit.CDNRuleInfo`.
+                [p::uint(2, 1), p::uint(4, 4), p::uint(6, 1)].concat(),
+            ] {
+                for rules in [
+                    [broken.clone(), valid_file.clone()],
+                    [valid_file.clone(), broken],
+                ] {
+                    let data = bootstrap(&rules, &configs);
+                    assert!(decode_large_cdn_config(&data, &state(), route).is_err());
+                }
+            }
+        }
+        // Safe-table video downloads (`file_type = 4`) also tolerate unrelated
+        // targetless rules (such as an ordinary-file `file_type = 7` rule).
+        let valid_video = rule(2, 1, 0, 4, 2, 1);
+        for other in [
+            targetless(1, 7, 0),
+            targetless(3, 4, 2),
+            rule(1, 1, 0, 7, 0, 0),
+        ] {
+            for rules in [
+                [other.clone(), valid_video.clone()],
+                [valid_video.clone(), other],
+            ] {
+                let cfg = decode_large_cdn_config(
+                    &bootstrap(&rules, &configs),
+                    &state(),
+                    LargeCdnRoute::VideoDownload,
+                )
+                .unwrap();
+                assert_eq!(cfg.front_id, 1001);
+            }
+        }
+        assert!(decode_large_cdn_config(
+            &bootstrap(&[targetless(1, 4, 2), valid_video], &configs),
+            &state(),
+            LargeCdnRoute::VideoDownload,
+        )
+        .is_err());
+    }
+
+    #[test]
     fn route_must_match_all_predicates_and_join_one_config() {
         let configs = [config(1, [8, 8, 8, 8], &[1; 73])];
         for candidate in [

@@ -87,7 +87,7 @@ request GroupNoteSendRequest.threadId | string, required | ID of the group.
 request GroupNoteSendRequest.title | string, nullable | Title of a new note. Required when starting one; refused when joining.
 request LoginRequest | object, rejects unknown fields | Options for signing an account in. Every field is optional.
 request LoginRequest.allowQr | boolean, default true | Whether a QR code may be shown. When false, only a saved login can be used. The default is true.
-request LoginRequest.computerName | string, default agent-wechat | Name this computer gives WeChat while signing in, up to 100 characters. The default is `agent-wechat`.
+request LoginRequest.computerName | string, nullable | Deprecated and ignored; set `computerName` in `server/config.toml` or `AGENT_WECHAT_COMPUTER_NAME` on the daemon instead.
 request LoginRequest.forceQr | boolean, default false | True to skip the saved login and use a QR code, the same as strategy `qr`. The default is false.
 request LoginRequest.qrRefresh | object, default {"maxRefreshes":3,"mode":"auto"}, rejects unknown fields | How an expired QR code is replaced.
 request LoginRequest.qrRefresh.maxRefreshes | integer, min 0, max 255, format uint8, default 3 | How many times to replace an expired QR code automatically, from 0 to 3. The default is 3.
@@ -108,6 +108,9 @@ request MediaBatchSendRequest.items[].videoQuality | string, nullable, values no
 request MediaBatchSendRequest.kind | string, required, values media_batch | Must be `media_batch`.
 request MediaBatchSendRequest.quote | object, nullable, rejects unknown fields | Reply to an earlier saved message in the same chat. Only the first item carries the reply reference, as in the official client.
 request MediaBatchSendRequest.quote.messageId | string, nullable | ID of the saved message to quote, copied from `id` on the message. Optional when `serverId` is given.
+request MediaBatchSendRequest.quote.partial | object, nullable, rejects unknown fields | Optional substring selection within a text-bearing quoted message. Supported on text, photo, video, media-batch, and sticker replies; rejected on voice replies.
+request MediaBatchSendRequest.quote.partial.occurrence | integer, nullable, min 0, format uint32 | Zero-based occurrence index of `text` within the quoted message. Optional when `text` appears once; required when `text` appears more than once.
+request MediaBatchSendRequest.quote.partial.text | string, required | Exact substring of the quoted message to quote. Must be non-empty and shorter than the full quoted message text.
 request MediaBatchSendRequest.quote.serverId | string, nullable | Exact server ID of the quoted message, copied as a string from `serverId`. Optional when `messageId` is given; when both are given, the request is refused if they do not match.
 request MediaBatchSendRequest.threadId | string, required | ID of the chat to send to.
 request MediaQuery | object, rejects unknown fields | Options for fetching a saved image.
@@ -119,6 +122,9 @@ request MediaSendRequest.kind | string, required, values image|file|video|voice|
 request MediaSendRequest.playSeconds | integer, nullable, min 0, format uint32 | Length of a video in seconds, from 1 to 3600. Optional, because the daemon measures the video itself.
 request MediaSendRequest.quote | object, nullable, rejects unknown fields | Reply to an earlier saved message in the same chat. Valid for image, video and voice sends.
 request MediaSendRequest.quote.messageId | string, nullable | ID of the saved message to quote, copied from `id` on the message. Optional when `serverId` is given.
+request MediaSendRequest.quote.partial | object, nullable, rejects unknown fields | Optional substring selection within a text-bearing quoted message. Supported on text, photo, video, media-batch, and sticker replies; rejected on voice replies.
+request MediaSendRequest.quote.partial.occurrence | integer, nullable, min 0, format uint32 | Zero-based occurrence index of `text` within the quoted message. Optional when `text` appears once; required when `text` appears more than once.
+request MediaSendRequest.quote.partial.text | string, required | Exact substring of the quoted message to quote. Must be non-empty and shorter than the full quoted message text.
 request MediaSendRequest.quote.serverId | string, nullable | Exact server ID of the quoted message, copied as a string from `serverId`. Optional when `messageId` is given; when both are given, the request is refused if they do not match.
 request MediaSendRequest.sourceId | string, required | ID of the uploaded source to send, as returned by the upload route.
 request MediaSendRequest.standardSourceId | string, nullable | ID of an uploaded JPEG to use as the standard-size copy of an image instead of generating one. Only valid for image sends.
@@ -347,6 +353,9 @@ request NativeTextSendRequest.mentions.positions[].start | integer, required, mi
 request NativeTextSendRequest.mentions.userIds | array of string | IDs of the members to mention, at most 128 and without repeats. Leave out when `all` is true.
 request NativeTextSendRequest.quote | object, nullable, rejects unknown fields | The saved message this text replies to. The token also needs the `read` scope.
 request NativeTextSendRequest.quote.messageId | string, nullable | ID of the saved message to quote, copied from `id` on the message. Optional when `serverId` is given.
+request NativeTextSendRequest.quote.partial | object, nullable, rejects unknown fields | Optional substring selection within a text-bearing quoted message. Supported on text, photo, video, media-batch, and sticker replies; rejected on voice replies.
+request NativeTextSendRequest.quote.partial.occurrence | integer, nullable, min 0, format uint32 | Zero-based occurrence index of `text` within the quoted message. Optional when `text` appears once; required when `text` appears more than once.
+request NativeTextSendRequest.quote.partial.text | string, required | Exact substring of the quoted message to quote. Must be non-empty and shorter than the full quoted message text.
 request NativeTextSendRequest.quote.serverId | string, nullable | Exact server ID of the quoted message, copied as a string from `serverId`. Optional when `messageId` is given; when both are given, the request is refused if they do not match.
 request NativeTextSendRequest.text | string, required | The message text. A quote reply can hold up to 16 KiB and other text up to 64 KiB, including mention names.
 request NativeTextSendRequest.threadId | string, required | ID of the chat to send to.
@@ -447,6 +456,9 @@ request StickerSendRequest | object, rejects unknown fields | Send one prepared 
 request StickerSendRequest.kind | string, required, values sticker | Must be `sticker`.
 request StickerSendRequest.quote | object, nullable, rejects unknown fields | Reply to an earlier saved message in the same chat.
 request StickerSendRequest.quote.messageId | string, nullable | ID of the saved message to quote, copied from `id` on the message. Optional when `serverId` is given.
+request StickerSendRequest.quote.partial | object, nullable, rejects unknown fields | Optional substring selection within a text-bearing quoted message. Supported on text, photo, video, media-batch, and sticker replies; rejected on voice replies.
+request StickerSendRequest.quote.partial.occurrence | integer, nullable, min 0, format uint32 | Zero-based occurrence index of `text` within the quoted message. Optional when `text` appears once; required when `text` appears more than once.
+request StickerSendRequest.quote.partial.text | string, required | Exact substring of the quoted message to quote. Must be non-empty and shorter than the full quoted message text.
 request StickerSendRequest.quote.serverId | string, nullable | Exact server ID of the quoted message, copied as a string from `serverId`. Optional when `messageId` is given; when both are given, the request is refused if they do not match.
 request StickerSendRequest.source | object, required | Stable source selection, revalidated before submission.
 request StickerSendRequest.source.kind | string, required, values saved|pack|prepared | saved: Existing member of the account's Saved collection; pack: Existing member of an account-added official pack; prepared: Validated temporary output; sending does not save it to Saved
@@ -1803,6 +1815,10 @@ response NativeMessage.quote.embeddedSummary[split_bill].title | string, nullabl
 response NativeMessage.quote.embeddedSummary[transfer].recipientId | string, nullable, when kind transfer | Targeted recipient username when explicitly carried on the transfer payload.
 response NativeMessage.quote.embeddedSummary[transfer].status | string, required, values pending|pending_delayed|accepted|accepted_delayed|rejected|expired|unknown, when kind transfer | Status recorded on this transfer message row.
 response NativeMessage.quote.embeddedText | string, required, nullable | Readable text of the quoted message, taken from the reply. Null when there is none.
+response NativeMessage.quote.partial | object, nullable | Verified partial-text excerpt selected from the quoted message, when the reply carries valid `<partialtext>` metadata. Omitted otherwise.
+response NativeMessage.quote.partial.text | string, required | Exact verified substring selected from the quoted message.
+response NativeMessage.quote.partial.truncatedAfter | boolean, required | True when the quoted message has text after this excerpt.
+response NativeMessage.quote.partial.truncatedBefore | boolean, required | True when the quoted message has text before this excerpt.
 response NativeMessage.quote.senderId | string, required, nullable | ID of the quoted message's sender: from the reply when it says who it was, or from the saved original for a photo, voice note, video or sticker reply.
 response NativeMessage.quote.senderName | string, nullable | Sender's display name carried inside the reply, when supplied by WeChat.
 response NativeMessage.quote.serverId | string, required | WeChat's ID of the quoted message, as a string.
@@ -2041,6 +2057,10 @@ response NativeMessagePage.items[]<NativeMessage>.quote.embeddedSummary[split_bi
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedSummary[transfer].recipientId | string, nullable, when kind transfer | Targeted recipient username when explicitly carried on the transfer payload.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedSummary[transfer].status | string, required, values pending|pending_delayed|accepted|accepted_delayed|rejected|expired|unknown, when kind transfer | Status recorded on this transfer message row.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedText | string, required, nullable | Readable text of the quoted message, taken from the reply. Null when there is none.
+response NativeMessagePage.items[]<NativeMessage>.quote.partial | object, nullable | Verified partial-text excerpt selected from the quoted message, when the reply carries valid `<partialtext>` metadata. Omitted otherwise.
+response NativeMessagePage.items[]<NativeMessage>.quote.partial.text | string, required | Exact verified substring selected from the quoted message.
+response NativeMessagePage.items[]<NativeMessage>.quote.partial.truncatedAfter | boolean, required | True when the quoted message has text after this excerpt.
+response NativeMessagePage.items[]<NativeMessage>.quote.partial.truncatedBefore | boolean, required | True when the quoted message has text before this excerpt.
 response NativeMessagePage.items[]<NativeMessage>.quote.senderId | string, required, nullable | ID of the quoted message's sender: from the reply when it says who it was, or from the saved original for a photo, voice note, video or sticker reply.
 response NativeMessagePage.items[]<NativeMessage>.quote.senderName | string, nullable | Sender's display name carried inside the reply, when supplied by WeChat.
 response NativeMessagePage.items[]<NativeMessage>.quote.serverId | string, required | WeChat's ID of the quoted message, as a string.
@@ -2566,6 +2586,10 @@ response NativeTransferPage.items[].message.quote.embeddedSummary[split_bill].ti
 response NativeTransferPage.items[].message.quote.embeddedSummary[transfer].recipientId | string, nullable, when kind transfer | Targeted recipient username when explicitly carried on the transfer payload.
 response NativeTransferPage.items[].message.quote.embeddedSummary[transfer].status | string, required, values pending|pending_delayed|accepted|accepted_delayed|rejected|expired|unknown, when kind transfer | Status recorded on this transfer message row.
 response NativeTransferPage.items[].message.quote.embeddedText | string, required, nullable | Readable text of the quoted message, taken from the reply. Null when there is none.
+response NativeTransferPage.items[].message.quote.partial | object, nullable | Verified partial-text excerpt selected from the quoted message, when the reply carries valid `<partialtext>` metadata. Omitted otherwise.
+response NativeTransferPage.items[].message.quote.partial.text | string, required | Exact verified substring selected from the quoted message.
+response NativeTransferPage.items[].message.quote.partial.truncatedAfter | boolean, required | True when the quoted message has text after this excerpt.
+response NativeTransferPage.items[].message.quote.partial.truncatedBefore | boolean, required | True when the quoted message has text before this excerpt.
 response NativeTransferPage.items[].message.quote.senderId | string, required, nullable | ID of the quoted message's sender: from the reply when it says who it was, or from the saved original for a photo, voice note, video or sticker reply.
 response NativeTransferPage.items[].message.quote.senderName | string, nullable | Sender's display name carried inside the reply, when supplied by WeChat.
 response NativeTransferPage.items[].message.quote.serverId | string, required | WeChat's ID of the quoted message, as a string.

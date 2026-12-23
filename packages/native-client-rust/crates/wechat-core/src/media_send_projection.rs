@@ -26,7 +26,7 @@ pub(super) fn accepted_message_content(
     if let Some(group) = plan.media_group {
         options = options.with_group(group);
     }
-    if let Some(quote) = plan.media_quote {
+    if let Some(quote) = plan.media_quote.clone() {
         options = options.with_quote(quote);
     }
     Ok(match plan.request.kind {
@@ -111,7 +111,7 @@ impl Core {
                 .context(codes::ACCEPTED_VOICE_IDENTITY_MISSING)?;
             let mut voice_options = wechat_protocol::media_send::MediaSendOptions::new();
             if index == 0 {
-                if let Some(quote) = plan.media_quote {
+                if let Some(quote) = plan.media_quote.clone() {
                     voice_options = voice_options.with_quote(quote);
                 }
             }
@@ -342,8 +342,11 @@ mod tests {
         assert_eq!(MediaGroup::parse(&grouped), Some(expected_group.clone()));
 
         let quote = MediaQuote::new(9_000_000_000_000_000_001, 1_765_785_600).unwrap();
-        let quoted =
-            with_ext_common_info(xml.clone(), &MediaSendOptions::new().with_quote(quote)).unwrap();
+        let quoted = with_ext_common_info(
+            xml.clone(),
+            &MediaSendOptions::new().with_quote(quote.clone()),
+        )
+        .unwrap();
         assert_eq!(
             quoted,
             "<msg><img length=\"1\"/><extcommoninfo><refermsg>\
@@ -356,7 +359,7 @@ mod tests {
             xml,
             &MediaSendOptions::new()
                 .with_group(wire_group)
-                .with_quote(quote),
+                .with_quote(quote.clone()),
         )
         .unwrap();
         assert_eq!(

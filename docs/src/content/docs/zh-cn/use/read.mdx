@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
 description: 列出和搜索聊天与消息，阅读分享的文章，置顶和折叠聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈及其通知。
-sourceHash: "060f34b5d34f"
+sourceHash: "d632825fcc75"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -467,5 +467,5 @@ curl -X POST -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments/re
 </TabItem>
 </Tabs>
 
-在[事件流](#follow-new-messages)上，当观察到一条较新的未读好友动态时，`moment_feed.updated` 会触发一次（`latestMomentId`、`author`、`authorName`、`createdAt`），以便你使用 `GET /moments` 获取第 1 页，而不必盲目轮询。当你在本地将动态提示标为已读（`POST /moments/read`，需要 `read-state` 权限范围，无需幂等键），或其他设备打开朋友圈时，`moment_feed.read` 会触发。
+在[事件流](#follow-new-messages)上，当观察到一条较新的未读好友动态时，`moment_feed.updated` 会触发一次（`latestMomentId`、`author`、`authorName`、`createdAt`），以便你使用 `GET /moments` 获取第 1 页，而不必盲目轮询。与 `GET /moments/status` 返回的动态提示一样，`moment_feed.updated` 只涵盖好友动态；你自己账号发布的动态会改为触发 `moment.published`（参见[发表朋友圈](/use/send/#post-to-moments)）。当你在本地将动态提示标为已读（`POST /moments/read`，需要 `read-state` 权限范围，无需幂等键），或其他设备打开朋友圈时，`moment_feed.read` 会触发。
 

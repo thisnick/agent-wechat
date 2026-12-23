@@ -1,6 +1,6 @@
 use super::super::notifications::{
-    IncomingCancellation, IncomingGuard, IncomingNotification, IncomingPreparation,
-    IncomingRegistration, IncomingRequest, PendingStage,
+    IncomingCancellation, IncomingControl, IncomingGuard, IncomingNotification,
+    IncomingPreparation, IncomingRegistration, IncomingRequest, PendingStage,
 };
 use super::*;
 use std::time::Duration;
@@ -167,7 +167,11 @@ impl CallService {
         if !note.lease.current() || remaining.is_zero() {
             return;
         }
-        let is_cancel = matches!(&note.control.payload, NotificationPayload::Cancel(_));
+        let is_cancel = matches!(
+            &note.control,
+            IncomingControl::ILink(control)
+                if matches!(control.payload, NotificationPayload::Cancel(_))
+        ) || matches!(&note.control, IncomingControl::LegacyCancel { .. });
         if is_cancel {
             self.ingest_cancel(note, remaining);
             return;
@@ -178,16 +182,26 @@ impl CallService {
         {
             return;
         }
-        if let NotificationPayload::Invite(invite) = &note.control.payload {
-            let capabilities = self
-                .backend
-                .capabilities(&note.lease.authority().account_id);
-            if invite.room_type == Some(1) && !capabilities.direct_video {
-                return;
+        let capabilities = self
+            .backend
+            .capabilities(&note.lease.authority().account_id);
+        match &note.control {
+            IncomingControl::ILink(control) => {
+                if let NotificationPayload::Invite(invite) = &control.payload {
+                    if invite.room_type == Some(1) && !capabilities.direct_video {
+                        return;
+                    }
+                    if invite.room_type == Some(2) && !capabilities.direct_audio {
+                        return;
+                    }
+                }
             }
-            if invite.room_type == Some(2) && !capabilities.direct_audio {
-                return;
+            IncomingControl::Legacy(_) => {
+                if !capabilities.direct_audio {
+                    return;
+                }
             }
+            IncomingControl::LegacyCancel { .. } => return,
         }
         if let Ok(mut s) = self.lock() {
             self.prune_incoming(&mut s);
@@ -199,9 +213,6 @@ impl CallService {
         self.wake_incoming();
     }
     fn ingest_cancel(self: &Arc<Self>, note: IncomingNotification, remaining: Duration) {
-        let NotificationPayload::Cancel(cancel) = &note.control.payload else {
-            return;
-        };
         if !note.lease.current()
             || self
                 .backend
@@ -212,21 +223,41 @@ impl CallService {
             return;
         }
         let authority = note.lease.authority().clone();
-        let member = cancel.member_id;
-        let reason = cancel.reason;
+        let (member, reason, is_ilink) = match &note.control {
+            IncomingControl::ILink(control) => {
+                let NotificationPayload::Cancel(cancel) = &control.payload else {
+                    return;
+                };
+                (cancel.member_id, cancel.reason, true)
+            }
+            IncomingControl::LegacyCancel { room_id, .. } => (Some(0), Some(*room_id), false),
+            IncomingControl::Legacy(_) => return,
+        };
         let note = Arc::new(note);
-        let before = self.backend.conference_invitations(&authority);
-        if !before.is_empty() {
-            self.backend.observe_conference(note.clone(), remaining);
-            if self.backend.conference_invitations(&authority) != before {
-                if let Ok(mut s) = self.lock() {
-                    self.broadcast(&mut s);
+        if is_ilink {
+            let before = self.backend.conference_invitations(&authority);
+            if !before.is_empty() {
+                self.backend.observe_conference(note.clone(), remaining);
+                if self.backend.conference_invitations(&authority) != before {
+                    if let Ok(mut s) = self.lock() {
+                        self.broadcast(&mut s);
+                    }
                 }
             }
         }
         let Some(member) = member else {
             return;
         };
+        self.dispatch_direct_cancel(authority, note, member, reason);
+    }
+
+    fn dispatch_direct_cancel(
+        self: &Arc<Self>,
+        authority: AccountAuthority,
+        note: Arc<IncomingNotification>,
+        member: u32,
+        reason: Option<u32>,
+    ) {
         let Ok(mut s) = self.lock() else {
             return;
         };
@@ -665,15 +696,23 @@ impl CallService {
             .entries
             .get(identity.call_id())
             .ok_or_else(|| error(CallErrorCode::Stale))?;
-        let NotificationPayload::Invite(invite) = &entry.note.control.payload else {
-            return Err(error(CallErrorCode::Stale));
+        let room_matches = match &entry.note.control {
+            IncomingControl::ILink(control) => match &control.payload {
+                NotificationPayload::Invite(invite) => {
+                    invite.room_id == Some(room_id) && invite.room_key == Some(room_key)
+                }
+                NotificationPayload::Cancel(_) => false,
+            },
+            IncomingControl::Legacy(invite) => {
+                u64::from(invite.room_id) == room_id && invite.room_key == room_key
+            }
+            IncomingControl::LegacyCancel { .. } => false,
         };
         if entry.identity.as_ref() != Some(identity)
             || entry.note.lease.authority() != authority
             || !entry.note.lease.current()
             || entry.cancelled
-            || invite.room_id != Some(room_id)
-            || invite.room_key != Some(room_key)
+            || !room_matches
             || self.backend.authority(&authority.account_id).as_ref() != Some(authority)
         {
             return Err(error(CallErrorCode::Stale));

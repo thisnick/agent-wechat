@@ -72,14 +72,18 @@ pub(super) fn route_table(
             "Unsupported CDN routing predicate"
         );
         let sequence = number(&rule, 1)? as i32;
+        // In `svrkit.CDNRuleInfo`, only field 1 (priority/sequence) is
+        // required; fields 2..=6 (predicates and target config ID) are
+        // optional scalars defaulting to 0. Keep a targetless or zero-target
+        // matching rule in selection so a broken winner still blocks lower-
+        // priority fallbacks and ties still fail as ambiguous.
         let named = RouteQuery {
-            biz: number(&rule, 2)?,
-            app: number(&rule, 3)?,
-            file_type: number(&rule, 4)?,
-            op: number(&rule, 5)?,
+            biz: optional_number(&rule, 2)?,
+            app: optional_number(&rule, 3)?,
+            file_type: optional_number(&rule, 4)?,
+            op: optional_number(&rule, 5)?,
         };
-        let proid = number(&rule, 6)?;
-        ensure!(proid != 0, "Invalid CDN routing target");
+        let proid = optional_number(&rule, 6)?;
         let matches = [
             (named.biz, query.biz),
             (named.app, query.app),
@@ -103,6 +107,7 @@ pub(super) fn route_table(
         return Ok(None);
     };
     ensure!(!ambiguous, "Ambiguous CDN routing priority");
+    ensure!(proid != 0, "Invalid CDN routing target");
     let mut config_ids = BTreeSet::new();
     let mut routed = None;
     for raw_config in repeated(&table, 7, MAX_CONFIGS)? {
@@ -193,7 +198,7 @@ fn optional_number(fields: &[p::Field], field: u32) -> Result<u32> {
     match p::optional(fields, field)? {
         Some(p::Value::Varint(value)) => wire_u32(*value),
         None => Ok(0),
-        _ => bail!("Invalid CDN location number"),
+        _ => bail!("Invalid CDN routing number"),
     }
 }
 

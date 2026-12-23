@@ -1143,6 +1143,8 @@ async fn unknown_cancel_fields_fence_even_a_foreign_member() {
     Arc::get_mut(&mut note)
         .unwrap()
         .control
+        .ilink_mut()
+        .unwrap()
         .conference
         .unknown_fields = p::decode(&p::uint(99, 1)).unwrap();
     assert!(mailbox.fences_submission(&note));

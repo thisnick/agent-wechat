@@ -20,6 +20,7 @@ enum Reply {
 struct Renewals {
     reply: Reply,
     calls: AtomicUsize,
+    names: Mutex<Vec<String>>,
     store: Arc<Store>,
 }
 
@@ -27,8 +28,9 @@ impl crate::upstream::Upstream for Renewals {
     fn kind(&self) -> crate::upstream::UpstreamKind {
         crate::upstream::UpstreamKind::Native
     }
-    fn renew_session(&self, state: &AccountState, _: &str) -> Result<AccountState> {
+    fn renew_session(&self, state: &AccountState, computer_name: &str) -> Result<AccountState> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        self.names.lock().unwrap().push(computer_name.to_owned());
         match self.reply {
             Reply::NewSession => {
                 let mut renewed = state.clone();
@@ -65,6 +67,7 @@ fn core_renewing(reply: Reply) -> (tempfile::TempDir, Arc<Core>, Arc<Renewals>) 
     let upstream = Arc::new(Renewals {
         reply,
         calls: AtomicUsize::new(0),
+        names: Mutex::new(Vec::new()),
         store: store.clone(),
     });
     let core = Core::with_upstream(store, None, upstream.clone()).unwrap();
@@ -506,4 +509,16 @@ async fn duplicate_failures_and_restart_keep_one_logout_fence_and_retained_data(
     );
     assert!(reopened.state_unfenced("one").is_ok());
     assert_eq!(reopened.store.accounts().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn reactive_renewal_sends_configured_computer_name() {
+    let (_directory, core, upstream) = core_renewing(Reply::NewSession);
+    core.configure_computer_name("Home Linux Box").unwrap();
+    let error = reject(&core, "sync", wechat_protocol::Service::Sync).await;
+    assert!(codes::SESSION_SUPERSEDED.is(&error));
+    assert_eq!(
+        upstream.names.lock().unwrap().as_slice(),
+        ["Home Linux Box"]
+    );
 }
