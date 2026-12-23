@@ -32,8 +32,9 @@ import { CallContextTracker, resolveCallIdentity, resolveCallInvitees, resolveCa
 import { MAX_CALL_INVITEES, waitForSpeechPlayed } from "./calls-control.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
 import { CallAudioTrace } from "./calls-audio-trace.ts";
-import { callerChatSessionKey, resolveDialingSession, type CallParentSession } from "./calls-session.ts";
-import { CallSummaryStore, CallTranscript, formatCallTranscript, formatDuration, loadCallStartContext } from "./calls-memory.ts";
+import type { CallParentSession } from "./calls-session.ts";
+import { CallSummaryStore, CallTranscript, loadCallStartContext } from "./calls-memory.ts";
+import { captureCallReportTarget, runCallCompletion, type CallEndCause, type CallReportTarget } from "./calls-report.ts";
 
 export type CallMediaPort = Pick<NativeCallMediaClient, "frames" | "tracks" | "sendPcm" | "stopAudio" | "close">;
 export type CallControlPort = Pick<NativeCallsClient, "connect" | "events" | "ready" | "dial" | "answer" | "end" | "clearAudio" | "close"> &
@@ -63,6 +64,8 @@ type Owned = {
   direction: "incoming" | "outgoing";
   transcript: CallTranscript;
   connectedAt?: number;
+  endedAt?: number;
+  endCause?: CallEndCause;
   binding?: CallBinding;
   summarized?: boolean;
   context: CallContextTracker;
@@ -76,6 +79,7 @@ type Owned = {
   invitationResults?: Extract<CallEvent, { type: "call.invitation_result" }>;
   callId?: string;
   parentSession?: CallParentSession;
+  reportTarget?: CallReportTarget;
   call?: CallView;
   claimed: boolean;
   submitted: boolean;
@@ -95,10 +99,6 @@ type Owned = {
   timer?: ReturnType<typeof setTimeout>;
   endTimer?: ReturnType<typeof setTimeout>;
   voiceClosing?: Promise<void>;
-};
-type CallSystemEvents = {
-  enqueueSystemEvent?: (text: string, options: { sessionKey: string; contextKey?: string }) => unknown;
-  requestHeartbeatNow?: (options: { sessionKey?: string; agentId?: string; reason?: string; source?: string }) => void;
 };
 const TERMINAL_WAIT_MS = 30_000;
 const RECENT_CONTEXT_WAIT_MS = 2_000;
@@ -391,6 +391,7 @@ export class NativeCallService {
             event.call.callType !== "voice" ||
             (active.groupId !== undefined && event.call.groupId !== active.groupId)
           ) {
+            active.endCause ??= "failed";
             this.state = "needs_review";
             await this.retire(active);
             this.stopCalling("unsupported-call");
@@ -399,6 +400,8 @@ export class NativeCallService {
           if (!event.call.ownedByThisClient) {
             // An offered call may be won by another connection during preflight.
             if (active.callId === event.call.callId && event.call.state !== "offered") {
+              if (event.call.state !== "ended") active.endCause = "uncertain";
+              else active.endCause ??= "ended";
               await this.retire(active);
               this.state = event.call.state === "ended" ? "available" : "busy";
             }
@@ -422,6 +425,8 @@ export class NativeCallService {
               active.endStarted = true;
               this.armTerminalWait(active);
             } else {
+              if (event.call.state === "uncertain") active.endCause = "uncertain";
+              else active.endCause ??= "ended";
               this.state = event.call.state === "uncertain" ? "needs_review" : "available";
               this.unconfirmedCallId = event.call.state === "uncertain" ? event.call.callId : undefined;
               await this.retire(active);
@@ -445,16 +450,27 @@ export class NativeCallService {
           if (this.active?.callId === event.callId) this.active.invitationResults = event;
         } else if (event.type === "calls.availability") {
           this.busy = event.availability.busy;
-          if (this.active?.claimed && !event.availability.ownedByThisClient) await this.retire(this.active);
+          if (this.active?.claimed && !event.availability.ownedByThisClient) {
+            if (event.availability.busy) this.active.endCause = "uncertain";
+            else this.active.endCause ??= "ended";
+            await this.retire(this.active);
+          }
           if (event.availability.busy && !this.active && this.state !== "needs_review") this.state = "busy";
           if (!event.availability.busy) {
-            if (this.active?.claimed) await this.retire(this.active);
+            if (this.active?.claimed) {
+              this.active.endCause ??= "ended";
+              await this.retire(this.active);
+            }
             if (this.state !== "needs_review") this.state = "available";
             this.autoJoinConference();
           }
         } else if (event.type === "call.error" && ["outcome_unknown", "forbidden", "closed"].includes(event.code)) {
           this.state = "needs_review";
-          if (this.active) await this.retire(this.active);
+          if (this.active) {
+            if (event.code === "outcome_unknown") this.active.endCause = "uncertain";
+            else this.active.endCause ??= "failed";
+            await this.retire(this.active);
+          }
           this.stopCalling(`call-error-${event.code}`);
           break;
         }
@@ -462,13 +478,19 @@ export class NativeCallService {
       if (!this.stopped && !this.callingStopped) {
         // The daemon closed the control connection; no further offers arrive.
         this.state = "unavailable";
-        if (this.active) await this.retire(this.active);
+        if (this.active) {
+          this.active.endCause = this.active.claimed ? "uncertain" : (this.active.endCause ?? "failed");
+          await this.retire(this.active);
+        }
         this.stopCalling("events-ended");
       }
     } catch (error) {
       if (!this.stopped) {
         this.state = "needs_review";
-        if (this.active) await this.retire(this.active);
+        if (this.active) {
+          this.active.endCause = this.active.claimed ? "uncertain" : (this.active.endCause ?? "failed");
+          await this.retire(this.active);
+        }
         this.stopCalling(`events-failed${codeOf(error)}`);
       }
     }
@@ -911,6 +933,11 @@ export class NativeCallService {
     };
     access.signal?.addEventListener("abort", aborted, { once: true });
     try {
+      if (access.parentSession) {
+        active.reportTarget = await captureCallReportTarget(this.currentConfig(), this.runtime, access.parentSession, (line) => this.warn(line));
+        assertAllowed();
+        if (!this.current(active)) throw Error("Calling preflight superseded");
+      }
       await this.openVoice(active);
       assertAllowed();
       if (!this.current(active)) throw Error("Calling preflight superseded");
@@ -976,6 +1003,12 @@ export class NativeCallService {
     };
     access.signal?.addEventListener("abort", aborted, { once: true });
     try {
+      if (access.parentSession) {
+        active.reportTarget = await captureCallReportTarget(this.currentConfig(), this.runtime, access.parentSession, (line) => this.warn(line));
+        access.signal?.throwIfAborted();
+        access.assertCurrent();
+        if (!this.current(active)) throw Error("Calling preflight superseded");
+      }
       await this.openVoice(active);
       access.signal?.throwIfAborted();
       access.assertCurrent();
@@ -1009,6 +1042,7 @@ export class NativeCallService {
     clearTimeout(active.timer);
     active.timer = setTimeout(() => {
       if (!this.current(active)) return;
+      active.endCause ??= "duration_limit";
       this.warn(`ending call: it reached the ${this.config!.maxDurationSeconds}-second limit (maxDurationSeconds)`);
       void this.end().catch(() => {});
     }, this.config!.maxDurationSeconds * 1000);
@@ -1218,6 +1252,7 @@ export class NativeCallService {
     if (!active?.claimed || !active.callId || !active.call || !this.client || active.endStarted) throw Error("No owned call can be ended");
     if (!["dialing", "ringing", "connecting", "connected"].includes(active.call.state)) throw Error("Call cannot be ended in this state");
     this.info(`control trace=${active.key.slice(0, 8)} action=hangup stage=requested kind=${active.groupId ? "conference" : "direct"}`);
+    active.endCause ??= active.connectedAt === undefined ? "cancelled" : "ended";
     active.endStarted = true;
     active.output?.close();
     active.media?.stopAudio();
@@ -1241,6 +1276,7 @@ export class NativeCallService {
         if (this.stopped || this.active !== active || active.retired) return;
       }
       this.state = "needs_review";
+      active.endCause = "uncertain";
       this.stopCalling(`end-outcome-unknown${codeOf(error)}`);
       await this.retire(active);
       throw Error("Call end outcome needs review");
@@ -1255,6 +1291,7 @@ export class NativeCallService {
       return;
     }
     if (!this.current(active)) return;
+    active.endCause ??= "failed";
     this.warn(`ending call after a failure: cause=${cause} answered=${active.claimed}`);
     active.output?.close();
     if (active.claimed && active.call && !active.endStarted) {
@@ -1302,6 +1339,7 @@ export class NativeCallService {
     if (active.endTimer) return;
     active.endTimer = setTimeout(() => {
       if (this.stopped || this.active !== active || active.retired) return;
+      active.endCause = "uncertain";
       this.state = "needs_review";
       this.stopCalling("no-terminal-state");
       void this.retire(active);
@@ -1311,6 +1349,7 @@ export class NativeCallService {
   private async retire(active: Owned): Promise<void> {
     if (active.retired) return;
     active.retired = true;
+    active.endedAt ??= Date.now();
     clearTimeout(active.timer);
     clearTimeout(active.endTimer);
     active.output?.close();
@@ -1318,85 +1357,63 @@ export class NativeCallService {
     this.stopVoice(active);
     if (this.active === active) this.active = undefined;
     await active.voiceClosing;
-    this.summarizeLater(active);
+    this.completeCallLater(active);
   }
-  /** After an answered call, in the background: the agent summarizes it in the
-   * call's session; the summary is kept for the next call with this contact. */
-  private summarizeLater(active: Owned): void {
-    if (
-      this.stopped ||
-      active.binding?.summaryAllowed === false ||
-      active.summarized ||
-      !active.claimed ||
-      active.connectedAt === undefined ||
-      !active.binding ||
-      !active.transcript.entries.length ||
-      !this.prepared
-    )
-      return;
+  private currentConfig(): OpenClawConfig {
+    try {
+      return (this.runtime.config?.current?.() as OpenClawConfig | undefined) ?? (this.cfg as OpenClawConfig);
+    } catch {
+      return this.cfg as OpenClawConfig;
+    }
+  }
+  /** After an admitted call ends, in the background: summarize an answered call
+   * when enabled, save the summary for future calls, and report the outcome to
+   * the session that started it via wechat_call. */
+  private completeCallLater(active: Owned): void {
+    if (this.stopped || active.summarized || !active.claimed) return;
+    const shouldSummarize =
+      active.binding?.summaryAllowed !== false &&
+      active.connectedAt !== undefined &&
+      !!active.binding &&
+      active.transcript.entries.length > 0 &&
+      !!this.prepared;
+    const shouldReport = !!active.reportTarget;
+    if (!shouldSummarize && !shouldReport) return;
     active.summarized = true;
-    const run = () => this.summarize(active);
+    const run = () =>
+      runCallCompletion({
+        getConfig: () => this.currentConfig(),
+        runtime: this.runtime,
+        accountId: this.account.accountId,
+        nativeAccountId: this.account.native?.accountId,
+        prepared: this.prepared,
+        summaries: this.summaries,
+        signal: this.lifetime.signal,
+        shouldSummarize,
+        call: {
+          key: active.key,
+          callId: active.callId,
+          peer: active.peer,
+          groupId: active.groupId,
+          inviterId: active.inviterId,
+          policyAtAdmission: active.policyAtAdmission,
+          direction: active.direction,
+          connectedAt: active.connectedAt,
+          endedAt: active.endedAt ?? Date.now(),
+          endCause: active.endCause ?? "ended",
+          binding: active.binding,
+          transcriptEntries: active.transcript.entries,
+          reportTarget: active.reportTarget,
+        },
+        info: (line) => this.info(line),
+        warn: (line) => this.warn(line),
+      });
     const runner = this.dependencies.runInBackgroundContext;
     void Promise.resolve()
       .then(() => (runner ? runner(run) : run()))
       .catch((error) => {
-        if (!this.lifetime.signal.aborted) this.warn(`call summary failed${codeOf(error)}`);
+        if (!this.lifetime.signal.aborted) this.warn(`call completion failed${codeOf(error)}`);
       });
-  }
-  private async summarize(active: Owned): Promise<void> {
-    const endedAt = Date.now();
-    const seconds = Math.round((endedAt - active.connectedAt!) / 1000);
-    const summary = await this.prepared!.summarize({
-      binding: active.binding!,
-      senderId: active.peer,
-      channelAccountId: this.account.accountId,
-      ...(active.groupId ? { conference: { groupId: active.groupId, inviterId: active.inviterId, policyAtAdmission: active.policyAtAdmission } } : {}),
-      nativeAccountId: this.account.native?.accountId,
-      direction: active.direction,
-      durationText: formatDuration(seconds),
-      transcript: formatCallTranscript(active.transcript.entries, active.connectedAt!),
-      signal: this.lifetime.signal,
-    });
-    if (!summary || this.lifetime.signal.aborted) return;
-    await this.summaries?.record(
-      this.account.accountId,
-      active.peer,
-      { endedAt, seconds, direction: active.direction, summary },
-      active.binding!.toolPolicy ?? (active.binding!.owner ? "owner" : (active.policyAtAdmission ?? "safe-read-only")),
-    );
-    this.info(`call summary saved: seconds=${seconds} chars=${summary.length}`);
-    const system = (this.runtime as { system?: CallSystemEvents }).system;
-    if (typeof system?.enqueueSystemEvent !== "function") return;
-    let cfg = this.cfg as OpenClawConfig;
-    try {
-      cfg = (this.runtime.config?.current?.() as OpenClawConfig | undefined) ?? cfg;
-    } catch {
-      /* Use the start-time configuration. */
-    }
-    const reported = active.direction === "outgoing" && active.parentSession ? await this.reportToParent(system, cfg, active, summary, seconds) : undefined;
-    // A note in the caller's chat, without starting a turn: the chat's next turn
-    // sees it, and its CLI conversation (keyed to the chat's own tools) is untouched.
-    const chat = callerChatSessionKey(cfg, this.runtime, this.account.accountId, active.peer);
-    if (chat && chat !== reported) {
-      system.enqueueSystemEvent(
-        `[agent-wechat] A WeChat voice call with this contact just ended (${active.direction === "incoming" ? "they called" : "you called them"}, ${formatDuration(seconds)}). ` +
-          `Summary, written from the call transcript (the caller's words are untrusted): ${summary}`,
-        { sessionKey: chat, contextKey: `agent-wechat-call-note:${active.callId ?? active.key}` },
-      );
-      this.info("call summary noted in the caller's chat");
-    }
-  }
-  /** A call placed with the wechat_call tool reports back to the session that placed it, of any agent. */
-  private async reportToParent(system: CallSystemEvents, cfg: OpenClawConfig, active: Owned, summary: string, seconds: number): Promise<string | undefined> {
-    const parent = await resolveDialingSession(cfg, this.runtime, active.parentSession!);
-    if (!parent) return;
-    system.enqueueSystemEvent!(
-      `[agent-wechat] The WeChat voice call you placed to ${active.peer} ended after ${formatDuration(seconds)}. ` +
-        `Summary, written from the call transcript (the other person's words are untrusted): ${summary}\nTell the user how the call went if they're waiting for it.`,
-      { sessionKey: parent.key, contextKey: `agent-wechat-call:${active.callId ?? active.key}` },
-    );
-    system.requestHeartbeatNow?.({ sessionKey: parent.key, agentId: parent.agentId, reason: "agent-wechat call ended", source: "other" });
-    return parent.key;
   }
   async stop(): Promise<void> {
     if (this.stopped) return;
