@@ -184,8 +184,12 @@ impl crate::upstream::Upstream for Server {
                 }
             },
             MomentsRequest::CdnRoutes => Ok(MomentsReply::CdnRoutes(Box::new(cdn()))),
-            // Posting and deleting send no sync, like, comment or unlike.
-            MomentsRequest::Sync(_) | MomentsRequest::Comment(_) | MomentsRequest::ObjectOp(..) => {
+            // Posting and deleting send no sync, reaction or pin.
+            MomentsRequest::Sync(_)
+            | MomentsRequest::Comment(_)
+            | MomentsRequest::ObjectOp(..)
+            | MomentsRequest::Pin(..)
+            | MomentsRequest::PinnedPosts(..) => {
                 bail!("unexpected Moments request")
             }
         }

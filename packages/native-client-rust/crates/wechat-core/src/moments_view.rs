@@ -424,6 +424,7 @@ pub(crate) fn moment(
         share,
         location,
         liked_by_me: own.is_some_and(|own| extra.likes.iter().any(|l| l.username == own)),
+        pinned: post.is_top,
         deleted: false,
         likes,
         comments,

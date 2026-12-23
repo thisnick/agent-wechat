@@ -35,6 +35,7 @@ const UNASSIGNED: &str = "<TimelineObject><id>0</id>";
 const MAX_XML: usize = 64 * 1024;
 
 pub(super) fn create(db: &Connection) -> Result<()> {
+    pins::create(db)?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS moment_posts(account TEXT NOT NULL, id INTEGER NOT NULL,
             author TEXT NOT NULL, created INTEGER NOT NULL, text TEXT NOT NULL,
@@ -145,6 +146,14 @@ pub(super) fn request(db: &mut Connection, session: &Session, rpc: MomentsRpc) -
             let post = object(db, account, id)?.context("unknown_synthetic_moment")?;
             p::message(&[ok()?, p::bytes(2, &post)])?
         }
+        MomentsRpc::Pin { id, pinned } => {
+            pins::pin(db, account, id, pinned)?;
+            p::message(&[ok()?])?
+        }
+        MomentsRpc::PinnedPosts { username } => {
+            let posts = pins::posts(db, account, &username, 2)?;
+            p::message(&[vec![ok()?], posts].concat())?
+        }
         MomentsRpc::DeletePost { id } => {
             delete_own(db, account, id)?;
             p::message(&[ok()?])?
@@ -168,6 +177,9 @@ pub(super) fn request(db: &mut Connection, session: &Session, rpc: MomentsRpc) -
                 if let Some(tip) = notice {
                     fields.push(p::bytes(12, tip.as_bytes()));
                 }
+            }
+            if max_id == 0 {
+                fields.extend(pins::posts(db, account, &username, 19)?);
             }
             p::message(&fields)?
         }
@@ -672,6 +684,7 @@ fn object(db: &Connection, account: &str, id: u64) -> Result<Option<Vec<u8>>> {
     fields.extend(likes);
     fields.push(p::uint(10, comments.len() as u64));
     fields.extend(comments);
+    fields.push(pins::field(db, account, id)?);
     Ok(Some(p::message(&fields)?))
 }
 
@@ -924,6 +937,9 @@ pub(super) fn act(
     tx.commit()?;
     Ok(json!({"commentId": (comment_id != 0).then_some(comment_id)}))
 }
+
+#[path = "moments_pins.rs"]
+mod pins;
 
 #[cfg(test)]
 #[path = "moments_engine_tests.rs"]

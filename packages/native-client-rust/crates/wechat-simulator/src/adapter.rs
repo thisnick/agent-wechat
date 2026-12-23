@@ -549,6 +549,13 @@ impl Upstream for SimulatorUpstream {
                     _ => bail!(wechat_error::codes::UNSUPPORTED_SIMULATOR_OPERATION),
                 },
             },
+            MomentsRequest::Pin(id, pinned) => MomentsRpc::Pin {
+                id: *id,
+                pinned: *pinned,
+            },
+            MomentsRequest::PinnedPosts(username, _) => MomentsRpc::PinnedPosts {
+                username: username.clone(),
+            },
             MomentsRequest::Post(post) => MomentsRpc::Publish {
                 client_id: post.client_id.clone(),
                 create_time: post.object.create_time,
@@ -581,6 +588,13 @@ impl Upstream for SimulatorUpstream {
             MomentsRequest::Post(_) => MomentsReply::Posted(Box::new(moments::decode_post(&raw)?)),
             MomentsRequest::Timeline(_) => MomentsReply::Timeline(moments::decode_timeline(&raw)?),
             MomentsRequest::UserPage(_) => MomentsReply::UserPage(moments::decode_user_page(&raw)?),
+            MomentsRequest::Pin(..) => {
+                moments::decode_pin(&raw)?;
+                MomentsReply::Pinned
+            }
+            MomentsRequest::PinnedPosts(..) => {
+                MomentsReply::PinnedPosts(moments::decode_pinned(&raw)?)
+            }
             MomentsRequest::ObjectOp(..) | MomentsRequest::CdnRoutes => {
                 moments::decode_object_op(&raw)?;
                 MomentsReply::ObjectOp

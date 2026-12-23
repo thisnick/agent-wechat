@@ -305,6 +305,10 @@ pub enum MomentsRpc {
         create_time: u32,
         xml: String,
     },
+    /// Pin this account's own post, or take its pin away (CGI 11969).
+    Pin { id: u64, pinned: bool },
+    /// The posts a person pinned (CGI 7678), in one page.
+    PinnedPosts { username: String },
     /// Delete this account's own post (CGI 218); deleting a post that is
     /// gone is harmless, as on WeChat.
     DeletePost { id: u64 },
@@ -331,6 +335,8 @@ impl MomentsRpc {
             Self::ObjectOp { comment: None, .. } => "moments_unlike",
             Self::ObjectOp { .. } => "moments_delete_comment",
             Self::Publish { .. } => "moments_publish",
+            Self::Pin { .. } => "moments_pin",
+            Self::PinnedPosts { .. } => "moments_pinned",
             Self::DeletePost { .. } => "moments_delete",
             Self::Feed { .. } => "moments_feed",
             Self::Album { .. } => "moments_album",

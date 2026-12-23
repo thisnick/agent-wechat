@@ -141,8 +141,8 @@ impl Core {
         .await
     }
 
-    /// Send one Moments request (a like, comment, unlike, comment deletion or
-    /// single-post read) through the account's session, once.
+    /// Send one Moments request (a like, comment, unlike, comment deletion, pin
+    /// or single-post read) through the account's session, once.
     pub(crate) async fn moments_send(
         self: &Arc<Self>,
         account: &str,
@@ -241,7 +241,11 @@ impl Core {
     }
 
     /// The stored post as the API returns it, with its share card.
-    async fn stored_moment_payload(self: &Arc<Self>, account: &str, id: u64) -> Result<Moment> {
+    pub(crate) async fn stored_moment_payload(
+        self: &Arc<Self>,
+        account: &str,
+        id: u64,
+    ) -> Result<Moment> {
         let post = self.live_moment_post(account, id).await?;
         let a = account.to_owned();
         self.read(account, move |core| {

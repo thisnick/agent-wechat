@@ -1,0 +1,135 @@
+//! Pinned posts. The official client keeps a pin in two places: the post's
+//! `isTop`, and the list of an album's pinned posts, which are
+//! `SnsUserTimeLineBreakFlagV2` rows whose `user_name` is the author's WeChat
+//! ID followed by `_user_top` ([`MomentTimeline::pinned`]).
+use super::db::{compare, open, tid_parts, write_page, MomentTimeline};
+use super::StagedMoment;
+use crate::{KeyFile, ProfileError, ProfileLocation, Result, WriteOptions};
+use rusqlite::{params, OptionalExtension};
+
+const MAX_PINNED_ROWS: usize = 1024;
+
+/// Prepare a stored row again with its pin (`isTop`) set or taken away, as
+/// the official client writes the post it holds once WeChat accepted the
+/// change. `None` when the row already says so. Content that is not a stored
+/// post is refused.
+pub fn stage_moment_pin(content: &str, pinned: bool) -> Result<Option<StagedMoment>> {
+    super::restage(content, |overlay, _| {
+        std::mem::replace(&mut overlay.is_top, pinned) != pinned
+    })
+}
+
+/// Store the posts `author` pinned, as an album's first page or the
+/// pinned-posts request gives them.
+///
+/// Posts are written as an album page is (see
+/// [`apply_moments_page`](super::apply_moments_page)), listed under
+/// [`MomentTimeline::pinned`]. With `complete` (the server named no further
+/// page), rows for older posts are then removed from the list, or every row
+/// when `rows` is empty; as in the official client, the posts themselves
+/// stay stored, since the feed or the album may list them. With `complete`
+/// false, an empty reply changes nothing.
+///
+/// Writes only `sns/sns.db` in one transaction and is safe to repeat.
+/// Requires exclusive ownership and a durable intent.
+pub fn apply_pinned_moments(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    author: &str,
+    rows: &[StagedMoment],
+    complete: bool,
+    options: &WriteOptions,
+) -> Result<()> {
+    if rows.len() > MAX_PINNED_ROWS {
+        return Err(ProfileError::ResourceLimit);
+    }
+    crate::projection::identity(author)?;
+    let timeline = MomentTimeline::pinned(author);
+    let mut db = open(location, keys, options)?;
+    let tx = db.transaction()?;
+    if !rows.is_empty() {
+        write_page(&tx, &timeline, 0, rows, true)?;
+    }
+    if let (true, MomentTimeline::Album(list)) = (complete, &timeline) {
+        match rows.iter().map(|row| row.tid).min() {
+            Some(oldest) => {
+                let (_, high, low) = tid_parts(oldest);
+                let sql = format!(
+                    "DELETE FROM SnsUserTimeLineBreakFlagV2 WHERE {} AND user_name=?3",
+                    compare("<", 1, 2)
+                );
+                tx.execute(&sql, params![high, low, list])?;
+            }
+            None => {
+                tx.execute(
+                    "DELETE FROM SnsUserTimeLineBreakFlagV2 WHERE user_name=?1",
+                    [list],
+                )?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Store that WeChat accepted a pin of this account's own post or its
+/// removal: the post's row, when `row` changes it, and for a removal the
+/// post's row in the author's pinned list, whose gap mark (break flag 1), if
+/// it had one, moves to the next newer pinned post. As in the official client,
+/// a new pin adds no row to that list: the next read of the album or of the
+/// pinned posts does.
+///
+/// Writes only `sns/sns.db` in one transaction and is safe to repeat.
+/// Requires exclusive ownership and a durable intent.
+pub fn apply_moment_pin(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    (author, tid): (&str, u64),
+    row: Option<&StagedMoment>,
+    pinned: bool,
+    options: &WriteOptions,
+) -> Result<()> {
+    crate::projection::identity(author)?;
+    if tid == 0 || row.is_some_and(|row| row.tid != tid) {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    let mut db = open(location, keys, options)?;
+    let tx = db.transaction()?;
+    if let Some(row) = row {
+        super::db::put_post(&tx, row)?;
+    }
+    if let (false, MomentTimeline::Album(list)) = (pinned, MomentTimeline::pinned(author)) {
+        let (_, high, low) = tid_parts(tid);
+        let flag: Option<Option<i64>> = tx
+            .query_row(
+                "SELECT break_flag FROM SnsUserTimeLineBreakFlagV2 \
+                 WHERE tid_heigh_bit=?1 AND tid_low_bit=?2 AND user_name=?3 LIMIT 1",
+                params![high, low, list],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if flag == Some(Some(1)) {
+            let newer = format!(
+                "SELECT rowid FROM SnsUserTimeLineBreakFlagV2 WHERE {} AND user_name=?3 \
+                 ORDER BY tid_heigh_bit ASC,tid_low_bit ASC LIMIT 1",
+                compare(">", 1, 2)
+            );
+            let newer: Option<i64> = tx
+                .query_row(&newer, params![high, low, list], |r| r.get(0))
+                .optional()?;
+            if let Some(newer) = newer {
+                tx.execute(
+                    "UPDATE SnsUserTimeLineBreakFlagV2 SET break_flag=1 WHERE rowid=?1",
+                    [newer],
+                )?;
+            }
+        }
+        tx.execute(
+            "DELETE FROM SnsUserTimeLineBreakFlagV2 \
+             WHERE tid_heigh_bit=?1 AND tid_low_bit=?2 AND user_name=?3",
+            params![high, low, list],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}

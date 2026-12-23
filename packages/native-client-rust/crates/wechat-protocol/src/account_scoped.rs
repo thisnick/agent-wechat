@@ -338,6 +338,12 @@ impl AsyncAccountRequest {
         /// account's own post, once.
         moments_object_op(id: u64, op: crate::moments::ObjectOp) -> ());
     scoped!(
+        /// Pin this account's own Moments post, or take its pin away.
+        moments_pin(id: u64, pinned: bool) -> ());
+    scoped!(
+        /// Read one page of the posts a person pinned.
+        moments_pinned(username: &str, cursor: u64) -> crate::moments::PinnedPage);
+    scoped!(
         /// Read the Moments upload routes of `getcdndns`.
         moments_cdn_routes() -> crate::moments::SnsCdnRoutes);
     scoped!(

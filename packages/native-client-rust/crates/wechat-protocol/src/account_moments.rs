@@ -156,6 +156,39 @@ impl NativeClient {
         .await
     }
 
+    /// Pin this account's own post to the top of its album, or with `pinned`
+    /// false take the pin away (CGI 11969). The reply carries no post: the
+    /// caller changes the pin in its copy. Sending it again leaves the same state.
+    pub async fn moments_pin(&self, id: u64, pinned: bool) -> Result<()> {
+        self.account_single_rpc(
+            move |state| {
+                // A request that can't be built was never sent.
+                let body = moments::pin_request(state, id, pinned)
+                    .map_err(|error| error.context(crate::NativeRequestNotSubmitted))?;
+                Ok((moments::PIN_CGI, Cow::Borrowed(moments::PIN_PATH), body))
+            },
+            |_, raw| moments::decode_pin(&raw),
+        )
+        .await
+    }
+
+    /// Read one page of the posts a person pinned to the top of their album,
+    /// the account's own included (CGI 7678). `cursor` is 0 for the first page.
+    pub async fn moments_pinned(&self, username: &str, cursor: u64) -> Result<moments::PinnedPage> {
+        let username = username.to_owned();
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    moments::PINNED_CGI,
+                    Cow::Borrowed(moments::PINNED_PATH),
+                    moments::pinned_request(state, &username, cursor)?,
+                ))
+            },
+            |_, raw| moments::decode_pinned(&raw),
+        )
+        .await
+    }
+
     /// Tell other devices of this account that Moments notices up to
     /// `notification.max_create_time` were read (`statusnotify`, opcode 7).
     pub async fn notify_moment_notices_read(
