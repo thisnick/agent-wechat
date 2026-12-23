@@ -17,8 +17,8 @@ pub struct GroupPin {
     pub message_type: i32,
     /// The text WeChat shows for the pin.
     pub summary: String,
-    /// ID of the member who sent the message.
-    pub sender_id: String,
+    /// ID of the member who sent the message. Null when WeChat doesn't name them.
+    pub sender_id: Option<String>,
     /// ID of the member who pinned it.
     pub pinned_by_id: String,
 }

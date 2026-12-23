@@ -98,7 +98,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("group_pin_not_found", StatusCode::NOT_FOUND),
     // WeChat refused to pin or unpin the message; nothing changed.
     ("group_pin_rejected", StatusCode::BAD_GATEWAY),
-    // The change was sent but the group's list does not show its result.
+    // The change was or may have been sent, but the group's list does not show its result.
     ("group_pin_uncertain", StatusCode::BAD_GATEWAY),
     ("group_pin_unsupported_message", StatusCode::BAD_REQUEST),
     ("group_pins_unavailable", StatusCode::BAD_GATEWAY),

@@ -94,9 +94,9 @@ impl LiveGroup {
     }
 
     /// Send one change, then read the list once for `applied` to find its
-    /// result in. A refusal and a request that stopped before it was sent keep
-    /// their own error; any other outcome the list does not confirm is
-    /// uncertain.
+    /// result in. A refusal and a request reported as not submitted keep their
+    /// own error; any other outcome the list does not confirm is uncertain,
+    /// even where the request may never have been sent.
     fn change<T>(
         &mut self,
         change: &GroupPinChange,
@@ -218,7 +218,7 @@ impl LiveGroup {
             server_id: pin.server_id.to_string(),
             message_type: pin.message_type,
             summary: pin.summary.clone(),
-            sender_id: pin.sender.clone(),
+            sender_id: Some(pin.sender.clone()).filter(|id| !id.is_empty()),
             pinned_by_id: pin.pinned_by.clone(),
         }
     }

@@ -27,6 +27,8 @@ enum Answer {
 struct Server {
     /// The base code of every list reply.
     list_code: Mutex<i32>,
+    /// Bytes to send in place of the pin list.
+    list_bytes: Mutex<Option<Vec<u8>>>,
     pins: Mutex<Vec<(i32, GroupPinChange)>>,
     sent: Mutex<Vec<GroupPinChange>>,
     next: Mutex<Option<Answer>>,
@@ -76,7 +78,13 @@ impl crate::upstream::Upstream for Server {
             .collect();
         p::message(&[
             p::bytes(1, &p::int32(1, *self.list_code.lock().unwrap())),
-            p::bytes(14, &p::buffer(&items.concat())),
+            p::bytes(
+                14,
+                &match &*self.list_bytes.lock().unwrap() {
+                    Some(bytes) => bytes.clone(),
+                    None => p::buffer(&items.concat()),
+                },
+            ),
         ])
     }
     fn group_pin_change_raw(
@@ -173,7 +181,7 @@ async fn a_text_message_is_pinned_once_and_unpinned_by_its_pin_id() {
             server_id: "900".into(),
             message_type: 1,
             summary: "hello all".into(),
-            sender_id: "peer".into(),
+            sender_id: Some("peer".into()),
             pinned_by_id: "peer".into(),
         }
     );
@@ -189,12 +197,13 @@ async fn a_text_message_is_pinned_once_and_unpinned_by_its_pin_id() {
         ]
     );
 
-    // A pinned message this account has no copy of is listed without its ID.
+    // A pinned message this account has no copy of is listed without its ID,
+    // and one WeChat names no sender for without its sender.
     server.apply(&GroupPinChange::pin(
         902,
         49,
         "a link".into(),
-        "other".into(),
+        String::new(),
         0,
     ));
     let listed = core.group_pins("one", ROOM).await.unwrap().items;
@@ -202,7 +211,11 @@ async fn a_text_message_is_pinned_once_and_unpinned_by_its_pin_id() {
         listed.iter().map(|pin| pin.id).collect::<Vec<_>>(),
         [4, 5, 6]
     );
-    assert_eq!(listed[2].message_id, None);
+    assert_eq!(listed[1].sender_id.as_deref(), Some(OWN));
+    assert_eq!(
+        (&listed[2].message_id, &listed[2].sender_id),
+        (&None, &None)
+    );
 
     core.unpin_group_message("one", ROOM, 4).await.unwrap();
     core.unpin_group_message("one", ROOM, 6).await.unwrap();
@@ -294,10 +307,47 @@ async fn an_unreadable_list_is_never_taken_for_an_empty_one() {
     let error = core.pin_group_message("one", ROOM, &id).await.unwrap_err();
     assert!(codes::GROUP_PINS_UNAVAILABLE.is(&error));
 
+    // An accepted reply whose list says it is 9 bytes long and carries one.
+    *server.list_code.lock().unwrap() = 0;
+    *server.list_bytes.lock().unwrap() = Some(vec![0x08, 9, 0x12, 1, 0x0a]);
+    let error = core.pin_group_message("one", ROOM, &id).await.unwrap_err();
+    assert!(codes::GROUP_PINS_UNAVAILABLE.is(&error), "{error:#}");
+
     // A rejected session keeps its own error, which asks for a new login.
     *server.list_code.lock().unwrap() = wechat_protocol::ServiceRejected::SESSION_REJECTED;
     let error = core.group_pins("one", ROOM).await.unwrap_err();
     assert!(authentication_required(&error));
     assert!(!codes::GROUP_PINS_UNAVAILABLE.is_in(&error));
     assert_eq!(server.sent().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn history_that_cannot_be_read_blocks_neither_the_list_nor_an_unpin() {
+    let (temp, core, server) = joined();
+    let id = message(&core, 1, ROOM, OWN, "peer:\nhello", 900);
+    let pin = core.pin_group_message("one", ROOM, &id).await.unwrap();
+    let (location, _) = core.profile_location_keys("one").unwrap();
+    let shard = location.root().join("db_storage/message/message_0.db");
+    assert!(shard.starts_with(temp.path()));
+    // Damage every page but the first, so that the file still opens with the
+    // account's key and its tables can't be read.
+    let mut bytes = std::fs::read(&shard).unwrap();
+    assert!(bytes.len() > 4096);
+    bytes[4096..].fill(0x55);
+    for extra in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(shard.with_file_name(format!("message_0.db{extra}")));
+    }
+    std::fs::remove_file(&shard).unwrap();
+    std::fs::write(&shard, bytes).unwrap();
+
+    let listed = core.group_pins("one", ROOM).await.unwrap().items;
+    assert_eq!(
+        listed,
+        [GroupPin {
+            message_id: None,
+            ..pin.clone()
+        }]
+    );
+    core.unpin_group_message("one", ROOM, pin.id).await.unwrap();
+    assert_eq!(server.sent()[1].created_at, 0);
 }

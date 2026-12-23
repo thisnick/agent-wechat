@@ -344,9 +344,9 @@ messageType: number,
  */
 summary: string,
 /**
- * ID of the member who sent the message.
+ * ID of the member who sent the message. Null when WeChat doesn't name them.
  */
-senderId: string,
+senderId: string | null,
 /**
  * ID of the member who pinned it.
  */

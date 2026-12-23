@@ -3740,8 +3740,11 @@
             "type": "string"
           },
           "senderId": {
-            "description": "ID of the member who sent the message.",
-            "type": "string"
+            "description": "ID of the member who sent the message. Null when WeChat doesn't name them.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "serverId": {
             "description": "The pinned message's WeChat server ID, an unsigned 64-bit number written in decimal.",
