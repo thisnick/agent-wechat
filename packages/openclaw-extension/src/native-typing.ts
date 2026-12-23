@@ -146,7 +146,7 @@ async function runHeartbeatTyping(
   if (!isTypingSupportedThread(target)) return;
   if (params.active && isOpenClawTypingDisabled(params.cfg)) return;
   const account = resolveWeChatAccount(params.cfg as Record<string, unknown>, params.accountId ?? undefined);
-  if (!account?.native) return;
+  if (!account?.enabled || !account.native) return;
   try {
     const { client } = await (deps?.resolveHost ?? ensureNativeHost)(account.native);
     await sendNativeTyping(client, account.native.accountId, target, params.active);
@@ -179,7 +179,7 @@ export async function sendWeChatHeartbeatTypingGuarded(
   if (!isTypingSupportedThread(target)) return;
   if (isOpenClawTypingDisabled(params.cfg)) return;
   const account = resolveWeChatAccount(params.cfg as Record<string, unknown>, params.accountId ?? undefined);
-  if (!account?.native) return;
+  if (!account?.enabled || !account.native) return;
   const { client } = await (deps?.resolveHost ?? ensureNativeHost)(account.native);
   params.signal.throwIfAborted();
   params.assertPlatformSendAuthorized();
