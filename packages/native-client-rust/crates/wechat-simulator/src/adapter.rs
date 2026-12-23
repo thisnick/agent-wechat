@@ -446,6 +446,17 @@ impl Upstream for SimulatorUpstream {
             request: FavoritesRpc::DeleteTags { ids: ids.to_vec() },
         })
     }
+    fn favorites_star(
+        &self,
+        state: &mut AccountState,
+        id: u32,
+        starred: bool,
+    ) -> Result<favorites::FavoriteChangeReply> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::Star { id, starred },
+        })
+    }
     fn favorites_add(
         &self,
         state: &mut AccountState,

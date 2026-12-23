@@ -82,7 +82,7 @@ pub(crate) const ROUTES: &[Route] = &[
         sdk: &[],
         summary: "Read or stream a Channels favorite's cover image or video with Range and If-None-Match support. Accepts an Authorization: Bearer header or a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets.",
     },
-    Route {method:"PATCH",path:"/v1/accounts/{a}/favorites/{id}",id:"updateFavoriteTags",tag:"favorites",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::Type("FavoriteTagsUpdate"),query:Body::None,response:Body::Type("FavoriteTagsChange"),status:200,sdk:&[("response","FavoriteTagsChange")],summary:"Add tags to a favorite and remove tags from it on WeChat, in one request. Names no tag has create tags."},
+    Route {method:"PATCH",path:"/v1/accounts/{a}/favorites/{id}",id:"updateFavoriteTags",tag:"favorites",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::Type("FavoriteTagsUpdate"),query:Body::None,response:Body::Type("FavoriteTagsChange"),status:200,sdk:&[("response","FavoriteTagsChange")],summary:"Add tags to a favorite and remove tags from it on WeChat, in one request, or star it. Names no tag has create tags."},
     Route {
         method: "PUT",
         path: "/v1/accounts/{a}/favorites/{id}/note",

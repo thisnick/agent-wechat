@@ -365,6 +365,8 @@ pub enum FavoritesRpc {
     },
     /// Delete tags by ID (CGI 6919).
     DeleteTags { ids: Vec<u32> },
+    /// Star an item or take its star away (CGI 14387).
+    Star { id: u32, starred: bool },
     /// Add a favorite item (CGI 401).
     Add {
         request: wechat_protocol::favorites::FavoriteAddRequest,
@@ -400,6 +402,7 @@ impl FavoritesRpc {
             Self::BindTags { .. } => "favorites_bind_tags",
             Self::RenameTags { .. } => "favorites_rename_tags",
             Self::DeleteTags { .. } => "favorites_delete_tags",
+            Self::Star { .. } => "favorites_star",
             Self::Add { .. } => "favorites_add",
             Self::CheckFastUpload { .. } => "favorites_check_fast_upload",
             Self::Upload { .. } => "favorites_upload",

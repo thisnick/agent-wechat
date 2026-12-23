@@ -1,5 +1,6 @@
 //! Favorites changes: deleting a favorite, adding and removing its tags, and
-//! renaming and deleting tags, as the official client sends them.
+//! renaming and deleting tags, as the official client sends them, and starring
+//! a favorite, which WeChat's mobile apps offer and no Linux client is known to.
 //!
 //! Each change is one request, made with the account lock, the push session's
 //! credentials and its session fence, like a sync step. It is sent once and
@@ -8,7 +9,7 @@
 //! (`favorite_change_uncertain`): nothing is written to the profile, and the
 //! sync that follows shows what the server holds. The changes need no
 //! idempotency key because repeating one is harmless: a second delete finds
-//! nothing, and adding or removing a tag again changes nothing. A name to add
+//! nothing, and adding or removing a tag or a star again changes nothing. A name to add
 //! that no stored tag has is looked up on the tag stream first, in the same
 //! step, so a tag an earlier attempt created whose reply was lost is reused
 //! instead of created twice.
@@ -18,7 +19,7 @@
 //! tags the server returns are stored. If that local write fails after WeChat
 //! applied the change, the result still says it was applied and names the
 //! local failure; the next sync brings the profile up to date. Everything
-//! else, such as an item's new tag list, arrives with the sync that follows
+//! else, such as an item's new tag list or star, arrives with the sync that follows
 //! every request that was sent (scene `notified`, as the server's notice of
 //! the change would start it).
 use super::*;
@@ -99,13 +100,18 @@ pub struct FavoriteTagEdit {
     pub outcome: FavoriteChangeOutcome,
 }
 
-/// The outcome of adding and removing a favorite's tags.
+/// The outcome of adding and removing a favorite's tags, or of starring it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FavoriteTagsChange {
     /// Favorite ID.
     pub id: u32,
-    /// Each tag added or removed, adds first, in request order.
+    /// Whether the favorite now has a star, when the request set it and WeChat
+    /// accepted it; null when the request changed tags. The favorite itself
+    /// shows it with the sync that follows.
+    pub starred: Option<bool>,
+    /// Each tag added or removed, adds first, in request order. Empty when the
+    /// request set the star.
     pub tags: Vec<FavoriteTagEdit>,
     /// Why the tags WeChat created could not be stored in the profile; null
     /// when they were. The next sync stores them.
@@ -249,9 +255,38 @@ impl Core {
                     profile_error(core.store_returned_tags(account, &profile_tags(&reply.tags)));
                 FavoriteTagsChange {
                     id,
+                    starred: None,
                     tags: tag_edits(tags, reply),
                     profile_error,
                 }
+            },
+        )
+        .await
+    }
+
+    /// Star one favorite, or take its star away. The favorite must be stored.
+    /// It is sent whatever the stored copy says, which may be older than a
+    /// change made elsewhere; setting the same value again changes nothing.
+    pub async fn star_favorite(
+        self: &Arc<Self>,
+        account: &str,
+        id: u32,
+        starred: bool,
+    ) -> Result<FavoriteTagsChange> {
+        self.favorite_change(
+            account,
+            move |core, account, _| {
+                core.profile_reader(account)?
+                    .favorite_item(id)?
+                    .context(codes::FAVORITE_NOT_FOUND)?;
+                Ok(Prepared::Send(()))
+            },
+            move |upstream, state, ()| upstream.favorites_star(state, id, starred),
+            move |_, _, (), _| FavoriteTagsChange {
+                id,
+                starred: Some(starred),
+                tags: vec![],
+                profile_error: None,
             },
         )
         .await

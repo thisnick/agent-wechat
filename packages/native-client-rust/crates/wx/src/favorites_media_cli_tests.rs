@@ -115,6 +115,7 @@ fn make_favorite(
             type_code: favorite_type.code().unwrap_or(0),
             title: title.map(str::to_owned),
             description: None,
+            starred: None,
             tags: vec![],
             source: FavoriteSource::default(),
             created_at: Some(1_700_000_000),

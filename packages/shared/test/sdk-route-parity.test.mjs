@@ -103,6 +103,7 @@ const CALLS = {
   ],
   deleteFavorite: (c) => c.deleteFavorite(A, 1),
   updateFavoriteTags: (c) => c.updateFavoriteTags(A, 1, { addTags: [] }),
+  setFavoriteStarred: (c) => c.setFavoriteStarred(A, 1, true),
   editFavoriteNote: (c) => [
     c.editFavoriteNote(A, 1, "n"),
     c.editFavoriteNote(A, 1, {

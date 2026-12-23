@@ -507,6 +507,9 @@ impl AsyncAccountRequest {
         /// Delete Favorites tags. Sent once.
         favorites_delete_tags(ids: &[u32]) -> crate::favorites::FavoriteChangeReply);
     scoped!(
+        /// Star one Favorites item, or take its star away. Sent once.
+        favorites_star(id: u32, starred: bool) -> crate::favorites::FavoriteChangeReply);
+    scoped!(
         /// Add a Favorites item. Sent once; repeat a lost add with the same client ID.
         favorites_add(request: &crate::favorites::FavoriteAddRequest) -> crate::favorites::FavoriteAddReply);
     scoped!(
