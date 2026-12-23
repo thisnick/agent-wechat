@@ -20,10 +20,19 @@ pub(super) enum End {
     Local,
     Peer(u64),
     Both(u64),
+    DurationLimit,
+    DisconnectAtDurationLimit,
 }
 
 impl End {
     pub(super) async fn finish(self, f: &DialFixture, owner: &str, call_id: String, revision: u32) {
+        if matches!(self, Self::DurationLimit) {
+            return;
+        }
+        if matches!(self, Self::DisconnectAtDurationLimit) {
+            f.service.disconnect(owner).await;
+            return;
+        }
         let pending = if let Self::Peer(code) | Self::Both(code) = self {
             let (polled, ready) = oneshot::channel();
             let (send, status) = mpsc::channel();
@@ -55,6 +64,148 @@ impl End {
     }
 }
 
+pub(super) async fn connected_dial(end: End, expected_failure: u64) {
+    connected_dial_with_timeouts(end, expected_failure, None, None, false).await;
+}
+
+async fn connected_dial_with_timeouts(
+    end: End,
+    expected_failure: u64,
+    max_duration: Option<Duration>,
+    peer_idle_timeout: Option<Duration>,
+    expect_media_error: bool,
+) {
+    let (endpoint, checkins, stop_relay, relay_handle) =
+        spawn_synthetic_relay(Duration::from_millis(20));
+    let f = DialFixture::with_relay_and_timeouts(
+        2,
+        false,
+        Some(endpoint),
+        Some((checkins.clone(), 2)),
+        Duration::from_secs(5),
+        max_duration,
+        peer_idle_timeout,
+    );
+    let mut owner = f
+        .service
+        .connect("one", "preconnect-owner", true)
+        .await
+        .unwrap();
+    let owner_id = owner.client_id.clone();
+    f.service
+        .command(
+            &owner_id,
+            CallCommand::Ready {
+                request_id: "ready".into(),
+                ready: true,
+                format: CallAudioFormat::default(),
+                video: None,
+                scope: None,
+            },
+        )
+        .await
+        .unwrap();
+    loop {
+        if let CallEvent::CommandResult { status, .. } = owner.events.recv().await.unwrap() {
+            assert_eq!(status, CallCommandStatus::Accepted);
+            break;
+        }
+    }
+    f.service
+        .command(
+            &owner_id,
+            CallCommand::Dial {
+                request_id: "dial-preconnect".into(),
+                target: CallTarget::Direct {
+                    contact_id: PEER.into(),
+                },
+                call_type: CallType::Voice,
+                camera_enabled: None,
+                muted: None,
+            },
+        )
+        .await
+        .unwrap();
+    let (call_id, revision) = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(event) = owner.events.recv().await {
+            if let CallEvent::State { call } = event {
+                if call.state == CallState::Connected {
+                    return (call.call_id, call.revision);
+                }
+            }
+        }
+        panic!("closed before connected");
+    })
+    .await
+    .unwrap();
+    assert_eq!(*f.host.checkins_at_answer.lock().unwrap(), Some(2));
+    // Reusing the pre-connected relay must not perform a second check-in after Join.
+    assert_eq!(checkins.load(Ordering::Acquire), 2);
+    let end_call_id = call_id.clone();
+    let disconnect_end = matches!(end, End::DisconnectAtDurationLimit);
+    end.finish(&f, &owner_id, call_id, revision).await;
+    if disconnect_end {
+        let worker = f.backend.inner.active.lock().unwrap().clone().unwrap();
+        let outcome = tokio::time::timeout(Duration::from_secs(5), worker.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(outcome, BackendOutcome::Ended));
+    } else {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(event) = owner.events.recv().await {
+                if let CallEvent::State { call } = event {
+                    if call.state == CallState::Ended {
+                        let worker = f.backend.inner.active.lock().unwrap().clone().unwrap();
+                        assert!(matches!(
+                            worker.wait().await.unwrap(),
+                            BackendOutcome::Ended
+                        ));
+                        break;
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap();
+    }
+    stop_relay.store(true, Ordering::Release);
+    relay_handle.join().unwrap();
+    assert_eq!(
+        f.host.exit_failures.lock().unwrap().as_slice(),
+        [expected_failure]
+    );
+    let media_error = f
+        .core
+        .store
+        .runtime("one", &format!("call-media-error:{end_call_id}"))
+        .unwrap();
+    assert_eq!(media_error.is_some(), expect_media_error);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn direct_poll_wait_stops_when_duration_deadline_expires() {
+    let f = Fixture::new(Hold::BeforeHandoff).await;
+    let transport = f.transport.clone();
+    let waiting = tokio::task::spawn_blocking(move || {
+        transport.wait_for_direct_sync::<Vec<u8>>(std::future::pending())
+    });
+    // Arm a far-future deadline before joined_commands_ready is set to prove
+    // live_sync_interrupt neither fires early nor requires media to be ready.
+    f.transport
+        .worker
+        .arm_duration_deadline(Instant::now() + Duration::from_secs(60));
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    assert!(!waiting.is_finished());
+    f.transport.worker.arm_duration_deadline(Instant::now());
+    let result = tokio::time::timeout(Duration::from_secs(1), waiting)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(result.unwrap_err().is::<CallLiveSyncInterrupted>());
+    assert!(f.records().is_empty());
+}
+
 #[tokio::test]
 async fn caller_reports_success_only_for_peer_departure() {
     connected_dial(End::Peer(4), 0).await;
@@ -65,4 +216,44 @@ async fn caller_reports_success_only_for_peer_departure() {
 async fn simultaneous_hangup_reports_success() {
     connected_dial(End::Both(4), 0).await;
     connected_dial(End::Both(5), 1).await;
+}
+
+#[tokio::test]
+async fn duration_limit_ends_caller_normally_without_talk_fail() {
+    connected_dial_with_timeouts(
+        End::DurationLimit,
+        0,
+        Some(Duration::from_millis(350)),
+        None,
+        false,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn caller_media_failure_still_reports_talk_fail_at_duration_limit() {
+    // Peer idle expires well before max_duration so media fails cleanly first,
+    // verifying a media error still sends talk_fail = 1.
+    connected_dial_with_timeouts(
+        End::DurationLimit,
+        1,
+        Some(Duration::from_secs(2)),
+        Some(Duration::from_millis(40)),
+        true,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn caller_owner_disconnect_at_duration_limit_still_reports_talk_fail() {
+    // Disconnecting without Hangup marks sink non-current immediately; hitting
+    // max_duration before owner-grace expiry must still report talk_fail = 1.
+    connected_dial_with_timeouts(
+        End::DisconnectAtDurationLimit,
+        1,
+        Some(Duration::from_millis(250)),
+        None,
+        false,
+    )
+    .await;
 }

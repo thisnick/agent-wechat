@@ -295,12 +295,18 @@ impl Fixture {
         Self::with_media(case, None)
     }
     fn with_media(case: Case, ready_media: Option<ReadyMedia>) -> Self {
-        Self::with_options(case, ready_media, false)
+        Self::with_options(case, ready_media, false, None, None)
     }
     fn new_video(case: Case) -> Self {
-        Self::with_options(case, None, true)
+        Self::with_options(case, None, true, None, None)
     }
-    fn with_options(case: Case, ready_media: Option<ReadyMedia>, video_mode: bool) -> Self {
+    fn with_options(
+        case: Case,
+        ready_media: Option<ReadyMedia>,
+        video_mode: bool,
+        max_duration: Option<Duration>,
+        peer_idle_timeout: Option<Duration>,
+    ) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
         store.create_account("one").unwrap();
@@ -331,9 +337,12 @@ impl Fixture {
         assert!(core.call_authority("one").is_ok());
         let mut backend = NativeCallBackend::new(Arc::downgrade(&core));
         let inner = Arc::get_mut(&mut backend.inner).unwrap();
-        inner.config.max_duration = Duration::from_secs(if ready_media.is_some() { 6 } else { 2 });
+        inner.config.max_duration = max_duration
+            .unwrap_or_else(|| Duration::from_secs(if ready_media.is_some() { 6 } else { 2 }));
         // Only the two-frame scenario deliberately stops replying to trigger a timeout.
-        if ready_media.is_some_and(|media| media.frames_per_packet == 2) {
+        if let Some(idle) = peer_idle_timeout {
+            inner.config.peer_idle_timeout = idle;
+        } else if ready_media.is_some_and(|media| media.frames_per_packet == 2) {
             inner.config.peer_idle_timeout = Duration::from_millis(500);
         }
         let host = Host::with_video_mode(case, ready_media, video_mode);
