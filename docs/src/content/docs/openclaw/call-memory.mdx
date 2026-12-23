@@ -46,8 +46,9 @@ go under `channels.agent-wechat.calls.voice`.
 | `realtime.recentContext.enabled` | `false` | Gives the speech model the last three call summaries and the latest chat messages with the caller. |
 | `realtime.recentContext.maxMessages` | `10` | How many chat messages to include, from 1 to 50. The recap is trimmed to about 3,000 characters, keeping the newest messages. |
 
-Calls you place with `wechat_call` also report their summary to the session that placed
-them, so your agent can tell you how the call went.
+Calls you place or join with `wechat_call` also report their outcome (including the
+summary when available, or when a call goes unanswered, is cancelled, fails, or has no
+summary) back to the session that started them, waking it so your agent can update you.
 
 <Aside title="Good to know">
 - Owners and other callers never share a session. A caller who is not an owner gets a

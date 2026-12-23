@@ -1,7 +1,7 @@
 import type { ChannelAgentTool } from "openclaw/plugin-sdk/channel-contract";
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from "openclaw/plugin-sdk/core";
 import { ensureNativeHost } from "./native-host.ts";
-import { resolveWeChatAccount } from "./types.ts";
+import { resolveWeChatToolAccount } from "./account-routing.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
 
 const name = "wechat_group_info";
@@ -9,7 +9,7 @@ const name = "wechat_group_info";
 export function createNativeGroupTools(context: OpenClawPluginToolContext, dependencies: { host?: typeof ensureNativeHost } = {}): ChannelAgentTool[] {
   if (context.senderIsOwner !== true || typeof context.assertInvocationCurrent !== "function") return [];
   const currentConfig = () => context.getRuntimeConfig?.() ?? context.runtimeConfig ?? context.config;
-  const selected = resolveWeChatAccount(currentConfig() as Record<string, unknown>);
+  const selected = resolveWeChatToolAccount(currentConfig(), context);
   if (
     !selected?.enabled ||
     !selected.native ||
@@ -61,7 +61,7 @@ export function createNativeGroupTools(context: OpenClawPluginToolContext, depen
           signal?.throwIfAborted();
           if (context.senderIsOwner !== true) throw Error("OpenClaw owner authorization is required");
           context.assertInvocationCurrent!();
-          const account = resolveWeChatAccount(currentConfig() as Record<string, unknown>);
+          const account = resolveWeChatToolAccount(currentConfig(), context);
           if (
             !account?.enabled ||
             !account.native ||

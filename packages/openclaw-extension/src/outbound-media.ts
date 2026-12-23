@@ -66,14 +66,15 @@ export async function sendWeChatMedia(
   options: WeChatOutboundSendOptions = {},
   beforeSend?: () => Promise<void>,
   mediaAccess?: OutboundMediaAccess,
+  accountId?: string | null,
 ): Promise<NativeOutboundDelivery> {
   validateWeChatMentionSend(options.mentions, { to, text, mediaUrl, audioAsVoice, ...options });
   const replyToId = parseWeChatReplyTo(options.replyToId);
   validateWeChatReplySend(replyToId, { text, mediaUrl, audioAsVoice, ...options });
   validateNativeMediaSendOptions(options, audioAsVoice);
   if (!mediaUrl && (options.forceDocument || options.videoQuality != null)) throw new Error("WeChat media options require an attachment");
-  const account = resolveWeChatAccount(cfg as Record<string, unknown>);
-  if (!account?.native) throw new Error("No native daemon configured");
+  const account = resolveWeChatAccount(cfg as Record<string, unknown>, accountId);
+  if (!account?.enabled || !account.native) throw new Error("No native daemon configured");
   const nativeAccountId = account.native.accountId;
   const { client } = await ensureNativeHost(account.native);
   const key = idempotencyKey ?? randomUUID();
@@ -124,6 +125,7 @@ export async function sendWeChatMediaBatch(
   beforeSend?: () => Promise<void>,
   mediaAccess?: OutboundMediaAccess,
   hooks?: WeChatMediaBatchHooks,
+  accountId?: string | null,
 ): Promise<NativeOutboundDelivery> {
   const audioAsVoice = hooks?.audioAsVoice === true;
   validateWeChatMentionSend(options.mentions, { to, text, mediaUrls, audioAsVoice, ...options });
@@ -132,8 +134,8 @@ export async function sendWeChatMediaBatch(
   validateNativeMediaSendOptions(options, audioAsVoice);
   if (mediaUrls.length < 2 || mediaUrls.length > 16) throw new Error("WeChat media batch requires 2 to 16 attachments");
   if (options.videoQuality != null) throw new Error("WeChat video quality requires one attachment per send");
-  const account = resolveWeChatAccount(cfg as Record<string, unknown>);
-  if (!account?.native) throw new Error("No native daemon configured");
+  const account = resolveWeChatAccount(cfg as Record<string, unknown>, accountId);
+  if (!account?.enabled || !account.native) throw new Error("No native daemon configured");
   const nativeAccountId = account.native.accountId;
   const { client } = await ensureNativeHost(account.native);
   const baseKey = idempotencyKey ?? randomUUID();
