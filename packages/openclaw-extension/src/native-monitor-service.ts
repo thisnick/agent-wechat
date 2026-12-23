@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { NativeApiError, type NativeMessage } from "@agent-wechat/shared";
 import { NATIVE_CATCH_UP_LIMIT, NATIVE_CATCH_UP_WINDOW_MS, NativeConsumerState } from "./native-consumer-state.ts";
 import { nativeRecallInfo } from "./native-recall-state.ts";
@@ -14,7 +15,6 @@ import {
 } from "./native-monitor.ts";
 import { ensureNativeHost } from "./native-host.ts";
 import { getWeChatRuntime } from "./runtime.ts";
-import { nativeConfigurationKey } from "./native-secrets.ts";
 
 function createAccountProcessor(
   opts: WeChatMonitorOptions,
@@ -28,10 +28,9 @@ function createAccountProcessor(
 ) {
   const core = getWeChatRuntime();
   const readFailures = new Map<string, number>();
-  const configurationKey = nativeConfigurationKey(native);
   function currentAccount(cfg: ReturnType<typeof core.config.current>) {
     const account = resolveWeChatAccount(cfg, opts.account.accountId);
-    if (!account?.enabled || !account.native || nativeConfigurationKey(account.native) !== configurationKey)
+    if (!account?.enabled || !account.native || !isDeepStrictEqual(account.native, native))
       throw new Error("Native service configuration changed; restart required before processing");
     return account;
   }

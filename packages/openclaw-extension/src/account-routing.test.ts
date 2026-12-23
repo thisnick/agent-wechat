@@ -1,6 +1,8 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
 import { readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stopNativeHost } from "./native-host.ts";
@@ -12,6 +14,8 @@ import { resolveWeChatToolAccount } from "./account-routing.ts";
 import { suppressWeChatPair, initializeWeChatPairGuard, trackWeChatIdentity } from "./account-loop.ts";
 import { NativeCallService } from "./calls-service.ts";
 import { registerNativeCallTool } from "./calls-tool.ts";
+import { startNativeMonitor } from "./native-monitor-service.ts";
+import { setWeChatRuntime } from "./runtime.ts";
 import { listWeChatAccountIds, resolveWeChatAccount, type WeChatConfig } from "./types.ts";
 import { nativeConfigurationKey, nativeConnectionKey } from "./native-secrets.ts";
 import { wechatPlugin } from "./channel.ts";
@@ -323,4 +327,178 @@ test("wechat_call refuses a stale calling service bound to another account after
   activeService = workService;
   const result = (await workTool.execute("matched-service", { action: "status" })) as { details: { state: string } };
   assert.equal(result.details.state, "disabled");
+});
+
+test("startNativeMonitor keeps processing incoming messages after an unrelated secrets edit", async (t) => {
+  const stateDir = mkdtempSync(join(tmpdir(), "wechat-monitor-secrets-"));
+  const sent: string[] = [];
+  const streams: Array<import("node:http").ServerResponse> = [];
+  const now = new Date().toISOString();
+  const makeMessage = (id: string, body: string) => ({
+    id,
+    accountId: "native-flat",
+    threadId: "wxid_peer",
+    senderId: "wxid_peer",
+    serverId: id === "m1" ? "1001" : "1002",
+    type: 1,
+    direction: "incoming",
+    body,
+    createdAt: now,
+    version: "1",
+    media: [],
+  });
+  const messages = new Map([
+    ["m1", makeMessage("m1", "hello after secrets change")],
+    ["m2", makeMessage("m2", "blocked after disable")],
+  ]);
+  const json = (res: import("node:http").ServerResponse, body: unknown) => {
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify(body));
+  };
+  const server = createServer((req, res) => {
+    if (req.url === "/v1/status")
+      return json(res, {
+        serverId: "monitor-secrets-fixture",
+        version: {
+          product: "agent-wechat",
+          backend: "native",
+          apiVersion: 1,
+          version: "4.0.0",
+          capabilities: ["serve", "events", "profile-read", "text-send", "native-login"],
+        },
+      });
+    if (req.url === "/v1/accounts/native-flat") return json(res, { id: "native-flat", authenticated: true, connection: "online", ownUsername: "wxid_self" });
+    if (req.url?.startsWith("/v1/accounts/native-flat/events/stream")) {
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+      res.write(": open\n\n");
+      streams.push(res);
+      return;
+    }
+    if (req.url === "/v1/accounts/native-flat/consumers/openclaw/ack") return json(res, {});
+    if (req.url?.startsWith("/v1/accounts/native-flat/events")) return json(res, { items: [], nextCursor: "0" });
+    if (req.url?.startsWith("/v1/accounts/native-flat/messages/")) {
+      const msg = messages.get(req.url.slice("/v1/accounts/native-flat/messages/".length));
+      if (msg) return json(res, msg);
+    }
+    if (req.url === "/v1/accounts/native-flat/sends" && req.method === "POST") {
+      sent.push(`send-${sent.length + 1}`);
+      return json(res, {
+        id: `send-${sent.length}`,
+        accountId: "native-flat",
+        destination: "wxid_peer",
+        state: "accepted",
+        localMessageId: "out-1",
+        serverId: "101",
+      });
+    }
+    res.writeHead(404).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+
+  let currentCfg: Record<string, unknown> = {
+    channels: {
+      "agent-wechat": {
+        dmPolicy: "open",
+        allowFrom: ["*"],
+        native: {
+          mode: "external",
+          endpoint: `http://127.0.0.1:${address.port}`,
+          accountId: "native-flat",
+          token: "synthetic-native-token-".repeat(3),
+          consumerStateDir: stateDir,
+          readPolicy: "never",
+        },
+      },
+    },
+  };
+  const account = resolveWeChatAccount(currentCfg);
+  assert.ok(account);
+
+  const dispatches: string[] = [];
+  const errors: string[] = [];
+  const runtime = {
+    config: { current: () => currentCfg },
+    channel: {
+      commands: { shouldHandleTextCommands: () => false, isControlCommandMessage: () => false, shouldComputeCommandAuthorized: () => false },
+      pairing: { readAllowFromStore: async () => [] },
+      inbound: {
+        ingress: {
+          resolveStable: async () => ({ ingress: { admission: "dispatch", reasonCode: "fixture" }, activationAccess: {}, commandAccess: {} }),
+        },
+      },
+      routing: { resolveAgentRoute: () => ({ agentId: "main", sessionKey: "agent:main:agent-wechat:default:direct:wxid_peer", accountId: "default" }) },
+      session: { resolveStorePath: () => join(stateDir, "sessions.json"), recordInboundSession: async () => {} },
+      reply: {
+        resolveEnvelopeFormatOptions: () => ({}),
+        formatAgentEnvelope: ({ body }: { body: string }) => body,
+        finalizeInboundContext: (ctx: Record<string, unknown>) => ctx,
+        dispatchReplyWithBufferedBlockDispatcher: async (params: {
+          ctx: { Body?: string };
+          dispatcherOptions: { deliver: (payload: { text?: string }) => Promise<void> };
+        }) => {
+          dispatches.push(String(params.ctx.Body ?? ""));
+          await params.dispatcherOptions.deliver({ text: "ok" });
+        },
+      },
+    },
+  };
+  setWeChatRuntime(runtime as unknown as PluginRuntime);
+
+  const abort = new AbortController();
+  t.after(async () => {
+    abort.abort();
+    for (const stream of streams) stream.destroy();
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+    await stopNativeHost();
+    rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  const monitor = startNativeMonitor({
+    account,
+    abortSignal: abort.signal,
+    runtime,
+    setStatus: () => {},
+    log: { error: (line: string) => errors.push(line) },
+    cfg: currentCfg,
+  });
+
+  const waitUntil = async (predicate: () => boolean, label: string) => {
+    const deadline = Date.now() + 5000;
+    while (!predicate()) {
+      if (Date.now() > deadline) throw Error(`Timed out waiting for ${label}: errors=${JSON.stringify(errors)}`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+  const emit = (cursor: string, messageId: string) =>
+    streams[0].write(
+      `id: ${cursor}\ndata: ${JSON.stringify({
+        accountId: "native-flat",
+        cursor,
+        kind: "message.committed",
+        createdAt: now,
+        data: { messageId, threadId: "wxid_peer", origin: "live", direction: "incoming" },
+      })}\n\n`,
+    );
+
+  await waitUntil(() => streams.length === 1, "SSE stream open");
+  // Unrelated top-level secrets edits do not restart channels in OpenClaw and must not stall the monitor.
+  currentCfg = { ...currentCfg, secrets: { providers: { unrelated: { source: "env" } } } };
+  emit("1", "m1");
+  await waitUntil(() => dispatches.length === 1 && sent.length === 1, "message dispatch after secrets edit");
+  assert.match(dispatches[0], /hello after secrets change/);
+  assert.deepEqual(errors, []);
+
+  // Disabling the channel still interrupts live processing until reload.
+  const channel = (currentCfg.channels as Record<string, Record<string, unknown>>)["agent-wechat"];
+  currentCfg = { ...currentCfg, channels: { "agent-wechat": { ...channel, enabled: false } } };
+  emit("2", "m2");
+  await waitUntil(() => errors.length > 0, "interruption after channel disable");
+  assert.equal(dispatches.length, 1);
+
+  abort.abort();
+  await monitor;
 });
