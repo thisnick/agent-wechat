@@ -967,6 +967,8 @@ mod own_profile_operations;
 mod pat_operations;
 #[path = "account_payments.rs"]
 mod payment_operations;
+#[path = "account_translate.rs"]
+mod translate_operations;
 #[path = "account_voice.rs"]
 mod voice_operations;
 #[path = "account_webview.rs"]

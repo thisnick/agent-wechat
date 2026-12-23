@@ -13,13 +13,16 @@ impl std::fmt::Display for UnsupportedNativeRoute {
 }
 impl std::error::Error for UnsupportedNativeRoute {}
 /// Routes outside `/cgi-bin/micromsg-bin/` or with other characters, allowed
-/// only by exact match: the call app-auth route and the WeChat Pay red packet
-/// routes (receive, open and detail), which live under `/cgi-bin/mmpay-bin/`.
+/// only by exact match: the call app-auth route, the WeChat Pay red packet
+/// routes under `/cgi-bin/mmpay-bin/`, and the translation routes under
+/// `/cgi-bin/spr-bin/`.
 const EXACT_SHORT_ROUTES: &[&str] = &[
     "/cgi-bin/micromsg-bin/mm_ilink_cloud_app_auth",
     "/cgi-bin/mmpay-bin/receivewxhb",
     "/cgi-bin/mmpay-bin/openwxhb",
     "/cgi-bin/mmpay-bin/qrydetailwxhb",
+    "/cgi-bin/spr-bin/textlangdetect",
+    "/cgi-bin/spr-bin/webtranslationh5",
 ];
 pub(crate) fn validate_short_route(path: &str) -> Result<()> {
     let ordinary = path.starts_with("/cgi-bin/micromsg-bin/")
@@ -80,6 +83,29 @@ mod tests {
             "/cgi-bin/mmpay-bin//openwxhb",
             "/cgi-bin/mmpay-bin/../x",
             "/cgi-bin/mmpay-bin/receivewxhb/../openwxhb",
+        ] {
+            assert!(validate_short_route(bad)
+                .unwrap_err()
+                .is::<UnsupportedNativeRoute>());
+        }
+    }
+    #[test]
+    fn translation_routes_are_allowed_only_exactly() {
+        for path in [
+            "/cgi-bin/spr-bin/textlangdetect",
+            "/cgi-bin/spr-bin/webtranslationh5",
+        ] {
+            assert!(validate_short_route(path).is_ok());
+            for suffix in ["2", "/", "/extra", "?x=1", "#x", "\0"] {
+                assert!(validate_short_route(&format!("{path}{suffix}"))
+                    .unwrap_err()
+                    .is::<UnsupportedNativeRoute>());
+            }
+        }
+        for bad in [
+            "/cgi-bin/spr-bin/",
+            "/cgi-bin/spr-bin/other",
+            "/cgi-bin/spr-bin/../x",
         ] {
             assert!(validate_short_route(bad)
                 .unwrap_err()
