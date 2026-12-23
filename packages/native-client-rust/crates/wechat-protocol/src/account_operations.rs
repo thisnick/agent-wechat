@@ -347,46 +347,6 @@ impl NativeClient {
         .await
     }
 
-    pub async fn recall_message(
-        &self,
-        request: &crate::MessageRecall,
-    ) -> Result<crate::MessageRecallReply> {
-        let request = request.clone();
-        self.account_single_rpc(
-            move |state| {
-                Ok((
-                    super::super::revoke::CGI,
-                    Cow::Borrowed(super::super::revoke::PATH),
-                    super::super::revoke::request(state, &request)?,
-                ))
-            },
-            |_, raw| super::super::revoke::response(&raw),
-        )
-        .await
-    }
-
-    /// Recall several own messages of one chat (`batchrevokemsg`, CGI 24609).
-    ///
-    /// Returns one entry per server ID, in request order. `None` means the reply
-    /// does not say what happened to that message. Never resend after an error.
-    pub async fn recall_messages(
-        &self,
-        request: &crate::BatchMessageRecall,
-    ) -> Result<Vec<Option<crate::MessageRecallReply>>> {
-        let (sent, expected) = (request.clone(), request.clone());
-        self.account_single_rpc(
-            move |state| {
-                Ok((
-                    super::super::batch_revoke::CGI,
-                    Cow::Borrowed(super::super::batch_revoke::PATH),
-                    super::super::batch_revoke::request(state, &sent)?,
-                ))
-            },
-            move |_, raw| super::super::batch_revoke::response(&expected, &raw),
-        )
-        .await
-    }
-
     /// Sync per-contact typing tickets (CGI 17849, `bypinfosynctypingcontactticket`).
     pub async fn sync_typing_tickets(
         &self,

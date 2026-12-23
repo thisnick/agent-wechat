@@ -15,8 +15,6 @@ mod group_inventory;
 pub use group_inventory::*;
 #[path = "account.rs"]
 mod account;
-#[path = "batch_revoke.rs"]
-mod batch_revoke;
 #[path = "channels.rs"]
 mod channels;
 #[path = "logout.rs"]
@@ -44,10 +42,9 @@ pub use account::{
     PendingLogout, TextSendOptions,
 };
 use anyhow::{bail, ensure, Result};
-pub use batch_revoke::{BatchMessageRecall, BATCH_RECALL_MAX};
 pub use channels::{ChannelsMedia, ChannelsPage, ChannelsPost, ChannelsTicket};
 pub use logout::LogoutReply;
-pub use revoke::{MessageRecall, MessageRecallReply};
+pub use revoke::{BatchMessageRecall, MessageRecall, MessageRecallReply, BATCH_RECALL_MAX};
 use serde::{Deserialize, Serialize};
 pub use status_notify::{MomentNoticesReadNotification, SessionReadNotification, SessionReadReply};
 use std::{fmt, time::Duration};

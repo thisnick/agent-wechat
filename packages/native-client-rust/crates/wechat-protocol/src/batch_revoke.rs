@@ -4,7 +4,6 @@
 //! single recall (CGI 594). The request names the chat once and each message by
 //! its full 64-bit server identity; the reply carries one status per message.
 //! Callers must persist admission before calling; errors never authorize retry.
-use super::revoke::MessageRecallReply;
 use super::*;
 use anyhow::Context;
 
