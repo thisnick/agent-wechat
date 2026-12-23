@@ -3,6 +3,9 @@
 const wechat_protocol::MAX_CONTACT_REMARK_BYTES | usize | Longest personal remark accepted for submission, in UTF-8 bytes.
 const wechat_protocol::MAX_GROUP_ANNOUNCEMENT_CHARS | usize | Longest announcement the Linux editor saves, in characters.
 const wechat_protocol::MAX_MESSAGE_BYTES | usize | MISSING DOC
+const wechat_protocol::STATUS_NOTIFY_CODE_MARK_UNREAD | u64 | `statusnotify` opcode for marking a conversation unread across devices.
+const wechat_protocol::STATUS_NOTIFY_CODE_MIGRATE_CLOSE | u64 | `statusnotify` opcode for closing an active migration session.
+const wechat_protocol::STATUS_NOTIFY_CODE_MIGRATE_PAUSE | u64 | `statusnotify` opcode for pausing an active migration session.
 const wechat_protocol::ServiceRejected::SESSION_REJECTED | i32 | Code the session boundaries return when they no longer accept the account's credentials.
 const wechat_protocol::calls::app_session::AUTH_COMMAND | u16 | MISSING DOC
 const wechat_protocol::calls::app_session::AUTH_PATH | &str | MISSING DOC
@@ -484,6 +487,9 @@ field wechat_protocol::MessageRecallReply::accepted | bool | MISSING DOC
 field wechat_protocol::MessageRecallReply::service_code | i32 | MISSING DOC
 field wechat_protocol::MetadataReply::raw | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::MetadataReply::value | T | MISSING DOC
+field wechat_protocol::MigrationStatusNotification::client_message_id | alloc::string::String | Stable request identity sent in `StatusNotifyRequest.ClientMsgId`.
+field wechat_protocol::MigrationStatusNotification::code | u64 | Migration status opcode: [`STATUS_NOTIFY_CODE_MIGRATE_CLOSE`] (19) or [`STATUS_NOTIFY_CODE_MIGRATE_PAUSE`] (20).
+field wechat_protocol::MigrationStatusNotification::server_id | core::option::Option<alloc::string::String> | Optional server session ID sent when pausing (`code == 20`).
 field wechat_protocol::MomentNoticesReadNotification::client_message_id | alloc::string::String | Request identity sent in `StatusNotifyRequest.ClientMsgId`.
 field wechat_protocol::MomentNoticesReadNotification::max_create_time | u32 | Highest `create_time` (Unix seconds) among stored Moments notices marked read. Must be nonzero.
 field wechat_protocol::NativeOptions::long_host | alloc::string::String | MISSING DOC
@@ -535,6 +541,8 @@ field wechat_protocol::TextSendResult::outer_code | i32 | MISSING DOC
 field wechat_protocol::TextSendResult::returned_client_id_matches | bool | MISSING DOC
 field wechat_protocol::TextSendResult::returned_destination_matches | bool | MISSING DOC
 field wechat_protocol::TextSendResult::server_message_id | core::option::Option<alloc::string::String> | MISSING DOC
+field wechat_protocol::ThreadMarkUnreadNotification::client_message_id | alloc::string::String | Stable request identity sent in `StatusNotifyRequest.ClientMsgId`.
+field wechat_protocol::ThreadMarkUnreadNotification::peer_username | alloc::string::String | Target peer or group username (must not match the signed-in account).
 field wechat_protocol::VoiceChunk::bytes | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::VoiceChunk::complete | bool | MISSING DOC
 field wechat_protocol::VoiceChunk::echoed_server_id | core::option::Option<alloc::string::String> | MISSING DOC
@@ -1983,6 +1991,12 @@ field wechat_protocol::quote_send::ResolvedPartialQuote::start_byte | usize | In
 field wechat_protocol::quote_send::ResolvedPartialQuote::text | &'a str | Exact verified substring within the quoted message text.
 field wechat_protocol::quote_send::ResolvedPartialQuote::truncated_after | bool | True when the quoted message has text after this excerpt.
 field wechat_protocol::quote_send::ResolvedPartialQuote::truncated_before | bool | True when the quoted message has text before this excerpt.
+field wechat_protocol::read_control::MobileMigrationNotify::contact_name | alloc::string::String | Peer or account label carried by `startExportToPC` JSON, if present.
+field wechat_protocol::read_control::MobileMigrationNotify::create_time | u32 | Outer notification timestamp in Unix seconds.
+field wechat_protocol::read_control::MobileMigrationNotify::op | u32 | Operation code (`17` start/local IP, `19` close, `20` pause).
+field wechat_protocol::read_control::MobileMigrationNotify::phone_ip | alloc::string::String | Phone LAN IP address carried by opcode 17, if present.
+field wechat_protocol::read_control::MobileMigrationNotify::scene | u32 | Migration scene (`100` standard, `102` export-to-PC, or `0` for close/pause).
+field wechat_protocol::read_control::MobileMigrationNotify::server_id | alloc::string::String | Server session ID carried by opcode 20, if present.
 field wechat_protocol::read_control::RemoteMomentFeedRead::up_to | u32 | Read-through cutoff in Unix seconds selected from `<arg>`, or the outer `AddMessage.created_at` when `<arg>` is empty or holds no positive timestamp in `1..=0x7fff_fffe`.
 field wechat_protocol::read_control::RemoteMomentNoticesRead::up_to | core::option::Option<u32> | Read-through cutoff in Unix seconds from `<arg>`, or `None` when `<arg>` is empty or `0` (meaning mark all unread notices read).
 field wechat_protocol::read_control::RemoteThreadRead::thread | alloc::string::String | Peer or group username of the conversation.
@@ -2450,6 +2464,7 @@ fn wechat_protocol::NativeClient::send_image_with_group | async fn(&self, destin
 fn wechat_protocol::NativeClient::send_image_with_options | async fn(&self, destination: &str, client_id: &str, upload: &wechat_protocol::media::UploadedImage, options: wechat_protocol::media_send::quote::MediaSendOptions) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit the uploaded image copies with optional `<extcommoninfo>` metadata (a media set, a compact reply reference, or both on the first item of a replying set).
 fn wechat_protocol::NativeClient::send_location | async fn(&self, destination: &str, content_xml: &str, created_at: u32, client_message_id: u32) -> anyhow::Result<wechat_protocol::wire::TextSendResult> | Submit one static location message (`Type` 48) over CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`). No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_location_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(&self, destination: &str, content_xml: &str, created_at: u32, client_message_id: u32, before_submit: F) -> anyhow::Result<wechat_protocol::wire::TextSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Submit one static location message (`Type` 48) with a final pre-submission guard invoked right before transport handoff. No automatic renewal or retry is performed.
+fn wechat_protocol::NativeClient::send_migration_status_notify | async fn(&self, notification: &wechat_protocol::client::status_notify::MigrationStatusNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Send a chat migration lifecycle notification via `statusnotify` (opcode 19 or 20).
 fn wechat_protocol::NativeClient::send_pat | async fn(&self, chat: &str, patted: &str, client_id: &str) -> anyhow::Result<wechat_protocol::pat::SendPatResponse> | Send one pat: `chat` is the peer in a direct chat or the chatroom in a group, `patted` the member being patted. A lost reply is an uncertain outcome; never retry it. The reply carries the server-worded sysmsg and the pat's server message ID, which the sender's devices don't get through sync.
 fn wechat_protocol::NativeClient::send_quote | async fn(&self, destination: &str, client_id: &str, created_at: u32, content: &str, source: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | MISSING DOC
 fn wechat_protocol::NativeClient::send_share | async fn(&self, destination: &str, client_id: &str, created_at: u32, content: &str) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | MISSING DOC
@@ -2457,6 +2472,7 @@ fn wechat_protocol::NativeClient::send_sticker_chunk_raw | async fn(&self, chunk
 fn wechat_protocol::NativeClient::send_sticker_chunk_with_quote_raw | async fn(&self, chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>, quote: core::option::Option<wechat_protocol::media_send::quote::MediaQuote>) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled probe or byte continuation for a single sticker send on the short link, optionally carrying a compact reply reference. Retain the raw reply before validating it.
 fn wechat_protocol::NativeClient::send_text | async fn(&self, destination: &str, content: &str, options: wechat_protocol::client::account::TextSendOptions) -> anyhow::Result<wechat_protocol::wire::TextSendResult> | Submit one text message without automatic renewal or retry. Inspect both receipt correlation fields and acceptance before reporting success.
 fn wechat_protocol::NativeClient::send_text_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(&self, destination: &str, content: &str, options: wechat_protocol::client::account::TextSendOptions, before_submit: F) -> anyhow::Result<wechat_protocol::wire::TextSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Submit one text message with a final pre-submission guard invoked right before transport handoff. No automatic renewal or retry is performed.
+fn wechat_protocol::NativeClient::send_thread_mark_unread | async fn(&self, notification: &wechat_protocol::client::status_notify::ThreadMarkUnreadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Send a cross-device mark-conversation-unread notification via `statusnotify` (opcode 13).
 fn wechat_protocol::NativeClient::send_video | async fn(&self, destination: &str, client_id: &str, upload: &wechat_protocol::media::UploadedVideo, play_seconds: u32) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | MISSING DOC
 fn wechat_protocol::NativeClient::send_video_with_group | async fn(&self, destination: &str, client_id: &str, upload: &wechat_protocol::media::UploadedVideo, play_seconds: u32, group: core::option::Option<wechat_protocol::media_send::group::MediaGroup>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit an uploaded video as one item of `group`, the set of photos and videos WeChat shows together; `None` sends an ordinary video.
 fn wechat_protocol::NativeClient::send_video_with_options | async fn(&self, destination: &str, client_id: &str, upload: &wechat_protocol::media::UploadedVideo, play_seconds: u32, options: wechat_protocol::media_send::quote::MediaSendOptions) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit an uploaded video with optional `<extcommoninfo>` metadata (a media set, a compact reply reference, or both on the first item of a replying set).
@@ -3216,10 +3232,12 @@ fn wechat_protocol::quote_send::QuoteReference::validate | fn(&self) -> anyhow::
 fn wechat_protocol::quote_send::quote_send_request | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, created_at: u32, content: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit the persisted quote XML with the reply subtype in AppMsg.Type. Reference MsgSource inside the XML is separate from outgoing MsgSource.
 fn wechat_protocol::quote_send::quote_send_request_with_source | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, created_at: u32, content: &str, source: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Outgoing source belongs to this reply; embedded reference source stays in XML.
 fn wechat_protocol::quote_send::quote_xml | fn(sender: &str, text: &str, reference: &wechat_protocol::quote_send::QuoteReference) -> anyhow::Result<alloc::string::String> | Build an appmsg fragment, followed by fromusername, as required by the app-message carrier. Embedded source XML remains text inside content.
+fn wechat_protocol::read_control::parse_mobile_migration_notify | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::MobileMigrationNotify> | Parse an own-account `AddMsg` type 51 mobile chat migration notice (opcodes 17, 19, or 20).
 fn wechat_protocol::read_control::parse_remote_moment_feed_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteMomentFeedRead> | Return the Moments feed read cutoff from a self-to-self AddMsg type 51 opcode 9 control whose function name is `MomentsTimelineStatus`.
 fn wechat_protocol::read_control::parse_remote_moment_notices_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteMomentNoticesRead> | Return the Moments notice read cutoff from a self-to-self AddMsg type 51 opcode 7 control whose function name is `MomentsUnreadMsgStatus`.
 fn wechat_protocol::read_control::parse_remote_thread_entry_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Project only the shared unread component for the strict own-to-peer entry form. Linux 4.1.13.26's 0x61f92c0 -> 0x638ce60 -> 0x638dd10 uses the outer AddMsg time. Session preparation, recent handling and observers stay pending.
 fn wechat_protocol::read_control::parse_remote_thread_exit_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Opcode 5 includes a bounded unread-clear side effect, plus distinct session exit behavior. Parsing this form does not mark its complete control applied.
+fn wechat_protocol::read_control::parse_remote_thread_mark_unread | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Parse an own-account `AddMsg` type 51 opcode 13 mark-conversation-unread notice.
 fn wechat_protocol::read_control::parse_remote_thread_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Return only the observed own-account -> peer opcode 1 lastMessage form. Missing, ambiguous, foreign-account and other opcode controls remain blocked by the caller; opcodes 2 and 5 are not aliases for opcode 1.
 fn wechat_protocol::red_packets::HongBaoResult::succeeded | fn(&self) -> bool | Whether the outer service response and inner JSON both succeeded.
 fn wechat_protocol::red_packets::RedPacketDetailRequest::validate | fn(&self) -> anyhow::Result<()> | Check the detail query parameters before sending.
@@ -3388,6 +3406,7 @@ impl core::clone::Clone for wechat_protocol::LogoutReply | impl | -
 impl core::clone::Clone for wechat_protocol::MessageRecall | impl | -
 impl core::clone::Clone for wechat_protocol::MessageRecallReply | impl | -
 impl core::clone::Clone for wechat_protocol::MetadataReply | impl<T: core::clone::Clone> | -
+impl core::clone::Clone for wechat_protocol::MigrationStatusNotification | impl | -
 impl core::clone::Clone for wechat_protocol::MomentNoticesReadNotification | impl | -
 impl core::clone::Clone for wechat_protocol::NativeClient | impl | -
 impl core::clone::Clone for wechat_protocol::NativeOptions | impl | -
@@ -3406,6 +3425,7 @@ impl core::clone::Clone for wechat_protocol::SyncBatch | impl | -
 impl core::clone::Clone for wechat_protocol::SyncCommand | impl | -
 impl core::clone::Clone for wechat_protocol::TextSendOptions | impl | -
 impl core::clone::Clone for wechat_protocol::TextSendResult | impl | -
+impl core::clone::Clone for wechat_protocol::ThreadMarkUnreadNotification | impl | -
 impl core::clone::Clone for wechat_protocol::VoiceChunk | impl | -
 impl core::clone::Clone for wechat_protocol::calls::app_session::AppAuthority | impl | -
 impl core::clone::Clone for wechat_protocol::calls::app_session::AppSession | impl | -
@@ -3659,6 +3679,7 @@ impl core::clone::Clone for wechat_protocol::push::Notification | impl | -
 impl core::clone::Clone for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::clone::Clone for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::clone::Clone for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
+impl core::clone::Clone for wechat_protocol::read_control::MobileMigrationNotify | impl | -
 impl core::clone::Clone for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::clone::Clone for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::clone::Clone for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -3739,6 +3760,7 @@ impl core::cmp::Eq for wechat_protocol::LoginStatus | impl | -
 impl core::cmp::Eq for wechat_protocol::LogoutReply | impl | -
 impl core::cmp::Eq for wechat_protocol::MessageRecall | impl | -
 impl core::cmp::Eq for wechat_protocol::MessageRecallReply | impl | -
+impl core::cmp::Eq for wechat_protocol::MigrationStatusNotification | impl | -
 impl core::cmp::Eq for wechat_protocol::MomentNoticesReadNotification | impl | -
 impl core::cmp::Eq for wechat_protocol::OpenImContact | impl | -
 impl core::cmp::Eq for wechat_protocol::OpenImServiceError | impl | -
@@ -3748,6 +3770,7 @@ impl core::cmp::Eq for wechat_protocol::SessionReadNotification | impl | -
 impl core::cmp::Eq for wechat_protocol::SessionReadReply | impl | -
 impl core::cmp::Eq for wechat_protocol::StickerId | impl | -
 impl core::cmp::Eq for wechat_protocol::StickerPackId | impl | -
+impl core::cmp::Eq for wechat_protocol::ThreadMarkUnreadNotification | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::app_session::AppAuthority | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::audio_packet::MediaContext | impl | -
@@ -3950,6 +3973,7 @@ impl core::cmp::Eq for wechat_protocol::push::Notification | impl | -
 impl core::cmp::Eq for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::cmp::Eq for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::cmp::Eq for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
+impl core::cmp::Eq for wechat_protocol::read_control::MobileMigrationNotify | impl | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -4005,6 +4029,7 @@ impl core::cmp::PartialEq for wechat_protocol::LoginStatus | impl | -
 impl core::cmp::PartialEq for wechat_protocol::LogoutReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::MessageRecall | impl | -
 impl core::cmp::PartialEq for wechat_protocol::MessageRecallReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::MigrationStatusNotification | impl | -
 impl core::cmp::PartialEq for wechat_protocol::MomentNoticesReadNotification | impl | -
 impl core::cmp::PartialEq for wechat_protocol::OpenImContact | impl | -
 impl core::cmp::PartialEq for wechat_protocol::OpenImServiceError | impl | -
@@ -4014,6 +4039,7 @@ impl core::cmp::PartialEq for wechat_protocol::SessionReadNotification | impl | 
 impl core::cmp::PartialEq for wechat_protocol::SessionReadReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::StickerId | impl | -
 impl core::cmp::PartialEq for wechat_protocol::StickerPackId | impl | -
+impl core::cmp::PartialEq for wechat_protocol::ThreadMarkUnreadNotification | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::app_session::AppAuthority | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::audio_packet::MediaContext | impl | -
@@ -4221,6 +4247,7 @@ impl core::cmp::PartialEq for wechat_protocol::push::Notification | impl | -
 impl core::cmp::PartialEq for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::cmp::PartialEq for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::cmp::PartialEq for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
+impl core::cmp::PartialEq for wechat_protocol::read_control::MobileMigrationNotify | impl | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -4388,6 +4415,7 @@ impl core::fmt::Debug for wechat_protocol::LoginAttempt | impl | -
 impl core::fmt::Debug for wechat_protocol::LoginStatus | impl | -
 impl core::fmt::Debug for wechat_protocol::LogoutReply | impl | -
 impl core::fmt::Debug for wechat_protocol::MessageRecallReply | impl | -
+impl core::fmt::Debug for wechat_protocol::MigrationStatusNotification | impl | -
 impl core::fmt::Debug for wechat_protocol::MomentNoticesReadNotification | impl | -
 impl core::fmt::Debug for wechat_protocol::NativeOptions | impl | -
 impl core::fmt::Debug for wechat_protocol::NativeRequestNotSubmitted | impl | -
@@ -4401,6 +4429,7 @@ impl core::fmt::Debug for wechat_protocol::StickerId | impl | -
 impl core::fmt::Debug for wechat_protocol::StickerPackId | impl | -
 impl core::fmt::Debug for wechat_protocol::TextSendOptions | impl | -
 impl core::fmt::Debug for wechat_protocol::TextSendResult | impl | -
+impl core::fmt::Debug for wechat_protocol::ThreadMarkUnreadNotification | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::app_session::AppAuthority | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::audio_packet::MediaContext | impl | -
@@ -4614,6 +4643,7 @@ impl core::fmt::Debug for wechat_protocol::push::Notification | impl | -
 impl core::fmt::Debug for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::fmt::Debug for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::fmt::Debug for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
+impl core::fmt::Debug for wechat_protocol::read_control::MobileMigrationNotify | impl | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -4815,6 +4845,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::LoginStatus | impl |
 impl core::marker::StructuralPartialEq for wechat_protocol::LogoutReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::MessageRecall | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::MessageRecallReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::MigrationStatusNotification | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::MomentNoticesReadNotification | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::OpenImContact | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::OpenImServiceError | impl | -
@@ -4824,6 +4855,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::SessionReadNotificat
 impl core::marker::StructuralPartialEq for wechat_protocol::SessionReadReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::StickerId | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::StickerPackId | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::ThreadMarkUnreadNotification | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::app_session::AppAuthority | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::audio_packet::MediaContext | impl | -
@@ -5031,6 +5063,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::push::Notification |
 impl core::marker::StructuralPartialEq for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
+impl core::marker::StructuralPartialEq for wechat_protocol::read_control::MobileMigrationNotify | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -5121,6 +5154,7 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::LoginAttempt | impl<'
 impl serde_core::de::Deserialize<'de> for wechat_protocol::LoginStatus | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::MessageRecall | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::MetadataReply | impl<'de, T> where T: serde_core::de::Deserialize<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::MigrationStatusNotification | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::MomentNoticesReadNotification | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::OpenImContact | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::RoomMember | impl<'de> | -
@@ -5132,6 +5166,7 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::StickerPackId | impl<
 impl serde_core::de::Deserialize<'de> for wechat_protocol::SyncBatch | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::SyncCommand | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::TextSendResult | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::ThreadMarkUnreadNotification | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::VoiceChunk | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_card::ContactCardProfile | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_labels::ContactLabel | impl<'de> | -
@@ -5310,6 +5345,7 @@ impl serde_core::ser::Serialize for wechat_protocol::LoginAttempt | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::LoginStatus | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::MessageRecall | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::MetadataReply | impl<T> where T: serde_core::ser::Serialize | -
+impl serde_core::ser::Serialize for wechat_protocol::MigrationStatusNotification | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::MomentNoticesReadNotification | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::OpenImContact | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::RoomMember | impl | -
@@ -5321,6 +5357,7 @@ impl serde_core::ser::Serialize for wechat_protocol::StickerPackId | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::SyncBatch | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::SyncCommand | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::TextSendResult | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::ThreadMarkUnreadNotification | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::VoiceChunk | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::contact_labels::ContactLabel | impl | -
@@ -5570,6 +5607,7 @@ struct wechat_protocol::LogoutReply | struct { public fields } | MISSING DOC
 struct wechat_protocol::MessageRecall | struct { public fields } | MISSING DOC
 struct wechat_protocol::MessageRecallReply | struct { public fields } | MISSING DOC
 struct wechat_protocol::MetadataReply | struct<T> { public fields } | MISSING DOC
+struct wechat_protocol::MigrationStatusNotification | struct { public fields } | Chat migration lifecycle notification for `statusnotify` (opcodes 19 and 20).
 struct wechat_protocol::MomentNoticesReadNotification | struct { public fields } | Cross-device Moments notice read notification for `statusnotify` (opcode 7).
 struct wechat_protocol::NativeClient | struct { private fields } | Native account client and login bootstrap for supported WeChat operations.
 struct wechat_protocol::NativeOptions | struct { public fields } | MISSING DOC
@@ -5589,6 +5627,7 @@ struct wechat_protocol::SyncBatch | struct { public fields } | MISSING DOC
 struct wechat_protocol::SyncCommand | struct { public fields } | MISSING DOC
 struct wechat_protocol::TextSendOptions | struct { public fields } | Correlation values must be recorded with the application's send intent before submission. Neither a task ID nor a transport error authorizes a blind retry.
 struct wechat_protocol::TextSendResult | struct { public fields } | MISSING DOC
+struct wechat_protocol::ThreadMarkUnreadNotification | struct { public fields } | Cross-device mark-conversation-unread notification for `statusnotify` (opcode 13).
 struct wechat_protocol::VoiceChunk | struct { public fields } | MISSING DOC
 struct wechat_protocol::business::AuthenticatedPacket | struct { private fields } | MISSING DOC
 struct wechat_protocol::business::Envelope | struct { public fields } | MISSING DOC
@@ -5835,6 +5874,7 @@ struct wechat_protocol::push::Notification | struct { public fields } | MISSING 
 struct wechat_protocol::quote_send::PartialQuoteText | struct { public fields } | Verified partial-text selection metadata carried inside `<refermsg><partialtext>`.
 struct wechat_protocol::quote_send::QuoteReference | struct { public fields } | A reference to the immediate selected message. App messages retain raw type 49 here; their application subtype belongs in their serialized content.
 struct wechat_protocol::quote_send::ResolvedPartialQuote | struct<'a> { public fields } | Verified excerpt resolved from a [`PartialQuoteText`] against the quoted message's full text.
+struct wechat_protocol::read_control::MobileMigrationNotify | struct { public fields } | Cross-device chat migration lifecycle notification (`AddMsg` type 51, opcodes 17, 19, and 20).
 struct wechat_protocol::read_control::RemoteMomentFeedRead | struct { public fields } | Cross-device Moments feed read notification (`AddMsg` type 51, opcode 9, function `MomentsTimelineStatus`).
 struct wechat_protocol::read_control::RemoteMomentNoticesRead | struct { public fields } | Cross-device Moments notice read notification (`AddMsg` type 51, opcode 7, function `MomentsUnreadMsgStatus`).
 struct wechat_protocol::read_control::RemoteThreadRead | struct { public fields } | A conversation another device of this account marked read.

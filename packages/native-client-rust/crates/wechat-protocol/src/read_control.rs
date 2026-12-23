@@ -40,6 +40,24 @@ pub struct RemoteMomentFeedRead {
     pub up_to: u32,
 }
 
+/// Cross-device chat migration lifecycle notification (`AddMsg` type 51,
+/// opcodes 17, 19, and 20).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MobileMigrationNotify {
+    /// Operation code (`17` start/local IP, `19` close, `20` pause).
+    pub op: u32,
+    /// Phone LAN IP address carried by opcode 17, if present.
+    pub phone_ip: String,
+    /// Peer or account label carried by `startExportToPC` JSON, if present.
+    pub contact_name: String,
+    /// Migration scene (`100` standard, `102` export-to-PC, or `0` for close/pause).
+    pub scene: u32,
+    /// Server session ID carried by opcode 20, if present.
+    pub server_id: String,
+    /// Outer notification timestamp in Unix seconds.
+    pub create_time: u32,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LastMessage {
@@ -142,6 +160,214 @@ pub fn parse_remote_moment_feed_read(
         })
     };
     parse().ok()
+}
+
+/// Parse an own-account `AddMsg` type 51 opcode 13 mark-conversation-unread notice.
+pub fn parse_remote_thread_mark_unread(
+    message: &AddMessage,
+    own_username: &str,
+) -> Option<RemoteThreadRead> {
+    if message.message_type != 51
+        || message.from != own_username
+        || message.created_at == 0
+        || message.content.len() > 1024 * 1024
+    {
+        return None;
+    }
+    let xml = std::str::from_utf8(&message.content).ok()?;
+    let doc = roxmltree::Document::parse_with_options(
+        xml,
+        roxmltree::ParsingOptions {
+            nodes_limit: 4096,
+            allow_dtd: false,
+            ..Default::default()
+        },
+    )
+    .ok()?;
+    let op = doc.descendants().find(|n| n.has_tag_name("op"))?;
+    let id = op
+        .attribute("id")
+        .or_else(|| {
+            op.children()
+                .find(|n| n.has_tag_name("id"))
+                .and_then(|n| n.text())
+        })?
+        .trim();
+    if id != "13" {
+        return None;
+    }
+    let thread = op
+        .children()
+        .find(|n| n.has_tag_name("username"))
+        .and_then(|n| n.text())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let to = message.to.trim();
+            (!to.is_empty() && to != own_username).then_some(to)
+        })?;
+    if thread.len() > 512
+        || thread.eq_ignore_ascii_case(own_username)
+        || thread.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return None;
+    }
+    Some(RemoteThreadRead {
+        thread: thread.to_owned(),
+        through_time: i64::from(message.created_at),
+    })
+}
+
+/// Parse an own-account `AddMsg` type 51 mobile chat migration notice (opcodes 17, 19, or 20).
+pub fn parse_mobile_migration_notify(
+    message: &AddMessage,
+    own_username: &str,
+) -> Option<MobileMigrationNotify> {
+    if message.message_type != 51
+        || (!message.from.eq_ignore_ascii_case(own_username)
+            && !message.to.eq_ignore_ascii_case(own_username))
+        || message.created_at == 0
+        || message.content.len() > 256 * 1024
+    {
+        return None;
+    }
+    let xml = std::str::from_utf8(&message.content).ok()?;
+    let doc = roxmltree::Document::parse_with_options(
+        xml,
+        roxmltree::ParsingOptions {
+            nodes_limit: 4096,
+            allow_dtd: false,
+            ..Default::default()
+        },
+    )
+    .ok()?;
+    let op_node = doc.descendants().find(|n| n.has_tag_name("op"))?;
+    let id = op_node
+        .attribute("id")
+        .or_else(|| {
+            op_node
+                .children()
+                .find(|n| n.has_tag_name("id"))
+                .and_then(|n| n.text())
+        })?
+        .trim();
+    let name = op_node
+        .children()
+        .find(|n| n.has_tag_name("name"))
+        .or_else(|| op_node.descendants().find(|n| n.has_tag_name("name")))
+        .and_then(|n| n.text())
+        .map(str::trim)
+        .unwrap_or("");
+    let arg = op_node
+        .children()
+        .find(|n| n.has_tag_name("arg"))
+        .or_else(|| op_node.descendants().find(|n| n.has_tag_name("arg")))
+        .and_then(|n| n.text())
+        .map(str::trim)
+        .unwrap_or("");
+    match id {
+        "17" => {
+            if name.eq_ignore_ascii_case("startExportToPC") || arg.starts_with('{') {
+                let parsed = serde_json::from_str::<serde_json::Value>(arg).ok();
+                let phone_ip = parsed
+                    .as_ref()
+                    .and_then(|p| {
+                        p.get("local_ip")
+                            .or_else(|| p.get("localIp"))
+                            .or_else(|| p.get("ip"))
+                    })
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| s.len() <= 128)
+                    .unwrap_or("")
+                    .to_owned();
+                let contact_name = parsed
+                    .as_ref()
+                    .and_then(|p| {
+                        p.get("contactName")
+                            .or_else(|| p.get("contact_name"))
+                            .or_else(|| p.get("nickName"))
+                            .or_else(|| p.get("nick_name"))
+                    })
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .chars()
+                    .take(256)
+                    .collect();
+                let default_scene = if name.eq_ignore_ascii_case("startExportToPC") {
+                    102
+                } else {
+                    100
+                };
+                let scene = parsed
+                    .as_ref()
+                    .and_then(|p| p.get("scene"))
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u32::try_from(v).ok())
+                    .filter(|&v| v != 0)
+                    .unwrap_or(default_scene);
+                Some(MobileMigrationNotify {
+                    op: 17,
+                    phone_ip,
+                    contact_name,
+                    scene,
+                    server_id: String::new(),
+                    create_time: message.created_at,
+                })
+            } else if name.eq_ignore_ascii_case("local_ip") {
+                let phone_ip = if arg.len() <= 128 {
+                    arg.to_owned()
+                } else {
+                    String::new()
+                };
+                Some(MobileMigrationNotify {
+                    op: 17,
+                    phone_ip,
+                    contact_name: String::new(),
+                    scene: 100,
+                    server_id: String::new(),
+                    create_time: message.created_at,
+                })
+            } else {
+                let phone_ip = if arg.len() <= 128 && arg.parse::<std::net::IpAddr>().is_ok() {
+                    arg.to_owned()
+                } else {
+                    String::new()
+                };
+                Some(MobileMigrationNotify {
+                    op: 17,
+                    phone_ip,
+                    contact_name: String::new(),
+                    scene: 100,
+                    server_id: String::new(),
+                    create_time: message.created_at,
+                })
+            }
+        }
+        "19" => Some(MobileMigrationNotify {
+            op: 19,
+            phone_ip: String::new(),
+            contact_name: String::new(),
+            scene: 0,
+            server_id: String::new(),
+            create_time: message.created_at,
+        }),
+        "20" => {
+            if !name.is_empty() && name != "server_id" && name != "serverId" {
+                return None;
+            }
+            Some(MobileMigrationNotify {
+                op: 20,
+                phone_ip: String::new(),
+                contact_name: String::new(),
+                scene: 0,
+                server_id: arg.chars().take(256).collect(),
+                create_time: message.created_at,
+            })
+        }
+        _ => None,
+    }
 }
 
 fn parse_canonical_u32(raw: &str) -> Result<u32> {
@@ -686,5 +912,57 @@ mod tests {
             }
             assert!(parse_remote_moment_feed_read(&value, "self").is_none());
         }
+    }
+
+    #[test]
+    fn remote_mark_unread_and_migration_notices_parse_expected_opcodes() {
+        let mut unread = moment_read_message(
+            "<msg><op id=\"13\"><username>synthetic_peer</username></op></msg>",
+        );
+        let parsed = parse_remote_thread_mark_unread(&unread, "self").unwrap();
+        assert_eq!(parsed.thread, "synthetic_peer");
+        assert_eq!(parsed.through_time, i64::from(unread.created_at));
+
+        unread.content = b"<msg><op id=\"13\"></op></msg>".to_vec();
+        unread.to = "peer_fallback".into();
+        assert_eq!(
+            parse_remote_thread_mark_unread(&unread, "self")
+                .unwrap()
+                .thread,
+            "peer_fallback"
+        );
+        unread.to = "self".into();
+        assert!(parse_remote_thread_mark_unread(&unread, "self").is_none());
+
+        let ip_msg = moment_read_message(
+            "<msg><op id=\"17\"><name>local_ip</name><arg>192.0.2.10</arg></op></msg>",
+        );
+        let parsed_ip = parse_mobile_migration_notify(&ip_msg, "self").unwrap();
+        assert_eq!(parsed_ip.op, 17);
+        assert_eq!(parsed_ip.phone_ip, "192.0.2.10");
+        assert_eq!(parsed_ip.scene, 100);
+
+        let export_msg = moment_read_message(
+            r#"<msg><op id="17"><function><name>startExportToPC</name><arg>{"contactName":"peer_a"}</arg></function></op></msg>"#,
+        );
+        let parsed_export = parse_mobile_migration_notify(&export_msg, "self").unwrap();
+        assert_eq!(parsed_export.op, 17);
+        assert_eq!(parsed_export.contact_name, "peer_a");
+        assert_eq!(parsed_export.scene, 102);
+
+        let close_msg = moment_read_message("<msg><op id=\"19\"></op></msg>");
+        assert_eq!(
+            parse_mobile_migration_notify(&close_msg, "self")
+                .unwrap()
+                .op,
+            19
+        );
+
+        let pause_msg = moment_read_message(
+            "<msg><op id=\"20\"><name>server_id</name><arg>srv_42</arg></op></msg>",
+        );
+        let parsed_pause = parse_mobile_migration_notify(&pause_msg, "self").unwrap();
+        assert_eq!(parsed_pause.op, 20);
+        assert_eq!(parsed_pause.server_id, "srv_42");
     }
 }
