@@ -14,6 +14,14 @@ export function bindNativeSecretContext(native: WeChatNativeConfig, config: Reco
   return copy;
 }
 
+/** Exclude per-consumer state from the shared daemon identity. */
+export function nativeConnectionKey(native: WeChatNativeConfig): string {
+  const { accountId, readPolicy, ...connection } = native;
+  return createHash("sha256")
+    .update(JSON.stringify({ connection, providers: contexts.get(native)?.config.secrets }))
+    .digest("hex");
+}
+
 export function nativeConfigurationKey(native: WeChatNativeConfig): string {
   return createHash("sha256")
     .update(JSON.stringify({ native, providers: contexts.get(native)?.config.secrets }))

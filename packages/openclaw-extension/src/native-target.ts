@@ -1,4 +1,4 @@
-import type { ChannelPlugin } from "openclaw/plugin-sdk/core";
+import { buildChannelOutboundSessionRoute, type ChannelPlugin } from "openclaw/plugin-sdk/core";
 import { NativeApiError, type NativeWeChatClient } from "@agent-wechat/shared";
 import { ensureNativeHost } from "./native-host.ts";
 import { resolveWeChatAccount, type ResolvedWeChatAccount } from "./types.ts";
@@ -21,7 +21,7 @@ const display = (value: unknown, id: string) => (typeof value === "string" && va
 
 async function configuredClient(cfg: Parameters<typeof resolveWeChatAccount>[0], accountId?: string | null) {
   const account = resolveWeChatAccount(cfg, accountId ?? undefined);
-  if (!account?.native) throw new Error("No native WeChat daemon configured");
+  if (!account?.enabled || !account.native) throw new Error("No native WeChat daemon configured");
   const { client } = await ensureNativeHost(account.native);
   return { client, accountId: account.native.accountId };
 }
@@ -30,6 +30,23 @@ export function createWeChatMessagingAdapter(resolveClient: ResolveClient = conf
   return {
     normalizeTarget: normalizeWeChatTarget,
     inferTargetChatType: ({ to }) => (normalizeWeChatTarget(to)?.endsWith("@chatroom") ? "group" : "direct"),
+    resolveOutboundSessionRoute: ({ cfg, accountId, agentId, target, resolvedTarget }) => {
+      const account = resolveWeChatAccount(cfg, accountId);
+      const id = normalizeWeChatTarget(resolvedTarget?.to ?? target);
+      if (!account?.enabled || !id) return null;
+      const kind = id.endsWith("@chatroom") ? "group" : "direct";
+      return buildChannelOutboundSessionRoute({
+        cfg,
+        agentId,
+        channel: "agent-wechat",
+        accountId: account.accountId,
+        recipientSessionExact: true,
+        peer: { kind, id },
+        chatType: kind,
+        from: kind === "group" ? `wechat:group:${id}` : `wechat:${id}`,
+        to: `wechat:${id}`,
+      });
+    },
     targetResolver: {
       // Treat targets as native IDs and validate them here, including malformed
       // provider prefixes, before the host can substitute a display-name match.

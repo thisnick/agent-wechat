@@ -24,6 +24,7 @@ type SendContext = {
   mediaReadFile?: (path: string) => Promise<Buffer>;
   mediaLocalRoots?: readonly string[];
   cfg: unknown;
+  accountId?: string | null;
   to: string;
   text: string;
   mediaUrl?: string;
@@ -229,11 +230,22 @@ export function createWeChatMediaHandlers(send: typeof sendWeChatMedia = sendWeC
         fallbackKeys.set(index, generated);
         return generated;
       };
-      const delivered = await batchSend(ctx.cfg, ctx.to, text, urls, key(ctx, 0), options, guard(ctx), mediaAccess, {
-        audioAsVoice: Boolean(audioAsVoice),
-        itemKey,
-        onPartDelivered: ctx.onDeliveryResult ? (part) => ctx.onDeliveryResult?.({ channel: "agent-wechat", ...part }) : undefined,
-      });
+      const delivered = await batchSend(
+        ctx.cfg,
+        ctx.to,
+        text,
+        urls,
+        key(ctx, 0),
+        options,
+        guard(ctx),
+        mediaAccess,
+        {
+          audioAsVoice: Boolean(audioAsVoice),
+          itemKey,
+          onPartDelivered: ctx.onDeliveryResult ? (part) => ctx.onDeliveryResult?.({ channel: "agent-wechat", ...part }) : undefined,
+        },
+        ctx.accountId,
+      );
       return { channel: "agent-wechat" as const, ...delivered };
     }
     const deliveries: NativeOutboundDelivery[] = [];
@@ -250,6 +262,7 @@ export function createWeChatMediaHandlers(send: typeof sendWeChatMedia = sendWeC
           index === 0 ? options : baseOptions,
           guard(ctx),
           mediaAccess,
+          ctx.accountId,
         );
       } catch (error) {
         if (!deliveries.length) throw error;

@@ -43,7 +43,7 @@ export function collectWeChatStatusIssues(
         accountId: snapshot.accountId,
         kind: "auth",
         message: "WeChat session not authenticated.",
-        fix: "Run: openclaw channels login --channel agent-wechat",
+        fix: `Run: openclaw channels login --channel agent-wechat --account ${snapshot.accountId}`,
       });
     }
   }
