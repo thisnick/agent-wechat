@@ -72,6 +72,8 @@ pub enum Service {
     UploadAvatar,
     /// Logged-in account's personal QR code (`getqrcode`).
     OwnQrCode,
+    /// POI search and live location-sharing TrackRoom service.
+    Location,
 }
 
 impl Service {
@@ -111,6 +113,7 @@ impl Service {
             Self::OwnProfile => "Own profile service",
             Self::UploadAvatar => "Avatar upload service",
             Self::OwnQrCode => "Own QR code",
+            Self::Location => "Location service",
         }
     }
 }

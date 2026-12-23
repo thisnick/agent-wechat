@@ -1,6 +1,10 @@
 //! Static location pins (message type 48), read from the message XML without
 //! contacting a map service or joining the separate live-location protocol.
 
+#[path = "location_track.rs"]
+mod track;
+pub use track::*;
+
 /// A static location pin as sent. The coordinates are not converted and their
 /// coordinate system is not established.
 #[derive(Clone, Debug, PartialEq)]

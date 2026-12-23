@@ -79,6 +79,14 @@ const wechat_protocol::file_upload::MAX_RESERVED_FILE_BYTES | usize | MISSING DO
 const wechat_protocol::forward::MAX_COMBINE_FORWARD_ITEMS | usize | Maximum number of source messages packaged into one combine-and-forward (`49/19`) record.
 const wechat_protocol::forward::MAX_FORWARD_APP_MSG_XML_BYTES | usize | Maximum serialized byte length of a forwarded or combined type-`49` app-message XML payload.
 const wechat_protocol::forward::MAX_LOCATION_XML_BYTES | usize | Maximum serialized byte length of a forwarded type-`48` location XML payload.
+const wechat_protocol::location::ENTER_TRACK_ROOM_CGI | u16 | CGI number for `jointrackroom` (490).
+const wechat_protocol::location::ENTER_TRACK_ROOM_PATH | &str | Short-link path for `jointrackroom`.
+const wechat_protocol::location::EXIT_TRACK_ROOM_CGI | u16 | CGI number for `exittrackroom` (491).
+const wechat_protocol::location::EXIT_TRACK_ROOM_PATH | &str | Short-link path for `exittrackroom`.
+const wechat_protocol::location::GET_POI_LIST_CGI | u16 | CGI number for `getpoilist` (457).
+const wechat_protocol::location::GET_POI_LIST_PATH | &str | Short-link path for `getpoilist`.
+const wechat_protocol::location::REFRESH_TRACK_ROOM_CGI | u16 | CGI number for `refreshtrackroom` (492).
+const wechat_protocol::location::REFRESH_TRACK_ROOM_PATH | &str | Short-link path for `refreshtrackroom`.
 const wechat_protocol::media::MAX_CDN_TRANSFER_BYTES | usize | MISSING DOC
 const wechat_protocol::media::MAX_CHANNELS_VIDEO_BYTES | usize | Upper bound on a Channels video download.
 const wechat_protocol::media::MAX_LARGE_FILE_BYTES | usize | MISSING DOC
@@ -1295,6 +1303,19 @@ field wechat_protocol::forward::RecordWebUrlItem::clean_url | alloc::string::Str
 field wechat_protocol::forward::RecordWebUrlItem::page_desc | alloc::string::String | Page description (`<pagedesc>`).
 field wechat_protocol::forward::RecordWebUrlItem::page_thumb_url | core::option::Option<alloc::string::String> | Optional thumbnail URL (`<pagethumb_url>`).
 field wechat_protocol::forward::RecordWebUrlItem::page_title | alloc::string::String | Page title (`<pagetitle>`).
+field wechat_protocol::location::PoiItem::address | alloc::string::String | Formatted address string.
+field wechat_protocol::location::PoiItem::latitude | f64 | Latitude in degrees.
+field wechat_protocol::location::PoiItem::longitude | f64 | Longitude in degrees.
+field wechat_protocol::location::PoiItem::name | alloc::string::String | Display name of the place.
+field wechat_protocol::location::PoiItem::poi_id | core::option::Option<alloc::string::String> | Optional building or place identifier.
+field wechat_protocol::location::PoiListResult::is_end | bool | Whether no further pages remain.
+field wechat_protocol::location::PoiListResult::items | alloc::vec::Vec<wechat_protocol::location::track::PoiItem> | Returned POI items.
+field wechat_protocol::location::RefreshTrackRoomRequest::heading | f64 | Heading in degrees.
+field wechat_protocol::location::RefreshTrackRoomRequest::latitude | f64 | Latitude in degrees.
+field wechat_protocol::location::RefreshTrackRoomRequest::longitude | f64 | Longitude in degrees.
+field wechat_protocol::location::RefreshTrackRoomRequest::refresh_type | i32 | Refresh type flag (typically `0` or `1`).
+field wechat_protocol::location::RefreshTrackRoomRequest::timestamp | u32 | Caller timestamp in Unix seconds.
+field wechat_protocol::location::RefreshTrackRoomRequest::track_room_id | alloc::string::String | Active TrackRoom session identifier.
 field wechat_protocol::location::StaticLocation::address | core::option::Option<alloc::string::String> | Address text supplied with the pin (`label`).
 field wechat_protocol::location::StaticLocation::latitude | f64 | Latitude in degrees, from -90 to 90 (`x`).
 field wechat_protocol::location::StaticLocation::longitude | f64 | Longitude in degrees, from -180 to 180 (`y`).
@@ -1302,6 +1323,14 @@ field wechat_protocol::location::StaticLocation::map_type | core::option::Option
 field wechat_protocol::location::StaticLocation::name | core::option::Option<alloc::string::String> | Place name supplied with the pin (`poiname`).
 field wechat_protocol::location::StaticLocation::poi_id | core::option::Option<alloc::string::String> | Place identifier supplied with the pin (`poiid`).
 field wechat_protocol::location::StaticLocation::scale | core::option::Option<i32> | Map scale value supplied with the pin (`scale`).
+field wechat_protocol::location::TrackParticipant::heading | f64 | Heading in degrees.
+field wechat_protocol::location::TrackParticipant::latitude | f64 | Latitude in degrees.
+field wechat_protocol::location::TrackParticipant::longitude | f64 | Longitude in degrees.
+field wechat_protocol::location::TrackParticipant::username | alloc::string::String | Participant username.
+field wechat_protocol::location::TrackRoomState::online_user_count | u32 | Number of online participants in the room.
+field wechat_protocol::location::TrackRoomState::participants | alloc::vec::Vec<wechat_protocol::location::track::TrackParticipant> | Latest reported participant positions.
+field wechat_protocol::location::TrackRoomState::refresh_interval_secs | u32 | Recommended refresh interval in seconds (clamped to `2..=30`).
+field wechat_protocol::location::TrackRoomState::track_room_id | alloc::string::String | Active TrackRoom session identifier.
 field wechat_protocol::media::CdnConfig::auth_key | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::media::CdnConfig::client_os_type | alloc::string::String | MISSING DOC
 field wechat_protocol::media::CdnConfig::client_version | u32 | MISSING DOC
@@ -2374,6 +2403,8 @@ fn wechat_protocol::NativeClient::custom_stickers_raw | async fn(&self, request:
 fn wechat_protocol::NativeClient::download_app_attach_chunk | async fn(&self, request: &wechat_protocol::wire::AppAttachRequest) -> anyhow::Result<wechat_protocol::wire::AppAttachChunk> | Fetch one chunk of an oversized application-message attachment through CGI 221.
 fn wechat_protocol::NativeClient::download_avatars | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::wire::AvatarBytes>> | MISSING DOC
 fn wechat_protocol::NativeClient::download_voice_chunk | async fn(&self, server_message_id: u64, total_length: u32, offset: u32) -> anyhow::Result<wechat_protocol::wire::VoiceChunk> | MISSING DOC
+fn wechat_protocol::NativeClient::enter_track_room | async fn(&self, chat_name: &str, scene: u32) -> anyhow::Result<alloc::string::String> | Join or open a live location-sharing room (`jointrackroom`, CGI 490).
+fn wechat_protocol::NativeClient::exit_track_room | async fn(&self, track_room_id: &str, scene: u32) -> anyhow::Result<bool> | Leave a live location-sharing room (`exittrackroom`, CGI 491).
 fn wechat_protocol::NativeClient::export_account_state | fn(&self) -> anyhow::Result<wechat_protocol::client::AccountState> | Export secret state for persistence. This snapshot does not transfer ownership or authorize another writer; use quiesce_and_export for handoff.
 fn wechat_protocol::NativeClient::favorites_add | async fn(&self, request: &wechat_protocol::favorites::add::FavoriteAddRequest) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteAddReply> | Add one Favorites item. A non-zero result comes back in [`fav::FavoriteAddReply::ret`], with the item ID when the server still returned one. A rejected session is reported by the transport. Sent once: repeat a lost add with the same [`fav::FavoriteAddRequest::client_id`], as the official client does.
 fn wechat_protocol::NativeClient::favorites_batch_get | async fn(&self, ids: &[u32]) -> anyhow::Result<wechat_protocol::favorites::FavoriteBatch> | Read the detail of up to [`fav::BATCH_GET_LIMIT`] distinct, non-zero item ids. A per-item non-zero status is reported in the result, not as an error; ids the server did not return are listed in [`fav::FavoriteBatch::missing`].
@@ -2388,6 +2419,7 @@ fn wechat_protocol::NativeClient::favorites_sync_page | async fn(&self, selector
 fn wechat_protocol::NativeClient::favorites_touch | async fn(&self, id: u32, update_time: u32) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteTouchReply> | Move one Favorites item's time to `update_time` (Unix seconds), as the official client does when a message already in Favorites is added again. A non-zero result comes back in [`fav::FavoriteTouchReply::ret`].
 fn wechat_protocol::NativeClient::from_account_with_transport | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Bind an accepted account to a client backed by a pluggable [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::from_account_with_transport_and_persistence | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport, persistence: alloc::sync::Arc<dyn wechat_protocol::client::account::AccountPersistence>) -> anyhow::Result<Self> | Bind an accepted account with both a pluggable [`crate::transport::ProtocolTransport`] and a data-only persistence callback. Construction performs no network operation or initial write.
+fn wechat_protocol::NativeClient::get_poi_list | async fn(&self, latitude: f64, longitude: f64, keyword: &str, scene: u32) -> anyhow::Result<wechat_protocol::location::track::PoiListResult> | Search nearby points of interest (`getpoilist`, CGI 457).
 fn wechat_protocol::NativeClient::group_detail_raw | async fn(&self, group_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::group_inventory | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::client::group_inventory::GroupMetadataPage> | MISSING DOC
 fn wechat_protocol::NativeClient::group_mutation_raw | async fn(&self, request: &wechat_protocol::client::group_mutation::GroupRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2432,6 +2464,7 @@ fn wechat_protocol::NativeClient::quiesce_and_export | async fn(&self) -> anyhow
 fn wechat_protocol::NativeClient::recall_message | async fn(&self, request: &wechat_protocol::client::revoke::MessageRecall) -> anyhow::Result<wechat_protocol::client::revoke::MessageRecallReply> | MISSING DOC
 fn wechat_protocol::NativeClient::receive_red_packet | async fn(&self, red_packet: &wechat_protocol::red_packets::RedPacketRef) -> anyhow::Result<wechat_protocol::red_packets::RedPacketReceiveReply> | Inspect a red packet's cover status (`receivewxhb`, CGI 1581). It moves no money and returns the `timingIdentifier` needed to open it.
 fn wechat_protocol::NativeClient::refresh_qr_login_async | async fn(&self, attempt: &wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously replace an expired, unscanned QR challenge while preserving installation key-info.
+fn wechat_protocol::NativeClient::refresh_track_room | async fn(&self, req: &wechat_protocol::location::track::RefreshTrackRoomRequest) -> anyhow::Result<wechat_protocol::location::track::TrackRoomState> | Push a position update and read participants (`refreshtrackroom`, CGI 492).
 fn wechat_protocol::NativeClient::remove_contact | async fn(&self, username: &str) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupMutationReply> | Remove this account's relationship, preserving remote and local chat history.
 fn wechat_protocol::NativeClient::renew_session | async fn(&self, computer_name: &str) -> anyhow::Result<()> | Explicitly renew this account once. Concurrent requests from the prior credential generation cannot submit or adopt responses after acceptance. There is no QR fallback and no retry after an uncertain auth outcome.
 fn wechat_protocol::NativeClient::request | async fn<T, F>(&self, operation: F) -> anyhow::Result<T> where F: core::ops::async_function::AsyncFnOnce(&mut wechat_protocol::client::account::scoped::AsyncAccountRequest) -> anyhow::Result<T> | Execute one scoped account operation on this client's [`crate::transport::ProtocolTransport`], with the same admission, credential-generation, storage and handoff barriers as the ordinary account operations.
@@ -2927,6 +2960,16 @@ fn wechat_protocol::group_mutation_requests | fn(state: &wechat_protocol::client
 fn wechat_protocol::group_qr_code_request | fn(state: &wechat_protocol::client::AccountState, group: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Build the CGI 168 (`getqrcode`) request the Linux Group Info dialog sends for a group's invite code: the group as an `SKBuiltinString` in field 2, the constant 994 in field 3 and an explicit 0 in field 4.
 fn wechat_protocol::is_retryable_login_poll_error | fn(error: &anyhow::Error) -> bool | Polling an issued login challenge is repeatable. This does not authorize retrying QR creation, credential exchange, sends or rejected authentication.
 fn wechat_protocol::is_session_rejected | fn(error: &anyhow::Error) -> bool | True when the error shows that the service no longer accepts the account's session: a [`ServiceRejected`] for which [`ServiceRejected::is_session_rejected`] holds, or an [`OpenImServiceError`](crate::OpenImServiceError) with the same code.
+fn wechat_protocol::location::build_static_location_xml | fn(latitude: f64, longitude: f64, scale: i32, name: &str, address: &str, poi_id: core::option::Option<&str>) -> anyhow::Result<alloc::string::String> | Build and validate a type-48 static location XML message body.
+fn wechat_protocol::location::canonical_track_room_chatname | fn(own_username: &str, chat_name: &str) -> alloc::string::String | Canonicalize a TrackRoom chat name (lexicographical concatenation for 1:1 chats).
+fn wechat_protocol::location::decode_enter_track_room | fn(raw: &[u8]) -> anyhow::Result<alloc::string::String> | Decode a `jointrackroom` (CGI 490) response and return the `track_room_id`.
+fn wechat_protocol::location::decode_exit_track_room | fn(raw: &[u8]) -> anyhow::Result<bool> | Decode an `exittrackroom` (CGI 491) response and return whether the server flagged completion.
+fn wechat_protocol::location::decode_get_poi_list | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::location::track::PoiListResult> | Decode a `getpoilist` (CGI 457) response payload.
+fn wechat_protocol::location::decode_refresh_track_room | fn(raw: &[u8], track_room_id: &str) -> anyhow::Result<wechat_protocol::location::track::TrackRoomState> | Decode a `refreshtrackroom` (CGI 492) response payload.
+fn wechat_protocol::location::encode_enter_track_room | fn(state: &wechat_protocol::client::AccountState, chat_name: &str, scene: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `jointrackroom` (CGI 490) request payload.
+fn wechat_protocol::location::encode_exit_track_room | fn(state: &wechat_protocol::client::AccountState, track_room_id: &str, scene: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `exittrackroom` (CGI 491) request payload.
+fn wechat_protocol::location::encode_get_poi_list | fn(state: &wechat_protocol::client::AccountState, latitude: f64, longitude: f64, keyword: &str, scene: u32, op_code: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `getpoilist` (CGI 457) request payload.
+fn wechat_protocol::location::encode_refresh_track_room | fn(state: &wechat_protocol::client::AccountState, req: &wechat_protocol::location::track::RefreshTrackRoomRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `refreshtrackroom` (CGI 492) request payload.
 fn wechat_protocol::location::parse_static_location | fn(content: &str) -> core::option::Option<wechat_protocol::location::StaticLocation> | Read one static pin from a type-48 message body, after any group sender prefix has been removed. None for live-location messages, ambiguous XML, invalid coordinates or oversized input.
 fn wechat_protocol::login_lan_error_reason | fn(error: &anyhow::Error) -> core::option::Option<&'static str> | MISSING DOC
 fn wechat_protocol::media::AsyncDownloadSink::flush | provided fn<'a>(&'a mut self) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Flush any buffered bytes once all decrypted chunks have been written.
@@ -3527,7 +3570,12 @@ impl core::clone::Clone for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::clone::Clone for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::clone::Clone for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::clone::Clone for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::clone::Clone for wechat_protocol::location::PoiItem | impl | -
+impl core::clone::Clone for wechat_protocol::location::PoiListResult | impl | -
+impl core::clone::Clone for wechat_protocol::location::RefreshTrackRoomRequest | impl | -
 impl core::clone::Clone for wechat_protocol::location::StaticLocation | impl | -
+impl core::clone::Clone for wechat_protocol::location::TrackParticipant | impl | -
+impl core::clone::Clone for wechat_protocol::location::TrackRoomState | impl | -
 impl core::clone::Clone for wechat_protocol::media::CdnConfig | impl | -
 impl core::clone::Clone for wechat_protocol::media::CdnDownloadFailure | impl | -
 impl core::clone::Clone for wechat_protocol::media::CdnDownloadFailureCause | impl | -
@@ -4121,7 +4169,12 @@ impl core::cmp::PartialEq for wechat_protocol::forward::RecordDataItem | impl | 
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::location::PoiItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::location::PoiListResult | impl | -
+impl core::cmp::PartialEq for wechat_protocol::location::RefreshTrackRoomRequest | impl | -
 impl core::cmp::PartialEq for wechat_protocol::location::StaticLocation | impl | -
+impl core::cmp::PartialEq for wechat_protocol::location::TrackParticipant | impl | -
+impl core::cmp::PartialEq for wechat_protocol::location::TrackRoomState | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::CdnDownloadFailure | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::CdnDownloadFailureCause | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::CdnRangeProbe | impl | -
@@ -4513,7 +4566,12 @@ impl core::fmt::Debug for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::fmt::Debug for wechat_protocol::location::PoiItem | impl | -
+impl core::fmt::Debug for wechat_protocol::location::PoiListResult | impl | -
+impl core::fmt::Debug for wechat_protocol::location::RefreshTrackRoomRequest | impl | -
 impl core::fmt::Debug for wechat_protocol::location::StaticLocation | impl | -
+impl core::fmt::Debug for wechat_protocol::location::TrackParticipant | impl | -
+impl core::fmt::Debug for wechat_protocol::location::TrackRoomState | impl | -
 impl core::fmt::Debug for wechat_protocol::media::CdnConfig | impl | -
 impl core::fmt::Debug for wechat_protocol::media::CdnDownloadFailure | impl | -
 impl core::fmt::Debug for wechat_protocol::media::CdnDownloadFailureCause | impl | -
@@ -4931,7 +4989,12 @@ impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordDataI
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::location::PoiItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::location::PoiListResult | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::location::RefreshTrackRoomRequest | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::location::StaticLocation | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::location::TrackParticipant | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::location::TrackRoomState | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::CdnDownloadFailure | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::CdnDownloadFailureCause | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::CdnRangeProbe | impl | -
@@ -5192,6 +5255,10 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::RecordDataIt
 impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::RecordLocationItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::RecordReferMsgItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::RecordWebUrlItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::location::PoiItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::location::PoiListResult | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::location::TrackParticipant | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::location::TrackRoomState | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media::CdnConfig | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media::CdnLocation | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media::MediaDescriptor | impl<'de> | -
@@ -5381,6 +5448,10 @@ impl serde_core::ser::Serialize for wechat_protocol::forward::RecordDataItem | i
 impl serde_core::ser::Serialize for wechat_protocol::forward::RecordLocationItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::location::PoiItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::location::PoiListResult | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::location::TrackParticipant | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::location::TrackRoomState | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::CdnConfig | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::CdnLocation | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::MediaDescriptor | impl | -
@@ -5724,7 +5795,12 @@ struct wechat_protocol::forward::RecordDataItem | struct { public fields } | One
 struct wechat_protocol::forward::RecordLocationItem | struct { public fields } | Location sub-element (`<locitem>`) embedded inside a combine-and-forward `<dataitem datatype="6">`.
 struct wechat_protocol::forward::RecordReferMsgItem | struct { public fields } | Quoted-reference sub-element (`<refermsgitem>`) embedded inside a combine-and-forward quote item.
 struct wechat_protocol::forward::RecordWebUrlItem | struct { public fields } | Web-link sub-element (`<weburlitem>`) embedded inside a combine-and-forward `<dataitem datatype="5">`.
+struct wechat_protocol::location::PoiItem | struct { public fields } | One point-of-interest item returned by `getpoilist` (CGI 457).
+struct wechat_protocol::location::PoiListResult | struct { public fields } | Paginated response from `getpoilist` (CGI 457).
+struct wechat_protocol::location::RefreshTrackRoomRequest | struct { public fields } | Parameters for `refreshtrackroom` (CGI 492).
 struct wechat_protocol::location::StaticLocation | #[non_exhaustive] struct { public fields } | A static location pin as sent. The coordinates are not converted and their coordinate system is not established.
+struct wechat_protocol::location::TrackParticipant | struct { public fields } | One participant's live position in a TrackRoom session.
+struct wechat_protocol::location::TrackRoomState | struct { public fields } | Decoded live TrackRoom state from `refreshtrackroom` (CGI 492).
 struct wechat_protocol::media::CdnClient | struct { private fields } | MISSING DOC
 struct wechat_protocol::media::CdnConfig | struct { public fields } | MISSING DOC
 struct wechat_protocol::media::CdnDownloadFailure | #[non_exhaustive] struct { public fields } | Where a CDN download stopped and why. Holds only fixed numeric controls, byte offsets/lengths, and boolean flags: no URLs, keys, digests, or payload bytes.
@@ -5961,6 +6037,7 @@ variant wechat_protocol::Service::GroupMetadata | - | Group catalog page.
 variant wechat_protocol::Service::GroupQrCode | - | A group's invite QR code.
 variant wechat_protocol::Service::Heartbeat | - | Persistent-connection heartbeat.
 variant wechat_protocol::Service::LargeFileUpload | - | Large-file upload.
+variant wechat_protocol::Service::Location | - | POI search and live location-sharing TrackRoom service.
 variant wechat_protocol::Service::LoginPoll | - | Polling an issued login challenge.
 variant wechat_protocol::Service::Moments | - | Moments timeline, detail and single-object actions.
 variant wechat_protocol::Service::NativeEnvelope | - | Outer response envelope of an authenticated or prelogin request.
