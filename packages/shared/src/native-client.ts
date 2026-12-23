@@ -215,29 +215,6 @@ export class NativeWeChatClient extends NativeProfileMethods {
   operation(accountId: string, operationId: string, signal?: AbortSignal): Promise<NativeOperation> {
     return this.request(`v1/accounts/${id(accountId)}/account-operations/${id(operationId)}`, { signal });
   }
-  /** Submit once with a stable key; inspect the returned operation after uncertainty. */
-  async recallMessage(accountId: string, messageId: string, serverId: string, idempotencyKey: string, signal?: AbortSignal): Promise<NativeOperation> {
-    if (typeof serverId !== "string" || !/^[1-9]\d{0,19}$/.test(serverId) || BigInt(serverId) > 18446744073709551615n)
-      throw new Error("Invalid exact recall server ID");
-    if (typeof idempotencyKey !== "string" || !idempotencyKey || idempotencyKey.length > 200 || /[\r\n]/.test(idempotencyKey))
-      throw new Error("Invalid recall idempotency key");
-    const operation = await this.request<NativeOperation>(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/recall`, {
-      method: "POST",
-      headers: { "Idempotency-Key": idempotencyKey },
-      body: JSON.stringify({ serverId }),
-      signal,
-    });
-    if (
-      !operation ||
-      operation.accountId !== accountId ||
-      operation.kind !== "message_recall" ||
-      typeof operation.id !== "string" ||
-      !operation.id ||
-      typeof operation.state !== "string"
-    )
-      throw new Error("Native recall operation identity is invalid");
-    return operation;
-  }
   /** Transfers still waiting for their receiver, newest first, read from the saved profile. */
   pendingTransfers(accountId: string, direction?: TransferDirection, signal?: AbortSignal): Promise<NativeTransferPage> {
     const query = direction ? `?${new URLSearchParams({ direction })}` : "";

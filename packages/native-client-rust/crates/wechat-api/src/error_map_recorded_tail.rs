@@ -305,6 +305,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (codes::READ_STATE_CONFLICT, 409, "read_state_conflict"),
+    (
+        codes::RECALL_BATCH_MIXED_CHATS,
+        400,
+        "recall_batch_mixed_chats",
+    ),
     (codes::RECALL_CONFIRMATION_REQUIRED, 500, "operation_failed"),
     (
         codes::RECALL_CONTROL_ACCOUNT_MISSING,

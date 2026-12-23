@@ -402,6 +402,7 @@ codes! {
     READ_NOTIFICATION_BOUNDARY_UNAVAILABLE = "read_notification_boundary_unavailable",
     READ_NOTIFICATION_IDENTITY_CONFLICT = "read_notification_identity_conflict",
     READ_STATE_CONFLICT = "read_state_conflict",
+    RECALL_BATCH_MIXED_CHATS = "recall_batch_mixed_chats",
     RECALL_CONFIRMATION_REQUIRED = "recall_confirmation_required",
     RECALL_CONTROL_ACCOUNT_MISSING = "recall_control_account_missing",
     RECALL_CONTROL_RECEIPT_INVALID = "recall_control_receipt_invalid",

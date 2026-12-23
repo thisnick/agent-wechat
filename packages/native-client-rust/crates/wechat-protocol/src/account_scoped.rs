@@ -450,6 +450,11 @@ impl AsyncAccountRequest {
         /// Recall one sent message.
         recall_message(request: &crate::MessageRecall) -> crate::MessageRecallReply);
     scoped!(
+        /// Recall several sent messages of one chat. `None` marks an unknown outcome.
+        recall_messages(
+            request: &crate::BatchMessageRecall
+        ) -> Vec<Option<crate::MessageRecallReply>>);
+    scoped!(
         /// Send one pat. A lost reply is an uncertain outcome; never retry it.
         send_pat(chat: &str, patted: &str, client_id: &str) -> crate::pat::SendPatResponse);
     scoped!(

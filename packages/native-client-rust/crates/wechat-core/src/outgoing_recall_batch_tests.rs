@@ -1,0 +1,170 @@
+use super::super::tests::fixture;
+use super::*;
+
+fn own_message(core: &Core, chat: &str, server: u64) -> RecallTarget {
+    let source = core
+        .project_accepted_text(
+            "one",
+            chat,
+            "Synthetic own text",
+            100,
+            &server.to_string(),
+            &format!("send-{server}"),
+        )
+        .unwrap();
+    RecallTarget {
+        message_id: crate::message_id(&source).unwrap(),
+        server_id: server.to_string(),
+    }
+}
+
+fn reply(service_code: i32) -> Option<MessageRecallReply> {
+    Some(MessageRecallReply {
+        service_code,
+        accepted: service_code == 0,
+    })
+}
+
+#[test]
+fn every_message_keeps_its_own_result_and_one_request_is_sent() {
+    let (_temporary, store, core, _) = fixture();
+    let targets: Vec<_> = (11..15).map(|id| own_message(&core, "peer", id)).collect();
+    let (admitted, created) = core
+        .admit_message_recalls("one", &targets, "batch")
+        .unwrap();
+    assert_eq!(created.len(), 4);
+    for (operation, target) in admitted.iter().zip(&targets) {
+        assert_eq!(operation.result["messageId"], target.message_id);
+        assert_eq!(operation.result["serverId"], target.server_id);
+    }
+    let mut calls = 0;
+    let done = core
+        .execute_recalls("one", &created, |_, requests| {
+            calls += 1;
+            let batch = batch_request(requests).unwrap();
+            assert_eq!(batch.peer_username, "peer");
+            assert_eq!(batch.server_ids, ["11", "12", "13", "14"]);
+            batch.validate().unwrap();
+            for id in &created {
+                assert_eq!(store.message_recall("one", id).unwrap().phase, "submitting");
+            }
+            Ok(vec![reply(0), reply(-13), None, reply(0)])
+        })
+        .unwrap();
+    assert_eq!(calls, 1);
+    let outcomes: Vec<_> = done
+        .iter()
+        .map(|op| (op.state.as_str(), op.result["status"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            ("succeeded", "recalled"),
+            ("failed", "not_eligible"),
+            ("needs_review", "needs_review"),
+            ("succeeded", "recalled"),
+        ]
+    );
+    assert_eq!(done[1].result["serviceCode"], -13);
+    // Only the accepted messages changed in the saved chat.
+    let recalled: Vec<_> = targets
+        .iter()
+        .map(|target| {
+            core.message("one", &target.message_id).unwrap()["body"]
+                == crate::recalls::RECALLED_BODY
+        })
+        .collect();
+    assert_eq!(recalled, [true, false, false, true]);
+    // The same request again returns the same operations and sends nothing,
+    // and so does a single recall of one of them.
+    let (again, created) = core
+        .admit_message_recalls("one", &targets, "batch")
+        .unwrap();
+    assert!(created.is_empty());
+    let ids = |operations: &[Operation]| {
+        operations
+            .iter()
+            .map(|op| op.id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&again), ids(&done));
+    let (single, created) = core
+        .admit_message_recall("one", &targets[2].message_id, "13", "single")
+        .unwrap();
+    assert!(!created);
+    assert_eq!(single.id, done[2].id);
+    core.execute_recalls("one", &ids(&done), |_, _| panic!("must not submit again"))
+        .unwrap();
+}
+
+#[test]
+fn a_lost_or_short_reply_leaves_the_whole_batch_for_review() {
+    let (_temporary, store, core, _) = fixture();
+    let targets: Vec<_> = (11..15).map(|id| own_message(&core, "peer", id)).collect();
+    for (pair, answer) in [(0, None), (2, Some(vec![reply(0)]))] {
+        let (_, created) = core
+            .admit_message_recalls("one", &targets[pair..pair + 2], &format!("key-{pair}"))
+            .unwrap();
+        let done = core
+            .execute_recalls("one", &created, |_, _| {
+                answer.context("synthetic connection loss")
+            })
+            .unwrap();
+        assert!(done.iter().all(|op| op.state == "needs_review"));
+    }
+    assert_eq!(store.pending_message_recalls("one").unwrap(), 4);
+}
+
+#[test]
+fn one_bad_target_recalls_nothing() {
+    let (_temporary, store, core, _) = fixture();
+    let first = own_message(&core, "peer", 11);
+    let second = own_message(&core, "peer", 12);
+    let elsewhere = own_message(&core, "other", 13);
+    let admit = |targets: &[RecallTarget]| {
+        core.admit_message_recalls("one", targets, "key")
+            .map(|_| ())
+            .unwrap_err()
+    };
+    let changed = RecallTarget {
+        server_id: "99".into(),
+        ..second.clone()
+    };
+    assert!(codes::RECALL_TARGET_CHANGED.is(&admit(&[first.clone(), changed])));
+    assert!(codes::RECALL_BATCH_MIXED_CHATS.is(&admit(&[first.clone(), elsewhere])));
+    let zero = RecallTarget {
+        server_id: "0".into(),
+        ..second.clone()
+    };
+    for targets in [vec![], vec![first.clone(), first.clone()], vec![zero]] {
+        assert!(codes::INVALID_RECALL_REQUEST.is(&admit(&targets)));
+    }
+    assert_eq!(store.pending_message_recalls("one").unwrap(), 0);
+    // A refused batch does not use up its key; an admitted one does.
+    let both = [first.clone(), second.clone()];
+    let (_, created) = core.admit_message_recalls("one", &both, "key").unwrap();
+    assert_eq!(created.len(), 2);
+    for reused in [vec![first.clone()], vec![second, first]] {
+        assert!(codes::IDEMPOTENCY_CONFLICT.is(&admit(&reused)));
+    }
+}
+
+#[test]
+fn a_message_recalled_meanwhile_is_left_out_of_the_request() {
+    let (_temporary, _store, core, _) = fixture();
+    let targets: Vec<_> = (11..13).map(|id| own_message(&core, "peer", id)).collect();
+    let (_, created) = core
+        .admit_message_recalls("one", &targets, "batch")
+        .unwrap();
+    core.apply_confirmed_recall("one", "peer", "11", None, "sync", "synthetic")
+        .unwrap();
+    let done = core
+        .execute_recalls("one", &created, |_, requests| {
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0].server_id, "12");
+            Ok(vec![reply(0)])
+        })
+        .unwrap();
+    assert_eq!(done[0].result["status"], "already_recalled");
+    assert_eq!(done[1].result["status"], "recalled");
+}

@@ -72,8 +72,6 @@ pub enum Service {
     UploadAvatar,
     /// Logged-in account's personal QR code (`getqrcode`).
     OwnQrCode,
-    /// Message reminders, batch recall, force-push, and mass-send.
-    MessageAction,
 }
 
 impl Service {
@@ -113,7 +111,6 @@ impl Service {
             Self::OwnProfile => "Own profile service",
             Self::UploadAvatar => "Avatar upload service",
             Self::OwnQrCode => "Own QR code",
-            Self::MessageAction => "Message action service",
         }
     }
 }

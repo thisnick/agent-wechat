@@ -15,6 +15,8 @@ mod group_inventory;
 pub use group_inventory::*;
 #[path = "account.rs"]
 mod account;
+#[path = "batch_revoke.rs"]
+mod batch_revoke;
 #[path = "channels.rs"]
 mod channels;
 #[path = "logout.rs"]
@@ -42,6 +44,7 @@ pub use account::{
     PendingLogout, TextSendOptions,
 };
 use anyhow::{bail, ensure, Result};
+pub use batch_revoke::{BatchMessageRecall, BATCH_RECALL_MAX};
 pub use channels::{ChannelsMedia, ChannelsPage, ChannelsPost, ChannelsTicket};
 pub use logout::LogoutReply;
 pub use revoke::{MessageRecall, MessageRecallReply};

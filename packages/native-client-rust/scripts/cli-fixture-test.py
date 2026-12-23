@@ -80,6 +80,21 @@ with tempfile.TemporaryDirectory(prefix="native-cli-fixture-") as temporary:
             if path.endswith("/read-state"):
                 assert body == {"expectedVersion":"fixture-version"}
                 return self.reply({"readScope":"thread","phoneNotification":{"state":"accepted"}})
+            if path.endswith("/messages/recall"):
+                key=self.headers.get("Idempotency-Key");assert key
+                receipts=[json.loads(p.read_text()) for p in (root/"receipts").glob("*.json")]
+                assert any(r["kind"]=="message_recall_batch" and r["idempotencyKey"]==key and r["state"]=="submitting" for r in receipts),"batch recall receipt was not durable before submission"
+                state["recall_batch_posts"]=state.get("recall_batch_posts",0)+1
+                items=[]
+                for index,target in enumerate(body["messages"]):
+                    assert set(target)=={"messageId","serverId"} and isinstance(target["serverId"],str)
+                    outcome=state["recall_batch_states"][index]
+                    operation_id=f"recall-{key}-{index}"
+                    state["recall_operations"][operation_id]={"id":operation_id,"accountId":"a","kind":"message_recall","state":outcome,"result":{**target,"status":outcome}}
+                    items.append({**state["recall_operations"][operation_id],"state":"queued"})
+                if state["recall_drop"]:
+                    state["recall_drop"]=False;self.close_connection=True;return
+                return self.reply({"items":items},202)
             if path.endswith("/recall"):
                 assert set(body)=={"serverId"} and isinstance(body["serverId"],str)
                 key=self.headers.get("Idempotency-Key");assert key
@@ -197,6 +212,19 @@ with tempfile.TemporaryDirectory(prefix="native-cli-fixture-") as temporary:
         run("messages","recall","m5","--server-id","23","--idempotency-key","fixture-recall-wrong-poll",code=8);assert state["recall_posts"]==6
         run("messages","recall","m","--server-id","18446744073709551615","--idempotency-key","fixture-recall",code=8);assert state["recall_posts"]==6
         state["recall_wrong_get"]=False
+        batch=["messages","recall","b1","b2","--server-id","31","--server-id","32"]
+        state["recall_batch_states"]=["succeeded","succeeded"]
+        both=run(*batch,"--idempotency-key","batch");assert both["state"]=="succeeded" and [item["result"]["messageId"] for item in both["items"]]==["b1","b2"]
+        batch_receipt=json.loads(pathlib.Path(both["receiptPath"]).read_text());assert batch_receipt["operationIds"]==[item["id"] for item in both["items"]]
+        run(*batch,"--idempotency-key","batch");assert state["recall_batch_posts"]==1,"a finished batch must not be posted again"
+        run("messages","recall","b1","b3","--server-id","31","--server-id","33","--idempotency-key","batch",code=2);assert state["recall_batch_posts"]==1
+        run("messages","recall","b1","b2","--server-id","31",code=2);assert state["recall_batch_posts"]==1
+        for outcome,code in [("failed",9),("needs_review",8)]:
+            state["recall_batch_states"]=["succeeded",outcome]
+            mixed=run(*batch,"--idempotency-key",f"batch-{outcome}",code=code);assert [item["state"] for item in mixed["items"]]==["succeeded",outcome]
+        assert state["recall_batch_posts"]==3
+        state["recall_batch_states"]=["succeeded","succeeded"];state["recall_drop"]=True
+        run(*batch,"--idempotency-key","batch-lost",code=3);assert state["recall_batch_posts"]==4,"lost response must not cause automatic resubmission"
         image=root/"image";result=run("messages","media","filehelper","m","--quality","best","--output",str(image));assert result["actualVariant"]=="original" and image.read_bytes()==content["original"]
         assert run("messages","media","filehelper","m","--quality","standard","--cached-only",code=9)["state"]=="not_cached"
         state["recalled_message"]=True

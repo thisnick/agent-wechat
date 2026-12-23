@@ -57,6 +57,7 @@ mod openim_projection;
 pub(crate) mod openim_sync;
 #[path = "outgoing_recall.rs"]
 mod outgoing_recall;
+pub use outgoing_recall::RecallTarget;
 #[path = "transfer_actions.rs"]
 mod transfer_actions;
 pub use wechat_protocol::GroupMutation;
