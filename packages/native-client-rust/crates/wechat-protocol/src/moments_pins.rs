@@ -94,9 +94,14 @@ pub fn decode_pinned(raw: &[u8]) -> Result<PinnedPage> {
 /// [`decode_user_page`](super::decode_user_page) leaves out: the posts of field
 /// 19, and in field 20 the cursor to read more of them with
 /// [`pinned_request`], 0 when these are all. The official client reads them
-/// only from an album's first page.
+/// only from an album's first page. Codes are refused as
+/// [`decode_user_page`](super::decode_user_page) refuses them.
 pub fn decode_user_page_pinned(raw: &[u8]) -> Result<PinnedPage> {
     let m = super::pages::reply(raw, "SnsUserPageResponse")?;
+    let code = base_code(&m)?;
+    if super::UserPageStatus::from_code(code, 0).is_none() {
+        return Err(crate::ServiceRejected::new(crate::Service::Moments, code).into());
+    }
     let (objects, skipped) = super::pages::objects(&m, 19, "TopList").context(REPLY_INVALID)?;
     Ok(PinnedPage {
         objects,

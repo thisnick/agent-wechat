@@ -62,6 +62,28 @@ impl ProfileReader {
         before: Option<u64>,
         limit: usize,
     ) -> Result<Vec<MomentRow>> {
+        self.listed_moments(timeline, before, limit, "LEFT JOIN")
+    }
+
+    /// [`Self::moments`] for a list whose gaps are never filled from the
+    /// server, such as [`MomentTimeline::pinned`]: a listed post with no
+    /// `SnsTimeLine` row is left out and the list goes on below it.
+    pub fn stored_moments(
+        &self,
+        timeline: &MomentTimeline,
+        before: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<MomentRow>> {
+        self.listed_moments(timeline, before, limit, "JOIN")
+    }
+
+    fn listed_moments(
+        &self,
+        timeline: &MomentTimeline,
+        before: Option<u64>,
+        limit: usize,
+        join: &str,
+    ) -> Result<Vec<MomentRow>> {
         if limit == 0 || limit > MAX_MOMENT_ROWS {
             return Err(ProfileError::InvalidQuery);
         }
@@ -90,7 +112,7 @@ impl ProfileReader {
         values.push(Value::Integer(limit as i64 + 1));
         let sql = format!(
             "SELECT b.tid,b.tid_heigh_bit,b.tid_low_bit,b.break_flag,t.content,t.tid IS NULL \
-             FROM {table} b LEFT JOIN SnsTimeLine t ON t.tid=b.tid WHERE {} \
+             FROM {table} b {join} SnsTimeLine t ON t.tid=b.tid WHERE {} \
              ORDER BY b.tid_heigh_bit DESC,b.tid_low_bit DESC LIMIT ?{}",
             conditions.join(" AND "),
             values.len()

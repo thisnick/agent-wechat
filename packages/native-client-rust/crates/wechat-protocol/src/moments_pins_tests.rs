@@ -94,4 +94,8 @@ fn an_album_reply_carries_its_pinned_posts() {
     assert_eq!(decode_user_page(&raw).unwrap().status, UserPageStatus::End);
     let pinned = decode_user_page_pinned(&raw).unwrap();
     assert_eq!((pinned.objects.len(), pinned.next), (1, 0));
+    // A refusal is not an empty list.
+    let error = decode_user_page_pinned(&hex("0a020801")).err().unwrap();
+    let refused = error.downcast_ref::<crate::ServiceRejected>().unwrap();
+    assert_eq!(refused.code, 1);
 }

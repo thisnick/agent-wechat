@@ -20,7 +20,7 @@ pub(crate) struct MomentsLab {
     pub(crate) posts: Mutex<BTreeMap<u64, SnsObject>>,
     pub(crate) comment: Mutex<Option<Result<Option<SnsObject>, i32>>>,
     pub(crate) object_op: Mutex<Option<i32>>,
-    /// Run once before a pin is answered.
+    /// Run once before the next change, or read of pinned posts, is answered.
     pub(crate) before_answer: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The code a pin is refused with, or `None` to accept it.
     pub(crate) pin: Mutex<Option<i32>>,
@@ -54,6 +54,45 @@ impl MomentsLab {
     }
 }
 
+/// Sign out, as far as a request under way can tell.
+pub(crate) fn sign_out(core: &Core) {
+    core.store
+        .put_runtime("one", "logout-epoch", b"later-generation")
+        .unwrap();
+}
+
+/// Sign out as soon as the request that is answered next gives the account
+/// back, and return what `view` reads at that moment. The sleep only orders
+/// the two waits for the account: too short a one signs out before the reply
+/// is taken, which must store nothing either.
+pub(crate) fn sign_out_after_request<T: Send + 'static>(
+    core: &Arc<Core>,
+    lab: &MomentsLab,
+    view: impl Fn(&Core) -> T + Send + Sync + 'static,
+) -> tokio::sync::oneshot::Receiver<T> {
+    let (seen, at_sign_out) = tokio::sync::oneshot::channel();
+    let core = core.clone();
+    *lab.before_answer.lock().unwrap() = Some(Box::new(move || {
+        let runtime = tokio::runtime::Handle::current();
+        let held = runtime.block_on(core.lock_account("one")).unwrap();
+        runtime.spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            let next = async {
+                let _held = core.lock_account("one").await.unwrap();
+                let now = view(&core);
+                sign_out(&core);
+                now
+            };
+            let free = async {
+                tokio::task::yield_now().await;
+                drop(held);
+            };
+            let _ = seen.send(tokio::join!(next, free).0);
+        });
+    }));
+    at_sign_out
+}
+
 fn rejected(code: i32) -> anyhow::Error {
     wechat_protocol::ServiceRejected::new(wechat_protocol::Service::Moments, code).into()
 }
@@ -64,6 +103,18 @@ impl crate::upstream::Upstream for MomentsLab {
     }
     fn moments(&self, _: &mut AccountState, request: &MomentsRequest) -> Result<MomentsReply> {
         self.asked.lock().unwrap().push(request.clone());
+        if matches!(
+            request,
+            MomentsRequest::Comment(_)
+                | MomentsRequest::ObjectOp(..)
+                | MomentsRequest::Pin(..)
+                | MomentsRequest::PinnedPosts(..)
+        ) {
+            let run = self.before_answer.lock().unwrap().take();
+            if let Some(run) = run {
+                run();
+            }
+        }
         match request {
             MomentsRequest::Sync(_) => {
                 while self.hold.load(std::sync::atomic::Ordering::SeqCst) {
@@ -92,15 +143,10 @@ impl crate::upstream::Upstream for MomentsLab {
                 None => Ok(MomentsReply::ObjectOp),
                 Some(code) => Err(rejected(code)),
             },
-            MomentsRequest::Pin(..) => {
-                if let Some(run) = self.before_answer.lock().unwrap().take() {
-                    run();
-                }
-                match *self.pin.lock().unwrap() {
-                    None => Ok(MomentsReply::Pinned),
-                    Some(code) => Err(rejected(code)),
-                }
-            }
+            MomentsRequest::Pin(..) => match *self.pin.lock().unwrap() {
+                None => Ok(MomentsReply::Pinned),
+                Some(code) => Err(rejected(code)),
+            },
             MomentsRequest::PinnedPosts(..) => match self.pinned.lock().unwrap().pop_front() {
                 Some(page) => Ok(MomentsReply::PinnedPosts(page)),
                 None => Err(rejected(-1)),

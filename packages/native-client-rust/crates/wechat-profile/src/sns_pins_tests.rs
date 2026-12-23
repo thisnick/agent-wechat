@@ -55,6 +55,14 @@ fn a_pinned_list_is_replaced_but_keeps_the_posts() {
     store(&[5, 3], true);
     assert_eq!(pinned(&location, &keys), [(5, 0), (3, 0)]);
     assert!(stored(&location, &keys, BIG + 1));
+    // So does a newer one that is no longer pinned.
+    store(&[5, 3, 1], true);
+    store(&[4, 1], true);
+    assert_eq!(pinned(&location, &keys), [(4, 0), (1, 1)]);
+    assert!([5, 3].iter().all(|t| stored(&location, &keys, BIG + t)));
+    let listed = reader(&location, &keys).moments(&album, None, 10).unwrap();
+    assert_eq!(listed.len(), 5);
+    store(&[5, 3], true);
     // An empty reply empties the list only when it is complete.
     store(&[], false);
     assert_eq!(pinned(&location, &keys).len(), 2);
@@ -63,6 +71,28 @@ fn a_pinned_list_is_replaced_but_keeps_the_posts() {
     assert!(stored(&location, &keys, BIG + 5));
     let listed = reader(&location, &keys).moments(&album, None, 10).unwrap();
     assert_eq!(listed.len(), 5);
+}
+
+#[test]
+fn a_pinned_post_that_is_not_stored_hides_nothing_below_it() {
+    let (_temp, location, keys, options) = profile();
+    let rows: Vec<_> = [9, 6, 5, 1]
+        .map(|t| {
+            let mut row = post(BIG + t, AUTHOR);
+            if matches!(t, 5 | 6) {
+                row.content = None;
+            }
+            row
+        })
+        .into();
+    apply_pinned_moments(&location, &keys, AUTHOR, &rows, true, &options).unwrap();
+    let list = MomentTimeline::pinned(AUTHOR);
+    let read = |before: Option<u64>, limit| -> Vec<u64> {
+        let rows = reader(&location, &keys).stored_moments(&list, before, limit);
+        rows.unwrap().iter().map(|row| row.tid - BIG).collect()
+    };
+    assert_eq!(read(None, 10), [9, 1]);
+    assert_eq!(read(Some(BIG + 9), 1), [1]);
 }
 
 #[test]

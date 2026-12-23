@@ -16,7 +16,11 @@ pub(super) fn stored_page(
 ) -> Result<MomentPage> {
     let own = core.profile_username(account)?;
     let reader = core.profile_reader_owned(account)?;
-    let rows = reader.moments(timeline, before, limit)?;
+    let rows = if past_gaps {
+        reader.stored_moments(timeline, before, limit)?
+    } else {
+        reader.moments(timeline, before, limit)?
+    };
     let tids: Vec<u64> = rows.iter().map(|r| r.tid).collect();
     let pinned = moments_view::pinned(&reader, own.as_deref(), &tids)?;
     let posts: Vec<_> = rows

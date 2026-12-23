@@ -5,7 +5,8 @@
 use super::db::{compare, open, tid_parts, write_page, MomentTimeline};
 use super::StagedMoment;
 use crate::{KeyFile, ProfileError, ProfileLocation, Result, WriteOptions};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, Transaction};
+use std::collections::HashSet;
 
 const MAX_PINNED_ROWS: usize = 1024;
 
@@ -51,8 +52,10 @@ pub(super) fn is_pinned(content: &str) -> bool {
 /// [`apply_moments_page`](super::apply_moments_page)), listed under
 /// [`MomentTimeline::pinned`]. With `complete` (the server named no further
 /// page), rows for older posts are then removed from the list, or every row
-/// when `rows` is empty; as in the official client, the posts themselves
-/// stay stored, since the feed or the album may list them. With `complete`
+/// when `rows` is empty. The posts themselves always stay stored, since the
+/// feed or the album may list them; the official client removes a post that
+/// left the window `rows` covers and relies on the album it writes next to
+/// bring it back. With `complete`
 /// false, an empty reply changes nothing.
 ///
 /// Writes only `sns/sns.db` in one transaction and is safe to repeat.
@@ -73,7 +76,10 @@ pub fn apply_pinned_moments(
     let mut db = open(location, keys, options)?;
     let tx = db.transaction()?;
     if !rows.is_empty() {
-        write_page(&tx, &timeline, 0, rows, true)?;
+        // Written over what is listed, not after removing it: that would
+        // remove the posts too.
+        write_page(&tx, &timeline, 0, rows, false)?;
+        drop_unlisted(&tx, &list, rows)?;
     }
     if complete {
         match rows.iter().map(|row| row.tid).min() {
@@ -94,6 +100,37 @@ pub fn apply_pinned_moments(
         }
     }
     tx.commit()?;
+    Ok(())
+}
+
+/// Remove from `list` the posts at or above the oldest of `rows` that `rows`
+/// does not hold.
+fn drop_unlisted(tx: &Transaction<'_>, list: &str, rows: &[StagedMoment]) -> Result<()> {
+    let Some(oldest) = rows.iter().map(|row| row.tid).min() else {
+        return Ok(());
+    };
+    let (_, high, low) = tid_parts(oldest);
+    let sql = format!(
+        "SELECT tid_heigh_bit,tid_low_bit FROM SnsUserTimeLineBreakFlagV2 \
+         WHERE {} AND user_name=?3",
+        compare(">=", 1, 2)
+    );
+    let listed: Vec<(i64, i64)> = tx
+        .prepare(&sql)?
+        .query_map(params![high, low, list], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    let kept: HashSet<(i64, i64)> = rows
+        .iter()
+        .map(|row| tid_parts(row.tid))
+        .map(|(_, high, low)| (high, low))
+        .collect();
+    for (high, low) in listed.into_iter().filter(|post| !kept.contains(post)) {
+        tx.execute(
+            "DELETE FROM SnsUserTimeLineBreakFlagV2 \
+             WHERE tid_heigh_bit=?1 AND tid_low_bit=?2 AND user_name=?3",
+            params![high, low, list],
+        )?;
+    }
     Ok(())
 }
 

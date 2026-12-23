@@ -11,7 +11,7 @@ use crate::account_network::AccountNetworkPermit;
 use crate::moments::{coded, failed, parse_id, INTENT};
 use crate::moments_types::Moment;
 use crate::moments_upstream::{MomentsReply, MomentsRequest};
-use crate::{moments_view, Core};
+use crate::{moments_view, Core, SessionFence};
 use anyhow::{bail, Context, Result};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -151,7 +151,7 @@ impl Core {
     ) -> Result<MomentsReply> {
         self.moments_exchange(
             account,
-            |core, account, state| {
+            |core, account, state, _| {
                 core.moments_read(account, state, request)
                     .map_err(failed("reaction"))
             },
@@ -166,7 +166,7 @@ impl Core {
     pub(crate) async fn moments_exchange<R: Send + 'static, T: Send + 'static>(
         self: &Arc<Self>,
         account: &str,
-        send: impl FnOnce(&Core, &str, &mut AccountState) -> Result<R> + Send + 'static,
+        send: impl FnOnce(&Core, &str, &mut AccountState, &SessionFence) -> Result<R> + Send + 'static,
         store: impl FnOnce(&Core, &str, &AccountState, R) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         self.session_request(account, "moments", |fence| async move {
@@ -187,7 +187,10 @@ impl Core {
                     .runtime(&account, "account-state")?
                     .context(codes::AUTH_REQUIRED)?;
                 let desired = core.store.runtime(&account, "desired")?;
-                let reply = permit.transfer(&core, &account, || send(&core, &account, &mut state));
+                // Without the account held again, nothing is saved.
+                let reply = permit.transfer(&core, &account, || {
+                    Ok(send(&core, &account, &mut state, &fence))
+                })?;
                 // Keep what the request changed in the account state, also
                 // after a failure.
                 core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;

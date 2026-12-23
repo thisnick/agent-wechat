@@ -18,6 +18,7 @@ export async function checkPinAndStar(cli, waitFor) {
     assert.deepEqual(await listed(), pinned ? [id] : []);
   }
 
+  await cli("favorites", "add", "--text", "Synthetic favorite to star");
   const favorite = await waitFor("a favorite", async () => (await cli("favorites", "list")).items.find((item) => item.starred === false));
   for (const starred of [true, false]) {
     assert.equal((await cli("favorites", "set", String(favorite.id), "--starred", String(starred))).starred, starred);

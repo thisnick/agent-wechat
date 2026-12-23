@@ -7,6 +7,7 @@
 //! a pin carries no post, so the stored post is changed once WeChat accepted
 //! it, as the official client does; nothing is read again.
 use super::*;
+use crate::SessionFence;
 
 /// Most requests one read of a pinned list sends. A longer list is stored as
 /// far as it was read.
@@ -41,7 +42,7 @@ impl Core {
             ensure!(post.username == own, codes::MOMENT_NOT_OWN);
             self.moments_exchange(
                 account,
-                move |core, account, state| {
+                move |core, account, state, _| {
                     core.moments_read(account, state, MomentsRequest::Pin(id, pinned))
                         .and_then(MomentsReply::pinned)
                         .map_err(failed("pin"))
@@ -116,6 +117,7 @@ impl Core {
         &self,
         account: &str,
         state: &mut AccountState,
+        fence: &SessionFence,
         author: &str,
     ) -> Result<PinnedPosts> {
         let mut pinned = PinnedPosts {
@@ -124,7 +126,11 @@ impl Core {
             complete: false,
         };
         let mut cursor = 0;
-        for _ in 0..MAX_REQUESTS {
+        for request in 0..MAX_REQUESTS {
+            if request > 0 {
+                // A session that ended meanwhile sends nothing more.
+                self.session_state(account, fence)?;
+            }
             let request = MomentsRequest::PinnedPosts(author.to_owned(), cursor);
             let page = self
                 .moments_read(account, state, request)
@@ -172,7 +178,7 @@ impl Core {
             let (asked, kept) = (author.clone(), author.clone());
             self.moments_exchange(
                 account,
-                move |core, account, state| core.fetch_pinned(account, state, &asked),
+                move |core, account, state, fence| core.fetch_pinned(account, state, fence, &asked),
                 move |core, account, state, pinned| {
                     core.ensure_moments_database(account, state)?;
                     core.store_pinned(account, &state.own_username, &kept, &pinned)
@@ -191,7 +197,9 @@ impl Core {
             }
             if let Some(next) = &page.next {
                 let below = Some(parse_id(next)?);
-                let rest = core.profile_reader_owned(&a)?.moments(&list, below, 1)?;
+                let rest = core
+                    .profile_reader_owned(&a)?
+                    .stored_moments(&list, below, 1)?;
                 page.next = page.next.filter(|_| !rest.is_empty());
             }
             Ok(page)

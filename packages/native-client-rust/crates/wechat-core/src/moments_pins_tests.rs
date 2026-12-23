@@ -1,6 +1,8 @@
 //! Pinning own posts and reading pinned lists.
 use super::*;
-use crate::moments_sync::tests::{fixture, post, MomentsLab, OWN};
+use crate::moments_sync::tests::{
+    fixture, post, sign_out, sign_out_after_request, MomentsLab, OWN,
+};
 use wechat_protocol::moments::{PinnedPage, UserPage};
 
 const BIG: u64 = 1 << 63;
@@ -254,7 +256,7 @@ async fn a_pinned_post_that_cannot_be_read_removes_and_hides_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn nothing_is_stored_after_a_sign_out_during_the_request() {
+async fn a_pin_is_not_stored_after_a_sign_out() {
     let lab = Arc::new(MomentsLab::default());
     let (_temporary, core) = fixture(lab.clone());
     lab.posts
@@ -262,18 +264,40 @@ async fn nothing_is_stored_after_a_sign_out_during_the_request() {
         .unwrap()
         .insert(BIG + 1, post(BIG + 1, OWN));
     assert!(!core.moment("one", &id(1), false).await.unwrap().pinned);
-    let sign_out = core.clone();
-    *lab.before_answer.lock().unwrap() = Some(Box::new(move || {
-        let store = &sign_out.store;
-        store
-            .put_runtime("one", "logout-epoch", b"later-generation")
-            .unwrap();
-    }));
-    assert!(core.pin_moment("one", &id(1), true).await.is_err());
-    let reader = core.profile_reader_owned("one").unwrap();
-    assert!(reader
-        .pinned_moments(Some(OWN), &[BIG + 1])
+    core.remember_moments("one", |m| {
+        m.albums.insert(OWN.into(), "hash".into());
+    });
+    let content = |core: &Core| {
+        let reader = core.profile_reader_owned("one").unwrap();
+        reader.moment_content(BIG + 1).unwrap().unwrap()
+    };
+    let before = content(&core);
+    // While the request is out.
+    let account = core.clone();
+    *lab.before_answer.lock().unwrap() = Some(Box::new(move || sign_out(&account)));
+    let error = core.pin_moment("one", &id(1), true).await.unwrap_err();
+    assert!(codes::SESSION_SUPERSEDED.is_in(&error), "{error:#}");
+    assert_eq!(content(&core), before);
+    assert!(core.moments_memory("one").albums.contains_key(OWN));
+    // As soon as the account is free again: the pin is already stored.
+    let at_sign_out = sign_out_after_request(&core, &lab, content);
+    let _ = core.pin_moment("one", &id(1), true).await;
+    assert_eq!(content(&core), at_sign_out.await.unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pinned_list_stops_at_a_sign_out_and_stores_nothing() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    lab.pinned
+        .lock()
         .unwrap()
-        .is_empty());
-    assert!(reader.moment(BIG + 1).unwrap().is_some());
+        .extend([page(&[9], 0, 55), page(&[7], 0, 0)]);
+    let account = core.clone();
+    *lab.before_answer.lock().unwrap() = Some(Box::new(move || sign_out(&account)));
+    let error = core.moments_page("one", query(None, 3)).await.unwrap_err();
+    assert!(codes::SESSION_SUPERSEDED.is_in(&error), "{error:#}");
+    assert_eq!(lab.asked().len(), 1);
+    assert!(listed(&core, FRIEND).is_empty());
+    assert!(core.stored_moment("one", BIG + 9).await.unwrap().is_none());
 }
