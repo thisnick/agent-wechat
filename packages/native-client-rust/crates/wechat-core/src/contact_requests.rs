@@ -15,6 +15,8 @@ mod label_edits;
 mod marks;
 #[path = "contact_mutation.rs"]
 mod mutation;
+#[path = "contact_notes.rs"]
+mod notes;
 #[path = "contact_rechecks.rs"]
 mod rechecks;
 #[path = "contact_wecom.rs"]

@@ -212,6 +212,21 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (codes::CONTACT_RECEIPT_TIME_MISSING, 500, "operation_failed"),
+    (
+        codes::CONTACT_REMARK_IMAGE_NOT_SET,
+        404,
+        "contact_remark_image_not_set",
+    ),
+    (
+        codes::CONTACT_REMARK_IMAGE_UNAVAILABLE,
+        502,
+        "contact_remark_image_unavailable",
+    ),
+    (
+        codes::CONTACT_REMARK_IMAGE_UPDATE_FAILED,
+        502,
+        "contact_remark_image_update_failed",
+    ),
     (codes::CONTACT_REPLY_MISSING, 500, "operation_failed"),
     (codes::CONTACT_REPLY_UNVERIFIED, 500, "operation_failed"),
     (
@@ -483,6 +498,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::INVALID_CONTACT_INPUT, 400, "invalid_contact_input"),
     (codes::INVALID_CONTACT_OPERATION, 400, "invalid_request"),
     (codes::INVALID_CONTACT_RECORD, 400, "invalid_request"),
+    (
+        codes::INVALID_CONTACT_REMARK_IMAGE,
+        400,
+        "invalid_contact_remark_image",
+    ),
     (
         codes::INVALID_CONTACT_REQUEST_ID,
         400,

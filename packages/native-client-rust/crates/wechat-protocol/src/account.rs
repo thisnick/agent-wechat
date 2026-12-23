@@ -957,8 +957,6 @@ mod operations;
 
 #[path = "account_app_msg.rs"]
 mod app_msg;
-#[path = "account_contacts_ext.rs"]
-mod contacts_ext_operations;
 #[path = "account_favorites.rs"]
 mod favorites_operations;
 #[path = "account_moments.rs"]

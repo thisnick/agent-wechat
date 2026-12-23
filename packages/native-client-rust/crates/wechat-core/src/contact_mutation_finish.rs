@@ -40,7 +40,10 @@ impl Core {
             ) || wecom_edit)
                 && attempt.rpc.is_some();
         let awaits_remark_refresh = match &attempt.action {
-            ContactMutation::UpdateRemark { username, .. } if !wecom_edit => {
+            ContactMutation::UpdateRemark { username, .. }
+            | ContactMutation::UpdateDescription { username, .. }
+                if !wecom_edit =>
+            {
                 self.remark_refresh_pending(account, username)?
             }
             _ => false,
@@ -94,17 +97,12 @@ impl Core {
                         cgi: rpc.cgi,
                         path: rpc.path.clone(),
                         body: rpc.body.clone(),
-                        opcode: Some(
-                            if matches!(
-                                attempt.action,
-                                ContactMutation::UpdateRemark { .. }
-                                    | ContactMutation::SetContactFlag { .. }
-                            ) {
-                                2
-                            } else {
-                                4
-                            },
-                        ),
+                        opcode: Some(match attempt.action {
+                            ContactMutation::UpdateRemark { .. }
+                            | ContactMutation::SetContactFlag { .. } => 2,
+                            ContactMutation::UpdateDescription { .. } => 54,
+                            _ => 4,
+                        }),
                     },
                     raw,
                     &[],
@@ -302,6 +300,11 @@ impl Core {
                     self.queue_remark_refresh(account, username, id)?;
                 }
             }
+            ContactMutation::UpdateDescription {
+                username,
+                description,
+                ..
+            } => self.project_description(account, username, description.as_deref(), id, op)?,
         }
         Ok(())
     }
@@ -366,6 +369,7 @@ impl Core {
         match attempt.action {
             ContactMutation::UpdatePrivacy { .. }
             | ContactMutation::UpdateRemark { .. }
+            | ContactMutation::UpdateDescription { .. }
             | ContactMutation::SetContactFlag { .. }
             | ContactMutation::SetLabels { .. } => {
                 let event = crate::ContactUpdatedEvent {

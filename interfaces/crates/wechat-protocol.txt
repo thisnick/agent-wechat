@@ -54,32 +54,6 @@ const wechat_protocol::contact_labels::LIST_CGI | (u16, &str) | CGI and path of 
 const wechat_protocol::contact_labels::MAX_LABEL_NAME_UTF16 | usize | Longest label name the official Contacts Manager accepts, in UTF-16 units.
 const wechat_protocol::contact_labels::MODIFY_CGI | (u16, &str) | CGI and path of the request that replaces contacts' label sets.
 const wechat_protocol::contact_labels::UPDATE_CGI | (u16, &str) | CGI and path of the label rename request.
-const wechat_protocol::contacts_ext::DELETE_CARD_IMG_CGI | u16 | CGI number for `deletecardimg`.
-const wechat_protocol::contacts_ext::DELETE_CARD_IMG_PATH | &str | Short-link path for `deletecardimg`.
-const wechat_protocol::contacts_ext::GENERAL_SET_CGI | u16 | CGI number for `generalset`.
-const wechat_protocol::contacts_ext::GENERAL_SET_PATH | &str | Short-link path for `generalset`.
-const wechat_protocol::contacts_ext::GET_MFRIEND_CGI | u16 | CGI number for `getmfriend`.
-const wechat_protocol::contacts_ext::GET_MFRIEND_PATH | &str | Short-link path for `getmfriend`.
-const wechat_protocol::contacts_ext::LIST_MFRIEND_CGI | u16 | CGI number for `listmfriend`.
-const wechat_protocol::contacts_ext::LIST_MFRIEND_PATH | &str | Short-link path for `listmfriend`.
-const wechat_protocol::contacts_ext::MOD_DESCRIPTION_CMD_ID | u32 | Oplog cmdId for `ModDescription`.
-const wechat_protocol::contacts_ext::MOD_DISCOVERY_CTRL_CMD_ID | u32 | Oplog cmdId for `ModDiscoveryCtrl`.
-const wechat_protocol::contacts_ext::MOD_DISTURB_SETTING_CMD_ID | u32 | Oplog cmdId for `ModDisturbSetting`.
-const wechat_protocol::contacts_ext::MOD_FUNCTION_SWITCH_CMD_ID | u32 | Oplog cmdId for `FunctionSwitch`.
-const wechat_protocol::contacts_ext::MOD_PHONE_NUM_LIST_CMD_ID | u32 | Oplog cmdId for `ModPhoneNumList`.
-const wechat_protocol::contacts_ext::MOD_PLUGIN_INSTALL_CMD_ID | u32 | Oplog cmdId for `ModPluginInstall`.
-const wechat_protocol::contacts_ext::MOD_SNS_BLACKLIST_CMD_ID | u32 | Oplog cmdId for `ModSnsBlacklist`.
-const wechat_protocol::contacts_ext::MOD_SNS_NOT_INTEREST_CMD_ID | u32 | Oplog cmdId for `ModSnsNotInterest`.
-const wechat_protocol::contacts_ext::MOD_SNS_USER_INFO_CMD_ID | u32 | Oplog cmdId for `ModSnsUserInfo`.
-const wechat_protocol::contacts_ext::MOD_SOCIAL_BLACKLIST_CMD_ID | u32 | Oplog cmdId for `ModSocialBlacklist`.
-const wechat_protocol::contacts_ext::OPLOG_CGI | u16 | CGI number for `oplog`.
-const wechat_protocol::contacts_ext::OPLOG_PATH | &str | Short-link path for `oplog`.
-const wechat_protocol::contacts_ext::RADAR_SEARCH_CGI | u16 | CGI number for `mmradarsearch`.
-const wechat_protocol::contacts_ext::RADAR_SEARCH_PATH | &str | Short-link path for `mmradarsearch`.
-const wechat_protocol::contacts_ext::UPLOAD_CARD_IMG_CGI | u16 | CGI number for `uploadcardimg`.
-const wechat_protocol::contacts_ext::UPLOAD_CARD_IMG_PATH | &str | Short-link path for `uploadcardimg`.
-const wechat_protocol::contacts_ext::UPLOAD_MCONTACT_CGI | u16 | CGI number for `uploadmcontact`.
-const wechat_protocol::contacts_ext::UPLOAD_MCONTACT_PATH | &str | Short-link path for `uploadmcontact`.
 const wechat_protocol::favorites::ADD_MISSING_FILES | i32 | Service code of an add the server refused because CDN files named in the item were not found. The reply lists them in [`FavoriteAddReply::failed_file_ids`] (empty means all of them); the official client uploads them again and repeats the add with the same client ID.
 const wechat_protocol::favorites::BATCH_GET_LIMIT | usize | Most ids one detail read may ask for; the official client reads in batches of this size.
 const wechat_protocol::favorites::BATCH_GET_SECURITY_CHECK | i32 | Service code of a detail read the server refused until the account passes a security check on the phone. The official client stops reading details when it gets this code and does not retry. It arrives as a [`ServiceRejected`] with [`Service::Favorites`].
@@ -1043,25 +1017,6 @@ field wechat_protocol::contact_sync::ContactSyncBatch::commands | alloc::vec::Ve
 field wechat_protocol::contact_sync::ContactSyncBatch::continuation | alloc::vec::Vec<u64> | MISSING DOC
 field wechat_protocol::contact_sync::ContactSyncBatch::cursor | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::contact_sync::ContactSyncBatch::raw | alloc::vec::Vec<u8> | MISSING DOC
-field wechat_protocol::contacts_ext::MobileContactsReply::friends | alloc::vec::Vec<wechat_protocol::contacts_ext::discovery::MobileFriendSummary> | Matched mobile contacts.
-field wechat_protocol::contacts_ext::MobileContactsReply::md5 | core::option::Option<alloc::string::String> | Incremental MD5 cursor returned by `getmfriend`, when present.
-field wechat_protocol::contacts_ext::MobileFriendSummary::alias | alloc::string::String | Public alias / WeChat ID.
-field wechat_protocol::contacts_ext::MobileFriendSummary::antispam_ticket | alloc::string::String | Anti-spam ticket for follow-up friend requests.
-field wechat_protocol::contacts_ext::MobileFriendSummary::big_head_img_url | alloc::string::String | Large avatar URL.
-field wechat_protocol::contacts_ext::MobileFriendSummary::mobile_md5 | alloc::string::String | Lowercase hex MD5 digest of the matched mobile number.
-field wechat_protocol::contacts_ext::MobileFriendSummary::nickname | alloc::string::String | Display nickname.
-field wechat_protocol::contacts_ext::MobileFriendSummary::signature | alloc::string::String | Contact signature text.
-field wechat_protocol::contacts_ext::MobileFriendSummary::small_head_img_url | alloc::string::String | Small avatar URL.
-field wechat_protocol::contacts_ext::MobileFriendSummary::username | alloc::string::String | Contact username.
-field wechat_protocol::contacts_ext::RadarMemberSummary::antispam_ticket | alloc::string::String | Anti-spam ticket for follow-up friend requests.
-field wechat_protocol::contacts_ext::RadarMemberSummary::distance | u32 | Approximate distance reported by the server.
-field wechat_protocol::contacts_ext::RadarMemberSummary::encode_username | alloc::string::String | Encoded username handle.
-field wechat_protocol::contacts_ext::RadarMemberSummary::nickname | alloc::string::String | Display nickname.
-field wechat_protocol::contacts_ext::RadarMemberSummary::small_img_url | alloc::string::String | Small avatar URL.
-field wechat_protocol::contacts_ext::RadarMemberSummary::username | alloc::string::String | Peer username, if exposed.
-field wechat_protocol::contacts_ext::RadarSearchReply::members | alloc::vec::Vec<wechat_protocol::contacts_ext::discovery::RadarMemberSummary> | Matching nearby peers.
-field wechat_protocol::contacts_ext::RadarSearchReply::op_code | u32 | Echoed operation code.
-field wechat_protocol::contacts_ext::RadarSearchReply::ticket | core::option::Option<alloc::string::String> | Optional session ticket echoed by the server.
 field wechat_protocol::custom_stickers::CustomStickerMetadata::id | alloc::string::String | Content MD5.
 field wechat_protocol::custom_stickers::CustomStickerMetadata::original_url | core::option::Option<alloc::string::String> | Original source URL, if supplied.
 field wechat_protocol::custom_stickers::CustomStickerMetadata::raw | alloc::vec::Vec<u8> | Full original record, retaining unassigned transport and extension fields.
@@ -2414,10 +2369,8 @@ fn wechat_protocol::NativeClient::channels_media | async fn(&self, post: &wechat
 fn wechat_protocol::NativeClient::channels_page | async fn(&self, post: &wechat_protocol::client::channels::ChannelsPost) -> anyhow::Result<wechat_protocol::client::channels::ChannelsPage> | Request the authenticated page address for a Channels post. Submitted once.
 fn wechat_protocol::NativeClient::channels_ticket | async fn(&self) -> anyhow::Result<wechat_protocol::client::channels::ChannelsTicket> | Request a new H5 ticket for Channels post lookups. Submitted once, without renewal or retry.
 fn wechat_protocol::NativeClient::complete_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::AccountState> | Asynchronously exchange an approved challenge for secret account credentials once using this client's [`crate::transport::ProtocolTransport`].
-fn wechat_protocol::NativeClient::contact_general_set | async fn(&self, set_type: u32, set_value: &str) -> anyhow::Result<()> | Submit a generic account setting (`generalset`, CGI 177).
 fn wechat_protocol::NativeClient::contact_rpc_raw | async fn(&self, request: &wechat_protocol::client::contact_requests::ContactRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Return authenticated contact reply bytes for protected caller-owned receipt storage.
 fn wechat_protocol::NativeClient::custom_stickers_raw | async fn(&self, request: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Return one custom-list or metadata reply for caller-owned receipt retention. The request must come from the bounded custom-sticker builders.
-fn wechat_protocol::NativeClient::delete_contact_card_img | async fn(&self, username: &str) -> anyhow::Result<()> | Delete a contact remark card image (`deletecardimg`, CGI 576).
 fn wechat_protocol::NativeClient::download_app_attach_chunk | async fn(&self, request: &wechat_protocol::wire::AppAttachRequest) -> anyhow::Result<wechat_protocol::wire::AppAttachChunk> | Fetch one chunk of an oversized application-message attachment through CGI 221.
 fn wechat_protocol::NativeClient::download_avatars | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::wire::AvatarBytes>> | MISSING DOC
 fn wechat_protocol::NativeClient::download_voice_chunk | async fn(&self, server_message_id: u64, total_length: u32, offset: u32) -> anyhow::Result<wechat_protocol::wire::VoiceChunk> | MISSING DOC
@@ -2435,7 +2388,6 @@ fn wechat_protocol::NativeClient::favorites_sync_page | async fn(&self, selector
 fn wechat_protocol::NativeClient::favorites_touch | async fn(&self, id: u32, update_time: u32) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteTouchReply> | Move one Favorites item's time to `update_time` (Unix seconds), as the official client does when a message already in Favorites is added again. A non-zero result comes back in [`fav::FavoriteTouchReply::ret`].
 fn wechat_protocol::NativeClient::from_account_with_transport | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Bind an accepted account to a client backed by a pluggable [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::from_account_with_transport_and_persistence | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport, persistence: alloc::sync::Arc<dyn wechat_protocol::client::account::AccountPersistence>) -> anyhow::Result<Self> | Bind an accepted account with both a pluggable [`crate::transport::ProtocolTransport`] and a data-only persistence callback. Construction performs no network operation or initial write.
-fn wechat_protocol::NativeClient::get_mobile_friends | async fn(&self, mobile_md5s: &[alloc::string::String], md5_cursor: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::contacts_ext::discovery::MobileContactsReply> | Match mobile contact MD5 digests (`getmfriend`, CGI 142).
 fn wechat_protocol::NativeClient::group_detail_raw | async fn(&self, group_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::group_inventory | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::client::group_inventory::GroupMetadataPage> | MISSING DOC
 fn wechat_protocol::NativeClient::group_mutation_raw | async fn(&self, request: &wechat_protocol::client::group_mutation::GroupRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2444,7 +2396,6 @@ fn wechat_protocol::NativeClient::heartbeat | async fn(&self, cursor: &[u8]) -> 
 fn wechat_protocol::NativeClient::init_contacts | async fn(&self, contact_sequence: u32, room_sequence: u32) -> anyhow::Result<wechat_protocol::wire::InitContactPage> | MISSING DOC
 fn wechat_protocol::NativeClient::init_contacts_receipt | async fn(&self, contact_sequence: u32, room_sequence: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::InitContactPage>> | MISSING DOC
 fn wechat_protocol::NativeClient::large_cdn_config | async fn(&self, route: wechat_protocol::media::large_cdn_config::LargeCdnRoute) -> anyhow::Result<wechat_protocol::media::CdnConfig> | MISSING DOC
-fn wechat_protocol::NativeClient::list_mobile_friends | async fn(&self, mobile_md5s: &[alloc::string::String]) -> anyhow::Result<wechat_protocol::contacts_ext::discovery::MobileContactsReply> | List matched mobile contacts (`listmfriend`, CGI 431).
 fn wechat_protocol::NativeClient::logout | async fn(&self) -> anyhow::Result<wechat_protocol::client::logout::LogoutReply> | Fence admission, drain prior requests, then submit logout at most once. The owner stays stopped after rejection, cancellation or uncertainty; this operation does not revoke remembered-device trust or delete profiles.
 fn wechat_protocol::NativeClient::lookup_contacts | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<wechat_protocol::wire::ContactLookup> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_contacts_raw | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2478,7 +2429,6 @@ fn wechat_protocol::NativeClient::prepare_logout | fn(&self) -> anyhow::Result<w
 fn wechat_protocol::NativeClient::query_red_packet_detail | async fn(&self, request: &wechat_protocol::red_packets::RedPacketDetailRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketDetailReply> | Query a red packet's receipt totals and claim records (`qrydetailwxhb`, CGI 1585). It moves no money and may be repeated.
 fn wechat_protocol::NativeClient::query_transfer | async fn(&self, transfer: &wechat_protocol::payments::TransferRef) -> anyhow::Result<wechat_protocol::payments::TransferQuery> | Ask the service for a received transfer's status (command 84). It moves no money and may be repeated.
 fn wechat_protocol::NativeClient::quiesce_and_export | async fn(&self) -> anyhow::Result<wechat_protocol::client::AccountState> | Stop and drain the client, then move its credentials out exactly once. All cloned handles remain stopped and cannot export the transferred state.
-fn wechat_protocol::NativeClient::radar_search | async fn(&self, op_code: u32, longitude: f32, latitude: f32, precision: i32) -> anyhow::Result<wechat_protocol::contacts_ext::discovery::RadarSearchReply> | Perform a nearby radar search (`mmradarsearch`, CGI 425).
 fn wechat_protocol::NativeClient::recall_message | async fn(&self, request: &wechat_protocol::client::revoke::MessageRecall) -> anyhow::Result<wechat_protocol::client::revoke::MessageRecallReply> | MISSING DOC
 fn wechat_protocol::NativeClient::receive_red_packet | async fn(&self, red_packet: &wechat_protocol::red_packets::RedPacketRef) -> anyhow::Result<wechat_protocol::red_packets::RedPacketReceiveReply> | Inspect a red packet's cover status (`receivewxhb`, CGI 1581). It moves no money and returns the `timingIdentifier` needed to open it.
 fn wechat_protocol::NativeClient::refresh_qr_login_async | async fn(&self, attempt: &wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously replace an expired, unscanned QR challenge while preserving installation key-info.
@@ -2526,13 +2476,10 @@ fn wechat_protocol::NativeClient::sticker_pack_detail_raw | async fn(&self, id: 
 fn wechat_protocol::NativeClient::sticker_pack_page_raw | async fn(&self, feed: wechat_protocol::sticker_packs::StickerPackFeed, cursor: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Read a native pack-list page and return the raw reply for durable caller-owned receipt storage.
 fn wechat_protocol::NativeClient::stop | fn(&self) -> anyhow::Result<()> | Fence new submissions immediately. Network requests already handed off retain their uncertain outcome; shutdown waits for their workers to exit.
 fn wechat_protocol::NativeClient::stopped | async fn(&self) -> anyhow::Result<()> | Completes when this account owner stops, including through another clone.
-fn wechat_protocol::NativeClient::submit_contact_oplog | async fn(&self, cmd_id: u32, payload: &[u8]) -> anyhow::Result<()> | Submit one contact/privacy oplog item via `oplog` (CGI 681).
 fn wechat_protocol::NativeClient::sync | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one sync page using the owned account. The application still owns command retention, projection and committing the returned cursor.
 fn wechat_protocol::NativeClient::sync_scene | async fn(&self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | MISSING DOC
 fn wechat_protocol::NativeClient::sync_typing_tickets | async fn(&self, synckey: u64, scene: u32) -> anyhow::Result<wechat_protocol::typing::TypingTicketSyncReply> | Sync per-contact typing tickets (CGI 17849, `bypinfosynctypingcontactticket`).
 fn wechat_protocol::NativeClient::update_own_profile_oplogs | async fn(&self, ops: &[wechat_protocol::own_profile::OwnProfileOplog]) -> anyhow::Result<wechat_protocol::own_profile::OwnProfileOplogReply> | Submit one or more personal-profile oplog operations via CGI 681 (`oplog`) and decode the per-operation server results.
-fn wechat_protocol::NativeClient::upload_contact_card_img | async fn(&self, username: &str, client_id: &str, total_len: usize, start_pos: usize, chunk: &[u8]) -> anyhow::Result<core::option::Option<alloc::string::String>> | Upload one chunk of a contact remark card image (`uploadcardimg`, CGI 575).
-fn wechat_protocol::NativeClient::upload_mobile_contacts | async fn(&self, mobile_md5s: &[alloc::string::String]) -> anyhow::Result<()> | Upload normalized mobile number MD5 digests (`uploadmcontact`, CGI 133).
 fn wechat_protocol::NativeClient::upload_own_avatar | async fn(&self, jpeg_bytes: &[u8]) -> anyhow::Result<wechat_protocol::own_profile::UploadedAvatar> | Upload a prepared JPEG or PNG avatar via CGI 157 (`uploadhdheadimg`, direct chunked `UploadMode = 0`) and return the final server-assigned URLs.
 fn wechat_protocol::NativeClient::upload_sticker_chunk | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<wechat_protocol::sticker_upload::StickerUploadAcknowledgement> | Upload one direct custom-sticker chunk. Journal before submission and retain the receipt; failure does not authorize an automatic resend.
 fn wechat_protocol::NativeClient::upload_sticker_chunk_raw | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one direct custom-sticker upload chunk and return its raw acknowledgement for retention before validation. Journal each attempted offset; an error after submission has an uncertain outcome.
@@ -2845,34 +2792,6 @@ fn wechat_protocol::contact_search_request | fn(state: &wechat_protocol::client:
 fn wechat_protocol::contact_sync::decode | fn(input: &[u8]) -> anyhow::Result<wechat_protocol::contact_sync::ContactSyncBatch> | MISSING DOC
 fn wechat_protocol::contact_sync::sync_request | fn(state: &wechat_protocol::client::AccountState, scene: wechat_protocol::openim::sync::ContactSyncScene, notify: u64, cursor: &[u8], message_cursor: &[u8]) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | The CGI 8674 request as Linux 4.1.13.26 builds it (`ReliableSync::CoDoSync`): `scene`'s number, field 3 = `[notify]`, the `sync_11` cursor and the message SyncKey. `notify` is the push's notify sequence for [`ContactSyncScene::Notified`], 0 at login, and the first page's value on continuations. Send it with [`crate::NativeClient::contact_rpc_raw`] and read the reply with [`decode`].
 fn wechat_protocol::contact_sync::validate_cursor | fn(input: &[u8]) -> anyhow::Result<()> | SyncKeyBuffer: repeated field1 SyncKeyPair { key1:u32, value2:u64 }. Keep the supplied encoding intact, including unknown fields, for publication.
-fn wechat_protocol::contacts_ext::decode_delete_card_img_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode `DeleteCardImgResponse` (`deletecardimg`, CGI 576).
-fn wechat_protocol::contacts_ext::decode_general_set_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode `GeneralSetResponse` (`generalset`, CGI 177).
-fn wechat_protocol::contacts_ext::decode_get_mfriend_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::contacts_ext::discovery::MobileContactsReply> | Decode `GetMFriendResponse` (`getmfriend`, CGI 142).
-fn wechat_protocol::contacts_ext::decode_list_mfriend_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::contacts_ext::discovery::MobileContactsReply> | Decode `ListMFriendResponse` (`listmfriend`, CGI 431).
-fn wechat_protocol::contacts_ext::decode_radar_search_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::contacts_ext::discovery::RadarSearchReply> | Decode `RadarSearchResponse` (`mmradarsearch`, CGI 425).
-fn wechat_protocol::contacts_ext::decode_single_oplog_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode the top-level return code from an `OplogResponse` (CGI 681).
-fn wechat_protocol::contacts_ext::decode_upload_card_img_response | fn(raw: &[u8]) -> anyhow::Result<core::option::Option<alloc::string::String>> | Decode `UploadCardImgResponse` (`uploadcardimg`, CGI 575), returning `card_img_url`.
-fn wechat_protocol::contacts_ext::decode_upload_mcontact_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode `UploadMContactResponse` (`uploadmcontact`, CGI 133).
-fn wechat_protocol::contacts_ext::encode_delete_card_img_request | fn(state: &wechat_protocol::client::AccountState, username: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `DeleteCardImgRequest` (`deletecardimg`, CGI 576).
-fn wechat_protocol::contacts_ext::encode_general_set_request | fn(state: &wechat_protocol::client::AccountState, set_type: u32, set_value: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GeneralSetRequest` (`generalset`, CGI 177).
-fn wechat_protocol::contacts_ext::encode_get_mfriend_request | fn(state: &wechat_protocol::client::AccountState, mobile_md5s: &[alloc::string::String], md5_cursor: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetMFriendRequest` (`getmfriend`, CGI 142).
-fn wechat_protocol::contacts_ext::encode_list_mfriend_request | fn(state: &wechat_protocol::client::AccountState, mobile_md5s: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `ListMFriendRequest` (`listmfriend`, CGI 431).
-fn wechat_protocol::contacts_ext::encode_oplog_description | fn(username: &str, description: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Build an oplog cmdId `54` (`ModDescription`) payload.
-fn wechat_protocol::contacts_ext::encode_oplog_discovery_ctrl | fn(mask: u64, flag_value: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Build an oplog cmdId `75` (`ModDiscoveryCtrl`) payload.
-fn wechat_protocol::contacts_ext::encode_oplog_disturb_setting | fn(enabled: bool, begin_min: u32, end_min: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Build an oplog cmdId `31` (`ModDisturbSetting`) payload.
-fn wechat_protocol::contacts_ext::encode_oplog_function_switch | fn(function_id: u32, switch_value: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Build an oplog cmdId `23` (`FunctionSwitch`) payload.
-fn wechat_protocol::contacts_ext::encode_oplog_phone_num_list | fn(username: &str, phones: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | Build an oplog cmdId `60` (`ModPhoneNumList`) payload.
-fn wechat_protocol::contacts_ext::encode_oplog_plugin_install | fn(plugin_bit: u64, installed: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Build an oplog cmdId `39` (`ModPluginInstall`) payload.
-fn wechat_protocol::contacts_ext::encode_oplog_sns_blacklist | fn(username: &str, enabled: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Build an oplog cmdId `52` (`ModSnsBlacklist`) payload.
-fn wechat_protocol::contacts_ext::encode_oplog_sns_not_interest | fn(username: &str, enabled: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Build an oplog cmdId `65` (`ModSnsNotInterest`) payload.
-fn wechat_protocol::contacts_ext::encode_oplog_sns_user_info | fn(sns_flag: u32, sns_bgimg_id: &str, sns_bgobject_id: u64, sns_flag_ex: u32, recent_hours: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Build an oplog cmdId `51` (`ModSnsUserInfo`) payload for recent-post visibility windows.
-fn wechat_protocol::contacts_ext::encode_oplog_social_blacklist | fn(username: &str, enabled: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Build an oplog cmdId `72` (`ModSocialBlacklist`) payload.
-fn wechat_protocol::contacts_ext::encode_radar_search_request | fn(state: &wechat_protocol::client::AccountState, op_code: u32, longitude: f32, latitude: f32, precision: i32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `RadarSearchRequest` (`mmradarsearch`, CGI 425).
-fn wechat_protocol::contacts_ext::encode_single_oplog_request | fn(cmd_id: u32, payload: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Wrap one `(cmd_id, payload)` pair in an `OplogRequest` envelope (CGI 681).
-fn wechat_protocol::contacts_ext::encode_upload_card_img_request | fn(state: &wechat_protocol::client::AccountState, username: &str, client_id: &str, total_len: usize, start_pos: usize, chunk: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode one chunk of `UploadCardImgRequest` (`uploadcardimg`, CGI 575) using a caller-supplied `client_id` so encoding remains sans-I/O.
-fn wechat_protocol::contacts_ext::encode_upload_mcontact_request | fn(state: &wechat_protocol::client::AccountState, mobile_md5s: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `UploadMContactRequest` (`uploadmcontact`, CGI 133).
-fn wechat_protocol::contacts_ext::normalize_mobile_entries | fn(inputs: &[alloc::string::String]) -> alloc::vec::Vec<alloc::string::String> | Normalize mobile numbers or pre-hashed 32-hex MD5 strings into lowercase MD5 digests.
-fn wechat_protocol::contacts_ext::resolve_privacy_function_switches | fn(op: &str, enabled: bool, function_id: u32) -> core::option::Option<alloc::vec::Vec<(u32, u64)>> | Resolve `FunctionSwitch` (oplog cmdId 23) `(function_id, switch_value)` pairs for privacy, add-me-way, and Discover-tab entrance toggles.
 fn wechat_protocol::controlled_contact_fields | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<u32>> | The ModContact field numbers that a record's field controls (field 89) list, in any group and at any version. See [`contact_fields::contact_field_controls`](crate::contact_fields::contact_field_controls) for the versions.
 fn wechat_protocol::crypto::Ecdh::derive | fn(&self, point: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Derive the fixed-width shared secret `x`-coordinate with a peer's SEC1 point.
 fn wechat_protocol::crypto::Ecdh::from_private_for | fn(curve: wechat_protocol::crypto::Curve, private: &[u8]) -> anyhow::Result<Self> | Construct an ECDH key pair from a big-endian private scalar on `curve`.
@@ -3547,10 +3466,6 @@ impl core::clone::Clone for wechat_protocol::contact_fields::ContactFieldControl
 impl core::clone::Clone for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::clone::Clone for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::clone::Clone for wechat_protocol::contact_sync::ContactSyncBatch | impl | -
-impl core::clone::Clone for wechat_protocol::contacts_ext::MobileContactsReply | impl | -
-impl core::clone::Clone for wechat_protocol::contacts_ext::MobileFriendSummary | impl | -
-impl core::clone::Clone for wechat_protocol::contacts_ext::RadarMemberSummary | impl | -
-impl core::clone::Clone for wechat_protocol::contacts_ext::RadarSearchReply | impl | -
 impl core::clone::Clone for wechat_protocol::crypto::Curve | impl | -
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerMetadata | impl | -
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerMutation | impl | -
@@ -3890,10 +3805,6 @@ impl core::cmp::Eq for wechat_protocol::contact_card::ReceivedContactCard | impl
 impl core::cmp::Eq for wechat_protocol::contact_fields::ContactFieldControl | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
-impl core::cmp::Eq for wechat_protocol::contacts_ext::MobileContactsReply | impl | -
-impl core::cmp::Eq for wechat_protocol::contacts_ext::MobileFriendSummary | impl | -
-impl core::cmp::Eq for wechat_protocol::contacts_ext::RadarMemberSummary | impl | -
-impl core::cmp::Eq for wechat_protocol::contacts_ext::RadarSearchReply | impl | -
 impl core::cmp::Eq for wechat_protocol::crypto::Curve | impl | -
 impl core::cmp::Eq for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteAddReply | impl | -
@@ -4160,10 +4071,6 @@ impl core::cmp::PartialEq for wechat_protocol::contact_card::ReceivedContactCard
 impl core::cmp::PartialEq for wechat_protocol::contact_fields::ContactFieldControl | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
-impl core::cmp::PartialEq for wechat_protocol::contacts_ext::MobileContactsReply | impl | -
-impl core::cmp::PartialEq for wechat_protocol::contacts_ext::MobileFriendSummary | impl | -
-impl core::cmp::PartialEq for wechat_protocol::contacts_ext::RadarMemberSummary | impl | -
-impl core::cmp::PartialEq for wechat_protocol::contacts_ext::RadarSearchReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::crypto::Curve | impl | -
 impl core::cmp::PartialEq for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteAddReply | impl | -
@@ -4376,10 +4283,6 @@ impl core::default::Default for wechat_protocol::calls::video_qos::VideoNackTrac
 impl core::default::Default for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::default::Default for wechat_protocol::chat_history::ItemMedia | impl | -
 impl core::default::Default for wechat_protocol::contact_card::ContactCardProfile | impl | -
-impl core::default::Default for wechat_protocol::contacts_ext::MobileContactsReply | impl | -
-impl core::default::Default for wechat_protocol::contacts_ext::MobileFriendSummary | impl | -
-impl core::default::Default for wechat_protocol::contacts_ext::RadarMemberSummary | impl | -
-impl core::default::Default for wechat_protocol::contacts_ext::RadarSearchReply | impl | -
 impl core::default::Default for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::default::Default for wechat_protocol::favorites::FavoriteLinkContent | impl | -
 impl core::default::Default for wechat_protocol::favorites::FavoriteLocationContent | impl | -
@@ -4556,10 +4459,6 @@ impl core::fmt::Debug for wechat_protocol::contact_card::ReceivedContactCard | i
 impl core::fmt::Debug for wechat_protocol::contact_fields::ContactFieldControl | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
-impl core::fmt::Debug for wechat_protocol::contacts_ext::MobileContactsReply | impl | -
-impl core::fmt::Debug for wechat_protocol::contacts_ext::MobileFriendSummary | impl | -
-impl core::fmt::Debug for wechat_protocol::contacts_ext::RadarMemberSummary | impl | -
-impl core::fmt::Debug for wechat_protocol::contacts_ext::RadarSearchReply | impl | -
 impl core::fmt::Debug for wechat_protocol::crypto::Curve | impl | -
 impl core::fmt::Debug for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteAddReply | impl | -
@@ -4982,10 +4881,6 @@ impl core::marker::StructuralPartialEq for wechat_protocol::contact_card::Receiv
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_fields::ContactFieldControl | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::contacts_ext::MobileContactsReply | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::contacts_ext::MobileFriendSummary | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::contacts_ext::RadarMemberSummary | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::contacts_ext::RadarSearchReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::crypto::Curve | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteAddReply | impl | -
@@ -5241,10 +5136,6 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::VoiceChunk | impl<'de
 impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_card::ContactCardProfile | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_labels::ContactLabel | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_sync::ContactSyncBatch | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::contacts_ext::MobileContactsReply | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::contacts_ext::MobileFriendSummary | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::contacts_ext::RadarMemberSummary | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::contacts_ext::RadarSearchReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::custom_stickers::CustomStickerMetadata | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::custom_stickers::CustomStickerMutation | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::custom_stickers::CustomStickerPage | impl<'de> | -
@@ -5434,10 +5325,6 @@ impl serde_core::ser::Serialize for wechat_protocol::VoiceChunk | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::contact_sync::ContactSyncBatch | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::contacts_ext::MobileContactsReply | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::contacts_ext::MobileFriendSummary | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::contacts_ext::RadarMemberSummary | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::contacts_ext::RadarSearchReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerMetadata | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerMutation | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerPage | impl | -
@@ -5613,7 +5500,6 @@ mod wechat_protocol::contact_card | - | Contact-card metadata extraction and XML
 mod wechat_protocol::contact_fields | - | Readers for individual fields of contact sync commands (ModContact, command 2, and DelContact, command 4) and of their field controls (ModContact field 89) on Linux 4.1.13.26.
 mod wechat_protocol::contact_labels | - | Contact labels ("tags") as the official Linux 4.1.13.26 client manages them.
 mod wechat_protocol::contact_sync | - | Linux 4.1.13.26 contact stream (CGI8674). This stream has its own `rs_config`/`sync_11` cursor; the message SyncKey is only request context.
-mod wechat_protocol::contacts_ext | - | Extended contact protocol codecs: remark card images, privacy/display oplogs, `generalset`, mobile contact matching, and radar friend search.
 mod wechat_protocol::crypto | - | Cryptographic primitives shared by MMTLS, business envelopes, media transfers and call packets.
 mod wechat_protocol::custom_stickers | - | Custom collection reads and mutations, separate from sticker chat sends.
 mod wechat_protocol::favorites | - | Favorites: storage usage (CGI 438), the item and tag sync streams (CGI 400) and item details (CGI 402), plus the changes this crate can make: deleting items and adding, removing, renaming and deleting tags (see [`FavoriteChangeReply`]), adding a chat message (see [`FavoriteChatItem`] and [`FavoriteAddRequest`]), with the uploads a picture or video needs first (see [`PreparedFavoriteUpload`]), and editing a note's text (see [`FavoriteStoredNote`] and [`FavoriteEditReply`]).
@@ -5788,10 +5674,6 @@ struct wechat_protocol::contact_fields::ContactFieldControl | #[non_exhaustive] 
 struct wechat_protocol::contact_labels::ContactLabel | struct { public fields } | One contact label of this account.
 struct wechat_protocol::contact_labels::ContactLabelAssignment | struct { public fields } | The label set to give one contact in a CGI 638 request.
 struct wechat_protocol::contact_sync::ContactSyncBatch | struct { public fields } | MISSING DOC
-struct wechat_protocol::contacts_ext::MobileContactsReply | struct { public fields } | Decoded reply from `getmfriend` (CGI 142) or `listmfriend` (CGI 431).
-struct wechat_protocol::contacts_ext::MobileFriendSummary | struct { public fields } | One matched address-book contact returned by `getmfriend` (142) or `listmfriend` (431).
-struct wechat_protocol::contacts_ext::RadarMemberSummary | struct { public fields } | One nearby peer entry returned by `mmradarsearch` (CGI 425).
-struct wechat_protocol::contacts_ext::RadarSearchReply | struct { public fields } | Decoded reply from `mmradarsearch` (CGI 425).
 struct wechat_protocol::crypto::Ecdh | struct { private fields } | Ephemeral or fixed-scalar ECDH key pair for NIST P-224 or P-256.
 struct wechat_protocol::custom_stickers::CustomStickerMetadata | struct { public fields } | Private transport metadata. These URLs and keys must not be exposed by an API.
 struct wechat_protocol::custom_stickers::CustomStickerPage | struct { public fields } | One custom-collection response, retained before profile writeback.
