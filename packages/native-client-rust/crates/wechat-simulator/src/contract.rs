@@ -113,6 +113,12 @@ pub enum Request {
         session: Session,
         notification: wechat_protocol::SessionReadNotification,
     },
+    /// Cross-device conversation mark that names no message (`statusnotify`,
+    /// opcode 1 or 13).
+    SessionMark {
+        session: Session,
+        notification: wechat_protocol::SessionMarkNotification,
+    },
     /// Cross-device Moments notice read notification (`statusnotify`, opcode 7).
     MomentNoticesRead {
         session: Session,
@@ -220,6 +226,7 @@ impl Request {
             Self::Poll { .. } => "poll",
             Self::Media { .. } => "media",
             Self::Read { .. } => "read",
+            Self::SessionMark { .. } => "session_mark",
             Self::MomentNoticesRead { .. } => "moment_notices_read",
             Self::Contacts { .. } => "contacts",
             Self::OpenImContact { .. } => "openim_contact",
@@ -718,6 +725,25 @@ pub enum Control {
         /// Synthetic sticker count on a seeded comment.
         #[serde(default)]
         sticker_count: u32,
+        #[serde(default = "yes")]
+        notify: bool,
+    },
+    /// Another device of this account marked a chat unread. Delivered as
+    /// incoming `AddMsg` type 51 (`StatusNotify` opcode 13).
+    ThreadUnread {
+        account: String,
+        /// The chat's username.
+        peer: String,
+        #[serde(default = "yes")]
+        notify: bool,
+    },
+    /// Another device of this account opened a chat and left it, which reads
+    /// it. Delivered as incoming `AddMsg` type 51 (`StatusNotify` opcodes 2 and
+    /// 5).
+    ThreadRead {
+        account: String,
+        /// The chat's username.
+        peer: String,
         #[serde(default = "yes")]
         notify: bool,
     },

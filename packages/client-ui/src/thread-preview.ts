@@ -25,6 +25,11 @@ export function conversationName(
   return t("threadPreview.groupChatNames", { names: names.length ? names.join(", ") : `…${suffix}` });
 }
 
+/** The number on a chat's unread badge, which also counts a chat marked unread by hand. An older hub sends only `unreadCount`. */
+export function threadBadgeCount(thread: Pick<NativeThread, "badgeCount" | "unreadCount">): number {
+  return Math.max(0, thread.badgeCount ?? thread.unreadCount ?? 0);
+}
+
 export function orderThreads(threads: NativeThread[]): NativeThread[] {
   // The hub orders both pinned and ordinary chats. Never rank its saved page again.
   return [...threads];

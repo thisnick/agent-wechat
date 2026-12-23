@@ -4,7 +4,7 @@ use super::*;
 pub(super) use wechat_protocol::read_control::{
     parse_remote_moment_feed_read, parse_remote_moment_notices_read,
     parse_remote_thread_entry_read, parse_remote_thread_exit_read, parse_remote_thread_read,
-    RemoteMomentFeedRead, RemoteMomentNoticesRead, RemoteThreadRead,
+    parse_remote_thread_unread, RemoteMomentFeedRead, RemoteMomentNoticesRead, RemoteThreadRead,
 };
 
 #[derive(Clone, Copy)]
@@ -76,6 +76,7 @@ impl Core {
         }
         let options = self.write_options(account, &partial)?;
         let (location, keys) = self.profile_location_keys(account)?;
+        self.supersede_remote_marks(account, &read.thread)?;
         // The official profile and sidecar cannot commit atomically. Admit one
         // attempt before touching the profile; an interrupted or failed attempt
         // remains uncertain instead of clearing newer local state on recovery.

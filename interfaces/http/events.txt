@@ -208,7 +208,8 @@ event thread.read-state.readScope | string | `thread` when the whole chat up to 
 event thread.read-state.threadId | string, required | ID of the chat.
 event thread.read-state.throughTime | integer, format int64 | Messages up to this time, in Unix seconds, were marked read. Omitted when particular messages were.
 event thread.read-state.version | string | The chat's new `readStateVersion`, when the read was made here. Omitted otherwise.
-event thread.updated | consumer, data ThreadUpdatedEvent | A chat's entry in the chat list changed, such as its pin, fold or mute setting. Read the chat again.
+event thread.updated | consumer, data ThreadUpdatedEvent | A chat's entry in the chat list changed, such as its pin, fold or mute setting or an unread mark. Read the chat again.
+event thread.updated.markedUnread | boolean | True when the chat was marked unread by hand, here or on another device. Omitted otherwise; a `thread.read-state` event reports that the chat was read, which removes the mark.
 event thread.updated.operationId | string | ID of the operation that changed the chat, when one did. Omitted otherwise.
 event thread.updated.origin | string | How the change arrived, such as `native_mutation`, `contact_sync`, `live` or `catchup`. Omitted when `source` says it.
 event thread.updated.pinned | boolean | The chat's new pin setting, when that changed. Omitted otherwise.

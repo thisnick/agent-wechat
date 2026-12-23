@@ -28,6 +28,78 @@ fn notification_key(account: &str, notification: &SessionReadNotification) -> Re
     ))
 }
 
+/// The request identity of one attempt at a boundary. It names the read-state
+/// version, so reading a chat again after it was marked unread is a new request
+/// even when the last message is the same.
+fn attempt_id(key: &str, version: &str) -> Result<String> {
+    Ok(format!(
+        "thread-read-notification:{:x}",
+        Sha256::digest(serde_json::to_vec(&(key, version))?)
+    ))
+}
+
+/// The newest message a chat can be reported read through, if it has one.
+fn newest_read_boundary(
+    reader: &wechat_profile::ProfileReader,
+    own: &str,
+    thread: &str,
+) -> Result<Option<wechat_profile::Message>> {
+    let page = reader.messages(&wechat_profile::MessageQuery {
+        chat: Some(thread.to_owned()),
+        own_username: Some(own.to_owned()),
+        limit: Some(200),
+        ..Default::default()
+    })?;
+    // Profile order is authoritative. Server IDs are opaque identities,
+    // never an ordering key or a substitute for a message timestamp.
+    let eligible = |message: &wechat_profile::Message| {
+        message.peer.as_deref() == Some(thread)
+            && message.server_message_id.as_deref().is_some_and(|id| {
+                id.parse::<u64>()
+                    .is_ok_and(|n| n != 0 && n.to_string() == id)
+            })
+            && u32::try_from(message.create_time).is_ok_and(|time| time != 0)
+    };
+    // A media group pushed past a newer message within two seconds sits
+    // newest by `sort_seq` while keeping its older `create_time`. Pick
+    // the newest eligible message by `create_time` (tie-breaking by
+    // profile page order) so `SessionReadNotification` keeps a matching
+    // server ID and timestamp from one row while covering that newer
+    // message locally and on the phone.
+    Ok(page
+        .items
+        .into_iter()
+        .filter(eligible)
+        .reduce(|best, message| {
+            if best.create_time >= message.create_time {
+                best
+            } else {
+                message
+            }
+        }))
+}
+
+/// The notification for a read through `latest`, without its attempt ID yet.
+fn boundary_notification(
+    thread: &str,
+    latest: &wechat_profile::Message,
+) -> Result<SessionReadNotification> {
+    Ok(SessionReadNotification {
+        peer_username: thread.to_owned(),
+        last_message_server_id: latest
+            .server_message_id
+            .clone()
+            .context(codes::READ_NOTIFICATION_BOUNDARY_UNAVAILABLE)?,
+        last_message_create_time: u32::try_from(latest.create_time)?,
+        client_message_id: String::new(),
+    })
+}
+
+/// The recovery intent of one whole-chat read.
+fn read_intent(through_time: i64, expected: &str) -> Value {
+    json!({"threadReadTime":through_time,"expectedVersion":expected})
+}
+
 impl ReadNotificationReceipt {
     fn response(&self) -> Value {
         let mut value = self.local_result.clone();
@@ -61,7 +133,12 @@ impl Core {
         };
         let mut receipt: ReadNotificationReceipt =
             serde_json::from_slice(&self.vault.open_record(account, &key, &cipher)?)?;
-        if receipt.notification != *notification {
+        // The request ID names an attempt, not the boundary.
+        let requested = SessionReadNotification {
+            client_message_id: receipt.notification.client_message_id.clone(),
+            ..notification.clone()
+        };
+        if receipt.notification != requested {
             bail!(codes::READ_NOTIFICATION_IDENTITY_CONFLICT);
         }
         if receipt.state == "submitting" {
@@ -115,66 +192,43 @@ impl Core {
             let _guard = guard;
             let state = core.account_state(&account)?;
             let reader = core.profile_reader_owned(&account)?;
-            let page = reader.messages(&wechat_profile::MessageQuery {
-                chat: Some(thread.clone()),
-                own_username: Some(state.own_username.clone()),
-                limit: Some(200),
-                ..Default::default()
-            })?;
-            // Profile order is authoritative. Server IDs are opaque identities,
-            // never an ordering key or a substitute for a message timestamp.
-            let eligible = |message: &&wechat_profile::Message| {
-                message.peer.as_deref() == Some(thread.as_str())
-                    && message.server_message_id.as_deref().is_some_and(|id| {
-                        id.parse::<u64>()
-                            .is_ok_and(|n| n != 0 && n.to_string() == id)
-                    })
-                    && u32::try_from(message.create_time).is_ok_and(|time| time != 0)
-            };
-            // A media group pushed past a newer message within two seconds sits
-            // newest by `sort_seq` while keeping its older `create_time`. Pick
-            // the newest eligible message by `create_time` (tie-breaking by
-            // profile page order) so `SessionReadNotification` keeps a matching
-            // server ID and timestamp from one row while covering that newer
-            // message locally and on the phone.
-            let latest = page.items.iter().filter(eligible).fold(
-                None::<&wechat_profile::Message>,
-                |best, message| match best {
-                    Some(current) if current.create_time >= message.create_time => Some(current),
-                    _ => Some(message),
-                },
-            );
+            let latest = newest_read_boundary(&reader, &state.own_username, &thread)?;
             // Without a message to mark read through, the chat is not found when
             // the profile has no session row for it either, as for the other
             // thread routes. Messages decide first, so a chat whose session row
             // is missing (written after its messages) can still be marked read.
+            // A chat without such a message can still carry an unread mark.
+            let marked = reader.thread_unread_mark(&thread)?;
             let Some(latest) = latest else {
+                if let Some(last_time) = marked {
+                    drop(reader);
+                    return core.read_marked_empty_thread(&account, &thread, &expected, last_time);
+                }
                 if reader.thread_exists(&thread)? {
                     bail!(codes::READ_NOTIFICATION_BOUNDARY_UNAVAILABLE);
                 }
                 bail!(codes::NOT_FOUND);
             };
             let through = crate::message_id(&latest.id)?;
-            let mut notification = SessionReadNotification {
-                peer_username: thread.clone(),
-                last_message_server_id: latest
-                    .server_message_id
-                    .clone()
-                    .context(codes::READ_NOTIFICATION_BOUNDARY_UNAVAILABLE)?,
-                last_message_create_time: u32::try_from(latest.create_time)?,
-                client_message_id: String::new(),
-            };
-            notification.client_message_id = notification_key(&account, &notification)?;
+            let mut notification = boundary_notification(&thread, &latest)?;
+            let key = notification_key(&account, &notification)?;
+            notification.client_message_id = attempt_id(&key, &expected)?;
             let epoch = core.store.runtime(&account, "logout-epoch")?;
             drop(reader);
+            let through_time = i64::from(notification.last_message_create_time);
+            if marked.is_some() {
+                // A refused request must leave the earlier receipt alone.
+                core.check_read_version(&account, &thread, through_time, &expected)?;
+                // The mark came after any earlier read through this message, so
+                // the other devices need to hear of this read too. Forget the
+                // earlier notification while the mark is still set: a retry
+                // after an interruption then finds the mark or no receipt, and
+                // sends the read either way.
+                core.store.forget_read_notification(&account, &key)?;
+            }
             // The same account guard spans the frozen boundary, local CAS and
             // remote admission. Later sync arrivals cannot widen this request.
-            let local = core.project_thread_read(
-                &account,
-                &thread,
-                i64::from(notification.last_message_create_time),
-                &expected,
-            )?;
+            let local = core.project_thread_read(&account, &thread, through_time, &expected)?;
             core.submit_read_notification(
                 &account,
                 notification,
@@ -208,28 +262,71 @@ impl Core {
         .await
     }
 
+    /// Refuse a read whose version is no longer the chat's, unless it repeats
+    /// the read that is already waiting to finish.
+    fn check_read_version(
+        &self,
+        account: &str,
+        thread: &str,
+        through_time: i64,
+        expected: &str,
+    ) -> Result<()> {
+        let reader = self.profile_reader_owned(account)?;
+        if self.read_state_version(account, thread, reader.generation())? != expected
+            && self
+                .store
+                .runtime(account, &format!("read-pending:{thread}"))?
+                .as_deref()
+                != Some(serde_json::to_vec(&read_intent(through_time, expected))?.as_slice())
+        {
+            bail!(codes::READ_STATE_CONFLICT);
+        }
+        Ok(())
+    }
+
+    /// Finish the chat's interrupted read, if there is one, before a newer
+    /// unread mark. Recovery would otherwise finish it later and clear that
+    /// mark. The caller holds the account mutation guard.
+    pub(crate) fn settle_pending_read(&self, account: &str, thread: &str) -> Result<()> {
+        let pending = format!("read-pending:{thread}");
+        let Some(bytes) = self.store.runtime(account, &pending)? else {
+            return Ok(());
+        };
+        let intent: Value = serde_json::from_slice(&bytes)?;
+        if let (Some(through_time), Some(expected)) = (
+            intent["threadReadTime"].as_i64(),
+            intent["expectedVersion"].as_str(),
+        ) {
+            self.project_thread_read(account, thread, through_time, expected)?;
+        }
+        Ok(())
+    }
+
+    /// Forget that the chat was already reported read through its newest
+    /// message, so the next read is sent even if a late notice from another
+    /// device removes the unread mark first.
+    pub(crate) fn forget_newest_read(&self, account: &str, thread: &str) -> Result<()> {
+        let state = self.account_state(account)?;
+        let reader = self.profile_reader_owned(account)?;
+        let Some(latest) = newest_read_boundary(&reader, &state.own_username, thread)? else {
+            return Ok(());
+        };
+        let key = notification_key(account, &boundary_notification(thread, &latest)?)?;
+        self.store.forget_read_notification(account, &key)
+    }
+
     /// The caller holds the account mutation guard. Reuse the existing read
     /// journal so a crash between profile commit and event publication recovers.
-    fn project_thread_read(
+    pub(crate) fn project_thread_read(
         &self,
         account: &str,
         thread: &str,
         through_time: i64,
         expected: &str,
     ) -> Result<Value> {
-        let reader = self.profile_reader_owned(account)?;
+        self.check_read_version(account, thread, through_time, expected)?;
         let counter = self.store.read_version(account, thread)?;
-        let intent = json!({"threadReadTime":through_time,"expectedVersion":expected});
-        if self.read_state_version(account, thread, reader.generation())? != expected
-            && self
-                .store
-                .runtime(account, &format!("read-pending:{thread}"))?
-                .as_deref()
-                != Some(serde_json::to_vec(&intent)?.as_slice())
-        {
-            bail!(codes::READ_STATE_CONFLICT);
-        }
-        drop(reader);
+        let intent = read_intent(through_time, expected);
         let durable = format!(
             "read-thread:{:x}",
             Sha256::digest(serde_json::to_vec(&intent)?)
@@ -280,8 +377,8 @@ impl Core {
         F: FnOnce(&mut AccountState, &SessionReadNotification) -> Result<SessionReadReply>,
     {
         if let Some(mut prior) = self.read_notification_receipt(account, &notification)? {
-            // A later explicit read of the same server boundary still clears a
-            // locally toggled unread marker, without sending the receipt twice.
+            // Repeating a read of the same server boundary doesn't send it
+            // twice. A chat marked unread since has no receipt here.
             if local.get("version").is_some() {
                 prior.local_result = local;
                 prior.updated_at = now();

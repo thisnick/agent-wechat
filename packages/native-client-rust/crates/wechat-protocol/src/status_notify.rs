@@ -10,15 +10,9 @@ pub(crate) const CGI: u16 = 251;
 pub(crate) const PATH: &str = "/cgi-bin/micromsg-bin/statusnotify";
 const CODE_READ_SESSION: u64 = 1;
 const CODE_FUNCTION: u64 = 7;
+const CODE_MARK_UNREAD: u64 = 13;
 const FUNCTION_LAST_MESSAGE: &[u8] = b"lastMessage";
 const FUNCTION_MOMENTS_UNREAD_MSG_STATUS: &[u8] = b"MomentsUnreadMsgStatus";
-
-/// `statusnotify` opcode for marking a conversation unread across devices.
-pub const STATUS_NOTIFY_CODE_MARK_UNREAD: u64 = 13;
-/// `statusnotify` opcode for closing an active migration session.
-pub const STATUS_NOTIFY_CODE_MIGRATE_CLOSE: u64 = 19;
-/// `statusnotify` opcode for pausing an active migration session.
-pub const STATUS_NOTIFY_CODE_MIGRATE_PAUSE: u64 = 20;
 
 /// Frozen conversation read-session notification boundary for `statusnotify`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -45,26 +39,28 @@ pub struct MomentNoticesReadNotification {
     pub client_message_id: String,
 }
 
-/// Cross-device mark-conversation-unread notification for `statusnotify` (opcode 13).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ThreadMarkUnreadNotification {
-    /// Target peer or group username (must not match the signed-in account).
-    pub peer_username: String,
-    /// Stable request identity sent in `StatusNotifyRequest.ClientMsgId`.
-    pub client_message_id: String,
+/// What a [`SessionMarkNotification`] tells the account's other devices.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionMark {
+    /// The conversation was read, without naming a last message (opcode 1).
+    /// The official client sends this form for a conversation that has no
+    /// message with a server ID; use [`SessionReadNotification`] otherwise.
+    Read,
+    /// The conversation was marked unread by hand (opcode 13).
+    Unread,
 }
 
-/// Chat migration lifecycle notification for `statusnotify` (opcodes 19 and 20).
+/// Cross-device notification of a whole-conversation mark that names no
+/// message. It has no read-through boundary.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MigrationStatusNotification {
-    /// Migration status opcode: [`STATUS_NOTIFY_CODE_MIGRATE_CLOSE`] (19) or
-    /// [`STATUS_NOTIFY_CODE_MIGRATE_PAUSE`] (20).
-    pub code: u64,
-    /// Optional server session ID sent when pausing (`code == 20`).
-    pub server_id: Option<String>,
-    /// Stable request identity sent in `StatusNotifyRequest.ClientMsgId`.
+pub struct SessionMarkNotification {
+    /// Target peer or group username.
+    pub peer_username: String,
+    /// The mark to announce.
+    pub mark: SessionMark,
+    /// Request identity sent in `StatusNotifyRequest.ClientMsgId`.
     pub client_message_id: String,
 }
 
@@ -86,8 +82,7 @@ fn encode_request(
     code: u64,
     to_username: &str,
     client_message_id: &str,
-    function_name: &[u8],
-    function_arg: &[u8],
+    function: Option<(&[u8], &[u8])>,
 ) -> Result<Vec<u8>> {
     state.validate()?;
     ensure!(
@@ -96,17 +91,20 @@ fn encode_request(
             && bounded_identity(client_message_id, 256),
         "Invalid read notification identity"
     );
-    p::message(&[
+    let mut fields = vec![
         p::bytes(1, &wire::base_request(&state.device, state.uin, 0)?),
         p::uint(2, code),
         p::bytes(3, state.own_username.as_bytes()),
         p::bytes(4, to_username.as_bytes()),
         p::bytes(5, client_message_id.as_bytes()),
-        p::bytes(
+    ];
+    if let Some((name, argument)) = function {
+        fields.push(p::bytes(
             8,
-            &p::message(&[p::bytes(1, function_name), p::bytes(2, function_arg)])?,
-        ),
-    ])
+            &p::message(&[p::bytes(1, name), p::bytes(2, argument)])?,
+        ));
+    }
+    p::message(&fields)
 }
 
 pub(crate) fn request(
@@ -128,8 +126,29 @@ pub(crate) fn request(
         CODE_READ_SESSION,
         &notification.peer_username,
         &notification.client_message_id,
-        FUNCTION_LAST_MESSAGE,
-        &argument,
+        Some((FUNCTION_LAST_MESSAGE, &argument)),
+    )
+}
+
+/// Encode a whole-conversation mark, which carries no function field.
+pub(crate) fn mark_request(
+    state: &AccountState,
+    notification: &SessionMarkNotification,
+) -> Result<Vec<u8>> {
+    ensure!(
+        notification.peer_username != state.own_username,
+        "Invalid read notification identity"
+    );
+    let code = match notification.mark {
+        SessionMark::Read => CODE_READ_SESSION,
+        SessionMark::Unread => CODE_MARK_UNREAD,
+    };
+    encode_request(
+        state,
+        code,
+        &notification.peer_username,
+        &notification.client_message_id,
+        None,
     )
 }
 
@@ -147,69 +166,8 @@ pub(crate) fn moment_notices_read_request(
         CODE_FUNCTION,
         &state.own_username,
         &notification.client_message_id,
-        FUNCTION_MOMENTS_UNREAD_MSG_STATUS,
-        argument.as_bytes(),
+        Some((FUNCTION_MOMENTS_UNREAD_MSG_STATUS, argument.as_bytes())),
     )
-}
-
-pub(crate) fn mark_unread_request(
-    state: &AccountState,
-    notification: &ThreadMarkUnreadNotification,
-) -> Result<Vec<u8>> {
-    state.validate()?;
-    let peer = notification.peer_username.trim();
-    ensure!(
-        bounded_identity(&state.own_username, 256)
-            && bounded_identity(peer, 512)
-            && !peer.chars().any(char::is_whitespace)
-            && !peer.eq_ignore_ascii_case(&state.own_username)
-            && bounded_identity(&notification.client_message_id, 256),
-        "Invalid mark-unread notification identity"
-    );
-    p::message(&[
-        p::bytes(1, &wire::base_request(&state.device, state.uin, 0)?),
-        p::uint(2, STATUS_NOTIFY_CODE_MARK_UNREAD),
-        p::bytes(3, state.own_username.as_bytes()),
-        p::bytes(4, peer.as_bytes()),
-        p::bytes(5, notification.client_message_id.as_bytes()),
-    ])
-}
-
-pub(crate) fn migration_status_request(
-    state: &AccountState,
-    notification: &MigrationStatusNotification,
-) -> Result<Vec<u8>> {
-    state.validate()?;
-    ensure!(
-        notification.code == STATUS_NOTIFY_CODE_MIGRATE_CLOSE
-            || notification.code == STATUS_NOTIFY_CODE_MIGRATE_PAUSE,
-        "Unsupported migration status notification code"
-    );
-    ensure!(
-        bounded_identity(&state.own_username, 256)
-            && bounded_identity(&notification.client_message_id, 256),
-        "Invalid migration status notification identity"
-    );
-    let mut fields = vec![
-        p::bytes(1, &wire::base_request(&state.device, state.uin, 0)?),
-        p::uint(2, notification.code),
-        p::bytes(3, state.own_username.as_bytes()),
-        p::bytes(4, state.own_username.as_bytes()),
-        p::bytes(5, notification.client_message_id.as_bytes()),
-    ];
-    if notification.code == STATUS_NOTIFY_CODE_MIGRATE_PAUSE {
-        if let Some(sid) = notification
-            .server_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            ensure!(bounded_identity(sid, 256), "Invalid migration server ID");
-            let func = p::message(&[p::bytes(1, b"server_id"), p::bytes(2, sid.as_bytes())])?;
-            fields.push(p::bytes(6, &func));
-        }
-    }
-    p::message(&fields)
 }
 
 pub(crate) fn response(bytes: &[u8]) -> Result<SessionReadReply> {
@@ -287,6 +245,46 @@ mod tests {
             serde_json::from_slice(p::data(&extra, 2).unwrap()).unwrap();
         assert_eq!(argument["messageSvrId"], u64::MAX.to_string());
         assert_eq!(argument["MsgCreateTime"], "1800000000");
+    }
+
+    #[test]
+    fn marks_match_the_hand_built_official_fields_without_a_function() {
+        for (mark, code) in [(SessionMark::Read, 0x01), (SessionMark::Unread, 0x0d)] {
+            let input = SessionMarkNotification {
+                peer_username: "peer".into(),
+                mark,
+                client_message_id: "peer1800000000".into(),
+            };
+            let body = mark_request(&state(), &input).unwrap();
+            let base = wire::base_request(&state().device, 42, 0).unwrap();
+            // Fields 2 to 5 written out by hand from the official client's
+            // field numbers and wire types; field 8 (Function) is absent.
+            let mut expected = vec![0x10, code, 0x1a, 14];
+            expected.extend_from_slice(b"synthetic_user");
+            expected.extend_from_slice(&[0x22, 4]);
+            expected.extend_from_slice(b"peer");
+            expected.extend_from_slice(&[0x2a, 14]);
+            expected.extend_from_slice(b"peer1800000000");
+            assert_eq!(body, [p::bytes(1, &base), expected].concat());
+        }
+    }
+
+    #[test]
+    fn marks_reject_the_own_account_and_invalid_identities() {
+        let valid = SessionMarkNotification {
+            peer_username: "peer".into(),
+            mark: SessionMark::Unread,
+            client_message_id: "peer1800000000".into(),
+        };
+        assert!(mark_request(&state(), &valid).is_ok());
+        for peer in ["", "synthetic_user", "peer\nother"] {
+            let mut input = valid.clone();
+            input.peer_username = peer.into();
+            assert!(mark_request(&state(), &input).is_err());
+        }
+        let mut input = valid;
+        input.client_message_id.clear();
+        assert!(mark_request(&state(), &input).is_err());
     }
 
     #[test]
@@ -400,58 +398,5 @@ mod tests {
         let mut empty_user = state();
         empty_user.own_username.clear();
         assert!(moment_notices_read_request(&empty_user, &valid).is_err());
-    }
-
-    #[test]
-    fn mark_unread_encodes_opcode_13_and_rejects_self_or_bad_peer() {
-        let input = ThreadMarkUnreadNotification {
-            peer_username: "synthetic_peer".into(),
-            client_message_id: "markunread_1700000000".into(),
-        };
-        let body = mark_unread_request(&state(), &input).unwrap();
-        let outer = p::decode(&body).unwrap();
-        assert_eq!(
-            p::scalar(&outer, 2).unwrap(),
-            STATUS_NOTIFY_CODE_MARK_UNREAD
-        );
-        assert_eq!(p::data(&outer, 3).unwrap(), b"synthetic_user");
-        assert_eq!(p::data(&outer, 4).unwrap(), b"synthetic_peer");
-        assert_eq!(p::data(&outer, 5).unwrap(), b"markunread_1700000000");
-
-        for peer in ["synthetic_user", "SYNTHETIC_USER", "", "bad peer"] {
-            let mut bad = input.clone();
-            bad.peer_username = peer.into();
-            assert!(mark_unread_request(&state(), &bad).is_err());
-        }
-    }
-
-    #[test]
-    fn migration_status_encodes_opcodes_19_and_20_and_rejects_other_codes() {
-        let close = MigrationStatusNotification {
-            code: STATUS_NOTIFY_CODE_MIGRATE_CLOSE,
-            server_id: None,
-            client_message_id: "mig_close_1".into(),
-        };
-        let close_outer = p::decode(&migration_status_request(&state(), &close).unwrap()).unwrap();
-        assert_eq!(p::scalar(&close_outer, 2).unwrap(), 19);
-        assert!(p::optional(&close_outer, 6).unwrap().is_none());
-
-        let pause = MigrationStatusNotification {
-            code: STATUS_NOTIFY_CODE_MIGRATE_PAUSE,
-            server_id: Some("srv_123".into()),
-            client_message_id: "mig_pause_1".into(),
-        };
-        let pause_outer = p::decode(&migration_status_request(&state(), &pause).unwrap()).unwrap();
-        assert_eq!(p::scalar(&pause_outer, 2).unwrap(), 20);
-        let func = p::decode(p::data(&pause_outer, 6).unwrap()).unwrap();
-        assert_eq!(p::data(&func, 1).unwrap(), b"server_id");
-        assert_eq!(p::data(&func, 2).unwrap(), b"srv_123");
-
-        let invalid = MigrationStatusNotification {
-            code: 99,
-            server_id: None,
-            client_message_id: "mig_bad".into(),
-        };
-        assert!(migration_status_request(&state(), &invalid).is_err());
     }
 }
