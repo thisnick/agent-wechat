@@ -46,7 +46,6 @@ async function boundedCapture<T>(promise: Promise<T>, ms: number, signal?: Abort
       promise,
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(Error("Originating session target capture timed out")), ms);
-        timer.unref?.();
         if (signal) {
           onAbort = () => reject(signal.reason ?? Error("Aborted"));
           signal.addEventListener("abort", onAbort, { once: true });
