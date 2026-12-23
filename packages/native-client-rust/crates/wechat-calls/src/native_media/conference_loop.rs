@@ -293,12 +293,9 @@ impl<H: ConferenceMediaHost> ConferenceLoop<'_, H> {
                     .find(|(_, bound)| bound.active)
                     .map(|(id, _)| *id),
             ) {
-                self.sender = Some(tone::Tone::new(
-                    self.selected,
-                    reference,
-                    self.epoch,
-                    grouping,
-                )?);
+                let mut tone = tone::Tone::new(self.selected, reference, self.epoch, grouping)?;
+                tone.set_allow_legacy_wrap(self.host.allow_legacy_wrap());
+                self.sender = Some(tone);
             }
         }
         if active >= 2 && self.audio.is_none() {
@@ -347,6 +344,7 @@ impl<H: ConferenceMediaHost> ConferenceLoop<'_, H> {
                     link.ready_at.elapsed(),
                 )?;
                 conf_sender.set_prefer_live98_tx(self.host.prefer_live98_tx());
+                conf_sender.set_allow_legacy_wrap(self.host.allow_legacy_wrap());
                 self.app_sender = Some(conf_sender);
             }
         }

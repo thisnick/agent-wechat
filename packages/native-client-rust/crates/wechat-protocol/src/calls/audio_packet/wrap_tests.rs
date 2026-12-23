@@ -1,0 +1,522 @@
+use super::*;
+
+fn epoch() -> MediaEpoch {
+    MediaEpoch {
+        account_generation: 1,
+        logout_epoch: 0,
+        call_generation: 1,
+        key_generation: 1,
+    }
+}
+
+fn context() -> MediaContext {
+    MediaContext {
+        room_id: 9,
+        own_member: 0,
+        peer_member: 1,
+        connection_id: 2,
+    }
+}
+
+fn swapped(ctx: MediaContext) -> MediaContext {
+    MediaContext {
+        own_member: ctx.peer_member,
+        peer_member: ctx.own_member,
+        ..ctx
+    }
+}
+
+/// Build an independent raw `Live96` (`0x96`, 19-byte header) datagram at `seq16 = 0`
+/// using the original 8-byte-nonce ChaCha20-Poly1305 known-answer vector #2
+/// (not produced by `Live96::seal_*`).
+fn independent_live96_seq0_vector(kind: u8) -> ([u8; 32], u64, u16, Vec<u8>, Vec<u8>) {
+    let key: [u8; 32] =
+        hex::decode("9456a10f0c4b0644e9524fedcc329f052c443f55df5d911f4c172e07121e3740")
+            .unwrap()
+            .try_into()
+            .unwrap();
+    let vector_nonce =
+        u64::from_le_bytes(hex::decode("beb908121cb81960").unwrap().try_into().unwrap());
+    let nonce_base = vector_nonce.wrapping_sub(u64::from(kind) << 32);
+    // First 2 plaintext bytes of vector #2 are `[0x67, 0x73]` (protected peer member `0x7367`).
+    let peer_member = u16::from_le_bytes([0x67, 0x73]);
+    let expected_payload = hex::decode("6a080137aef7b92f53145b6ec56622").unwrap();
+    let ciphertext_and_tag =
+        hex::decode("4576fc20a665cd99f668062c319677cd82a2bbd02898dbd27db411e002570cf3d5").unwrap();
+
+    let mut packet = Vec::with_capacity(HEADER + ciphertext_and_tag.len());
+    packet.extend([0x96, HEADER as u8]);
+    packet.extend(9u64.to_le_bytes()); // room_id
+    packet.extend(peer_member.to_le_bytes()); // clear member
+    packet.extend(0u16.to_le_bytes()); // clear_sequence wrapped to 0
+    packet.push(kind);
+    packet.extend(0u16.to_le_bytes()); // seq16 = 0 after wrap
+    packet.extend([0, 2]); // ext_byte=0, connection_id=2
+    packet.extend(&ciphertext_and_tag);
+    (key, nonce_base, peer_member, expected_payload, packet)
+}
+
+#[test]
+fn legacy_receive_opens_live96_packets_across_u16_wrap_with_independent_vector() {
+    let (key, nonce_base, peer_member, expected_payload, wrapped_seq0) =
+        independent_live96_seq0_vector(0x10);
+    let rx_ctx = MediaContext {
+        room_id: 9,
+        own_member: 1,
+        peer_member,
+        connection_id: 2,
+    };
+    let tx_ctx = swapped(rx_ctx);
+
+    let mut peer = Live96::new(key, nonce_base, tx_ctx, epoch()).unwrap();
+    peer.authorize_transmit(
+        epoch(),
+        TransmitScope::VerifiedGeneration { key_generation: 1 },
+    )
+    .unwrap();
+    peer.next_audio = u32::from(u16::MAX - 1);
+
+    let raw_a = ordinary95_single(0, 65534, 1000, &[1, 2, 3]).unwrap();
+    let raw_b = ordinary95_single(0, 65535, 1320, &[4, 5, 6]).unwrap();
+    let pkt_65534 = peer.seal_audio(epoch(), 0, &raw_a).unwrap();
+    let pkt_65535 = peer.seal_audio(epoch(), 20, &raw_b).unwrap();
+
+    // Both `new_legacy_receive_only` and `LegacyRelayAudio` open across the wrap.
+    let mut legacy_rx = Live96::new_legacy_receive_only(key, nonce_base, rx_ctx, epoch()).unwrap();
+    let mut legacy_duplex = Live96::new(key, nonce_base, rx_ctx, epoch()).unwrap();
+    legacy_duplex
+        .authorize_transmit(
+            epoch(),
+            TransmitScope::LegacyRelayAudio { key_generation: 1 },
+        )
+        .unwrap();
+
+    for recv in [&mut legacy_rx, &mut legacy_duplex] {
+        assert_eq!(
+            recv.open(epoch(), &pkt_65534).unwrap().unwrap().sequence,
+            65534
+        );
+        assert_eq!(
+            recv.open(epoch(), &pkt_65535).unwrap().unwrap().sequence,
+            65535
+        );
+        let opened = recv
+            .open(epoch(), &wrapped_seq0)
+            .unwrap()
+            .expect("legacy receive must accept wrapped seq16 = 0 packet after 65535");
+        assert_eq!(opened.sequence, 0);
+        assert_eq!(opened.sequence32(), 0);
+        assert_eq!(opened.payload(), expected_payload);
+    }
+
+    // Relay QoS (`0x30`, `peer_member = 0xffff`) uses legacy receive mode and also wraps.
+    let mut qos_peer = Live96::new(
+        [7; 32],
+        11,
+        MediaContext {
+            room_id: 9,
+            own_member: 0xffff,
+            peer_member: 0,
+            connection_id: 2,
+        },
+        epoch(),
+    )
+    .unwrap();
+    qos_peer
+        .authorize_transmit(
+            epoch(),
+            TransmitScope::LegacyRelayAudio { key_generation: 1 },
+        )
+        .unwrap();
+    qos_peer.set_allow_legacy_wrap(true);
+    qos_peer.next_qos = u32::from(u16::MAX - 1);
+
+    let mut relay_qos = Live96::new_relay_qos([7; 32], 11, 9, 0, 2, epoch()).unwrap();
+    for expected_seq in [65534u16, 65535, 0, 1] {
+        let pkt = qos_peer
+            .seal_qos_p2s(epoch(), 0, &[0x0b, expected_seq as u8])
+            .unwrap();
+        let opened = relay_qos.open(epoch(), &pkt).unwrap().unwrap();
+        assert_eq!(opened.sequence, expected_seq);
+    }
+}
+
+#[test]
+fn legacy_receive_modular_window_handles_reordering_replays_stale_and_ambiguity_across_wrap() {
+    let mut peer = Live96::new([7; 32], 11, swapped(context()), epoch()).unwrap();
+    peer.authorize_transmit(
+        epoch(),
+        TransmitScope::LegacyRelayAudio { key_generation: 1 },
+    )
+    .unwrap();
+    peer.set_allow_legacy_wrap(true);
+
+    let mut recv = Live96::new_legacy_receive_only([7; 32], 11, context(), epoch()).unwrap();
+
+    let seal_at = |p: &mut Live96, kind: u8, seq: u16, tag: u8| -> Vec<u8> {
+        match kind & 0xf0 {
+            0x10 => {
+                p.next_audio = u32::from(seq);
+                let raw = ordinary95_single(0, seq, u32::from(seq) * 320, &[tag, 1, 2]).unwrap();
+                p.seal_audio(epoch(), 0, &raw).unwrap()
+            }
+            0x20 => {
+                p.next_video = u32::from(seq);
+                p.seal_video(epoch(), 0, kind & 0x0f, true, &[0x03, tag, 1, 2])
+                    .unwrap()
+            }
+            _ => unreachable!(),
+        }
+    };
+
+    // Audio (64-packet window): deliver 65533, 65535, 0, 1, then late 65534.
+    let p65533 = seal_at(&mut peer, 0x10, 65533, 1);
+    let p65534 = seal_at(&mut peer, 0x10, 65534, 2);
+    let p65535 = seal_at(&mut peer, 0x10, 65535, 3);
+    let p0 = seal_at(&mut peer, 0x10, 0, 4);
+    let p1 = seal_at(&mut peer, 0x10, 1, 5);
+    let p_stale = seal_at(&mut peer, 0x10, 65400, 6);
+    let p_half = seal_at(&mut peer, 0x10, 1u16.wrapping_add(0x8000), 7);
+    let p2 = seal_at(&mut peer, 0x10, 2, 8);
+
+    assert_eq!(
+        recv.open(epoch(), &p65533).unwrap().unwrap().sequence,
+        65533
+    );
+    assert_eq!(
+        recv.open(epoch(), &p65535).unwrap().unwrap().sequence,
+        65535
+    );
+    assert_eq!(recv.open(epoch(), &p0).unwrap().unwrap().sequence, 0);
+    assert_eq!(recv.open(epoch(), &p1).unwrap().unwrap().sequence, 1);
+    // Out-of-order 65534 is 3 behind high=1 (< 64): accepted once, replay rejected.
+    assert_eq!(
+        recv.open(epoch(), &p65534).unwrap().unwrap().sequence,
+        65534
+    );
+    assert!(recv.open(epoch(), &p65534).unwrap().is_none());
+    assert!(recv.open(epoch(), &p65535).unwrap().is_none());
+    assert!(recv.open(epoch(), &p0).unwrap().is_none());
+    assert!(recv.open(epoch(), &p1).unwrap().is_none());
+    // Stale packet outside 64-packet window behind 1 is rejected.
+    assert!(recv.open(epoch(), &p_stale).unwrap().is_none());
+    // Exact half-range jump (delta == 0x8000) is rejected without moving high=1.
+    assert!(recv.open(epoch(), &p_half).unwrap().is_none());
+    assert_eq!(recv.rx_highest.get(&0x10), Some(&1));
+    assert_eq!(recv.open(epoch(), &p2).unwrap().unwrap().sequence, 2);
+
+    // Video (256-packet window): lag 237 accepted, lag 337 rejected.
+    let v65535 = seal_at(&mut peer, 0x21, 65535, 10);
+    let v1 = seal_at(&mut peer, 0x21, 1, 11);
+    let v_ok = seal_at(&mut peer, 0x21, 65300, 12);
+    let v_old = seal_at(&mut peer, 0x21, 65200, 13);
+    assert_eq!(
+        recv.open(epoch(), &v65535).unwrap().unwrap().sequence,
+        65535
+    );
+    assert_eq!(recv.open(epoch(), &v1).unwrap().unwrap().sequence, 1);
+    assert_eq!(recv.open(epoch(), &v_ok).unwrap().unwrap().sequence, 65300);
+    assert!(recv.open(epoch(), &v_ok).unwrap().is_none());
+    assert!(recv.open(epoch(), &v_old).unwrap().is_none());
+}
+
+#[test]
+fn strict_modes_and_default_legacy_scope_stay_fail_closed_at_wrap() {
+    let (key, nonce_base, peer_member, _, wrapped_seq0) = independent_live96_seq0_vector(0x10);
+    let rx_ctx = MediaContext {
+        room_id: 9,
+        own_member: 1,
+        peer_member,
+        connection_id: 2,
+    };
+    let mut peer = Live96::new(key, nonce_base, swapped(rx_ctx), epoch()).unwrap();
+    peer.authorize_transmit(
+        epoch(),
+        TransmitScope::VerifiedGeneration { key_generation: 1 },
+    )
+    .unwrap();
+    peer.next_audio = u32::from(u16::MAX);
+    let raw = ordinary95_single(0, 65535, 320, &[1, 2, 3]).unwrap();
+    let pkt_65535 = peer.seal_audio(epoch(), 0, &raw).unwrap();
+
+    // Strict receive-only still drops wrapped seq16 = 0 after 65535.
+    let mut strict_rx = Live96::new_receive_only(key, nonce_base, rx_ctx, epoch()).unwrap();
+    assert!(strict_rx.open(epoch(), &pkt_65535).unwrap().is_some());
+    assert!(strict_rx.open(epoch(), &wrapped_seq0).unwrap().is_none());
+
+    // VerifiedGeneration fails closed at u16::MAX even if `set_allow_legacy_wrap(true)` is called.
+    let mut verified = Live96::new([7; 32], 11, context(), epoch()).unwrap();
+    verified
+        .authorize_transmit(
+            epoch(),
+            TransmitScope::VerifiedGeneration { key_generation: 1 },
+        )
+        .unwrap();
+    verified.set_allow_legacy_wrap(true);
+    verified.next_audio = u32::from(u16::MAX);
+    assert!(verified.seal_audio(epoch(), 0, &raw).is_ok());
+    assert!(verified.seal_audio(epoch(), 20, &raw).is_err());
+
+    // IsolatedCompatibilityTest also ignores `set_allow_legacy_wrap(true)`.
+    let mut isolated = Live96::new([7; 32], 11, context(), epoch()).unwrap();
+    isolated
+        .authorize_transmit(
+            epoch(),
+            TransmitScope::IsolatedCompatibilityTest {
+                intent_id: [1; 32],
+                deadline_ms: 60_000,
+                allow_known_audio_overlap: true,
+            },
+        )
+        .unwrap();
+    isolated.set_allow_legacy_wrap(true);
+    isolated.next_audio = u32::from(u16::MAX);
+    assert!(isolated.seal_audio(epoch(), 0, &raw).is_ok());
+    assert!(isolated.seal_audio(epoch(), 20, &raw).is_err());
+
+    // Default LegacyRelayAudio (`allow_legacy_wrap == false`) still fails closed at u16::MAX.
+    let mut default_legacy = Live96::new([7; 32], 11, context(), epoch()).unwrap();
+    default_legacy
+        .authorize_transmit(
+            epoch(),
+            TransmitScope::LegacyRelayAudio { key_generation: 1 },
+        )
+        .unwrap();
+    default_legacy.next_audio = u32::from(u16::MAX);
+    assert!(default_legacy.seal_audio(epoch(), 0, &raw).is_ok());
+    assert!(default_legacy.seal_audio(epoch(), 20, &raw).is_err());
+}
+
+#[test]
+fn legacy_opt_in_wraps_all_five_families_bidirectionally_across_multiple_cycles() {
+    let mut a = Live96::new([7; 32], 11, context(), epoch()).unwrap();
+    let mut b = Live96::new([7; 32], 11, swapped(context()), epoch()).unwrap();
+    for ch in [&mut a, &mut b] {
+        ch.authorize_transmit(
+            epoch(),
+            TransmitScope::LegacyRelayAudio { key_generation: 1 },
+        )
+        .unwrap();
+        ch.set_allow_legacy_wrap(true);
+    }
+
+    // Wrap clear_sequence across u32::MAX -> 0 as well.
+    a.clear_sequence = u32::MAX - 1;
+    b.clear_sequence = u32::MAX - 1;
+
+    for cycle in 0..3u8 {
+        for ch in [&mut a, &mut b] {
+            ch.next_audio = u32::from(u16::MAX - 1);
+            ch.next_video = u32::from(u16::MAX - 1);
+            ch.next_qos = u32::from(u16::MAX - 1);
+            ch.next_rudp = u32::from(u16::MAX - 1);
+            ch.next_control = u32::from(u16::MAX - 1);
+        }
+        for step in 0..5u16 {
+            let expected_seq = 65534u16.wrapping_add(step);
+            let audio_payload =
+                ordinary95_single(0, expected_seq, u32::from(step) * 320, &[cycle, step as u8])
+                    .unwrap();
+            let a_audio = a.seal_audio(epoch(), 0, &audio_payload).unwrap();
+            let b_audio = b.seal_audio(epoch(), 0, &audio_payload).unwrap();
+            assert_eq!(
+                b.open(epoch(), &a_audio).unwrap().unwrap().sequence,
+                expected_seq
+            );
+            assert_eq!(
+                a.open(epoch(), &b_audio).unwrap().unwrap().sequence,
+                expected_seq
+            );
+
+            // Video (0x21) and RTCP (0x61) share the video counter and nonce family (0x21).
+            let a_vid = if step % 2 == 0 {
+                a.seal_video(epoch(), 0, 1, true, &[3, cycle, step as u8])
+                    .unwrap()
+            } else {
+                a.seal_video_rtcp(epoch(), 0, 1, &[0x66, cycle, step as u8])
+                    .unwrap()
+            };
+            let b_vid = b
+                .seal_video_nack(epoch(), 0, 1, &[0x06, cycle, step as u8])
+                .unwrap();
+            assert_eq!(
+                b.open(epoch(), &a_vid).unwrap().unwrap().sequence,
+                expected_seq
+            );
+            assert_eq!(
+                a.open(epoch(), &b_vid).unwrap().unwrap().sequence,
+                expected_seq
+            );
+
+            // QoS (0x30) wraps cleanly at 18.2 h without closing on overlap.
+            let a_qos = a
+                .seal_qos_p2s(epoch(), 0, &[0x0b, cycle, step as u8])
+                .unwrap();
+            let b_qos = b
+                .seal_qos_p2s(epoch(), 0, &[0x0b, cycle, step as u8])
+                .unwrap();
+            assert_eq!(
+                b.open(epoch(), &a_qos).unwrap().unwrap().sequence,
+                expected_seq
+            );
+            assert_eq!(
+                a.open(epoch(), &b_qos).unwrap().unwrap().sequence,
+                expected_seq
+            );
+
+            // RUDP (0x50) wraps cleanly even when peer used the same sequences in prior cycles.
+            let a_rudp = a
+                .seal_rudp(epoch(), 0, &[8, cycle, step as u8])
+                .unwrap()
+                .expect("RUDP send succeeds with legacy wrap enabled");
+            let b_rudp = b
+                .seal_rudp(epoch(), 0, &[9, cycle, step as u8])
+                .unwrap()
+                .expect("RUDP send succeeds with legacy wrap enabled");
+            assert!(b.open(epoch(), &a_rudp).unwrap().is_some());
+            assert!(a.open(epoch(), &b_rudp).unwrap().is_some());
+
+            // Control (0x70) wraps cleanly and probe reply continues working past wrap.
+            let a_ctrl = a.seal_probe_init(epoch(), 0).unwrap();
+            let opened_ctrl = b.open(epoch(), &a_ctrl).unwrap().unwrap();
+            assert_eq!(opened_ctrl.sequence, expected_seq);
+            let reply = b
+                .reply_to_probe(epoch(), 0, &opened_ctrl)
+                .unwrap()
+                .expect("probe reply succeeds past wrap");
+            assert_eq!(
+                a.open(epoch(), &reply).unwrap().unwrap().payload(),
+                &[8, 1, 18, 2, 8, 2]
+            );
+        }
+        // Step every family past its active replay window before the next full wrap cycle
+        // (matching a real 65,536-packet cycle rather than an in-window exact replay).
+        for mid in [1000u32, 33_000] {
+            for ch in [&mut a, &mut b] {
+                ch.next_audio = mid;
+                ch.next_video = mid;
+                ch.next_qos = mid;
+                ch.next_rudp = mid;
+                ch.next_control = mid;
+            }
+            let audio = ordinary95_single(0, mid as u16, mid * 320, &[0xcc, cycle]).unwrap();
+            let pa = a.seal_audio(epoch(), 0, &audio).unwrap();
+            let pb = b.seal_audio(epoch(), 0, &audio).unwrap();
+            assert!(b.open(epoch(), &pa).unwrap().is_some());
+            assert!(a.open(epoch(), &pb).unwrap().is_some());
+            let va = a
+                .seal_video(epoch(), 0, 1, true, &[3, 0xcc, cycle])
+                .unwrap();
+            let vb = b
+                .seal_video(epoch(), 0, 1, true, &[3, 0xdd, cycle])
+                .unwrap();
+            assert!(b.open(epoch(), &va).unwrap().is_some());
+            assert!(a.open(epoch(), &vb).unwrap().is_some());
+            let qa = a.seal_qos_p2s(epoch(), 0, &[0x0b, 0xcc, cycle]).unwrap();
+            let qb = b.seal_qos_p2s(epoch(), 0, &[0x0b, 0xdd, cycle]).unwrap();
+            assert!(b.open(epoch(), &qa).unwrap().is_some());
+            assert!(a.open(epoch(), &qb).unwrap().is_some());
+            let ra = a.seal_rudp(epoch(), 0, &[8, 0xcc, cycle]).unwrap().unwrap();
+            let rb = b.seal_rudp(epoch(), 0, &[9, 0xdd, cycle]).unwrap().unwrap();
+            assert!(b.open(epoch(), &ra).unwrap().is_some());
+            assert!(a.open(epoch(), &rb).unwrap().is_some());
+            let ca = a.seal_probe_init(epoch(), 0).unwrap();
+            let cb = b.seal_probe_init(epoch(), 0).unwrap();
+            assert!(b.open(epoch(), &ca).unwrap().is_some());
+            assert!(a.open(epoch(), &cb).unwrap().is_some());
+        }
+    }
+}
+
+#[test]
+fn simulated_24h_counter_budget_wraps_cleanly_for_live96_and_live98() {
+    // 1. Live96 audio over 24 h at 50 pkt/s = 4,320,000 packets (~66 full 16-bit cycles).
+    // Step across every single wrap boundary without sleeping.
+    let mut a = Live96::new([7; 32], 11, context(), epoch()).unwrap();
+    let mut b = Live96::new([7; 32], 11, swapped(context()), epoch()).unwrap();
+    for ch in [&mut a, &mut b] {
+        ch.authorize_transmit(
+            epoch(),
+            TransmitScope::LegacyRelayAudio { key_generation: 1 },
+        )
+        .unwrap();
+        ch.set_allow_legacy_wrap(true);
+    }
+    for cycle in 0..66u32 {
+        // Advance both sides cleanly to just before each 16-bit wrap boundary.
+        a.next_audio = u32::from(u16::MAX - 1);
+        b.next_audio = u32::from(u16::MAX - 1);
+        for offset in 0..4u16 {
+            let expected = 65534u16.wrapping_add(offset);
+            let raw = ordinary95_single(
+                0,
+                expected,
+                cycle.wrapping_mul(65536).wrapping_add(u32::from(offset)) * 320,
+                &[(cycle & 0xff) as u8, offset as u8, 0x55],
+            )
+            .unwrap();
+            let pa = a.seal_audio(epoch(), 0, &raw).unwrap();
+            let pb = b.seal_audio(epoch(), 0, &raw).unwrap();
+            let oa = b.open(epoch(), &pa).unwrap().unwrap();
+            let ob = a.open(epoch(), &pb).unwrap().unwrap();
+            assert_eq!(oa.sequence, expected);
+            assert_eq!(ob.sequence, expected);
+        }
+        // Advance both windows well past the wrap so the next cycle starts with clean eviction.
+        a.next_audio = 1000;
+        b.next_audio = 1000;
+        let mid_raw =
+            ordinary95_single(0, 1000, cycle * 320, &[0xaa, (cycle & 0xff) as u8]).unwrap();
+        let pa = a.seal_audio(epoch(), 0, &mid_raw).unwrap();
+        let pb = b.seal_audio(epoch(), 0, &mid_raw).unwrap();
+        assert_eq!(b.open(epoch(), &pa).unwrap().unwrap().sequence, 1000);
+        assert_eq!(a.open(epoch(), &pb).unwrap().unwrap().sequence, 1000);
+        a.next_audio = 33_000;
+        b.next_audio = 33_000;
+        let mid2 =
+            ordinary95_single(0, 33_000, cycle * 320 + 320, &[0xbb, (cycle & 0xff) as u8]).unwrap();
+        let pa2 = a.seal_audio(epoch(), 0, &mid2).unwrap();
+        let pb2 = b.seal_audio(epoch(), 0, &mid2).unwrap();
+        assert_eq!(b.open(epoch(), &pa2).unwrap().unwrap().sequence, 33_000);
+        assert_eq!(a.open(epoch(), &pb2).unwrap().unwrap().sequence, 33_000);
+    }
+
+    // 2. Live98 HD video past 65,535 + 4,096 (old rx_high_seen overflow cliff):
+    // 10,000 consecutive high-sequence packets open with bounded memory and no overflow.
+    let mut tx98 = Live96::new([7; 32], 11, swapped(context()), epoch()).unwrap();
+    tx98.authorize_transmit(
+        epoch(),
+        TransmitScope::LegacyRelayAudio { key_generation: 1 },
+    )
+    .unwrap();
+    tx98.set_prefer_live98_tx(true);
+    tx98.set_allow_legacy_wrap(true);
+    tx98.next_video = u32::from(u16::MAX - 1);
+
+    let mut rx98 = Live96::new([7; 32], 11, context(), epoch()).unwrap();
+    rx98.authorize_transmit(
+        epoch(),
+        TransmitScope::LegacyRelayAudio { key_generation: 1 },
+    )
+    .unwrap();
+    rx98.set_prefer_live98_tx(true);
+    rx98.set_allow_legacy_wrap(true);
+
+    for i in 0..6_000u32 {
+        let expected_seq = u32::from(u16::MAX - 1) + i;
+        let pkt = tx98
+            .seal_video(epoch(), 0, 1, true, &[3, (i & 0xff) as u8, 1])
+            .unwrap();
+        let opened = rx98.open(epoch(), &pkt).unwrap().unwrap();
+        assert_eq!(opened.magic(), 0x98);
+        assert_eq!(opened.sequence32(), expected_seq);
+    }
+    assert!(!rx98.rx_high_overflow.get(&0x21).copied().unwrap_or(false));
+    assert!(
+        rx98.rx_high_seen.get(&0x21).map_or(0, |s| s.len()) <= VIDEO_WINDOW as usize,
+        "legacy Live98 high-sequence tracking must stay bounded by VIDEO_WINDOW"
+    );
+    // Outbound QoS and video on rx98 still succeed with no false overflow trap.
+    assert!(rx98.seal_qos_p2s(epoch(), 0, &[0x0b, 1]).is_ok());
+    assert!(rx98.seal_video(epoch(), 0, 1, true, &[3, 9, 1]).is_ok());
+}

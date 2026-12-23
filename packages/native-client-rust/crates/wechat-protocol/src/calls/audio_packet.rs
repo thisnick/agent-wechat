@@ -3,6 +3,7 @@
 //! to send. Media transmission requires a separately admitted generation/scope.
 
 mod error;
+mod window;
 pub use error::LiveMediaError;
 
 use crate::calls::video_packet::VIDEO_ARQ_RESPONSE_PREFIX;
@@ -103,7 +104,10 @@ pub fn unverified_live_member(packet: &[u8]) -> Result<(u8, u16)> {
 /// The owner must establish a fresh media generation before authorizing sends.
 /// The legacy relay scope trades cross-direction audio nonce uniqueness for
 /// interoperability with peers that share media key material. It also permits
-/// authenticated receive nonce reuse, with bounded ciphertext replay filtering.
+/// authenticated receive nonce reuse and 16-bit modular receive windows on
+/// `Live96` (`0x96`) streams, with bounded active-window ciphertext replay
+/// filtering. Outbound 16-bit sequence wrapping remains disabled by default
+/// unless enabled via [`Live96::set_allow_legacy_wrap`].
 pub enum TransmitScope {
     VerifiedGeneration {
         key_generation: u64,
@@ -153,8 +157,10 @@ impl OpenedPayload {
 }
 
 /// One key/base/generation owner. No Clone, reset or implicit rekey is provided.
-/// The 64-sequence audio / 256-sequence video RX window is a local policy; rollover
-/// requires a verified new generation. Socket-source validation must happen before `open`.
+/// The 64-sequence audio / 256-sequence video RX window is a local policy; strict
+/// modes reject rollover without a new generation, while legacy receive modes use
+/// a 16-bit modular `Live96` window and optional outbound wrap via
+/// [`Live96::set_allow_legacy_wrap`]. Socket-source validation must happen before `open`.
 pub struct Live96 {
     key: Zeroizing<[u8; 32]>,
     base: Zeroizing<u64>,
@@ -163,6 +169,8 @@ pub struct Live96 {
     tx_scope: Option<TransmitScope>,
     receive_only: bool,
     prefer_live98_tx: bool,
+    allow_legacy_wrap: bool,
+    tx_wrapped_mask: u8,
     first_tx_audio: u16,
     first_tx_video: u16,
     first_tx_control: u16,
@@ -211,8 +219,14 @@ impl Live96 {
 
     /// Legacy relay reception tolerates authenticated nonce reuse without
     /// resetting counters or granting transmit permission. Exact ciphertext
-    /// replays are filtered within the receive window; excess variants for one
-    /// nonce are dropped rather than closing the receiver.
+    /// replays are filtered within the active receive window; excess variants
+    /// for one nonce are dropped rather than closing the receiver.
+    ///
+    /// For `Live96` (`0x96`) packets, the receive window tracks the 16-bit
+    /// sequence modulo 65,536 so long calls whose peer wraps past `u16::MAX`
+    /// continue to open. As a tradeoff, ciphertexts from an earlier wrap cycle
+    /// are no longer distinguished from future wrapped sequences once evicted
+    /// from the active window.
     pub fn new_legacy_receive_only(
         key: [u8; 32],
         nonce_base: u64,
@@ -252,6 +266,19 @@ impl Live96 {
         self.prefer_live98_tx = enabled;
     }
 
+    /// Allow outbound `Live96` (`0x96`) sequence counters under
+    /// [`TransmitScope::LegacyRelayAudio`] to wrap modulo 65,536 instead of
+    /// failing closed at `u16::MAX`.
+    ///
+    /// Defaults to `false`. Enabling this trades per-call nonce uniqueness past
+    /// 65,536 packets per stream family for continuity in calls longer than
+    /// ~20 minutes without an in-call rekey mechanism. It has no effect on
+    /// [`TransmitScope::VerifiedGeneration`] or
+    /// [`TransmitScope::IsolatedCompatibilityTest`], which always fail closed.
+    pub fn set_allow_legacy_wrap(&mut self, enabled: bool) {
+        self.allow_legacy_wrap = enabled;
+    }
+
     fn create(
         key: [u8; 32],
         nonce_base: u64,
@@ -274,6 +301,8 @@ impl Live96 {
             tx_scope: None,
             receive_only,
             prefer_live98_tx: false,
+            allow_legacy_wrap: false,
+            tx_wrapped_mask: 0,
             first_tx_audio: 0,
             first_tx_video: 0,
             first_tx_control: 0,
@@ -382,8 +411,35 @@ impl Live96 {
             .wrapping_add(u64::from(sequence))
             .to_le_bytes()
     }
+    fn legacy_wrap_tx_enabled(&self) -> bool {
+        self.allow_legacy_wrap
+            && matches!(self.tx_scope, Some(TransmitScope::LegacyRelayAudio { .. }))
+    }
+
+    fn tx_has_used(&self, nonce_kind: u8, sequence32: u32) -> bool {
+        let (own_next, first_tx) = match nonce_kind & 0xf0 {
+            0x10 => (self.next_audio, u32::from(self.first_tx_audio)),
+            0x20 => (self.next_video, u32::from(self.first_tx_video)),
+            0x30 => (self.next_qos, 0),
+            0x50 => (self.next_rudp, u32::from(self.first_tx_rudp)),
+            0x70 => (self.next_control, u32::from(self.first_tx_control)),
+            _ => return false,
+        };
+        let wrapped = window::family_wrap_bit(nonce_kind)
+            .is_some_and(|bit| (self.tx_wrapped_mask & bit) != 0);
+        if wrapped {
+            sequence32 <= u32::from(u16::MAX) && (sequence32 >= first_tx || sequence32 < own_next)
+        } else {
+            sequence32 < own_next && sequence32 >= first_tx
+        }
+    }
+
     fn diagnostic_overlap(&mut self, kind: u8) -> Result<()> {
-        let allowed_family = kind == 0x10 || (kind & 0xf0) == 0x20;
+        let allowed_family = if self.legacy_wrap_tx_enabled() {
+            window::family_wrap_bit(kind).is_some()
+        } else {
+            kind == 0x10 || (kind & 0xf0) == 0x20
+        };
         if allowed_family
             && matches!(
                 self.tx_scope,
@@ -507,11 +563,19 @@ impl Live96 {
         payload: &[u8],
     ) -> Result<Option<Vec<u8>>> {
         self.check(current)?;
+        let wrap_tx = self.legacy_wrap_tx_enabled();
         for _ in 0..MAX_RUDP_SEQUENCE_SKIP {
             if !self.rx_seen_contains(0x50, self.next_rudp) {
                 return Ok(Some(self.seal(current, now_ms, 0x50, payload)?));
             }
-            self.next_rudp = self.next_rudp.saturating_add(1);
+            self.next_rudp = if wrap_tx {
+                (self.next_rudp + 1) & u32::from(u16::MAX)
+            } else {
+                self.next_rudp.saturating_add(1)
+            };
+        }
+        if wrap_tx {
+            return Ok(Some(self.seal(current, now_ms, 0x50, payload)?));
         }
         Ok(None)
     }
@@ -546,6 +610,8 @@ impl Live96 {
         } else {
             wire_kind
         };
+        let wrap_tx = self.legacy_wrap_tx_enabled();
+        let wrap_live96 = !use_live98 && wrap_tx;
         let max_seq = if use_live98 {
             u32::MAX - 1
         } else {
@@ -559,12 +625,24 @@ impl Live96 {
             0x70 if wire_kind == 0x70 => &mut self.next_control,
             _ => bail!("Unsupported media sender family"),
         };
-        ensure!(
-            *next <= max_seq && self.clear_sequence < u32::MAX,
-            "Media sequence exhausted; verified rekey required"
-        );
-        let sequence = *next;
-        *next += 1;
+        let sequence = if wrap_live96 {
+            let seq = *next & u32::from(u16::MAX);
+            *next = (seq + 1) & u32::from(u16::MAX);
+            seq
+        } else {
+            ensure!(
+                *next <= max_seq && (wrap_tx || self.clear_sequence < u32::MAX),
+                "Media sequence exhausted; verified rekey required"
+            );
+            let seq = *next;
+            *next += 1;
+            seq
+        };
+        if wrap_live96 && sequence == u32::from(u16::MAX) {
+            if let Some(bit) = window::family_wrap_bit(nonce_kind) {
+                self.tx_wrapped_mask |= bit;
+            }
+        }
         let nonce = self.nonce32(nonce_kind, sequence);
         let seen_overlap = if sequence <= u32::from(u16::MAX) {
             self.rx_seen_contains(nonce_kind, sequence)
@@ -603,7 +681,11 @@ impl Live96 {
         }
         packet.extend([ext_byte, self.context.connection_id as u8]);
         packet.extend(cipher);
-        self.clear_sequence += 1;
+        self.clear_sequence = if wrap_tx {
+            self.clear_sequence.wrapping_add(1)
+        } else {
+            self.clear_sequence + 1
+        };
         Ok(packet)
     }
     pub fn open(&mut self, current: MediaEpoch, packet: &[u8]) -> Result<Option<OpenedPayload>> {
@@ -673,7 +755,7 @@ impl Live96 {
         } else {
             RxLedger::MainOnly
         };
-        if !self.admit_rx_packet(nonce, nonce_kind, sequence32, digest, ledger)? {
+        if !self.admit_rx_packet(magic, nonce, nonce_kind, sequence32, digest, ledger)? {
             return Ok(None);
         }
         // RX connection ID is not assumed equal to the local TX connection ID.
@@ -703,6 +785,7 @@ impl Live96 {
     /// conflict across ledgers.
     fn admit_rx_packet(
         &mut self,
+        magic: u8,
         nonce: [u8; 8],
         nonce_kind: u8,
         sequence32: u32,
@@ -736,26 +819,19 @@ impl Live96 {
                 return Ok(false);
             }
         }
-        let (own_next, first_tx) = match nonce_kind & 0xf0 {
-            0x10 => (self.next_audio, u32::from(self.first_tx_audio)),
-            0x20 => (self.next_video, u32::from(self.first_tx_video)),
-            0x30 => (self.next_qos, 0),
-            0x50 => (self.next_rudp, u32::from(self.first_tx_rudp)),
-            0x70 => (self.next_control, u32::from(self.first_tx_control)),
-            _ => (0, 0),
-        };
         // A sequence the peer already used before this packet was either skipped by our
         // sender (`seal_rudp`) or caught when we sealed (`seal_inner`), so a later peer
         // packet at that sequence is not a new cross-direction reuse.
         let peer_used_first = self.rx_seen_contains(nonce_kind, sequence32);
-        if !peer_used_first && sequence32 < own_next && sequence32 >= first_tx {
+        if !peer_used_first && self.tx_has_used(nonce_kind, sequence32) {
             self.diagnostic_overlap(nonce_kind)?;
         }
         // Retire every authenticated, sender-bound nonce before payload classification.
         // Fixed 65536-bit ledgers preserve known cross-direction overlap checks
         // after ciphertext digests leave the smaller reordering window; sequences
         // above u16::MAX (Live98) are tracked in a bounded high-sequence set that
-        // fails closed on overflow in VerifiedGeneration.
+        // fails closed on overflow in strict modes and slides with the window in
+        // legacy receive modes.
         if sequence32 <= u32::from(u16::MAX) {
             let seen = self
                 .rx_seen
@@ -763,7 +839,7 @@ impl Live96 {
                 .or_insert_with(|| Box::new([0; 1024]));
             let s = sequence32 as usize;
             seen[s / 64] |= 1u64 << (s % 64);
-        } else {
+        } else if !self.legacy_receive_nonce_reuse {
             let high_seen = self.rx_high_seen.entry(nonce_kind).or_default();
             if high_seen.len() < 4096 {
                 high_seen.insert(sequence32);
@@ -776,23 +852,25 @@ impl Live96 {
         } else {
             WINDOW
         };
-        if self
-            .rx_highest
-            .get(&nonce_kind)
-            .is_some_and(|high| sequence32 < *high && *high - sequence32 >= window)
-        {
+        if !window::admit_rx_window(
+            &mut self.rx_highest,
+            &mut self.rx,
+            &mut self.rx_high_seen,
+            *self.base,
+            magic,
+            self.legacy_receive_nonce_reuse,
+            nonce_kind,
+            sequence32,
+            window,
+        ) {
             return Ok(false);
         }
-        let high = self.rx_highest.entry(nonce_kind).or_insert(sequence32);
-        *high = (*high).max(sequence32);
-        let minimum = high.saturating_sub(window - 1);
-        let base = *self.base;
-        self.rx.retain(|nonce, _| {
-            let combined = u64::from_le_bytes(*nonce).wrapping_sub(base);
-            let k = (combined >> 32) as u8;
-            let s = combined as u32;
-            k != nonce_kind || s >= minimum
-        });
+        if sequence32 > u32::from(u16::MAX) && self.legacy_receive_nonce_reuse {
+            self.rx_high_seen
+                .entry(nonce_kind)
+                .or_default()
+                .insert(sequence32);
+        }
         self.rx.entry(nonce).or_default().push(digest);
         if ledger == RxLedger::MainAndArq {
             self.record_rx_arq(nonce_kind, sequence32, digest);
@@ -826,8 +904,9 @@ impl Live96 {
         match opened.payload() {
             [8, 1, 18, 2, 8, 1] => {
                 // Leave the probe unanswered if a reply would consume an
-                // inbound nonce. The sender's reuse fence stays unchanged.
-                if self.rx_seen_contains(0x70, self.next_control) {
+                // inbound nonce unless legacy wrap opt-in is active.
+                if !self.legacy_wrap_tx_enabled() && self.rx_seen_contains(0x70, self.next_control)
+                {
                     return Ok(None);
                 }
                 Ok(Some(self.seal(
@@ -855,6 +934,7 @@ impl Live96 {
         self.key = Zeroizing::new([0; 32]);
         self.base = Zeroizing::new(0);
         self.tx_scope = None;
+        self.tx_wrapped_mask = 0;
         self.closed = true;
         self.rx.clear();
         self.rx_arq.clear();
@@ -1035,3 +1115,5 @@ pub(super) fn open_original(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wrap_tests;
