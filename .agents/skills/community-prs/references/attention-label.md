@@ -7,7 +7,7 @@ Shows how much of the maintainer's attention a community PR needs. It isn't a co
 | Label | When | Next step |
 | --- | --- | --- |
 | RED | Out of nowhere, a new root command, a feature whose basics are missing, or an overall design change | The maintainer decides. Give a recommendation, the related features we have and lack, and anything missing from the requirements |
-| GREY | Fails a requirement below | Draft exactly what the author should add, or suggest that our agents rework it. Ask the maintainer before doing either |
+| GREY | Fails a requirement below | Draft exactly what the author should add, or suggest that our agents rework it. Ask the maintainer before doing either. If a YELLOW reason also applies, name it and ask its question now, before the author does more work |
 | YELLOW | A small useful extra the official client lacks, a risky area, a new command group, or unclear placement | Ask the maintainer one question, with a recommendation |
 | GREEN | Everything else | No question for the maintainer. Once they give the go-ahead, an agent handles it, and they approve the merge |
 
@@ -40,7 +40,7 @@ Show the proposed command and its closest siblings in the report.
 - **Evidence:** the actual test setup and program output. "I tested it" isn't evidence.
   - Small changes: the CLI command, its input and its output.
   - Features and significant code changes: screenshots too.
-  - UI changes: a screenshot and a video. OpenClaw changes: a screenshot. Both explain how someone would use the change.
+  - UI changes: a screenshot and a video. OpenClaw changes: a screenshot. Both explain how someone would use the change. The maintainer asks for the video on community PRs, so the limit in `AGENTS.md` ("Videos of UI changes") doesn't apply here.
   - Speed claims: numbers before and after.
   - Docs, translations and CI: the output of the relevant check, if there is one.
 - **Honest description:** it isn't empty and it matches the diff.
