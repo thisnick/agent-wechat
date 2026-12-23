@@ -7,6 +7,30 @@ use crate::calls::pcm_envelope::{self as frame, MediaHeader};
 use wechat_calls::audio::AudioFormat;
 use wechat_protocol::calls::audio_packet::MediaEpoch;
 
+pub(super) fn check_exit(f: &Fixture, call_id: &str, success: bool) -> Result<()> {
+    ensure!(
+        !f.core.store.has_unresolved_call("one")?,
+        "Synthetic call journal unresolved"
+    );
+    let seen = f.host.seen();
+    assert_eq!(seen.iter().filter(|(_, cmd)| *cmd == Some(3380)).count(), 1);
+    assert!(!seen
+        .iter()
+        .any(|(route, _)| matches!(route, CallHostRoute::Invite | CallHostRoute::Cancel)));
+    let exits = f.host.exits.lock().unwrap();
+    assert_eq!(exits.len(), 1);
+    assert_eq!(exits[0][2], u64::from(!success), "Exit.talk_fail");
+    let records = f.core.store.call_action_records("one", call_id)?;
+    assert!(records.iter().all(|record| {
+        record.encrypted_request.is_some()
+            && ((record.outcome == "received" && record.encrypted_reply.is_some())
+                || (record.route == 9262
+                    && record.outcome == "not_submitted"
+                    && record.encrypted_reply.is_none()))
+    }));
+    Ok(())
+}
+
 async fn answer_and_attach(
     h: &Harness,
 ) -> Result<(
@@ -94,11 +118,11 @@ enum ActiveEnd {
 }
 
 async fn run_active_stream_end(end: ActiveEnd) -> Result<()> {
-    let max_duration = matches!(
-        end,
-        ActiveEnd::DurationLimit | ActiveEnd::DisconnectAtDurationLimit
-    )
-    .then_some(Duration::from_millis(750));
+    let max_duration = match end {
+        ActiveEnd::DurationLimit => Some(Duration::from_millis(750)),
+        ActiveEnd::DisconnectAtDurationLimit => Some(Duration::from_millis(450)),
+        ActiveEnd::LocalHangup | ActiveEnd::RemoteHangup => None,
+    };
     let h = Harness::with_scenario_and_duration(1, PeerScenario::default(), max_duration, None)?;
     let test = async {
         let f = &h.fixture;
@@ -178,7 +202,35 @@ async fn run_active_stream_end(end: ActiveEnd) -> Result<()> {
             }
             ActiveEnd::DurationLimit => {}
             ActiveEnd::DisconnectAtDurationLimit => {
-                service.disconnect(&client.client_id).await;
+                // Stop the media feeder before closing the owner receiver so
+                // media_frame() does not run maintenance() and set worker.stop
+                // before the actor reaches exit(true).
+                feeder.abort();
+                f.host.hold_joined_poll.store(true, Ordering::Release);
+                tokio::time::timeout(
+                    Duration::from_secs(5),
+                    f.host.post_join_gate.entered.notified(),
+                )
+                .await
+                .context("Joined LiveSync did not park")?;
+                let wait_until = Instant::now() + Duration::from_secs(5);
+                while !worker.duration_limit_due() {
+                    ensure!(
+                        Instant::now() < wait_until,
+                        "duration deadline did not fire"
+                    );
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                ensure!(!worker.stop.load(Ordering::Acquire));
+                ensure!(!worker.media_stop.load(Ordering::Acquire));
+                drop(client);
+                f.host.post_join_gate.release();
+                // Wait for the actor to finish exit(true) before f.finished()
+                // calls snapshot() -> maintenance() and sets worker.stop.
+                let outcome = tokio::time::timeout(Duration::from_secs(5), worker.wait())
+                    .await
+                    .context("Incoming actor did not exit at duration limit")??;
+                ensure!(matches!(outcome, BackendOutcome::Ended));
             }
         }
         f.finished().await;

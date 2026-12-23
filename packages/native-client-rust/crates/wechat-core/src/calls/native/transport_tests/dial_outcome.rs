@@ -25,14 +25,43 @@ pub(super) enum End {
 }
 
 impl End {
-    pub(super) async fn finish(self, f: &DialFixture, owner: &str, call_id: String, revision: u32) {
+    pub(super) async fn finish(
+        self,
+        f: &DialFixture,
+        owner: &mut Option<ControlConnection>,
+        call_id: String,
+        revision: u32,
+    ) {
         if matches!(self, Self::DurationLimit) {
             return;
         }
         if matches!(self, Self::DisconnectAtDurationLimit) {
-            f.service.disconnect(owner).await;
+            let worker = f.backend.inner.active.lock().unwrap().clone().unwrap();
+            let (polled, ready) = oneshot::channel();
+            let (send, status) = mpsc::channel();
+            *f.host.pending_roster.lock().unwrap() = Some(PendingRoster { polled, status });
+            tokio::time::timeout(Duration::from_secs(5), ready)
+                .await
+                .unwrap()
+                .unwrap();
+            let wait_until = Instant::now() + Duration::from_secs(5);
+            while !worker.duration_limit_due() {
+                assert!(
+                    Instant::now() < wait_until,
+                    "duration deadline did not fire"
+                );
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert!(!worker.stop.load(Ordering::Acquire));
+            assert!(!worker.media_stop.load(Ordering::Acquire));
+            // Drop the owner receiver without calling disconnect() so sink.is_current()
+            // turns false before maintenance sets worker.stop, then release the held
+            // LiveSync so run_control reaches the duration-limit branch directly.
+            owner.take();
+            send.send(1).unwrap();
             return;
         }
+        let owner_id = owner.as_ref().unwrap().client_id.clone();
         let pending = if let Self::Peer(code) | Self::Both(code) = self {
             let (polled, ready) = oneshot::channel();
             let (send, status) = mpsc::channel();
@@ -48,7 +77,7 @@ impl End {
         if !matches!(self, Self::Peer(_)) {
             f.service
                 .command(
-                    owner,
+                    &owner_id,
                     CallCommand::Hangup {
                         request_id: "hangup-preconnect".into(),
                         call_id,
@@ -143,7 +172,8 @@ async fn connected_dial_with_timeouts(
     assert_eq!(checkins.load(Ordering::Acquire), 2);
     let end_call_id = call_id.clone();
     let disconnect_end = matches!(end, End::DisconnectAtDurationLimit);
-    end.finish(&f, &owner_id, call_id, revision).await;
+    let mut owner = Some(owner);
+    end.finish(&f, &mut owner, call_id, revision).await;
     if disconnect_end {
         let worker = f.backend.inner.active.lock().unwrap().clone().unwrap();
         let outcome = tokio::time::timeout(Duration::from_secs(5), worker.wait())
@@ -152,6 +182,7 @@ async fn connected_dial_with_timeouts(
             .unwrap();
         assert!(matches!(outcome, BackendOutcome::Ended));
     } else {
+        let owner = owner.as_mut().unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while let Some(event) = owner.events.recv().await {
                 if let CallEvent::State { call } = event {
@@ -246,12 +277,13 @@ async fn caller_media_failure_still_reports_talk_fail_at_duration_limit() {
 
 #[tokio::test]
 async fn caller_owner_disconnect_at_duration_limit_still_reports_talk_fail() {
-    // Disconnecting without Hangup marks sink non-current immediately; hitting
-    // max_duration before owner-grace expiry must still report talk_fail = 1.
+    // Hold a joined LiveSync past max_duration and close the owner receiver
+    // without calling disconnect(), so run_control reaches the duration-limit
+    // branch directly and relies on sink.is_current() to report talk_fail = 1.
     connected_dial_with_timeouts(
         End::DisconnectAtDurationLimit,
         1,
-        Some(Duration::from_millis(250)),
+        Some(Duration::from_millis(200)),
         None,
         false,
     )

@@ -559,7 +559,9 @@ impl Actor {
             }
             // A malformed peer must not turn a zero-timeout server into a busy
             // loop; this also bounds local command latency between polls.
-            thread::sleep(Duration::from_millis(10));
+            if !self.worker.duration_limit_due() {
+                thread::sleep(Duration::from_millis(10));
+            }
         }
     }
     fn phase(&self) -> IncomingPhase {
