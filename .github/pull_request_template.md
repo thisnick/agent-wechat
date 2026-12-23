@@ -73,6 +73,9 @@ the change. Include:
 - the profile: created by agent-wechat (`wx auth login`) or official (`--official`)
 - where you sent anything
 - media and voice: whether it played or opened on the receiving phone
+- screenshots, for a feature or a significant code change
+- a screenshot and a video for a UI change, or a screenshot for an OpenClaw
+  change, and how someone would use it
 
 If you didn't do a live run, say so and why.
 -->
