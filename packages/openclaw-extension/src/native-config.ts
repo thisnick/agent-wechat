@@ -1,5 +1,5 @@
 import { callsConfigSchema } from "./calls-config.ts";
-export const nativeConfigSchema = {
+const nativeConfigSchema = {
   type: "object",
   additionalProperties: false,
   required: ["mode", "accountId", "token", "consumerStateDir"],
