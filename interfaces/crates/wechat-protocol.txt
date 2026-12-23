@@ -79,6 +79,60 @@ const wechat_protocol::file_upload::MAX_RESERVED_FILE_BYTES | usize | MISSING DO
 const wechat_protocol::forward::MAX_COMBINE_FORWARD_ITEMS | usize | Maximum number of source messages packaged into one combine-and-forward (`49/19`) record.
 const wechat_protocol::forward::MAX_FORWARD_APP_MSG_XML_BYTES | usize | Maximum serialized byte length of a forwarded or combined type-`49` app-message XML payload.
 const wechat_protocol::forward::MAX_LOCATION_XML_BYTES | usize | Maximum serialized byte length of a forwarded type-`48` location XML payload.
+const wechat_protocol::group_advanced::ADD_CHATROOM_ADMIN_CGI | u16 | CGI number for `addchatroomadmin`.
+const wechat_protocol::group_advanced::ADD_CHATROOM_ADMIN_PATH | &str | Short-link path for `addchatroomadmin`.
+const wechat_protocol::group_advanced::ALTER_WATCH_MEMBERS_CGI | u16 | CGI number for `alterchatroomwatchmembers`.
+const wechat_protocol::group_advanced::ALTER_WATCH_MEMBERS_PATH | &str | Short-link path for `alterchatroomwatchmembers`.
+const wechat_protocol::group_advanced::APPROVE_CHATROOM_MEMBER_CGI | u16 | CGI number for `approveaddchatroommember`.
+const wechat_protocol::group_advanced::APPROVE_CHATROOM_MEMBER_PATH | &str | Short-link path for `approveaddchatroommember`.
+const wechat_protocol::group_advanced::CHATROOM_INFO_DETAIL_CGI | u16 | CGI number for `getchatroominfodetail`.
+const wechat_protocol::group_advanced::CHATROOM_INFO_DETAIL_PATH | &str | Short-link path for `getchatroominfodetail`.
+const wechat_protocol::group_advanced::CHATROOM_TOP_MSG_CGI | u16 | CGI number for `chatroomtopmsg`.
+const wechat_protocol::group_advanced::CHATROOM_TOP_MSG_DETAIL_CGI | u16 | CGI number for `chatroomtopmsggetdetail`.
+const wechat_protocol::group_advanced::CHATROOM_TOP_MSG_DETAIL_PATH | &str | Short-link path for `chatroomtopmsggetdetail`.
+const wechat_protocol::group_advanced::CHATROOM_TOP_MSG_PATH | &str | Short-link path for `chatroomtopmsg`.
+const wechat_protocol::group_advanced::DEL_CHATROOM_ADMIN_CGI | u16 | CGI number for `delchatroomadmin`.
+const wechat_protocol::group_advanced::DEL_CHATROOM_ADMIN_PATH | &str | Short-link path for `delchatroomadmin`.
+const wechat_protocol::group_advanced::FACING_CREATE_CHATROOM_CGI | u16 | CGI number for `mmfacingcreatechatroom`.
+const wechat_protocol::group_advanced::FACING_CREATE_CHATROOM_PATH | &str | Short-link path for `mmfacingcreatechatroom`.
+const wechat_protocol::group_advanced::MOD_CHATROOM_ACCESS_VERIFY_CMD_ID | u32 | Oplog command ID for toggling group join approval verification.
+const wechat_protocol::group_advanced::MOD_ONLY_ADMIN_TOPIC_CMD_ID | u32 | Oplog command ID for restricting group topic edits to admins.
+const wechat_protocol::group_advanced::OPLOG_CGI | u16 | CGI number for `oplog`.
+const wechat_protocol::group_advanced::OPLOG_PATH | &str | Short-link path for `oplog`.
+const wechat_protocol::group_advanced::REVOKE_CHATROOM_QRCODE_CGI | u16 | CGI number for `revokechatroomqrcode`.
+const wechat_protocol::group_advanced::REVOKE_CHATROOM_QRCODE_PATH | &str | Short-link path for `revokechatroomqrcode`.
+const wechat_protocol::group_advanced::ROOM_TOOLS_ALTER_TODO_CGI | u16 | CGI number for `roomtoolsaltertodo`.
+const wechat_protocol::group_advanced::ROOM_TOOLS_ALTER_TODO_PATH | &str | Short-link path for `roomtoolsaltertodo`.
+const wechat_protocol::group_advanced::ROOM_TOOLS_REPLY_TODO_CGI | u16 | CGI number for `roomtoolsreplytodo`.
+const wechat_protocol::group_advanced::ROOM_TOOLS_REPLY_TODO_PATH | &str | Short-link path for `roomtoolsreplytodo`.
+const wechat_protocol::group_advanced::TRANSFER_CHATROOM_OWNER_CGI | u16 | CGI number for `transferchatroomowner`.
+const wechat_protocol::group_advanced::TRANSFER_CHATROOM_OWNER_PATH | &str | Short-link path for `transferchatroomowner`.
+const wechat_protocol::group_advanced::admin::ADD_CHATROOM_ADMIN_CGI | u16 | CGI number for `addchatroomadmin`.
+const wechat_protocol::group_advanced::admin::ADD_CHATROOM_ADMIN_PATH | &str | Short-link path for `addchatroomadmin`.
+const wechat_protocol::group_advanced::admin::CHATROOM_INFO_DETAIL_CGI | u16 | CGI number for `getchatroominfodetail`.
+const wechat_protocol::group_advanced::admin::CHATROOM_INFO_DETAIL_PATH | &str | Short-link path for `getchatroominfodetail`.
+const wechat_protocol::group_advanced::admin::CHATROOM_TOP_MSG_CGI | u16 | CGI number for `chatroomtopmsg`.
+const wechat_protocol::group_advanced::admin::CHATROOM_TOP_MSG_DETAIL_CGI | u16 | CGI number for `chatroomtopmsggetdetail`.
+const wechat_protocol::group_advanced::admin::CHATROOM_TOP_MSG_DETAIL_PATH | &str | Short-link path for `chatroomtopmsggetdetail`.
+const wechat_protocol::group_advanced::admin::CHATROOM_TOP_MSG_PATH | &str | Short-link path for `chatroomtopmsg`.
+const wechat_protocol::group_advanced::admin::DEL_CHATROOM_ADMIN_CGI | u16 | CGI number for `delchatroomadmin`.
+const wechat_protocol::group_advanced::admin::DEL_CHATROOM_ADMIN_PATH | &str | Short-link path for `delchatroomadmin`.
+const wechat_protocol::group_advanced::admin::MOD_CHATROOM_ACCESS_VERIFY_CMD_ID | u32 | Oplog command ID for toggling group join approval verification.
+const wechat_protocol::group_advanced::admin::TRANSFER_CHATROOM_OWNER_CGI | u16 | CGI number for `transferchatroomowner`.
+const wechat_protocol::group_advanced::admin::TRANSFER_CHATROOM_OWNER_PATH | &str | Short-link path for `transferchatroomowner`.
+const wechat_protocol::group_advanced::tools::ALTER_WATCH_MEMBERS_CGI | u16 | CGI number for `alterchatroomwatchmembers`.
+const wechat_protocol::group_advanced::tools::ALTER_WATCH_MEMBERS_PATH | &str | Short-link path for `alterchatroomwatchmembers`.
+const wechat_protocol::group_advanced::tools::APPROVE_CHATROOM_MEMBER_CGI | u16 | CGI number for `approveaddchatroommember`.
+const wechat_protocol::group_advanced::tools::APPROVE_CHATROOM_MEMBER_PATH | &str | Short-link path for `approveaddchatroommember`.
+const wechat_protocol::group_advanced::tools::FACING_CREATE_CHATROOM_CGI | u16 | CGI number for `mmfacingcreatechatroom`.
+const wechat_protocol::group_advanced::tools::FACING_CREATE_CHATROOM_PATH | &str | Short-link path for `mmfacingcreatechatroom`.
+const wechat_protocol::group_advanced::tools::MOD_ONLY_ADMIN_TOPIC_CMD_ID | u32 | Oplog command ID for restricting group topic edits to admins.
+const wechat_protocol::group_advanced::tools::REVOKE_CHATROOM_QRCODE_CGI | u16 | CGI number for `revokechatroomqrcode`.
+const wechat_protocol::group_advanced::tools::REVOKE_CHATROOM_QRCODE_PATH | &str | Short-link path for `revokechatroomqrcode`.
+const wechat_protocol::group_advanced::tools::ROOM_TOOLS_ALTER_TODO_CGI | u16 | CGI number for `roomtoolsaltertodo`.
+const wechat_protocol::group_advanced::tools::ROOM_TOOLS_ALTER_TODO_PATH | &str | Short-link path for `roomtoolsaltertodo`.
+const wechat_protocol::group_advanced::tools::ROOM_TOOLS_REPLY_TODO_CGI | u16 | CGI number for `roomtoolsreplytodo`.
+const wechat_protocol::group_advanced::tools::ROOM_TOOLS_REPLY_TODO_PATH | &str | Short-link path for `roomtoolsreplytodo`.
 const wechat_protocol::media::MAX_CDN_TRANSFER_BYTES | usize | MISSING DOC
 const wechat_protocol::media::MAX_CHANNELS_VIDEO_BYTES | usize | Upper bound on a Channels video download.
 const wechat_protocol::media::MAX_LARGE_FILE_BYTES | usize | MISSING DOC
@@ -1295,6 +1349,88 @@ field wechat_protocol::forward::RecordWebUrlItem::clean_url | alloc::string::Str
 field wechat_protocol::forward::RecordWebUrlItem::page_desc | alloc::string::String | Page description (`<pagedesc>`).
 field wechat_protocol::forward::RecordWebUrlItem::page_thumb_url | core::option::Option<alloc::string::String> | Optional thumbnail URL (`<pagethumb_url>`).
 field wechat_protocol::forward::RecordWebUrlItem::page_title | alloc::string::String | Page title (`<pagetitle>`).
+field wechat_protocol::group_advanced::ChatRoomInfoDetail::announcement | core::option::Option<alloc::string::String> | Current chatroom announcement body, if present.
+field wechat_protocol::group_advanced::ChatRoomInfoDetail::announcement_editor | core::option::Option<alloc::string::String> | Username that last edited the announcement.
+field wechat_protocol::group_advanced::ChatRoomInfoDetail::announcement_publish_time | u32 | Announcement publish timestamp in Unix seconds.
+field wechat_protocol::group_advanced::ChatRoomInfoDetail::chatroom_status | u32 | Raw chatroom status bitmask.
+field wechat_protocol::group_advanced::ChatRoomInfoDetail::only_admin_topic | bool | Whether only admins/owner may change the group topic (bit 31).
+field wechat_protocol::group_advanced::ChatRoomInfoDetail::room_tools | alloc::vec::Vec<alloc::string::String> | Room tool entries formatted as `username` or `username:path`.
+field wechat_protocol::group_advanced::ChatRoomInfoDetail::top_msgs | alloc::vec::Vec<wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary> | Pinned messages parsed from repeated field 14.
+field wechat_protocol::group_advanced::ChatRoomTopMsgInput::client_buf | core::option::Option<alloc::vec::Vec<u8>> | Optional client metadata buffer wrapped in field 8.
+field wechat_protocol::group_advanced::ChatRoomTopMsgInput::create_time | u32 | Message creation timestamp in Unix seconds.
+field wechat_protocol::group_advanced::ChatRoomTopMsgInput::msg_str_id | alloc::string::String | Optional string message identifier carried in field 10.
+field wechat_protocol::group_advanced::ChatRoomTopMsgInput::msg_type | u32 | WeChat message type.
+field wechat_protocol::group_advanced::ChatRoomTopMsgInput::new_msg_id | u64 | Server message ID (`NewMsgId`).
+field wechat_protocol::group_advanced::ChatRoomTopMsgInput::pin | bool | `true` to pin (op 1), `false` to unpin (op 2).
+field wechat_protocol::group_advanced::ChatRoomTopMsgInput::room | alloc::string::String | Target chatroom username ending in `@chatroom`.
+field wechat_protocol::group_advanced::ChatRoomTopMsgInput::sender | alloc::string::String | Sender username.
+field wechat_protocol::group_advanced::ChatRoomTopMsgInput::summary | alloc::string::String | Preview summary text.
+field wechat_protocol::group_advanced::ChatRoomTopMsgSummary::client_buf | core::option::Option<alloc::vec::Vec<u8>> | Optional raw client metadata buffer returned with the pinned item.
+field wechat_protocol::group_advanced::ChatRoomTopMsgSummary::create_time | u32 | Creation timestamp in Unix seconds (0 if omitted by detail response).
+field wechat_protocol::group_advanced::ChatRoomTopMsgSummary::msg_type | u32 | WeChat message type of the pinned message.
+field wechat_protocol::group_advanced::ChatRoomTopMsgSummary::new_msg_id | u64 | Server message ID (`NewMsgId`).
+field wechat_protocol::group_advanced::ChatRoomTopMsgSummary::op_user_name | alloc::string::String | Username of the member who pinned the message.
+field wechat_protocol::group_advanced::ChatRoomTopMsgSummary::sender | alloc::string::String | Sender username of the pinned message.
+field wechat_protocol::group_advanced::ChatRoomTopMsgSummary::summary | alloc::string::String | Short preview text returned by the server.
+field wechat_protocol::group_advanced::ChatRoomTopMsgSummary::top_id | u32 | Server-assigned pin slot ID.
+field wechat_protocol::group_advanced::FacingChatRoomReply::chatroom_name | core::option::Option<alloc::string::String> | Created chatroom username once joined.
+field wechat_protocol::group_advanced::FacingChatRoomReply::members | alloc::vec::Vec<wechat_protocol::group_advanced::tools::FacingMemberSummary> | Nearby members matching the same PIN.
+field wechat_protocol::group_advanced::FacingChatRoomReply::ticket | core::option::Option<alloc::string::String> | Session ticket for subsequent join/exit requests.
+field wechat_protocol::group_advanced::FacingChatRoomRequest::latitude | f32 | Latitude coordinate.
+field wechat_protocol::group_advanced::FacingChatRoomRequest::longitude | f32 | Longitude coordinate.
+field wechat_protocol::group_advanced::FacingChatRoomRequest::op_code | u32 | Operation code (`0` query, `1` join, `2` exit).
+field wechat_protocol::group_advanced::FacingChatRoomRequest::password | alloc::string::String | 4-digit numeric PIN (required unless `op_code == 2`).
+field wechat_protocol::group_advanced::FacingChatRoomRequest::precision | i32 | Location precision in meters.
+field wechat_protocol::group_advanced::FacingChatRoomRequest::ticket | core::option::Option<alloc::string::String> | Optional server ticket returned by an earlier query.
+field wechat_protocol::group_advanced::FacingMemberSummary::nickname | alloc::string::String | Member nickname.
+field wechat_protocol::group_advanced::FacingMemberSummary::small_img_url | alloc::string::String | Small avatar URL.
+field wechat_protocol::group_advanced::FacingMemberSummary::username | alloc::string::String | Member username.
+field wechat_protocol::group_advanced::RoomTodoAlterRequest::active | bool | `true` to create/set (op 0), `false` to remove (op 1).
+field wechat_protocol::group_advanced::RoomTodoAlterRequest::created_at | u64 | Caller timestamp in Unix seconds.
+field wechat_protocol::group_advanced::RoomTodoAlterRequest::room | alloc::string::String | Target chatroom username ending in `@chatroom`.
+field wechat_protocol::group_advanced::RoomTodoAlterRequest::title | alloc::string::String | Display title for the to-do item.
+field wechat_protocol::group_advanced::RoomTodoAlterRequest::todo_id | alloc::string::String | Stable to-do item ID (caller-supplied so encoding stays sans-I/O).
+field wechat_protocol::group_advanced::admin::ChatRoomInfoDetail::announcement | core::option::Option<alloc::string::String> | Current chatroom announcement body, if present.
+field wechat_protocol::group_advanced::admin::ChatRoomInfoDetail::announcement_editor | core::option::Option<alloc::string::String> | Username that last edited the announcement.
+field wechat_protocol::group_advanced::admin::ChatRoomInfoDetail::announcement_publish_time | u32 | Announcement publish timestamp in Unix seconds.
+field wechat_protocol::group_advanced::admin::ChatRoomInfoDetail::chatroom_status | u32 | Raw chatroom status bitmask.
+field wechat_protocol::group_advanced::admin::ChatRoomInfoDetail::only_admin_topic | bool | Whether only admins/owner may change the group topic (bit 31).
+field wechat_protocol::group_advanced::admin::ChatRoomInfoDetail::room_tools | alloc::vec::Vec<alloc::string::String> | Room tool entries formatted as `username` or `username:path`.
+field wechat_protocol::group_advanced::admin::ChatRoomInfoDetail::top_msgs | alloc::vec::Vec<wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary> | Pinned messages parsed from repeated field 14.
+field wechat_protocol::group_advanced::admin::ChatRoomTopMsgInput::client_buf | core::option::Option<alloc::vec::Vec<u8>> | Optional client metadata buffer wrapped in field 8.
+field wechat_protocol::group_advanced::admin::ChatRoomTopMsgInput::create_time | u32 | Message creation timestamp in Unix seconds.
+field wechat_protocol::group_advanced::admin::ChatRoomTopMsgInput::msg_str_id | alloc::string::String | Optional string message identifier carried in field 10.
+field wechat_protocol::group_advanced::admin::ChatRoomTopMsgInput::msg_type | u32 | WeChat message type.
+field wechat_protocol::group_advanced::admin::ChatRoomTopMsgInput::new_msg_id | u64 | Server message ID (`NewMsgId`).
+field wechat_protocol::group_advanced::admin::ChatRoomTopMsgInput::pin | bool | `true` to pin (op 1), `false` to unpin (op 2).
+field wechat_protocol::group_advanced::admin::ChatRoomTopMsgInput::room | alloc::string::String | Target chatroom username ending in `@chatroom`.
+field wechat_protocol::group_advanced::admin::ChatRoomTopMsgInput::sender | alloc::string::String | Sender username.
+field wechat_protocol::group_advanced::admin::ChatRoomTopMsgInput::summary | alloc::string::String | Preview summary text.
+field wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary::client_buf | core::option::Option<alloc::vec::Vec<u8>> | Optional raw client metadata buffer returned with the pinned item.
+field wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary::create_time | u32 | Creation timestamp in Unix seconds (0 if omitted by detail response).
+field wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary::msg_type | u32 | WeChat message type of the pinned message.
+field wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary::new_msg_id | u64 | Server message ID (`NewMsgId`).
+field wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary::op_user_name | alloc::string::String | Username of the member who pinned the message.
+field wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary::sender | alloc::string::String | Sender username of the pinned message.
+field wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary::summary | alloc::string::String | Short preview text returned by the server.
+field wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary::top_id | u32 | Server-assigned pin slot ID.
+field wechat_protocol::group_advanced::tools::FacingChatRoomReply::chatroom_name | core::option::Option<alloc::string::String> | Created chatroom username once joined.
+field wechat_protocol::group_advanced::tools::FacingChatRoomReply::members | alloc::vec::Vec<wechat_protocol::group_advanced::tools::FacingMemberSummary> | Nearby members matching the same PIN.
+field wechat_protocol::group_advanced::tools::FacingChatRoomReply::ticket | core::option::Option<alloc::string::String> | Session ticket for subsequent join/exit requests.
+field wechat_protocol::group_advanced::tools::FacingChatRoomRequest::latitude | f32 | Latitude coordinate.
+field wechat_protocol::group_advanced::tools::FacingChatRoomRequest::longitude | f32 | Longitude coordinate.
+field wechat_protocol::group_advanced::tools::FacingChatRoomRequest::op_code | u32 | Operation code (`0` query, `1` join, `2` exit).
+field wechat_protocol::group_advanced::tools::FacingChatRoomRequest::password | alloc::string::String | 4-digit numeric PIN (required unless `op_code == 2`).
+field wechat_protocol::group_advanced::tools::FacingChatRoomRequest::precision | i32 | Location precision in meters.
+field wechat_protocol::group_advanced::tools::FacingChatRoomRequest::ticket | core::option::Option<alloc::string::String> | Optional server ticket returned by an earlier query.
+field wechat_protocol::group_advanced::tools::FacingMemberSummary::nickname | alloc::string::String | Member nickname.
+field wechat_protocol::group_advanced::tools::FacingMemberSummary::small_img_url | alloc::string::String | Small avatar URL.
+field wechat_protocol::group_advanced::tools::FacingMemberSummary::username | alloc::string::String | Member username.
+field wechat_protocol::group_advanced::tools::RoomTodoAlterRequest::active | bool | `true` to create/set (op 0), `false` to remove (op 1).
+field wechat_protocol::group_advanced::tools::RoomTodoAlterRequest::created_at | u64 | Caller timestamp in Unix seconds.
+field wechat_protocol::group_advanced::tools::RoomTodoAlterRequest::room | alloc::string::String | Target chatroom username ending in `@chatroom`.
+field wechat_protocol::group_advanced::tools::RoomTodoAlterRequest::title | alloc::string::String | Display title for the to-do item.
+field wechat_protocol::group_advanced::tools::RoomTodoAlterRequest::todo_id | alloc::string::String | Stable to-do item ID (caller-supplied so encoding stays sans-I/O).
 field wechat_protocol::location::StaticLocation::address | core::option::Option<alloc::string::String> | Address text supplied with the pin (`label`).
 field wechat_protocol::location::StaticLocation::latitude | f64 | Latitude in degrees, from -90 to 90 (`x`).
 field wechat_protocol::location::StaticLocation::longitude | f64 | Longitude in degrees, from -180 to 180 (`y`).
@@ -2358,6 +2494,10 @@ fn wechat_protocol::NativeClient::account_identity | fn(&self) -> anyhow::Result
 fn wechat_protocol::NativeClient::account_lease | fn(&self) -> anyhow::Result<wechat_protocol::client::account::AccountLease> | MISSING DOC
 fn wechat_protocol::NativeClient::account_status | fn(&self) -> anyhow::Result<wechat_protocol::client::account::AccountStatus> | MISSING DOC
 fn wechat_protocol::NativeClient::act_on_transfer | async fn(&self, transfer: &wechat_protocol::payments::TransferRef, action: wechat_protocol::payments::TransferAction) -> anyhow::Result<wechat_protocol::payments::TransferActionReply> | Accept or refuse a received transfer (command 85). This moves money and carries no request ID, so the service can't recognize a repeat: after any error the outcome is uncertain. Never send it again; query the transfer instead.
+fn wechat_protocol::NativeClient::add_chatroom_admins | async fn(&self, room: &str, usernames: &[alloc::string::String]) -> anyhow::Result<()> | Promote members to chatroom admin (`addchatroomadmin`, CGI 889).
+fn wechat_protocol::NativeClient::alter_chatroom_todo | async fn(&self, req: &wechat_protocol::group_advanced::tools::RoomTodoAlterRequest) -> anyhow::Result<()> | Create, update, or clear a chatroom to-do item (`roomtoolsaltertodo`, CGI 3618).
+fn wechat_protocol::NativeClient::alter_chatroom_watch_members | async fn(&self, room: &str, usernames: &[alloc::string::String]) -> anyhow::Result<()> | Replace the watched members list for a chatroom (`alterchatroomwatchmembers`, CGI 447).
+fn wechat_protocol::NativeClient::approve_chatroom_member | async fn(&self, room: &str, ticket: &str, target_username: &str) -> anyhow::Result<()> | Approve a pending group invitation (`approveaddchatroommember`, CGI 774).
 fn wechat_protocol::NativeClient::call_live_sync_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F, C>(&self, request: alloc::vec::Vec<u8>, before_submit: F, cancellation: C) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static, C: core::future::future::Future<Output = ()> + core::marker::Send + 'static | Poll call notifications with caller cancellation and account shutdown. Interruption is not proof that the read-only request was never submitted.
 fn wechat_protocol::NativeClient::call_live_sync_observed | #[cfg(not(target_arch = \"wasm32\"))] async fn<F, C, O>(&self, request: alloc::vec::Vec<u8>, wait_timeout: core::time::Duration, before_submit: F, cancellation: C, retain_reply: O) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static, C: core::future::future::Future<Output = ()> + core::marker::Send + 'static, O: core::ops::function::Fn(&[u8]) -> anyhow::Result<()> + core::marker::Send + core::marker::Sync + 'static | Poll call notifications with independent wait timeout, cancellation, and a reply-retention observer invoked before adopting any updated cookie.
 fn wechat_protocol::NativeClient::call_live_sync_with_wait_timeout | #[cfg(not(target_arch = \"wasm32\"))] async fn<F, C>(&self, request: alloc::vec::Vec<u8>, wait_timeout: core::time::Duration, before_submit: F, cancellation: C) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static, C: core::future::future::Future<Output = ()> + core::marker::Send + 'static | Keep the handshake deadline independent of the long read-only wait. The caller owns any retry/reconciliation policy; this submits at most once.
@@ -2375,6 +2515,7 @@ fn wechat_protocol::NativeClient::download_app_attach_chunk | async fn(&self, re
 fn wechat_protocol::NativeClient::download_avatars | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::wire::AvatarBytes>> | MISSING DOC
 fn wechat_protocol::NativeClient::download_voice_chunk | async fn(&self, server_message_id: u64, total_length: u32, offset: u32) -> anyhow::Result<wechat_protocol::wire::VoiceChunk> | MISSING DOC
 fn wechat_protocol::NativeClient::export_account_state | fn(&self) -> anyhow::Result<wechat_protocol::client::AccountState> | Export secret state for persistence. This snapshot does not transfer ownership or authorize another writer; use quiesce_and_export for handoff.
+fn wechat_protocol::NativeClient::facing_create_chatroom | async fn(&self, req: &wechat_protocol::group_advanced::tools::FacingChatRoomRequest) -> anyhow::Result<wechat_protocol::group_advanced::tools::FacingChatRoomReply> | Query, join, or exit a face-to-face group (`mmfacingcreatechatroom`, CGI 653).
 fn wechat_protocol::NativeClient::favorites_add | async fn(&self, request: &wechat_protocol::favorites::add::FavoriteAddRequest) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteAddReply> | Add one Favorites item. A non-zero result comes back in [`fav::FavoriteAddReply::ret`], with the item ID when the server still returned one. A rejected session is reported by the transport. Sent once: repeat a lost add with the same [`fav::FavoriteAddRequest::client_id`], as the official client does.
 fn wechat_protocol::NativeClient::favorites_batch_get | async fn(&self, ids: &[u32]) -> anyhow::Result<wechat_protocol::favorites::FavoriteBatch> | Read the detail of up to [`fav::BATCH_GET_LIMIT`] distinct, non-zero item ids. A per-item non-zero status is reported in the result, not as an error; ids the server did not return are listed in [`fav::FavoriteBatch::missing`].
 fn wechat_protocol::NativeClient::favorites_bind_tags | async fn(&self, bindings: &[wechat_protocol::favorites::writes::FavoriteTagBinding]) -> anyhow::Result<wechat_protocol::favorites::writes::FavoriteChangeReply> | Add tags to items and remove them, all in one request. An entry with tag id 0 creates a tag; the tags created come back in [`fav::FavoriteChangeReply::tags`]. The reply has no per-entry result: the items' tag lists change on the item stream afterwards.
@@ -2388,6 +2529,8 @@ fn wechat_protocol::NativeClient::favorites_sync_page | async fn(&self, selector
 fn wechat_protocol::NativeClient::favorites_touch | async fn(&self, id: u32, update_time: u32) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteTouchReply> | Move one Favorites item's time to `update_time` (Unix seconds), as the official client does when a message already in Favorites is added again. A non-zero result comes back in [`fav::FavoriteTouchReply::ret`].
 fn wechat_protocol::NativeClient::from_account_with_transport | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Bind an accepted account to a client backed by a pluggable [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::from_account_with_transport_and_persistence | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport, persistence: alloc::sync::Arc<dyn wechat_protocol::client::account::AccountPersistence>) -> anyhow::Result<Self> | Bind an accepted account with both a pluggable [`crate::transport::ProtocolTransport`] and a data-only persistence callback. Construction performs no network operation or initial write.
+fn wechat_protocol::NativeClient::get_chatroom_info_detail | async fn(&self, room: &str) -> anyhow::Result<wechat_protocol::group_advanced::admin::ChatRoomInfoDetail> | Fetch chatroom announcement, tools, status flags, and pinned messages (`getchatroominfodetail`, CGI 223).
+fn wechat_protocol::NativeClient::get_chatroom_top_msg_detail | async fn(&self, room: &str, top_ids: &[u32]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary>> | Fetch pinned message details (`chatroomtopmsggetdetail`, CGI 5168).
 fn wechat_protocol::NativeClient::group_detail_raw | async fn(&self, group_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::group_inventory | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::client::group_inventory::GroupMetadataPage> | MISSING DOC
 fn wechat_protocol::NativeClient::group_mutation_raw | async fn(&self, request: &wechat_protocol::client::group_mutation::GroupRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2432,11 +2575,14 @@ fn wechat_protocol::NativeClient::quiesce_and_export | async fn(&self) -> anyhow
 fn wechat_protocol::NativeClient::recall_message | async fn(&self, request: &wechat_protocol::client::revoke::MessageRecall) -> anyhow::Result<wechat_protocol::client::revoke::MessageRecallReply> | MISSING DOC
 fn wechat_protocol::NativeClient::receive_red_packet | async fn(&self, red_packet: &wechat_protocol::red_packets::RedPacketRef) -> anyhow::Result<wechat_protocol::red_packets::RedPacketReceiveReply> | Inspect a red packet's cover status (`receivewxhb`, CGI 1581). It moves no money and returns the `timingIdentifier` needed to open it.
 fn wechat_protocol::NativeClient::refresh_qr_login_async | async fn(&self, attempt: &wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously replace an expired, unscanned QR challenge while preserving installation key-info.
+fn wechat_protocol::NativeClient::remove_chatroom_admins | async fn(&self, room: &str, usernames: &[alloc::string::String]) -> anyhow::Result<()> | Remove chatroom admin privileges from members (`delchatroomadmin`, CGI 259).
 fn wechat_protocol::NativeClient::remove_contact | async fn(&self, username: &str) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupMutationReply> | Remove this account's relationship, preserving remote and local chat history.
 fn wechat_protocol::NativeClient::renew_session | async fn(&self, computer_name: &str) -> anyhow::Result<()> | Explicitly renew this account once. Concurrent requests from the prior credential generation cannot submit or adopt responses after acceptance. There is no QR fallback and no retry after an uncertain auth outcome.
+fn wechat_protocol::NativeClient::reply_chatroom_todo | async fn(&self, room: &str, todo_id: &str, creator: core::option::Option<&str>) -> anyhow::Result<()> | Acknowledge a chatroom to-do item (`roomtoolsreplytodo`, CGI 3854).
 fn wechat_protocol::NativeClient::request | async fn<T, F>(&self, operation: F) -> anyhow::Result<T> where F: core::ops::async_function::AsyncFnOnce(&mut wechat_protocol::client::account::scoped::AsyncAccountRequest) -> anyhow::Result<T> | Execute one scoped account operation on this client's [`crate::transport::ProtocolTransport`], with the same admission, credential-generation, storage and handoff barriers as the ordinary account operations.
 fn wechat_protocol::NativeClient::reserve_file_upload | async fn(&self, destination: &str, progress_client_id: &str, file_name: &str, plaintext_bytes: usize, md5: &str) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | MISSING DOC
 fn wechat_protocol::NativeClient::resolve_web_a8key | async fn(&self, request: &wechat_protocol::webview_a8key::WebA8KeyRequest) -> anyhow::Result<wechat_protocol::webview_a8key::WebA8KeyResponse> | Ask WeChat to authorize an http or https address for the signed-in account. The reply is credential material for the account's web session.
+fn wechat_protocol::NativeClient::revoke_chatroom_qrcode | async fn(&self, room: &str, qrcode: &str) -> anyhow::Result<()> | Revoke an active group invite QR code (`revokechatroomqrcode`, CGI 700).
 fn wechat_protocol::NativeClient::search_contact | async fn(&self, query: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactSearchResult> | Discover a contact without saving or requesting friendship.
 fn wechat_protocol::NativeClient::send_app_msg | async fn(&self, params: &wechat_protocol::forward::AppMsgSendParams) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit one type-`49` application message (such as a forwarded link, Channels card, or combine-and-forward `49/19` record) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`). No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_app_msg_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(&self, params: &wechat_protocol::forward::AppMsgSendParams, before_submit: F) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Submit one type-`49` application message over CGI `222` with a final pre-submission guard invoked right before transport handoff. No automatic renewal or retry is performed.
@@ -2462,6 +2608,9 @@ fn wechat_protocol::NativeClient::send_video_with_group | async fn(&self, destin
 fn wechat_protocol::NativeClient::send_video_with_options | async fn(&self, destination: &str, client_id: &str, upload: &wechat_protocol::media::UploadedVideo, play_seconds: u32, options: wechat_protocol::media_send::quote::MediaSendOptions) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit an uploaded video with optional `<extcommoninfo>` metadata (a media set, a compact reply reference, or both on the first item of a replying set).
 fn wechat_protocol::NativeClient::send_voice | async fn(&self, destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8]) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Upload and submit one encoded voice note.
 fn wechat_protocol::NativeClient::send_voice_with_quote | async fn(&self, destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8], quote: core::option::Option<wechat_protocol::media_send::quote::MediaQuote>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Upload and submit one encoded voice note, optionally carrying a compact reply reference (`<extcommoninfo><refermsg>`) in CGI 127 field 24 on every upload piece.
+fn wechat_protocol::NativeClient::set_chatroom_access_verify | async fn(&self, room: &str, require_approval: bool) -> anyhow::Result<()> | Toggle group join approval verification via `oplog` (CGI 681, cmdId 66).
+fn wechat_protocol::NativeClient::set_chatroom_only_admin_topic | async fn(&self, room: &str, enabled: bool) -> anyhow::Result<()> | Toggle whether only admins may edit the group topic via `oplog` (CGI 681, cmdId 76).
+fn wechat_protocol::NativeClient::set_chatroom_top_msg | async fn(&self, input: &wechat_protocol::group_advanced::admin::ChatRoomTopMsgInput) -> anyhow::Result<u32> | Pin or unpin a message in a chatroom (`chatroomtopmsg`, CGI 11965).
 fn wechat_protocol::NativeClient::set_sticker_pack_membership_raw | async fn(&self, id: &str, added: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit a single journaled eligible-free membership intent and retain the raw acknowledgement before interpreting acceptance. No automatic retry.
 fn wechat_protocol::NativeClient::shutdown | async fn(&self) -> anyhow::Result<()> | Stop account-bound admission and wait for admitted network workers to finish. Cancelling this future does not reopen admission.
 fn wechat_protocol::NativeClient::start_profile_qr_login_async | async fn(&self, device: wechat_protocol::client::DeviceProfile, computer_name: &str, key_info: &[u8]) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously request one QR challenge for an existing installation while retaining its selected key-info.
@@ -2479,6 +2628,7 @@ fn wechat_protocol::NativeClient::stopped | async fn(&self) -> anyhow::Result<()
 fn wechat_protocol::NativeClient::sync | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one sync page using the owned account. The application still owns command retention, projection and committing the returned cursor.
 fn wechat_protocol::NativeClient::sync_scene | async fn(&self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | MISSING DOC
 fn wechat_protocol::NativeClient::sync_typing_tickets | async fn(&self, synckey: u64, scene: u32) -> anyhow::Result<wechat_protocol::typing::TypingTicketSyncReply> | Sync per-contact typing tickets (CGI 17849, `bypinfosynctypingcontactticket`).
+fn wechat_protocol::NativeClient::transfer_chatroom_owner | async fn(&self, room: &str, new_owner: &str) -> anyhow::Result<()> | Transfer chatroom ownership (`transferchatroomowner`, CGI 990).
 fn wechat_protocol::NativeClient::update_own_profile_oplogs | async fn(&self, ops: &[wechat_protocol::own_profile::OwnProfileOplog]) -> anyhow::Result<wechat_protocol::own_profile::OwnProfileOplogReply> | Submit one or more personal-profile oplog operations via CGI 681 (`oplog`) and decode the per-operation server results.
 fn wechat_protocol::NativeClient::upload_own_avatar | async fn(&self, jpeg_bytes: &[u8]) -> anyhow::Result<wechat_protocol::own_profile::UploadedAvatar> | Upload a prepared JPEG or PNG avatar via CGI 157 (`uploadhdheadimg`, direct chunked `UploadMode = 0`) and return the final server-assigned URLs.
 fn wechat_protocol::NativeClient::upload_sticker_chunk | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<wechat_protocol::sticker_upload::StickerUploadAcknowledgement> | Upload one direct custom-sticker chunk. Journal before submission and retain the receipt; failure does not authorize an automatic resend.
@@ -2918,6 +3068,46 @@ fn wechat_protocol::forward::decode_app_msg_send | fn(input: &[u8], client_id: &
 fn wechat_protocol::forward::forward_app_msg_xml | fn(sender: &str, raw_xml: &str) -> anyhow::Result<(u32, alloc::string::String)> | Extract the `<appmsg ...>...</appmsg>` subtree from a stored type-`49` message XML, enforce `<disableforward>` restrictions, and append a sibling `<fromusername>` naming `sender` (without an outer `<msg>` wrapper) for CGI `222` submission.
 fn wechat_protocol::forward::location_send_request | fn(destination: &str, content_xml: &str, created_at: u32, client_id: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`) request for a type-`48` static location pin.
 fn wechat_protocol::forward::validate_location_xml | fn(raw_xml: &str) -> anyhow::Result<alloc::string::String> | Validate a static location XML document (`<msg><location x="..." y="..." .../></msg>`) and return the trimmed canonical XML string.
+fn wechat_protocol::group_advanced::admin::decode_chatroom_info_detail | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::group_advanced::admin::ChatRoomInfoDetail> | Decode announcement, room tools, status flags, and pinned messages from `getchatroominfodetail`.
+fn wechat_protocol::group_advanced::admin::decode_chatroom_info_detail_top_msgs | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary>> | Decode pinned messages (`TopMsgInfo`, repeated field 14) from `getchatroominfodetail`.
+fn wechat_protocol::group_advanced::admin::decode_chatroom_top_msg | fn(raw: &[u8]) -> anyhow::Result<u32> | Decode a `chatroomtopmsg` (CGI 11965) response and return the assigned `top_id`.
+fn wechat_protocol::group_advanced::admin::decode_chatroom_top_msg_detail | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary>> | Decode a `chatroomtopmsggetdetail` (CGI 5168) response payload.
+fn wechat_protocol::group_advanced::admin::decode_simple_group_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode a simple `BaseResponse`-only group-management response.
+fn wechat_protocol::group_advanced::admin::encode_chatroom_admin_op | fn(state: &wechat_protocol::client::AccountState, room: &str, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `addchatroomadmin` (CGI 889) or `delchatroomadmin` (CGI 259) request payload.
+fn wechat_protocol::group_advanced::admin::encode_chatroom_info_detail | fn(state: &wechat_protocol::client::AccountState, room: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `getchatroominfodetail` (CGI 223) request payload.
+fn wechat_protocol::group_advanced::admin::encode_chatroom_top_msg | fn(state: &wechat_protocol::client::AccountState, input: &wechat_protocol::group_advanced::admin::ChatRoomTopMsgInput) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `chatroomtopmsg` (CGI 11965) request payload.
+fn wechat_protocol::group_advanced::admin::encode_chatroom_top_msg_detail | fn(state: &wechat_protocol::client::AccountState, room: &str, top_ids: &[u32]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `chatroomtopmsggetdetail` (CGI 5168) request payload.
+fn wechat_protocol::group_advanced::admin::encode_mod_chatroom_access_verify | fn(room: &str, require_approval: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `oplog` (CGI 681, cmdId 66) request toggling group join verification.
+fn wechat_protocol::group_advanced::admin::encode_transfer_owner | fn(state: &wechat_protocol::client::AccountState, room: &str, new_owner: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `transferchatroomowner` (CGI 990) request payload.
+fn wechat_protocol::group_advanced::decode_chatroom_info_detail | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::group_advanced::admin::ChatRoomInfoDetail> | Decode announcement, room tools, status flags, and pinned messages from `getchatroominfodetail`.
+fn wechat_protocol::group_advanced::decode_chatroom_info_detail_top_msgs | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary>> | Decode pinned messages (`TopMsgInfo`, repeated field 14) from `getchatroominfodetail`.
+fn wechat_protocol::group_advanced::decode_chatroom_top_msg | fn(raw: &[u8]) -> anyhow::Result<u32> | Decode a `chatroomtopmsg` (CGI 11965) response and return the assigned `top_id`.
+fn wechat_protocol::group_advanced::decode_chatroom_top_msg_detail | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary>> | Decode a `chatroomtopmsggetdetail` (CGI 5168) response payload.
+fn wechat_protocol::group_advanced::decode_facing_chatroom_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::group_advanced::tools::FacingChatRoomReply> | Decode an `mmfacingcreatechatroom` (CGI 653) response payload.
+fn wechat_protocol::group_advanced::decode_group_oplog_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode a CGI 681 (`oplog`) reply for group settings.
+fn wechat_protocol::group_advanced::decode_simple_group_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode a simple `BaseResponse`-only group-management response.
+fn wechat_protocol::group_advanced::encode_alter_watch_members_request | fn(state: &wechat_protocol::client::AccountState, room: &str, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `alterchatroomwatchmembers` (CGI 447) request payload.
+fn wechat_protocol::group_advanced::encode_approve_chatroom_member_request | fn(state: &wechat_protocol::client::AccountState, room: &str, ticket: &str, target_username: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `approveaddchatroommember` (CGI 774) request payload (note: no `BaseRequest`).
+fn wechat_protocol::group_advanced::encode_chatroom_admin_op | fn(state: &wechat_protocol::client::AccountState, room: &str, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `addchatroomadmin` (CGI 889) or `delchatroomadmin` (CGI 259) request payload.
+fn wechat_protocol::group_advanced::encode_chatroom_info_detail | fn(state: &wechat_protocol::client::AccountState, room: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `getchatroominfodetail` (CGI 223) request payload.
+fn wechat_protocol::group_advanced::encode_chatroom_top_msg | fn(state: &wechat_protocol::client::AccountState, input: &wechat_protocol::group_advanced::admin::ChatRoomTopMsgInput) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `chatroomtopmsg` (CGI 11965) request payload.
+fn wechat_protocol::group_advanced::encode_chatroom_top_msg_detail | fn(state: &wechat_protocol::client::AccountState, room: &str, top_ids: &[u32]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `chatroomtopmsggetdetail` (CGI 5168) request payload.
+fn wechat_protocol::group_advanced::encode_facing_chatroom_request | fn(state: &wechat_protocol::client::AccountState, req: &wechat_protocol::group_advanced::tools::FacingChatRoomRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `mmfacingcreatechatroom` (CGI 653) request payload.
+fn wechat_protocol::group_advanced::encode_mod_chatroom_access_verify | fn(room: &str, require_approval: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `oplog` (CGI 681, cmdId 66) request toggling group join verification.
+fn wechat_protocol::group_advanced::encode_mod_only_admin_topic_oplog | fn(room: &str, enabled: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `oplog` (CGI 681, cmdId 76) request restricting topic edits to admins.
+fn wechat_protocol::group_advanced::encode_revoke_chatroom_qrcode_request | fn(state: &wechat_protocol::client::AccountState, room: &str, qrcode: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `revokechatroomqrcode` (CGI 700) request payload.
+fn wechat_protocol::group_advanced::encode_room_tools_alter_todo_request | fn(state: &wechat_protocol::client::AccountState, req: &wechat_protocol::group_advanced::tools::RoomTodoAlterRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `roomtoolsaltertodo` (CGI 3618) request payload.
+fn wechat_protocol::group_advanced::encode_room_tools_reply_todo_request | fn(state: &wechat_protocol::client::AccountState, room: &str, todo_id: &str, creator: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `roomtoolsreplytodo` (CGI 3854) request payload.
+fn wechat_protocol::group_advanced::encode_transfer_owner | fn(state: &wechat_protocol::client::AccountState, room: &str, new_owner: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `transferchatroomowner` (CGI 990) request payload.
+fn wechat_protocol::group_advanced::tools::decode_facing_chatroom_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::group_advanced::tools::FacingChatRoomReply> | Decode an `mmfacingcreatechatroom` (CGI 653) response payload.
+fn wechat_protocol::group_advanced::tools::decode_group_oplog_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode a CGI 681 (`oplog`) reply for group settings.
+fn wechat_protocol::group_advanced::tools::encode_alter_watch_members_request | fn(state: &wechat_protocol::client::AccountState, room: &str, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `alterchatroomwatchmembers` (CGI 447) request payload.
+fn wechat_protocol::group_advanced::tools::encode_approve_chatroom_member_request | fn(state: &wechat_protocol::client::AccountState, room: &str, ticket: &str, target_username: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `approveaddchatroommember` (CGI 774) request payload (note: no `BaseRequest`).
+fn wechat_protocol::group_advanced::tools::encode_facing_chatroom_request | fn(state: &wechat_protocol::client::AccountState, req: &wechat_protocol::group_advanced::tools::FacingChatRoomRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `mmfacingcreatechatroom` (CGI 653) request payload.
+fn wechat_protocol::group_advanced::tools::encode_mod_only_admin_topic_oplog | fn(room: &str, enabled: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `oplog` (CGI 681, cmdId 76) request restricting topic edits to admins.
+fn wechat_protocol::group_advanced::tools::encode_revoke_chatroom_qrcode_request | fn(state: &wechat_protocol::client::AccountState, room: &str, qrcode: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `revokechatroomqrcode` (CGI 700) request payload.
+fn wechat_protocol::group_advanced::tools::encode_room_tools_alter_todo_request | fn(state: &wechat_protocol::client::AccountState, req: &wechat_protocol::group_advanced::tools::RoomTodoAlterRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `roomtoolsaltertodo` (CGI 3618) request payload.
+fn wechat_protocol::group_advanced::tools::encode_room_tools_reply_todo_request | fn(state: &wechat_protocol::client::AccountState, room: &str, todo_id: &str, creator: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `roomtoolsreplytodo` (CGI 3854) request payload.
 fn wechat_protocol::group_announcement_request | fn(state: &wechat_protocol::client::AccountState, action: &wechat_protocol::client::group_mutation::GroupMutation, edit_time: u32, source_id: &str, data_id: &str) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupRpc> | Build the Linux text-only announcement publish: CGI 993 with the group in field 2, the text in field 3, a one-item `<group_notice_item>` XML in field 5, no attachments (field 6 = 0, field 7 absent) and field 8 = 1, which Linux sets when every item is text. Field 4 is never sent. `source_id` and `data_id` are 32 lowercase hex characters; see [`group_announcement_source_id`].
 fn wechat_protocol::group_announcement_source_id | fn(group: &str, own: &str, micros: u64) -> alloc::string::String | The `<sourceid>` Linux writes into an announcement: the MD5, in lowercase hex, of the group ID, this account's ID and the realtime clock in microseconds as decimal text, concatenated.
 fn wechat_protocol::group_contact_request | fn(record: &wechat_protocol::wire::ContactRecord, action: &wechat_protocol::client::group_mutation::GroupMutation) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupRpc> | Build the Linux full-contact write (oplog opcode 2, `ModContact`) for a group remark or save-to-contacts change. `record` must be WeChat's current copy of the group from an exact lookup.
@@ -3527,6 +3717,20 @@ impl core::clone::Clone for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::clone::Clone for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::clone::Clone for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::clone::Clone for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::clone::Clone for wechat_protocol::group_advanced::ChatRoomInfoDetail | impl | -
+impl core::clone::Clone for wechat_protocol::group_advanced::ChatRoomTopMsgInput | impl | -
+impl core::clone::Clone for wechat_protocol::group_advanced::ChatRoomTopMsgSummary | impl | -
+impl core::clone::Clone for wechat_protocol::group_advanced::FacingChatRoomReply | impl | -
+impl core::clone::Clone for wechat_protocol::group_advanced::FacingChatRoomRequest | impl | -
+impl core::clone::Clone for wechat_protocol::group_advanced::FacingMemberSummary | impl | -
+impl core::clone::Clone for wechat_protocol::group_advanced::RoomTodoAlterRequest | impl | -
+impl core::clone::Clone for wechat_protocol::group_advanced::admin::ChatRoomInfoDetail | impl | -
+impl core::clone::Clone for wechat_protocol::group_advanced::admin::ChatRoomTopMsgInput | impl | -
+impl core::clone::Clone for wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary | impl | -
+impl core::clone::Clone for wechat_protocol::group_advanced::tools::FacingChatRoomReply | impl | -
+impl core::clone::Clone for wechat_protocol::group_advanced::tools::FacingChatRoomRequest | impl | -
+impl core::clone::Clone for wechat_protocol::group_advanced::tools::FacingMemberSummary | impl | -
+impl core::clone::Clone for wechat_protocol::group_advanced::tools::RoomTodoAlterRequest | impl | -
 impl core::clone::Clone for wechat_protocol::location::StaticLocation | impl | -
 impl core::clone::Clone for wechat_protocol::media::CdnConfig | impl | -
 impl core::clone::Clone for wechat_protocol::media::CdnDownloadFailure | impl | -
@@ -3851,6 +4055,18 @@ impl core::cmp::Eq for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::cmp::Eq for wechat_protocol::group_advanced::ChatRoomInfoDetail | impl | -
+impl core::cmp::Eq for wechat_protocol::group_advanced::ChatRoomTopMsgInput | impl | -
+impl core::cmp::Eq for wechat_protocol::group_advanced::ChatRoomTopMsgSummary | impl | -
+impl core::cmp::Eq for wechat_protocol::group_advanced::FacingChatRoomReply | impl | -
+impl core::cmp::Eq for wechat_protocol::group_advanced::FacingMemberSummary | impl | -
+impl core::cmp::Eq for wechat_protocol::group_advanced::RoomTodoAlterRequest | impl | -
+impl core::cmp::Eq for wechat_protocol::group_advanced::admin::ChatRoomInfoDetail | impl | -
+impl core::cmp::Eq for wechat_protocol::group_advanced::admin::ChatRoomTopMsgInput | impl | -
+impl core::cmp::Eq for wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary | impl | -
+impl core::cmp::Eq for wechat_protocol::group_advanced::tools::FacingChatRoomReply | impl | -
+impl core::cmp::Eq for wechat_protocol::group_advanced::tools::FacingMemberSummary | impl | -
+impl core::cmp::Eq for wechat_protocol::group_advanced::tools::RoomTodoAlterRequest | impl | -
 impl core::cmp::Eq for wechat_protocol::media::CdnDownloadFailure | impl | -
 impl core::cmp::Eq for wechat_protocol::media::CdnDownloadFailureCause | impl | -
 impl core::cmp::Eq for wechat_protocol::media::CdnRangeProbe | impl | -
@@ -4121,6 +4337,20 @@ impl core::cmp::PartialEq for wechat_protocol::forward::RecordDataItem | impl | 
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::group_advanced::ChatRoomInfoDetail | impl | -
+impl core::cmp::PartialEq for wechat_protocol::group_advanced::ChatRoomTopMsgInput | impl | -
+impl core::cmp::PartialEq for wechat_protocol::group_advanced::ChatRoomTopMsgSummary | impl | -
+impl core::cmp::PartialEq for wechat_protocol::group_advanced::FacingChatRoomReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::group_advanced::FacingChatRoomRequest | impl | -
+impl core::cmp::PartialEq for wechat_protocol::group_advanced::FacingMemberSummary | impl | -
+impl core::cmp::PartialEq for wechat_protocol::group_advanced::RoomTodoAlterRequest | impl | -
+impl core::cmp::PartialEq for wechat_protocol::group_advanced::admin::ChatRoomInfoDetail | impl | -
+impl core::cmp::PartialEq for wechat_protocol::group_advanced::admin::ChatRoomTopMsgInput | impl | -
+impl core::cmp::PartialEq for wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary | impl | -
+impl core::cmp::PartialEq for wechat_protocol::group_advanced::tools::FacingChatRoomReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::group_advanced::tools::FacingChatRoomRequest | impl | -
+impl core::cmp::PartialEq for wechat_protocol::group_advanced::tools::FacingMemberSummary | impl | -
+impl core::cmp::PartialEq for wechat_protocol::group_advanced::tools::RoomTodoAlterRequest | impl | -
 impl core::cmp::PartialEq for wechat_protocol::location::StaticLocation | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::CdnDownloadFailure | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::CdnDownloadFailureCause | impl | -
@@ -4289,6 +4519,12 @@ impl core::default::Default for wechat_protocol::favorites::FavoriteLocationCont
 impl core::default::Default for wechat_protocol::favorites::FavoriteMediaContent | impl | -
 impl core::default::Default for wechat_protocol::favorites::FavoriteStoredNote | impl | -
 impl core::default::Default for wechat_protocol::forward::RecordDataItem | impl | -
+impl core::default::Default for wechat_protocol::group_advanced::ChatRoomInfoDetail | impl | -
+impl core::default::Default for wechat_protocol::group_advanced::FacingChatRoomReply | impl | -
+impl core::default::Default for wechat_protocol::group_advanced::FacingMemberSummary | impl | -
+impl core::default::Default for wechat_protocol::group_advanced::admin::ChatRoomInfoDetail | impl | -
+impl core::default::Default for wechat_protocol::group_advanced::tools::FacingChatRoomReply | impl | -
+impl core::default::Default for wechat_protocol::group_advanced::tools::FacingMemberSummary | impl | -
 impl core::default::Default for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::default::Default for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::default::Default for wechat_protocol::moments::PostChannelsLive | impl | -
@@ -4513,6 +4749,20 @@ impl core::fmt::Debug for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::fmt::Debug for wechat_protocol::group_advanced::ChatRoomInfoDetail | impl | -
+impl core::fmt::Debug for wechat_protocol::group_advanced::ChatRoomTopMsgInput | impl | -
+impl core::fmt::Debug for wechat_protocol::group_advanced::ChatRoomTopMsgSummary | impl | -
+impl core::fmt::Debug for wechat_protocol::group_advanced::FacingChatRoomReply | impl | -
+impl core::fmt::Debug for wechat_protocol::group_advanced::FacingChatRoomRequest | impl | -
+impl core::fmt::Debug for wechat_protocol::group_advanced::FacingMemberSummary | impl | -
+impl core::fmt::Debug for wechat_protocol::group_advanced::RoomTodoAlterRequest | impl | -
+impl core::fmt::Debug for wechat_protocol::group_advanced::admin::ChatRoomInfoDetail | impl | -
+impl core::fmt::Debug for wechat_protocol::group_advanced::admin::ChatRoomTopMsgInput | impl | -
+impl core::fmt::Debug for wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary | impl | -
+impl core::fmt::Debug for wechat_protocol::group_advanced::tools::FacingChatRoomReply | impl | -
+impl core::fmt::Debug for wechat_protocol::group_advanced::tools::FacingChatRoomRequest | impl | -
+impl core::fmt::Debug for wechat_protocol::group_advanced::tools::FacingMemberSummary | impl | -
+impl core::fmt::Debug for wechat_protocol::group_advanced::tools::RoomTodoAlterRequest | impl | -
 impl core::fmt::Debug for wechat_protocol::location::StaticLocation | impl | -
 impl core::fmt::Debug for wechat_protocol::media::CdnConfig | impl | -
 impl core::fmt::Debug for wechat_protocol::media::CdnDownloadFailure | impl | -
@@ -4931,6 +5181,20 @@ impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordDataI
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::group_advanced::ChatRoomInfoDetail | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::group_advanced::ChatRoomTopMsgInput | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::group_advanced::ChatRoomTopMsgSummary | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::group_advanced::FacingChatRoomReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::group_advanced::FacingChatRoomRequest | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::group_advanced::FacingMemberSummary | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::group_advanced::RoomTodoAlterRequest | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::group_advanced::admin::ChatRoomInfoDetail | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::group_advanced::admin::ChatRoomTopMsgInput | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::group_advanced::tools::FacingChatRoomReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::group_advanced::tools::FacingChatRoomRequest | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::group_advanced::tools::FacingMemberSummary | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::group_advanced::tools::RoomTodoAlterRequest | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::location::StaticLocation | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::CdnDownloadFailure | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::CdnDownloadFailureCause | impl | -
@@ -5192,6 +5456,14 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::RecordDataIt
 impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::RecordLocationItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::RecordReferMsgItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::RecordWebUrlItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::group_advanced::ChatRoomInfoDetail | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::group_advanced::ChatRoomTopMsgSummary | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::group_advanced::FacingChatRoomReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::group_advanced::FacingMemberSummary | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::group_advanced::admin::ChatRoomInfoDetail | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::group_advanced::tools::FacingChatRoomReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::group_advanced::tools::FacingMemberSummary | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media::CdnConfig | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media::CdnLocation | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media::MediaDescriptor | impl<'de> | -
@@ -5381,6 +5653,14 @@ impl serde_core::ser::Serialize for wechat_protocol::forward::RecordDataItem | i
 impl serde_core::ser::Serialize for wechat_protocol::forward::RecordLocationItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::group_advanced::ChatRoomInfoDetail | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::group_advanced::ChatRoomTopMsgSummary | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::group_advanced::FacingChatRoomReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::group_advanced::FacingMemberSummary | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::group_advanced::admin::ChatRoomInfoDetail | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::group_advanced::tools::FacingChatRoomReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::group_advanced::tools::FacingMemberSummary | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::CdnConfig | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::CdnLocation | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::MediaDescriptor | impl | -
@@ -5505,6 +5785,9 @@ mod wechat_protocol::custom_stickers | - | Custom collection reads and mutations
 mod wechat_protocol::favorites | - | Favorites: storage usage (CGI 438), the item and tag sync streams (CGI 400) and item details (CGI 402), plus the changes this crate can make: deleting items and adding, removing, renaming and deleting tags (see [`FavoriteChangeReply`]), adding a chat message (see [`FavoriteChatItem`] and [`FavoriteAddRequest`]), with the uploads a picture or video needs first (see [`PreparedFavoriteUpload`]), and editing a note's text (see [`FavoriteStoredNote`] and [`FavoriteEditReply`]).
 mod wechat_protocol::file_upload | - | File-upload message reservation. This authenticated request can affect the account's message state; callers must persist its receipt and never retry an uncertain response automatically.
 mod wechat_protocol::forward | - | Wire codecs and XML builders for native message forwarding: - Static location pins (type `48`) over CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`). - Preserved application messages (type `49` subtypes) and combine-and-forward chat history records (type `49` / subtype `19`) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`).
+mod wechat_protocol::group_advanced | - | Advanced group management codecs: pinned messages, admins, owner transfer, room tools, invite approval, QR revocation, and face-to-face group creation.
+mod wechat_protocol::group_advanced::admin | - | Admin, owner-transfer, pinned-message, and access-verify codecs. Group administrator, owner transfer, pinned message, and access-verify codecs.
+mod wechat_protocol::group_advanced::tools | - | Room tools, invite approval, QR revocation, and face-to-face group creation codecs. Room tools, invite approval, QR revocation, only-admin-topic oplog, and face-to-face group creation codecs.
 mod wechat_protocol::location | - | Static location pins (message type 48), read from the message XML without contacting a map service or joining the separate live-location protocol.
 mod wechat_protocol::media | - | Bounded native CDN transport. This uses the observed HTTP carrier on port 443, not HTTPS. Media encryption and advertised size/digests are checked separately.
 mod wechat_protocol::media_send | - | Final media-message metadata. CDN upload and message submission are separate steps; persist source bytes, generated keys and intent before either step.
@@ -5724,6 +6007,20 @@ struct wechat_protocol::forward::RecordDataItem | struct { public fields } | One
 struct wechat_protocol::forward::RecordLocationItem | struct { public fields } | Location sub-element (`<locitem>`) embedded inside a combine-and-forward `<dataitem datatype="6">`.
 struct wechat_protocol::forward::RecordReferMsgItem | struct { public fields } | Quoted-reference sub-element (`<refermsgitem>`) embedded inside a combine-and-forward quote item.
 struct wechat_protocol::forward::RecordWebUrlItem | struct { public fields } | Web-link sub-element (`<weburlitem>`) embedded inside a combine-and-forward `<dataitem datatype="5">`.
+struct wechat_protocol::group_advanced::ChatRoomInfoDetail | struct { public fields } | Decoded `getchatroominfodetail` metadata including pinned messages and room tools.
+struct wechat_protocol::group_advanced::ChatRoomTopMsgInput | struct { public fields } | Request parameters for pinning or unpinning a chatroom message (`chatroomtopmsg`).
+struct wechat_protocol::group_advanced::ChatRoomTopMsgSummary | struct { public fields } | Summary of a pinned message inside a chatroom.
+struct wechat_protocol::group_advanced::FacingChatRoomReply | struct { public fields } | Decoded response from `mmfacingcreatechatroom` (CGI 653).
+struct wechat_protocol::group_advanced::FacingChatRoomRequest | struct { public fields } | Parameters for `mmfacingcreatechatroom` (CGI 653).
+struct wechat_protocol::group_advanced::FacingMemberSummary | struct { public fields } | Member summary returned by `mmfacingcreatechatroom`.
+struct wechat_protocol::group_advanced::RoomTodoAlterRequest | struct { public fields } | Parameters for creating, updating, or removing a chatroom to-do (`roomtoolsaltertodo`).
+struct wechat_protocol::group_advanced::admin::ChatRoomInfoDetail | struct { public fields } | Decoded `getchatroominfodetail` metadata including pinned messages and room tools.
+struct wechat_protocol::group_advanced::admin::ChatRoomTopMsgInput | struct { public fields } | Request parameters for pinning or unpinning a chatroom message (`chatroomtopmsg`).
+struct wechat_protocol::group_advanced::admin::ChatRoomTopMsgSummary | struct { public fields } | Summary of a pinned message inside a chatroom.
+struct wechat_protocol::group_advanced::tools::FacingChatRoomReply | struct { public fields } | Decoded response from `mmfacingcreatechatroom` (CGI 653).
+struct wechat_protocol::group_advanced::tools::FacingChatRoomRequest | struct { public fields } | Parameters for `mmfacingcreatechatroom` (CGI 653).
+struct wechat_protocol::group_advanced::tools::FacingMemberSummary | struct { public fields } | Member summary returned by `mmfacingcreatechatroom`.
+struct wechat_protocol::group_advanced::tools::RoomTodoAlterRequest | struct { public fields } | Parameters for creating, updating, or removing a chatroom to-do (`roomtoolsaltertodo`).
 struct wechat_protocol::location::StaticLocation | #[non_exhaustive] struct { public fields } | A static location pin as sent. The coordinates are not converted and their coordinate system is not established.
 struct wechat_protocol::media::CdnClient | struct { private fields } | MISSING DOC
 struct wechat_protocol::media::CdnConfig | struct { public fields } | MISSING DOC
@@ -5957,6 +6254,7 @@ variant wechat_protocol::Service::ContactBootstrap | - | Initial contact catalog
 variant wechat_protocol::Service::ContactSync | - | Contact catalog sync.
 variant wechat_protocol::Service::Favorites | - | Favorites and notes synchronization/mutation service.
 variant wechat_protocol::Service::FileUploadReservation | - | File upload reservation.
+variant wechat_protocol::Service::GroupAdvanced | - | Advanced chatroom management (admins, owner, pins, tools, facing create).
 variant wechat_protocol::Service::GroupMetadata | - | Group catalog page.
 variant wechat_protocol::Service::GroupQrCode | - | A group's invite QR code.
 variant wechat_protocol::Service::Heartbeat | - | Persistent-connection heartbeat.

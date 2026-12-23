@@ -72,6 +72,8 @@ pub enum Service {
     UploadAvatar,
     /// Logged-in account's personal QR code (`getqrcode`).
     OwnQrCode,
+    /// Advanced chatroom management (admins, owner, pins, tools, facing create).
+    GroupAdvanced,
 }
 
 impl Service {
@@ -111,6 +113,7 @@ impl Service {
             Self::OwnProfile => "Own profile service",
             Self::UploadAvatar => "Avatar upload service",
             Self::OwnQrCode => "Own QR code",
+            Self::GroupAdvanced => "Group advanced service",
         }
     }
 }
