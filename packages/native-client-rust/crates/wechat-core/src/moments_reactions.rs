@@ -279,7 +279,7 @@ impl Core {
                 files.get(&id),
                 own.as_deref(),
             );
-            moment.pinned = moments_view::pinned(&reader, &[id])?.contains(&id);
+            moment.pinned = moments_view::pinned(&reader, own.as_deref(), &[id])?.contains(&id);
             Ok(moment)
         })
         .await

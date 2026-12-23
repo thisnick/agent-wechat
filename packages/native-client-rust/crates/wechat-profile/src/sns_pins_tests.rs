@@ -90,8 +90,16 @@ fn an_unpin_removes_one_row_and_moves_its_gap() {
     change(5, true);
     assert_eq!(pinned(&location, &keys), [(3, 1)]);
     let posts = [BIG + 1, BIG + 3, BIG + 5, BIG + 8];
-    let read = reader(&location, &keys).pinned_moments(&posts).unwrap();
-    assert_eq!(read, [BIG + 5]);
+    // An own post is pinned when it is marked. Anyone else's never is, so
+    // their list counts too.
+    let read = |own| {
+        reader(&location, &keys)
+            .pinned_moments(own, &posts)
+            .unwrap()
+    };
+    assert_eq!(read(Some(AUTHOR)), [BIG + 5]);
+    assert_eq!(read(Some("wxid_b")), [BIG + 3, BIG + 5]);
+    assert_eq!(read(None), [BIG + 3, BIG + 5]);
     // An author whose list name could not be read back is refused.
     let long = "a".repeat(510);
     assert!(apply_pinned_moments(&location, &keys, &long, &[], true, &options).is_err());

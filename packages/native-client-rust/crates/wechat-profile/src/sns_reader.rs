@@ -263,9 +263,12 @@ impl ProfileReader {
     }
 
     /// Which of these stored posts (at most [`MAX_MOMENT_ROWS`]) their authors
-    /// pinned to the top of their albums (`isTop`), as of when each post was
-    /// last stored. Posts that are not stored or are unreadable are left out.
-    pub fn pinned_moments(&self, tids: &[u64]) -> Result<Vec<u64>> {
+    /// pinned to the top of their albums, as last read. WeChat marks a pin in
+    /// the post itself (`isTop`) only for its author, so a post of anyone but
+    /// `own` also counts when its author's stored pinned list
+    /// ([`MomentTimeline::pinned`]) has it. Posts that are not stored or are
+    /// unreadable are left out.
+    pub fn pinned_moments(&self, own: Option<&str>, tids: &[u64]) -> Result<Vec<u64>> {
         if tids.len() > MAX_MOMENT_ROWS {
             return Err(ProfileError::InvalidQuery);
         }
@@ -275,16 +278,29 @@ impl ProfileReader {
         let Some(db) = self.sns()? else {
             return Ok(Vec::new());
         };
-        let mut query = db.prepare("SELECT content FROM SnsTimeLine WHERE tid=?1")?;
+        let mut query = db.prepare("SELECT user_name,content FROM SnsTimeLine WHERE tid=?1")?;
+        let mut listed = db.prepare(
+            "SELECT 1 FROM SnsUserTimeLineBreakFlagV2 \
+             WHERE tid_heigh_bit=?1 AND tid_low_bit=?2 AND user_name=?3",
+        )?;
         let mut out = Vec::new();
         for &tid in tids {
-            let content: Option<Option<String>> = query
-                .query_row([tid_parts(tid).0], |r| r.get(0))
+            let (key, high, low) = tid_parts(tid);
+            let row: Option<(Option<String>, Option<String>)> = query
+                .query_row([key], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?;
-            if content
-                .flatten()
-                .is_some_and(|c| super::pins::is_pinned(&c))
-            {
+            let Some((author, Some(content))) = row else {
+                continue;
+            };
+            let in_list = match author.filter(|author| own != Some(author)) {
+                Some(author) => listed.exists(rusqlite::params![
+                    high,
+                    low,
+                    super::pins::list_name(&author)
+                ])?,
+                None => false,
+            };
+            if in_list || super::pins::is_pinned(&content) {
                 out.push(tid);
             }
         }

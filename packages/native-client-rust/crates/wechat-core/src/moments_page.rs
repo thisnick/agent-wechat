@@ -18,7 +18,7 @@ pub(super) fn stored_page(
     let reader = core.profile_reader_owned(account)?;
     let rows = reader.moments(timeline, before, limit)?;
     let tids: Vec<u64> = rows.iter().map(|r| r.tid).collect();
-    let pinned = moments_view::pinned(&reader, &tids)?;
+    let pinned = moments_view::pinned(&reader, own.as_deref(), &tids)?;
     let posts: Vec<_> = rows
         .iter()
         .filter_map(|r| Some((r.tid, r.post.as_ref()?)))

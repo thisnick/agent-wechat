@@ -6,9 +6,10 @@ use wechat_protocol::moments::{PinnedPage, UserPage};
 const BIG: u64 = 1 << 63;
 const FRIEND: &str = "wxid_friend";
 
+/// A pinned post as WeChat sends it: marked only to its author.
 fn top(n: u64, author: &str) -> SnsObject {
     SnsObject {
-        is_top: 1,
+        is_top: (author == OWN).into(),
         ..post(BIG + n, author)
     }
 }
@@ -82,7 +83,10 @@ async fn a_pin_is_stored_once_wechat_accepts_it() {
     // The own album is read in full next time.
     assert!(core.moments_memory("one").albums.is_empty());
     let reader = core.profile_reader_owned("one").unwrap();
-    assert_eq!(reader.pinned_moments(&[BIG + 1]).unwrap(), [BIG + 1]);
+    assert_eq!(
+        reader.pinned_moments(Some(OWN), &[BIG + 1]).unwrap(),
+        [BIG + 1]
+    );
     // Again, and taking it away, are sent as asked.
     assert!(core.pin_moment("one", &id(1), true).await.unwrap().pinned);
     assert!(!core.pin_moment("one", &id(1), false).await.unwrap().pinned);
@@ -193,8 +197,14 @@ async fn an_album_first_page_stores_its_pinned_posts() {
         .lock()
         .unwrap()
         .push_back(album(&[9, 8], page(&[9, 3], 0, 0)));
-    assert_eq!(ids(&read(None).await.unwrap()), [9, 8]);
+    let first = read(None).await.unwrap();
+    assert_eq!(ids(&first), [9, 8]);
     assert_eq!(listed(&core, FRIEND), [9, 3]);
+    // The list says which posts are pinned, in the album and on their own.
+    let shown: Vec<bool> = first.items.iter().map(|m| m.pinned).collect();
+    assert_eq!(shown, [true, false]);
+    let one = |n| core.stored_moment_payload("one", BIG + n);
+    assert!(one(9).await.unwrap().pinned && !one(8).await.unwrap().pinned);
     // A later page says nothing about pins.
     lab.albums
         .lock()
@@ -209,6 +219,7 @@ async fn an_album_first_page_stores_its_pinned_posts() {
         .push_back(album(&[9, 8], page(&[3], 0, 0)));
     assert_eq!(ids(&read(None).await.unwrap())[..2], [9, 8]);
     assert_eq!(listed(&core, FRIEND), [3]);
+    assert!(!one(9).await.unwrap().pinned);
     assert!(core.stored_moment("one", BIG + 9).await.unwrap().is_some());
     assert!(core.moments_memory("one").albums.contains_key(FRIEND));
     // A pinned post that could not be read is asked for again.
@@ -260,6 +271,9 @@ async fn nothing_is_stored_after_a_sign_out_during_the_request() {
     }));
     assert!(core.pin_moment("one", &id(1), true).await.is_err());
     let reader = core.profile_reader_owned("one").unwrap();
-    assert!(reader.pinned_moments(&[BIG + 1]).unwrap().is_empty());
+    assert!(reader
+        .pinned_moments(Some(OWN), &[BIG + 1])
+        .unwrap()
+        .is_empty());
     assert!(reader.moment(BIG + 1).unwrap().is_some());
 }

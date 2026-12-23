@@ -286,9 +286,10 @@ pub(crate) fn cards<'a>(
 /// Which of these stored posts their authors pinned.
 pub(crate) fn pinned(
     reader: &ProfileReader,
+    own: Option<&str>,
     posts: &[u64],
 ) -> wechat_profile::Result<std::collections::HashSet<u64>> {
-    Ok(reader.pinned_moments(posts)?.into_iter().collect())
+    Ok(reader.pinned_moments(own, posts)?.into_iter().collect())
 }
 
 /// Whether a post's `ContentObject` type is a shared Channels post (28 or 36).
