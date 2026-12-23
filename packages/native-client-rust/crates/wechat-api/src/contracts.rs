@@ -1023,6 +1023,7 @@ pub fn typescript() -> String {
         wechat_core::ShareSendRequest::decl(),
         wechat_core::MusicSendRequest::decl(),
         wechat_core::ContactCardSendRequest::decl(),
+        wechat_core::LocationSendRequest::decl(),
         wechat_core::PatSendRequest::decl(),
         wechat_core::MessageForwardMode::decl(),
         wechat_core::MessageForwardRequest::decl(),

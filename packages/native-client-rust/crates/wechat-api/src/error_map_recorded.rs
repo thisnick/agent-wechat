@@ -535,6 +535,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::INVALID_LANGUAGE, 400, "invalid_language"),
     (codes::INVALID_LIMIT, 400, "invalid_request"),
     (codes::INVALID_LOCATION_METADATA, 400, "invalid_request"),
+    (
+        codes::INVALID_LOCATION_REQUEST,
+        400,
+        "invalid_location_request",
+    ),
     (codes::INVALID_MEDIA_BATCH, 400, "invalid_media_batch"),
     (codes::INVALID_MEDIA_IDEMPOTENCY_KEY, 400, "invalid_request"),
     (codes::INVALID_MEDIA_RANGE, 400, "invalid_request"),

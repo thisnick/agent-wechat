@@ -959,8 +959,6 @@ mod operations;
 mod app_msg;
 #[path = "account_favorites.rs"]
 mod favorites_operations;
-#[path = "account_location.rs"]
-mod location_operations;
 #[path = "account_moments.rs"]
 mod moments_operations;
 #[path = "account_own_profile.rs"]

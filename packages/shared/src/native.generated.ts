@@ -3932,6 +3932,28 @@ threadId: string,
  * or a `gh_*` Official Account).
  */
 contactId: string, };
+export type LocationSendRequest = { "kind": "location",
+/**
+ * ID of the chat to send to.
+ */
+threadId: string,
+/**
+ * Latitude in degrees, from -90 to 90. It is sent as given, with six decimals.
+ */
+latitude: number,
+/**
+ * Longitude in degrees, from -180 to 180. It is sent as given, with six decimals.
+ */
+longitude: number,
+/**
+ * Place name shown on the pin, one line of at most 4096 bytes.
+ */
+name: string,
+/**
+ * Address line shown below the name, one line of at most 4096 bytes. The name is shown
+ * there too when this is left out.
+ */
+address?: string, };
 export type PatSendRequest = { "kind": "pat",
 /**
  * ID of the chat.

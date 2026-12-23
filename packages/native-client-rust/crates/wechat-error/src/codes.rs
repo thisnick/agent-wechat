@@ -202,6 +202,7 @@ codes! {
     INVALID_LANGUAGE = "invalid_language",
     INVALID_LIMIT = "invalid_limit",
     INVALID_LOCATION_METADATA = "invalid_location_metadata",
+    INVALID_LOCATION_REQUEST = "invalid_location_request",
     INVALID_MEDIA_BATCH = "invalid_media_batch",
     INVALID_MEDIA_IDEMPOTENCY_KEY = "invalid_media_idempotency_key",
     INVALID_MEDIA_RANGE = "invalid_media_range",

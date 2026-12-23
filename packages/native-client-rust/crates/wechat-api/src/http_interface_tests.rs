@@ -119,6 +119,7 @@ payloads! {
     "StickerSendRequest" => wechat_core::StickerSendRequest,
     "ShareSendRequest" => wechat_core::ShareSendRequest,
     "ContactCardSendRequest" => wechat_core::ContactCardSendRequest,
+    "LocationSendRequest" => wechat_core::LocationSendRequest,
     "GroupNoteSendRequest" => wechat_core::GroupNoteSendRequest,
     "PatSendRequest" => wechat_core::PatSendRequest,
     "MessageForwardRequest" => wechat_core::MessageForwardRequest,

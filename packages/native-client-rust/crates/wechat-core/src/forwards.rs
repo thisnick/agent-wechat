@@ -515,7 +515,7 @@ fn app_session_summary(subtype: u32, title: Option<&str>) -> String {
     }
 }
 
-fn location_session_summary(card: &crate::LocationCard) -> String {
+pub(crate) fn location_session_summary(card: &crate::LocationCard) -> String {
     match card
         .name
         .as_deref()

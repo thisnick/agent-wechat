@@ -78,6 +78,8 @@ impl Core {
         };
         let expected_type = if let Some(card) = &payload.contact_card {
             i64::from(card.msg_type)
+        } else if payload.location.is_some() {
+            48
         } else if payload.share.is_some()
             || payload.quote.is_some()
             || payload.group_note.is_some()
@@ -90,6 +92,7 @@ impl Core {
         let rich_kinds = usize::from(payload.share.is_some())
             + usize::from(payload.quote.is_some())
             + usize::from(payload.contact_card.is_some())
+            + usize::from(payload.location.is_some())
             + usize::from(payload.group_note.is_some())
             + usize::from(payload.pat.is_some());
         // A Group Note's row has the server's time from the reply. It can come before ours when
@@ -205,6 +208,7 @@ mod tests {
             quote: None,
             mentions: None,
             contact_card: None,
+            location: None,
             group_note: None,
             pat: None,
         };
@@ -338,6 +342,7 @@ mod tests {
                 quote: None,
                 mentions: None,
                 contact_card: None,
+                location: None,
                 group_note: Some(crate::group_note_send::ResolvedGroupNoteSend {
                     request: crate::group_note_send::GroupNoteSendRequest::GroupNote {
                         thread_id: "peer".into(),
@@ -418,6 +423,7 @@ mod tests {
                 quote: None,
                 mentions: None,
                 contact_card: None,
+                location: None,
                 group_note: None,
                 pat: None,
             };

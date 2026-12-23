@@ -1,7 +1,9 @@
 //! Static pins are parsed from canonical message content, without map requests
 //! or joining the separate live-location sharing protocol.
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use wechat_error::codes;
 
 /// Coordinate system of a location pin's latitude and longitude.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -50,6 +52,73 @@ impl LocationCard {
         lines.push("Coordinate system: unknown".into());
         lines.join("\n")
     }
+}
+
+/// Send a location pin to a chat. It is a fixed point, not a live location.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(deny_unknown_fields)]
+pub enum LocationSendRequest {
+    /// Send a pin at the given coordinates.
+    Location {
+        /// ID of the chat to send to.
+        #[serde(rename = "threadId")]
+        thread_id: String,
+        /// Latitude in degrees, from -90 to 90. It is sent as given, with six decimals.
+        latitude: f64,
+        /// Longitude in degrees, from -180 to 180. It is sent as given, with six decimals.
+        longitude: f64,
+        /// Place name shown on the pin, one line of at most 4096 bytes.
+        name: String,
+        /// Address line shown below the name, one line of at most 4096 bytes. The name is shown
+        /// there too when this is left out.
+        #[serde(default)]
+        #[ts(optional)]
+        address: Option<String>,
+    },
+}
+
+impl LocationSendRequest {
+    /// Destination thread ID for this pin.
+    pub fn destination(&self) -> &str {
+        let Self::Location { thread_id, .. } = self;
+        thread_id
+    }
+
+    /// Check the coordinates, the name and the address, and that they make a pin we can send.
+    pub fn validate(&self) -> Result<()> {
+        self.resolve().map(drop)
+    }
+
+    /// The message XML to send and the chat list line it shows as.
+    pub(crate) fn resolve(&self) -> Result<ResolvedLocationSend> {
+        let Self::Location {
+            latitude,
+            longitude,
+            name,
+            address,
+            ..
+        } = self;
+        let xml = wechat_protocol::location::static_location_xml(
+            *latitude,
+            *longitude,
+            name,
+            address.as_deref(),
+        )
+        .map_err(|_| codes::INVALID_LOCATION_REQUEST)?;
+        let pin = parse(&xml).ok_or(codes::INVALID_LOCATION_REQUEST)?;
+        Ok(ResolvedLocationSend {
+            summary: crate::forwards::location_session_summary(&pin),
+            xml,
+        })
+    }
+}
+
+/// Sealed pin persisted inside an outgoing send intent before submission.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ResolvedLocationSend {
+    pub(crate) xml: String,
+    pub(crate) summary: String,
 }
 
 /// Read a static pin through the protocol crate's parser; the coordinates are reported as sent.

@@ -164,6 +164,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("group_note_unavailable", StatusCode::NOT_FOUND),
     ("image_size_limit", StatusCode::PAYLOAD_TOO_LARGE),
     ("invalid_contact_card_request", StatusCode::BAD_REQUEST),
+    ("invalid_location_request", StatusCode::BAD_REQUEST),
     ("invalid_contact_idempotency_key", StatusCode::BAD_REQUEST),
     ("invalid_contact_input", StatusCode::BAD_REQUEST),
     ("invalid_contact_request_id", StatusCode::BAD_REQUEST),

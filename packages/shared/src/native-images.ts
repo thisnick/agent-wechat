@@ -1,5 +1,5 @@
 import type { NativeMediaTicket, NativeMediaTicketRequest, NativeOperation } from "./native.generated.js";
-import { NativeGroupMethods } from "./native-groups.ts";
+import { NativeCardSendMethods } from "./native-card-sends.ts";
 import { id } from "./native-transport.ts";
 
 /** Saved image quality: the best copy saved (the default), or a specific one. */
@@ -8,7 +8,7 @@ export type NativeImageQuality = "best" | "original" | "standard" | "thumbnail";
 export type NativeBinaryContent = { bytes: Uint8Array; contentType: string };
 
 /** Avatars, saved message images and media stream tickets. */
-export class NativeImageMethods extends NativeGroupMethods {
+export class NativeImageMethods extends NativeCardSendMethods {
   /**
    * Issue a short-lived, multi-use stream ticket bound to one media asset or Moments media item
    * on this account, so `<video>`/`<audio>` elements or browser downloads can stream without

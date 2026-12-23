@@ -228,6 +228,36 @@ The token needs `send` scope. Use `GET /messages/{id}/card-avatar` (with `media`
 </TabItem>
 </Tabs>
 
+## Send a location
+
+Send a pin with a place name. It is a fixed point, not a live location.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages send CHAT_ID --location 37.7955,-122.3937 --title "Ferry Building" \
+  --address "1 Ferry Building, San Francisco"
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: location-001" \
+  -d '{"kind": "location", "threadId": "CHAT_ID", "latitude": 37.7955, "longitude": -122.3937,
+       "name": "Ferry Building", "address": "1 Ferry Building, San Francisco"}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+The token needs `send` scope.
+
+</TabItem>
+</Tabs>
+
+The coordinates are latitude, then longitude, in degrees. They are sent as you give them, with six decimals. They are not converted between coordinate systems, and the name isn't checked against a map. Without an address, the place name is shown on the address line too.
+
 ## Pat someone
 
 Pat (拍一拍) a member of a chat, as WeChat's "Tickle" does. In the desktop app, right-click a member's avatar and choose **Pat**. The chat shows a centred line such as "I tickled Mei Chen", worded by WeChat in your account's language.

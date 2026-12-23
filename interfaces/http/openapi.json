@@ -4006,6 +4006,50 @@
         "description": "Coordinate system of a location pin's latitude and longitude.",
         "type": "string"
       },
+      "LocationSendRequest": {
+        "additionalProperties": false,
+        "description": "Send a location pin to a chat. It is a fixed point, not a live location.",
+        "properties": {
+          "address": {
+            "default": null,
+            "description": "Address line shown below the name, one line of at most 4096 bytes. The name is shown\nthere too when this is left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "const": "location",
+            "type": "string"
+          },
+          "latitude": {
+            "description": "Latitude in degrees, from -90 to 90. It is sent as given, with six decimals.",
+            "format": "double",
+            "type": "number"
+          },
+          "longitude": {
+            "description": "Longitude in degrees, from -180 to 180. It is sent as given, with six decimals.",
+            "format": "double",
+            "type": "number"
+          },
+          "name": {
+            "description": "Place name shown on the pin, one line of at most 4096 bytes.",
+            "type": "string"
+          },
+          "threadId": {
+            "description": "ID of the chat to send to.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "threadId",
+          "latitude",
+          "longitude",
+          "name"
+        ],
+        "type": "object"
+      },
       "LoginRequest": {
         "additionalProperties": false,
         "description": "Options for signing an account in. Every field is optional.",
@@ -22560,7 +22604,7 @@
             ]
           }
         ],
-        "summary": "Send text, a share card, a contact card, staged media, a batch of staged images and videos, a stable sticker reference, a Group Note entry or a pat. The body shape follows its kind; the same Idempotency-Key returns the original send.",
+        "summary": "Send text, a share card, a contact card, a location pin, staged media, a batch of staged images and videos, a stable sticker reference, a Group Note entry or a pat. The body shape follows its kind; the same Idempotency-Key returns the original send.",
         "tags": [
           "messages"
         ],
@@ -22574,6 +22618,9 @@
           },
           {
             "$ref": "#/components/schemas/ContactCardSendRequest"
+          },
+          {
+            "$ref": "#/components/schemas/LocationSendRequest"
           },
           {
             "$ref": "#/components/schemas/MediaSendRequest"

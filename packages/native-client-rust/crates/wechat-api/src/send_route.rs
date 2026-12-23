@@ -12,7 +12,7 @@ fn reject_unsupported_quote_kind(input: &Value) -> ApiResult<()> {
             .is_some_and(|kind| {
                 matches!(
                     kind,
-                    "file" | "share" | "music" | "contact_card" | "group_note" | "pat"
+                    "file" | "share" | "music" | "contact_card" | "location" | "group_note" | "pat"
                 )
             })
     {
@@ -140,6 +140,11 @@ pub(super) async fn send(
                 ApiError::new(StatusCode::BAD_REQUEST, "invalid_contact_card_request")
             })?;
             accepted_json(app.core.send_contact_card(&a, key, request).await?)
+        }
+        Some("location") => {
+            let request: wechat_core::LocationSendRequest = serde_json::from_value(input)
+                .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request"))?;
+            accepted_json(app.core.send_location(&a, key, request).await?)
         }
         Some("share" | "music") => {
             let request: wechat_core::ShareSendRequest = serde_json::from_value(input)

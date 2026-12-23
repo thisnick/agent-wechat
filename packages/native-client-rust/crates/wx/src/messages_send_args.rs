@@ -9,7 +9,7 @@ pub(crate) struct MessageSendArgs {
     /// Send this URL as a shared link card; --title is required.
     #[arg(long, groups = ["payload", "card"], requires = "title")]
     pub(crate) share: Option<String>,
-    /// Title shown on the shared link card or music card.
+    /// Title shown on the shared link card or music card, or the place name of a location.
     #[arg(long, requires = "card")]
     pub(crate) title: Option<String>,
     /// Description shown on the shared link card.
@@ -23,6 +23,8 @@ pub(crate) struct MessageSendArgs {
     /// Send a contact card for a contact ID, Official Account ID, or "self".
     #[arg(long, group = "payload", value_name = "CONTACT_ID")]
     pub(crate) contact_card: Option<String>,
+    #[command(flatten)]
+    pub(crate) location: LocationArgs,
     /// Send this text message.
     #[arg(long, group = "payload")]
     pub(crate) text: Option<String>,
@@ -93,6 +95,51 @@ pub(crate) struct MessageSendArgs {
     /// Seconds to wait for the send to finish (up to 3600 for attachments, 900 otherwise).
     #[arg(long, default_value_t = 30, conflicts_with = "detach")]
     pub(crate) wait: u64,
+}
+
+/// The location flags of `wx messages send`.
+#[derive(Args)]
+pub(crate) struct LocationArgs {
+    /// Send a location pin at these degrees, such as 37.7749,-122.4194; --title is the place name.
+    #[arg(
+        long,
+        value_name = "LAT,LON",
+        groups = ["payload", "card"],
+        requires = "title",
+        value_parser = coordinates,
+        allow_hyphen_values = true
+    )]
+    pub(crate) location: Option<(f64, f64)>,
+    /// Address line shown below the place name of a location.
+    #[arg(long, requires = "location")]
+    pub(crate) address: Option<String>,
+}
+
+/// Reads `LAT,LON` in degrees. The ranges are checked with the rest of the request.
+fn coordinates(value: &str) -> Result<(f64, f64), String> {
+    let number = |part: &str| part.trim().parse::<f64>().ok();
+    value
+        .split_once(',')
+        .and_then(|(latitude, longitude)| Some((number(latitude)?, number(longitude)?)))
+        .ok_or_else(|| "expected latitude and longitude, such as 37.7749,-122.4194".to_owned())
+}
+
+impl LocationArgs {
+    /// The `kind: "location"` send these flags describe, or `None` without `--location`.
+    pub(crate) fn request(
+        self,
+        thread: &str,
+        title: Option<String>,
+    ) -> Option<wechat_core::LocationSendRequest> {
+        let (latitude, longitude) = self.location?;
+        Some(wechat_core::LocationSendRequest::Location {
+            thread_id: thread.to_owned(),
+            latitude,
+            longitude,
+            name: title.unwrap_or_default(),
+            address: self.address,
+        })
+    }
 }
 
 /// The music card flags of `wx messages send`. The low-bandwidth addresses a card can carry are
@@ -469,5 +516,49 @@ mod tests {
         assert_eq!(body["subtype"], 76);
         assert_eq!(body["mvObjectId"], "obj");
         assert!(music_request(&["--text", "hi"]).is_none());
+    }
+
+    #[test]
+    fn location_flags_build_a_location_send() {
+        let body = |flags: &[&str]| {
+            let args = send_args(flags).unwrap();
+            let request = args.location.request(&args.thread, args.title).unwrap();
+            request.validate().unwrap();
+            serde_json::to_value(&request).unwrap()
+        };
+        assert_eq!(
+            body(&["--location", "-33.8568, 151.2153", "--title", "Opera House"]),
+            serde_json::json!({
+                "kind": "location", "threadId": "peer", "latitude": -33.8568,
+                "longitude": 151.2153, "name": "Opera House", "address": null
+            })
+        );
+        let with_address = body(&[
+            "--location",
+            "1,2",
+            "--title",
+            "Pier",
+            "--address",
+            "1 Main St",
+        ]);
+        assert_eq!(with_address["address"], "1 Main St");
+        for bad in [
+            vec!["--location", "1,2"],
+            vec!["--location", "1", "--title", "Pier"],
+            vec!["--location", "north,2", "--title", "Pier"],
+            vec!["--location", "1,2", "--title", "Pier", "--text", "hi"],
+            vec!["--location", "1,2", "--title", "Pier", "--image", "a.jpg"],
+            vec![
+                "--location",
+                "1,2",
+                "--title",
+                "Pier",
+                "--quote-server-id",
+                "42",
+            ],
+            vec!["--text", "hi", "--address", "1 Main St"],
+        ] {
+            assert!(send_args(&bad).is_err(), "{bad:?}");
+        }
     }
 }

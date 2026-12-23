@@ -1,10 +1,21 @@
 //! Submitting a send whose payload holds its kind's exact content: a Group
-//! Note, a quote, a contact card, a pat, a share or a text with mentions, and
+//! Note, a quote, a contact card, a location, a pat, a share or a text with mentions, and
 //! the request hash that makes it idempotent. A child of runtime so it uses
 //! the actual `SendPayload` type.
 use super::*;
 
 impl SendPayload {
+    /// Whether this is text alone, which `perform_send` submits itself.
+    pub(super) fn is_plain_text(&self) -> bool {
+        self.quote.is_none()
+            && self.share.is_none()
+            && self.mentions.is_none()
+            && self.contact_card.is_none()
+            && self.location.is_none()
+            && self.group_note.is_none()
+            && self.pat.is_none()
+    }
+
     /// The idempotency hash of the request that queued this send: the kind's
     /// own request for a share, contact card, Group Note or pat; otherwise the
     /// chat, the text and the quote and mentions as requested.
@@ -14,6 +25,15 @@ impl SendPayload {
         mentions: Option<&crate::TextMentions>,
     ) -> Result<String> {
         let (destination, text) = (&self.thread_id, &self.text);
+        if let Some(pin) = &self.location {
+            // The XML has the coordinates as sent, so equal pins hash equally however their
+            // numbers were written in the request.
+            let request = json!({"threadId":destination,"location":pin.xml});
+            return Ok(format!(
+                "{:x}",
+                Sha256::digest(serde_json::to_vec(&request)?)
+            ));
+        }
         let request = match (&self.share, &self.contact_card, &self.group_note) {
             (Some(share), _, _) => serde_json::to_vec(share)?,
             (_, Some(card), _) => serde_json::to_vec(&card.request)?,
@@ -93,6 +113,21 @@ impl Core {
                         && result.returned_client_id_matches,
                     server_message_id: result.server_message_id,
                 })
+        } else if let Some(pin) = &payload.location {
+            native
+                .send_location(
+                    state,
+                    &payload.thread_id,
+                    &pin.xml,
+                    payload.created_at,
+                    payload.client_id,
+                )
+                .map(|result| SendReceipt {
+                    accepted: result.accepted,
+                    correlated: result.returned_destination_matches
+                        && result.returned_client_id_matches,
+                    server_message_id: result.server_message_id,
+                })
         } else if let Some(pat) = &payload.pat {
             native
                 .send_pat(state, &pat.chat, &pat.patted, &pat.client_id)
@@ -157,6 +192,7 @@ mod quote_hash_tests {
             quote: None,
             mentions: None,
             contact_card: None,
+            location: None,
             group_note: None,
             pat: None,
         }
