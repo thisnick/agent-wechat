@@ -91,6 +91,7 @@ pub use lan_login::login_lan_error_reason;
 pub mod contact_card;
 pub mod contact_fields;
 pub mod contact_sync;
+pub mod contacts_ext;
 pub mod crypto;
 pub mod favorites;
 pub mod file_upload;
