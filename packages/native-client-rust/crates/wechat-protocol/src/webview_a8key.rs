@@ -129,6 +129,19 @@ pub fn select_route(raw_url: &str, reason: u32) -> Result<A8KeyRoute> {
     })
 }
 
+/// Return `true` when `url` points to a WeChat `weixin110` interstitial/block page host
+/// (`weixin110.qq.com`, any subdomain of `weixin110.qq.com`, or `weixin110.wechat.com`).
+pub fn is_weixin110_block_url(url: &str) -> bool {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+        .is_some_and(|host| {
+            host == "weixin110.qq.com"
+                || host.ends_with(".weixin110.qq.com")
+                || host == "weixin110.wechat.com"
+        })
+}
+
 /// One authorization request for a web address.
 #[derive(Clone, PartialEq, Eq)]
 pub struct WebA8KeyRequest {
