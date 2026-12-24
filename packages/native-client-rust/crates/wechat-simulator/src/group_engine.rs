@@ -63,7 +63,7 @@ fn new_room_id(db: &Connection, account: &str) -> Result<String> {
         sequence += 1;
     }
 }
-fn label(username: &str) -> &str {
+pub(super) fn label(username: &str) -> &str {
     match username {
         "sim_mei" => "Mei Chen",
         "sim_daniel" => "Daniel Park",
