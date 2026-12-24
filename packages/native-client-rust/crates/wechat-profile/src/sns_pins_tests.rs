@@ -74,6 +74,53 @@ fn a_pinned_list_is_replaced_but_keeps_the_posts() {
 }
 
 #[test]
+fn a_post_that_left_the_pinned_list_is_no_longer_marked() {
+    let (_temp, location, keys, options) = profile();
+    let marked = |tids: &[u64]| -> Vec<StagedMoment> {
+        let pin = |tid: &u64| {
+            let content = post(BIG + tid, AUTHOR).content.unwrap();
+            stage_moment_pin(&content, true).unwrap().unwrap()
+        };
+        tids.iter().map(pin).collect()
+    };
+    let store = |tids: &[u64], complete: bool| {
+        let rows = marked(tids);
+        apply_pinned_moments(&location, &keys, AUTHOR, &rows, complete, &options).unwrap();
+    };
+    let own = || {
+        let posts = [9, 7, 5, 3].map(|t| BIG + t);
+        let read = reader(&location, &keys).pinned_moments(Some(AUTHOR), &posts);
+        read.unwrap()
+            .iter()
+            .map(|tid| tid - BIG)
+            .collect::<Vec<_>>()
+    };
+    // Post 7 was pinned from here and no list has it yet.
+    store(&[9, 5, 3], true);
+    let row = &marked(&[7])[0];
+    apply_moment_pin(
+        &location,
+        &keys,
+        (AUTHOR, BIG + 7),
+        Some(row),
+        true,
+        &options,
+    )
+    .unwrap();
+    assert_eq!(own(), [9, 7, 5, 3]);
+    // An incomplete list says nothing about posts older than its last.
+    store(&[9, 5], false);
+    assert_eq!(own(), [9, 5, 3]);
+    store(&[9], true);
+    assert_eq!(own(), [9]);
+    store(&[], true);
+    assert!(own().is_empty());
+    assert!([9, 7, 5, 3]
+        .iter()
+        .all(|t| stored(&location, &keys, BIG + t)));
+}
+
+#[test]
 fn a_pinned_post_that_is_not_stored_hides_nothing_below_it() {
     let (_temp, location, keys, options) = profile();
     let rows: Vec<_> = [9, 6, 5, 1]

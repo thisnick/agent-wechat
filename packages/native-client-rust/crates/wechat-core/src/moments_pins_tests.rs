@@ -224,6 +224,19 @@ async fn an_album_first_page_stores_its_pinned_posts() {
     assert!(!one(9).await.unwrap().pinned);
     assert!(core.stored_moment("one", BIG + 9).await.unwrap().is_some());
     assert!(core.moments_memory("one").albums.contains_key(FRIEND));
+    // A reply in parts: the last part's pinned posts count, as in the official
+    // client, also when it has none.
+    for last in [&[9u64][..], &[]] {
+        let mut first = album(&[9], page(&[3], 0, 0));
+        first.0.continue_id = 77;
+        lab.albums.lock().unwrap().push_back(first);
+        lab.albums
+            .lock()
+            .unwrap()
+            .push_back(album(&[8], page(last, 0, 0)));
+        assert_eq!(ids(&read(None).await.unwrap())[..2], [9, 8]);
+        assert_eq!(listed(&core, FRIEND), last);
+    }
     // A pinned post that could not be read is asked for again.
     core.remember_moments("one", |m| m.albums.clear());
     let unread = with_skipped(page(&[3], 0, 0), Some(5));
