@@ -7131,7 +7131,7 @@
             ]
           },
           "wechatLatitude": {
-            "description": "Latitude as the post has it: for most places in mainland China it is GCJ-02.",
+            "description": "Latitude as the post has it: for most places in mainland China it is GCJ-02.\nPut back in order when the post has latitude and longitude exchanged and its latitude is impossible.",
             "format": "double",
             "type": [
               "number",
