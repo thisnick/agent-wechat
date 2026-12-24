@@ -34,6 +34,27 @@ test("group remark and save-to-contacts send no key, publishing an announcement 
   assert.equal(qr.url, "https://weixin.qq.com/g/synthetic");
 });
 
+test("administrators and join approval name their change and send no key", async () => {
+  const calls = [];
+  const client = new NativeWeChatClient({
+    ...options,
+    fetch: async (url, init) => {
+      calls.push([init.method, new URL(url).pathname, init.headers.get("Idempotency-Key"), init.body && JSON.parse(init.body)]);
+      return Response.json({});
+    },
+  });
+  await client.addGroupAdministrator("a", "room@chatroom", "peer");
+  await client.removeGroupAdministrator("a", "room@chatroom", "peer");
+  await client.setGroupJoinApproval("a", "room@chatroom", false);
+  assert.throws(() => client.setGroupJoinApproval("a", "room@chatroom", "on"), /boolean/);
+  const path = "/v1/accounts/a/groups/room%40chatroom";
+  assert.deepEqual(calls, [
+    ["PUT", `${path}/administrators/peer`, null, undefined],
+    ["DELETE", `${path}/administrators/peer`, null, undefined],
+    ["PUT", `${path}/join-approval`, null, { required: false }],
+  ]);
+});
+
 test("group pins are read, added by message and removed by pin ID without a key", async () => {
   const calls = [];
   const client = new NativeWeChatClient({

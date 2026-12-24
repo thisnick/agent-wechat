@@ -7,6 +7,9 @@
 use super::*;
 use wechat_error::codes;
 
+/// Status of a voice note that is encoded but not submitted yet.
+pub(super) const VOICE_NOTE_PREPARED: &str = "prepared";
+
 /// One send job and its decrypted upload, shared by the steps of the send.
 #[derive(Clone, Copy)]
 pub(super) struct SendUpload<'a> {
@@ -214,7 +217,7 @@ impl Core {
                     client_id: format!("{}_{}", plan.client_id, index),
                     encoded,
                     duration_ms: ((chunk.len() as u64 * 1000) / 16000) as u32,
-                    status: "prepared".into(),
+                    status: VOICE_NOTE_PREPARED.into(),
                     server_id: None,
                 });
             }

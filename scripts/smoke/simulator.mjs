@@ -342,6 +342,16 @@ async function quoteMentionJourney() {
   const source = await settle(await a.sendText(account, room, "Original synthetic quote target", "quote-mentions-source"));
   const original = await a.message(account, source.localMessageId);
   const quote = { messageId: original.id, serverId: original.serverId };
+  // Administrators and join approval are read back from WeChat after each change.
+  const wxGroups = (...args) => runCli(["--server", hub.ready.endpoint, "--token-file", hub.ready.tokenFile, "--account", account, "groups", ...args]);
+  assert.deepEqual(await a.addGroupAdministrator(account, room, "sim_mei"), { administratorIds: ["sim_mei"] });
+  assert.deepEqual((await a.group(account, room)).administratorIds, ["sim_mei"]);
+  assert.deepEqual(await wxGroups("admins", "remove", room, "sim_mei"), { administratorIds: [] });
+  assert.deepEqual((await a.group(account, room)).administratorIds, []);
+  assert.deepEqual(await wxGroups("join-approval", room, "on"), { required: true });
+  assert.equal((await a.group(account, room)).joinApproval, true);
+  assert.deepEqual(await a.setGroupJoinApproval(account, room, false), { required: false });
+  assert.equal((await a.group(account, room)).joinApproval, false);
   // The SDK and the CLI see and change the same pins, and a repeat keeps the pin.
   assert.deepEqual((await a.groupPins(account, room)).items, []);
   const pin = await a.pinGroupMessage(account, room, original.id);

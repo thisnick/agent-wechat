@@ -376,6 +376,12 @@ pub struct NativeGroup {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub administrator_ids: Option<Vec<String>>,
+    /// Whether new members need approval from the owner or an administrator. Only reading a single
+    /// group returns it. Null in a list of groups or when the saved data does not say, and older
+    /// servers omit the field.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub join_approval: Option<bool>,
     /// Whether this account may mention everyone: true for the owner and administrators and false
     /// for other members. Null means permission is not established, and older servers omit the
     /// field.
@@ -852,6 +858,8 @@ pub fn typescript() -> String {
         wechat_core::StickerSendSource::decl(),
         wechat_core::StickerSendRequest::decl(),
         wechat_core::GroupNoteSendRequest::decl(),
+        wechat_core::GroupAdministrators::decl(),
+        wechat_core::GroupJoinApproval::decl(),
         wechat_core::GroupPin::decl(),
         wechat_core::GroupPinList::decl(),
         wechat_core::GroupPinRequest::decl(),
