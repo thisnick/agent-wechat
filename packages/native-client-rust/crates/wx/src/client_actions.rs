@@ -419,6 +419,24 @@ pub(crate) fn write_replace(path: &Path, value: &Value) -> Result<()> {
     wechat_platform::sync_dir(parent)?;
     Ok(())
 }
+/// Explain a recall request that returned no operation. A refusal is final. A
+/// message past its recall time left nothing in the daemon, so its receipt goes
+/// too and the key can be used again. Anything else may have been submitted.
+fn recall_refused(error: anyhow::Error, receipt: &Path) -> anyhow::Error {
+    let described = outcome::describe(&error);
+    if described.code == outcome::RECALL_WINDOW_EXPIRED {
+        let _ = std::fs::remove_file(receipt);
+        return error;
+    }
+    if matches!(described.exit, 4 | 9) {
+        return error;
+    }
+    error.context(format!(
+        "recall response unavailable; keep the same target and key from receipt {} and inspect the daemon before another action",
+        receipt.display()
+    ))
+}
+
 pub async fn recall(
     r: &Remote,
     config: &settings::File,
@@ -464,10 +482,15 @@ pub async fn recall(
     } else {
         saved["state"] = json!("submitting");
         write_replace(&path, &saved)?;
-        let op = r.request(reqwest::Method::POST,
-            &r.path(&format!("messages/{}/recall", encode(&message)))?,
-            Some(json!({"serverId":server})), Some(&key)).await
-            .with_context(|| format!("recall response unavailable; keep the same target and key from receipt {} and inspect the daemon before another action", path.display()))?;
+        let op = r
+            .request(
+                reqwest::Method::POST,
+                &r.path(&format!("messages/{}/recall", encode(&message)))?,
+                Some(json!({"serverId":server})),
+                Some(&key),
+            )
+            .await
+            .map_err(|error| recall_refused(error, &path))?;
         validate_recall_operation(r, &op, &message, &server, None)?;
         saved["operationId"] = op["id"].clone();
         saved["state"] = json!("accepted_by_daemon");

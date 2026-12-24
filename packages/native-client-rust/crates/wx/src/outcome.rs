@@ -71,7 +71,8 @@ fn valid_upstream_status(value: Option<&Value>) -> Option<u16> {
         .filter(|status| (100..=599).contains(status))
 }
 
-const RECALL_WINDOW_EXPIRED: &str = "recall_window_expired";
+/// The daemon's code for a recall that comes too late. It stored and sent nothing.
+pub const RECALL_WINDOW_EXPIRED: &str = "recall_window_expired";
 
 /// What the limit of a refused recall means.
 fn recall_limit(reason: &str) -> &str {
@@ -422,6 +423,9 @@ mod tests {
         assert_eq!(described.exit, 9);
         assert_eq!(described.reason.as_deref(), Some("within_3_hours"));
         assert!(described.message.contains("within 3 hours of sending"));
+        assert!(refused("within_5_days")
+            .message
+            .contains("within 5 days of sending"));
         assert!(refused("within_2_minutes")
             .message
             .contains("within 2 minutes of sending"));

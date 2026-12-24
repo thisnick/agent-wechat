@@ -256,6 +256,16 @@ test("a message past its recall time is reported as not eligible, without an ope
   assert.equal(result.details.operationId, undefined);
   assert.equal(value.calls.filter((call) => call[0] === "recall").length, 1);
 });
+test("a recall that expires while queued names its limit", async () => {
+  const value = fixture();
+  const operation = value.operation();
+  const receipt = { ...(operation.result as Record<string, unknown>), status: "not_eligible", code: "recall_window_expired", reason: "within_2_minutes" };
+  value.setOperation({ ...operation, state: "failed", result: receipt });
+  const result = (await value.run()) as { details: Record<string, unknown> };
+  assert.equal(result.details.status, "not_eligible");
+  assert.equal(result.details.reason, "recall_window_expired");
+  assert.equal(result.details.limit, "within_2_minutes");
+});
 test("a success without an exact target receipt cannot be reported as confirmed", async () => {
   const value = fixture();
   value.setOperation({ ...value.operation(), result: { status: "recalled" } });
