@@ -66,6 +66,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (codes::AMBIGUOUS_APP_MESSAGE_TITLE, 500, "operation_failed"),
+    (codes::ARTICLE_BLOCKED, 502, "article_blocked"),
     (codes::ARTICLE_LINK_REQUIRED, 409, "article_link_required"),
     (codes::ARTICLE_UNAVAILABLE, 502, "article_unavailable"),
     (

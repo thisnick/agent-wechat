@@ -22,9 +22,9 @@ const MAX_PIECES: u32 = 512;
 /// How long to wait for the text after the audio was sent, counting WeChat's
 /// replies. It answered within one poll for notes of up to a minute.
 const RESULT_WAIT: Duration = Duration::from_secs(60);
-/// Accounts and message IDs of notes without speech.
-pub(super) type SilentNotes = std::collections::HashSet<(String, String)>;
-/// The most notes without speech to remember.
+/// The message IDs of notes without speech, by account.
+pub(super) type SilentNotes = BTreeMap<String, std::collections::HashSet<String>>;
+/// The most notes without speech to remember for an account.
 const MAX_SILENT_NOTES: usize = 4096;
 /// How soon a pause notices that the daemon is stopping.
 const STOP_CHECK: Duration = Duration::from_millis(250);
@@ -182,7 +182,8 @@ impl Core {
         message_id: &str,
     ) -> Result<MessageTranscript> {
         self.ensure_running()?;
-        crate::source_message_id(message_id)?;
+        // One spelling of the ID, for the lock and the notes without speech.
+        let message_id = &crate::message_id(&crate::source_message_id(message_id)?)?;
         let (saved, _) = self.voice_message(account, message_id).await?;
         if let Some(saved @ SavedTranscript::Done(_)) = saved {
             return Ok(saved.into());
@@ -193,21 +194,29 @@ impl Core {
         if let Some(saved @ SavedTranscript::Done(_)) = saved {
             return Ok(saved.into());
         }
-        let note = (account.to_owned(), message_id.to_owned());
-        if self.silent_notes()?.contains(&note) {
+        let silent = |notes: &SilentNotes| {
+            notes
+                .get(account)
+                .is_some_and(|notes| notes.contains(message_id))
+        };
+        if silent(&*self.silent_notes()?) {
             return Ok(SavedTranscript::Failed.into());
         }
         let answer = self.new_transcript(account, message_id, format).await;
         self.save_transcript(account, message_id, &answer).await;
         let text = answer?;
         // It may have been recalled meanwhile.
-        self.voice_message(account, message_id).await?;
+        let (saved, _) = self.voice_message(account, message_id).await?;
         Ok(if text.is_empty() {
-            let mut silent = self.silent_notes()?;
-            if silent.len() >= MAX_SILENT_NOTES {
-                silent.clear();
+            // Without the saved mark, the next request has to save it.
+            if saved == Some(SavedTranscript::Failed) {
+                let mut silent = self.silent_notes()?;
+                let notes = silent.entry(account.to_owned()).or_default();
+                if notes.len() >= MAX_SILENT_NOTES {
+                    notes.clear();
+                }
+                notes.insert(message_id.clone());
             }
-            silent.insert(note);
             SavedTranscript::Failed.into()
         } else {
             SavedTranscript::Done(text).into()
@@ -221,6 +230,12 @@ impl Core {
         self.silent_notes
             .lock()
             .map_err(|_| anyhow::anyhow!("transcripts unavailable"))
+    }
+
+    pub(crate) fn forget_silent_notes(&self, account: &str) {
+        if let Ok(mut notes) = self.silent_notes.lock() {
+            notes.remove(account);
+        }
     }
 
     /// The transcript saved with a voice note, and the format its audio has.
