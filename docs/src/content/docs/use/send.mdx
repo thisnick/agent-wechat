@@ -431,7 +431,7 @@ The request returns `202` with one operation per message in `items`, in the same
 </TabItem>
 </Tabs>
 
-If any of the messages can't be found, has another server ID, is in another chat or is too old, nothing is recalled. The error lists the messages that are too old, so you can leave them out. The limit of 100 is the daemon's own. WeChat may refuse a smaller batch, because its limit isn't known.
+If any of the messages can't be found, has another server ID, is in another chat or is too old, nothing is recalled. The error lists the messages that are too old, so you can leave them out. A message you didn't send, a call record, a transfer or a red packet fails on its own, and the others are recalled. The limit of 100 is the daemon's own. WeChat may refuse a smaller batch, because its limit isn't known.
 
 Most messages can be recalled within 2 minutes of sending, and files within 3 hours. Later requests are refused with `recall_window_expired`, and nothing changes on either side. The time is measured with this computer's clock, so keep it accurate.
 

@@ -113,8 +113,8 @@ impl Core {
                 guard: Some(guard),
                 runtime: tokio::runtime::Handle::current(),
             };
-            let at = chrono::Utc::now().timestamp();
-            self.execute_recalls(&account, &ids, at, |state, requests| {
+            let now = || chrono::Utc::now().timestamp();
+            self.execute_recalls(&account, &ids, now, |state, requests| {
                 permit.transfer(&self, &account, || {
                     self.native_request(&account, state, async |operation| {
                         // One message left to send needs no batch.

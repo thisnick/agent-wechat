@@ -290,33 +290,6 @@ impl Store {
             Ok(Some(read(db, account, &id)?))
         })
     }
-    /// Store one recall for `key`, or return the one its message already has.
-    pub fn create_message_recall(
-        &self,
-        op: &Operation,
-        key: &str,
-        request_hash: &str,
-        target_key: &str,
-        source_key: &str,
-        encrypted: &[u8],
-    ) -> Result<(StoredMessageRecall, bool)> {
-        self.admit_message_recalls(
-            &op.account_id,
-            &[RecallAdmission {
-                key,
-                request_hash,
-                recall: AdmittedRecall::New {
-                    operation: op,
-                    target_key,
-                    source_key,
-                    encrypted,
-                },
-            }],
-        )?
-        .pop()
-        .context(codes::INVALID_RECALL_REQUEST)
-    }
-
     /// Store several recalls and their keys together, or none of them. Returns
     /// each stored recall, in order, and whether this call created it.
     pub fn admit_message_recalls(
@@ -510,10 +483,33 @@ mod tests {
             updated_at: "2026-10-21T00:00:00Z".into(),
         }
     }
+    /// Store one recall for `key`, or return the one its message already has.
+    fn admit_one(
+        store: &Store,
+        op: &Operation,
+        key: &str,
+        request_hash: &str,
+        target_key: &str,
+        source_key: &str,
+        encrypted: &[u8],
+    ) -> Result<(StoredMessageRecall, bool)> {
+        let admission = RecallAdmission {
+            key,
+            request_hash,
+            recall: AdmittedRecall::New {
+                operation: op,
+                target_key,
+                source_key,
+                encrypted,
+            },
+        };
+        let mut stored = store.admit_message_recalls(&op.account_id, &[admission])?;
+        Ok(stored.pop().unwrap())
+    }
     fn create(store: &Store, account: &str, id: &str, key: &str, target: &str) -> Operation {
         let op = op(account, id);
-        let (saved, created) = store
-            .create_message_recall(
+        let (saved, created) = admit_one(
+                store,
                 &op,
                 key,
                 &digest(&format!("request:{target}")),
@@ -535,8 +531,8 @@ mod tests {
     fn all_keys_share_one_canonical_target_and_conflicting_reuse_is_rejected() {
         let (_temporary, store) = fixture();
         let first = create(&store, "a", "first", "key1", "one");
-        let (same, created) = store
-            .create_message_recall(
+        let (same, created) = admit_one(
+                &store,
                 &op("a", "second"),
                 "key2",
                 &digest("another-payload-alias"),
@@ -559,8 +555,8 @@ mod tests {
         assert!(store
             .message_recall_by_key("a", "key2", &digest("different-payload"))
             .is_err());
-        assert!(store
-            .create_message_recall(
+        assert!(admit_one(
+                &store,
                 &op("a", "third"),
                 "key1",
                 &digest("different-payload"),

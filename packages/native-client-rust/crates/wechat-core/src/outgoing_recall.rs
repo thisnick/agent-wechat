@@ -54,6 +54,7 @@ impl RecallPlan {
 struct ReadyRecall {
     operation: Operation,
     attempt: RecallAttempt,
+    message: wechat_profile::Message,
 }
 
 fn hash(value: &impl Serialize) -> Result<String> {
@@ -216,7 +217,7 @@ impl Core {
         at: i64,
     ) -> Result<PlannedRecall> {
         let state = self.account_state(account)?;
-        let reader = self.profile_reader(account)?;
+        let reader = self.profile_reader_owned(account)?;
         let target = reader.message(
             &crate::source_message_id(message)?,
             Some(&state.own_username),
@@ -385,17 +386,18 @@ impl Core {
     /// Re-read the source-qualified row just before submission. Content is never
     /// a selector, and an opaque local ID alone never identifies a recall target.
     /// A message whose time ran out while its recall was queued is refused.
+    /// Returns the message, or `None` when it is already recalled.
     fn current_recall_target(
         &self,
         account: &str,
         attempt: &RecallAttempt,
         state: &AccountState,
         at: i64,
-    ) -> Result<bool> {
+    ) -> Result<Option<wechat_profile::Message>> {
         if state.own_username != attempt.own_username || state.uin != attempt.own_uin {
             bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
         }
-        let target = self.profile_reader(account)?.message(
+        let target = self.profile_reader_owned(account)?.message(
             &crate::source_message_id(&attempt.message_id)?,
             Some(&state.own_username),
         )?;
@@ -407,7 +409,7 @@ impl Core {
             bail!(codes::RECALL_TARGET_CHANGED);
         }
         if self.observe_profile_recall(account, &target)?.is_some() {
-            return Ok(true);
+            return Ok(None);
         }
         if target.message_type != attempt.message_type
             || target.outgoing != Some(true)
@@ -417,14 +419,14 @@ impl Core {
             bail!(codes::RECALL_TARGET_CHANGED);
         }
         crate::recall_window::check(&target, at)?;
-        Ok(false)
+        Ok(Some(target))
     }
 
     fn execute_recall<F>(&self, account: &str, id: &str, at: i64, remote: F) -> Result<Operation>
     where
         F: FnOnce(&mut AccountState, &MessageRecall) -> Result<MessageRecallReply>,
     {
-        self.execute_recalls(account, &[id.to_owned()], at, |state, requests| {
+        self.execute_recalls(account, &[id.to_owned()], || at, |state, requests| {
             remote(state, &requests[0]).map(|reply| vec![Some(reply)])
         })?
         .pop()
@@ -433,13 +435,14 @@ impl Core {
 
     /// Submit the queued recalls among `ids` in one call of `remote`, which
     /// answers them in order; `None` leaves that message's outcome unknown.
-    /// Every other recall settles on its own. Returns the operations in the
-    /// order of `ids`.
+    /// Every other recall settles on its own. `now` is the time in Unix seconds,
+    /// read again as the batch goes on. Returns the operations in the order of
+    /// `ids`.
     fn execute_recalls<F>(
         &self,
         account: &str,
         ids: &[String],
-        at: i64,
+        now: impl Fn() -> i64,
         remote: F,
     ) -> Result<Vec<Operation>>
     where
@@ -449,7 +452,7 @@ impl Core {
         let mut ready = Vec::new();
         let mut settled = HashMap::new();
         for id in ids {
-            match self.preflight_recall(account, id, at)? {
+            match self.preflight_recall(account, id, now())? {
                 Ok((recall, state, expected)) => {
                     session = Some((state, expected));
                     ready.push(recall);
@@ -462,8 +465,11 @@ impl Core {
         if let Some((mut state, expected)) = session {
             let fence = self.session_fence(account)?;
             let desired = self.store.runtime(account, "desired")?;
+            // Reading a large batch takes a while, so its first messages may have
+            // run out of time since they were checked.
+            let (ready, expired) = self.drop_expired_recalls(ready, now())?;
             let (submitted, unsent) = self.claim_ready_recalls(account, ready, &expected)?;
-            settled.extend(unsent.into_iter().map(|op| (op.id.clone(), op)));
+            settled.extend(expired.into_iter().chain(unsent).map(|op| (op.id.clone(), op)));
             if !submitted.is_empty() {
                 let requests: Vec<_> = submitted
                     .iter()
@@ -523,14 +529,14 @@ impl Core {
         }
         let attempt = self.recall_attempt(&record)?;
         let mut op = record.operation;
-        let preflight = (|| -> Result<Option<(AccountState, Vec<u8>)>> {
+        let preflight = (|| -> Result<Option<(AccountState, Vec<u8>, wechat_profile::Message)>> {
             if self.stopping.load(Ordering::Acquire) {
                 bail!(codes::SERVICE_STOPPING);
             }
             let state = self.account_state(account)?;
-            if self.current_recall_target(account, &attempt, &state, at)? {
+            let Some(message) = self.current_recall_target(account, &attempt, &state, at)? else {
                 return Ok(None);
-            }
+            };
             let cipher = self
                 .store
                 .runtime(account, "account-state")?
@@ -541,13 +547,14 @@ impl Core {
                 bail!(codes::AUTHORIZATION_GENERATION_CHANGED);
             }
             attempt.request.validate()?;
-            Ok(Some((state, cipher)))
+            Ok(Some((state, cipher, message)))
         })();
         Ok(match preflight {
-            Ok(Some((state, cipher))) => Ok((
+            Ok(Some((state, cipher, message))) => Ok((
                 ReadyRecall {
                     operation: op,
                     attempt,
+                    message,
                 },
                 state,
                 cipher,
@@ -559,18 +566,42 @@ impl Core {
                 false,
             )?)),
             Err(error) => {
-                if let Some(expired) = crate::recall_window::RecallExpired::find(&error) {
-                    op.result["reason"] = json!(expired.limit().as_str());
-                }
-                let code = if codes::RECALL_WINDOW_EXPIRED.is(&error) {
-                    codes::RECALL_WINDOW_EXPIRED.as_str()
-                } else {
-                    "recall_preflight_failed"
-                };
-                self.fail_unsent_recall(&mut op, code)?;
+                self.fail_preflight(&mut op, &error)?;
                 Err(Box::new(op))
             }
         })
+    }
+
+    fn fail_preflight(&self, op: &mut Operation, error: &anyhow::Error) -> Result<()> {
+        if let Some(expired) = crate::recall_window::RecallExpired::find(error) {
+            op.result["reason"] = json!(expired.limit().as_str());
+        }
+        let code = if codes::RECALL_WINDOW_EXPIRED.is(error) {
+            codes::RECALL_WINDOW_EXPIRED.as_str()
+        } else {
+            "recall_preflight_failed"
+        };
+        self.fail_unsent_recall(op, code)
+    }
+
+    /// Fail the ready recalls whose message is past its limit at `at`. Returns
+    /// the rest and the failed operations.
+    fn drop_expired_recalls(
+        &self,
+        ready: Vec<ReadyRecall>,
+        at: i64,
+    ) -> Result<(Vec<ReadyRecall>, Vec<Operation>)> {
+        let (mut current, mut expired) = (Vec::new(), Vec::new());
+        for mut recall in ready {
+            match crate::recall_window::check(&recall.message, at) {
+                Ok(()) => current.push(recall),
+                Err(error) => {
+                    self.fail_preflight(&mut recall.operation, &error.into())?;
+                    expired.push(recall.operation);
+                }
+            }
+        }
+        Ok((current, expired))
     }
 
     /// Cross the durable submission boundary for all of these recalls at once.

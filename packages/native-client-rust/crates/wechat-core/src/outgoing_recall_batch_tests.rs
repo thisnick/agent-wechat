@@ -43,7 +43,7 @@ fn every_message_keeps_its_own_result_and_one_request_is_sent() {
     }
     let mut calls = 0;
     let done = core
-        .execute_recalls("one", &created, NOW, |_, requests| {
+        .execute_recalls("one", &created, || NOW, |_, requests| {
             calls += 1;
             let batch = batch_request(requests).unwrap();
             assert_eq!(batch.peer_username, "peer");
@@ -97,7 +97,7 @@ fn every_message_keeps_its_own_result_and_one_request_is_sent() {
         .unwrap();
     assert!(!created);
     assert_eq!(single.id, done[2].id);
-    core.execute_recalls("one", &ids(&done), NOW, |_, _| {
+    core.execute_recalls("one", &ids(&done), || NOW, |_, _| {
         panic!("must not submit again")
     })
     .unwrap();
@@ -112,7 +112,7 @@ fn a_lost_or_short_reply_leaves_the_whole_batch_for_review() {
             .admit_message_recalls("one", &targets[pair..pair + 2], &format!("key-{pair}"), NOW)
             .unwrap();
         let done = core
-            .execute_recalls("one", &created, NOW, |_, _| {
+            .execute_recalls("one", &created, || NOW, |_, _| {
                 answer.context("synthetic connection loss")
             })
             .unwrap();
@@ -194,7 +194,7 @@ fn a_message_that_expires_in_the_queue_is_left_out_of_the_request() {
         .admit_message_recalls("one", &targets, "key", NOW)
         .unwrap();
     let done = core
-        .execute_recalls("one", &created, 100 + 121, |_, requests| {
+        .execute_recalls("one", &created, || 100 + 121, |_, requests| {
             assert_eq!(requests.len(), 1);
             assert_eq!(requests[0].server_id, "12");
             Ok(vec![reply(0)])
@@ -205,6 +205,56 @@ fn a_message_that_expires_in_the_queue_is_left_out_of_the_request() {
     assert_eq!(done[0].result["code"], "recall_window_expired");
     assert_eq!(done[0].result["reason"], "within_2_minutes");
     assert_eq!(done[1].result["status"], "recalled");
+}
+
+// The clock moves past the first message's limit after it was checked, while the
+// second one is read.
+#[test]
+fn a_message_that_expires_while_the_others_are_checked_is_left_out() {
+    let (_temporary, _store, core, _) = fixture();
+    let targets = [
+        own_message(&core, "peer", 11),
+        own_message_sent_at(&core, "peer", 12, 110),
+    ];
+    let (_, created) = core
+        .admit_message_recalls("one", &targets, "key", NOW)
+        .unwrap();
+    let clock = std::cell::Cell::new(100 + 120);
+    let now = || clock.replace(100 + 121);
+    let done = core
+        .execute_recalls("one", &created, now, |_, requests| {
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0].server_id, "12");
+            Ok(vec![reply(0)])
+        })
+        .unwrap();
+    assert_eq!(done[0].state, "failed");
+    assert_eq!(done[0].result["code"], "recall_window_expired");
+    assert_eq!(done[0].result["reason"], "within_2_minutes");
+    assert_eq!(done[0].result["remoteOutcome"], "not_attempted");
+    assert_eq!(done[1].result["status"], "recalled");
+}
+
+// Opening every database of the profile for each message would keep the account
+// locked for a large batch.
+#[test]
+fn a_batch_opens_no_profile_reader_per_message() {
+    let (_temporary, _store, core, _) = fixture();
+    let targets: Vec<_> = (11..16).map(|id| own_message(&core, "peer", id)).collect();
+    let opens = || {
+        core.profile_snapshot_opens
+            .load(std::sync::atomic::Ordering::Relaxed)
+    };
+    let before = opens();
+    let (_, created) = core
+        .admit_message_recalls("one", &targets, "key", NOW)
+        .unwrap();
+    assert_eq!(opens(), before);
+    core.execute_recalls("one", &created, || NOW, |_, _| {
+        assert_eq!(opens(), before);
+        Ok(vec![reply(1); 5])
+    })
+    .unwrap();
 }
 
 #[test]
@@ -266,7 +316,7 @@ fn a_message_recalled_meanwhile_is_left_out_of_the_request() {
     core.apply_confirmed_recall("one", "peer", "11", None, "sync", "synthetic")
         .unwrap();
     let done = core
-        .execute_recalls("one", &created, NOW, |_, requests| {
+        .execute_recalls("one", &created, || NOW, |_, requests| {
             assert_eq!(requests.len(), 1);
             assert_eq!(requests[0].server_id, "12");
             Ok(vec![reply(0)])
