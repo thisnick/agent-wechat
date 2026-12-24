@@ -68,6 +68,8 @@ mod send_admit;
 mod send_projection;
 #[cfg(test)]
 pub(crate) use send_projection::ProjectionTestHooks;
+#[path = "media_send_time.rs"]
+mod send_time;
 #[path = "sticker_catalog.rs"]
 mod sticker_catalog;
 #[path = "sticker_jobs.rs"]
@@ -2508,6 +2510,7 @@ impl Core {
             // and upload path. Authenticate the source before any network I/O.
             return self.send_reused_upload(job, permit, &plan);
         }
+        self.start_send_now(account, id, &mut plan, source_len)?;
         let mut state = self.account_state(account)?;
         if plan.request.kind == MediaKind::Video {
             self.prepare_send_video(job, permit.as_deref_mut(), &mut plan, &mut state)?;

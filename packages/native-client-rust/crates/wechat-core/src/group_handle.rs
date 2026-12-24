@@ -96,6 +96,31 @@ impl GroupAccount {
     pub async fn qr_code(&self, id: &str) -> Result<crate::GroupQrImage> {
         self.core.group_qr_code(&self.account, id).await
     }
+    /// Make a member an administrator of a joined group, or take the role
+    /// away, and return the group's administrators as WeChat then lists them.
+    /// Nothing is sent when the member already is as asked.
+    pub async fn set_administrator(
+        &self,
+        id: &str,
+        member: &str,
+        administrator: bool,
+    ) -> Result<crate::GroupAdministrators> {
+        self.core
+            .set_group_administrator(&self.account, id, member, administrator)
+            .await
+    }
+    /// Set whether new members of a joined group need approval, and return
+    /// the setting as WeChat then has it. Nothing is sent when it already is
+    /// as asked.
+    pub async fn set_join_approval(
+        &self,
+        id: &str,
+        required: bool,
+    ) -> Result<crate::GroupJoinApproval> {
+        self.core
+            .set_group_join_approval(&self.account, id, required)
+            .await
+    }
     /// The messages pinned in a joined group, read live from WeChat and saved
     /// in the profile.
     pub async fn pins(&self, id: &str) -> Result<crate::GroupPinList> {

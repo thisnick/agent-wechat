@@ -231,6 +231,10 @@ pub async fn group(r: &Remote, config: &settings::File, command: GroupCommand) -
             private_output(&output, &bytes)?;
             Ok(json!({"output":output,"byteLength":bytes.len(),"url":url}))
         }
+        GroupCommand::Admins { command } => groups_cli::admins(r, command).await,
+        GroupCommand::JoinApproval { id, approval } => {
+            groups_cli::join_approval(r, &id, approval).await
+        }
         GroupCommand::Pins { command } => groups_cli::pins(r, command).await,
         GroupCommand::SaveToContacts { id, options } => {
             group_setting(r, &id, json!({"savedToContacts": true}), options).await

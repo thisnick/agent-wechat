@@ -78,6 +78,8 @@ request FavoriteTagsUpdate.removeTags[]<variant2> | string | A tag name, matched
 request FavoriteTagsUpdate.starred | boolean, nullable, default null | True to star the favorite, false to take its star away.
 request ForwardKeyQuery | object, rejects unknown fields | Query parameters for looking up a message-forward operation by its idempotency key.
 request ForwardKeyQuery.key | string, required | The `Idempotency-Key` originally supplied when creating the forward operation, up to 200 characters.
+request GroupJoinApproval | object, rejects unknown fields | Whether new members of a group need approval from its owner or an administrator.
+request GroupJoinApproval.required | boolean, required | True when new members need approval, false when they join directly.
 request GroupNoteSendRequest | object | Start a Group Note (接龙) or add your entry to one.
 request GroupNoteSendRequest.extra | string, nullable | Additional text shown after the entries of a new note. Refused when joining: the note's existing text is kept.
 request GroupNoteSendRequest.format | string, nullable | Example line for entries of a new note. Refused when joining.
@@ -805,6 +807,10 @@ response FavoriteTagsChange.tags[].action | string, required, values add|remove 
 response FavoriteTagsChange.tags[].id | integer, required, nullable, min 0, format uint32 | Tag ID; null for a new tag WeChat did not report back.
 response FavoriteTagsChange.tags[].name | string, required | Tag name.
 response FavoriteTagsChange.tags[].outcome | string, required, values applied|refused|unconfirmed | `applied` when WeChat accepted it, or `unconfirmed` for a new tag WeChat did not report back. The favorite's tag list updates with the sync that follows.
+response GroupAdministrators | object | A group's administrators after a change, read from WeChat.
+response GroupAdministrators.administratorIds | array of string, required | IDs of the group's administrators. The owner is not listed unless WeChat lists them too.
+response GroupJoinApproval | object | Whether new members of a group need approval from its owner or an administrator.
+response GroupJoinApproval.required | boolean, required | True when new members need approval, false when they join directly.
 response GroupPin | object | A message pinned at the top of a group for every member.
 response GroupPin.id | integer, required, min 0, format uint32 | Pin ID: the pin's number in this group. A later pin has a higher number. Use it to remove the pin.
 response GroupPin.messageId | string, required, nullable | ID of the pinned message on this daemon. Null when the daemon has no copy it can read, for example because the message was sent before the account joined.
@@ -1474,6 +1480,7 @@ response NativeGroup.classification.openIm.wordings[].text | string, required | 
 response NativeGroup.displayName | string, required, nullable | Name to show for the group: your remark if set, else the group's name, else the ID.
 response NativeGroup.id | string, required | Group ID, ending with `@chatroom`. It is the same as `roomId`.
 response NativeGroup.isInGroup | boolean, required, nullable | True when this account is still a member of the group and false when it is not. Null when the saved data does not say.
+response NativeGroup.joinApproval | boolean, required, nullable | Whether new members need approval from the owner or an administrator. Only reading a single group returns it. Null in a list of groups or when the saved data does not say, and older servers omit the field.
 response NativeGroup.minimized | boolean, required, nullable | True when the group is minimized (folded) in the chat list and false when it is not. Null when the saved data does not say.
 response NativeGroup.muted | boolean, required, nullable | True when notifications for the group are muted and false when they are on. Null when the saved data does not say.
 response NativeGroup.myDisplayName | string, required, nullable | This account's own display name in the group. Null or omitted when it is not known.
@@ -1619,6 +1626,7 @@ response NativeGroupPage.items[]<NativeGroup>.classification.openIm.wordings[].t
 response NativeGroupPage.items[]<NativeGroup>.displayName | string, required, nullable | Name to show for the group: your remark if set, else the group's name, else the ID.
 response NativeGroupPage.items[]<NativeGroup>.id | string, required | Group ID, ending with `@chatroom`. It is the same as `roomId`.
 response NativeGroupPage.items[]<NativeGroup>.isInGroup | boolean, required, nullable | True when this account is still a member of the group and false when it is not. Null when the saved data does not say.
+response NativeGroupPage.items[]<NativeGroup>.joinApproval | boolean, required, nullable | Whether new members need approval from the owner or an administrator. Only reading a single group returns it. Null in a list of groups or when the saved data does not say, and older servers omit the field.
 response NativeGroupPage.items[]<NativeGroup>.minimized | boolean, required, nullable | True when the group is minimized (folded) in the chat list and false when it is not. Null when the saved data does not say.
 response NativeGroupPage.items[]<NativeGroup>.muted | boolean, required, nullable | True when notifications for the group are muted and false when they are on. Null when the saved data does not say.
 response NativeGroupPage.items[]<NativeGroup>.myDisplayName | string, required, nullable | This account's own display name in the group. Null or omitted when it is not known.
@@ -3187,6 +3195,7 @@ route DELETE /v1/accounts/{a}/custom-stickers/{id} | scope send, idempotency key
 route DELETE /v1/accounts/{a}/downloads/{id} | scope varies, response MessageDownload, sdk response MessageDownload | Cancel an in-progress message download bundle and release its ephemeral state. Scope: Needs read; bundles containing media attachments also need media.
 route DELETE /v1/accounts/{a}/favorite-tags/{id} | scope admin, response FavoriteChange, sdk response FavoriteChange | Delete a Favorites tag on WeChat, which removes it from every favorite.
 route DELETE /v1/accounts/{a}/favorites/{id} | scope admin, response FavoriteChange, sdk response FavoriteChange | Delete a favorite on WeChat. The profile drops it once WeChat confirms.
+route DELETE /v1/accounts/{a}/groups/{id}/administrators/{username} | scope admin, response GroupAdministrators, sdk response GroupAdministrators | Take the administrator role away from a member of a joined group, and return the group's administrators. The member stays in the group. Repeating it changes nothing, so no Idempotency-Key is needed.
 route DELETE /v1/accounts/{a}/groups/{id}/announcement | scope admin, response NativeOperation, status 202, sdk response NativeOperation | Clear the announcement of a group. Clearing twice leaves it cleared, so no Idempotency-Key is needed.
 route DELETE /v1/accounts/{a}/groups/{id}/pins/{pin} | scope admin, response GroupPin, sdk response GroupPin | Remove a pin from a joined group for every member, and return the removed pin. A pin that is already gone is `group_pin_not_found`, so no Idempotency-Key is needed.
 route DELETE /v1/accounts/{a}/groups/{room}/members | scope admin, idempotency key required, request NativeGroupMembersRequest, response NativeOperation, status 202, sdk response NativeOperation | Remove members from a group.
@@ -3354,7 +3363,9 @@ route POST /v1/profiles/official | scope admin, request OfficialProfileRequest, 
 route POST /v1/tokens | scope owner token, request TokenRequest, response NativeIssuedAccessToken, sdk request TokenRequest, sdk response NativeIssuedAccessToken | Create an API token limited to chosen accounts and scopes. The secret token value is returned only in this response.
 route PUT /v1/accounts/{a}/contacts/{id}/remark-image | scope admin, request image/*, response NativeContact, sdk response NativeContact | Set or replace a contact's private remark image (JPEG, PNG, WebP or GIF, up to 10 MiB; sent as a metadata-free JPEG up to 1440px) and return the contact. `remarkPending` is true until the contact is looked up again, which saves the new `remarkImageRevision`.
 route PUT /v1/accounts/{a}/favorites/{id}/note | scope admin, request FavoriteNoteInput, response FavoriteNoteChange, sdk response FavoriteNoteChange | Replace a note's text (keeping any stored pictures, videos and files) or its ordered blocks on WeChat, as WeChat's note editor saves an edit. If the note changed elsewhere (-435), saves the edit as a conflict-copy note and leaves the original untouched.
+route PUT /v1/accounts/{a}/groups/{id}/administrators/{username} | scope admin, response GroupAdministrators, sdk response GroupAdministrators | Make a member an administrator of a joined group, and return the group's administrators. Repeating it changes nothing, so no Idempotency-Key is needed; after `group_change_uncertain`, send the request again. WeChat normally lets only the owner do this, and its refusal is `group_change_rejected`.
 route PUT /v1/accounts/{a}/groups/{id}/announcement | scope admin, idempotency key required, request NativeGroupAnnouncementRequest, response NativeOperation, status 202, sdk response NativeOperation | Publish a text-only announcement in a group. WeChat lets only the owner and administrators publish.
+route PUT /v1/accounts/{a}/groups/{id}/join-approval | scope admin, request GroupJoinApproval, response GroupJoinApproval, sdk request GroupJoinApproval, sdk response GroupJoinApproval | Set whether new members of a joined group need approval, and return the setting WeChat then has. Repeating it changes nothing, so no Idempotency-Key is needed; after `group_change_uncertain`, send the request again. The group's `joinApproval` shows the saved setting.
 route PUT /v1/accounts/{a}/groups/{id}/my-name | scope admin, request NativeGroupMyNameRequest, response NativeOperation, status 202, sdk response NativeOperation | Set your own display name in a group. Repeating it sets the same name, so no Idempotency-Key is needed.
 route PUT /v1/accounts/{a}/moments/{id}/like | scope send, response Moment, sdk response Moment | Like a post and return it. Takes no idempotency key: repeating it leaves the same state.
 route PUT /v1/accounts/{a}/profile/avatar | scope admin, request image/*, response OwnProfileView, sdk response OwnProfileView | Upload a new profile avatar image (JPEG, PNG, WebP or GIF, up to 10 MiB; prepared as metadata-free PNG or JPEG up to 2560px) and return the refreshed personal profile.
