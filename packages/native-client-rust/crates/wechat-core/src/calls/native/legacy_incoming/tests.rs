@@ -624,7 +624,10 @@ impl Drop for LoopbackRelay {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            let joined = thread.join();
+            if !thread::panicking() {
+                joined.unwrap();
+            }
         }
     }
 }

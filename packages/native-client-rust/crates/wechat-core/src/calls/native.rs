@@ -989,7 +989,6 @@ trait TestCallIo: Send + Sync {
     fn park_incoming_sync(&self) -> bool {
         false
     }
-    fn on_incoming_sync_parked(&self) {}
     fn call(
         &self,
         state: &mut AccountState,
@@ -1256,7 +1255,6 @@ impl FencedTransport {
                     {
                         let _ = r;
                         handoff()?;
-                        io.on_incoming_sync_parked();
                         self.wait_for_incoming_sync(std::future::pending())
                     }
                     AnyCallRoute::ILink(r) => io.call(&mut exchanged, r, request, &mut handoff),

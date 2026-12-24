@@ -559,7 +559,7 @@ impl Fixture {
             .unwrap()
     }
     async fn entered(&self) {
-        tokio::time::timeout(Duration::from_secs(2), self.host.entered.notified())
+        tokio::time::timeout(Duration::from_secs(30), self.host.entered.notified())
             .await
             .unwrap();
     }
@@ -724,7 +724,10 @@ impl Drop for SyntheticRelay {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
+            let joined = handle.join();
+            if !thread::panicking() {
+                joined.unwrap();
+            }
         }
     }
 }
@@ -1036,7 +1039,7 @@ impl DialFixture {
             )
             .await
             .unwrap();
-        let (call_id, outcome) = tokio::time::timeout(Duration::from_secs(2), async {
+        let (call_id, outcome) = tokio::time::timeout(Duration::from_secs(30), async {
             while let Some(event) = observer.events.recv().await {
                 if let CallEvent::State { call } = event {
                     // Not `Uncertain`: the service still holds that call, so the

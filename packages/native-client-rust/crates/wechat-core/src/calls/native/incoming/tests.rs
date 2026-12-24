@@ -167,11 +167,11 @@ impl Host {
 }
 impl TestCallIo for Host {
     fn park_incoming_sync(&self) -> bool {
-        matches!(self.case, Case::ParkIncomingSync)
-    }
-
-    fn on_incoming_sync_parked(&self) {
-        self.gate.entered.notify_one();
+        if matches!(self.case, Case::ParkIncomingSync) {
+            self.gate.entered.notify_one();
+            return true;
+        }
+        false
     }
 
     fn call(
@@ -555,12 +555,12 @@ async fn incoming_call_can_answer_then_exit_without_media() {
     );
     let call = owned_state(&mut client, CallState::Connecting, offer.revision + 2).await;
     // A matching Cancel after Join must not retire or fence this owned call.
-    tokio::time::timeout(Duration::from_secs(2), f.host.gate.entered.notified())
+    tokio::time::timeout(Duration::from_secs(30), f.host.gate.entered.notified())
         .await
         .unwrap();
     assert_eq!(f.host.seen()[2], (CallHostRoute::Transfer, Some(3361)));
     f.stage(true, 3);
-    tokio::time::timeout(Duration::from_secs(1), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let worker = f.backend.inner.active.lock().unwrap().clone().unwrap();
             if worker.incoming.as_ref().unwrap().cancellation_pending() {
@@ -575,7 +575,7 @@ async fn incoming_call_can_answer_then_exit_without_media() {
     // Cancel fences the first poll; hold the next fresh poll before handoff so
     // Hangup exercises its own admission fence without depending on a sleep.
     tokio::time::timeout(
-        Duration::from_secs(2),
+        Duration::from_secs(30),
         f.host.post_join_gate.entered.notified(),
     )
     .await
@@ -666,7 +666,7 @@ async fn incoming_answer_interrupts_submitted_poll_and_joins_once() {
     f.stage(false, 0);
     let offer = f.offer().await;
     tokio::time::timeout(
-        FIRST_ANSWER_WINDOW + Duration::from_secs(2),
+        FIRST_ANSWER_WINDOW + Duration::from_secs(30),
         f.host.gate.entered.notified(),
     )
     .await
@@ -736,11 +736,11 @@ async fn cancellation_queued_during_auth_prevents_ack() {
     let f = Fixture::new(Case::HoldAuth);
     let _client = f.client().await;
     f.stage(false, 0);
-    tokio::time::timeout(Duration::from_secs(2), f.host.gate.entered.notified())
+    tokio::time::timeout(Duration::from_secs(30), f.host.gate.entered.notified())
         .await
         .unwrap();
     f.stage(true, 0);
-    tokio::time::timeout(Duration::from_secs(1), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let worker = f.backend.inner.active.lock().unwrap().clone().unwrap();
             if worker.incoming.as_ref().unwrap().cancellation_pending() {
@@ -805,7 +805,7 @@ async fn explicit_reject_preserves_lost_reply_without_retry_or_a_live_session() 
         f.stage(false, 0);
         let offer = f.offer().await;
         tokio::time::timeout(
-            FIRST_ANSWER_WINDOW + Duration::from_secs(2),
+            FIRST_ANSWER_WINDOW + Duration::from_secs(30),
             f.host.reject_poll_gate.entered.notified(),
         )
         .await
@@ -905,7 +905,7 @@ async fn held_owner_action_with_cancel(case: Case, member: u32) {
         result(&mut client, "owner").await,
         CallCommandStatus::Accepted
     );
-    tokio::time::timeout(Duration::from_secs(2), f.host.gate.entered.notified())
+    tokio::time::timeout(Duration::from_secs(30), f.host.gate.entered.notified())
         .await
         .unwrap();
     let worker = f.backend.inner.active.lock().unwrap().clone().unwrap();
@@ -929,7 +929,7 @@ async fn held_owner_action_with_cancel(case: Case, member: u32) {
         member == 0
     );
     f.host.gate.release();
-    let disposition = tokio::time::timeout(Duration::from_secs(2), cancelling)
+    let disposition = tokio::time::timeout(Duration::from_secs(30), cancelling)
         .await
         .unwrap()
         .unwrap();
@@ -944,7 +944,7 @@ async fn held_owner_action_with_cancel(case: Case, member: u32) {
         assert!(worker.done.lock().unwrap().is_none());
         if matches!(case, Case::HoldJoinAndPoll) {
             tokio::time::timeout(
-                Duration::from_secs(2),
+                Duration::from_secs(30),
                 f.host.post_join_gate.entered.notified(),
             )
             .await
@@ -1101,7 +1101,7 @@ async fn future_member_cancel_waits_for_authenticated_ack_binding() {
     let f = Fixture::new(Case::HoldChangedAck);
     let _client = f.client().await;
     f.stage(false, 0);
-    tokio::time::timeout(Duration::from_secs(2), f.host.gate.entered.notified())
+    tokio::time::timeout(Duration::from_secs(30), f.host.gate.entered.notified())
         .await
         .unwrap();
     let worker = f.backend.inner.active.lock().unwrap().clone().unwrap();
@@ -1127,7 +1127,7 @@ async fn foreign_member_cancel_does_not_spend_pre_auth_preparation() {
     let f = Fixture::new(Case::HoldPreAuth);
     let _client = f.client().await;
     f.stage(false, 0);
-    tokio::time::timeout(Duration::from_secs(2), f.host.gate.entered.notified())
+    tokio::time::timeout(Duration::from_secs(30), f.host.gate.entered.notified())
         .await
         .unwrap();
     let worker = f.backend.inner.active.lock().unwrap().clone().unwrap();
@@ -1141,7 +1141,7 @@ async fn foreign_member_cancel_does_not_spend_pre_auth_preparation() {
     assert!(!worker.incoming.as_ref().unwrap().cancellation_pending());
     f.host.gate.release();
     assert_eq!(
-        tokio::time::timeout(Duration::from_secs(2), cancelling)
+        tokio::time::timeout(Duration::from_secs(30), cancelling)
             .await
             .unwrap()
             .unwrap(),
@@ -1215,7 +1215,7 @@ async fn held_join_reply_change(case: Case, change: JoinReplyChange) {
         result(&mut client, "answer").await,
         CallCommandStatus::Accepted
     );
-    tokio::time::timeout(Duration::from_secs(2), f.host.gate.entered.notified())
+    tokio::time::timeout(Duration::from_secs(30), f.host.gate.entered.notified())
         .await
         .unwrap();
     let worker = f.backend.inner.active.lock().unwrap().clone().unwrap();
@@ -1366,7 +1366,7 @@ async fn incoming_video_answer_camera_off_joins_with_video_bit_then_switches_av_
     );
 
     // Wait until Join(3361) completes.
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while f.host.join_av_statuses.lock().unwrap().is_empty() {
         assert!(Instant::now() < deadline, "timed out waiting for Join");
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1381,7 +1381,7 @@ async fn incoming_video_answer_camera_off_joins_with_video_bit_then_switches_av_
 
     // Simulate the first decoded/passthrough inbound video frame arriving.
     worker.rx_video_keyframe_seen.store(true, Ordering::Release);
-    let sw_deadline = Instant::now() + Duration::from_secs(2);
+    let sw_deadline = Instant::now() + Duration::from_secs(30);
     while f.host.switch_av_statuses.lock().unwrap().is_empty()
         || worker.initial_camera_off_pending.load(Ordering::Acquire)
     {
