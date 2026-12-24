@@ -568,10 +568,14 @@ mod tests {
     #[test]
     fn a_contact_without_a_ticket_is_asked_about_again_after_the_cooldown() {
         let mut cache = AccountTypingCache::default();
-        let synced = Instant::now();
-        assert!(cache.needs_sync(synced));
-        cache.synced_once = true;
-        cache.last_sync_at = Some(synced);
+        assert!(cache.needs_sync(Instant::now()));
+        cache.apply_page(TypingTicketSyncReply {
+            continue_flag: 0,
+            synckey: 1,
+            reset: false,
+            items: Vec::new(),
+        });
+        let synced = cache.last_sync_at.unwrap();
         let almost = TICKET_MISS_REFRESH_COOLDOWN - Duration::from_millis(1);
         assert!(!cache.needs_sync(synced + almost));
         assert!(cache.needs_sync(synced + TICKET_MISS_REFRESH_COOLDOWN));
