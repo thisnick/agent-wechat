@@ -14,8 +14,8 @@
 //! recalled. One that runs behind lengthens it, and a message that seems to come
 //! from the future is refused.
 //!
-//! The create time of media and stickers this daemon sent is when their job was
-//! queued, which is before a long upload. The job notes when WeChat accepted the
+//! The create time of media and stickers this daemon sent is when their job
+//! started, which is before a long upload. The job notes when WeChat accepted the
 //! message, and the age counts from then.
 use crate::app_subtypes::{FILE, FILE_VARIANT, MESSAGE_TYPE, RED_PACKET, TRANSFER};
 use crate::downloads::{MSG_TYPE_IMAGE, MSG_TYPE_STICKER, MSG_TYPE_VIDEO, MSG_TYPE_VOICE};
