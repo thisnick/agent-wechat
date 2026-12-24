@@ -12,7 +12,7 @@ import {
   type QuoteSendReference,
   type VideoSendQuality,
 } from "@agent-wechat/shared";
-import { isDefiniteAdmissionRefusal, isUnreceivedSendNotFound, isUploadedSourceMissing } from "./admission-errors.ts";
+import { isDefiniteAdmissionRefusal, isDefiniteRetrySubmissionRefusal, isUnreceivedSendNotFound, isUploadedSourceMissing } from "./admission-errors.ts";
 import { validateAttachmentSource } from "./composer-attachments.ts";
 import { t } from "./i18n.ts";
 import {
@@ -696,7 +696,7 @@ export class MediaOutbox {
         await this.resolveMissingUploadOnRetry(key, error);
         return;
       }
-      const definiteRefusal = isDefiniteAdmissionRefusal(error);
+      const definiteRefusal = isDefiniteRetrySubmissionRefusal(error, "media");
       const uncertain = !definiteRefusal;
       this.update(key, {
         stage: uncertain ? "checking" : "failed",

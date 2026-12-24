@@ -1,5 +1,5 @@
 import { NativeApiError, type NativeSendIntent, type NativeThreadMessage, type QuoteSendReference, type TextMentions } from "@agent-wechat/shared";
-import { isDefiniteAdmissionRefusal } from "./admission-errors.ts";
+import { isDefiniteRetrySubmissionRefusal } from "./admission-errors.ts";
 import { t } from "./i18n.ts";
 import { readableError } from "./readable-error.ts";
 
@@ -50,7 +50,7 @@ export function markSendRetrying(sends: readonly PendingSend[], key: string): Pe
 }
 
 export function markSendRetryOutcome(sends: readonly PendingSend[], key: string, error: unknown): { sends: PendingSend[]; definiteRefusal: boolean } {
-  const definiteRefusal = isDefiniteAdmissionRefusal(error);
+  const definiteRefusal = isDefiniteRetrySubmissionRefusal(error, "text");
   return {
     definiteRefusal,
     sends: sends.map((entry) =>
