@@ -52,6 +52,16 @@ struct DaemonErrorBody {
     reason: Option<Value>,
     #[serde(default)]
     upstream_status: Option<Value>,
+    #[serde(default)]
+    expired: Vec<ExpiredRecall>,
+}
+
+/// One message of a batch recall that is too old, as the daemon names it.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExpiredRecall {
+    message_id: String,
+    limit: String,
 }
 
 fn safe_error_token(value: Option<&Value>) -> Option<String> {
@@ -69,6 +79,20 @@ fn valid_upstream_status(value: Option<&Value>) -> Option<u16> {
         .as_u64()
         .and_then(|status| u16::try_from(status).ok())
         .filter(|status| (100..=599).contains(status))
+}
+
+const RECALL_WINDOW_EXPIRED: &str = "recall_window_expired";
+
+/// What the limit of a refused recall means.
+fn recall_limit(reason: &str) -> &str {
+    match reason {
+        "within_2_minutes" => "messages can be recalled within 2 minutes of sending",
+        "within_3_hours" => "files can be recalled within 3 hours of sending",
+        "within_5_days" => {
+            "a file whose upload was stopped can be recalled within 5 days of sending"
+        }
+        other => other,
+    }
 }
 
 pub fn failure(exit: i32, code: &str, message: &str) -> anyhow::Error {
@@ -113,8 +137,24 @@ pub fn daemon_failure(status: reqwest::StatusCode, body: &Value) -> anyhow::Erro
     let reason = safe_error_token(parsed.as_ref().and_then(|err| err.reason.as_ref()));
     let upstream_status =
         valid_upstream_status(parsed.as_ref().and_then(|err| err.upstream_status.as_ref()));
+    let expired = parsed.map(|error| error.expired).unwrap_or_default();
     let exit = daemon_failure_exit(status.as_u16(), &code);
     let message = match (&reason, upstream_status) {
+        _ if !expired.is_empty() => {
+            let late = expired
+                .iter()
+                .map(|late| format!("{} ({})", late.message_id, recall_limit(&late.limit)));
+            format!(
+                "too late to recall ({status}): {code}; nothing was recalled. Too old: {}",
+                late.collect::<Vec<_>>().join(", ")
+            )
+        }
+        (Some(reason), _) if code == RECALL_WINDOW_EXPIRED => {
+            format!(
+                "too late to recall ({status}): {code}: {}",
+                recall_limit(reason)
+            )
+        }
         (Some(reason), Some(upstream)) => {
             format!("daemon request failed ({status}): {code} ({reason}, upstream HTTP {upstream})")
         }
@@ -388,6 +428,30 @@ mod tests {
             assert_eq!(payload["error"]["retryable"], classified_exit == 3);
             assert!(human_error_hint(&classified).is_none());
         }
+    }
+
+    #[test]
+    fn a_late_recall_says_how_long_messages_can_be_recalled() {
+        let refused = |reason: &str| {
+            describe(&daemon_failure(
+                reqwest::StatusCode::CONFLICT,
+                &json!({"error": {"code": "recall_window_expired", "reason": reason}}),
+            ))
+        };
+        let described = refused("within_3_hours");
+        assert_eq!(described.exit, 9);
+        assert_eq!(described.reason.as_deref(), Some("within_3_hours"));
+        assert!(described.message.contains("within 3 hours of sending"));
+        let batch = describe(&daemon_failure(
+            reqwest::StatusCode::CONFLICT,
+            &json!({"error": {"code": "recall_window_expired", "expired": [
+                {"messageId": "msg_a", "limit": "within_2_minutes"}]}}),
+        ));
+        assert_eq!(batch.code, "recall_window_expired");
+        assert!(batch.message.contains("msg_a (messages can be recalled"));
+        assert!(refused("within_2_minutes")
+            .message
+            .contains("within 2 minutes of sending"));
     }
 
     #[test]

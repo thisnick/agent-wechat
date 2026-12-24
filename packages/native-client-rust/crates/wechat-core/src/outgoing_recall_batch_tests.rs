@@ -43,7 +43,7 @@ fn every_message_keeps_its_own_result_and_one_request_is_sent() {
     }
     let mut calls = 0;
     let done = core
-        .execute_recalls("one", &created, |_, requests| {
+        .execute_recalls("one", &created, NOW, |_, requests| {
             calls += 1;
             let batch = batch_request(requests).unwrap();
             assert_eq!(batch.peer_username, "peer");
@@ -97,8 +97,10 @@ fn every_message_keeps_its_own_result_and_one_request_is_sent() {
         .unwrap();
     assert!(!created);
     assert_eq!(single.id, done[2].id);
-    core.execute_recalls("one", &ids(&done), |_, _| panic!("must not submit again"))
-        .unwrap();
+    core.execute_recalls("one", &ids(&done), NOW, |_, _| {
+        panic!("must not submit again")
+    })
+    .unwrap();
 }
 
 #[test]
@@ -110,7 +112,7 @@ fn a_lost_or_short_reply_leaves_the_whole_batch_for_review() {
             .admit_message_recalls("one", &targets[pair..pair + 2], &format!("key-{pair}"), NOW)
             .unwrap();
         let done = core
-            .execute_recalls("one", &created, |_, _| {
+            .execute_recalls("one", &created, NOW, |_, _| {
                 answer.context("synthetic connection loss")
             })
             .unwrap();
@@ -162,16 +164,46 @@ fn an_old_message_refuses_the_whole_batch() {
     let targets = [
         own_message_sent_at(&core, "peer", 11, days_later),
         own_message(&core, "peer", 12),
+        own_message(&core, "peer", 13),
     ];
     let error = core
         .admit_message_recalls("one", &targets, "key", i64::from(days_later) + 10)
         .unwrap_err();
     assert!(codes::RECALL_WINDOW_EXPIRED.is(&error));
+    let late = error.downcast::<RecallsExpired>().unwrap().messages;
+    assert_eq!(late.len(), 2);
+    for (late, target) in late.iter().zip(&targets[1..]) {
+        assert_eq!(late.message_id, target.message_id);
+        assert_eq!(late.limit, RecallLimit::TwoMinutes);
+    }
     assert_eq!(store.pending_message_recalls("one").unwrap(), 0);
     let (_, created) = core
         .admit_message_recalls("one", &targets[..1], "key", i64::from(days_later) + 10)
         .unwrap();
     assert_eq!(created.len(), 1);
+}
+
+#[test]
+fn a_message_that_expires_in_the_queue_is_left_out_of_the_request() {
+    let (_temporary, _store, core, _) = fixture();
+    let targets = [
+        own_message(&core, "peer", 11),
+        own_message_sent_at(&core, "peer", 12, 110),
+    ];
+    let (_, created) = core
+        .admit_message_recalls("one", &targets, "key", NOW)
+        .unwrap();
+    let done = core
+        .execute_recalls("one", &created, 100 + 121, |_, requests| {
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0].server_id, "12");
+            Ok(vec![reply(0)])
+        })
+        .unwrap();
+    assert_eq!(done[0].state, "failed");
+    assert_eq!(done[0].result["status"], "not_eligible");
+    assert_eq!(done[0].result["code"], "recall_window_expired");
+    assert_eq!(done[1].result["status"], "recalled");
 }
 
 #[test]
@@ -208,7 +240,7 @@ fn a_logout_before_submission_sends_no_part_of_the_batch() {
     let mut ready = Vec::new();
     let mut expected = Vec::new();
     for id in &created {
-        let Ok((recall, _, cipher)) = core.preflight_recall("one", id).unwrap() else {
+        let Ok((recall, _, cipher)) = core.preflight_recall("one", id, NOW).unwrap() else {
             panic!("the recall is not ready");
         };
         ready.push(recall);
@@ -233,7 +265,7 @@ fn a_message_recalled_meanwhile_is_left_out_of_the_request() {
     core.apply_confirmed_recall("one", "peer", "11", None, "sync", "synthetic")
         .unwrap();
     let done = core
-        .execute_recalls("one", &created, |_, requests| {
+        .execute_recalls("one", &created, NOW, |_, requests| {
             assert_eq!(requests.len(), 1);
             assert_eq!(requests[0].server_id, "12");
             Ok(vec![reply(0)])

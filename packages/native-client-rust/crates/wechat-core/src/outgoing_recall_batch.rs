@@ -3,7 +3,8 @@
 //! Each message keeps its own durable recall, exactly as if it were recalled
 //! alone, so a batch needs no state of its own: it only shares the submission.
 use super::*;
-use std::collections::HashSet;
+use crate::recall_window::{RecallExpired, RecallLimit};
+use std::{collections::HashSet, fmt};
 use wechat_protocol::{BatchMessageRecall, BATCH_RECALL_MAX};
 
 /// One message of a batch recall.
@@ -16,6 +17,31 @@ pub struct RecallTarget {
     /// saved message.
     pub server_id: String,
 }
+
+/// One message of a batch that is too old to recall.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpiredRecall {
+    /// ID of the saved message.
+    pub message_id: String,
+    /// The limit the message is past.
+    pub limit: RecallLimit,
+}
+
+/// A batch refused because some of its messages are past their limit. Displays
+/// as `recall_window_expired`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecallsExpired {
+    /// The late messages, in request order.
+    pub messages: Vec<ExpiredRecall>,
+}
+
+impl fmt::Display for RecallsExpired {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(codes::RECALL_WINDOW_EXPIRED.as_str())
+    }
+}
+
+impl std::error::Error for RecallsExpired {}
 
 /// The stored key of one message of a batch. The position keeps the keys apart
 /// and the request hash covers the whole batch, so a reused key with any other
@@ -87,7 +113,8 @@ impl Core {
                 guard: Some(guard),
                 runtime: tokio::runtime::Handle::current(),
             };
-            self.execute_recalls(&account, &ids, |state, requests| {
+            let at = chrono::Utc::now().timestamp();
+            self.execute_recalls(&account, &ids, at, |state, requests| {
                 permit.transfer(&self, &account, || {
                     self.native_request(&account, state, async |operation| {
                         // One message left to send needs no batch.
@@ -117,6 +144,7 @@ impl Core {
         let batch = hash(&targets)?;
         let mut chat: Option<String> = None;
         let mut checked = Vec::with_capacity(targets.len());
+        let mut expired = Vec::new();
         for (position, target) in targets.iter().enumerate() {
             let (message, server) = (&target.message_id, &target.server_id);
             let key = member_key(key, position);
@@ -132,7 +160,20 @@ impl Core {
             };
             let recall = match prior {
                 Some(prior) => RecallPlan::Existing(prior.operation),
-                None => RecallPlan::New(Box::new(self.plan_recall(account, message, server, at)?)),
+                None => match self.plan_recall(account, message, server, at) {
+                    Ok(planned) => RecallPlan::New(Box::new(planned)),
+                    // Look at the rest too, so the refusal names every late message.
+                    Err(error) => match RecallExpired::find(&error) {
+                        Some(late) => {
+                            expired.push(ExpiredRecall {
+                                message_id: message.clone(),
+                                limit: late.limit(),
+                            });
+                            continue;
+                        }
+                        None => return Err(error),
+                    },
+                },
             };
             let peer = &recall.operation().result["threadId"];
             let peer = peer.as_str().unwrap_or_default();
@@ -144,6 +185,9 @@ impl Core {
                 request_hash,
                 recall,
             });
+        }
+        if !expired.is_empty() {
+            return Err(RecallsExpired { messages: expired }.into());
         }
         let stored = self.store_recalls(account, &checked)?;
         let created = stored

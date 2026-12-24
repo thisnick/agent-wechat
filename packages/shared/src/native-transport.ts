@@ -10,13 +10,28 @@ export type NativeClientOptions = {
   mediaTimeoutMs?: number;
   streamIdleTimeoutMs?: number;
 };
+/** A message of a batch recall that is too old, and the limit it is past, such as `within_2_minutes`. */
+export type ExpiredRecall = { messageId: string; limit: string };
+/** The late messages an error names, or `undefined` when it names none in the expected form. */
+function expiredRecalls(value: unknown): ExpiredRecall[] | undefined {
+  if (!Array.isArray(value) || !value.length || value.length > 100) return undefined;
+  const items: ExpiredRecall[] = [];
+  for (const { messageId, limit } of value) {
+    if (typeof messageId !== "string" || !messageId || messageId.length > 4096 || typeof limit !== "string" || !/^[a-z0-9_]{1,80}$/.test(limit))
+      return undefined;
+    items.push({ messageId, limit });
+  }
+  return items;
+}
 export class NativeApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly retryable: boolean;
   readonly reason?: string;
   readonly upstreamStatus?: number;
-  constructor(status: number, code: string, retryable = false, reason?: string, upstreamStatus?: number) {
+  /** The messages that made a batch recall fail with `recall_window_expired`. */
+  readonly expired?: ExpiredRecall[];
+  constructor(status: number, code: string, retryable = false, reason?: string, upstreamStatus?: number, expired?: ExpiredRecall[]) {
     const parts = [String(status), code];
     if (reason !== undefined) parts.push(reason);
     if (upstreamStatus !== undefined) parts.push(`upstream ${upstreamStatus}`);
@@ -27,6 +42,7 @@ export class NativeApiError extends Error {
     this.retryable = retryable;
     if (reason !== undefined) this.reason = reason;
     if (upstreamStatus !== undefined) this.upstreamStatus = upstreamStatus;
+    if (expired !== undefined) this.expired = expired;
   }
 }
 export function validateNativeBaseUrl(input: string): URL {
@@ -94,6 +110,7 @@ export class NativeTransport {
       let retryable = response.status >= 500;
       let reason: string | undefined;
       let upstreamStatus: number | undefined;
+      let expired: ExpiredRecall[] | undefined;
       let json = false;
       try {
         const bytes = await this.readBounded(response, 64 * 1024);
@@ -110,6 +127,7 @@ export class NativeTransport {
         ) {
           upstreamStatus = body.error.upstreamStatus;
         }
+        expired = expiredRecalls(body.error?.expired);
       } catch {
         /* Do not expose response content or token-bearing URLs. */
       }
@@ -119,7 +137,7 @@ export class NativeTransport {
         this.renamedRoutesSupported = false;
         return this.response(older, init, stream, Math.max(1, timeoutMs - (Date.now() - started)));
       }
-      throw new NativeApiError(response.status, code, retryable, reason, upstreamStatus);
+      throw new NativeApiError(response.status, code, retryable, reason, upstreamStatus, expired);
     }
     return response;
   }

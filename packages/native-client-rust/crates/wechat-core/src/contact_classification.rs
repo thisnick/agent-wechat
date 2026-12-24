@@ -7,7 +7,7 @@ pub(super) fn deleted_contact_local_type(username: &str) -> i64 {
 /// The Linux 4.1.13.26 client's account classifier (`0x7393820`). Contact
 /// removal stores its result in `local_type`; session entry (status opcode 2)
 /// prepares a session only for peers it classifies.
-pub(super) fn classified_account(username: &str) -> bool {
+pub(crate) fn classified_account(username: &str) -> bool {
     if username.is_empty() || username == "weixin" {
         false
     } else if username.starts_with("gh_") {

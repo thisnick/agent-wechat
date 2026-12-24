@@ -68,3 +68,26 @@ test("recall transport rejects foreign operation identities and does not retry a
   await assert.rejects(client.recallMessage("a", "m", "3", "key"), /lost response/);
   assert.equal(attempts, 1);
 });
+
+test("a batch refused as too late names the late messages", async () => {
+  const refuse = (expired) =>
+    new NativeWeChatClient({
+      baseUrl: "http://127.0.0.1:1",
+      token: "t",
+      fetch: async () => Response.json({ error: { code: "recall_window_expired", expired } }, { status: 409 }),
+    });
+  const messages = [{ messageId: "m", serverId: "1" }];
+  const late = [{ messageId: "m", limit: "within_2_minutes" }];
+  const failure = (expired) =>
+    refuse(expired)
+      .recallMessages("a", messages, "key")
+      .catch((error) => error);
+  const error = await failure(late);
+  assert.equal(error.code, "recall_window_expired");
+  assert.deepEqual(error.expired, late);
+  for (const bad of [undefined, [], "m", [null], [{ messageId: 1, limit: "x" }]]) {
+    const other = await failure(bad);
+    assert.equal(other.code, "recall_window_expired");
+    assert.equal(other.expired, undefined);
+  }
+});

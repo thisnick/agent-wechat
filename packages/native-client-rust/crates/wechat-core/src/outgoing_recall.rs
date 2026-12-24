@@ -7,7 +7,7 @@ use wechat_store::{AdmittedRecall, RecallAdmission, StoredMessageRecall};
 
 #[path = "outgoing_recall_batch.rs"]
 mod batch;
-pub use batch::RecallTarget;
+pub use batch::{ExpiredRecall, RecallTarget, RecallsExpired};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -135,7 +135,8 @@ impl Core {
                             guard: Some(guard),
                             runtime: tokio::runtime::Handle::current(),
                         };
-                        worker.execute_recall(&account, &operation_id, |state, request| {
+                        let at = chrono::Utc::now().timestamp();
+                        worker.execute_recall(&account, &operation_id, at, |state, request| {
                             permit.transfer(&worker, &account, || {
                                 worker.native_request(&account, state, async |operation| {
                                     operation.recall_message(request).await
@@ -270,11 +271,14 @@ impl Core {
             ("succeeded", "already_recalled", "confirmed")
         } else if !self_owned {
             ("failed", "not_self", "not_attempted")
-        } else if pending || target.message_type <= 0 || target.message_type >= 10000 {
+        } else if pending {
             ("failed", "unavailable", "not_attempted")
-        } else if crate::recall_window::expired(&target, at) {
-            bail!(codes::RECALL_WINDOW_EXPIRED);
+        } else if !crate::recall_window::recallable_kind(&target)
+            || !crate::recall_window::recallable_chat(peer)
+        {
+            ("failed", "not_eligible", "not_attempted")
         } else {
+            crate::recall_window::check(&target, at)?;
             ("queued", "pending", "not_attempted")
         };
         if op_state == "queued"
@@ -378,13 +382,15 @@ impl Core {
             .collect()
     }
 
-    /// Re-read the source-qualified row before admission. Content is never a
-    /// selector, and an opaque local ID alone never identifies a recall target.
+    /// Re-read the source-qualified row just before submission. Content is never
+    /// a selector, and an opaque local ID alone never identifies a recall target.
+    /// A message whose time ran out while its recall was queued is refused.
     fn current_recall_target(
         &self,
         account: &str,
         attempt: &RecallAttempt,
         state: &AccountState,
+        at: i64,
     ) -> Result<bool> {
         if state.own_username != attempt.own_username || state.uin != attempt.own_uin {
             bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
@@ -410,14 +416,15 @@ impl Core {
         {
             bail!(codes::RECALL_TARGET_CHANGED);
         }
+        crate::recall_window::check(&target, at)?;
         Ok(false)
     }
 
-    fn execute_recall<F>(&self, account: &str, id: &str, remote: F) -> Result<Operation>
+    fn execute_recall<F>(&self, account: &str, id: &str, at: i64, remote: F) -> Result<Operation>
     where
         F: FnOnce(&mut AccountState, &MessageRecall) -> Result<MessageRecallReply>,
     {
-        self.execute_recalls(account, &[id.to_owned()], |state, requests| {
+        self.execute_recalls(account, &[id.to_owned()], at, |state, requests| {
             remote(state, &requests[0]).map(|reply| vec![Some(reply)])
         })?
         .pop()
@@ -428,7 +435,13 @@ impl Core {
     /// answers them in order; `None` leaves that message's outcome unknown.
     /// Every other recall settles on its own. Returns the operations in the
     /// order of `ids`.
-    fn execute_recalls<F>(&self, account: &str, ids: &[String], remote: F) -> Result<Vec<Operation>>
+    fn execute_recalls<F>(
+        &self,
+        account: &str,
+        ids: &[String],
+        at: i64,
+        remote: F,
+    ) -> Result<Vec<Operation>>
     where
         F: FnOnce(&mut AccountState, &[MessageRecall]) -> Result<Vec<Option<MessageRecallReply>>>,
     {
@@ -436,7 +449,7 @@ impl Core {
         let mut ready = Vec::new();
         let mut settled = HashMap::new();
         for id in ids {
-            match self.preflight_recall(account, id)? {
+            match self.preflight_recall(account, id, at)? {
                 Ok((recall, state, expected)) => {
                     session = Some((state, expected));
                     ready.push(recall);
@@ -502,6 +515,7 @@ impl Core {
         &self,
         account: &str,
         id: &str,
+        at: i64,
     ) -> Result<std::result::Result<(ReadyRecall, AccountState, Vec<u8>), Box<Operation>>> {
         let record = self.store.message_recall(account, id)?;
         if record.phase != "queued" {
@@ -514,7 +528,7 @@ impl Core {
                 bail!(codes::SERVICE_STOPPING);
             }
             let state = self.account_state(account)?;
-            if self.current_recall_target(account, &attempt, &state)? {
+            if self.current_recall_target(account, &attempt, &state, at)? {
                 return Ok(None);
             }
             let cipher = self
@@ -544,8 +558,16 @@ impl Core {
                 "already_recalled",
                 false,
             )?)),
-            Err(_) => {
-                self.fail_unsent_recall(&mut op, "recall_preflight_failed")?;
+            Err(error) => {
+                if let Some(expired) = crate::recall_window::RecallExpired::find(&error) {
+                    op.result["reason"] = json!(expired.limit().as_str());
+                }
+                let code = if codes::RECALL_WINDOW_EXPIRED.is(&error) {
+                    codes::RECALL_WINDOW_EXPIRED.as_str()
+                } else {
+                    "recall_preflight_failed"
+                };
+                self.fail_unsent_recall(&mut op, code)?;
                 Err(Box::new(op))
             }
         })
@@ -597,7 +619,11 @@ impl Core {
 
     fn fail_unsent_recall(&self, op: &mut Operation, code: &str) -> Result<()> {
         op.state = "failed".into();
-        op.result["status"] = json!("unavailable");
+        op.result["status"] = json!(if code == codes::RECALL_WINDOW_EXPIRED.as_str() {
+            "not_eligible"
+        } else {
+            "unavailable"
+        });
         op.result["code"] = json!(code);
         op.updated_at = now();
         self.store.save_message_recall_progress(op, "failed")
@@ -872,16 +898,67 @@ mod tests {
     #[test]
     fn an_old_message_is_refused_before_anything_is_stored() {
         let (_temporary, store, core, id) = fixture();
-        let before = core.message("one", &id).unwrap();
         let days_later = 100 + 4 * 86_400;
         let error = core
             .admit_message_recall("one", &id, &u64::MAX.to_string(), "late", days_later)
             .unwrap_err();
         assert!(codes::RECALL_WINDOW_EXPIRED.is(&error));
         assert_eq!(store.pending_message_recalls("one").unwrap(), 0);
-        assert_eq!(core.message("one", &id).unwrap(), before);
+        assert_eq!(
+            core.message("one", &id).unwrap()["body"],
+            "Synthetic own text"
+        );
         // The refused request leaves its key free.
         admit(&core, &id, "late");
+    }
+
+    #[test]
+    fn a_message_that_expires_while_its_recall_is_queued_is_not_sent() {
+        let (_temporary, store, core, id) = fixture();
+        let op = admit(&core, &id, "first");
+        let done = core
+            .execute_recall("one", &op.id, 100 + 121, |_, _| {
+                panic!("an expired message must not be sent")
+            })
+            .unwrap();
+        assert_eq!(done.state, "failed");
+        assert_eq!(done.result["status"], "not_eligible");
+        assert_eq!(done.result["code"], "recall_window_expired");
+        assert_eq!(done.result["reason"], "within_2_minutes");
+        assert_eq!(done.result["remoteOutcome"], "not_attempted");
+        assert_eq!(store.pending_message_recalls("one").unwrap(), 0);
+        assert_eq!(core.message("one", &id).unwrap()["recall"], Value::Null);
+    }
+
+    #[test]
+    fn a_file_has_a_longer_limit_and_a_payment_none() {
+        let server = u64::MAX.to_string();
+        let as_subtype = |subtype: i64| {
+            let (temporary, store, core, id) = fixture();
+            let local_type = (subtype << 32) | 49;
+            let sql = format!("UPDATE __TABLE__ SET local_type={local_type};");
+            original_sql(&core, &id, &sql);
+            (temporary, store, core, id)
+        };
+        let (_temporary, _store, core, id) = as_subtype(6);
+        let late = core
+            .admit_message_recall("one", &id, &server, "late", 100 + 10_801)
+            .unwrap_err();
+        assert!(codes::RECALL_WINDOW_EXPIRED.is(&late));
+        let (_, created) = core
+            .admit_message_recall("one", &id, &server, "in-time", 100 + 10_800)
+            .unwrap();
+        assert!(created);
+        for payment in [2000, 2001] {
+            let (_temporary, _store, core, id) = as_subtype(payment);
+            let (op, created) = core
+                .admit_message_recall("one", &id, &server, "payment", NOW)
+                .unwrap();
+            assert!(!created);
+            assert_eq!(op.state, "failed");
+            assert_eq!(op.result["status"], "not_eligible");
+            assert_eq!(op.result["remoteOutcome"], "not_attempted");
+        }
     }
 
     #[test]
@@ -891,7 +968,7 @@ mod tests {
         let op = admit(&core, &id, "first");
         let calls = AtomicUsize::new(0);
         let done = core
-            .execute_recall("one", &op.id, |_, request| {
+            .execute_recall("one", &op.id, NOW, |_, request| {
                 calls.fetch_add(1, Ordering::SeqCst);
                 assert_eq!(
                     store.message_recall("one", &op.id).unwrap().phase,
@@ -921,7 +998,7 @@ mod tests {
             assert_eq!(again.id, op.id);
             assert_eq!(again.state, "succeeded");
         }
-        core.execute_recall("one", &op.id, |_, _| panic!("must not submit again"))
+        core.execute_recall("one", &op.id, NOW, |_, _| panic!("must not submit again"))
             .unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(store.pending_message_recalls("one").unwrap(), 0);
@@ -947,7 +1024,9 @@ mod tests {
         let (_temporary, store, core, id) = fixture();
         let op = admit(&core, &id, "first");
         let done = core
-            .execute_recall("one", &op.id, |_, _| bail!("synthetic connection loss"))
+            .execute_recall("one", &op.id, NOW, |_, _| {
+                bail!("synthetic connection loss")
+            })
             .unwrap();
         assert_eq!(done.state, "needs_review");
         assert_eq!(done.result["remoteOutcome"], "unknown");
@@ -960,8 +1039,10 @@ mod tests {
             assert_eq!(again.id, op.id);
             assert_eq!(again.state, "needs_review");
         }
-        core.execute_recall("one", &op.id, |_, _| panic!("unknown outcome cannot retry"))
-            .unwrap();
+        core.execute_recall("one", &op.id, NOW, |_, _| {
+            panic!("unknown outcome cannot retry")
+        })
+        .unwrap();
         assert_eq!(
             core.cancel_operation("one", &op.id)
                 .unwrap_err()
@@ -995,7 +1076,7 @@ mod tests {
         let (_temporary, store, core, id) = fixture();
         let op = admit(&core, &id, "first");
         let done = core
-            .execute_recall("one", &op.id, |_, request| {
+            .execute_recall("one", &op.id, NOW, |_, request| {
                 assert_eq!(request.create_time, 100);
                 Ok(MessageRecallReply {
                     accepted: false,
@@ -1011,7 +1092,7 @@ mod tests {
             .unwrap()
             .is_none());
         assert_eq!(store.pending_message_recalls("one").unwrap(), 0);
-        core.execute_recall("one", &op.id, |_, _| {
+        core.execute_recall("one", &op.id, NOW, |_, _| {
             panic!("definitive rejection must not retry")
         })
         .unwrap();
@@ -1034,7 +1115,7 @@ mod tests {
         let op = admit(&core, &id, "first");
         original_sql(&core, &id, "UPDATE __TABLE__ SET server_id=20;");
         let done = core
-            .execute_recall("one", &op.id, |_, _| panic!("row was reused"))
+            .execute_recall("one", &op.id, NOW, |_, _| panic!("row was reused"))
             .unwrap();
         assert_eq!(done.state, "failed");
         assert_eq!(done.result["remoteOutcome"], "not_attempted");
@@ -1054,7 +1135,7 @@ mod tests {
             let (_temporary,_store,core,id)=fixture();original_sql(&core,&id,change);
             let (op,created)=core.admit_message_recall("one",&id,&u64::MAX.to_string(),"first", NOW).unwrap();
             assert!(!created);assert_eq!(op.state,"failed");assert!(matches!(op.result["status"].as_str(),Some("not_self"|"unavailable")));
-            core.execute_recall("one",&op.id,|_,_|panic!("not an eligible own confirmed message")).unwrap();
+            core.execute_recall("one", &op.id, NOW, |_,_|panic!("not an eligible own confirmed message")).unwrap();
         }
     }
 
@@ -1064,7 +1145,7 @@ mod tests {
         let op = admit(&core, &id, "first");
         let mut new_cipher = vec![];
         let done = core
-            .execute_recall("one", &op.id, |state, _| {
+            .execute_recall("one", &op.id, NOW, |state, _| {
                 let stamp = now();
                 let logout = Operation {
                     id: "synthetic-logout".into(),
@@ -1112,7 +1193,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let done = core
-            .execute_recall("one", &op.id, |_, _| {
+            .execute_recall("one", &op.id, NOW, |_, _| {
                 store.clear_runtime("one", "profile-write-binding")?;
                 accepted()
             })
@@ -1127,7 +1208,9 @@ mod tests {
             .put_runtime("one", "profile-write-binding", &binding)
             .unwrap();
         let repaired = core
-            .execute_recall("one", &op.id, |_, _| panic!("local repair cannot submit"))
+            .execute_recall("one", &op.id, NOW, |_, _| {
+                panic!("local repair cannot submit")
+            })
             .unwrap();
         assert_eq!(repaired.result["profileProjection"], "complete");
         assert_eq!(store.pending_recall_projections("one").unwrap(), 0);

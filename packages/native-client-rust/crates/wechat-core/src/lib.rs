@@ -116,6 +116,7 @@ pub use wechat_media::MAX_PROFILE_IMAGE_INPUT_BYTES;
 mod pats;
 mod recall_window;
 pub use pats::PatSendRequest;
+pub use recall_window::{RecallExpired, RecallLimit};
 mod payments;
 mod peer_classification;
 #[cfg(test)]
