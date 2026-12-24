@@ -22,6 +22,8 @@ mod http_interface_tests;
 mod http_route_table;
 #[cfg(test)]
 mod http_route_types;
+#[cfg(test)]
+mod logout_local_tests;
 mod media;
 mod media_tickets;
 mod moments;
@@ -563,6 +565,8 @@ async fn local_logout(
     c.require(Some(&a), "login")?;
     app.core.logout_local(&a)?;
     app.media_tickets.clear_account(&a);
+    // Work that began before the sign-out can still be saving to the profile.
+    drop(app.core.lock_account(&a).await?);
     Ok(Json(
         json!({"state":"logged_out","serverRevocation":"not_requested"}),
     ))
