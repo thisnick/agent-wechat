@@ -927,3 +927,267 @@ fn stop_after_connected_during_initial_probe_exits_cleanly() {
     )
     .unwrap();
 }
+
+fn spawn_two_peer_relay(
+    room_id: u64,
+    room_key: u64,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> (std::net::SocketAddr, thread::JoinHandle<()>) {
+    use std::collections::HashMap;
+    use std::net::{Ipv4Addr, SocketAddr};
+    use std::sync::atomic::Ordering;
+    use wechat_protocol::{
+        calls::relay::{decrypt_checkin, encrypt_checkin, frame_outer, unframe_outer},
+        crypto, protobuf as p,
+    };
+
+    let relay_sock = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    relay_sock
+        .set_read_timeout(Some(Duration::from_millis(20)))
+        .unwrap();
+    let endpoint = relay_sock.local_addr().unwrap();
+    let checkin_key: [u8; 16] = crypto::md5(&room_key.to_le_bytes()).try_into().unwrap();
+    let relay_reply = move |cmd: u64, body: &[u8]| -> Vec<u8> {
+        let public = p::message(&[p::uint(1, cmd), p::uint(2, 3), p::uint(3, 0)]).unwrap();
+        let header =
+            p::message(&[p::bytes(1, &public), p::uint(2, room_id), p::uint(3, 10)]).unwrap();
+        let rand = vec![5; (8 - (body.len() + 10) % 8) % 8 + 3];
+        let cipher = encrypt_checkin(body, &checkin_key, &rand).unwrap();
+        frame_outer(
+            &p::message(&[
+                p::bytes(1, &header),
+                p::uint(2, cipher.len() as u64),
+                p::bytes(3, &cipher),
+            ])
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let handle = thread::spawn(move || {
+        let mut buf = [0u8; 8198];
+        let mut stages: HashMap<SocketAddr, (u64, u8)> = HashMap::new();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !stop.load(Ordering::Acquire) && Instant::now() < deadline {
+            let Ok((n, src)) = relay_sock.recv_from(&mut buf) else {
+                continue;
+            };
+            if n >= 6 && buf[0] == 0xd5 {
+                let outer = p::decode(unframe_outer(&buf[..n]).unwrap()).unwrap();
+                let plain =
+                    decrypt_checkin(p::data(&outer, 3).unwrap(), &checkin_key, 4096).unwrap();
+                let req = p::decode(&plain).unwrap();
+                let member = p::scalar(&req, 8).unwrap();
+                let entry = stages.entry(src).or_insert((member, 0));
+                if entry.1 == 0 {
+                    entry.1 = 1;
+                    let resp = p::message(&[
+                        p::uint(1, 0),
+                        p::uint(2, u64::from(u32::from_le_bytes([127, 0, 0, 1]))),
+                        p::uint(3, u64::from(u32::from_le_bytes([127, 0, 0, 1]))),
+                        p::uint(4, u64::from(src.port())),
+                        p::uint(5, u64::from(endpoint.port())),
+                        p::uint(6, 1),
+                        p::uint(7, 0),
+                        p::uint(8, 2),
+                        p::uint(9, 1),
+                        p::bytes(12, b"127.0.0.1"),
+                        p::bytes(13, b"127.0.0.1"),
+                        p::uint(14, 0),
+                    ])
+                    .unwrap();
+                    let _ = relay_sock.send_to(&relay_reply(0x1002, &resp), src);
+                } else {
+                    entry.1 = 2;
+                    let ready = p::message(&[
+                        p::uint(1, 0),
+                        p::uint(2, room_id),
+                        p::uint(3, 0),
+                        p::uint(5, member),
+                        p::uint(6, 1),
+                        p::uint(7, 0),
+                    ])
+                    .unwrap();
+                    let _ = relay_sock.send_to(&relay_reply(0x1004, &ready), src);
+                }
+                continue;
+            }
+            for (&dst, &(_, stage)) in &stages {
+                if dst != src && stage >= 2 {
+                    let _ = relay_sock.send_to(&buf[..n], dst);
+                }
+            }
+        }
+    });
+    (endpoint, handle)
+}
+
+struct KeepaliveFrame(Vec<i16>);
+impl DirectAudioFrame for KeepaliveFrame {
+    fn generation(&self) -> u32 {
+        1
+    }
+    fn samples(&self) -> &[i16] {
+        &self.0
+    }
+}
+
+struct SilentPeerHost {
+    running: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    rx_frames: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    max_abs: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+impl DirectMediaHost for SilentPeerHost {
+    type Frame = KeepaliveFrame;
+    fn current(&self) -> bool {
+        self.running.load(std::sync::atomic::Ordering::Acquire)
+    }
+    fn generation(&self) -> u32 {
+        1
+    }
+    fn frame_current(&self, _: &Self::Frame) -> bool {
+        true
+    }
+    fn connected(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn receive_pcm(&self, samples: &[i16]) -> anyhow::Result<()> {
+        let peak = samples
+            .iter()
+            .map(|&s| usize::from(s.unsigned_abs()))
+            .max()
+            .unwrap_or(0);
+        self.max_abs
+            .fetch_max(peak, std::sync::atomic::Ordering::AcqRel);
+        self.rx_frames
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Ok(())
+    }
+    fn record(&self, _: MediaMetric, _: u64) {}
+    fn submit(
+        &self,
+        socket: &UdpSocket,
+        endpoint: std::net::SocketAddr,
+        packet: &[u8],
+        _: &[&Self::Frame],
+    ) -> anyhow::Result<bool> {
+        socket.send_to(packet, endpoint)?;
+        Ok(true)
+    }
+    fn wants_peer_video(&self) -> bool {
+        false
+    }
+}
+
+fn run_silent_direct_pair(frames_per_packet: u8, video_enabled: bool) {
+    use std::sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc, Arc,
+    };
+    use wechat_protocol::calls::audio_packet::MediaEpoch;
+    use zeroize::Zeroizing;
+
+    let tag = u64::from(frames_per_packet) * 10 + u64::from(video_enabled);
+    let room_id = 910_000 + tag;
+    let room_key = 920_000 + tag;
+    let key = [0x5au8; 32];
+    let epoch = MediaEpoch {
+        account_generation: 1,
+        logout_epoch: 0,
+        call_generation: 1,
+        key_generation: 1,
+    };
+    let relay_stop = Arc::new(AtomicBool::new(false));
+    let (endpoint, relay_thread) = spawn_two_peer_relay(room_id, room_key, relay_stop.clone());
+
+    let running = Arc::new(AtomicBool::new(true));
+    let rx_a = Arc::new(AtomicUsize::new(0));
+    let rx_b = Arc::new(AtomicUsize::new(0));
+    let peak_a = Arc::new(AtomicUsize::new(0));
+    let peak_b = Arc::new(AtomicUsize::new(0));
+
+    let spawn_peer = |own_member: u16,
+                      peer_member: u16,
+                      rx_frames: Arc<AtomicUsize>,
+                      max_abs: Arc<AtomicUsize>| {
+        let running = running.clone();
+        thread::spawn(move || {
+            let host = SilentPeerHost {
+                running,
+                rx_frames,
+                max_abs,
+            };
+            let (_audio_tx, audio_rx) = mpsc::channel();
+            let media = NegotiatedMedia {
+                relay: SelectedRelay {
+                    room_id,
+                    room_key,
+                    own_member,
+                    connection_id: 1,
+                    endpoint,
+                    media_key: Zeroizing::new(key),
+                    merge_mode: false,
+                },
+                peer_member,
+                frames_per_packet,
+                video_enabled,
+                video_dec_cap_mask: if video_enabled { 0x1d } else { 0 },
+                video_enc_mask: if video_enabled { 0x1d } else { 0 },
+            };
+            run_direct_media(
+                &host,
+                DirectMediaOptions {
+                    epoch,
+                    peer_idle_timeout: Duration::from_secs(2),
+                },
+                media,
+                audio_rx,
+            )
+        })
+    };
+
+    let peer_a = spawn_peer(3, 7, rx_a.clone(), peak_a.clone());
+    let peer_b = spawn_peer(7, 3, rx_b.clone(), peak_b.clone());
+
+    // 110 decoded 20 ms silence frames (~2.2 s) proves both sides kept renewing
+    // peer activity past the 2 s peer_idle_timeout with no supplied local audio.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if rx_a.load(Ordering::Acquire) >= 110 && rx_b.load(Ordering::Acquire) >= 110 {
+            break;
+        }
+        if peer_a.is_finished() || peer_b.is_finished() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    running.store(false, Ordering::Release);
+    let res_a = peer_a.join().unwrap();
+    let res_b = peer_b.join().unwrap();
+    relay_stop.store(true, Ordering::Release);
+    relay_thread.join().unwrap();
+
+    res_a.expect("peer A should stay connected past peer_idle_timeout");
+    res_b.expect("peer B should stay connected past peer_idle_timeout");
+    assert!(
+        rx_a.load(Ordering::Acquire) >= 110 && rx_b.load(Ordering::Acquire) >= 110,
+        "expected >= 110 silence frames both ways (fpp={frames_per_packet}, video={video_enabled}), got a={} b={}",
+        rx_a.load(Ordering::Acquire),
+        rx_b.load(Ordering::Acquire)
+    );
+    assert!(
+        peak_a.load(Ordering::Acquire) <= 4 && peak_b.load(Ordering::Acquire) <= 4,
+        "expected near-silent PCM, got peak_a={} peak_b={}",
+        peak_a.load(Ordering::Acquire),
+        peak_b.load(Ordering::Acquire)
+    );
+}
+
+#[test]
+fn two_direct_peers_stay_alive_past_idle_timeout_without_local_audio() {
+    let t1 = thread::spawn(|| run_silent_direct_pair(1, false));
+    let t2 = thread::spawn(|| run_silent_direct_pair(2, false));
+    let t3 = thread::spawn(|| run_silent_direct_pair(1, true));
+    t1.join().unwrap();
+    t2.join().unwrap();
+    t3.join().unwrap();
+}

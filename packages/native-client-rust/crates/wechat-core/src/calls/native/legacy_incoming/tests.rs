@@ -1387,3 +1387,73 @@ async fn legacy_incoming_uses_24h_default_and_ends_cleanly_at_configured_limit()
     assert!(routes.contains(&LegacyCallRoute::VoipAnswer));
     assert!(routes.contains(&LegacyCallRoute::VoipShutDown));
 }
+
+#[tokio::test]
+async fn legacy_voice_without_media_client_sends_keepalive_silence() {
+    let relay = spawn_loopback_relay(LegacyEnvelopeKind::LegacyXor, None, 1, 320);
+    let fixture = LegacyFixture::new(LegacyCase::LoopbackMedia {
+        endpoint: relay.addr,
+        strategy: 0,
+        key: None,
+    });
+    let mut client = fixture.client().await;
+    fixture.stage_legacy_invite(1);
+    let offer = fixture.wait_offer().await;
+
+    fixture
+        .core
+        .call_service("one")
+        .unwrap()
+        .command(
+            &client.client_id,
+            CallCommand::Answer {
+                request_id: "ans-nomedia".into(),
+                call_id: offer.call_id.clone(),
+                expected_revision: offer.revision,
+                muted: Some(true),
+                camera_enabled: None,
+            },
+        )
+        .await
+        .unwrap();
+    let connected_rev = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let CallEvent::State { call } = client.events.recv().await.unwrap() {
+                if call.call_id == offer.call_id && call.state == CallState::Connected {
+                    return call.revision;
+                }
+            }
+        }
+    })
+    .await
+    .expect("legacy no-media loopback connected deadline");
+
+    // Without attaching a media client or sending PCM, legacy media must still emit
+    // authenticated silence audio packets so the remote peer does not time out.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while tokio::time::Instant::now() < deadline && !relay.peer_rx_audio.load(Ordering::Acquire) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let received = relay.peer_rx_audio.load(Ordering::Acquire);
+
+    fixture
+        .core
+        .call_service("one")
+        .unwrap()
+        .command(
+            &client.client_id,
+            CallCommand::Hangup {
+                request_id: "bye".into(),
+                call_id: offer.call_id,
+                expected_revision: connected_rev,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(fixture.wait_ended().await, BackendOutcome::Ended));
+    drop(relay);
+    assert!(
+        received,
+        "expected legacy loopback peer to receive keepalive silence audio without a media client attached"
+    );
+}
