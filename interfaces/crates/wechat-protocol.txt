@@ -82,6 +82,26 @@ const wechat_protocol::file_upload::MAX_RESERVED_FILE_BYTES | usize | MISSING DO
 const wechat_protocol::forward::MAX_COMBINE_FORWARD_ITEMS | usize | Maximum number of source messages packaged into one combine-and-forward (`49/19`) record.
 const wechat_protocol::forward::MAX_FORWARD_APP_MSG_XML_BYTES | usize | Maximum serialized byte length of a forwarded or combined type-`49` app-message XML payload.
 const wechat_protocol::forward::MAX_LOCATION_XML_BYTES | usize | Maximum serialized byte length of a forwarded type-`48` location XML payload.
+const wechat_protocol::lifestyle_ext::AUTOFILL_DELETE_CGI | u16 | CGI number for `autofill/deleteinfo`.
+const wechat_protocol::lifestyle_ext::AUTOFILL_DELETE_PATH | &str | Short-link path for `autofill/deleteinfo`.
+const wechat_protocol::lifestyle_ext::AUTOFILL_GET_CGI | u16 | CGI number for `autofill/getinfo`.
+const wechat_protocol::lifestyle_ext::AUTOFILL_GET_PATH | &str | Short-link path for `autofill/getinfo`.
+const wechat_protocol::lifestyle_ext::AUTOFILL_SAVE_CGI | u16 | CGI number for `autofill/saveinfo`.
+const wechat_protocol::lifestyle_ext::AUTOFILL_SAVE_PATH | &str | Short-link path for `autofill/saveinfo`.
+const wechat_protocol::lifestyle_ext::CARD_HOMEPAGE_CGI | u16 | CGI number for `getcardshomepage`.
+const wechat_protocol::lifestyle_ext::CARD_HOMEPAGE_PATH | &str | Short-link path for `getcardshomepage`.
+const wechat_protocol::lifestyle_ext::CARD_PACK_LIST_CGI | u16 | CGI number for `getcardslayout`.
+const wechat_protocol::lifestyle_ext::CARD_PACK_LIST_PATH | &str | Short-link path for `getcardslayout`.
+const wechat_protocol::lifestyle_ext::RCPT_ADD_CGI | u16 | CGI number for `rcptinfoadd`.
+const wechat_protocol::lifestyle_ext::RCPT_ADD_PATH | &str | Short-link path for `rcptinfoadd`.
+const wechat_protocol::lifestyle_ext::RCPT_ANALYSE_CGI | u16 | CGI number for `analysercptinfo`.
+const wechat_protocol::lifestyle_ext::RCPT_ANALYSE_PATH | &str | Short-link path for `analysercptinfo`.
+const wechat_protocol::lifestyle_ext::RCPT_QUERY_CGI | u16 | CGI number for `rcptinfoquery`.
+const wechat_protocol::lifestyle_ext::RCPT_QUERY_PATH | &str | Short-link path for `rcptinfoquery`.
+const wechat_protocol::lifestyle_ext::RCPT_REMOVE_CGI | u16 | CGI number for `rcptinforemove`.
+const wechat_protocol::lifestyle_ext::RCPT_REMOVE_PATH | &str | Short-link path for `rcptinforemove`.
+const wechat_protocol::lifestyle_ext::RCPT_UPDATE_CGI | u16 | CGI number for `rcptinfoupdate`.
+const wechat_protocol::lifestyle_ext::RCPT_UPDATE_PATH | &str | Short-link path for `rcptinfoupdate`.
 const wechat_protocol::media::MAX_CDN_TRANSFER_BYTES | usize | MISSING DOC
 const wechat_protocol::media::MAX_CHANNELS_VIDEO_BYTES | usize | Upper bound on a Channels video download.
 const wechat_protocol::media::MAX_LARGE_FILE_BYTES | usize | MISSING DOC
@@ -175,6 +195,12 @@ const wechat_protocol::own_profile::OWN_QR_CODE_CGI | u16 | CGI number of `getqr
 const wechat_protocol::own_profile::OWN_QR_CODE_PATH | &str | Path of `getqrcode`.
 const wechat_protocol::own_profile::UPLOAD_HD_HEAD_IMG_CGI | u16 | CGI number of `uploadhdheadimg`.
 const wechat_protocol::own_profile::UPLOAD_HD_HEAD_IMG_PATH | &str | Path of `uploadhdheadimg`.
+const wechat_protocol::payments_ext::AA_QUERY_DETAIL_CGI | u16 | CGI number for `newaaquerydetail`.
+const wechat_protocol::payments_ext::AA_QUERY_DETAIL_PATH | &str | Short-link path for `newaaquerydetail`.
+const wechat_protocol::payments_ext::GET_REDPACKET_STORY_CGI | u16 | CGI number for `getredpacketstory`.
+const wechat_protocol::payments_ext::GET_REDPACKET_STORY_PATH | &str | Short-link path for `getredpacketstory`.
+const wechat_protocol::payments_ext::MY_REDPACKET_COVER_CGI | u16 | CGI number for `finderfetchmyredpacketcover`.
+const wechat_protocol::payments_ext::MY_REDPACKET_COVER_PATH | &str | Short-link path for `finderfetchmyredpacketcover`.
 const wechat_protocol::push::FAVORITES_NOTIFY_COMMAND | u32 | Push command announcing a Favorites change. The official client syncs tags, then items, then details after every one, so every notice is kept whatever its payload holds. A four-byte payload is read as the notice's selector, big-endian; any other payload gives selector 0.
 const wechat_protocol::push::OPENIM_CONTACT_NOTICE | u32 | The `command` reported for a longlink 356 ReliableNotify whose biz bitmask has bit 12 (WeCom contact sync, CGI 15031). It is not a longlink command number. `selector` then carries the notify sequence (`ReliableSyncNotifyData` field 1) for the request's field 3, or 0 when it doesn't fit in 32 bits.
 const wechat_protocol::push::SYNC_NOTIFY_COMMAND | u32 | Push command announcing sync work, with a four-byte big-endian selector.
@@ -1304,6 +1330,28 @@ field wechat_protocol::forward::RecordWebUrlItem::clean_url | alloc::string::Str
 field wechat_protocol::forward::RecordWebUrlItem::page_desc | alloc::string::String | Page description (`<pagedesc>`).
 field wechat_protocol::forward::RecordWebUrlItem::page_thumb_url | core::option::Option<alloc::string::String> | Optional thumbnail URL (`<pagethumb_url>`).
 field wechat_protocol::forward::RecordWebUrlItem::page_title | alloc::string::String | Page title (`<pagetitle>`).
+field wechat_protocol::lifestyle_ext::CardPackEntry::brand_name | alloc::string::String | Brand display name (defaults to `"WeChat Cards"` for homepage elements).
+field wechat_protocol::lifestyle_ext::CardPackEntry::card_id | alloc::string::String | Card or homepage element identifier.
+field wechat_protocol::lifestyle_ext::CardPackEntry::card_type | alloc::string::String | Category label (defaults to `"Card Category"` or `"Coupon"`).
+field wechat_protocol::lifestyle_ext::CardPackEntry::subtitle | alloc::string::String | Secondary subtitle or skip wording.
+field wechat_protocol::lifestyle_ext::CardPackEntry::title | alloc::string::String | Primary display title.
+field wechat_protocol::lifestyle_ext::InvoiceTitleItem::bank_account | alloc::string::String | Bank account number.
+field wechat_protocol::lifestyle_ext::InvoiceTitleItem::bank_name | alloc::string::String | Bank name.
+field wechat_protocol::lifestyle_ext::InvoiceTitleItem::company_address | alloc::string::String | Registered company address.
+field wechat_protocol::lifestyle_ext::InvoiceTitleItem::email | alloc::string::String | Optional delivery email address.
+field wechat_protocol::lifestyle_ext::InvoiceTitleItem::id | u32 | Group ID assigned by the server (`0` when creating a new entry).
+field wechat_protocol::lifestyle_ext::InvoiceTitleItem::tax_number | alloc::string::String | Tax registration number.
+field wechat_protocol::lifestyle_ext::InvoiceTitleItem::telephone | alloc::string::String | Registered company telephone.
+field wechat_protocol::lifestyle_ext::InvoiceTitleItem::title | alloc::string::String | Legal entity or personal title.
+field wechat_protocol::lifestyle_ext::InvoiceTitleItem::title_type | alloc::string::String | Title type string (`"0"` organization or `"1"` individual).
+field wechat_protocol::lifestyle_ext::RcptAddressNode::city | alloc::string::String | City name.
+field wechat_protocol::lifestyle_ext::RcptAddressNode::detail | alloc::string::String | Street address detail.
+field wechat_protocol::lifestyle_ext::RcptAddressNode::district | alloc::string::String | District or county name.
+field wechat_protocol::lifestyle_ext::RcptAddressNode::id | u32 | Server-assigned numeric address ID (`0` when creating a new address).
+field wechat_protocol::lifestyle_ext::RcptAddressNode::name | alloc::string::String | Recipient full name.
+field wechat_protocol::lifestyle_ext::RcptAddressNode::phone | alloc::string::String | Recipient telephone number.
+field wechat_protocol::lifestyle_ext::RcptAddressNode::province | alloc::string::String | Province or state name.
+field wechat_protocol::lifestyle_ext::RcptAddressNode::zipcode | alloc::string::String | Postal code.
 field wechat_protocol::location::StaticLocation::address | core::option::Option<alloc::string::String> | Address text supplied with the pin (`label`).
 field wechat_protocol::location::StaticLocation::latitude | f64 | Latitude in degrees, from -90 to 90 (`x`).
 field wechat_protocol::location::StaticLocation::longitude | f64 | Longitude in degrees, from -180 to 180 (`y`).
@@ -1987,6 +2035,49 @@ field wechat_protocol::payments::TransferRef::attach | core::option::Option<allo
 field wechat_protocol::payments::TransferRef::chat | alloc::string::String | The chat the transfer is in: the peer in a direct chat, or the chatroom in a group. Sent as `group_username`.
 field wechat_protocol::payments::TransferRef::invalid_time | u64 | `<invalidtime>` in Unix seconds, or 0 when the message has none.
 field wechat_protocol::payments::TransferRef::transfer_id | alloc::string::String | `<transferid>`, not `<transcationid>`.
+field wechat_protocol::payments_ext::GroupAADetailReply::aa_type | u32 | Split bill type code.
+field wechat_protocol::payments_ext::GroupAADetailReply::bill_no | alloc::string::String | Bill identifier.
+field wechat_protocol::payments_ext::GroupAADetailReply::is_launcher | u32 | Non-zero when the current account launched the bill.
+field wechat_protocol::payments_ext::GroupAADetailReply::launcher_real_name | alloc::string::String | Launcher real name, if returned.
+field wechat_protocol::payments_ext::GroupAADetailReply::launcher_username | alloc::string::String | Launcher username.
+field wechat_protocol::payments_ext::GroupAADetailReply::out_trade_no | alloc::string::String | Merchant/external trade number.
+field wechat_protocol::payments_ext::GroupAADetailReply::overtime_days | u32 | Days before expiry.
+field wechat_protocol::payments_ext::GroupAADetailReply::paid_amount | u64 | Collected total amount (in minor units).
+field wechat_protocol::payments_ext::GroupAADetailReply::paid_num | u32 | Number of participants who have paid.
+field wechat_protocol::payments_ext::GroupAADetailReply::payers | alloc::vec::Vec<wechat_protocol::payments_ext::GroupAAPayerItem> | Participant payment entries.
+field wechat_protocol::payments_ext::GroupAADetailReply::plan_amount | u64 | Planned total amount (in minor units).
+field wechat_protocol::payments_ext::GroupAADetailReply::plan_num | u32 | Planned participant count.
+field wechat_protocol::payments_ext::GroupAADetailReply::retcode | i32 | Inner service return code (`0` means success).
+field wechat_protocol::payments_ext::GroupAADetailReply::retmsg | alloc::string::String | Inner service message.
+field wechat_protocol::payments_ext::GroupAADetailReply::role | u32 | Current account role code.
+field wechat_protocol::payments_ext::GroupAADetailReply::role_finish_amount | u64 | Current account completed amount.
+field wechat_protocol::payments_ext::GroupAADetailReply::role_refund_amount | u64 | Current account refunded amount.
+field wechat_protocol::payments_ext::GroupAADetailReply::role_state | u32 | Current account role state code.
+field wechat_protocol::payments_ext::GroupAADetailReply::role_total_amount | u64 | Current account expected total amount.
+field wechat_protocol::payments_ext::GroupAADetailReply::state | u32 | Overall bill state code.
+field wechat_protocol::payments_ext::GroupAADetailReply::title | alloc::string::String | Display title of the split bill.
+field wechat_protocol::payments_ext::GroupAAPayerItem::pay_reason | alloc::string::String | Optional payment memo.
+field wechat_protocol::payments_ext::GroupAAPayerItem::pay_state | u32 | Payment state code.
+field wechat_protocol::payments_ext::GroupAAPayerItem::payer_username | alloc::string::String | Participant username.
+field wechat_protocol::payments_ext::GroupAAPayerItem::refund_amount | u64 | Amount refunded to this participant (in minor units).
+field wechat_protocol::payments_ext::GroupAAPayerItem::solitaire_content | alloc::string::String | Optional solitaire content attached to the payment.
+field wechat_protocol::payments_ext::GroupAAPayerItem::total_pay_amount | u64 | Total amount paid by this participant (in minor units).
+field wechat_protocol::payments_ext::RedPacketCoverSummary::button_text | core::option::Option<alloc::string::String> | Optional CTA button text.
+field wechat_protocol::payments_ext::RedPacketCoverSummary::cover_id | alloc::string::String | Derived cover identifier.
+field wechat_protocol::payments_ext::RedPacketCoverSummary::packet_id | core::option::Option<alloc::string::String> | Extracted packet/cover ID used with `getredpacketstory`.
+field wechat_protocol::payments_ext::RedPacketCoverSummary::receive_url | core::option::Option<alloc::string::String> | Optional receive or HTML5 landing URL.
+field wechat_protocol::payments_ext::RedPacketCoverSummary::remain | u32 | Remaining claim count, if applicable.
+field wechat_protocol::payments_ext::RedPacketCoverSummary::thumb_url | core::option::Option<alloc::string::String> | Optional thumbnail or cover image URL.
+field wechat_protocol::payments_ext::RedPacketCoverSummary::title | alloc::string::String | Cover title (defaults to `"Red Packet Cover"` when absent).
+field wechat_protocol::payments_ext::RedPacketStoryInfo::action_button_text | core::option::Option<alloc::string::String> | Optional action button wording.
+field wechat_protocol::payments_ext::RedPacketStoryInfo::action_url | core::option::Option<alloc::string::String> | Optional action target URL.
+field wechat_protocol::payments_ext::RedPacketStoryInfo::corp_name | alloc::string::String | Issuing organization name.
+field wechat_protocol::payments_ext::RedPacketStoryInfo::description | alloc::string::String | Story description text.
+field wechat_protocol::payments_ext::RedPacketStoryInfo::logo_url | core::option::Option<alloc::string::String> | Optional brand logo URL.
+field wechat_protocol::payments_ext::RedPacketStoryInfo::media_urls | alloc::vec::Vec<alloc::string::String> | Unique HTTP(S) media URLs attached to the story.
+field wechat_protocol::payments_ext::RedPacketStoryInfo::packet_id | alloc::string::String | Packet/cover identifier.
+field wechat_protocol::payments_ext::RedPacketStoryInfo::same_receive_link | core::option::Option<alloc::string::String> | Optional share/receive link.
+field wechat_protocol::payments_ext::RedPacketStoryInfo::title | alloc::string::String | Story title.
 field wechat_protocol::protobuf::Field::number | u32 | MISSING DOC
 field wechat_protocol::protobuf::Field::value | wechat_protocol::protobuf::Value | MISSING DOC
 field wechat_protocol::protobuf::Value::Bytes::0 | alloc::vec::Vec<u8> | -
@@ -2393,6 +2484,8 @@ fn wechat_protocol::NativeClient::account_identity | fn(&self) -> anyhow::Result
 fn wechat_protocol::NativeClient::account_lease | fn(&self) -> anyhow::Result<wechat_protocol::client::account::AccountLease> | MISSING DOC
 fn wechat_protocol::NativeClient::account_status | fn(&self) -> anyhow::Result<wechat_protocol::client::account::AccountStatus> | MISSING DOC
 fn wechat_protocol::NativeClient::act_on_transfer | async fn(&self, transfer: &wechat_protocol::payments::TransferRef, action: wechat_protocol::payments::TransferAction) -> anyhow::Result<wechat_protocol::payments::TransferActionReply> | Accept or refuse a received transfer (command 85). This moves money and carries no request ID, so the service can't recognize a repeat: after any error the outcome is uncertain. Never send it again; query the transfer instead.
+fn wechat_protocol::NativeClient::add_receipt_address | async fn(&self, node: &wechat_protocol::lifestyle_ext::RcptAddressNode) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::lifestyle_ext::RcptAddressNode>> | Add a receipt address (`rcptinfoadd`, CGI 415).
+fn wechat_protocol::NativeClient::analyse_receipt_address | async fn(&self, raw_text: &str) -> anyhow::Result<core::option::Option<wechat_protocol::lifestyle_ext::RcptAddressNode>> | Parse free-form address text into structured fields (`analysercptinfo`, CGI 6663).
 fn wechat_protocol::NativeClient::call_live_sync_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F, C>(&self, request: alloc::vec::Vec<u8>, before_submit: F, cancellation: C) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static, C: core::future::future::Future<Output = ()> + core::marker::Send + 'static | Poll call notifications with caller cancellation and account shutdown. Interruption is not proof that the read-only request was never submitted.
 fn wechat_protocol::NativeClient::call_live_sync_observed | #[cfg(not(target_arch = \"wasm32\"))] async fn<F, C, O>(&self, request: alloc::vec::Vec<u8>, wait_timeout: core::time::Duration, before_submit: F, cancellation: C, retain_reply: O) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static, C: core::future::future::Future<Output = ()> + core::marker::Send + 'static, O: core::ops::function::Fn(&[u8]) -> anyhow::Result<()> + core::marker::Send + core::marker::Sync + 'static | Poll call notifications with independent wait timeout, cancellation, and a reply-retention observer invoked before adopting any updated cookie.
 fn wechat_protocol::NativeClient::call_live_sync_with_wait_timeout | #[cfg(not(target_arch = \"wasm32\"))] async fn<F, C>(&self, request: alloc::vec::Vec<u8>, wait_timeout: core::time::Duration, before_submit: F, cancellation: C) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static, C: core::future::future::Future<Output = ()> + core::marker::Send + 'static | Keep the handshake deadline independent of the long read-only wait. The caller owns any retry/reconciliation policy; this submits at most once.
@@ -2406,6 +2499,7 @@ fn wechat_protocol::NativeClient::channels_ticket | async fn(&self) -> anyhow::R
 fn wechat_protocol::NativeClient::complete_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::AccountState> | Asynchronously exchange an approved challenge for secret account credentials once using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::contact_rpc_raw | async fn(&self, request: &wechat_protocol::client::contact_requests::ContactRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Return authenticated contact reply bytes for protected caller-owned receipt storage.
 fn wechat_protocol::NativeClient::custom_stickers_raw | async fn(&self, request: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Return one custom-list or metadata reply for caller-owned receipt retention. The request must come from the bounded custom-sticker builders.
+fn wechat_protocol::NativeClient::delete_autofill_invoice | async fn(&self, app_id: &str, group_id: u32) -> anyhow::Result<()> | Delete an invoice title group (`autofill/deleteinfo`, CGI 1194).
 fn wechat_protocol::NativeClient::download_app_attach_chunk | async fn(&self, request: &wechat_protocol::wire::AppAttachRequest) -> anyhow::Result<wechat_protocol::wire::AppAttachChunk> | Fetch one chunk of an oversized application-message attachment through CGI 221.
 fn wechat_protocol::NativeClient::download_avatars | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::wire::AvatarBytes>> | MISSING DOC
 fn wechat_protocol::NativeClient::download_voice_chunk | async fn(&self, server_message_id: u64, total_length: u32, offset: u32) -> anyhow::Result<wechat_protocol::wire::VoiceChunk> | MISSING DOC
@@ -2421,8 +2515,13 @@ fn wechat_protocol::NativeClient::favorites_info | async fn(&self) -> anyhow::Re
 fn wechat_protocol::NativeClient::favorites_rename_tags | async fn(&self, renames: &[wechat_protocol::favorites::writes::FavoriteTagRename]) -> anyhow::Result<wechat_protocol::favorites::writes::FavoriteChangeReply> | Rename tags, distinct and non-zero ids. The reply has one result per tag in request order, and the renamed tags in [`fav::FavoriteChangeReply::tags`].
 fn wechat_protocol::NativeClient::favorites_sync_page | async fn(&self, selector: wechat_protocol::favorites::FavoriteSyncSelector, key: &[u8], scene: wechat_protocol::favorites::FavoriteSyncScene) -> anyhow::Result<wechat_protocol::favorites::FavoriteSyncPage> | Read one page of the `selector` stream, starting from `key` (empty on the first sync). Store the page's changes and, when [`fav::FavoriteSyncPage::stores_key`] is true, its next key together, and read on while [`fav::FavoriteSyncPage::continues`] is true. Skipped commands come back with their raw bytes; the page still applies.
 fn wechat_protocol::NativeClient::favorites_touch | async fn(&self, id: u32, update_time: u32) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteTouchReply> | Move one Favorites item's time to `update_time` (Unix seconds), as the official client does when a message already in Favorites is added again. A non-zero result comes back in [`fav::FavoriteTouchReply::ret`].
+fn wechat_protocol::NativeClient::fetch_my_red_packet_covers | async fn(&self, timestamp_secs: u32) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::payments_ext::RedPacketCoverSummary>> | Fetch the account's red-packet covers (`finderfetchmyredpacketcover`, CGI 8946).
 fn wechat_protocol::NativeClient::from_account_with_transport | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Bind an accepted account to a client backed by a pluggable [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::from_account_with_transport_and_persistence | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport, persistence: alloc::sync::Arc<dyn wechat_protocol::client::account::AccountPersistence>) -> anyhow::Result<Self> | Bind an accepted account with both a pluggable [`crate::transport::ProtocolTransport`] and a data-only persistence callback. Construction performs no network operation or initial write.
+fn wechat_protocol::NativeClient::get_autofill_invoices | async fn(&self, app_id: &str, get_all: bool) -> anyhow::Result<(alloc::vec::Vec<wechat_protocol::lifestyle_ext::InvoiceTitleItem>, core::option::Option<alloc::string::String>)> | List saved invoice titles (`autofill/getinfo`, CGI 1191).
+fn wechat_protocol::NativeClient::get_cards_homepage | async fn(&self, latitude: f64, longitude: f64, buff: &[u8], red_buff: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::lifestyle_ext::CardPackEntry>> | Fetch the WeChat card pack homepage layout (`getcardshomepage`, CGI 1164).
+fn wechat_protocol::NativeClient::get_cards_layout | async fn(&self, latitude: f64, longitude: f64, scene: u32, layout_buff: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::lifestyle_ext::CardPackEntry>> | Fetch the WeChat card pack layout (`getcardslayout`, CGI 1054).
+fn wechat_protocol::NativeClient::get_red_packet_story | async fn(&self, packet_id: &str) -> anyhow::Result<core::option::Option<wechat_protocol::payments_ext::RedPacketStoryInfo>> | Fetch story metadata for one red-packet cover (`getredpacketstory`, CGI 3634).
 fn wechat_protocol::NativeClient::group_detail_raw | async fn(&self, group_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::group_inventory | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::client::group_inventory::GroupMetadataPage> | MISSING DOC
 fn wechat_protocol::NativeClient::group_mutation_raw | async fn(&self, request: &wechat_protocol::client::group_mutation::GroupRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2464,6 +2563,8 @@ fn wechat_protocol::NativeClient::own_qr_code_raw | async fn(&self, style: wecha
 fn wechat_protocol::NativeClient::poll_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::LoginStatus> | Asynchronously poll an issued login challenge using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::poll_login_guarded_async | #[cfg(not(target_arch = \"wasm32\"))] async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt, deadline: std::time::Instant, cancelled: impl core::ops::function::Fn() -> bool + core::marker::Send + core::marker::Sync + 'static) -> anyhow::Result<wechat_protocol::client::LoginStatus> | As [`Self::poll_login_async`], with a bound on any LAN risk-challenge listener: it closes at `deadline` (or the attempt's 15-minute limit, whichever is first) or as soon as `cancelled` returns true. The guard is polled while the listener runs; it must not block.
 fn wechat_protocol::NativeClient::prepare_logout | fn(&self) -> anyhow::Result<wechat_protocol::client::account::PendingLogout> | Reserve one terminal operation before the embedding application commits its own local inhibition. No network work is started by reservation.
+fn wechat_protocol::NativeClient::query_aa_detail | async fn(&self, bill_no: &str, group_id: &str, scene: u32, sign: core::option::Option<&str>, ver: core::option::Option<u32>) -> anyhow::Result<wechat_protocol::payments_ext::GroupAADetailReply> | Query group AA split-bill details (`newaaquerydetail`, CGI 1695).
+fn wechat_protocol::NativeClient::query_receipt_addresses | async fn(&self, timestamp: u32) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::lifestyle_ext::RcptAddressNode>> | List saved receipt addresses (`rcptinfoquery`, CGI 417).
 fn wechat_protocol::NativeClient::query_red_packet_detail | async fn(&self, request: &wechat_protocol::red_packets::RedPacketDetailRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketDetailReply> | Query a red packet's receipt totals and claim records (`qrydetailwxhb`, CGI 1585). It moves no money and may be repeated.
 fn wechat_protocol::NativeClient::query_transfer | async fn(&self, transfer: &wechat_protocol::payments::TransferRef) -> anyhow::Result<wechat_protocol::payments::TransferQuery> | Ask the service for a received transfer's status (command 84). It moves no money and may be repeated.
 fn wechat_protocol::NativeClient::quiesce_and_export | async fn(&self) -> anyhow::Result<wechat_protocol::client::AccountState> | Stop and drain the client, then move its credentials out exactly once. All cloned handles remain stopped and cannot export the transferred state.
@@ -2471,10 +2572,12 @@ fn wechat_protocol::NativeClient::recall_message | async fn(&self, request: &wec
 fn wechat_protocol::NativeClient::receive_red_packet | async fn(&self, red_packet: &wechat_protocol::red_packets::RedPacketRef) -> anyhow::Result<wechat_protocol::red_packets::RedPacketReceiveReply> | Inspect a red packet's cover status (`receivewxhb`, CGI 1581). It moves no money and returns the `timingIdentifier` needed to open it.
 fn wechat_protocol::NativeClient::refresh_qr_login_async | async fn(&self, attempt: &wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously replace an expired, unscanned QR challenge while preserving installation key-info.
 fn wechat_protocol::NativeClient::remove_contact | async fn(&self, username: &str) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupMutationReply> | Remove this account's relationship, preserving remote and local chat history.
+fn wechat_protocol::NativeClient::remove_receipt_address | async fn(&self, id: u32) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::lifestyle_ext::RcptAddressNode>> | Delete a receipt address by ID (`rcptinforemove`, CGI 416).
 fn wechat_protocol::NativeClient::renew_session | async fn(&self, computer_name: &str) -> anyhow::Result<()> | Explicitly renew this account once. Concurrent requests from the prior credential generation cannot submit or adopt responses after acceptance. There is no QR fallback and no retry after an uncertain auth outcome.
 fn wechat_protocol::NativeClient::request | async fn<T, F>(&self, operation: F) -> anyhow::Result<T> where F: core::ops::async_function::AsyncFnOnce(&mut wechat_protocol::client::account::scoped::AsyncAccountRequest) -> anyhow::Result<T> | Execute one scoped account operation on this client's [`crate::transport::ProtocolTransport`], with the same admission, credential-generation, storage and handoff barriers as the ordinary account operations.
 fn wechat_protocol::NativeClient::reserve_file_upload | async fn(&self, destination: &str, progress_client_id: &str, file_name: &str, plaintext_bytes: usize, md5: &str) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | MISSING DOC
 fn wechat_protocol::NativeClient::resolve_web_a8key | async fn(&self, request: &wechat_protocol::webview_a8key::WebA8KeyRequest) -> anyhow::Result<wechat_protocol::webview_a8key::WebA8KeyResponse> | Ask WeChat to authorize an http or https address for the signed-in account. The reply is credential material for the account's web session.
+fn wechat_protocol::NativeClient::save_autofill_invoice | async fn(&self, app_id: &str, item: &wechat_protocol::lifestyle_ext::InvoiceTitleItem) -> anyhow::Result<()> | Save an invoice title (`autofill/saveinfo`, CGI 1180).
 fn wechat_protocol::NativeClient::search_contact | async fn(&self, query: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactSearchResult> | Discover a contact without saving or requesting friendship.
 fn wechat_protocol::NativeClient::send_app_msg | async fn(&self, params: &wechat_protocol::forward::AppMsgSendParams) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit one type-`49` application message (such as a forwarded link, Channels card, or combine-and-forward `49/19` record) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`). No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_app_msg_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(&self, params: &wechat_protocol::forward::AppMsgSendParams, before_submit: F) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Submit one type-`49` application message over CGI `222` with a final pre-submission guard invoked right before transport handoff. No automatic renewal or retry is performed.
@@ -2518,6 +2621,7 @@ fn wechat_protocol::NativeClient::sync | async fn(&self, cursor: &[u8]) -> anyho
 fn wechat_protocol::NativeClient::sync_scene | async fn(&self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | MISSING DOC
 fn wechat_protocol::NativeClient::sync_typing_tickets | async fn(&self, synckey: u64, scene: u32) -> anyhow::Result<wechat_protocol::typing::TypingTicketSyncReply> | Sync per-contact typing tickets (CGI 17849, `bypinfosynctypingcontactticket`).
 fn wechat_protocol::NativeClient::update_own_profile_oplogs | async fn(&self, ops: &[wechat_protocol::own_profile::OwnProfileOplog]) -> anyhow::Result<wechat_protocol::own_profile::OwnProfileOplogReply> | Submit one or more personal-profile oplog operations via CGI 681 (`oplog`) and decode the per-operation server results.
+fn wechat_protocol::NativeClient::update_receipt_address | async fn(&self, node: &wechat_protocol::lifestyle_ext::RcptAddressNode) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::lifestyle_ext::RcptAddressNode>> | Update a receipt address (`rcptinfoupdate`, CGI 418).
 fn wechat_protocol::NativeClient::upload_own_avatar | async fn(&self, jpeg_bytes: &[u8]) -> anyhow::Result<wechat_protocol::own_profile::UploadedAvatar> | Upload a prepared JPEG or PNG avatar via CGI 157 (`uploadhdheadimg`, direct chunked `UploadMode = 0`) and return the final server-assigned URLs.
 fn wechat_protocol::NativeClient::upload_sticker_chunk | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<wechat_protocol::sticker_upload::StickerUploadAcknowledgement> | Upload one direct custom-sticker chunk. Journal before submission and retain the receipt; failure does not authorize an automatic resend.
 fn wechat_protocol::NativeClient::upload_sticker_chunk_raw | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one direct custom-sticker upload chunk and return its raw acknowledgement for retention before validation. Journal each attempted offset; an error after submission has an uncertain outcome.
@@ -2973,6 +3077,26 @@ fn wechat_protocol::group_mutation_requests | fn(state: &wechat_protocol::client
 fn wechat_protocol::group_qr_code_request | fn(state: &wechat_protocol::client::AccountState, group: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Build the CGI 168 (`getqrcode`) request the Linux Group Info dialog sends for a group's invite code: the group as an `SKBuiltinString` in field 2, the constant 994 in field 3 and an explicit 0 in field 4.
 fn wechat_protocol::is_retryable_login_poll_error | fn(error: &anyhow::Error) -> bool | Polling an issued login challenge is repeatable. This does not authorize retrying QR creation, credential exchange, sends or rejected authentication.
 fn wechat_protocol::is_session_rejected | fn(error: &anyhow::Error) -> bool | True when the error shows that the service no longer accepts the account's session: a [`ServiceRejected`] for which [`ServiceRejected::is_session_rejected`] holds, or an [`OpenImServiceError`](crate::OpenImServiceError) with the same code.
+fn wechat_protocol::lifestyle_ext::decode_autofill_delete_invoice_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode `DeleteUserAutoFillInfoResponse` (`autofill/deleteinfo`, CGI 1194).
+fn wechat_protocol::lifestyle_ext::decode_autofill_get_invoice_response | fn(raw: &[u8]) -> anyhow::Result<(alloc::vec::Vec<wechat_protocol::lifestyle_ext::InvoiceTitleItem>, core::option::Option<alloc::string::String>)> | Decode `GetUserAutoFillInfoResponse` (`autofill/getinfo`, CGI 1191).
+fn wechat_protocol::lifestyle_ext::decode_autofill_save_invoice_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode `SaveUserAutoFillInfoResponse` (`autofill/saveinfo`, CGI 1180).
+fn wechat_protocol::lifestyle_ext::decode_card_pack_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::lifestyle_ext::CardPackEntry>> | Decode `GetCardsLayoutResponse` (CGI 1054) or `GetCardsHomePageLayoutResponse` (CGI 1164).
+fn wechat_protocol::lifestyle_ext::decode_rcpt_add_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::lifestyle_ext::RcptAddressNode>> | Decode `RcptInfoAddResponse` (`rcptinfoadd`, CGI 415): list at tag 1, `BaseResponse` at tag 2.
+fn wechat_protocol::lifestyle_ext::decode_rcpt_analyse_response | fn(raw: &[u8]) -> anyhow::Result<core::option::Option<wechat_protocol::lifestyle_ext::RcptAddressNode>> | Decode `AnalyseRcptInfoResponse` (`analysercptinfo`, CGI 6663): `BaseResponse` at tag 1.
+fn wechat_protocol::lifestyle_ext::decode_rcpt_query_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::lifestyle_ext::RcptAddressNode>> | Decode `RcptInfoQueryResponse` (`rcptinfoquery`, CGI 417): list at tag 1, `BaseResponse` at tag 3.
+fn wechat_protocol::lifestyle_ext::decode_rcpt_remove_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::lifestyle_ext::RcptAddressNode>> | Decode `RcptInfoRemoveResponse` (`rcptinforemove`, CGI 416): list at tag 2, `BaseResponse` at tag 3.
+fn wechat_protocol::lifestyle_ext::decode_rcpt_update_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::lifestyle_ext::RcptAddressNode>> | Decode `RcptInfoUpdateResponse` (`rcptinfoupdate`, CGI 418): list at tag 1, `BaseResponse` at tag 2.
+fn wechat_protocol::lifestyle_ext::encode_autofill_delete_invoice_request | fn(state: &wechat_protocol::client::AccountState, app_id: &str, group_id: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `DeleteUserAutoFillInfoRequest` (`autofill/deleteinfo`, CGI 1194).
+fn wechat_protocol::lifestyle_ext::encode_autofill_get_invoice_request | fn(state: &wechat_protocol::client::AccountState, app_id: &str, get_all: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetUserAutoFillInfoRequest` (`autofill/getinfo`, CGI 1191) for invoice titles.
+fn wechat_protocol::lifestyle_ext::encode_autofill_save_invoice_request | fn(state: &wechat_protocol::client::AccountState, app_id: &str, item: &wechat_protocol::lifestyle_ext::InvoiceTitleItem) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `SaveUserAutoFillInfoRequest` (`autofill/saveinfo`, CGI 1180) for an invoice title.
+fn wechat_protocol::lifestyle_ext::encode_cards_homepage_request | fn(state: &wechat_protocol::client::AccountState, latitude: f64, longitude: f64, buff: &[u8], red_buff: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetCardsHomePageLayoutRequest` (`getcardshomepage`, CGI 1164).
+fn wechat_protocol::lifestyle_ext::encode_cards_layout_request | fn(state: &wechat_protocol::client::AccountState, latitude: f64, longitude: f64, scene: u32, layout_buff: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetCardsLayoutRequest` (`getcardslayout`, CGI 1054).
+fn wechat_protocol::lifestyle_ext::encode_rcpt_add_request | fn(state: &wechat_protocol::client::AccountState, node: &wechat_protocol::lifestyle_ext::RcptAddressNode) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `RcptInfoAddRequest` (`rcptinfoadd`, CGI 415).
+fn wechat_protocol::lifestyle_ext::encode_rcpt_analyse_request | fn(state: &wechat_protocol::client::AccountState, raw_text: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `AnalyseRcptInfoRequest` (`analysercptinfo`, CGI 6663).
+fn wechat_protocol::lifestyle_ext::encode_rcpt_query_request | fn(state: &wechat_protocol::client::AccountState, timestamp: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `RcptInfoQueryRequest` (`rcptinfoquery`, CGI 417).
+fn wechat_protocol::lifestyle_ext::encode_rcpt_remove_request | fn(state: &wechat_protocol::client::AccountState, id: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `RcptInfoRemoveRequest` (`rcptinforemove`, CGI 416).
+fn wechat_protocol::lifestyle_ext::encode_rcpt_update_request | fn(state: &wechat_protocol::client::AccountState, node: &wechat_protocol::lifestyle_ext::RcptAddressNode) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `RcptInfoUpdateRequest` (`rcptinfoupdate`, CGI 418).
+fn wechat_protocol::lifestyle_ext::parse_invoice_items_from_json | fn(raw: &str) -> alloc::vec::Vec<wechat_protocol::lifestyle_ext::InvoiceTitleItem> | Parse invoice title entries from the JSON payload returned by `autofill/getinfo`.
 fn wechat_protocol::location::parse_static_location | fn(content: &str) -> core::option::Option<wechat_protocol::location::StaticLocation> | Read one static pin from a type-48 message body, after any group sender prefix has been removed. None for live-location messages, ambiguous XML, invalid coordinates or oversized input.
 fn wechat_protocol::login_lan_error_reason | fn(error: &anyhow::Error) -> core::option::Option<&'static str> | MISSING DOC
 fn wechat_protocol::media::AsyncDownloadSink::flush | provided fn<'a>(&'a mut self) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Flush any buffered bytes once all decrypted chunks have been written.
@@ -3233,6 +3357,12 @@ fn wechat_protocol::payments::TenpayResult::succeeded | fn(&self) -> bool | Whet
 fn wechat_protocol::payments::TransferQuery::succeeded | fn(&self) -> bool | Whether the reply describes the transfer: a service result of 0 and a `retcode` the official client accepts for a query.
 fn wechat_protocol::payments::TransferRef::validate | fn(&self) -> anyhow::Result<()> | Check the transfer can be sent: identities without spaces or control characters, and an attachment of at most 4096 bytes.
 fn wechat_protocol::payments::TransferState::pay_sub_type | fn(self) -> i64 | The `pay_sub_type` the official client saves in `transferTable` for this status.
+fn wechat_protocol::payments_ext::decode_aa_query_detail_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::payments_ext::GroupAADetailReply> | Decode `NewAAQueryDetailResponse` (`newaaquerydetail`, CGI 1695).
+fn wechat_protocol::payments_ext::decode_my_red_packet_covers_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::payments_ext::RedPacketCoverSummary>> | Decode `FinderFetchMyRedPacketCoverResponse` (`finderfetchmyredpacketcover`, CGI 8946).
+fn wechat_protocol::payments_ext::decode_red_packet_story_response | fn(raw: &[u8]) -> anyhow::Result<core::option::Option<wechat_protocol::payments_ext::RedPacketStoryInfo>> | Decode `GetRedPacketStoryResponse` (`getredpacketstory`, CGI 3634).
+fn wechat_protocol::payments_ext::encode_aa_query_detail_request | fn(state: &wechat_protocol::client::AccountState, bill_no: &str, group_id: &str, scene: u32, sign: core::option::Option<&str>, ver: core::option::Option<u32>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `NewAAQueryDetailRequest` (`newaaquerydetail`, CGI 1695).
+fn wechat_protocol::payments_ext::encode_my_red_packet_covers_request | fn(state: &wechat_protocol::client::AccountState, timestamp_secs: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `FinderFetchMyRedPacketCoverRequest` (`finderfetchmyredpacketcover`, CGI 8946) using a caller-supplied `timestamp_secs` so encoding remains sans-I/O.
+fn wechat_protocol::payments_ext::encode_red_packet_story_request | fn(state: &wechat_protocol::client::AccountState, packet_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetRedPacketStoryRequest` (`getredpacketstory`, CGI 3634).
 fn wechat_protocol::protobuf::base_code | fn(fields: &[wechat_protocol::protobuf::Field]) -> anyhow::Result<i32> | MISSING DOC
 fn wechat_protocol::protobuf::buffer | fn(value: &[u8]) -> alloc::vec::Vec<u8> | MISSING DOC
 fn wechat_protocol::protobuf::bytes | fn(number: u32, value: &[u8]) -> alloc::vec::Vec<u8> | MISSING DOC
@@ -3578,6 +3708,9 @@ impl core::clone::Clone for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::clone::Clone for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::clone::Clone for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::clone::Clone for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::clone::Clone for wechat_protocol::lifestyle_ext::CardPackEntry | impl | -
+impl core::clone::Clone for wechat_protocol::lifestyle_ext::InvoiceTitleItem | impl | -
+impl core::clone::Clone for wechat_protocol::lifestyle_ext::RcptAddressNode | impl | -
 impl core::clone::Clone for wechat_protocol::location::StaticLocation | impl | -
 impl core::clone::Clone for wechat_protocol::media::CdnConfig | impl | -
 impl core::clone::Clone for wechat_protocol::media::CdnDownloadFailure | impl | -
@@ -3710,6 +3843,10 @@ impl core::clone::Clone for wechat_protocol::payments::TransferActionReply | imp
 impl core::clone::Clone for wechat_protocol::payments::TransferQuery | impl | -
 impl core::clone::Clone for wechat_protocol::payments::TransferRef | impl | -
 impl core::clone::Clone for wechat_protocol::payments::TransferState | impl | -
+impl core::clone::Clone for wechat_protocol::payments_ext::GroupAADetailReply | impl | -
+impl core::clone::Clone for wechat_protocol::payments_ext::GroupAAPayerItem | impl | -
+impl core::clone::Clone for wechat_protocol::payments_ext::RedPacketCoverSummary | impl | -
+impl core::clone::Clone for wechat_protocol::payments_ext::RedPacketStoryInfo | impl | -
 impl core::clone::Clone for wechat_protocol::protobuf::Field | impl | -
 impl core::clone::Clone for wechat_protocol::protobuf::Value | impl | -
 impl core::clone::Clone for wechat_protocol::push::Notification | impl | -
@@ -3912,6 +4049,9 @@ impl core::cmp::Eq for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::cmp::Eq for wechat_protocol::lifestyle_ext::CardPackEntry | impl | -
+impl core::cmp::Eq for wechat_protocol::lifestyle_ext::InvoiceTitleItem | impl | -
+impl core::cmp::Eq for wechat_protocol::lifestyle_ext::RcptAddressNode | impl | -
 impl core::cmp::Eq for wechat_protocol::media::CdnDownloadFailure | impl | -
 impl core::cmp::Eq for wechat_protocol::media::CdnDownloadFailureCause | impl | -
 impl core::cmp::Eq for wechat_protocol::media::CdnRangeProbe | impl | -
@@ -4011,6 +4151,10 @@ impl core::cmp::Eq for wechat_protocol::payments::TransferActionReply | impl | -
 impl core::cmp::Eq for wechat_protocol::payments::TransferQuery | impl | -
 impl core::cmp::Eq for wechat_protocol::payments::TransferRef | impl | -
 impl core::cmp::Eq for wechat_protocol::payments::TransferState | impl | -
+impl core::cmp::Eq for wechat_protocol::payments_ext::GroupAADetailReply | impl | -
+impl core::cmp::Eq for wechat_protocol::payments_ext::GroupAAPayerItem | impl | -
+impl core::cmp::Eq for wechat_protocol::payments_ext::RedPacketCoverSummary | impl | -
+impl core::cmp::Eq for wechat_protocol::payments_ext::RedPacketStoryInfo | impl | -
 impl core::cmp::Eq for wechat_protocol::protobuf::Field | impl | -
 impl core::cmp::Eq for wechat_protocol::protobuf::Value | impl | -
 impl core::cmp::Eq for wechat_protocol::push::Notification | impl | -
@@ -4192,6 +4336,9 @@ impl core::cmp::PartialEq for wechat_protocol::forward::RecordDataItem | impl | 
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::lifestyle_ext::CardPackEntry | impl | -
+impl core::cmp::PartialEq for wechat_protocol::lifestyle_ext::InvoiceTitleItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::lifestyle_ext::RcptAddressNode | impl | -
 impl core::cmp::PartialEq for wechat_protocol::location::StaticLocation | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::CdnDownloadFailure | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::CdnDownloadFailureCause | impl | -
@@ -4292,6 +4439,10 @@ impl core::cmp::PartialEq for wechat_protocol::payments::TransferActionReply | i
 impl core::cmp::PartialEq for wechat_protocol::payments::TransferQuery | impl | -
 impl core::cmp::PartialEq for wechat_protocol::payments::TransferRef | impl | -
 impl core::cmp::PartialEq for wechat_protocol::payments::TransferState | impl | -
+impl core::cmp::PartialEq for wechat_protocol::payments_ext::GroupAADetailReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::payments_ext::GroupAAPayerItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::payments_ext::RedPacketCoverSummary | impl | -
+impl core::cmp::PartialEq for wechat_protocol::payments_ext::RedPacketStoryInfo | impl | -
 impl core::cmp::PartialEq for wechat_protocol::protobuf::Field | impl | -
 impl core::cmp::PartialEq for wechat_protocol::protobuf::Value | impl | -
 impl core::cmp::PartialEq for wechat_protocol::push::Notification | impl | -
@@ -4367,6 +4518,9 @@ impl core::default::Default for wechat_protocol::favorites::FavoriteLocationCont
 impl core::default::Default for wechat_protocol::favorites::FavoriteMediaContent | impl | -
 impl core::default::Default for wechat_protocol::favorites::FavoriteStoredNote | impl | -
 impl core::default::Default for wechat_protocol::forward::RecordDataItem | impl | -
+impl core::default::Default for wechat_protocol::lifestyle_ext::CardPackEntry | impl | -
+impl core::default::Default for wechat_protocol::lifestyle_ext::InvoiceTitleItem | impl | -
+impl core::default::Default for wechat_protocol::lifestyle_ext::RcptAddressNode | impl | -
 impl core::default::Default for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::default::Default for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::default::Default for wechat_protocol::miniprogram::MiniProgramDomains | impl | -
@@ -4407,6 +4561,10 @@ impl core::default::Default for wechat_protocol::own_profile::OwnProfileGender |
 impl core::default::Default for wechat_protocol::own_profile::OwnQrCodeStyle | impl | -
 impl core::default::Default for wechat_protocol::own_profile::UserInfoExtMomentsSync | impl | -
 impl core::default::Default for wechat_protocol::own_profile::UserInfoExtSync | impl | -
+impl core::default::Default for wechat_protocol::payments_ext::GroupAADetailReply | impl | -
+impl core::default::Default for wechat_protocol::payments_ext::GroupAAPayerItem | impl | -
+impl core::default::Default for wechat_protocol::payments_ext::RedPacketCoverSummary | impl | -
+impl core::default::Default for wechat_protocol::payments_ext::RedPacketStoryInfo | impl | -
 impl core::default::Default for wechat_protocol::red_packets::HongBaoResult | impl | -
 impl core::default::Default for wechat_protocol::red_packets::RedPacketBase | impl | -
 impl core::default::Default for wechat_protocol::red_packets::RedPacketClaimRecord | impl | -
@@ -4596,6 +4754,9 @@ impl core::fmt::Debug for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::fmt::Debug for wechat_protocol::lifestyle_ext::CardPackEntry | impl | -
+impl core::fmt::Debug for wechat_protocol::lifestyle_ext::InvoiceTitleItem | impl | -
+impl core::fmt::Debug for wechat_protocol::lifestyle_ext::RcptAddressNode | impl | -
 impl core::fmt::Debug for wechat_protocol::location::StaticLocation | impl | -
 impl core::fmt::Debug for wechat_protocol::media::CdnConfig | impl | -
 impl core::fmt::Debug for wechat_protocol::media::CdnDownloadFailure | impl | -
@@ -4699,6 +4860,10 @@ impl core::fmt::Debug for wechat_protocol::payments::TransferActionReply | impl 
 impl core::fmt::Debug for wechat_protocol::payments::TransferQuery | impl | -
 impl core::fmt::Debug for wechat_protocol::payments::TransferRef | impl | -
 impl core::fmt::Debug for wechat_protocol::payments::TransferState | impl | -
+impl core::fmt::Debug for wechat_protocol::payments_ext::GroupAADetailReply | impl | -
+impl core::fmt::Debug for wechat_protocol::payments_ext::GroupAAPayerItem | impl | -
+impl core::fmt::Debug for wechat_protocol::payments_ext::RedPacketCoverSummary | impl | -
+impl core::fmt::Debug for wechat_protocol::payments_ext::RedPacketStoryInfo | impl | -
 impl core::fmt::Debug for wechat_protocol::push::Notification | impl | -
 impl core::fmt::Debug for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::fmt::Debug for wechat_protocol::quote_send::QuoteReference | impl | -
@@ -5027,6 +5192,9 @@ impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordDataI
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::lifestyle_ext::CardPackEntry | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::lifestyle_ext::InvoiceTitleItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::lifestyle_ext::RcptAddressNode | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::location::StaticLocation | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::CdnDownloadFailure | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::CdnDownloadFailureCause | impl | -
@@ -5127,6 +5295,10 @@ impl core::marker::StructuralPartialEq for wechat_protocol::payments::TransferAc
 impl core::marker::StructuralPartialEq for wechat_protocol::payments::TransferQuery | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::payments::TransferRef | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::payments::TransferState | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::payments_ext::GroupAADetailReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::payments_ext::GroupAAPayerItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::payments_ext::RedPacketCoverSummary | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::payments_ext::RedPacketStoryInfo | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::protobuf::Field | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::protobuf::Value | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::push::Notification | impl | -
@@ -5297,6 +5469,9 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::RecordDataIt
 impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::RecordLocationItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::RecordReferMsgItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::RecordWebUrlItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::lifestyle_ext::CardPackEntry | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::lifestyle_ext::InvoiceTitleItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::lifestyle_ext::RcptAddressNode | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media::CdnConfig | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media::CdnLocation | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media::MediaDescriptor | impl<'de> | -
@@ -5342,6 +5517,10 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::own_profile::OwnQrCod
 impl serde_core::de::Deserialize<'de> for wechat_protocol::own_profile::UploadedAvatar | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::payments::TransferAction | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::payments::TransferRef | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::payments_ext::GroupAADetailReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::payments_ext::GroupAAPayerItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::payments_ext::RedPacketCoverSummary | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::payments_ext::RedPacketStoryInfo | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::quote_send::PartialQuoteText | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::quote_send::QuoteReference | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::HongBaoResult | impl<'de> | -
@@ -5488,6 +5667,9 @@ impl serde_core::ser::Serialize for wechat_protocol::forward::RecordDataItem | i
 impl serde_core::ser::Serialize for wechat_protocol::forward::RecordLocationItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::lifestyle_ext::CardPackEntry | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::lifestyle_ext::InvoiceTitleItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::lifestyle_ext::RcptAddressNode | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::CdnConfig | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::CdnLocation | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::MediaDescriptor | impl | -
@@ -5533,6 +5715,10 @@ impl serde_core::ser::Serialize for wechat_protocol::own_profile::OwnQrCodeStyle
 impl serde_core::ser::Serialize for wechat_protocol::own_profile::UploadedAvatar | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::payments::TransferAction | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::payments::TransferRef | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::payments_ext::GroupAADetailReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::payments_ext::GroupAAPayerItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::payments_ext::RedPacketCoverSummary | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::payments_ext::RedPacketStoryInfo | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::quote_send::QuoteReference | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::red_packets::HongBaoResult | impl | -
@@ -5612,6 +5798,7 @@ mod wechat_protocol::custom_stickers | - | Custom collection reads and mutations
 mod wechat_protocol::favorites | - | Favorites: storage usage (CGI 438), the item and tag sync streams (CGI 400) and item details (CGI 402), plus the changes this crate can make: deleting items and adding, removing, renaming and deleting tags (see [`FavoriteChangeReply`]), adding a chat message (see [`FavoriteChatItem`] and [`FavoriteAddRequest`]), with the uploads a picture or video needs first (see [`PreparedFavoriteUpload`]), and editing a note's text (see [`FavoriteStoredNote`] and [`FavoriteEditReply`]).
 mod wechat_protocol::file_upload | - | File-upload message reservation. This authenticated request can affect the account's message state; callers must persist its receipt and never retry an uncertain response automatically.
 mod wechat_protocol::forward | - | Wire codecs and XML builders for native message forwarding: - Static location pins (type `48`) over CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`). - Preserved application messages (type `49` subtypes) and combine-and-forward chat history records (type `49` / subtype `19`) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`).
+mod wechat_protocol::lifestyle_ext | - | Lifestyle protocol codecs: receipt addresses (415/416/417/418/6663), invoice autofill (1191/1180/1194), and card pack layout (1054/1164).
 mod wechat_protocol::location | - | Static location pins (message type 48), read from the message XML without contacting a map service or joining the separate live-location protocol.
 mod wechat_protocol::media | - | Bounded native CDN transport. This uses the observed HTTP carrier on port 443, not HTTPS. Media encryption and advertised size/digests are checked separately.
 mod wechat_protocol::media_send | - | Final media-message metadata. CDN upload and message submission are separate steps; persist source bytes, generated keys and intent before either step.
@@ -5623,6 +5810,7 @@ mod wechat_protocol::openim | - | WeCom (`@openim`) contacts as the official Lin
 mod wechat_protocol::own_profile | - | Personal profile wire codecs for the logged-in account:
 mod wechat_protocol::pat | - | Pats (拍一拍, "Tickle" in the English desktop client): CGI 849 `sendpat`.
 mod wechat_protocol::payments | - | WeChat Pay transfers: query, accept and refuse a received transfer through CGI 385 `tenpay`.
+mod wechat_protocol::payments_ext | - | Read-only WeChat Pay and Red Packet metadata codecs: group AA detail query (1695), personal red-packet covers (8946), and red-packet story details (3634).
 mod wechat_protocol::protobuf | - | Bounded numbered protobuf primitives. Unknown fields and full u64 values survive.
 mod wechat_protocol::push | - | Persistent authenticated incoming notifications. The outer longlink command is distinct from the encrypted business CGI: heartbeat 238/518, sync 121/138.
 mod wechat_protocol::quote_send | - | Quoted app-message metadata. Callers resolve the selected message and persist this reference and the final XML before submitting a send attempt.
@@ -5834,6 +6022,9 @@ struct wechat_protocol::forward::RecordDataItem | struct { public fields } | One
 struct wechat_protocol::forward::RecordLocationItem | struct { public fields } | Location sub-element (`<locitem>`) embedded inside a combine-and-forward `<dataitem datatype="6">`.
 struct wechat_protocol::forward::RecordReferMsgItem | struct { public fields } | Quoted-reference sub-element (`<refermsgitem>`) embedded inside a combine-and-forward quote item.
 struct wechat_protocol::forward::RecordWebUrlItem | struct { public fields } | Web-link sub-element (`<weburlitem>`) embedded inside a combine-and-forward `<dataitem datatype="5">`.
+struct wechat_protocol::lifestyle_ext::CardPackEntry | struct { public fields } | One card or category entry decoded from the WeChat card pack responses.
+struct wechat_protocol::lifestyle_ext::InvoiceTitleItem | struct { public fields } | Invoice title entry stored under the `invoice_info` autofill group.
+struct wechat_protocol::lifestyle_ext::RcptAddressNode | struct { public fields } | Shipping/receipt address record (`RcptInfoNode`).
 struct wechat_protocol::location::StaticLocation | #[non_exhaustive] struct { public fields } | A static location pin as sent. The coordinates are not converted and their coordinate system is not established.
 struct wechat_protocol::media::CdnClient | struct { private fields } | MISSING DOC
 struct wechat_protocol::media::CdnConfig | struct { public fields } | MISSING DOC
@@ -5946,6 +6137,10 @@ struct wechat_protocol::payments::TenpayResult | struct { public fields } | What
 struct wechat_protocol::payments::TransferActionReply | struct { public fields } | Reply to an accept or refuse.
 struct wechat_protocol::payments::TransferQuery | struct { public fields } | Reply to a transfer query.
 struct wechat_protocol::payments::TransferRef | struct { public fields } | A received transfer, as its message's `<wcpayinfo>` names it.
+struct wechat_protocol::payments_ext::GroupAADetailReply | struct { public fields } | Decoded reply from `newaaquerydetail` (CGI 1695).
+struct wechat_protocol::payments_ext::GroupAAPayerItem | struct { public fields } | One participant row returned inside a group AA detail reply.
+struct wechat_protocol::payments_ext::RedPacketCoverSummary | struct { public fields } | Summary of one saved red-packet cover from `finderfetchmyredpacketcover` (CGI 8946).
+struct wechat_protocol::payments_ext::RedPacketStoryInfo | struct { public fields } | Decoded story metadata from `getredpacketstory` (CGI 3634).
 struct wechat_protocol::protobuf::Field | struct { public fields } | MISSING DOC
 struct wechat_protocol::push::Notification | struct { public fields } | MISSING DOC
 struct wechat_protocol::quote_send::PartialQuoteText | struct { public fields } | Verified partial-text selection metadata carried inside `<refermsg><partialtext>`.
@@ -6078,6 +6273,7 @@ variant wechat_protocol::Service::GroupMetadata | - | Group catalog page.
 variant wechat_protocol::Service::GroupQrCode | - | A group's invite QR code.
 variant wechat_protocol::Service::Heartbeat | - | Persistent-connection heartbeat.
 variant wechat_protocol::Service::LargeFileUpload | - | Large-file upload.
+variant wechat_protocol::Service::Lifestyle | - | Lifestyle CGIs (receipt addresses, invoice autofill, and card pack).
 variant wechat_protocol::Service::LoginPoll | - | Polling an issued login challenge.
 variant wechat_protocol::Service::MiniProgram | - | Mini Program information and package addresses (`wxaattrsync`, `getwxacdndownloadurl`).
 variant wechat_protocol::Service::MiniProgramPackage | - | The result for one package, carried in an accepted `getwxacdndownloadurl` reply.
@@ -6085,6 +6281,7 @@ variant wechat_protocol::Service::Moments | - | Moments timeline, detail and sin
 variant wechat_protocol::Service::NativeEnvelope | - | Outer response envelope of an authenticated or prelogin request.
 variant wechat_protocol::Service::OwnProfile | - | Logged-in account's personal profile (`getprofile` and self oplogs).
 variant wechat_protocol::Service::OwnQrCode | - | Logged-in account's personal QR code (`getqrcode`).
+variant wechat_protocol::Service::Payments | - | Read-only payments and red-packet metadata CGIs.
 variant wechat_protocol::Service::QrLogin | - | QR challenge creation.
 variant wechat_protocol::Service::Room | - | Group member roster.
 variant wechat_protocol::Service::SavedDeviceLogin | - | Confirmation push for a saved device.

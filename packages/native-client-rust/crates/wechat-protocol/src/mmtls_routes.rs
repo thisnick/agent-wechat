@@ -14,8 +14,8 @@ impl std::fmt::Display for UnsupportedNativeRoute {
 impl std::error::Error for UnsupportedNativeRoute {}
 /// Routes outside `/cgi-bin/micromsg-bin/` or with other characters, allowed
 /// only by exact match: the call app-auth route, the two Mini Program lookups
-/// under `/cgi-bin/mmbiz-bin/`, and the WeChat Pay red packet routes (receive,
-/// open and detail) under `/cgi-bin/mmpay-bin/`.
+/// and autofill/card-pack routes under `/cgi-bin/mmbiz-bin/`, and the WeChat
+/// Pay routes under `/cgi-bin/mmpay-bin/`.
 const EXACT_SHORT_ROUTES: &[&str] = &[
     crate::miniprogram::INFO_PATH,
     crate::miniprogram::PACKAGE_LINK_PATH,
@@ -23,6 +23,11 @@ const EXACT_SHORT_ROUTES: &[&str] = &[
     "/cgi-bin/mmpay-bin/receivewxhb",
     "/cgi-bin/mmpay-bin/openwxhb",
     "/cgi-bin/mmpay-bin/qrydetailwxhb",
+    "/cgi-bin/mmpay-bin/newaaquerydetail",
+    "/cgi-bin/mmbiz-bin/wxaapp/autofill/getinfo",
+    "/cgi-bin/mmbiz-bin/wxaapp/autofill/saveinfo",
+    "/cgi-bin/mmbiz-bin/wxaapp/autofill/deleteinfo",
+    "/cgi-bin/mmbiz-bin/card/getcardshomepage",
 ];
 pub(crate) fn validate_short_route(path: &str) -> Result<()> {
     let ordinary = path.starts_with("/cgi-bin/micromsg-bin/")
@@ -103,6 +108,32 @@ mod tests {
             "/cgi-bin/mmpay-bin//openwxhb",
             "/cgi-bin/mmpay-bin/../x",
             "/cgi-bin/mmpay-bin/receivewxhb/../openwxhb",
+        ] {
+            assert!(validate_short_route(bad)
+                .unwrap_err()
+                .is::<UnsupportedNativeRoute>());
+        }
+    }
+    #[test]
+    fn payments_aa_autofill_and_card_routes_are_allowed_only_exactly() {
+        for path in [
+            "/cgi-bin/mmpay-bin/newaaquerydetail",
+            "/cgi-bin/mmbiz-bin/wxaapp/autofill/getinfo",
+            "/cgi-bin/mmbiz-bin/wxaapp/autofill/saveinfo",
+            "/cgi-bin/mmbiz-bin/wxaapp/autofill/deleteinfo",
+            "/cgi-bin/mmbiz-bin/card/getcardshomepage",
+        ] {
+            assert!(validate_short_route(path).is_ok(), "should allow {path}");
+            for suffix in ["2", "/", "/extra", "?x=1", "#x", "\0"] {
+                assert!(validate_short_route(&format!("{path}{suffix}"))
+                    .unwrap_err()
+                    .is::<UnsupportedNativeRoute>());
+            }
+        }
+        for bad in [
+            "/cgi-bin/mmbiz-bin/wxaapp/autofill/other",
+            "/cgi-bin/mmbiz-bin/card/other",
+            "/cgi-bin/mmsupport-bin/showredpacket",
         ] {
             assert!(validate_short_route(bad)
                 .unwrap_err()

@@ -76,6 +76,10 @@ pub enum Service {
     MiniProgram,
     /// The result for one package, carried in an accepted `getwxacdndownloadurl` reply.
     MiniProgramPackage,
+    /// Read-only payments and red-packet metadata CGIs.
+    Payments,
+    /// Lifestyle CGIs (receipt addresses, invoice autofill, and card pack).
+    Lifestyle,
 }
 
 impl Service {
@@ -117,6 +121,8 @@ impl Service {
             Self::OwnQrCode => "Own QR code",
             Self::MiniProgram => "Mini Program service",
             Self::MiniProgramPackage => "Mini Program package",
+            Self::Payments => "Payments service",
+            Self::Lifestyle => "Lifestyle service",
         }
     }
 }
@@ -185,6 +191,8 @@ impl ServiceRejected {
                     | Service::UploadAvatar
                     | Service::OwnQrCode
                     | Service::MiniProgram
+                    | Service::Payments
+                    | Service::Lifestyle
             )
     }
 }
@@ -304,6 +312,8 @@ mod tests {
             Service::UploadAvatar,
             Service::OwnQrCode,
             Service::MiniProgram,
+            Service::Payments,
+            Service::Lifestyle,
         ] {
             assert!(is_session_rejected(
                 &ServiceRejected::new(service, -13).into()
