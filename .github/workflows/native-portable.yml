@@ -240,17 +240,6 @@ jobs:
           if ($dependencies -match '(?i)(VCRUNTIME|MSVCP|libcrypto-|libssl-|libgcc|libstdc\+\+)') {
             throw 'Release executable must not require compiler or separately installed crypto DLLs'
           }
-      - name: Test Windows detached-spawn handle cleanup
-        if: runner.os == 'Windows' && steps.native-executable.outputs.cache-hit != 'true'
-        shell: pwsh
-        run: |
-          $output = & cargo test --release --locked --manifest-path packages/native-client-rust/Cargo.toml -p wx-native --bin wx --target ${{ matrix.target }} daemon::detached::
-          $status = $LASTEXITCODE
-          $output | ForEach-Object { Write-Host $_ }
-          if ($status -ne 0) { exit $status }
-          if (($output | Out-String) -notmatch 'test result: ok\. [1-9]\d* passed') {
-            throw 'Expected at least one daemon::detached:: test to run on Windows'
-          }
       - if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'
         run: node scripts/release/portable-build.mjs
       - if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'
@@ -311,18 +300,32 @@ jobs:
           WX_DEV_BINARY: packages/native-client-rust/target/${{ matrix.target }}/debug/${{ runner.os == 'Windows' && 'wx-dev.exe' || 'wx-dev' }}
           WX_BINARY: packages/native-client-rust/target/${{ matrix.target }}/release/${{ runner.os == 'Windows' && 'wx.exe' || 'wx' }}
         run: node scripts/smoke/simulator.mjs
-      - name: Save the built Windows executable
-        if: runner.os == 'Windows' && github.event_name != 'pull_request' && matrix.target != 'aarch64-pc-windows-msvc' && steps.native-executable.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: packages/native-client-rust/target/${{ matrix.target }}/release/wx.exe
-          key: ${{ steps.native-executable.outputs.cache-primary-key }}
       - if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'
         uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.artifact_prefix || 'native-validation' }}-${{ matrix.target }}
           path: artifacts/native/*
           if-no-files-found: error
+      # Runs after packaging/upload and only outside release builds so a unit test
+      # failure turns PRs red without blocking release artifact creation or
+      # adding a second build of wx-native.
+      - name: Test Windows detached-spawn handle cleanup
+        if: runner.os == 'Windows' && inputs.artifact_prefix != 'native-release' && steps.native-executable.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $output = & cargo test --release --locked --manifest-path packages/native-client-rust/Cargo.toml -p wx-native --bin wx --target ${{ matrix.target }} daemon::detached::
+          $status = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($status -ne 0) { exit $status }
+          if (($output | Out-String) -notmatch 'test result: ok\. [1-9]\d* passed') {
+            throw 'Expected at least one daemon::detached:: test to run on Windows'
+          }
+      - name: Save the built Windows executable
+        if: runner.os == 'Windows' && github.event_name != 'pull_request' && matrix.target != 'aarch64-pc-windows-msvc' && steps.native-executable.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: packages/native-client-rust/target/${{ matrix.target }}/release/wx.exe
+          key: ${{ steps.native-executable.outputs.cache-primary-key }}
 
   # Parallel Windows test & simulator runner: runs alongside the Windows release
   # build from minute 0 using its own cache, then downloads portable-release's
