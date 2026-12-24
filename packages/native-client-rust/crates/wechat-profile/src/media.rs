@@ -178,15 +178,7 @@ pub fn apply_voice_message_update(
         crate::writer::MESSAGE_COLUMNS,
     )?;
     let table = crate::schema::quote_identifier(&source.table);
-    let compressed = match compressed_profile_field(content.as_bytes())? {
-        SqlValue::Blob(encoded) => {
-            use base64::Engine;
-            base64::engine::general_purpose::STANDARD
-                .decode(encoded)
-                .map_err(|_| ProfileError::InvalidMetadata)?
-        }
-        _ => return Err(ProfileError::InvalidMetadata),
-    };
+    let compressed = crate::compression::compress(content.as_bytes())?;
     let tx = messages.transaction()?;
     let updated = tx.execute(
         &format!(
