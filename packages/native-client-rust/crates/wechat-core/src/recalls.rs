@@ -414,7 +414,7 @@ impl Core {
         thread: &str,
         server: &str,
     ) -> Result<Option<(String, i64)>> {
-        Self::recall_source_in(&*self.profile_reader_owned(account)?, thread, server)
+        Self::recall_source_in(&self.profile_reader_owned(account)?, thread, server)
     }
 
     fn recall_source_in(
@@ -466,7 +466,7 @@ impl Core {
         account: &str,
         marker: &RecallMarker,
     ) -> Result<Option<String>> {
-        self.recall_projection_notice_in(account, marker, &*self.profile_reader_owned(account)?)
+        self.recall_projection_notice_in(account, marker, &self.profile_reader_owned(account)?)
     }
 
     fn recall_projection_notice_in(
