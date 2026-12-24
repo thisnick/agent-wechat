@@ -57,6 +57,10 @@ const wechat_protocol::contact_labels::LIST_CGI | (u16, &str) | CGI and path of 
 const wechat_protocol::contact_labels::MAX_LABEL_NAME_UTF16 | usize | Longest label name the official Contacts Manager accepts, in UTF-16 units.
 const wechat_protocol::contact_labels::MODIFY_CGI | (u16, &str) | CGI and path of the request that replaces contacts' label sets.
 const wechat_protocol::contact_labels::UPDATE_CGI | (u16, &str) | CGI and path of the label rename request.
+const wechat_protocol::emoji_sug::KEYBOARD_SUG_CGI | u16 | CGI number for `keyboardsug` (4591).
+const wechat_protocol::emoji_sug::KEYBOARD_SUG_PATH | &str | Short-link path for `keyboardsug`.
+const wechat_protocol::emoji_sug::RECOMMEND_PANEL_EMOJI_CGI | u16 | CGI number for `mmrecommendpanelemoji` (3793).
+const wechat_protocol::emoji_sug::RECOMMEND_PANEL_EMOJI_PATH | &str | Short-link path for `mmrecommendpanelemoji`.
 const wechat_protocol::favorites::ADD_MISSING_FILES | i32 | Service code of an add the server refused because CDN files named in the item were not found. The reply lists them in [`FavoriteAddReply::failed_file_ids`] (empty means all of them); the official client uploads them again and repeats the add with the same client ID.
 const wechat_protocol::favorites::BATCH_GET_LIMIT | usize | Most ids one detail read may ask for; the official client reads in batches of this size.
 const wechat_protocol::favorites::BATCH_GET_SECURITY_CHECK | i32 | Service code of a detail read the server refused until the account passes a security check on the phone. The official client stops reading details when it gets this code and does not retry. It arrives as a [`ServiceRejected`] with [`Service::Favorites`].
@@ -1045,6 +1049,18 @@ field wechat_protocol::custom_stickers::StickerSources::encrypt_url | core::opti
 field wechat_protocol::custom_stickers::StickerSources::extern_md5 | core::option::Option<alloc::string::String> | Field 9: MD5 of the decrypted `extern_url` bytes. A checksum, not a key.
 field wechat_protocol::custom_stickers::StickerSources::extern_url | core::option::Option<alloc::string::String> | Field 8: encrypted external copy of the original.
 field wechat_protocol::custom_stickers::StickerSources::product_id | core::option::Option<alloc::string::String> | Field 7: sticker pack product ID, for a sticker saved from a pack.
+field wechat_protocol::emoji_sug::RecommendPanelEmojiReply::has_more | bool | Whether another page is available (`ret == 2` or non-empty continuation buffer).
+field wechat_protocol::emoji_sug::RecommendPanelEmojiReply::items | alloc::vec::Vec<wechat_protocol::emoji_sug::RecommendedEmojiItem> | Recommended emoji entries.
+field wechat_protocol::emoji_sug::RecommendPanelEmojiReply::next_cursor_base64 | core::option::Option<alloc::string::String> | Base64-encoded continuation cursor for the next page.
+field wechat_protocol::emoji_sug::RecommendPanelEmojiReply::session_id | core::option::Option<alloc::string::String> | Server-assigned session identifier for pagination.
+field wechat_protocol::emoji_sug::RecommendedEmojiItem::aes_key | core::option::Option<alloc::string::String> | Hex AES key for decrypting `encrypt_url`.
+field wechat_protocol::emoji_sug::RecommendedEmojiItem::encrypt_url | core::option::Option<alloc::string::String> | Encrypted CDN URL, if provided.
+field wechat_protocol::emoji_sug::RecommendedEmojiItem::extern_url | core::option::Option<alloc::string::String> | External/HEVC asset URL, if provided.
+field wechat_protocol::emoji_sug::RecommendedEmojiItem::md5 | alloc::string::String | MD5 hex digest of the emoji asset.
+field wechat_protocol::emoji_sug::RecommendedEmojiItem::meaning | alloc::string::String | Caption or meaning text.
+field wechat_protocol::emoji_sug::RecommendedEmojiItem::product_id | core::option::Option<alloc::string::String> | Store product ID, if the emoji belongs to a pack.
+field wechat_protocol::emoji_sug::RecommendedEmojiItem::thumb_url | core::option::Option<alloc::string::String> | Thumbnail URL, if provided.
+field wechat_protocol::emoji_sug::RecommendedEmojiItem::url | core::option::Option<alloc::string::String> | Direct emoji URL, if provided.
 field wechat_protocol::favorites::FavoriteAddReply::failed_file_ids | alloc::vec::Vec<alloc::string::String> | With [`ADD_MISSING_FILES`], the CDN file IDs the server did not find.
 field wechat_protocol::favorites::FavoriteAddReply::id | u32 | The favorite's ID, or 0. The server can return an ID with a non-zero result; the official client keeps it and later changes that favorite instead of adding it again.
 field wechat_protocol::favorites::FavoriteAddReply::raw | alloc::vec::Vec<u8> | The complete reply.
@@ -2430,6 +2446,7 @@ fn wechat_protocol::NativeClient::group_qr_code_raw | async fn(&self, group_id: 
 fn wechat_protocol::NativeClient::heartbeat | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::Heartbeat> | MISSING DOC
 fn wechat_protocol::NativeClient::init_contacts | async fn(&self, contact_sequence: u32, room_sequence: u32) -> anyhow::Result<wechat_protocol::wire::InitContactPage> | MISSING DOC
 fn wechat_protocol::NativeClient::init_contacts_receipt | async fn(&self, contact_sequence: u32, room_sequence: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::InitContactPage>> | MISSING DOC
+fn wechat_protocol::NativeClient::keyboard_sug | async fn(&self, query: &str) -> anyhow::Result<alloc::vec::Vec<alloc::string::String>> | Fetch keyboard search suggestions (`keyboardsug`, CGI 4591).
 fn wechat_protocol::NativeClient::large_cdn_config | async fn(&self, route: wechat_protocol::media::large_cdn_config::LargeCdnRoute) -> anyhow::Result<wechat_protocol::media::CdnConfig> | MISSING DOC
 fn wechat_protocol::NativeClient::logout | async fn(&self) -> anyhow::Result<wechat_protocol::client::logout::LogoutReply> | Fence admission, drain prior requests, then submit logout at most once. The owner stays stopped after rejection, cancellation or uncertainty; this operation does not revoke remembered-device trust or delete profiles.
 fn wechat_protocol::NativeClient::lookup_contacts | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<wechat_protocol::wire::ContactLookup> | MISSING DOC
@@ -2469,6 +2486,7 @@ fn wechat_protocol::NativeClient::query_transfer | async fn(&self, transfer: &we
 fn wechat_protocol::NativeClient::quiesce_and_export | async fn(&self) -> anyhow::Result<wechat_protocol::client::AccountState> | Stop and drain the client, then move its credentials out exactly once. All cloned handles remain stopped and cannot export the transferred state.
 fn wechat_protocol::NativeClient::recall_message | async fn(&self, request: &wechat_protocol::client::revoke::MessageRecall) -> anyhow::Result<wechat_protocol::client::revoke::MessageRecallReply> | MISSING DOC
 fn wechat_protocol::NativeClient::receive_red_packet | async fn(&self, red_packet: &wechat_protocol::red_packets::RedPacketRef) -> anyhow::Result<wechat_protocol::red_packets::RedPacketReceiveReply> | Inspect a red packet's cover status (`receivewxhb`, CGI 1581). It moves no money and returns the `timingIdentifier` needed to open it.
+fn wechat_protocol::NativeClient::recommend_panel_emoji | async fn(&self, query: &str, chat_id: &str, session_id: &str, page_buff: core::option::Option<&[u8]>, scene: u32, source: u32) -> anyhow::Result<wechat_protocol::emoji_sug::RecommendPanelEmojiReply> | Fetch recommended stickers for a chat input query (`mmrecommendpanelemoji`, CGI 3793).
 fn wechat_protocol::NativeClient::refresh_qr_login_async | async fn(&self, attempt: &wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously replace an expired, unscanned QR challenge while preserving installation key-info.
 fn wechat_protocol::NativeClient::remove_contact | async fn(&self, username: &str) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupMutationReply> | Remove this account's relationship, preserving remote and local chat history.
 fn wechat_protocol::NativeClient::renew_session | async fn(&self, computer_name: &str) -> anyhow::Result<()> | Explicitly renew this account once. Concurrent requests from the prior credential generation cannot submit or adopt responses after acceptance. There is no QR fallback and no retry after an uncertain auth outcome.
@@ -2872,6 +2890,10 @@ fn wechat_protocol::decode_group_mutation | fn(rpc: &wechat_protocol::client::gr
 fn wechat_protocol::decode_group_qr_code | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::client::group_detail::GroupQrCode> | Decode a CGI 168 reply. Linux reads only fields 2 (image) and 9 (URL) besides the base response; a reply with neither is an error.
 fn wechat_protocol::delete_contact_remark_image_request | fn(state: &wechat_protocol::client::AccountState, username: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Build the request that removes a contact's remark image.
 fn wechat_protocol::download_contact_remark_image_async | async fn(address: &str, http: &dyn wechat_protocol::transport::HttpTransport) -> anyhow::Result<alloc::vec::Vec<u8>> | Download a contact's remark image from the address in its record, always over HTTPS with a verified certificate, whatever scheme the address has.
+fn wechat_protocol::emoji_sug::decode_keyboard_sug_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<alloc::string::String>> | Decode `KeyboardSugResponse` (CGI 4591), returning suggestion keyword strings.
+fn wechat_protocol::emoji_sug::decode_recommend_panel_emoji_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::emoji_sug::RecommendPanelEmojiReply> | Decode `RecommendPanelEmojiResponse` (CGI 3793). Return code `2` indicates more pages.
+fn wechat_protocol::emoji_sug::encode_keyboard_sug_request | fn(account: &wechat_protocol::client::AccountState, query: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `KeyboardSugRequest` (CGI 4591).
+fn wechat_protocol::emoji_sug::encode_recommend_panel_emoji_request | fn(query: &str, chat_id: &str, session_id: &str, page_buff: core::option::Option<&[u8]>, scene: u32, source: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `RecommendPanelEmojiRequest` (CGI 3793, no `BaseRequest` on the wire).
 fn wechat_protocol::favorites::FavoriteAddReply::applied | fn(&self) -> bool | True when the server added the favorite.
 fn wechat_protocol::favorites::FavoriteChangeResult::applied | fn(&self) -> bool | True when the server made the change for this id.
 fn wechat_protocol::favorites::FavoriteChatItem::item_type | fn(&self) -> u32 | The favorite type (`MM_FAV_ITEM_TYPE`).
@@ -3522,6 +3544,8 @@ impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerMetad
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerMutation | impl | -
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerPage | impl | -
 impl core::clone::Clone for wechat_protocol::custom_stickers::StickerSources | impl | -
+impl core::clone::Clone for wechat_protocol::emoji_sug::RecommendPanelEmojiReply | impl | -
+impl core::clone::Clone for wechat_protocol::emoji_sug::RecommendedEmojiItem | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteAddReply | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteAddRequest | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteBatch | impl | -
@@ -3868,6 +3892,8 @@ impl core::cmp::Eq for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::cmp::Eq for wechat_protocol::crypto::Curve | impl | -
 impl core::cmp::Eq for wechat_protocol::custom_stickers::StickerSources | impl | -
+impl core::cmp::Eq for wechat_protocol::emoji_sug::RecommendPanelEmojiReply | impl | -
+impl core::cmp::Eq for wechat_protocol::emoji_sug::RecommendedEmojiItem | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteAddReply | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteAddRequest | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteCdnFile | impl | -
@@ -4144,6 +4170,8 @@ impl core::cmp::PartialEq for wechat_protocol::contact_labels::ContactLabel | im
 impl core::cmp::PartialEq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::cmp::PartialEq for wechat_protocol::crypto::Curve | impl | -
 impl core::cmp::PartialEq for wechat_protocol::custom_stickers::StickerSources | impl | -
+impl core::cmp::PartialEq for wechat_protocol::emoji_sug::RecommendPanelEmojiReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::emoji_sug::RecommendedEmojiItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteAddReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteAddRequest | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteCdnFile | impl | -
@@ -4362,6 +4390,8 @@ impl core::default::Default for wechat_protocol::calls::voice_offer::VideoOfferO
 impl core::default::Default for wechat_protocol::chat_history::ItemMedia | impl | -
 impl core::default::Default for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::default::Default for wechat_protocol::custom_stickers::StickerSources | impl | -
+impl core::default::Default for wechat_protocol::emoji_sug::RecommendPanelEmojiReply | impl | -
+impl core::default::Default for wechat_protocol::emoji_sug::RecommendedEmojiItem | impl | -
 impl core::default::Default for wechat_protocol::favorites::FavoriteLinkContent | impl | -
 impl core::default::Default for wechat_protocol::favorites::FavoriteLocationContent | impl | -
 impl core::default::Default for wechat_protocol::favorites::FavoriteMediaContent | impl | -
@@ -4544,6 +4574,8 @@ impl core::fmt::Debug for wechat_protocol::contact_labels::ContactLabel | impl |
 impl core::fmt::Debug for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::fmt::Debug for wechat_protocol::crypto::Curve | impl | -
 impl core::fmt::Debug for wechat_protocol::custom_stickers::StickerSources | impl | -
+impl core::fmt::Debug for wechat_protocol::emoji_sug::RecommendPanelEmojiReply | impl | -
+impl core::fmt::Debug for wechat_protocol::emoji_sug::RecommendedEmojiItem | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteAddReply | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteAddRequest | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteCdnFile | impl | -
@@ -4979,6 +5011,8 @@ impl core::marker::StructuralPartialEq for wechat_protocol::contact_labels::Cont
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::crypto::Curve | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::custom_stickers::StickerSources | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::emoji_sug::RecommendPanelEmojiReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::emoji_sug::RecommendedEmojiItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteAddReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteAddRequest | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteCdnFile | impl | -
@@ -5244,6 +5278,8 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_sync::Contact
 impl serde_core::de::Deserialize<'de> for wechat_protocol::custom_stickers::CustomStickerMetadata | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::custom_stickers::CustomStickerMutation | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::custom_stickers::CustomStickerPage | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::emoji_sug::RecommendPanelEmojiReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::emoji_sug::RecommendedEmojiItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteAddReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteAddRequest | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteBatch | impl<'de> | -
@@ -5435,6 +5471,8 @@ impl serde_core::ser::Serialize for wechat_protocol::contact_sync::ContactSyncBa
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerMetadata | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerMutation | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerPage | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::emoji_sug::RecommendPanelEmojiReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::emoji_sug::RecommendedEmojiItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteAddReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteAddRequest | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteBatch | impl | -
@@ -5609,6 +5647,7 @@ mod wechat_protocol::contact_labels | - | Contact labels ("tags") as the officia
 mod wechat_protocol::contact_sync | - | Linux 4.1.13.26 contact stream (CGI8674). This stream has its own `rs_config`/`sync_11` cursor; the message SyncKey is only request context.
 mod wechat_protocol::crypto | - | Cryptographic primitives shared by MMTLS, business envelopes, media transfers and call packets.
 mod wechat_protocol::custom_stickers | - | Custom collection reads and mutations, separate from sticker chat sends.
+mod wechat_protocol::emoji_sug | - | Recommend panel emoji (`mmrecommendpanelemoji` 3793) and keyboard sticker suggestion (`keyboardsug` 4591) codecs.
 mod wechat_protocol::favorites | - | Favorites: storage usage (CGI 438), the item and tag sync streams (CGI 400) and item details (CGI 402), plus the changes this crate can make: deleting items and adding, removing, renaming and deleting tags (see [`FavoriteChangeReply`]), adding a chat message (see [`FavoriteChatItem`] and [`FavoriteAddRequest`]), with the uploads a picture or video needs first (see [`PreparedFavoriteUpload`]), and editing a note's text (see [`FavoriteStoredNote`] and [`FavoriteEditReply`]).
 mod wechat_protocol::file_upload | - | File-upload message reservation. This authenticated request can affect the account's message state; callers must persist its receipt and never retry an uncertain response automatically.
 mod wechat_protocol::forward | - | Wire codecs and XML builders for native message forwarding: - Static location pins (type `48`) over CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`). - Preserved application messages (type `49` subtypes) and combine-and-forward chat history records (type `49` / subtype `19`) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`).
@@ -5788,6 +5827,8 @@ struct wechat_protocol::crypto::Ecdh | struct { private fields } | Ephemeral or 
 struct wechat_protocol::custom_stickers::CustomStickerMetadata | struct { public fields } | Private transport metadata. These URLs and keys must not be exposed by an API.
 struct wechat_protocol::custom_stickers::CustomStickerPage | struct { public fields } | One custom-collection response, retained before profile writeback.
 struct wechat_protocol::custom_stickers::StickerSources | #[non_exhaustive] struct { public fields } | Download sources of a Saved sticker, fields 5 to 9 of its metadata item (CGI 697 `micromsg.EmojiInfo`). Static analysis of the official Linux client (4.1.13.26) maps them as below and shows the order it downloads in: `extern_url` (decrypt with `aes_key`, check against `extern_md5`), then `encrypt_url` (decrypt with `aes_key`, check against the sticker MD5), then the plain original URL. Both encrypted sources use AES-128-CBC with the key as the IV. These keys and signed URLs must not be exposed by an API: `Debug` leaves them out.
+struct wechat_protocol::emoji_sug::RecommendPanelEmojiReply | struct { public fields } | Paginated response from `mmrecommendpanelemoji` (CGI 3793).
+struct wechat_protocol::emoji_sug::RecommendedEmojiItem | struct { public fields } | One recommended emoji entry returned by `mmrecommendpanelemoji` (CGI 3793).
 struct wechat_protocol::favorites::FavoriteAddReply | struct { public fields } | The reply to an add request.
 struct wechat_protocol::favorites::FavoriteAddRequest | struct { public fields } | One add request (CGI 401).
 struct wechat_protocol::favorites::FavoriteBatch | struct { public fields } | The reply to one detail read (CGI 402). Items may come back in any order.
@@ -6072,6 +6113,7 @@ variant wechat_protocol::Service::ChannelsPage | - | Authenticated page address 
 variant wechat_protocol::Service::Contact | - | Contact lookup.
 variant wechat_protocol::Service::ContactBootstrap | - | Initial contact catalog.
 variant wechat_protocol::Service::ContactSync | - | Contact catalog sync.
+variant wechat_protocol::Service::EmojiSearch | - | Emoji recommendation and keyboard suggestion search service.
 variant wechat_protocol::Service::Favorites | - | Favorites and notes synchronization/mutation service.
 variant wechat_protocol::Service::FileUploadReservation | - | File upload reservation.
 variant wechat_protocol::Service::GroupMetadata | - | Group catalog page.

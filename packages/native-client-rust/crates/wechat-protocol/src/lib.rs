@@ -77,6 +77,7 @@
 //!   interruption without it has an unknown outcome.
 
 pub mod business;
+pub mod emoji_sug;
 
 pub mod calls;
 pub mod channels_card;

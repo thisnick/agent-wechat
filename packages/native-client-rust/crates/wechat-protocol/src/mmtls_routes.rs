@@ -23,6 +23,7 @@ const EXACT_SHORT_ROUTES: &[&str] = &[
     "/cgi-bin/mmpay-bin/receivewxhb",
     "/cgi-bin/mmpay-bin/openwxhb",
     "/cgi-bin/mmpay-bin/qrydetailwxhb",
+    crate::emoji_sug::KEYBOARD_SUG_PATH,
 ];
 pub(crate) fn validate_short_route(path: &str) -> Result<()> {
     let ordinary = path.starts_with("/cgi-bin/micromsg-bin/")
@@ -67,6 +68,7 @@ mod tests {
         for path in [
             "/cgi-bin/mmbiz-bin/wxaattr/wxaattrsync",
             "/cgi-bin/mmbiz-bin/wxaapp/getwxacdndownloadurl",
+            crate::emoji_sug::KEYBOARD_SUG_PATH,
         ] {
             assert!(validate_short_route(path).is_ok());
             for suffix in ["2", "/", "/extra", "?x=1", "#x", "\0"] {
