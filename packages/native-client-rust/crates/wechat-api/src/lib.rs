@@ -5,6 +5,7 @@ mod calls;
 #[cfg(test)]
 mod calls_interface_tests;
 mod contact_labels;
+mod contact_remark_image;
 mod contact_requests;
 mod contacts;
 pub mod contracts;
@@ -952,6 +953,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(groups::routes())
         .merge(contact_requests::routes())
         .merge(moments::routes())
+        .merge(contact_remark_image::routes())
         .merge(own_profile::routes())
         .merge(article::routes())
         .merge(mini_programs::routes())

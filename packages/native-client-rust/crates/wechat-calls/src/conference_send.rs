@@ -122,9 +122,8 @@ impl ConferenceSender {
         if !microphone_enabled {
             samples.fill(0);
         }
-        let sequence = u16::try_from(self.sequence).context("Conference RTP lifetime reached")?;
-        let timestamp =
-            u32::try_from(self.sample_clock).context("Conference RTP clock exhausted")?;
+        let sequence = (self.sequence & u64::from(u16::MAX)) as u16;
+        let timestamp = (self.sample_clock & u64::from(u32::MAX)) as u32;
         let encoded = self.encoder.encode(&samples)?;
         self.sequence += 1;
         self.sample_clock += 320;
@@ -200,7 +199,9 @@ impl ConferenceSender {
     }
 
     /// Seal one in-band RUDP packet (`0x50`), such as a feedback acknowledgement; `None`
-    /// when no free sequence number avoids a nonce the peer already used.
+    /// when no free sequence number avoids a nonce the peer already used (unless
+    /// [`Self::set_allow_legacy_wrap`] is enabled and the `0x50` family has wrapped,
+    /// in which case it falls back to sealing at the current sequence with unit stride).
     pub fn seal_rudp(&mut self, now: Duration, payload: &[u8]) -> Result<Option<Vec<u8>>> {
         self.channel
             .seal_rudp(self.epoch, u64::try_from(now.as_millis())?, payload)
@@ -209,6 +210,12 @@ impl ConferenceSender {
     /// Opt into `Live98` (`0x98`) framing on outbound packets.
     pub fn set_prefer_live98_tx(&mut self, enabled: bool) {
         self.channel.set_prefer_live98_tx(enabled);
+    }
+
+    /// Allow outbound `Live96` (`0x96`) sequence counters to wrap modulo 65,536
+    /// for long calls. Defaults to `false`.
+    pub fn set_allow_legacy_wrap(&mut self, enabled: bool) {
+        self.channel.set_allow_legacy_wrap(enabled);
     }
 }
 impl Drop for ConferenceSender {
@@ -316,5 +323,79 @@ mod tests {
             ))
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn conference_sender_wraps_rtp_across_u16_and_u32_boundaries() {
+        for grouping in [1u8, 2u8] {
+            let selected = SelectedRelay {
+                room_id: 42,
+                room_key: 77,
+                own_member: 0,
+                connection_id: 1,
+                endpoint: "127.0.0.1:6000".parse().unwrap(),
+                media_key: zeroize::Zeroizing::new([7; 32]),
+                merge_mode: false,
+            };
+            let epoch = MediaEpoch {
+                account_generation: 1,
+                logout_epoch: 0,
+                call_generation: 1,
+                key_generation: 1,
+            };
+            let mut receiver = Live96::new_legacy_receive_only(
+                [7; 32],
+                77,
+                MediaContext {
+                    room_id: 42,
+                    own_member: 1,
+                    peer_member: 0,
+                    connection_id: 1,
+                },
+                epoch,
+            )
+            .unwrap();
+            let mut order = crate::ordering::RtpOrder::new();
+            let mut sender =
+                ConferenceSender::new(&selected, 1, epoch, grouping, Duration::ZERO).unwrap();
+            sender.set_allow_legacy_wrap(true);
+            // Position right before both 16-bit RTP sequence and 32-bit RTP timestamp wrap.
+            sender.sequence = u64::from(u16::MAX - 1);
+            sender.sample_clock = u64::from(u32::MAX) - 319;
+            let mut seen_seqs = Vec::new();
+            let mut seen_ts = Vec::new();
+            for slot in 0..8u64 {
+                if let Some(pkt) = sender
+                    .poll(Duration::from_millis(slot * 20), 1, true, || {
+                        Some(vec![1000; 320])
+                    })
+                    .unwrap()
+                {
+                    let opened = receiver.open(epoch, &pkt.packet).unwrap().unwrap();
+                    let primary = audio_packet::parse_ordinary95(opened.payload()).unwrap();
+                    let admitted = order
+                        .admit(
+                            primary.last_sequence,
+                            primary.last_timestamp,
+                            primary.primaries.len(),
+                        )
+                        .unwrap();
+                    assert_eq!(admitted.skip, 0);
+                    assert_eq!(admitted.gap, 0);
+                    seen_seqs.push(primary.last_sequence);
+                    seen_ts.push(primary.last_timestamp);
+                }
+            }
+            if grouping == 1 {
+                assert_eq!(seen_seqs, [65534, 65535, 0, 1, 2, 3, 4, 5]);
+                assert_eq!(seen_ts[0], u32::MAX - 319);
+                assert_eq!(seen_ts[1], 0);
+                assert_eq!(seen_ts[2], 320);
+            } else {
+                assert_eq!(seen_seqs, [65535, 1, 3, 5]);
+                assert_eq!(seen_ts[0], 0);
+                assert_eq!(seen_ts[1], 640);
+            }
+        }
     }
 }

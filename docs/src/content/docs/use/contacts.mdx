@@ -196,6 +196,37 @@ PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
 
 The new name can take a few seconds to appear. Until then, the contact shows `remarkPending: true`. A WeCom contact doesn't show `remarkPending`: its remark appears when WeChat syncs the contact back, and its operation finishes then.
 
+## Describe a contact
+
+Keep a private description and one private image for a contact. WeChat saves them in your account, and only you see them. They work for ordinary contacts, not WeCom ones.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx contacts set CONTACT_ID --description "Met in Lisbon, likes tea"
+wx contacts set CONTACT_ID --clear-description
+wx contacts set CONTACT_ID --remark-image card.jpg
+wx contacts remark-image CONTACT_ID --output saved.jpg
+wx contacts set CONTACT_ID --clear-remark-image
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```http
+PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
+
+{ "description": "Met in Lisbon, likes tea", "expectedVersion": "PRIVACY_VERSION" }
+```
+
+Send `null` as the description to clear it. `GET`, `PUT` and `DELETE /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID/remark-image` read, set and remove the image. `PUT` takes the image bytes as the body.
+
+</TabItem>
+</Tabs>
+
+A description can take 4,096 bytes. An image can be a JPEG, PNG, WebP or GIF up to 10 MiB, and is sent as a JPEG of at most 1,440 pixels. The contact shows the text as `description`. `remarkImageRevision` identifies the image, and is null without one. As with a remark, a change can take a few seconds to appear, and `remarkPending` is true until the contact has been looked up again. Download a new image after that.
+
 ## Star or block
 
 Star a friend to mark them as a favorite (the official client lists starred friends first), or block someone to stop their messages and calls. A blocked contact stays in your contact list with `blocked: true`, and your chat history stays. Both work for WeCom contacts too; groups can't be starred or blocked.

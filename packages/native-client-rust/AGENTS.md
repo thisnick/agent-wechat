@@ -81,5 +81,8 @@ and reason. Retention reads lifetimes from that list.
   hub's Moments requests against its Moments activity (`soak-moments.mjs`):
   one sync per Moments notice, one post read per notice, one request per like,
   unlike, comment or comment deletion, and no sync key behind one already
-  returned. Let CI run it on pull requests and nightly
+  returned. It checks the bytes each saved sync position costs in the official
+  profile (`soak-positions.mjs`), once from a nearly full profile store, and that no
+  worker pass ends in an error while push is connected. Let CI run it on pull
+  requests and nightly
   (`soak.yml`) instead of running it locally unless reproducing a soak failure.

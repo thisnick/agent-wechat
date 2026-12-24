@@ -1047,6 +1047,9 @@ impl DirectMediaHost for Host<'_> {
     fn prefer_live98_tx(&self) -> bool {
         self.video.is_some_and(|v| v.prefer_live98)
     }
+    fn allow_legacy_wrap(&self) -> bool {
+        true
+    }
     fn max_receive_video_size_format(&self) -> u32 {
         p2s_size_format_for_receive(self.video.and_then(|v| v.receive_format))
     }

@@ -858,6 +858,18 @@ pub trait Upstream: Send + Sync {
             source, &*http,
         ))
     }
+    /// Download a contact's private remark image over verified HTTPS.
+    fn download_contact_remark_image(
+        &self,
+        _state: &mut AccountState,
+        address: &str,
+    ) -> Result<Vec<u8>> {
+        require_native(self.kind())?;
+        let http = public_media_http(self)?;
+        block_on(wechat_protocol::download_contact_remark_image_async(
+            address, &*http,
+        ))
+    }
     fn download_sticker(
         &self,
         _state: &mut AccountState,
@@ -963,10 +975,23 @@ impl NativeUpstream {
         if let Ok(spawner) = wechat_protocol::transport::TokioSpawner::current() {
             transport = transport.with_spawner(std::sync::Arc::new(spawner));
         }
-        Ok(Self {
+        let upstream = Self {
             transport,
             public_http: Arc::new(NativeHttpTransport::new(DestinationPolicy::PublicOnly)?),
-        })
+        };
+        #[cfg(test)]
+        let upstream = upstream.refusing_connections();
+        Ok(upstream)
+    }
+
+    /// The same client without a network. See `test_network_guard`.
+    #[cfg(test)]
+    fn refusing_connections(mut self) -> Self {
+        let (streams, http) = crate::test_network_guard::refused();
+        self.transport.streams = streams;
+        self.transport.http = http.clone();
+        self.public_http = http;
+        self
     }
 }
 impl Upstream for NativeUpstream {

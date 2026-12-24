@@ -167,20 +167,31 @@ fn file_mode(metadata: &fs::Metadata) -> u32 {
 }
 /// Byte-preserving snapshot copy. This does not decode or migrate official databases.
 pub fn copy_profile(source: &Path, destination: &Path, source_stopped: bool) -> Result<Manifest> {
-    copy_inner(source, destination, source_stopped, false)
+    copy_checked(source, destination, source_stopped, |_| Ok(()))
+}
+/// [`copy_profile`], published only if `check` accepts the finished copy.
+pub(crate) fn copy_checked(
+    source: &Path,
+    destination: &Path,
+    source_stopped: bool,
+    check: impl FnOnce(&Path) -> Result<()>,
+) -> Result<Manifest> {
+    copy_inner(source, destination, source_stopped, false, check)
 }
 pub(crate) fn copy_official_home(
     source: &Path,
     destination: &Path,
     source_stopped: bool,
+    check: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<Manifest> {
-    copy_inner(source, destination, source_stopped, true)
+    copy_inner(source, destination, source_stopped, true, check)
 }
 fn copy_inner(
     source: &Path,
     destination: &Path,
     source_stopped: bool,
     official_home: bool,
+    check: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<Manifest> {
     if !source_stopped {
         bail!("a stopped source or consistent snapshot must be explicitly confirmed");
@@ -282,6 +293,7 @@ fn copy_inner(
     if inventory(stage.path())? != before || inventory_inner(&source, official_home)? != before {
         bail!("profile changed or copied bytes/metadata did not verify");
     }
+    check(stage.path())?;
     wechat_platform::sync_dir(stage.path())?;
     publish(stage.path(), &destination)?;
     Ok(before)
