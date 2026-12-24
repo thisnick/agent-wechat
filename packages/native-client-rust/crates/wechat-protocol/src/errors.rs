@@ -76,6 +76,8 @@ pub enum Service {
     MiniProgram,
     /// The result for one package, carried in an accepted `getwxacdndownloadurl` reply.
     MiniProgramPackage,
+    /// WeChat TextStatus publish, history, icon config, and social service.
+    TextStatus,
 }
 
 impl Service {
@@ -117,6 +119,7 @@ impl Service {
             Self::OwnQrCode => "Own QR code",
             Self::MiniProgram => "Mini Program service",
             Self::MiniProgramPackage => "Mini Program package",
+            Self::TextStatus => "TextStatus service",
         }
     }
 }
