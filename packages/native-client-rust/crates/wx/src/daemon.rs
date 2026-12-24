@@ -255,6 +255,26 @@ async fn stop_owned_locked(
     Ok(Some(owned.pid))
 }
 
+fn check_daemon_listen_free(listen: std::net::SocketAddr, log: &Path) -> Result<()> {
+    let listener = wechat_platform::bind_tcp_exclusive(listen).map_err(|e| {
+        let context = if wechat_platform::is_port_unavailable(&e) {
+            #[cfg(windows)]
+            {
+                "daemon listener is occupied or reserved by Windows; no owner was adopted or stopped"
+            }
+            #[cfg(not(windows))]
+            {
+                "daemon listener is occupied; no owner was adopted or stopped"
+            }
+        } else {
+            "cannot bind daemon listener; no owner was adopted or stopped"
+        };
+        with_log_hint(anyhow::Error::new(e).context(context), log, None)
+    })?;
+    drop(listener);
+    Ok(())
+}
+
 async fn start_locked(
     config: &crate::config::ServerConfig,
     record: &Path,
@@ -268,15 +288,7 @@ async fn start_locked(
         }
         std::fs::remove_file(record)?;
     }
-    let listener = std::net::TcpListener::bind(config.listen).map_err(|e| {
-        with_log_hint(
-            anyhow::Error::new(e)
-                .context("daemon listener is occupied; no owner was adopted or stopped"),
-            log,
-            None,
-        )
-    })?;
-    drop(listener);
+    check_daemon_listen_free(config.listen, log)?;
     let _token = wechat_api::provision_token(&config.token_file, !config.token_explicit)
         .map_err(|e| with_log_hint(e, log, None))?;
     let output_file = wechat_platform::OpenOptions::new()

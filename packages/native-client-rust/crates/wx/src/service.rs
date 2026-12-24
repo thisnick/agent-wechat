@@ -642,21 +642,53 @@ pub fn check_owner_lock_free(data_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn port_check_error(
+    error: std::io::Error,
+    label: &str,
+    address: std::net::SocketAddr,
+    unix_detail: &str,
+    windows_detail: &str,
+) -> anyhow::Error {
+    if wechat_platform::is_port_unavailable(&error) {
+        #[cfg(windows)]
+        let message = format!(
+            "{label} {address} is already in use by another process or reserved by Windows{windows_detail}"
+        );
+        #[cfg(not(windows))]
+        let message = {
+            let _ = windows_detail;
+            format!("{label} {address} is already in use by another process{unix_detail}")
+        };
+        #[cfg(windows)]
+        let _ = unix_detail;
+        anyhow::Error::new(error).context(message)
+    } else {
+        anyhow::Error::new(error).context(format!("cannot bind {label} {address}"))
+    }
+}
+
 pub fn check_ports_free(config: &crate::config::ServerConfig) -> Result<()> {
-    let listener = std::net::TcpListener::bind(config.listen).with_context(|| {
-        format!(
-            "listen address {} is already in use by another process (for example `wx serve`, the desktop app hub, or another service); stop that owner first or choose a different `--listen` address",
-            config.listen
+    let listener = wechat_platform::bind_tcp_exclusive(config.listen).map_err(|error| {
+        port_check_error(
+            error,
+            "listen address",
+            config.listen,
+            " (for example `wx serve`, the desktop app hub, or another service); stop that owner first or choose a different `--listen` address",
+            " (for example `wx serve`, the desktop app hub, another service, or an excluded port range); stop that owner first or choose a different `--listen` address",
         )
     })?;
     drop(listener);
     if let Some(network_listen) = config.network_listen {
-        let net_listener = std::net::TcpListener::bind(network_listen).with_context(|| {
-            format!(
-                "network listen address {} is already in use by another process; stop that owner first",
-                network_listen
-            )
-        })?;
+        let net_listener =
+            wechat_platform::bind_tcp_exclusive(network_listen).map_err(|error| {
+                port_check_error(
+                    error,
+                    "network listen address",
+                    network_listen,
+                    "; stop that owner first",
+                    "; stop that owner first or choose a different `--network-listen` address",
+                )
+            })?;
         drop(net_listener);
     }
     Ok(())
