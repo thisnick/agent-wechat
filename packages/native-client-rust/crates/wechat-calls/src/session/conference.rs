@@ -636,7 +636,7 @@ impl ConferenceSession {
             self.entry_supported && !self.exit_spent,
             "Conference entry unsupported or already left"
         );
-        self.base.reserve(tasks)?;
+        self.base.reserve_poll(tasks)?;
         let room = self.room.as_ref().context("Conference room missing")?;
         ensure!(room.live_id != 0, "Conference live context missing");
         let request = p::message(&[

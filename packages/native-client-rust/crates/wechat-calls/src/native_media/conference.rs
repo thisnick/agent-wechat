@@ -151,6 +151,7 @@ pub fn run_conference_media_with_video<H: ConferenceMediaHost>(
         output_generation,
         seen_remote: false,
         receivers: BTreeMap::<u16, BoundConferenceReceiver>::new(),
+        active_signal_bins: BTreeMap::new(),
         unattributed: BTreeMap::<u16, Receiver>::new(),
         last_p2s_tx: None,
         p2s_seq: 1,
@@ -160,6 +161,7 @@ pub fn run_conference_media_with_video<H: ConferenceMediaHost>(
         trace: run_loop::ConferenceVideoTrace::new(Instant::now()),
     };
     let result = state.run(relay_epoch);
+    state.flush_signal_bins(None);
     let run_loop::ConferenceLoop {
         mut report,
         stage,
@@ -171,14 +173,8 @@ pub fn run_conference_media_with_video<H: ConferenceMediaHost>(
     if result.is_err() {
         report.failure = Some(stage);
     }
-    let mut signal_sources = BTreeMap::<u16, usize>::new();
     for (member, mut bound) in receivers {
         bound.receiver.close();
-        for (bin, frames) in &bound.receiver.report.nonzero_second_bins {
-            if *frames > 0 {
-                *signal_sources.entry(*bin).or_default() += 1;
-            }
-        }
         report
             .streams
             .insert(member, std::mem::take(&mut bound.receiver.report));
@@ -193,8 +189,5 @@ pub fn run_conference_media_with_video<H: ConferenceMediaHost>(
         report.transmit = tone.finish();
     }
     report.transmits_audio = report.transmit.submitted_datagrams > 0;
-    report.max_sources_in_one_second = signal_sources.values().copied().max().unwrap_or(0);
-    report.overlapping_signal_second_bins =
-        signal_sources.values().filter(|count| **count >= 2).count();
     report
 }
