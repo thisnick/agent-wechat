@@ -137,6 +137,7 @@ async fn update_contact(
     let update = wechat_core::ContactUpdate {
         privacy: input.privacy.map(privacy_settings),
         remark: input.remark,
+        description: input.description,
         label_ids: input.label_ids,
         starred: input.starred,
         blocked: input.blocked,

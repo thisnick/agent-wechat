@@ -447,8 +447,8 @@ enum ContactCommand {
         #[command(subcommand)]
         command: ContactRequestCommand,
     },
-    /// Change a contact's privacy settings, remark, labels, star or block; keep omitted settings.
-    #[command(group(clap::ArgGroup::new("contact_change").args(["chats_only", "hide_my_posts", "hide_their_posts", "remark", "clear_remark", "labels", "clear_labels", "starred", "blocked"]).required(true).multiple(true)))]
+    /// Change a contact's privacy settings, remark, private description or image, labels, star or block; keep omitted settings.
+    #[command(group(clap::ArgGroup::new("contact_change").args(["chats_only", "hide_my_posts", "hide_their_posts", "remark", "clear_remark", "description", "clear_description", "remark_image", "clear_remark_image", "labels", "clear_labels", "starred", "blocked"]).required(true).multiple(true)))]
     Set {
         /// Exact existing contact ID.
         id: String,
@@ -459,9 +459,19 @@ enum ContactCommand {
         #[command(flatten)]
         remark: ContactRemarkOptions,
         #[command(flatten)]
+        notes: contact_requests_cli::ContactNoteOptions,
+        #[command(flatten)]
         labels: contact_labels_cli::ContactLabelOptions,
         #[command(flatten)]
         options: SettingOptions,
+    },
+    /// Save your private image for a contact, set with `wx contacts set --remark-image`, to a new file.
+    RemarkImage {
+        /// Exact existing contact ID.
+        id: String,
+        /// Save the image to this new file.
+        #[arg(long, short)]
+        output: PathBuf,
     },
     /// Remove this account's contact relationship while preserving chat history.
     Remove {
@@ -1828,7 +1838,12 @@ fn offline(
         } => {
             let projection = profile_export::ProjectionState::read(&store, &account)?;
             projection.require_copy_permission(allow_incomplete)?;
-            let manifest = store.export(&account, &destination, source_stopped)?;
+            let manifest = store.export(
+                &account,
+                &destination,
+                source_stopped,
+                profile_export::require_finished_rewrites,
+            )?;
             output.print(&projection.receipt(manifest.entries.len())?)
         }
         StoreCommand::Usage => output.print(&store.storage_usage(&account)?),

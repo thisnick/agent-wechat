@@ -8,6 +8,7 @@ use crate::Core;
 use std::{
     collections::BTreeMap,
     fmt,
+    panic::Location,
     sync::{Arc, Mutex, PoisonError},
 };
 use wechat_store::EventCounts;
@@ -90,6 +91,15 @@ pub enum SyncWork {
     SyncBatch,
     /// A sync position published to the official profile.
     ProfileCheckpoint,
+    /// A received sync position not published to the official profile, because
+    /// the save failed.
+    ProfileCheckpointFailed,
+    /// A worker pass that ended in an error, with the error's code if it has
+    /// one.
+    WorkerPassFailed {
+        push_connected: bool,
+        code: Option<&'static str>,
+    },
     /// A contact sync batch received and staged.
     ContactSyncBatch,
     /// A contact sync pass caught up to the server cursor.
@@ -146,6 +156,8 @@ impl SyncWork {
             Self::PushNotice => "pushNotice",
             Self::SyncBatch => "syncBatch",
             Self::ProfileCheckpoint => "profileCheckpoint",
+            Self::ProfileCheckpointFailed => "profileCheckpointFailed",
+            Self::WorkerPassFailed { .. } => "workerPassFailed",
             Self::ContactSyncBatch => "contactSyncBatch",
             Self::ContactSyncCaughtUp => "contactSyncCaughtUp",
             Self::ContactSyncFailed => "contactSyncFailed",
@@ -183,9 +195,55 @@ impl fmt::Display for SyncWork {
             Self::CallNotificationDropped { family, reason } => {
                 write!(f, "callNotificationDropped:{family}:{reason}")
             }
+            Self::WorkerPassFailed {
+                push_connected,
+                code,
+            } => write!(
+                f,
+                "workerPassFailed:{}:{}",
+                if *push_connected { "push" } else { "poll" },
+                code.unwrap_or("uncoded")
+            ),
             other => f.write_str(other.name()),
         }
     }
+}
+
+/// The store of the official profile that a sync position was saved to, and
+/// the code that saved it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PositionSaveLabel {
+    pub store: &'static str,
+    pub caller: &'static Location<'static>,
+}
+
+impl fmt::Display for PositionSaveLabel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} from {}", self.store, self.caller)
+    }
+}
+
+/// Saves of sync positions, and sums over those saves of three sizes that must
+/// not grow with the number of saves.
+#[derive(Default)]
+pub(crate) struct PositionSaves {
+    pub(crate) saves: EventCounts<PositionSaveLabel>,
+    pub(crate) written_bytes: EventCounts<PositionSaveLabel>,
+    pub(crate) file_bytes: EventCounts<PositionSaveLabel>,
+    pub(crate) journal_bytes: EventCounts<PositionSaveLabel>,
+}
+
+/// A copy of the counts of sync position saves.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PositionSaveCounts {
+    /// Finished saves.
+    pub saves: BTreeMap<PositionSaveLabel, u64>,
+    /// Bytes written to the store's two files, summed over the saves.
+    pub written_bytes: BTreeMap<PositionSaveLabel, u64>,
+    /// Size of the data file after each save, summed over the saves.
+    pub file_bytes: BTreeMap<PositionSaveLabel, u64>,
+    /// Size of the sealed journal of each save, summed over the saves.
+    pub journal_bytes: BTreeMap<PositionSaveLabel, u64>,
 }
 
 /// The live counts, shared by the core and every guard it hands out.
@@ -193,6 +251,7 @@ impl fmt::Display for SyncWork {
 pub(crate) struct LoopCounts {
     started: EventCounts<LoopKind>,
     sync: EventCounts<SyncWork>,
+    pub(crate) positions: PositionSaves,
     /// Passes under way and loops running, by kind.
     gauges: Mutex<BTreeMap<(Gauge, LoopKind), u64>>,
 }
@@ -262,6 +321,17 @@ impl Core {
     /// The sync work counted so far, by kind.
     pub fn sync_counts(&self) -> BTreeMap<SyncWork, u64> {
         self.loop_counts.sync.snapshot()
+    }
+
+    /// The saves of sync positions counted so far.
+    pub fn position_save_counts(&self) -> PositionSaveCounts {
+        let positions = &self.loop_counts.positions;
+        PositionSaveCounts {
+            saves: positions.saves.snapshot(),
+            written_bytes: positions.written_bytes.snapshot(),
+            file_bytes: positions.file_bytes.snapshot(),
+            journal_bytes: positions.journal_bytes.snapshot(),
+        }
     }
 
     /// Count one item of sync work.

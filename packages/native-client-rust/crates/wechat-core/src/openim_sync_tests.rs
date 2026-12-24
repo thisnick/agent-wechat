@@ -321,7 +321,8 @@ fn a_staged_page_left_by_a_stop_is_applied_before_its_buffer_is_published() {
     assert_eq!(store.pending_openim_sync_count("one").unwrap(), 1);
     // The next pass, as after a restart: apply, then publish.
     core.project_contact_pending("one").unwrap();
-    core.publish_openim_checkpoint("one", &fence).unwrap();
+    core.publish_openim_checkpoint("one", contact_sync::ContactCheckpointGuard::Push(&fence))
+        .unwrap();
     assert_eq!(saved(&core).unwrap().local_type, 5);
     assert_eq!(core.profile_openim_buffer("one").unwrap(), b"b9");
 }
@@ -445,7 +446,8 @@ fn a_waiting_contact_journal_defers_the_wecom_publication() {
     store
         .put_runtime("one", "contact-cursor-publication", b"waiting")
         .unwrap();
-    core.publish_openim_checkpoint("one", &fence).unwrap();
+    core.publish_openim_checkpoint("one", contact_sync::ContactCheckpointGuard::Push(&fence))
+        .unwrap();
     assert!(core.profile_openim_buffer("one").unwrap().is_empty());
     assert!(store
         .runtime("one", "openim-cursor-publication")
@@ -454,7 +456,8 @@ fn a_waiting_contact_journal_defers_the_wecom_publication() {
     store
         .clear_runtime("one", "contact-cursor-publication")
         .unwrap();
-    core.publish_openim_checkpoint("one", &fence).unwrap();
+    core.publish_openim_checkpoint("one", contact_sync::ContactCheckpointGuard::Push(&fence))
+        .unwrap();
     assert_eq!(core.profile_openim_buffer("one").unwrap(), b"b7");
 }
 
