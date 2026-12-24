@@ -103,6 +103,7 @@ const CALLS = {
   ],
   deleteFavorite: (c) => c.deleteFavorite(A, 1),
   updateFavoriteTags: (c) => c.updateFavoriteTags(A, 1, { addTags: [] }),
+  setFavoriteStarred: (c) => c.setFavoriteStarred(A, 1, true),
   editFavoriteNote: (c) => [
     c.editFavoriteNote(A, 1, "n"),
     c.editFavoriteNote(A, 1, {
@@ -237,6 +238,7 @@ const CALLS = {
   commentMoment: (c) => c.commentMoment(A, "123", { text: "Nice", replyTo: "9" }, KEY),
   deleteMomentComment: (c) => c.deleteMomentComment(A, "123", "9"),
   postMoment: (c) => c.postMoment(A, { content: { kind: "text", text: "hi" } }, KEY),
+  setMomentPinned: (c) => c.setMomentPinned(A, "123", true),
   deleteMoment: (c) => c.deleteMoment(A, "123"),
 };
 
