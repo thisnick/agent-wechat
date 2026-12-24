@@ -375,6 +375,8 @@ impl Core {
     }
 
     /// Remove the translation saved with a message. Removing none is no error.
+    /// It is refused once the account signed out, because another program may
+    /// have its profile then.
     pub async fn clear_message_translation(
         self: &Arc<Self>,
         account: &str,
@@ -390,6 +392,10 @@ impl Core {
             ensure!(
                 !core.stopping.load(Ordering::Acquire),
                 codes::SERVICE_STOPPING
+            );
+            ensure!(
+                core.store.runtime(&owned, "logged-out")?.is_none(),
+                codes::AUTH_REQUIRED
             );
             let own = core.profile_username(&owned)?.unwrap_or_default();
             core.unrecalled_message(&owned, &id, &own)?;
