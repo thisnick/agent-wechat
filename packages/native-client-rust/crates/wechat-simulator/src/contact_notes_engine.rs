@@ -52,10 +52,15 @@ fn address(username: &str, image: &[u8]) -> String {
     )
 }
 
-pub(in crate::engine) fn image(db: &Connection, account: &str, username: &str) -> Result<Vec<u8>> {
+pub(in crate::engine) fn image(
+    db: &Connection,
+    session: &Session,
+    username: &str,
+) -> Result<Vec<u8>> {
+    check_session(db, session)?;
     db.query_row(
         "SELECT image FROM contact_notes WHERE account=?1 AND username=?2",
-        params![account, username],
+        params![session.account, username],
         |row| row.get::<_, Option<Vec<u8>>>(0),
     )
     .optional()?

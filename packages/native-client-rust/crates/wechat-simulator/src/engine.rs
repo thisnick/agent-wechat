@@ -86,23 +86,16 @@ impl Engine {
             CREATE TABLE IF NOT EXISTS group_creations(account TEXT NOT NULL,key TEXT NOT NULL,hash TEXT NOT NULL,room TEXT NOT NULL,name TEXT NOT NULL,members TEXT NOT NULL,PRIMARY KEY(account,key),UNIQUE(account,room));",
         )?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS groups(account TEXT NOT NULL,room TEXT NOT NULL,name TEXT NOT NULL,members TEXT NOT NULL,my_name TEXT NOT NULL DEFAULT '',muted INTEGER NOT NULL DEFAULT 0,joined INTEGER NOT NULL DEFAULT 1,announcement TEXT NOT NULL DEFAULT '',PRIMARY KEY(account,room));
-        CREATE TABLE IF NOT EXISTS contact_notifications(account TEXT NOT NULL, username TEXT NOT NULL, muted INTEGER NOT NULL, PRIMARY KEY(account,username));
         CREATE TABLE IF NOT EXISTS thread_pins(account TEXT NOT NULL, username TEXT NOT NULL, pinned INTEGER NOT NULL, PRIMARY KEY(account,username));
         CREATE TABLE IF NOT EXISTS thread_folds(account TEXT NOT NULL, username TEXT NOT NULL, folded INTEGER NOT NULL, PRIMARY KEY(account,username));
         CREATE TABLE IF NOT EXISTS group_faults(account TEXT PRIMARY KEY, fault TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS saved_login_faults(account TEXT PRIMARY KEY, code INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS contact_settings(account TEXT NOT NULL, username TEXT NOT NULL, remark TEXT NOT NULL DEFAULT '', privacy INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account,username));
-        CREATE TABLE IF NOT EXISTS contact_notes(
-            account TEXT NOT NULL, username TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
-            image BLOB, upload_id TEXT, upload BLOB, PRIMARY KEY(account,username));
-        CREATE TABLE IF NOT EXISTS contact_labels(account TEXT NOT NULL, id INTEGER NOT NULL, name TEXT NOT NULL, PRIMARY KEY(account,id));
-        CREATE TABLE IF NOT EXISTS contact_label_sets(account TEXT NOT NULL, username TEXT NOT NULL, ids TEXT NOT NULL, PRIMARY KEY(account,username));
         CREATE TABLE IF NOT EXISTS metadata_faults(account TEXT NOT NULL, kind TEXT NOT NULL, remaining INTEGER NOT NULL, PRIMARY KEY(account,kind));
         CREATE TABLE IF NOT EXISTS typing_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT, account TEXT NOT NULL, receiver TEXT NOT NULL, status TEXT NOT NULL);
         INSERT OR IGNORE INTO groups(account,room,name,members) SELECT account,room,name,members FROM group_creations;")?;
         moments::create(&db)?;
         own_profile::create(&db)?;
-        contacts::openim::create(&db)?;
+        contacts::create(&db)?;
         favorites::create(&db)?;
         red_packets::init(&db)?;
         // Member and detail versions advance when another member changes a group.
@@ -354,11 +347,9 @@ impl Engine {
                     &username,
                 )?)?)
             }
-            Request::ContactRemarkImage { session, username } => {
-                check_session(&db, &session)?;
-                let image = contacts::notes::image(&db, &session.account, &username)?;
-                Ok(serde_json::to_value(image)?)
-            }
+            Request::ContactRemarkImage { session, username } => Ok(serde_json::to_value(
+                contacts::notes::image(&db, &session, &username)?,
+            )?),
             Request::Avatar { session, username } => {
                 check_session(&db, &session)?;
                 validate_destination(&db, &session.account, &username)?;

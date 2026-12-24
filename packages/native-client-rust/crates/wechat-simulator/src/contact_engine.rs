@@ -43,6 +43,30 @@ pub(super) fn settings(db: &Connection, account: &str, username: &str) -> Result
         .optional()?
         .unwrap_or_default())
 }
+
+/// The tables that hold contacts' settings, notes, labels and WeCom records.
+pub(super) fn create(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS contact_notifications(
+            account TEXT NOT NULL, username TEXT NOT NULL, muted INTEGER NOT NULL,
+            PRIMARY KEY(account,username));
+        CREATE TABLE IF NOT EXISTS contact_settings(
+            account TEXT NOT NULL, username TEXT NOT NULL, remark TEXT NOT NULL DEFAULT '',
+            privacy INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account,username));
+        CREATE TABLE IF NOT EXISTS contact_notes(
+            account TEXT NOT NULL, username TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '', image BLOB, upload_id TEXT, upload BLOB,
+            PRIMARY KEY(account,username));
+        CREATE TABLE IF NOT EXISTS contact_labels(
+            account TEXT NOT NULL, id INTEGER NOT NULL, name TEXT NOT NULL,
+            PRIMARY KEY(account,id));
+        CREATE TABLE IF NOT EXISTS contact_label_sets(
+            account TEXT NOT NULL, username TEXT NOT NULL, ids TEXT NOT NULL,
+            PRIMARY KEY(account,username));",
+    )?;
+    openim::create(db)
+}
+
 fn save(db: &Connection, account: &str, username: &str, remark: &str, privacy: u64) -> Result<()> {
     db.execute(
         "INSERT INTO contact_settings(account, username, remark, privacy) VALUES(?1,?2,?3,?4)
