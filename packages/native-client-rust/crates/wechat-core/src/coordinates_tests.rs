@@ -89,6 +89,7 @@ fn only_mainland_china_is_converted() {
         ("Zhuhai", (22.2206, 113.5496)),
         ("Gulangyu", (24.446, 118.065)),
         ("Zhoushan", (30.016, 122.106)),
+        ("Huangqi", (26.334, 119.882)),
     ] {
         let moved = metres(wgs84_to_wechat(point), point);
         assert!((50.0..1_000.0).contains(&moved), "{place}: {moved}");
@@ -98,6 +99,9 @@ fn only_mainland_china_is_converted() {
         ("Hong Kong airport", (22.308, 113.9185)),
         ("Macau", (22.1975, 113.5408)),
         ("Taipei", (25.033, 121.5654)),
+        ("Matsu", (26.156, 119.936)),
+        ("Dongyin", (26.367, 120.49)),
+        ("Wuqiu", (24.989, 119.452)),
         ("Kinmen", (24.434, 118.317)),
         ("Sinuiju", (40.1, 124.398)),
         ("Seoul", (37.5665, 126.978)),

@@ -24,17 +24,18 @@ function FavoriteLocationBody({ favorite }: { favorite: Favorite }) {
   const latitude = loc.latitude;
   const longitude = loc.longitude;
   const hasCoords = latitude != null && longitude != null;
-  const mapPoint =
-    loc.wechatLatitude != null && loc.wechatLongitude != null ? { wechatLatitude: loc.wechatLatitude, wechatLongitude: loc.wechatLongitude } : null;
+  const mapPlace = hasCoords
+    ? { latitude, longitude, wechatLatitude: loc.wechatLatitude ?? undefined, wechatLongitude: loc.wechatLongitude ?? undefined }
+    : null;
   const coords = hasCoords ? `${latitude}, ${longitude}` : "";
-  const mapTarget = mapPoint
+  const mapTarget = mapPlace
     ? googleMapsLocationTarget({
         name: loc.poiName ?? "",
         address: loc.label ?? "",
-        ...mapPoint,
+        ...mapPlace,
       })
     : null;
-  const pinTarget = mapPoint ? googleMapsCoordinateTarget(mapPoint) : null;
+  const pinTarget = mapPlace ? googleMapsCoordinateTarget(mapPlace) : null;
   const openTarget = mapTarget ?? pinTarget;
 
   return (

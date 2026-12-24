@@ -258,7 +258,7 @@ The token needs `send` scope.
 
 The coordinates are latitude, then longitude, in degrees. Give them in WGS-84, the system GPS and most tools use. Maps in mainland China use another one, GCJ-02, so a WGS-84 point there is converted before it is sent and the pin lands on the same spot. If you copied the numbers from WeChat, Tencent Maps or Amap, add `--coordinate-system gcj02` (`"coordinateSystem": "gcj02"`) to send them unchanged.
 
-Points in Hong Kong, Macau, Taiwan and the rest of the world are never changed. Within 1 or 2 km of the mainland border, a point can be taken for the wrong side, which moves it by a few hundred meters.
+Points in Hong Kong, Macau, Taiwan and the rest of the world are sent as you give them. A point within 1 or 2 km of the mainland border can be taken for the wrong side and end up a few hundred meters off. See [Locations](/how-it-works/message-types/#locations).
 
 The name isn't checked against a map. Without an address, the place name is shown on the address line too.
 

@@ -20,6 +20,9 @@ test("map links carry WeChat's own numbers", () => {
   assert.equal(pin.origin, "https://www.google.com");
   assert.equal(pin.searchParams.get("api"), "1");
   assert.equal(pin.searchParams.get("query"), "12.5, -45.25");
+  // An older daemon gives WeChat's numbers as the position.
+  const older = new URL(googleMapsCoordinateTarget({ latitude: 12.5, longitude: -45.25 }));
+  assert.equal(older.searchParams.get("query"), "12.5, -45.25");
   for (const [wechatLatitude, wechatLongitude] of [
     [NaN, 0],
     [0, Infinity],

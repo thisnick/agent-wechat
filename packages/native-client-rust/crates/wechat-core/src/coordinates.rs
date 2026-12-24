@@ -6,7 +6,7 @@
 //! the same numbers.
 //!
 //! The border comes from an outline of mainland China made of Natural Earth's
-//! 1:10m land shape and a strip of sea; `scripts/mainland-china-outline.py`
+//! 1:10m land shape and a strip of sea; `packages/native-client-rust/scripts/mainland-china-outline.py`
 //! builds it. It is right to 1 or 2 kilometres, so a point that close to a border can
 //! be taken for the wrong side. A stored pin just outside the border can also
 //! be the converted form of a point just inside, and is read as that one.
@@ -52,10 +52,16 @@ fn outline(ring: &[u8]) -> impl Iterator<Item = Point> + '_ {
     })
 }
 
+/// Whether a point is in the box around the outline. The box is wide enough to
+/// hold the GCJ-02 form of every point in the outline too.
+fn in_bounds((latitude, longitude): Point) -> bool {
+    let (south, north, west, east) = BOUNDS;
+    (south..=north).contains(&latitude) && (west..=east).contains(&longitude)
+}
+
 /// Whether a WGS-84 point is in mainland China or the sea next to it.
 fn in_mainland_china((latitude, longitude): Point) -> bool {
-    let (south, north, west, east) = BOUNDS;
-    if !(south..=north).contains(&latitude) || !(west..=east).contains(&longitude) {
+    if !in_bounds((latitude, longitude)) {
         return false;
     }
     let mut inside = false;
@@ -142,6 +148,9 @@ pub(crate) fn wgs84_to_wechat(point: Point) -> Point {
 /// The WGS-84 point WeChat's numbers stand for. Outside mainland China they are
 /// the same.
 pub(crate) fn wechat_to_wgs84(point: Point) -> Point {
+    if !in_bounds(point) {
+        return point;
+    }
     let original = unshifted(point);
     if in_mainland_china(original) {
         rounded(original)

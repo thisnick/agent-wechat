@@ -58,9 +58,11 @@ The apps show recognized WeChat face names, such as `[Lol]`, as emoji. Sending, 
 
 ## Locations
 
-The position of a static location pin is given in WGS-84, the system GPS uses. WeChat stores pins in mainland China in another system, GCJ-02, so those are converted when they are read. The stored message isn't changed, and `wechatLatitude` and `wechatLongitude` give its own numbers for use with WeChat, Tencent Maps or Amap. Forwarding, quoting and saving to Favorites use the stored numbers.
+The position of a static location pin, or of a location in Favorites, is given in WGS-84, the system GPS uses. WeChat stores places in mainland China in another system, GCJ-02, so those are converted when they are read. The stored message isn't changed, and `wechatLatitude` and `wechatLongitude` give its own numbers for use with WeChat, Tencent Maps or Amap. Forwarding, quoting and saving to Favorites use the stored numbers. The place of a Moments post isn't converted.
 
-The conversion happens on your computer; no map service is contacted. A pin within 1 or 2 km of the mainland border can be read a few hundred meters off. The place of a Moments post isn't converted.
+The conversion happens on your computer, and no map service is contacted. It applies inside an outline of mainland China that comes with the program: the Natural Earth land shape and about 20 km of sea next to it, without Hong Kong, Macau and Taiwan. How WeChat itself treats Hong Kong and Macau hasn't been tested.
+
+The outline is only right to 1 or 2 km, so near the border a position can be a few hundred meters off. The same goes for a pin up to about 700 meters outside the border: its numbers also fit a point just inside, and it is read as that one.
 
 ## Voice notes
 

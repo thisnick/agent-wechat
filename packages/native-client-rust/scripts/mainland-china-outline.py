@@ -23,10 +23,14 @@ import struct
 import sys
 from pathlib import Path
 
-from shapely.geometry import box, shape
+from shapely.geometry import Point, box, shape
 from shapely.ops import unary_union
 
 SEA_DEGREES = 0.2
+# Islands governed by Taiwan close to the mainland coast that the source leaves
+# out: Wuqiu, and the Matsu Islands (Nangan, Beigan, Juguang and Dongyin).
+ISLANDS = [(119.452, 24.989), (119.936, 26.156), (119.998, 26.224), (119.955, 25.965), (120.49, 26.367)]
+ISLAND_DEGREES = 0.05
 STEPS = 10
 SIMPLIFY_DEGREES = 0.002
 UNIT = 100_000
@@ -37,7 +41,8 @@ def outline(countries):
     shapes = {f["properties"]["ADM0_A3"]: shape(f["geometry"]).buffer(0) for f in countries["features"]}
     land = shapes.pop("CHN")
     near = land.buffer(0.8)
-    others = unary_union([s.intersection(near) for s in shapes.values() if s.intersects(box(70, 0, 140, 57))])
+    others = [s.intersection(near) for s in shapes.values() if s.intersects(box(70, 0, 140, 57))]
+    others = unary_union(others + [Point(island).buffer(ISLAND_DEGREES) for island in ISLANDS])
     area = land
     for step in range(1, STEPS + 1):
         reach = SEA_DEGREES * step / STEPS
