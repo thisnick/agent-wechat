@@ -281,8 +281,9 @@ export async function pinningAcceptance({ script, invoke, until, resize, key, ho
   });
   const row = (id) => `document.querySelector('[data-thread-id="${id}"]')`;
   const more = (id) => row(id) + `.querySelector('.thread-row-pin')`;
+  const settled = (id) => until(`return Boolean(${row(id)}.querySelector('.pin-spinner'))`, (v) => !v);
   const context = async (id) => {
-    await until(`return Boolean(${row(id)}.querySelector('.pin-spinner'))`, (v) => !v);
+    await settled(id);
     return script(`${row(id)}.querySelector('.chat-row').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));return true;`);
   };
   const click = (source) => script(`${source}.click(); return true`);
@@ -332,6 +333,9 @@ export async function pinningAcceptance({ script, invoke, until, resize, key, ho
     assert.equal(await script("return Boolean(document.querySelector('[role=menuitem]:focus'))"), true);
     await key("\uE007"); // Enter activates the focused menu item.
     await pinned("unopened");
+    // Optimistic preview renders .thread-pin-icon immediately while .thread-row-pin
+    // keeps .pin-spinner until the pin mutation and conversation refresh settle.
+    await settled("unopened");
     assert.deepEqual(await script("return [...document.querySelectorAll('[data-thread-id]')].map(x=>x.dataset.threadId)"), [
       "unopened",
       "open",
@@ -390,6 +394,7 @@ export async function pinningAcceptance({ script, invoke, until, resize, key, ho
     await until(`return ${row("unopened")}.querySelector('.thread-row-mute').getAttribute('aria-disabled')==='true'`, (v) => !v);
     await click(row("unopened") + ".querySelector('.thread-row-mute')");
     await until(`return ${row("unopened")}.querySelector('.thread-row-mute').getAttribute('aria-pressed')`, (v) => v === "false");
+    await until(`return ${row("unopened")}.querySelector('.thread-row-mute').getAttribute('aria-disabled')==='true'`, (v) => !v);
     assert.equal(await script(`return ${row("unopened")}.querySelector('.count').textContent`), "9");
     assert.deepEqual(histories, beforeHistories);
     assert.deepEqual(reads, beforeReads);
@@ -414,10 +419,12 @@ export async function pinningAcceptance({ script, invoke, until, resize, key, ho
     await until("return document.querySelector('[role=switch][aria-label=\"Pin chat\"]').disabled", (v) => !v);
     await click("document.querySelector('[role=switch][aria-label=\"Pin chat\"]')");
     await until("return document.querySelector('[role=switch][aria-label=\"Pin chat\"]')?.getAttribute('aria-checked')", (v) => v === "false");
+    await until("return document.querySelector('[role=switch][aria-label=\"Pin chat\"]').disabled", (v) => !v);
     await context("unopened");
     await menu();
     await click(pinItem());
     await until("return document.querySelectorAll('.pinned-heading').length", (n) => n === 0);
+    await settled("unopened");
     // A phone-originated event carries only an ID; the list must refetch its state/order.
     rows.find((x) => x.id === "room@chatroom").pinned = true;
     changed("room@chatroom");
@@ -469,14 +476,14 @@ export async function pinningAcceptance({ script, invoke, until, resize, key, ho
     assert.equal(pending.result.profileProjection, "pending");
     apply(pending);
     await pinned("unopened");
-    await until(`return Boolean(${row("unopened")}.querySelector('.pin-spinner'))`, (v) => v === false);
+    await settled("unopened");
     mode = "confirm";
     await context("unopened");
     await menu();
     await click(pinItem());
     await until("return document.querySelectorAll('.thread-pin-icon').length", (n) => n === 0);
     // Rejection retains state and permits a deliberate new attempt.
-    await until(`return Boolean(${row("unopened")}.querySelector('.pin-spinner'))`, (v) => !v);
+    await settled("unopened");
     mode = "reject";
     await context("unopened");
     await menu();
@@ -496,7 +503,7 @@ export async function pinningAcceptance({ script, invoke, until, resize, key, ho
     apply(lost);
     await click(row("unopened") + ".querySelector('.pin-feedback button')");
     await pinned("unopened");
-    await until(`return Boolean(${row("unopened")}.querySelector('.pin-spinner'))`, (v) => v === false);
+    await settled("unopened");
     assert.equal(puts.length, submissions);
     // Both direct actions have touch targets without requiring hover.
     await resize(420, 820);
@@ -527,11 +534,13 @@ export async function pinningAcceptance({ script, invoke, until, resize, key, ho
     await until(`return ${row("room@chatroom")}.querySelector('.thread-row-mute').getAttribute('aria-disabled')==='true'`, (v) => !v);
     await click(row("room@chatroom") + ".querySelector('.thread-row-mute')");
     await until(`return ${row("room@chatroom")}.querySelector('.thread-row-mute').getAttribute('aria-pressed')`, (v) => v === "false");
+    await until(`return ${row("room@chatroom")}.querySelector('.thread-row-mute').getAttribute('aria-disabled')==='true'`, (v) => !v);
     mode = "confirm";
     await context("room@chatroom");
     await menu();
     await click(pinItem());
     await pinned("room@chatroom");
+    await settled("room@chatroom");
     await context("filehelper");
     await menu();
     assert.equal(await script(`return ${pinItem()}.disabled`), true);
