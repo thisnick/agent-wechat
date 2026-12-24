@@ -393,6 +393,35 @@ async fn a_note_without_speech_is_an_answer() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_note_without_speech_is_asked_about_once_per_account() {
+    let (_dir, core, upstream, id) = fixture("peer", false);
+    *upstream.text.lock().unwrap() = "";
+    let (first, second) = tokio::join!(
+        core.transcribe_voice("one", &id),
+        core.transcribe_voice("one", &id)
+    );
+    assert_eq!(first.unwrap().status, TranscriptStatus::Failed);
+    assert_eq!(second.unwrap().status, TranscriptStatus::Failed);
+    assert_eq!(upstream.seen.lock().unwrap().len(), 1);
+    // The same ID with its fields in another order.
+    let source = crate::source_message_id(&id).unwrap();
+    let respelled = json!({"localId": source.local_id, "table": source.table,
+        "database": source.database});
+    let respelled = format!(
+        "msg_{}",
+        base64::Engine::encode(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+            serde_json::to_vec_pretty(&respelled).unwrap()
+        )
+    );
+    assert_ne!(respelled, id);
+    core.transcribe_voice("one", &respelled).await.unwrap();
+    assert_eq!(upstream.seen.lock().unwrap().len(), 1);
+    core.clear_ephemeral_account_caches("one");
+    assert!(core.silent_notes.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_attempt_the_daemon_or_the_session_ended_is_not_saved() {
     type End = fn(&Arc<Core>) -> Result<()>;
     let ends: [End; 3] = [
