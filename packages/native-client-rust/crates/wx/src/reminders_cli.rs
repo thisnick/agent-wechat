@@ -61,13 +61,16 @@ pub(crate) async fn run(r: &Remote, command: ReminderCommand) -> Result<Value> {
 }
 
 /// `add` sets another reminder each time, so when the daemon was reached but
-/// its answer wasn't, the command must not call another try safe.
+/// its answer wasn't, the command must not call another try safe. A server
+/// error without the daemon's own code comes from a proxy that gave up waiting.
 fn add_error(error: anyhow::Error) -> anyhow::Error {
     let unanswered = error
         .chain()
         .filter_map(|cause| cause.downcast_ref::<reqwest::Error>())
         .any(|cause| !cause.is_connect() && !cause.is_builder());
-    if !unanswered {
+    let described = crate::outcome::describe(&error);
+    let from_proxy = (described.exit, described.code.as_str()) == (3, "request_failed");
+    if !unanswered && !from_proxy {
         return error;
     }
     crate::outcome::failure_with_next(
@@ -94,6 +97,11 @@ mod tests {
         assert_eq!((described.exit, described.retryable), (8, false));
         assert_eq!(described.code, "reminder_uncertain");
         assert_eq!(described.next, ["wx messages reminders list"]);
+        // A proxy gave up on the daemon and answered with a page of its own.
+        let gave_up = reqwest::StatusCode::GATEWAY_TIMEOUT;
+        let proxied = crate::outcome::daemon_failure(gave_up, &Value::Null);
+        let described = crate::outcome::describe(&add_error(proxied));
+        assert_eq!((described.exit, described.retryable), (8, false));
         // Nothing listens, so nothing was sent.
         drop(listener);
         let refused = add_error(post().await.unwrap_err().into());

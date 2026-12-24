@@ -30,12 +30,16 @@ pub const FILE_UPLOAD_NOTICE_VARIANT: i32 = 131;
 pub(crate) const TEXT: i32 = 1;
 /// A music card (49/3).
 pub(crate) const MUSIC: i32 = 3;
+/// A shared favorite note (49/24).
+pub(crate) const FAVORITE_NOTE: i32 = 24;
 /// A Channels contact card (49/50).
 pub(crate) const CHANNELS_CARD: i32 = crate::contact_cards::CHANNELS_CARD_SUBTYPE;
 /// A Group Note (49/53).
 pub(crate) const GROUP_NOTE: i32 = crate::group_notes::SUBTYPE;
 /// A reply that quotes a message (49/57).
 pub(crate) const QUOTE_REPLY: i32 = 57;
+/// A shared Channels live stream (49/63).
+pub(crate) const CHANNELS_LIVE: i32 = 63;
 /// A group announcement (49/87).
 pub(crate) const GROUP_ANNOUNCEMENT: i32 = 87;
 /// Text with Markdown formatting (49/139).
@@ -45,23 +49,25 @@ pub(crate) const TRANSFER: i32 = 2000;
 
 /// The application messages the official Linux client offers a reminder for. A
 /// transfer ([`TRANSFER`]) is offered one too, but only when it was received.
-pub(crate) const REMINDABLE: [i32; 15] = [
+pub(crate) const REMINDABLE: [i32; 17] = [
     TEXT,
     MUSIC,
     LINK,
     FILE,
     STICKER,
     CHAT_HISTORY,
+    FAVORITE_NOTE,
     MINI_PROGRAM,
     MINI_PROGRAM_ALTERNATE,
     CHANNELS_CARD,
     CHANNELS_VIDEO,
     GROUP_NOTE,
     QUOTE_REPLY,
+    CHANNELS_LIVE,
     GROUP_ANNOUNCEMENT,
     FILE_VARIANT,
     MARKDOWN_TEXT,
 ];
 /// Subtypes the official client also offers a reminder for, but whose kind of
 /// message is not known here, so they have no name.
-pub(crate) const REMINDABLE_UNNAMED: [i32; 9] = [24, 63, 68, 88, 92, 93, 101, 104, 105];
+pub(crate) const REMINDABLE_UNNAMED: [i32; 7] = [68, 88, 92, 93, 101, 104, 105];

@@ -225,8 +225,9 @@ export class NativeSocialMethods extends NativeImageMethods {
   }
   /**
    * Set a reminder for a saved message, more than five minutes ahead. Only this account sees it. Each call
-   * sets another reminder, so after `reminder_uncertain` or a timeout call `messageReminders` before trying
-   * again. A message WeChat offers no reminder for fails with `reminder_message_unsupported`.
+   * sets another reminder, so after `reminder_uncertain`, a timeout, or a `request_failed` with a 5xx
+   * status (a proxy that gave up waiting) call `messageReminders` before trying again. A message WeChat
+   * offers no reminder for fails with `reminder_message_unsupported`.
    */
   addMessageReminder(accountId: string, input: MessageReminderRequest, signal?: AbortSignal): Promise<MessageReminder> {
     return this.request(`v1/accounts/${id(accountId)}/message-reminders`, {
