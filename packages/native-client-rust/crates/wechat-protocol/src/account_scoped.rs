@@ -486,6 +486,9 @@ impl AsyncAccountRequest {
         /// Tell the server a conversation was read.
         notify_read_session(request: &crate::SessionReadNotification) -> crate::SessionReadReply);
     scoped!(
+        /// Tell other devices of this account that a conversation was marked unread or read.
+        notify_session_mark(request: &crate::SessionMarkNotification) -> crate::SessionReadReply);
+    scoped!(
         /// Tell other devices of this account that Moments notices were read.
         notify_moment_notices_read(request: &crate::MomentNoticesReadNotification) -> crate::SessionReadReply);
     scoped!(
@@ -759,4 +762,10 @@ impl AsyncAccountRequest {
         /// Ask WeChat to authorize an http or https address for the signed-in account
         /// (`geta8key` family).
         resolve_web_a8key(request: &crate::webview_a8key::WebA8KeyRequest) -> crate::webview_a8key::WebA8KeyResponse);
+    scoped!(
+        /// Read a Mini Program's public information by AppID.
+        mini_program_info(app_id: &str) -> crate::miniprogram::MiniProgramInfo);
+    scoped!(
+        /// Ask where to download the whole package of a Mini Program's released version.
+        mini_program_package_link(app_id: &str, version: u32, md5: &str) -> crate::miniprogram::MiniProgramPackageLink);
 }

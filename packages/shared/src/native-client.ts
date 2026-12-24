@@ -14,6 +14,7 @@ import type {
   NativeTransferPage,
   TransferDirection,
   TransferActionResult,
+  ThreadUnreadMark,
   TextMentions,
 } from "./native.generated.js";
 const utf8Encoder = new TextEncoder();
@@ -443,18 +444,20 @@ export class NativeWeChatClient extends NativeProfileMethods {
       signal,
     );
   }
-  /** Save privacy, the remark, the labels, a star or a block against the inspected version. It sets values, so after an uncertain result, send it again. */
+  /** Save privacy, the remark, the private description, the labels, a star or a block against the inspected version. It sets values, so after an uncertain result, send it again. */
   updateContact(accountId: string, username: string, input: NativeContactUpdate, signal?: AbortSignal): Promise<NativeOperation> {
     const action =
       input.labelIds !== undefined
         ? "set_labels"
         : input.remark !== undefined
           ? "update_remark"
-          : input.starred !== undefined
-            ? "star"
-            : input.blocked !== undefined
-              ? "block"
-              : "update_privacy";
+          : input.description !== undefined
+            ? "update_description"
+            : input.starred !== undefined
+              ? "star"
+              : input.blocked !== undefined
+                ? "block"
+                : "update_privacy";
     return this.contactMutation(accountId, `contacts/${id(username)}`, "PATCH", input, null, action, signal);
   }
   /** Delete this account's local request history; no server rejection or cancellation. Repeating it is harmless. */
@@ -1098,6 +1101,11 @@ export class NativeWeChatClient extends NativeProfileMethods {
   markRead(accountId: string, threadId: string, expectedVersion: string): Promise<unknown> {
     if (typeof expectedVersion !== "string" || !expectedVersion || expectedVersion.length > 128) throw new Error("Read version is required");
     return this.request(`v1/accounts/${id(accountId)}/threads/${id(threadId)}/read-state`, { method: "POST", body: JSON.stringify({ expectedVersion }) });
+  }
+
+  /** Mark a chat unread here and on the account's other devices. Marking it read removes the mark. */
+  markUnread(accountId: string, threadId: string): Promise<ThreadUnreadMark> {
+    return this.request<ThreadUnreadMark>(`v1/accounts/${id(accountId)}/threads/${id(threadId)}/unread-mark`, { method: "PUT" });
   }
 
   events(accountId: string, after = "0", limit = 100): Promise<{ items: NativeEvent[]; nextCursor: string }> {

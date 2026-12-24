@@ -184,6 +184,9 @@ impl Core {
             let reader = reader.read(location, keys, options).map_err(reader_error)?;
             return Ok(std::sync::Arc::new(reader));
         }
+        #[cfg(test)]
+        self.profile_snapshot_opens
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(std::sync::Arc::new(
             ProfileReader::open(location, keys, options).map_err(reader_error)?,
         ))
@@ -216,13 +219,14 @@ impl Core {
     pub fn threads(&self, account: &str, q: &ListQuery) -> Result<Value> {
         let reader = self.profile_reader_owned(account)?;
         let page = reader.threads(q)?;
-        let ids: Vec<_> = page
-            .items
-            .iter()
-            .map(|thread| thread.username.clone())
-            .collect();
-        let versions = self.store.read_versions(account, &ids)?;
-        let mut items:Vec<_>=page.items.into_iter().map(|t|Ok(json!({"id":t.username,"peerId":t.username,"accountId":account,"kind":if t.username.ends_with("@chatroom") {"group"}else{"direct"},"displayName":t.label,"unreadCount":t.unread_count,"readStateVersion":Self::read_state_hash(&t.username,reader.generation(),versions.get(&t.username).map(String::as_str).unwrap_or("0"))?,"history":{"coverage":"partial","localCount":null},"version":reader.generation()}))).collect::<Result<Vec<_>>>()?;
+        let kind = |id: &str| {
+            if id.ends_with("@chatroom") {
+                "group"
+            } else {
+                "direct"
+            }
+        };
+        let mut items = self.thread_rows(account, &page.items, reader.generation(), kind)?;
         self.thread_summaries(
             account,
             &mut items,

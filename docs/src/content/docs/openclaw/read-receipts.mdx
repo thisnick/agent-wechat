@@ -13,7 +13,7 @@ Set `native.readPolicy` to choose when a chat is marked read:
 | `never` | Never. Chats stay unread on your phone. |
 | `on_model_dispatch` | Only after OpenClaw has started a model run for the message. Stricter than `on_inbound` (see below). |
 
-Marking a chat read covers the **whole chat**, up to the newest message. WeChat is told, so your phone and other devices clear the unread badge too.
+Marking a chat read covers the **whole chat**, up to the newest message. WeChat is told, so your phone and other devices clear the unread badge too. That includes a chat you [marked unread by hand](/use/read/#mark-a-chat-unread).
 
 ```json
 "native": {

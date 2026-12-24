@@ -206,6 +206,7 @@ pub(super) fn contact(db: &Connection, account: &str, username: &str) -> Result<
     fields.push(p::bytes(6, &p::buffer(b"")));
     fields.push(p::bytes(2, &p::bytes(1, name.as_bytes())));
     if !group && !is_self {
+        fields.extend(super::contacts::notes::fields(db, account, username)?);
         // Label IDs, once labels have been set for this contact (CGI 638).
         if let Some(ids) = super::contacts::labels::label_set(db, account, username)? {
             fields.push(p::bytes(61, ids.as_bytes()));

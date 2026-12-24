@@ -77,6 +77,10 @@ pub enum Service {
     UploadAvatar,
     /// Logged-in account's personal QR code (`getqrcode`).
     OwnQrCode,
+    /// Mini Program information and package addresses (`wxaattrsync`, `getwxacdndownloadurl`).
+    MiniProgram,
+    /// The result for one package, carried in an accepted `getwxacdndownloadurl` reply.
+    MiniProgramPackage,
 }
 
 impl Service {
@@ -118,6 +122,8 @@ impl Service {
             Self::OwnProfile => "Own profile service",
             Self::UploadAvatar => "Avatar upload service",
             Self::OwnQrCode => "Own QR code",
+            Self::MiniProgram => "Mini Program service",
+            Self::MiniProgramPackage => "Mini Program package",
         }
     }
 }
@@ -187,6 +193,7 @@ impl ServiceRejected {
                     | Service::OwnQrCode
                     | Service::GroupPins
                     | Service::GroupAdministration
+                    | Service::MiniProgram
             )
     }
 }
@@ -307,6 +314,7 @@ mod tests {
             Service::OwnQrCode,
             Service::GroupPins,
             Service::GroupAdministration,
+            Service::MiniProgram,
         ] {
             assert!(is_session_rejected(
                 &ServiceRejected::new(service, -13).into()
@@ -315,7 +323,12 @@ mod tests {
                 &ServiceRejected::new(service, -130).into()
             ));
         }
-        for service in [Service::CdnBootstrap, Service::Voice, Service::LoginPoll] {
+        for service in [
+            Service::CdnBootstrap,
+            Service::Voice,
+            Service::LoginPoll,
+            Service::MiniProgramPackage,
+        ] {
             assert!(!is_session_rejected(
                 &ServiceRejected::new(service, -13).into()
             ));

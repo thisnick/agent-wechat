@@ -5886,6 +5886,183 @@
           }
         ]
       },
+      "MiniProgram": {
+        "description": "A Mini Program's public information.",
+        "properties": {
+          "appId": {
+            "description": "Public AppID.",
+            "type": "string"
+          },
+          "description": {
+            "description": "The developer's description. May be empty.",
+            "type": "string"
+          },
+          "domains": {
+            "$ref": "#/components/schemas/MiniProgramDomains",
+            "description": "Addresses the program may connect to."
+          },
+          "iconUrl": {
+            "description": "Address of the icon. Omitted when the program has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Display name.",
+            "type": "string"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MiniProgramRelease"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The released version. Omitted when nothing is released."
+          },
+          "username": {
+            "description": "WeChat username, `gh_…@app`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "username",
+          "name",
+          "description",
+          "domains"
+        ],
+        "type": "object"
+      },
+      "MiniProgramDomains": {
+        "description": "Addresses a Mini Program may connect to, by use.",
+        "properties": {
+          "download": {
+            "description": "Downloads.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "request": {
+            "description": "HTTPS requests.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "upload": {
+            "description": "Uploads.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "webSocket": {
+            "description": "WebSocket connections.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "webView": {
+            "description": "Pages the program may show in a web view.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "request",
+          "webSocket",
+          "upload",
+          "download",
+          "webView"
+        ],
+        "type": "object"
+      },
+      "MiniProgramRelease": {
+        "description": "A Mini Program's released version.",
+        "properties": {
+          "label": {
+            "description": "The developer's own version text. Omitted when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "md5": {
+            "description": "MD5 of the whole package, in lowercase hex.",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "description": "Size of the whole package in bytes. Omitted when WeChat doesn't give it.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "subpackages": {
+            "description": "Parts the program loads on demand. The whole package contains them too.",
+            "items": {
+              "$ref": "#/components/schemas/MiniProgramSubpackage"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "WeChat's version number.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "md5",
+          "subpackages"
+        ],
+        "type": "object"
+      },
+      "MiniProgramSubpackage": {
+        "description": "One part of a Mini Program that is loaded on demand.",
+        "properties": {
+          "independent": {
+            "description": "Whether the part can run without the main part.",
+            "type": "boolean"
+          },
+          "md5": {
+            "description": "MD5 of the part's own package. Omitted when WeChat doesn't give it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "root": {
+            "description": "Root path inside the package.",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "description": "Size of the part's own package in bytes. Omitted when WeChat doesn't give it.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "root",
+          "independent"
+        ],
+        "type": "object"
+      },
       "Moment": {
         "description": "A Moments post.",
         "properties": {
@@ -8506,6 +8683,14 @@
               }
             ]
           },
+          "description": {
+            "default": null,
+            "description": "This account's private description of the contact. Null when not set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "displayName": {
             "description": "Name to show: the remark if set, else the nickname, else the username.",
             "type": [
@@ -8599,8 +8784,16 @@
               "null"
             ]
           },
+          "remarkImageRevision": {
+            "default": null,
+            "description": "Changes when the contact's private remark image does. Null when the\ncontact has none. `GET /contacts/{id}/remark-image` returns the image.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "remarkPending": {
-            "description": "True while the contact is being fetched from WeChat: after this account\nchanged the remark, or after an update the daemon couldn't read. Edits are\nstill accepted meanwhile.",
+            "description": "True while the contact is being fetched from WeChat: after this account\nchanged the remark, the private description or the remark image, or after an update the daemon couldn't read. Edits are\nstill accepted meanwhile.",
             "type": [
               "boolean",
               "null"
@@ -8651,6 +8844,8 @@
           "region",
           "signature",
           "source",
+          "description",
+          "remarkImageRevision",
           "addedAt"
         ],
         "type": "object"
@@ -9145,6 +9340,13 @@
               "null"
             ]
           },
+          "description": {
+            "description": "New private description, which only this account sees: a string sets it,\n`null` clears it, and omitting it keeps the current one. Outer\nwhitespace is removed, line breaks are kept, and the text can take 4,096\nbytes. Only for ordinary contacts.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "expectedVersion": {
             "description": "Version from the contact's `privacyVersion` on this account.",
             "type": "string"
@@ -9170,7 +9372,7 @@
                 "type": "null"
               }
             ],
-            "description": "Desired relationship settings; unrelated contact flags are preserved.\nSend one of `privacy`, `remark`, `labelIds`, `starred` and `blocked` in\none request."
+            "description": "Desired relationship settings; unrelated contact flags are preserved.\nSend one of `privacy`, `remark`, `description`, `labelIds`, `starred`\nand `blocked` in one request."
           },
           "remark": {
             "description": "New personal remark: a string sets it, `null` clears it, and omitting\nit keeps the current remark. Outer whitespace is removed. For a WeCom\ncontact, the operation finishes when contact sync brings the remark.",
@@ -10758,6 +10960,15 @@
               "null"
             ]
           },
+          "badgeCount": {
+            "default": null,
+            "description": "Number to show on the chat's unread badge, as the WeChat desktop client counts it:\n`unreadCount`, plus one when the chat is marked unread (or 1 when it was empty and has at\nmost one unread message). Null when `unreadCount` is null.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "classification": {
             "anyOf": [
               {
@@ -10805,6 +11016,14 @@
             ],
             "description": "Preview of the latest message. Omitted when local message data is unavailable, and null when\nthe chat has no messages."
           },
+          "markedUnread": {
+            "default": null,
+            "description": "True when the chat was marked unread by hand, here or on another device, and has not been\nread since. It doesn't change `unreadCount`. Null when the saved data does not say.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "muted": {
             "default": null,
             "description": "Saved notification preference: true when the chat is muted and false when it is not. Null\nmeans the profile cannot establish it.",
@@ -10845,6 +11064,8 @@
           "kind",
           "displayName",
           "unreadCount",
+          "markedUnread",
+          "badgeCount",
           "muted",
           "pinned",
           "folded",
@@ -13617,6 +13838,63 @@
         },
         "type": "object"
       },
+      "ThreadUnreadMark": {
+        "description": "Result of marking a chat unread.",
+        "properties": {
+          "markedUnread": {
+            "description": "True: the chat is marked unread in the profile.",
+            "type": "boolean"
+          },
+          "readStateVersion": {
+            "description": "The chat's new read-state version, to send when marking it read.",
+            "type": "string"
+          },
+          "remoteSync": {
+            "$ref": "#/components/schemas/ThreadUnreadSyncState",
+            "description": "Outcome of telling the account's other devices."
+          },
+          "serviceCode": {
+            "description": "WeChat's service code for the notification, or null when there was no reply.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "threadId": {
+            "description": "ID of the chat.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId",
+          "markedUnread",
+          "readStateVersion",
+          "remoteSync",
+          "serviceCode"
+        ],
+        "type": "object"
+      },
+      "ThreadUnreadSyncState": {
+        "description": "What happened to the notification that tells the account's other devices about an unread mark.",
+        "oneOf": [
+          {
+            "const": "accepted",
+            "description": "WeChat accepted the notification.",
+            "type": "string"
+          },
+          {
+            "const": "rejected",
+            "description": "WeChat rejected the notification with a nonzero service code (see `serviceCode`).",
+            "type": "string"
+          },
+          {
+            "const": "failed",
+            "description": "The notification could not be sent, its reply was lost, or the session had lapsed. The chat is still marked unread\nhere; repeating the request notifies the other devices again.",
+            "type": "string"
+          }
+        ]
+      },
       "TokenRequest": {
         "additionalProperties": false,
         "description": "Request to issue a scoped API token.",
@@ -16107,7 +16385,7 @@
             ]
           }
         ],
-        "summary": "Change relationship privacy, the remark or the labels against the inspected version. A WeCom contact takes only a remark. It sets values against `expectedVersion`, so it takes no Idempotency-Key.",
+        "summary": "Change relationship privacy, the remark, the private description or the labels against the inspected version. A WeCom contact takes no description, labels or privacy. It sets values against `expectedVersion`, so it takes no Idempotency-Key.",
         "tags": [
           "contacts"
         ],
@@ -16172,6 +16450,186 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/contacts/{id}/remark-image": {
+      "delete": {
+        "operationId": "removeContactRemarkImage",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Contact ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeContact"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Remove a contact's private remark image and return the contact. `remarkPending` is true until the contact is looked up again, which clears `remarkImageRevision`.",
+        "tags": [
+          "contacts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeContact"
+          }
+        ]
+      },
+      "get": {
+        "operationId": "contactRemarkImage",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Contact ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "media"
+            ]
+          }
+        ],
+        "summary": "Download a contact's private remark image from WeChat, or return 404 contact_remark_image_not_set when there is none. The ETag is the contact's `remarkImageRevision`.",
+        "tags": [
+          "contacts"
+        ]
+      },
+      "put": {
+        "operationId": "setContactRemarkImage",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Contact ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "image/*": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeContact"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Set or replace a contact's private remark image (JPEG, PNG, WebP or GIF, up to 10 MiB; sent as a metadata-free JPEG up to 1440px) and return the contact. `remarkPending` is true until the contact is looked up again, which saves the new `remarkImageRevision`.",
+        "tags": [
+          "contacts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeContact"
           }
         ]
       }
@@ -21376,6 +21834,138 @@
         ]
       }
     },
+    "/v1/accounts/{a}/mini-programs/{app}": {
+      "get": {
+        "operationId": "getMiniProgram",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Mini Program's public AppID: `wx` and 16 lowercase hex digits.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MiniProgram"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Look up a Mini Program by its public AppID: name, description, icon, released version and the addresses it may connect to. Asks WeChat each time and stores nothing. It does not open the program.",
+        "tags": [
+          "mini-programs"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MiniProgram"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/mini-programs/{app}/packages/{version}/{package}": {
+      "get": {
+        "operationId": "getMiniProgramPackage",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Mini Program's public AppID: `wx` and 16 lowercase hex digits.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The released version, from `release.version`.",
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Which package: `whole`, which has the main part and every subpackage.",
+            "in": "path",
+            "name": "package",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "media"
+            ]
+          }
+        ],
+        "summary": "Download a Mini Program's package (.wxapkg, up to 32 MiB) as WeChat delivers it. `version` must be the released version and `package` must be `whole`. The daemon checks the file against WeChat's MD5 and never runs it.",
+        "tags": [
+          "mini-programs"
+        ]
+      }
+    },
     "/v1/accounts/{a}/moment-notices": {
       "get": {
         "operationId": "listMomentNotices",
@@ -24821,6 +25411,65 @@
         ]
       }
     },
+    "/v1/accounts/{a}/threads/{thread}/unread-mark": {
+      "put": {
+        "operationId": "markThreadUnread",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Chat ID.",
+            "in": "path",
+            "name": "thread",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadUnreadMark"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read-state"
+            ]
+          }
+        ],
+        "summary": "Mark a chat unread here and on the account's other devices. Marking it read removes the mark. Takes no idempotency key: repeating it leaves the same state.",
+        "tags": [
+          "threads"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/ThreadUnreadMark"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/transfers": {
       "get": {
         "operationId": "pendingTransfers",
@@ -25332,6 +25981,10 @@
     {
       "description": "Saved messages, sending and recall.",
       "name": "messages"
+    },
+    {
+      "description": "A Mini Program's public information and its package.",
+      "name": "mini-programs"
     },
     {
       "description": "Moments: the feed, albums, posts, their photos and videos, notices, likes and comments.",

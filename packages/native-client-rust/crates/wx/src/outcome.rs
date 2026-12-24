@@ -118,6 +118,7 @@ pub fn daemon_failure(status: reqwest::StatusCode, body: &Value) -> anyhow::Erro
         valid_upstream_status(parsed.as_ref().and_then(|err| err.upstream_status.as_ref()));
     let exit = daemon_failure_exit(status.as_u16(), &code);
     let message = match (&reason, upstream_status) {
+        _ if code == "article_blocked" => "WeChat blocked this page".into(),
         (Some(reason), Some(upstream)) => {
             format!("daemon request failed ({status}): {code} ({reason}, upstream HTTP {upstream})")
         }
@@ -245,7 +246,8 @@ pub fn describe(error: &anyhow::Error) -> ClassifiedError {
 
 /// The exit status of a daemon error response. A change whose outcome is
 /// unknown exits like a `needs_review` result (8) and one the server refused
-/// like a failed result (9); neither is retryable, since only exit 3 is.
+/// like a failed result (9), as does a page WeChat blocked. None of them is
+/// retryable, since only exit 3 is.
 pub fn daemon_failure_exit(status: u16, code: &str) -> i32 {
     match code {
         _ if status == 401 || status == 403 => 4,
@@ -255,7 +257,7 @@ pub fn daemon_failure_exit(status: u16, code: &str) -> i32 {
         | "saved_device_unavailable"
         | "upstream_unavailable" => 5,
         "favorite_change_uncertain" => 8,
-        "favorite_change_rejected" => 9,
+        "favorite_change_rejected" | "article_blocked" => 9,
         _ if (400..500).contains(&status) => 9,
         _ => 3,
     }
@@ -333,6 +335,7 @@ mod tests {
         for (code, exit) in [
             ("favorite_change_uncertain", 8),
             ("favorite_change_rejected", 9),
+            ("article_blocked", 9),
         ] {
             assert_eq!(daemon_failure_exit(502, code), exit);
             let described = describe(&failure(exit, code, "daemon request failed"));
@@ -342,6 +345,18 @@ mod tests {
         assert_eq!(daemon_failure_exit(404, "favorite_not_found"), 9);
         assert_eq!(daemon_failure_exit(409, "auth_required"), 5);
         assert_eq!(daemon_failure_exit(403, "forbidden"), 4);
+    }
+    #[test]
+    fn a_blocked_page_is_named_in_plain_words() {
+        let error = daemon_failure(
+            reqwest::StatusCode::BAD_GATEWAY,
+            &json!({"error": {"code": "article_blocked"}}),
+        );
+        let described = describe(&error);
+        assert_eq!(described.message, "WeChat blocked this page");
+        assert_eq!(described.code, "article_blocked");
+        assert_eq!(described.exit, 9);
+        assert!(!described.retryable);
     }
     #[test]
     fn access_and_endpoint_errors_are_separate() {

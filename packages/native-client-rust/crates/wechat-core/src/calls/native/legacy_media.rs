@@ -98,7 +98,7 @@ pub(super) fn run_legacy_voice_media(
     runtime
         .block_on(sink.connected())
         .map_err(|_| anyhow::anyhow!("Call owner unavailable"))?;
-    let cipher = LegacyRelayCipher::new(
+    let mut cipher = LegacyRelayCipher::new(
         chacha_key,
         room_key,
         u64::from(room_id),
@@ -106,6 +106,7 @@ pub(super) fn run_legacy_voice_media(
         0,
         envelope,
     )?;
+    cipher.set_allow_sequence_wrap(true);
     let mut loop_state = LegacyVoiceLoop::new(
         worker,
         sink,
