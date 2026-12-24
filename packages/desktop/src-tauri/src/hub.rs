@@ -665,31 +665,7 @@ mod tests {
                     return candidate;
                 }
             }
-            let defaults = Config::default();
-            let mut skipped = Vec::new();
-            for _ in 0..1024 {
-                let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)) else {
-                    break;
-                };
-                let port = listener.local_addr().unwrap().port();
-                if port < 1024
-                    || port == defaults.local_port
-                    || port == defaults.network_port
-                    || !self.used.insert(port)
-                {
-                    // Keep rejected listeners bound until the loop ends so an
-                    // OS that recycles freshly closed ephemeral ports (such as
-                    // Windows) cannot hand the same port straight back.
-                    skipped.push(listener);
-                    continue;
-                }
-                drop(listener);
-                if TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).is_err() {
-                    continue;
-                }
-                return port;
-            }
-            panic!("unable to reserve an unused test port");
+            panic!("no free test port left in {TEST_PORT_START}..{TEST_PORT_END}");
         }
     }
 
