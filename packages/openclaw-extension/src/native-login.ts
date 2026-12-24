@@ -5,7 +5,8 @@ import type { OpenClawPluginApi, OpenClawPluginToolContext } from "openclaw/plug
 import type { NativeOperation, NativeWeChatClient } from "@agent-wechat/shared";
 import { ensureNativeHost } from "./native-host.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
-import { resolveWeChatAccount, type ResolvedWeChatAccount } from "./types.ts";
+import type { ResolvedWeChatAccount } from "./types.ts";
+import { resolveWeChatToolAccount } from "./account-routing.ts";
 type LoginAccess = { host?: typeof ensureNativeHost; signal?: AbortSignal; assertCurrent?: () => void };
 type LoginResult = { connected: boolean; state: string; operationId?: string; qrDataUrl?: string; message: string };
 const operations = new Map<string, { client: NativeWeChatClient; accountId: string; configurationKey: string; operation: NativeOperation }>();
@@ -138,7 +139,7 @@ export function createNativeLoginTool(
           if (!dependencies.context) return;
           const context = dependencies.context;
           const config = context.getRuntimeConfig?.() ?? context.runtimeConfig ?? context.config;
-          const current = config && resolveWeChatAccount(config as Record<string, unknown>);
+          const current = resolveWeChatToolAccount(config, context);
           if (!current?.enabled || !current.native || nativeConfigurationKey(current.native) !== configurationKey)
             throw Error("Native login configuration changed; invoke the tool again");
         },
@@ -181,7 +182,7 @@ export function registerNativeLoginTool(api: OpenClawPluginApi): void {
       contextVersion: 2,
       create: (context) => {
         const config = context.getRuntimeConfig?.() ?? context.runtimeConfig ?? context.config;
-        const account = config && resolveWeChatAccount(config as Record<string, unknown>);
+        const account = resolveWeChatToolAccount(config, context);
         return account?.enabled && account.native ? [createNativeLoginTool(account, { context })] : [];
       },
     },
