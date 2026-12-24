@@ -254,7 +254,7 @@ async fn stop_owned_locked(
 
 fn check_daemon_listen_free(listen: std::net::SocketAddr, log: &Path) -> Result<()> {
     let listener = wechat_platform::bind_tcp_exclusive(listen).map_err(|e| {
-        let context = if crate::service::is_port_unavailable_io(&e) {
+        let context = if wechat_platform::is_port_unavailable(&e) {
             #[cfg(windows)]
             {
                 "daemon listener is occupied or reserved by Windows; no owner was adopted or stopped"

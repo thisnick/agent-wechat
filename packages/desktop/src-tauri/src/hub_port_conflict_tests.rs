@@ -3,22 +3,20 @@ use crate::{
     hub,
 };
 use rand::RngCore;
-use serde_json::json;
+use serde_json::{json, Value};
 #[cfg(any(windows, target_os = "linux"))]
-use serde_json::Value;
+use std::net::TcpListener;
 use std::{
     collections::HashSet,
-    net::{Ipv4Addr, TcpListener},
-    path::PathBuf,
-    sync::{atomic::AtomicU32, Mutex, OnceLock},
-    time::Duration,
-};
-#[cfg(any(windows, target_os = "linux"))]
-use std::{
-    path::Path,
+    io::{Read, Write},
+    net::{Ipv4Addr, TcpStream},
+    path::{Path, PathBuf},
     process::{Command as StdCommand, ExitStatus, Stdio},
-    sync::atomic::Ordering,
-    time::Instant,
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        Mutex, OnceLock,
+    },
+    time::{Duration, Instant},
 };
 #[cfg(any(windows, target_os = "linux"))]
 use tokio::{
@@ -226,6 +224,251 @@ async fn hub_serve_stop_and_immediate_restart_reuses_ports_after_traffic() {
         .expect("final hub::stop must succeed");
 }
 
+/// Opens a raw HTTP/1.1 keep-alive connection, completes `GET /v1/status`,
+/// verifies `200 OK`, and returns the socket open without closing or reading
+/// again (simulating a client that never closes its side when the hub stops).
+fn open_keep_alive_http_status(port: u16, token: &str) -> TcpStream {
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+        .unwrap_or_else(|e| panic!("connect to 127.0.0.1:{port} failed: {e}"));
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        stream,
+        "GET /v1/status HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+         Authorization: Bearer {token}\r\nConnection: keep-alive\r\n\r\n"
+    )
+    .unwrap();
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 1024];
+    let header_end = loop {
+        let n = stream.read(&mut chunk).expect("read HTTP status headers");
+        assert!(n > 0, "unexpected EOF while reading HTTP status headers");
+        raw.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+    };
+    let headers = String::from_utf8_lossy(&raw[..header_end]);
+    assert!(
+        headers.starts_with("HTTP/1.1 200 OK\r\n"),
+        "expected HTTP 200 OK, got: {headers}"
+    );
+    let content_length: usize = headers
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse().ok())
+                .flatten()
+        })
+        .expect("missing Content-Length header");
+    while raw.len() < header_end + content_length {
+        let n = stream.read(&mut chunk).expect("read HTTP status body");
+        assert!(n > 0, "unexpected EOF while reading HTTP status body");
+        raw.extend_from_slice(&chunk[..n]);
+    }
+    stream
+}
+
+/// Stopping the hub and immediately restarting on the exact same ports must
+/// succeed even when a client holds its connection open and never closes its
+/// side (which otherwise leaves a Windows socket in `FIN_WAIT_2` blocking
+/// `SO_EXCLUSIVEADDRUSE`).
+#[tokio::test]
+#[ignore = "requires the freshly built wx executable through WX_BINARY"]
+async fn hub_serve_stop_and_immediate_restart_with_lingering_client() {
+    let binary = wx_binary();
+    let binaries = binary
+        .parent()
+        .expect("WX_BINARY must live inside a parent directory");
+    let local_port = reserve_port();
+    let net_port = reserve_port();
+    let root = wechat_platform::private_tempdir("hub-lingering-restart-").unwrap();
+    let data = root.path().join("hub");
+    let config = Config {
+        local_port,
+        network_port: net_port,
+        network_enabled: true,
+        ..Config::default()
+    };
+    let key = hub::fresh_key();
+    let mut running = hub::start(&config, &data, binaries, key.clone(), &AtomicU32::new(0))
+        .await
+        .expect("initial hub::start on free ports must succeed");
+
+    let local_conn = hub::local_connection(&config);
+    let cert_pem = std::fs::read_to_string(data.join("network/certificate.pem")).unwrap();
+    let net_conn = Connection {
+        id: "net".into(),
+        name: "net".into(),
+        endpoint: format!("https://127.0.0.1:{net_port}"),
+        local: false,
+        server_id: None,
+        certificate: Some(cert_pem),
+    };
+    let first_server_id = running.identity["serverId"].as_str().unwrap().to_owned();
+    let first_generation = running.identity["ownershipGeneration"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Hold both an active HTTP/1.1 keep-alive connection on local_port and an
+    // unclosed peer connection on net_port without ever closing either side.
+    let lingering_local = open_keep_alive_http_status(local_port, key.as_str());
+    let lingering_net = TcpStream::connect((Ipv4Addr::LOCALHOST, net_port))
+        .expect("connect lingering client to network port");
+
+    hub::stop(&mut running)
+        .await
+        .expect("hub::stop must complete promptly with lingering clients");
+
+    let mut restarted = hub::start(&config, &data, binaries, key.clone(), &AtomicU32::new(0))
+        .await
+        .unwrap_or_else(|err| {
+            panic!(
+                "immediate hub restart on ports {local_port}/{net_port} failed while old \
+                 clients held their connections open: {err:#}"
+            )
+        });
+
+    let local_after = hub::identity(&local_conn, key.as_str())
+        .await
+        .expect("restarted local HTTP listener must answer /v1/status");
+    let net_after = hub::identity(&net_conn, key.as_str())
+        .await
+        .expect("restarted network HTTPS listener must answer /v1/status");
+    assert_eq!(
+        local_after["serverId"].as_str(),
+        Some(first_server_id.as_str())
+    );
+    assert_eq!(
+        net_after["serverId"].as_str(),
+        Some(first_server_id.as_str())
+    );
+    assert_ne!(
+        local_after["ownershipGeneration"].as_str(),
+        Some(first_generation.as_str())
+    );
+
+    drop(lingering_local);
+    drop(lingering_net);
+    hub::stop(&mut restarted)
+        .await
+        .expect("final hub::stop must succeed");
+}
+
+/// `wx daemon restart` must succeed immediately on the exact same ports even
+/// when clients hold connections open to the old daemon and never close them.
+#[tokio::test]
+#[ignore = "requires the freshly built wx executable through WX_BINARY"]
+async fn wx_daemon_restart_reuses_ports_with_lingering_client() {
+    let binary = wx_binary();
+    let local_port = reserve_port();
+    let net_port = reserve_port();
+    let root = wechat_platform::private_tempdir("wx-daemon-lingering-restart-").unwrap();
+    let data = root.path().join("daemon");
+    wechat_platform::private_dir(&data).unwrap();
+    let (cert, key_path) = hub::tls_files(&data).unwrap();
+    let mut guard = DaemonGuard::new(&binary, root.path(), &data, local_port);
+
+    let start = run_wx_daemon_bounded(
+        &binary,
+        root.path(),
+        &data,
+        local_port,
+        Some((net_port, &cert, &key_path)),
+        &["daemon", "start"],
+        Duration::from_secs(35),
+    );
+    assert!(
+        !start.timed_out && start.status.is_some_and(|s| s.success()),
+        "initial wx daemon start failed (timed_out={}, status={:?}): stdout={} stderr={}",
+        start.timed_out,
+        start.status,
+        start.stdout,
+        start.stderr
+    );
+    let initial: Value = serde_json::from_str(&start.stdout)
+        .unwrap_or_else(|e| panic!("invalid initial daemon JSON ({e}): {}", start.stdout));
+    let first_server_id = initial["serverId"].as_str().unwrap().to_owned();
+    let first_generation = initial["ownershipGeneration"].as_str().unwrap().to_owned();
+    let token = std::fs::read_to_string(data.join("api-token")).expect("read api-token");
+    let token = token.trim();
+
+    let lingering_local = open_keep_alive_http_status(local_port, token);
+    let lingering_net = TcpStream::connect((Ipv4Addr::LOCALHOST, net_port))
+        .expect("connect lingering client to daemon network port");
+
+    let restart = run_wx_daemon_bounded(
+        &binary,
+        root.path(),
+        &data,
+        local_port,
+        Some((net_port, &cert, &key_path)),
+        &["daemon", "restart", "--timeout", "15"],
+        Duration::from_secs(60),
+    );
+    assert!(
+        !restart.timed_out && restart.status.is_some_and(|s| s.success()),
+        "wx daemon restart failed while clients held connections open \
+         (timed_out={}, status={:?}): stdout={} stderr={}",
+        restart.timed_out,
+        restart.status,
+        restart.stdout,
+        restart.stderr
+    );
+    let restarted: Value = serde_json::from_str(&restart.stdout)
+        .unwrap_or_else(|e| panic!("invalid restarted daemon JSON ({e}): {}", restart.stdout));
+    assert_eq!(restarted["state"].as_str(), Some("ready"));
+    assert_eq!(
+        restarted["serverId"].as_str(),
+        Some(first_server_id.as_str())
+    );
+    assert_ne!(
+        restarted["ownershipGeneration"].as_str(),
+        Some(first_generation.as_str())
+    );
+
+    let local_conn = Connection {
+        id: "local".into(),
+        name: "local".into(),
+        endpoint: format!("http://127.0.0.1:{local_port}"),
+        local: true,
+        server_id: None,
+        certificate: None,
+    };
+    let cert_pem = std::fs::read_to_string(&cert).unwrap();
+    let net_conn = Connection {
+        id: "net".into(),
+        name: "net".into(),
+        endpoint: format!("https://127.0.0.1:{net_port}"),
+        local: false,
+        server_id: None,
+        certificate: Some(cert_pem),
+    };
+    let local_after = hub::identity(&local_conn, token)
+        .await
+        .expect("restarted daemon local HTTP must answer /v1/status");
+    let net_after = hub::identity(&net_conn, token)
+        .await
+        .expect("restarted daemon network HTTPS must answer /v1/status");
+    assert_eq!(
+        local_after["ownershipGeneration"].as_str(),
+        restarted["ownershipGeneration"].as_str()
+    );
+    assert_eq!(
+        net_after["ownershipGeneration"].as_str(),
+        restarted["ownershipGeneration"].as_str()
+    );
+
+    drop(lingering_local);
+    drop(lingering_net);
+    if let Some(note) = guard.stop_now() {
+        panic!("final daemon cleanup failed: {note}");
+    }
+}
+
 // The cross-address conflict tests below cover Windows (the target bug) and
 // Linux (which already rejects 0.0.0.0:P + 127.0.0.1:P co-binds); macOS keeps
 // standard BSD SO_REUSEADDR semantics unchanged.
@@ -338,7 +581,6 @@ enum ServeOutcome {
     Exited { status: ExitStatus, stderr: String },
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 const AGENT_ENV_VARS: &[&str] = &[
     "AGENT_WECHAT_TOKEN",
     "AGENT_WECHAT_TOKEN_FILE",
@@ -357,7 +599,6 @@ fn strip_agent_env(command: &mut Command) {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 fn strip_agent_env_std(command: &mut StdCommand) {
     for variable in AGENT_ENV_VARS {
         command.env_remove(variable);
@@ -495,7 +736,6 @@ async fn spawn_wx_serve(
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 struct DaemonRun {
     status: Option<ExitStatus>,
     timed_out: bool,
@@ -503,7 +743,6 @@ struct DaemonRun {
     stderr: String,
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 fn wait_child_bounded(child: &mut std::process::Child, timeout: Duration) -> Option<ExitStatus> {
     let deadline = Instant::now() + timeout;
     loop {
@@ -523,7 +762,6 @@ fn wait_child_bounded(child: &mut std::process::Child, timeout: Duration) -> Opt
 /// pipes) and a bounded wait. A detached `wx serve` grandchild on Windows can
 /// inherit pipe handles from `Command::output()` and block EOF indefinitely;
 /// file redirection plus `try_wait()` ensures this helper can never hang.
-#[cfg(any(windows, target_os = "linux"))]
 fn run_wx_daemon_bounded(
     binary: &Path,
     root: &Path,
@@ -600,7 +838,6 @@ fn run_wx_daemon_bounded(
 
 /// Last-resort cleanup if a test-started daemon ignored `wx daemon stop`:
 /// verifies both creation timestamp and canonical executable before signalling.
-#[cfg(any(windows, target_os = "linux"))]
 fn force_stop_recorded_daemon(binary: &Path, record_path: &Path) {
     let Ok(bytes) = std::fs::read(record_path) else {
         return;
@@ -635,7 +872,7 @@ fn force_stop_recorded_daemon(binary: &Path, record_path: &Path) {
             let _ = wait_child_bounded(&mut killer, Duration::from_secs(5));
         }
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         unsafe {
             libc::kill(pid as i32, libc::SIGKILL);
@@ -649,7 +886,6 @@ fn force_stop_recorded_daemon(binary: &Path, record_path: &Path) {
 
 /// Ensures any daemon started under `data` is stopped cleanly (and force-killed
 /// as a last resort) even if a test assertion panics.
-#[cfg(any(windows, target_os = "linux"))]
 struct DaemonGuard<'a> {
     binary: &'a Path,
     root: &'a Path,
@@ -658,7 +894,6 @@ struct DaemonGuard<'a> {
     cleaned: bool,
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 impl<'a> DaemonGuard<'a> {
     fn new(binary: &'a Path, root: &'a Path, data: &'a Path, local_port: u16) -> Self {
         Self {
@@ -696,7 +931,6 @@ impl<'a> DaemonGuard<'a> {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 impl Drop for DaemonGuard<'_> {
     fn drop(&mut self) {
         if !self.cleaned {

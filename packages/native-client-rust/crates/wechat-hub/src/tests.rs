@@ -18,7 +18,7 @@ async fn get(hub: &Hub, path: &str, token: Option<&str>) -> reqwest::Response {
 }
 
 /// A throwaway self-signed certificate for 127.0.0.1 and its PKCS#8 key, as PEM.
-fn self_signed() -> (Vec<u8>, Vec<u8>) {
+pub(crate) fn self_signed() -> (Vec<u8>, Vec<u8>) {
     use openssl::{
         asn1::Asn1Time, bn::BigNum, ec::EcGroup, ec::EcKey, hash::MessageDigest, nid::Nid,
         pkey::PKey, x509::extension::SubjectAlternativeName, x509::X509NameBuilder, x509::X509,
@@ -328,20 +328,9 @@ async fn ephemeral_local_port_binds_without_colliding_with_network_listener() {
 #[tokio::test(flavor = "multi_thread")]
 async fn local_and_network_listeners_reject_cross_address_conflicts() {
     fn is_port_conflict(err: &anyhow::Error) -> bool {
-        let Some(io_err) = err
-            .chain()
+        err.chain()
             .find_map(|cause| cause.downcast_ref::<std::io::Error>())
-        else {
-            return false;
-        };
-        #[cfg(windows)]
-        {
-            matches!(io_err.raw_os_error(), Some(10048 | 10013))
-        }
-        #[cfg(target_os = "linux")]
-        {
-            io_err.kind() == std::io::ErrorKind::AddrInUse
-        }
+            .is_some_and(wechat_platform::is_port_unavailable)
     }
 
     // Wildcard held -> local loopback start must fail with a port-conflict OS error.
@@ -371,4 +360,133 @@ async fn local_and_network_listeners_reject_cross_address_conflicts() {
     .expect("hub start must fail when 127.0.0.1:net_port is held");
     drop(occupied_loop);
     assert!(is_port_conflict(&err_b), "unexpected error: {err_b:#}");
+}
+
+fn read_http_ok_keep_alive(stream: &mut impl std::io::Read) {
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 1024];
+    let header_end = loop {
+        let n = stream.read(&mut chunk).expect("read HTTP status headers");
+        assert!(n > 0, "unexpected EOF while reading HTTP response headers");
+        raw.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+    };
+    let headers = String::from_utf8_lossy(&raw[..header_end]);
+    assert!(
+        headers.starts_with("HTTP/1.1 200 OK\r\n"),
+        "expected HTTP 200 OK, got: {headers}"
+    );
+    let content_length: usize = headers
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse().ok())
+                .flatten()
+        })
+        .expect("missing Content-Length header");
+    while raw.len() < header_end + content_length {
+        let n = stream.read(&mut chunk).expect("read HTTP status body");
+        assert!(n > 0, "unexpected EOF while reading HTTP response body");
+        raw.extend_from_slice(&chunk[..n]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restart_reuses_ports_while_clients_hold_connections_open() {
+    use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
+    use std::io::Write;
+
+    let data = tempfile::tempdir().unwrap();
+    let folder = data.path().join("hub");
+    let local_probe = wechat_platform::bind_tcp_exclusive((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
+    let local_port = local_probe.local_addr().unwrap().port();
+    let net_probe = wechat_platform::bind_tcp_exclusive((Ipv4Addr::UNSPECIFIED, 0).into()).unwrap();
+    let net_port = net_probe.local_addr().unwrap().port();
+    drop(net_probe);
+    drop(local_probe);
+    assert_ne!(local_port, net_port);
+
+    let (certificate, key) = self_signed();
+    let first = start(
+        Options::new(&folder)
+            .listen((Ipv4Addr::LOCALHOST, local_port).into())
+            .token(TOKEN)
+            .network_listener(
+                (Ipv4Addr::UNSPECIFIED, net_port).into(),
+                certificate.clone(),
+                key.clone(),
+            ),
+    )
+    .await
+    .unwrap();
+
+    // Open both an HTTP keep-alive socket on local and a TLS keep-alive socket on
+    // network, finish a real request on each, and hold both open without closing.
+    let mut local_client = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, local_port)).unwrap();
+    local_client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        local_client,
+        "GET /v1/status HTTP/1.1\r\nHost: 127.0.0.1:{local_port}\r\n\
+         Authorization: Bearer {TOKEN}\r\nConnection: keep-alive\r\n\r\n"
+    )
+    .unwrap();
+    read_http_ok_keep_alive(&mut local_client);
+
+    let mut ssl_builder = SslConnector::builder(SslMethod::tls()).unwrap();
+    ssl_builder.set_verify(SslVerifyMode::NONE);
+    let connector = ssl_builder.build();
+    let net_tcp = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, net_port)).unwrap();
+    net_tcp
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut tls_client = connector.connect("127.0.0.1", net_tcp).unwrap();
+    write!(
+        tls_client,
+        "GET /v1/status HTTP/1.1\r\nHost: 127.0.0.1:{net_port}\r\n\
+         Authorization: Bearer {TOKEN}\r\nConnection: keep-alive\r\n\r\n"
+    )
+    .unwrap();
+    read_http_ok_keep_alive(&mut tls_client);
+
+    // Stop the hub and immediately restart on the exact same ports while both
+    // client sockets remain held open and never send FIN.
+    tokio::time::timeout(Duration::from_secs(15), first.shutdown())
+        .await
+        .expect("hub shutdown must complete promptly with lingering clients")
+        .unwrap();
+
+    let second = start(
+        Options::new(&folder)
+            .listen((Ipv4Addr::LOCALHOST, local_port).into())
+            .token(TOKEN)
+            .network_listener((Ipv4Addr::UNSPECIFIED, net_port).into(), certificate, key),
+    )
+    .await
+    .unwrap_or_else(|err| {
+        panic!(
+            "immediate hub restart on {local_port}/{net_port} failed while old clients \
+             held their sockets open: {err:#}"
+        )
+    });
+
+    assert_eq!(get(&second, "/health", None).await.status(), StatusCode::OK);
+    let https_client = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .unwrap();
+    let https_health = https_client
+        .get(format!("https://127.0.0.1:{net_port}/health"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(https_health.status(), StatusCode::OK);
+
+    drop(local_client);
+    drop(tls_client);
+    second.shutdown().await.unwrap();
 }

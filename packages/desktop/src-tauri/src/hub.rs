@@ -487,13 +487,6 @@ impl std::error::Error for LocalPortUnavailable {
     }
 }
 
-fn is_port_unavailable_io(error: &std::io::Error) -> bool {
-    error.kind() == std::io::ErrorKind::AddrInUse
-        || (cfg!(windows)
-            && (error.kind() == std::io::ErrorKind::PermissionDenied
-                || error.raw_os_error() == Some(10013)))
-}
-
 /// Returns `true` when `hub::start` rejected the local port as occupied or
 /// (on Windows) reserved by the system.
 pub fn is_local_port_unavailable(error: &anyhow::Error) -> bool {
@@ -539,7 +532,7 @@ where
             (std::net::Ipv4Addr::LOCALHOST, config.local_port).into(),
         )
         .map_err(|source| {
-            if is_port_unavailable_io(&source) {
+            if wechat_platform::is_port_unavailable(&source) {
                 anyhow::Error::new(LocalPortUnavailable { source })
             } else {
                 anyhow::Error::new(source)

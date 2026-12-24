@@ -642,17 +642,6 @@ pub fn check_owner_lock_free(data_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Returns `true` when `error` reports that a TCP bind port is already in use,
-/// or on Windows when Winsock reports `WSAEACCES` (`10013` / `PermissionDenied`),
-/// which Windows returns for both `SO_EXCLUSIVEADDRUSE` conflicts and excluded
-/// or reserved port ranges.
-pub(crate) fn is_port_unavailable_io(error: &std::io::Error) -> bool {
-    error.kind() == std::io::ErrorKind::AddrInUse
-        || (cfg!(windows)
-            && (error.kind() == std::io::ErrorKind::PermissionDenied
-                || error.raw_os_error() == Some(10013)))
-}
-
 fn port_check_error(
     error: std::io::Error,
     label: &str,
@@ -660,7 +649,7 @@ fn port_check_error(
     unix_detail: &str,
     windows_detail: &str,
 ) -> anyhow::Error {
-    if is_port_unavailable_io(&error) {
+    if wechat_platform::is_port_unavailable(&error) {
         #[cfg(windows)]
         let message = format!(
             "{label} {address} is already in use by another process or reserved by Windows{windows_detail}"
@@ -1371,20 +1360,5 @@ mod tests {
             std::fs::read_to_string(&unit_file).unwrap(),
             "[Unit]\nDescription=original\n"
         );
-    }
-
-    #[test]
-    fn port_unavailable_classification_uses_error_kind_and_windows_wsa_code() {
-        let addr_in_use = std::io::Error::from(std::io::ErrorKind::AddrInUse);
-        assert!(is_port_unavailable_io(&addr_in_use));
-
-        let addr_not_avail = std::io::Error::from(std::io::ErrorKind::AddrNotAvailable);
-        assert!(!is_port_unavailable_io(&addr_not_avail));
-
-        let perm_denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-        assert_eq!(is_port_unavailable_io(&perm_denied), cfg!(windows));
-
-        let wsa_acces = std::io::Error::from_raw_os_error(10013);
-        assert_eq!(is_port_unavailable_io(&wsa_acces), cfg!(windows));
     }
 }

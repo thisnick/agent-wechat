@@ -6,11 +6,14 @@ use std::{
 
 /// Bind a TCP listener exclusively to `addr`.
 ///
-/// On Windows, sets `SO_EXCLUSIVEADDRUSE` before binding so another socket
-/// cannot co-bind an overlapping wildcard (`0.0.0.0` / `[::]`) and loopback
-/// address on the same port. On Unix, delegates directly to
-/// [`std::net::TcpListener::bind`] so Linux and macOS keep existing socket and
-/// quick-restart behavior unchanged.
+/// On Windows, sets `SO_EXCLUSIVEADDRUSE` before binding and checks the system
+/// IPv4/IPv6 TCP listener tables before calling `listen` so an existing
+/// wildcard (`0.0.0.0` or `[::]`) listener on the same port is also rejected
+/// without blocking unrelated single-address listeners on other interfaces.
+/// Because Windows `GetTcp6Table` does not expose `IPV6_V6ONLY`, an IPv4 bind
+/// rejects any existing `[::]` listener on that port.
+/// On Unix, delegates directly to [`std::net::TcpListener::bind`] so Linux and
+/// macOS keep existing socket and quick-restart behavior unchanged.
 pub fn bind_tcp_exclusive(addr: SocketAddr) -> io::Result<TcpListener> {
     #[cfg(unix)]
     {
@@ -20,6 +23,20 @@ pub fn bind_tcp_exclusive(addr: SocketAddr) -> io::Result<TcpListener> {
     {
         bind_tcp_exclusive_windows(addr)
     }
+}
+
+/// Return whether a TCP bind error means the port is already in use or (on
+/// Windows) blocked by an exclusive bind or system port reservation.
+///
+/// Matches [`io::ErrorKind::AddrInUse`] on every platform. On Windows, also
+/// matches `WSAEACCES` (`10013` / [`io::ErrorKind::PermissionDenied`]), which
+/// Winsock reports both when another socket holds the port with
+/// `SO_EXCLUSIVEADDRUSE` and when Windows excludes or reserves the port range.
+pub fn is_port_unavailable(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::AddrInUse
+        || (cfg!(windows)
+            && (error.kind() == io::ErrorKind::PermissionDenied
+                || error.raw_os_error() == Some(10013)))
 }
 
 pub fn local_ipv4_addresses() -> io::Result<Vec<Ipv4Addr>> {
@@ -188,10 +205,23 @@ mod windows_tcp {
     const WSA_FLAG_OVERLAPPED: u32 = 0x01;
     const WSA_FLAG_NO_HANDLE_INHERIT: u32 = 0x80;
     const SOMAXCONN: i32 = 0x7fff_ffff;
+    const WSAEADDRINUSE: i32 = 10048;
+    const NO_ERROR: u32 = 0;
+    const ERROR_NOT_SUPPORTED: u32 = 50;
+    const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+    const ERROR_NO_DATA: u32 = 232;
+    const MIB_TCP_STATE_LISTEN: u32 = 2;
+    const MAX_TCP_TABLE_BYTES: usize = 64 * 1024 * 1024;
+    #[cfg(test)]
+    const IPPROTO_IPV6: i32 = 41;
+    #[cfg(test)]
+    const IPV6_V6ONLY: i32 = 27;
 
+    #[allow(dead_code)]
     #[repr(C, align(8))]
     struct WsaData([u8; 512]);
 
+    #[allow(dead_code)]
     #[repr(C, align(4))]
     struct SockAddrIn {
         sin_family: u16,
@@ -200,6 +230,7 @@ mod windows_tcp {
         sin_zero: [u8; 8],
     }
 
+    #[allow(dead_code)]
     #[repr(C)]
     struct SockAddrIn6 {
         sin6_family: u16,
@@ -208,6 +239,31 @@ mod windows_tcp {
         sin6_addr: [u8; 16],
         sin6_scope_id: u32,
     }
+
+    #[allow(dead_code)]
+    #[repr(C)]
+    struct MibTcpRow {
+        dw_state: u32,
+        dw_local_addr: u32,
+        dw_local_port: u32,
+        dw_remote_addr: u32,
+        dw_remote_port: u32,
+    }
+
+    #[allow(dead_code)]
+    #[repr(C)]
+    struct MibTcp6Row {
+        state: u32,
+        local_addr: [u8; 16],
+        dw_local_scope_id: u32,
+        dw_local_port: u32,
+        remote_addr: [u8; 16],
+        dw_remote_scope_id: u32,
+        dw_remote_port: u32,
+    }
+
+    const _: () = assert!(size_of::<MibTcpRow>() == 20);
+    const _: () = assert!(size_of::<MibTcp6Row>() == 52);
 
     #[link(name = "ws2_32")]
     extern "system" {
@@ -222,9 +278,16 @@ mod windows_tcp {
         ) -> Socket;
         fn setsockopt(s: Socket, level: i32, optname: i32, optval: *const u8, optlen: i32) -> i32;
         fn bind(s: Socket, name: *const c_void, namelen: i32) -> i32;
+        fn getsockname(s: Socket, name: *mut c_void, namelen: *mut i32) -> i32;
         fn listen(s: Socket, backlog: i32) -> i32;
         fn closesocket(s: Socket) -> i32;
         fn WSAGetLastError() -> i32;
+    }
+
+    #[link(name = "iphlpapi")]
+    extern "system" {
+        fn GetTcpTable(table: *mut c_void, size: *mut u32, order: i32) -> u32;
+        fn GetTcp6Table(table: *mut c_void, size: *mut u32, order: i32) -> u32;
     }
 
     struct OwnedSocket(Socket);
@@ -298,7 +361,171 @@ mod windows_tcp {
         Ok(())
     }
 
-    pub(super) fn bind_exclusive(addr: SocketAddr) -> io::Result<TcpListener> {
+    fn read_tcp_table(
+        query: unsafe extern "system" fn(*mut c_void, *mut u32, i32) -> u32,
+        allow_not_supported: bool,
+    ) -> io::Result<Vec<u32>> {
+        let mut size: u32 = 0;
+        let first = unsafe { query(std::ptr::null_mut(), &mut size, 0) };
+        match first {
+            NO_ERROR | ERROR_NO_DATA => return Ok(Vec::new()),
+            ERROR_NOT_SUPPORTED if allow_not_supported => return Ok(Vec::new()),
+            ERROR_INSUFFICIENT_BUFFER => {}
+            code => return Err(io::Error::from_raw_os_error(code as i32)),
+        }
+        for _ in 0..4 {
+            let required = size as usize;
+            if required == 0 || required > MAX_TCP_TABLE_BYTES {
+                return Err(io::Error::other("unexpected Windows TCP table size"));
+            }
+            // Add headroom so new connections opened between size query and
+            // table read do not trigger avoidable retries on a busy host.
+            let alloc_bytes = required
+                .saturating_add(required / 4)
+                .saturating_add(4096)
+                .min(MAX_TCP_TABLE_BYTES);
+            let mut buffer = vec![0u32; alloc_bytes.div_ceil(size_of::<u32>())];
+            let mut capacity = (buffer.len() * size_of::<u32>()) as u32;
+            let rc = unsafe { query(buffer.as_mut_ptr().cast(), &mut capacity, 0) };
+            match rc {
+                NO_ERROR => return Ok(buffer),
+                ERROR_NO_DATA => return Ok(Vec::new()),
+                ERROR_NOT_SUPPORTED if allow_not_supported => return Ok(Vec::new()),
+                ERROR_INSUFFICIENT_BUFFER => {
+                    size = capacity;
+                }
+                code => return Err(io::Error::from_raw_os_error(code as i32)),
+            }
+        }
+        Err(io::Error::other(
+            "Windows TCP table kept growing during listener check",
+        ))
+    }
+
+    fn has_ipv4_wildcard_listener(port: u16) -> io::Result<bool> {
+        let buffer = read_tcp_table(GetTcpTable, false)?;
+        let Some(&count) = buffer.first() else {
+            return Ok(false);
+        };
+        let count = count as usize;
+        let byte_len = buffer.len() * size_of::<u32>();
+        let needed = size_of::<u32>()
+            .checked_add(
+                count
+                    .checked_mul(size_of::<MibTcpRow>())
+                    .ok_or_else(|| io::Error::other("Windows IPv4 TCP table row count overflow"))?,
+            )
+            .ok_or_else(|| io::Error::other("Windows IPv4 TCP table size overflow"))?;
+        if needed > byte_len {
+            return Err(io::Error::other("truncated Windows IPv4 TCP table"));
+        }
+        let rows = unsafe {
+            let base = buffer.as_ptr().add(1).cast::<MibTcpRow>();
+            std::slice::from_raw_parts(base, count)
+        };
+        Ok(rows.iter().any(|row| {
+            row.dw_state == MIB_TCP_STATE_LISTEN
+                && row.dw_local_addr == 0
+                && u16::from_be(row.dw_local_port as u16) == port
+        }))
+    }
+
+    fn has_ipv6_wildcard_listener(port: u16) -> io::Result<bool> {
+        let buffer = read_tcp_table(GetTcp6Table, true)?;
+        let Some(&count) = buffer.first() else {
+            return Ok(false);
+        };
+        let count = count as usize;
+        let byte_len = buffer.len() * size_of::<u32>();
+        let needed = size_of::<u32>()
+            .checked_add(
+                count
+                    .checked_mul(size_of::<MibTcp6Row>())
+                    .ok_or_else(|| io::Error::other("Windows IPv6 TCP table row count overflow"))?,
+            )
+            .ok_or_else(|| io::Error::other("Windows IPv6 TCP table size overflow"))?;
+        if needed > byte_len {
+            return Err(io::Error::other("truncated Windows IPv6 TCP table"));
+        }
+        let rows = unsafe {
+            let base = buffer.as_ptr().add(1).cast::<MibTcp6Row>();
+            std::slice::from_raw_parts(base, count)
+        };
+        Ok(rows.iter().any(|row| {
+            row.state == MIB_TCP_STATE_LISTEN
+                && row.local_addr == [0u8; 16]
+                && u16::from_be(row.dw_local_port as u16) == port
+        }))
+    }
+
+    fn has_conflicting_wildcard_listener(bound_addr: SocketAddr) -> io::Result<bool> {
+        let port = bound_addr.port();
+        match bound_addr {
+            SocketAddr::V4(v4) => {
+                // On Windows (same user account), SO_EXCLUSIVEADDRUSE on a specific
+                // address still permits binding over an existing non-exclusive
+                // 0.0.0.0:P listener, and IPv4 binds can also overlap a dual-stack
+                // [::]:P listener. Querying the system TCP tables rejects those
+                // wildcard listeners without blocking unrelated single-IP listeners.
+                Ok(
+                    (!v4.ip().is_unspecified() && has_ipv4_wildcard_listener(port)?)
+                        || has_ipv6_wildcard_listener(port)?,
+                )
+            }
+            SocketAddr::V6(v6) => {
+                Ok(!v6.ip().is_unspecified() && has_ipv6_wildcard_listener(port)?)
+            }
+        }
+    }
+
+    fn bound_socket_addr(socket: Socket, requested: SocketAddr) -> io::Result<SocketAddr> {
+        if requested.port() != 0 {
+            return Ok(requested);
+        }
+        match requested {
+            SocketAddr::V4(v4) => {
+                let mut raw = SockAddrIn {
+                    sin_family: 0,
+                    sin_port: 0,
+                    sin_addr: [0; 4],
+                    sin_zero: [0; 8],
+                };
+                let mut len = size_of::<SockAddrIn>() as i32;
+                if unsafe { getsockname(socket, (&mut raw as *mut SockAddrIn).cast(), &mut len) }
+                    == SOCKET_ERROR
+                {
+                    return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
+                }
+                Ok(SocketAddr::V4(std::net::SocketAddrV4::new(
+                    *v4.ip(),
+                    u16::from_be(raw.sin_port),
+                )))
+            }
+            SocketAddr::V6(v6) => {
+                let mut raw = SockAddrIn6 {
+                    sin6_family: 0,
+                    sin6_port: 0,
+                    sin6_flowinfo: 0,
+                    sin6_addr: [0; 16],
+                    sin6_scope_id: 0,
+                };
+                let mut len = size_of::<SockAddrIn6>() as i32;
+                if unsafe { getsockname(socket, (&mut raw as *mut SockAddrIn6).cast(), &mut len) }
+                    == SOCKET_ERROR
+                {
+                    return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
+                }
+                Ok(SocketAddr::V6(std::net::SocketAddrV6::new(
+                    *v6.ip(),
+                    u16::from_be(raw.sin6_port),
+                    v6.flowinfo(),
+                    v6.scope_id(),
+                )))
+            }
+        }
+    }
+
+    fn bind_exclusive_unbound_listen(addr: SocketAddr) -> io::Result<(OwnedSocket, SocketAddr)> {
         ensure_winsock_ready()?;
         let family = match addr {
             SocketAddr::V4(_) => AF_INET,
@@ -334,11 +561,67 @@ mod windows_tcp {
         }
 
         bind_raw_addr(socket.0, addr)?;
+        let bound_addr = bound_socket_addr(socket.0, addr)?;
+        Ok((socket, bound_addr))
+    }
 
+    pub(super) fn bind_exclusive(addr: SocketAddr) -> io::Result<TcpListener> {
+        let max_attempts = if addr.port() == 0 { 4 } else { 1 };
+        let mut collided = Vec::new();
+        for _ in 0..max_attempts {
+            // Check the TCP listener tables after bind() (holding
+            // SO_EXCLUSIVEADDRUSE against races) and before listen() so a
+            // rejected probe never accepts or resets incoming SYNs for an
+            // existing 0.0.0.0:P listener.
+            let (socket, bound_addr) = bind_exclusive_unbound_listen(addr)?;
+            if !has_conflicting_wildcard_listener(bound_addr)? {
+                if unsafe { listen(socket.0, SOMAXCONN) } == SOCKET_ERROR {
+                    return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
+                }
+                return Ok(unsafe { TcpListener::from_raw_socket(socket.into_raw() as RawSocket) });
+            }
+            // For ephemeral port 0, keep collided bound (non-listening) sockets
+            // open while retrying so Winsock picks a distinct port.
+            collided.push(socket);
+        }
+        drop(collided);
+        Err(io::Error::from_raw_os_error(WSAEADDRINUSE))
+    }
+
+    #[cfg(test)]
+    pub(super) fn bind_dual_stack_ipv6_wildcard(port: u16) -> io::Result<TcpListener> {
+        ensure_winsock_ready()?;
+        let raw = unsafe {
+            WSASocketW(
+                AF_INET6,
+                SOCK_STREAM,
+                IPPROTO_TCP,
+                std::ptr::null_mut(),
+                0,
+                WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT,
+            )
+        };
+        if raw == INVALID_SOCKET {
+            return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
+        }
+        let socket = OwnedSocket(raw);
+        let v6_only: i32 = 0;
+        if unsafe {
+            setsockopt(
+                socket.0,
+                IPPROTO_IPV6,
+                IPV6_V6ONLY,
+                (&v6_only as *const i32).cast(),
+                size_of::<i32>() as i32,
+            )
+        } == SOCKET_ERROR
+        {
+            return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
+        }
+        bind_raw_addr(socket.0, (std::net::Ipv6Addr::UNSPECIFIED, port).into())?;
         if unsafe { listen(socket.0, SOMAXCONN) } == SOCKET_ERROR {
             return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
         }
-
         Ok(unsafe { TcpListener::from_raw_socket(socket.into_raw() as RawSocket) })
     }
 }
@@ -416,84 +699,170 @@ mod tests {
             assert_eq!(v6.local_addr().unwrap(), v6_addr);
         }
     }
+    #[test]
+    fn is_port_unavailable_matches_addr_in_use_and_windows_wsa_acces() {
+        let addr_in_use = io::Error::from(io::ErrorKind::AddrInUse);
+        assert!(is_port_unavailable(&addr_in_use));
+
+        let addr_not_avail = io::Error::from(io::ErrorKind::AddrNotAvailable);
+        assert!(!is_port_unavailable(&addr_not_avail));
+
+        let perm_denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        assert_eq!(is_port_unavailable(&perm_denied), cfg!(windows));
+
+        let wsa_acces = io::Error::from_raw_os_error(10013);
+        assert_eq!(is_port_unavailable(&wsa_acces), cfg!(windows));
+    }
+    #[cfg(any(windows, target_os = "linux"))]
+    fn free_exclusive_port() -> u16 {
+        let probe = bind_tcp_exclusive((Ipv4Addr::UNSPECIFIED, 0).into()).unwrap();
+        probe.local_addr().unwrap().port()
+    }
+
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
-    fn bind_tcp_exclusive_rejects_cross_address_conflicts_in_both_orders() {
-        fn is_conflict(err: &io::Error) -> bool {
-            #[cfg(windows)]
-            {
-                matches!(err.raw_os_error(), Some(10048 | 10013))
-            }
-            #[cfg(target_os = "linux")]
-            {
-                err.kind() == io::ErrorKind::AddrInUse
-            }
-        }
-        fn free_port() -> u16 {
-            let probe = bind_tcp_exclusive((Ipv4Addr::UNSPECIFIED, 0).into()).unwrap();
-            probe.local_addr().unwrap().port()
-        }
-
-        // 1. Raw wildcard -> exclusive loopback
-        let p1 = free_port();
-        let raw_wild = TcpListener::bind((Ipv4Addr::UNSPECIFIED, p1)).unwrap();
-        let err = bind_tcp_exclusive((Ipv4Addr::LOCALHOST, p1).into()).unwrap_err();
+    fn bind_tcp_exclusive_rejects_loopback_when_raw_wildcard_is_bound() {
+        let port = free_exclusive_port();
+        let raw_wild = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).unwrap();
+        let err = bind_tcp_exclusive((Ipv4Addr::LOCALHOST, port).into()).unwrap_err();
         assert!(
-            is_conflict(&err),
+            is_port_unavailable(&err),
             "wildcard->loopback unexpected err: {err}"
         );
         drop(raw_wild);
+    }
 
-        // 2. Raw loopback -> exclusive wildcard
-        let p2 = free_port();
-        let raw_loop = TcpListener::bind((Ipv4Addr::LOCALHOST, p2)).unwrap();
-        let err = bind_tcp_exclusive((Ipv4Addr::UNSPECIFIED, p2).into()).unwrap_err();
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn bind_tcp_exclusive_rejects_wildcard_when_raw_loopback_is_bound() {
+        let port = free_exclusive_port();
+        let raw_loop = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+        let err = bind_tcp_exclusive((Ipv4Addr::UNSPECIFIED, port).into()).unwrap_err();
         assert!(
-            is_conflict(&err),
+            is_port_unavailable(&err),
             "loopback->wildcard unexpected err: {err}"
         );
         drop(raw_loop);
+    }
 
-        // 3. Exclusive wildcard -> raw loopback
-        let p3 = free_port();
-        let excl_wild = bind_tcp_exclusive((Ipv4Addr::UNSPECIFIED, p3).into()).unwrap();
-        let err = TcpListener::bind((Ipv4Addr::LOCALHOST, p3)).unwrap_err();
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn bind_tcp_exclusive_wildcard_blocks_later_raw_loopback() {
+        let port = free_exclusive_port();
+        let excl_wild = bind_tcp_exclusive((Ipv4Addr::UNSPECIFIED, port).into()).unwrap();
+        let err = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap_err();
         assert!(
-            is_conflict(&err),
+            is_port_unavailable(&err),
             "excl wildcard->raw loopback unexpected err: {err}"
         );
         drop(excl_wild);
+    }
 
-        // 4. Exclusive loopback -> raw wildcard
-        let p4 = free_port();
-        let excl_loop = bind_tcp_exclusive((Ipv4Addr::LOCALHOST, p4).into()).unwrap();
-        let err = TcpListener::bind((Ipv4Addr::UNSPECIFIED, p4)).unwrap_err();
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn bind_tcp_exclusive_loopback_blocks_later_raw_wildcard() {
+        let port = free_exclusive_port();
+        let excl_loop = bind_tcp_exclusive((Ipv4Addr::LOCALHOST, port).into()).unwrap();
+        let err = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).unwrap_err();
         assert!(
-            is_conflict(&err),
+            is_port_unavailable(&err),
             "excl loopback->raw wildcard unexpected err: {err}"
         );
         drop(excl_loop);
+    }
 
-        // 5. IPv6 wildcard <-> loopback when the host supports IPv6.
-        if let Ok(v6_probe) = bind_tcp_exclusive((Ipv6Addr::UNSPECIFIED, 0).into()) {
-            let p6 = v6_probe.local_addr().unwrap().port();
-            drop(v6_probe);
-            if let Ok(raw_v6_wild) = TcpListener::bind((Ipv6Addr::UNSPECIFIED, p6)) {
-                let err = bind_tcp_exclusive((Ipv6Addr::LOCALHOST, p6).into()).unwrap_err();
-                assert!(
-                    is_conflict(&err),
-                    "ipv6 wildcard->loopback unexpected err: {err}"
-                );
-                drop(raw_v6_wild);
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn bind_tcp_exclusive_allows_distinct_specific_loopback_address() {
+        let port = free_exclusive_port();
+        let Ok(other_specific) = TcpListener::bind((Ipv4Addr::new(127, 0, 0, 2), port)) else {
+            return;
+        };
+        let local = bind_tcp_exclusive((Ipv4Addr::LOCALHOST, port).into()).unwrap_or_else(|err| {
+            panic!(
+                "unrelated specific address 127.0.0.2:{port} must not block \
+                 127.0.0.1:{port}: {err}"
+            )
+        });
+        assert_eq!(
+            local.local_addr().unwrap(),
+            (Ipv4Addr::LOCALHOST, port).into()
+        );
+        drop(local);
+        drop(other_specific);
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn bind_tcp_exclusive_rejects_ipv6_wildcard_and_dual_stack_conflicts() {
+        let Ok(v6_probe) = bind_tcp_exclusive((Ipv6Addr::UNSPECIFIED, 0).into()) else {
+            return;
+        };
+        let p6 = v6_probe.local_addr().unwrap().port();
+        drop(v6_probe);
+
+        let mut failures = Vec::new();
+        if let Ok(raw_v6_wild) = TcpListener::bind((Ipv6Addr::UNSPECIFIED, p6)) {
+            match bind_tcp_exclusive((Ipv6Addr::LOCALHOST, p6).into()) {
+                Ok(sock) => failures.push(format!(
+                    "raw [::]:{p6} -> excl [::1]:{p6} unexpectedly succeeded ({:?})",
+                    sock.local_addr()
+                )),
+                Err(err) if !is_port_unavailable(&err) => failures.push(format!(
+                    "raw [::]:{p6} -> excl [::1]:{p6} unexpected err: {err}"
+                )),
+                Err(_) => {}
             }
-            if let Ok(excl_v6_wild) = bind_tcp_exclusive((Ipv6Addr::UNSPECIFIED, p6).into()) {
-                let err = TcpListener::bind((Ipv6Addr::LOCALHOST, p6)).unwrap_err();
-                assert!(
-                    is_conflict(&err),
-                    "ipv6 excl wildcard->raw loopback unexpected err: {err}"
-                );
-                drop(excl_v6_wild);
-            }
+            drop(raw_v6_wild);
         }
+
+        if let Ok(excl_v6_wild) = bind_tcp_exclusive((Ipv6Addr::UNSPECIFIED, p6).into()) {
+            match TcpListener::bind((Ipv6Addr::LOCALHOST, p6)) {
+                Ok(sock) => failures.push(format!(
+                    "excl [::]:{p6} -> raw [::1]:{p6} unexpectedly succeeded ({:?})",
+                    sock.local_addr()
+                )),
+                Err(err) if !is_port_unavailable(&err) => failures.push(format!(
+                    "excl [::]:{p6} -> raw [::1]:{p6} unexpected err: {err}"
+                )),
+                Err(_) => {}
+            }
+            drop(excl_v6_wild);
+        }
+
+        #[cfg(windows)]
+        let dual_stack = windows_tcp::bind_dual_stack_ipv6_wildcard(0);
+        #[cfg(target_os = "linux")]
+        let dual_stack = TcpListener::bind((Ipv6Addr::UNSPECIFIED, 0));
+        if let Ok(dual) = dual_stack {
+            let dp = dual.local_addr().unwrap().port();
+            match bind_tcp_exclusive((Ipv4Addr::LOCALHOST, dp).into()) {
+                Ok(sock) => failures.push(format!(
+                    "dual-stack [::]:{dp} -> excl 127.0.0.1:{dp} unexpectedly succeeded ({:?})",
+                    sock.local_addr()
+                )),
+                Err(err) if !is_port_unavailable(&err) => failures.push(format!(
+                    "dual-stack [::]:{dp} -> excl 127.0.0.1:{dp} unexpected err: {err}"
+                )),
+                Err(_) => {}
+            }
+            match bind_tcp_exclusive((Ipv4Addr::UNSPECIFIED, dp).into()) {
+                Ok(sock) => failures.push(format!(
+                    "dual-stack [::]:{dp} -> excl 0.0.0.0:{dp} unexpectedly succeeded ({:?})",
+                    sock.local_addr()
+                )),
+                Err(err) if !is_port_unavailable(&err) => failures.push(format!(
+                    "dual-stack [::]:{dp} -> excl 0.0.0.0:{dp} unexpected err: {err}"
+                )),
+                Err(_) => {}
+            }
+            drop(dual);
+        }
+
+        assert!(
+            failures.is_empty(),
+            "IPv6 / dual-stack conflict checks failed:\n{}",
+            failures.join("\n")
+        );
     }
 }

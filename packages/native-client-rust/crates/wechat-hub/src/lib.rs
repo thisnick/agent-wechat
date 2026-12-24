@@ -33,6 +33,7 @@
 use anyhow::{anyhow, ensure, Context, Result};
 use axum_server::tls_rustls::RustlsConfig;
 use std::{
+    future::IntoFuture,
     net::{Ipv4Addr, SocketAddr},
     path::PathBuf,
     sync::{atomic::Ordering, Arc},
@@ -47,8 +48,18 @@ use wechat_core::Core;
 use wechat_store::Store;
 use zeroize::Zeroizing;
 
+#[cfg(any(windows, test))]
+mod shutdown_sockets;
+
 /// How long a stopping backend waits for blocking work, such as a store write, to finish.
 const BLOCKING_GRACE: Duration = Duration::from_secs(5);
+/// How long a stopping backend waits for open HTTP/TLS connections to finish before
+/// concluding server shutdown.
+const SHUTDOWN_CONNECTION_GRACE: Duration = BLOCKING_GRACE;
+/// On Windows, how long shutdown waits for closing peers to send `FIN` before closing
+/// leftover sockets abortively (`SO_LINGER=0`) so `SO_EXCLUSIVEADDRUSE` can rebind at once.
+#[cfg(windows)]
+const SHUTDOWN_SOCKET_DRAIN: Duration = Duration::from_millis(500);
 
 /// Settings for [`start`]. Each one matches a `wx serve` setting.
 #[derive(Clone)]
@@ -406,10 +417,7 @@ async fn open(options: &Options, token: &str) -> Result<Opened> {
 fn bind_listener(address: SocketAddr) -> Result<std::net::TcpListener> {
     let socket = wechat_platform::bind_tcp_exclusive(address).map_err(|error| {
         #[cfg(windows)]
-        if error.kind() == std::io::ErrorKind::AddrInUse
-            || error.kind() == std::io::ErrorKind::PermissionDenied
-            || error.raw_os_error() == Some(10013)
-        {
+        if wechat_platform::is_port_unavailable(&error) {
             return anyhow::Error::new(error).context(format!(
                 "address already in use by another process or reserved by Windows ({address})"
             ));
@@ -440,42 +448,94 @@ async fn serve(
     network: Option<Network>,
     mut stop: watch::Receiver<bool>,
 ) -> Result<()> {
-    let signal = {
+    #[cfg(windows)]
+    let tracker = shutdown_sockets::ShutdownSockets::with_external_stop({
         let core = core.clone();
+        move || core.stopping.load(Ordering::Acquire)
+    });
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let tls_handle = network.as_ref().map(|_| axum_server::Handle::new());
+
+    let trigger = tokio::spawn({
+        let core = core.clone();
+        let tls_handle = tls_handle.clone();
+        #[cfg(windows)]
+        let tracker = Arc::clone(&tracker);
         async move {
             tokio::select! {
                 // An error means the Hub was dropped, which also asks for a stop.
                 _ = stop.wait_for(|requested| *requested) => {}
                 _ = stopping(&core) => {}
             }
+            #[cfg(windows)]
+            tracker.begin_shutdown();
             core.shutdown_gracefully().await;
+            shutdown_tx.send_replace(true);
+            if let Some(handle) = tls_handle {
+                handle.graceful_shutdown(Some(SHUTDOWN_CONNECTION_GRACE));
+            }
+        }
+    });
+
+    let local_signal = {
+        let mut rx = shutdown_rx.clone();
+        async move {
+            let _ = rx.wait_for(|started| *started).await;
         }
     };
-    let local = axum::serve(listener, router.clone()).with_graceful_shutdown(signal);
+    #[cfg(windows)]
+    let local_server = axum::serve(
+        shutdown_sockets::TrackedListener::new(listener, Arc::clone(&tracker)),
+        router.clone(),
+    )
+    .with_graceful_shutdown(local_signal);
+    #[cfg(not(windows))]
+    let local_server = axum::serve(listener, router.clone()).with_graceful_shutdown(local_signal);
+    let local = serve_local_with_grace(local_server, shutdown_rx);
+
     let served: Result<()> = async {
         let Some((socket, tls)) = network else {
             return Ok(local.await?);
         };
-        let handle = axum_server::Handle::new();
-        let watcher = tokio::spawn({
-            let handle = handle.clone();
-            let core = core.clone();
-            async move {
-                stopping(&core).await;
-                handle.graceful_shutdown(Some(Duration::from_secs(30)));
-            }
-        });
+        let handle = tls_handle.expect("handle created when network listener is present");
+        #[cfg(windows)]
+        let tls_server = axum_server::from_tcp(socket)?
+            .acceptor(shutdown_sockets::TrackedAcceptor::new(
+                axum_server::tls_rustls::RustlsAcceptor::new(tls),
+                Arc::clone(&tracker),
+            ))
+            .handle(handle)
+            .serve(router.into_make_service());
+        #[cfg(not(windows))]
         let tls_server = axum_server::tls_rustls::from_tcp_rustls(socket, tls)?
             .handle(handle)
             .serve(router.into_make_service());
-        let result = tokio::try_join!(async { local.await }, tls_server);
-        watcher.abort();
-        result?;
+        tokio::try_join!(local, tls_server)?;
         Ok(())
     }
     .await;
+    trigger.abort();
+    #[cfg(windows)]
+    tracker.drain_or_abort(SHUTDOWN_SOCKET_DRAIN).await;
     core.shutdown();
     served
+}
+
+async fn serve_local_with_grace(
+    local: impl IntoFuture<Output = std::io::Result<()>>,
+    mut shutdown_started: watch::Receiver<bool>,
+) -> std::io::Result<()> {
+    let local = local.into_future();
+    tokio::pin!(local);
+    tokio::select! {
+        result = &mut local => result,
+        _ = shutdown_started.wait_for(|started| *started) => {
+            match tokio::time::timeout(SHUTDOWN_CONNECTION_GRACE, &mut local).await {
+                Ok(result) => result,
+                Err(_) => Ok(()),
+            }
+        }
+    }
 }
 
 async fn stopping(core: &Core) {
