@@ -959,6 +959,8 @@ mod operations;
 mod app_msg;
 #[path = "account_favorites.rs"]
 mod favorites_operations;
+#[path = "account_finder.rs"]
+mod finder_operations;
 #[path = "account_miniprogram.rs"]
 mod miniprogram_operations;
 #[path = "account_moments.rs"]

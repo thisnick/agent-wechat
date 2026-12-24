@@ -94,6 +94,7 @@ pub mod contact_sync;
 pub mod crypto;
 pub mod favorites;
 pub mod file_upload;
+pub mod finder;
 pub mod forward;
 pub mod location;
 pub mod media;

@@ -79,6 +79,32 @@ const wechat_protocol::favorites::NOTE_MEDIA_LIMIT | usize | Most media attachme
 const wechat_protocol::favorites::NOTE_TEXT_LIMIT | usize | Most characters of a note's text the official editor holds.
 const wechat_protocol::favorites::TAG_NAME_LIMIT | usize | Most characters a tag name may have. The official client checks this before it sends a new or renamed tag.
 const wechat_protocol::file_upload::MAX_RESERVED_FILE_BYTES | usize | MISSING DOC
+const wechat_protocol::finder::FINDER_COMMENTS_CGI | u16 | CGI number for `findergetcommentdetail` (3763).
+const wechat_protocol::finder::FINDER_COMMENTS_PATH | &str | Short-link path for `findergetcommentdetail`.
+const wechat_protocol::finder::FINDER_COMMENT_CGI | u16 | CGI number for `findercomment` (3906).
+const wechat_protocol::finder::FINDER_COMMENT_PATH | &str | Short-link path for `findercomment`.
+const wechat_protocol::finder::FINDER_FAV_CGI | u16 | CGI number for `finderfav` (3515).
+const wechat_protocol::finder::FINDER_FAV_PATH | &str | Short-link path for `finderfav`.
+const wechat_protocol::finder::FINDER_FOLLOW_CGI | u16 | CGI number for `finderfollow` (3867).
+const wechat_protocol::finder::FINDER_FOLLOW_LIST_CGI | u16 | CGI number for `findergetfollowlist` (713).
+const wechat_protocol::finder::FINDER_FOLLOW_LIST_PATH | &str | Short-link path for `findergetfollowlist`.
+const wechat_protocol::finder::FINDER_FOLLOW_PATH | &str | Short-link path for `finderfollow`.
+const wechat_protocol::finder::FINDER_HISTORY_CGI | u16 | CGI number for `findergethistory` (3814).
+const wechat_protocol::finder::FINDER_HISTORY_PATH | &str | Short-link path for `findergethistory`.
+const wechat_protocol::finder::FINDER_LIKED_LIST_CGI | u16 | CGI number for `findergetlikedlist` (3965).
+const wechat_protocol::finder::FINDER_LIKED_LIST_PATH | &str | Short-link path for `findergetlikedlist`.
+const wechat_protocol::finder::FINDER_LIKE_CGI | u16 | CGI number for `finderlike` (3710).
+const wechat_protocol::finder::FINDER_LIKE_PATH | &str | Short-link path for `finderlike`.
+const wechat_protocol::finder::FINDER_SEARCH_CGI | u16 | CGI number for `findersearch` (3820).
+const wechat_protocol::finder::FINDER_SEARCH_PATH | &str | Short-link path for `findersearch`.
+const wechat_protocol::finder::FINDER_STREAM_CGI | u16 | CGI number for `finderstream` (3901).
+const wechat_protocol::finder::FINDER_STREAM_PATH | &str | Short-link path for `finderstream`.
+const wechat_protocol::finder::FINDER_TOPIC_LIST_CGI | u16 | CGI number for `findergettopiclist` (817).
+const wechat_protocol::finder::FINDER_TOPIC_LIST_PATH | &str | Short-link path for `findergettopiclist`.
+const wechat_protocol::finder::FINDER_USER_PAGE_CGI | u16 | CGI number for `finderuserpage` (3736).
+const wechat_protocol::finder::FINDER_USER_PAGE_PATH | &str | Short-link path for `finderuserpage`.
+const wechat_protocol::finder::FINDER_USER_PAGE_PREVIEW_CGI | u16 | CGI number for `finderuserpagepreview` (6611).
+const wechat_protocol::finder::FINDER_USER_PAGE_PREVIEW_PATH | &str | Short-link path for `finderuserpagepreview`.
 const wechat_protocol::forward::MAX_COMBINE_FORWARD_ITEMS | usize | Maximum number of source messages packaged into one combine-and-forward (`49/19`) record.
 const wechat_protocol::forward::MAX_FORWARD_APP_MSG_XML_BYTES | usize | Maximum serialized byte length of a forwarded or combined type-`49` app-message XML payload.
 const wechat_protocol::forward::MAX_LOCATION_XML_BYTES | usize | Maximum serialized byte length of a forwarded type-`48` location XML payload.
@@ -1248,6 +1274,44 @@ field wechat_protocol::favorites::PreparedFavoriteUpload::file_key | alloc::stri
 field wechat_protocol::favorites::PreparedFavoriteUpload::file_type | wechat_protocol::favorites::media_files::FavoriteFileType | CDN file type.
 field wechat_protocol::file_upload::FileUploadReservation::file_upload_token | alloc::string::String | MISSING DOC
 field wechat_protocol::file_upload::FileUploadReservation::overwrite_newmsgid | u64 | MISSING DOC
+field wechat_protocol::finder::FinderCommentEntry::comment_id | alloc::string::String | Decimal string of the 64-bit comment ID.
+field wechat_protocol::finder::FinderCommentEntry::content | alloc::string::String | Comment body text.
+field wechat_protocol::finder::FinderCommentEntry::create_time | u32 | Creation timestamp in Unix seconds.
+field wechat_protocol::finder::FinderCommentEntry::like_count | u32 | Like count on the comment.
+field wechat_protocol::finder::FinderCommentEntry::nickname | alloc::string::String | Commenter nickname.
+field wechat_protocol::finder::FinderCreatorProfile::avatar_url | core::option::Option<alloc::string::String> | Optional avatar URL.
+field wechat_protocol::finder::FinderCreatorProfile::fans_count | u32 | Follower count.
+field wechat_protocol::finder::FinderCreatorProfile::feed_count | u32 | Published feed count.
+field wechat_protocol::finder::FinderCreatorProfile::followed | bool | Whether followed by the caller.
+field wechat_protocol::finder::FinderCreatorProfile::nickname | alloc::string::String | Display nickname.
+field wechat_protocol::finder::FinderCreatorProfile::signature | alloc::string::String | Bio/signature text.
+field wechat_protocol::finder::FinderCreatorProfile::username | alloc::string::String | Creator Finder username.
+field wechat_protocol::finder::FinderFeedSummary::avatar_url | core::option::Option<alloc::string::String> | Creator avatar URL.
+field wechat_protocol::finder::FinderFeedSummary::comment_count | u32 | Comment count.
+field wechat_protocol::finder::FinderFeedSummary::cover_url | core::option::Option<alloc::string::String> | Best-available HTTPS cover image URL.
+field wechat_protocol::finder::FinderFeedSummary::decode_key | core::option::Option<alloc::string::String> | Optional CDN decryption key string.
+field wechat_protocol::finder::FinderFeedSummary::description | alloc::string::String | Caption/description with HTML highlight tags stripped.
+field wechat_protocol::finder::FinderFeedSummary::duration_secs | u32 | Video duration in seconds.
+field wechat_protocol::finder::FinderFeedSummary::fav_by_me | bool | Whether favorited by the caller.
+field wechat_protocol::finder::FinderFeedSummary::fav_count | u32 | Favorite/bookmark count.
+field wechat_protocol::finder::FinderFeedSummary::like_count | u32 | Like count.
+field wechat_protocol::finder::FinderFeedSummary::liked_by_me | bool | Whether liked by the caller.
+field wechat_protocol::finder::FinderFeedSummary::media_url | core::option::Option<alloc::string::String> | Best-available HTTPS media URL with token attached.
+field wechat_protocol::finder::FinderFeedSummary::nickname | alloc::string::String | Creator display nickname.
+field wechat_protocol::finder::FinderFeedSummary::nonce_id | alloc::string::String | Server-issued object nonce ID.
+field wechat_protocol::finder::FinderFeedSummary::object_id | alloc::string::String | Decimal string of the 64-bit object ID.
+field wechat_protocol::finder::FinderFeedSummary::username | alloc::string::String | Creator Finder username (`...@finder`).
+field wechat_protocol::finder::FinderReply::authors | alloc::vec::Vec<wechat_protocol::finder::FinderCreatorProfile> | Followed creator profiles (for `findergetfollowlist`).
+field wechat_protocol::finder::FinderReply::comment_id | core::option::Option<alloc::string::String> | Newly created comment ID after `findercomment`.
+field wechat_protocol::finder::FinderReply::comments | alloc::vec::Vec<wechat_protocol::finder::FinderCommentEntry> | Comments (for `findergetcommentdetail`).
+field wechat_protocol::finder::FinderReply::creator | core::option::Option<wechat_protocol::finder::FinderCreatorProfile> | Creator profile header (for user page / contact preview).
+field wechat_protocol::finder::FinderReply::favorited | core::option::Option<bool> | Resulting favorite state after `finderfav`.
+field wechat_protocol::finder::FinderReply::feeds | alloc::vec::Vec<wechat_protocol::finder::FinderFeedSummary> | Feed objects or creator-search hits.
+field wechat_protocol::finder::FinderReply::followed | core::option::Option<bool> | Resulting follow state after `finderfollow`.
+field wechat_protocol::finder::FinderReply::has_more | bool | Whether additional pages exist.
+field wechat_protocol::finder::FinderReply::last_buffer_base64 | core::option::Option<alloc::string::String> | Base64-encoded continuation buffer.
+field wechat_protocol::finder::FinderReply::liked | core::option::Option<bool> | Resulting like state after `finderlike`.
+field wechat_protocol::finder::FinderReply::offset | u32 | Next numeric offset (for `findersearch`).
 field wechat_protocol::forward::AppMsgSendParams::client_id | alloc::string::String | Persisted unique client message ID used to correlate the reply.
 field wechat_protocol::forward::AppMsgSendParams::content_xml | alloc::string::String | Serialized `<appmsg ...>...</appmsg><fromusername>...</fromusername>` content without an outer `<msg>` wrapper.
 field wechat_protocol::forward::AppMsgSendParams::created_at | u32 | Creation timestamp in Unix seconds.
@@ -2410,6 +2474,7 @@ fn wechat_protocol::NativeClient::download_app_attach_chunk | async fn(&self, re
 fn wechat_protocol::NativeClient::download_avatars | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::wire::AvatarBytes>> | MISSING DOC
 fn wechat_protocol::NativeClient::download_voice_chunk | async fn(&self, server_message_id: u64, total_length: u32, offset: u32) -> anyhow::Result<wechat_protocol::wire::VoiceChunk> | MISSING DOC
 fn wechat_protocol::NativeClient::export_account_state | fn(&self) -> anyhow::Result<wechat_protocol::client::AccountState> | Export secret state for persistence. This snapshot does not transfer ownership or authorize another writer; use quiesce_and_export for handoff.
+fn wechat_protocol::NativeClient::fav_finder | async fn(&self, object_id: u64, nonce_id: &str, cancel: bool, now_unix: u32) -> anyhow::Result<()> | Favorite or unfavorite a Finder post (`finderfav`, CGI 3515).
 fn wechat_protocol::NativeClient::favorites_add | async fn(&self, request: &wechat_protocol::favorites::add::FavoriteAddRequest) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteAddReply> | Add one Favorites item. A non-zero result comes back in [`fav::FavoriteAddReply::ret`], with the item ID when the server still returned one. A rejected session is reported by the transport. Sent once: repeat a lost add with the same [`fav::FavoriteAddRequest::client_id`], as the official client does.
 fn wechat_protocol::NativeClient::favorites_batch_get | async fn(&self, ids: &[u32]) -> anyhow::Result<wechat_protocol::favorites::FavoriteBatch> | Read the detail of up to [`fav::BATCH_GET_LIMIT`] distinct, non-zero item ids. A per-item non-zero status is reported in the result, not as an error; ids the server did not return are listed in [`fav::FavoriteBatch::missing`].
 fn wechat_protocol::NativeClient::favorites_bind_tags | async fn(&self, bindings: &[wechat_protocol::favorites::writes::FavoriteTagBinding]) -> anyhow::Result<wechat_protocol::favorites::writes::FavoriteChangeReply> | Add tags to items and remove them, all in one request. An entry with tag id 0 creates a tag; the tags created come back in [`fav::FavoriteChangeReply::tags`]. The reply has no per-entry result: the items' tag lists change on the item stream afterwards.
@@ -2421,6 +2486,14 @@ fn wechat_protocol::NativeClient::favorites_info | async fn(&self) -> anyhow::Re
 fn wechat_protocol::NativeClient::favorites_rename_tags | async fn(&self, renames: &[wechat_protocol::favorites::writes::FavoriteTagRename]) -> anyhow::Result<wechat_protocol::favorites::writes::FavoriteChangeReply> | Rename tags, distinct and non-zero ids. The reply has one result per tag in request order, and the renamed tags in [`fav::FavoriteChangeReply::tags`].
 fn wechat_protocol::NativeClient::favorites_sync_page | async fn(&self, selector: wechat_protocol::favorites::FavoriteSyncSelector, key: &[u8], scene: wechat_protocol::favorites::FavoriteSyncScene) -> anyhow::Result<wechat_protocol::favorites::FavoriteSyncPage> | Read one page of the `selector` stream, starting from `key` (empty on the first sync). Store the page's changes and, when [`fav::FavoriteSyncPage::stores_key`] is true, its next key together, and read on while [`fav::FavoriteSyncPage::continues`] is true. Skipped commands come back with their raw bytes; the page still applies.
 fn wechat_protocol::NativeClient::favorites_touch | async fn(&self, id: u32, update_time: u32) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteTouchReply> | Move one Favorites item's time to `update_time` (Unix seconds), as the official client does when a message already in Favorites is added again. A non-zero result comes back in [`fav::FavoriteTouchReply::ret`].
+fn wechat_protocol::NativeClient::fetch_finder_comments | async fn(&self, object_id: u64, nonce_id: &str, username: &str, last_buffer: core::option::Option<&[u8]>, now_unix: u32) -> anyhow::Result<wechat_protocol::finder::FinderReply> | Fetch object detail and comments (`findergetcommentdetail`, CGI 3763).
+fn wechat_protocol::NativeClient::fetch_finder_follow_list | async fn(&self, last_buffer: core::option::Option<&[u8]>, now_unix: u32) -> anyhow::Result<wechat_protocol::finder::FinderReply> | Fetch followed Finder creators (`findergetfollowlist`, CGI 713).
+fn wechat_protocol::NativeClient::fetch_finder_history | async fn(&self, last_buffer: core::option::Option<&[u8]>, now_unix: u32) -> anyhow::Result<wechat_protocol::finder::FinderReply> | Fetch Finder watch history (`findergethistory`, CGI 3814).
+fn wechat_protocol::NativeClient::fetch_finder_liked_list | async fn(&self, last_buffer: core::option::Option<&[u8]>, now_unix: u32) -> anyhow::Result<wechat_protocol::finder::FinderReply> | Fetch liked Finder posts (`findergetlikedlist`, CGI 3965).
+fn wechat_protocol::NativeClient::fetch_finder_stream | async fn(&self, tab_type: u32, last_buffer: core::option::Option<&[u8]>, now_unix: u32) -> anyhow::Result<wechat_protocol::finder::FinderReply> | Fetch a Finder feed stream (`finderstream`, CGI 3901).
+fn wechat_protocol::NativeClient::fetch_finder_topic_list | async fn(&self, topic: &str, last_buffer: core::option::Option<&[u8]>, now_unix: u32) -> anyhow::Result<wechat_protocol::finder::FinderReply> | Fetch Finder posts under a topic tag (`findergettopiclist`, CGI 817).
+fn wechat_protocol::NativeClient::fetch_finder_user_page | async fn(&self, finder_username: &str, max_id: u64, last_buffer: core::option::Option<&[u8]>, now_unix: u32) -> anyhow::Result<wechat_protocol::finder::FinderReply> | Fetch a Finder creator's profile and feeds (`finderuserpage`, CGI 3736).
+fn wechat_protocol::NativeClient::follow_finder | async fn(&self, finder_username: &str, object_id: u64, nonce_id: &str, cancel: bool, now_unix: u32) -> anyhow::Result<()> | Follow or unfollow a Finder creator (`finderfollow`, CGI 3867).
 fn wechat_protocol::NativeClient::from_account_with_transport | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Bind an accepted account to a client backed by a pluggable [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::from_account_with_transport_and_persistence | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport, persistence: alloc::sync::Arc<dyn wechat_protocol::client::account::AccountPersistence>) -> anyhow::Result<Self> | Bind an accepted account with both a pluggable [`crate::transport::ProtocolTransport`] and a data-only persistence callback. Construction performs no network operation or initial write.
 fn wechat_protocol::NativeClient::group_detail_raw | async fn(&self, group_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2431,6 +2504,7 @@ fn wechat_protocol::NativeClient::heartbeat | async fn(&self, cursor: &[u8]) -> 
 fn wechat_protocol::NativeClient::init_contacts | async fn(&self, contact_sequence: u32, room_sequence: u32) -> anyhow::Result<wechat_protocol::wire::InitContactPage> | MISSING DOC
 fn wechat_protocol::NativeClient::init_contacts_receipt | async fn(&self, contact_sequence: u32, room_sequence: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::InitContactPage>> | MISSING DOC
 fn wechat_protocol::NativeClient::large_cdn_config | async fn(&self, route: wechat_protocol::media::large_cdn_config::LargeCdnRoute) -> anyhow::Result<wechat_protocol::media::CdnConfig> | MISSING DOC
+fn wechat_protocol::NativeClient::like_finder | async fn(&self, object_id: u64, nonce_id: &str, cancel: bool, now_unix: u32) -> anyhow::Result<()> | Like or unlike a Finder post (`finderlike`, CGI 3710).
 fn wechat_protocol::NativeClient::logout | async fn(&self) -> anyhow::Result<wechat_protocol::client::logout::LogoutReply> | Fence admission, drain prior requests, then submit logout at most once. The owner stays stopped after rejection, cancellation or uncertainty; this operation does not revoke remembered-device trust or delete profiles.
 fn wechat_protocol::NativeClient::lookup_contacts | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<wechat_protocol::wire::ContactLookup> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_contacts_raw | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2463,7 +2537,9 @@ fn wechat_protocol::NativeClient::own_qr_code | async fn(&self, style: wechat_pr
 fn wechat_protocol::NativeClient::own_qr_code_raw | async fn(&self, style: wechat_protocol::own_profile::OwnQrCodeStyle, reset: bool, current_url: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Fetch or reset (`reset = true`) the logged-in account's own QR code via CGI 168 (`getqrcode`), returning the raw protobuf reply bytes.
 fn wechat_protocol::NativeClient::poll_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::LoginStatus> | Asynchronously poll an issued login challenge using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::poll_login_guarded_async | #[cfg(not(target_arch = \"wasm32\"))] async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt, deadline: std::time::Instant, cancelled: impl core::ops::function::Fn() -> bool + core::marker::Send + core::marker::Sync + 'static) -> anyhow::Result<wechat_protocol::client::LoginStatus> | As [`Self::poll_login_async`], with a bound on any LAN risk-challenge listener: it closes at `deadline` (or the attempt's 15-minute limit, whichever is first) or as soon as `cancelled` returns true. The guard is polled while the listener runs; it must not block.
+fn wechat_protocol::NativeClient::post_finder_comment | async fn(&self, object_id: u64, nonce_id: &str, content: &str, client_id: &str, now_unix: u32) -> anyhow::Result<wechat_protocol::finder::FinderReply> | Post a comment on a Finder post (`findercomment`, CGI 3906).
 fn wechat_protocol::NativeClient::prepare_logout | fn(&self) -> anyhow::Result<wechat_protocol::client::account::PendingLogout> | Reserve one terminal operation before the embedding application commits its own local inhibition. No network work is started by reservation.
+fn wechat_protocol::NativeClient::preview_finder_user_page | async fn(&self, wx_username: &str, finder_username: &str, scene: u32, now_unix: u32) -> anyhow::Result<wechat_protocol::finder::FinderReply> | Preview a contact's linked Finder profile (`finderuserpagepreview`, CGI 6611).
 fn wechat_protocol::NativeClient::query_red_packet_detail | async fn(&self, request: &wechat_protocol::red_packets::RedPacketDetailRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketDetailReply> | Query a red packet's receipt totals and claim records (`qrydetailwxhb`, CGI 1585). It moves no money and may be repeated.
 fn wechat_protocol::NativeClient::query_transfer | async fn(&self, transfer: &wechat_protocol::payments::TransferRef) -> anyhow::Result<wechat_protocol::payments::TransferQuery> | Ask the service for a received transfer's status (command 84). It moves no money and may be repeated.
 fn wechat_protocol::NativeClient::quiesce_and_export | async fn(&self) -> anyhow::Result<wechat_protocol::client::AccountState> | Stop and drain the client, then move its credentials out exactly once. All cloned handles remain stopped and cannot export the transferred state.
@@ -2476,6 +2552,7 @@ fn wechat_protocol::NativeClient::request | async fn<T, F>(&self, operation: F) 
 fn wechat_protocol::NativeClient::reserve_file_upload | async fn(&self, destination: &str, progress_client_id: &str, file_name: &str, plaintext_bytes: usize, md5: &str) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | MISSING DOC
 fn wechat_protocol::NativeClient::resolve_web_a8key | async fn(&self, request: &wechat_protocol::webview_a8key::WebA8KeyRequest) -> anyhow::Result<wechat_protocol::webview_a8key::WebA8KeyResponse> | Ask WeChat to authorize an http or https address for the signed-in account. The reply is credential material for the account's web session.
 fn wechat_protocol::NativeClient::search_contact | async fn(&self, query: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactSearchResult> | Discover a contact without saving or requesting friendship.
+fn wechat_protocol::NativeClient::search_finder | async fn(&self, query: &str, offset: u32, last_buffer: core::option::Option<&[u8]>, now_unix: u32) -> anyhow::Result<wechat_protocol::finder::FinderReply> | Search Finder creators and posts (`findersearch`, CGI 3820).
 fn wechat_protocol::NativeClient::send_app_msg | async fn(&self, params: &wechat_protocol::forward::AppMsgSendParams) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit one type-`49` application message (such as a forwarded link, Channels card, or combine-and-forward `49/19` record) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`). No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_app_msg_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(&self, params: &wechat_protocol::forward::AppMsgSendParams, before_submit: F) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Submit one type-`49` application message over CGI `222` with a final pre-submission guard invoked right before transport handoff. No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_app_msg_with_source | async fn(&self, params: &wechat_protocol::forward::AppMsgSendParams, msg_source: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::forward::AppMsgSendReply> | Submit one type-`49` application message over CGI `222` with AppMsg field `12` (msgsource), as the official client sends a Group Note, and read the server create time from the reply. No automatic renewal or retry is performed; a lost reply is an uncertain outcome.
@@ -2957,6 +3034,31 @@ fn wechat_protocol::favorites::stored_favorite_media | fn(xml: &str) -> core::op
 fn wechat_protocol::file_upload::FileUploadReservation::validate | fn(&self) -> anyhow::Result<()> | MISSING DOC
 fn wechat_protocol::file_upload::decode_file_upload_reservation | fn(input: &[u8]) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | Decode the receipt from one authenticated CGI6691 response. This response has no client-ID echo; the caller must retain its association with the intent.
 fn wechat_protocol::file_upload::file_upload_request | fn(state: &wechat_protocol::client::AccountState, destination: &str, progress_client_id: &str, file_name: &str, plaintext_bytes: usize, md5: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
+fn wechat_protocol::finder::decode_finder_comment_post_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::finder::FinderReply> | Decode `FinderCommentResponse` (CGI 3906).
+fn wechat_protocol::finder::decode_finder_comments_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::finder::FinderReply> | Decode `FinderGetCommentDetailResponse` (CGI 3763).
+fn wechat_protocol::finder::decode_finder_feed_list_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::finder::FinderReply> | Decode a paginated feed list reply for liked list, history, or topic list CGIs.
+fn wechat_protocol::finder::decode_finder_follow_list_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::finder::FinderReply> | Decode `FinderGetFollowListResponse` (CGI 713).
+fn wechat_protocol::finder::decode_finder_object | fn(bytes: &[u8]) -> core::option::Option<wechat_protocol::finder::FinderFeedSummary> | Decode a protobuf `FinderObject` message into a [`FinderFeedSummary`].
+fn wechat_protocol::finder::decode_finder_ok_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode a base-status-only Finder mutation response (`finderlike`, `finderfollow`, `finderfav`).
+fn wechat_protocol::finder::decode_finder_search_response | fn(raw: &[u8], req_offset: u32) -> anyhow::Result<wechat_protocol::finder::FinderReply> | Decode `FinderSearchResponse` (CGI 3820).
+fn wechat_protocol::finder::decode_finder_stream_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::finder::FinderReply> | Decode `FinderStreamResponse` (CGI 3901).
+fn wechat_protocol::finder::decode_finder_user_page_preview_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::finder::FinderReply> | Decode `FinderUserPagePreviewResponse` (CGI 6611).
+fn wechat_protocol::finder::decode_finder_user_page_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::finder::FinderReply> | Decode `FinderUserPageResponse` (CGI 3736).
+fn wechat_protocol::finder::encode_finder_comment_post_request | fn(account: &wechat_protocol::client::AccountState, object_id: u64, nonce_id: &str, content: &str, client_id: &str, now_unix: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `FinderCommentRequest` (CGI 3906).
+fn wechat_protocol::finder::encode_finder_comments_request | fn(account: &wechat_protocol::client::AccountState, object_id: u64, nonce_id: &str, username: &str, last_buffer: core::option::Option<&[u8]>, now_unix: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `FinderGetCommentDetailRequest` (CGI 3763).
+fn wechat_protocol::finder::encode_finder_fav_request | fn(account: &wechat_protocol::client::AccountState, object_id: u64, nonce_id: &str, cancel: bool, now_unix: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `FinderFavRequest` (CGI 3515).
+fn wechat_protocol::finder::encode_finder_follow_list_request | fn(account: &wechat_protocol::client::AccountState, last_buffer: core::option::Option<&[u8]>, now_unix: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `FinderGetFollowListRequest` (CGI 713).
+fn wechat_protocol::finder::encode_finder_follow_request | fn(account: &wechat_protocol::client::AccountState, finder_username: &str, object_id: u64, nonce_id: &str, cancel: bool, now_unix: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `FinderFollowRequest` (CGI 3867).
+fn wechat_protocol::finder::encode_finder_history_request | fn(account: &wechat_protocol::client::AccountState, last_buffer: core::option::Option<&[u8]>, now_unix: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `FinderGetHistoryRequest` (CGI 3814).
+fn wechat_protocol::finder::encode_finder_like_request | fn(account: &wechat_protocol::client::AccountState, object_id: u64, nonce_id: &str, cancel: bool, now_unix: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `FinderLikeRequest` (CGI 3710).
+fn wechat_protocol::finder::encode_finder_liked_list_request | fn(account: &wechat_protocol::client::AccountState, last_buffer: core::option::Option<&[u8]>, now_unix: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `FinderGetLikedListRequest` (CGI 3965).
+fn wechat_protocol::finder::encode_finder_search_request | fn(account: &wechat_protocol::client::AccountState, query: &str, offset: u32, last_buffer: core::option::Option<&[u8]>, now_unix: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `FinderSearchRequest` (CGI 3820).
+fn wechat_protocol::finder::encode_finder_stream_request | fn(account: &wechat_protocol::client::AccountState, tab_type: u32, last_buffer: core::option::Option<&[u8]>, now_unix: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `FinderStreamRequest` (CGI 3901).
+fn wechat_protocol::finder::encode_finder_topic_list_request | fn(account: &wechat_protocol::client::AccountState, topic: &str, last_buffer: core::option::Option<&[u8]>, now_unix: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `FinderGetTopicListRequest` (CGI 817).
+fn wechat_protocol::finder::encode_finder_user_page_preview_request | fn(account: &wechat_protocol::client::AccountState, wx_username: &str, finder_username: &str, scene: u32, now_unix: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `FinderUserPagePreviewRequest` (CGI 6611).
+fn wechat_protocol::finder::encode_finder_user_page_request | fn(account: &wechat_protocol::client::AccountState, finder_username: &str, max_id: u64, last_buffer: core::option::Option<&[u8]>, now_unix: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `FinderUserPageRequest` (CGI 3736).
+fn wechat_protocol::finder::join_finder_token | fn(base: &str, token: &str) -> alloc::string::String | Join a Finder CDN base URL with its query token (`?token=` / `&token=`).
+fn wechat_protocol::finder::normalize_finder_cdn_url | fn(raw: &str) -> alloc::string::String | Normalize Finder CDN URLs (`wxapp.tc.qq.com` -> `finder.video.qq.com`, `http` -> `https`).
 fn wechat_protocol::forward::app_msg_send_request | fn(state: &wechat_protocol::client::AccountState, params: &wechat_protocol::forward::AppMsgSendParams) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`) request for a verified type-`49` application message subtype.
 fn wechat_protocol::forward::app_msg_send_request_with_source | fn(state: &wechat_protocol::client::AccountState, params: &wechat_protocol::forward::AppMsgSendParams, msg_source: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Like [`app_msg_send_request`], and also send AppMsg field `12` (msgsource), as the official client does for a Group Note (`<msgsource><alnode><fr>1</fr></alnode></msgsource>`).
 fn wechat_protocol::forward::combine_record_xml | fn(sender: &str, payload: &wechat_protocol::forward::CombineRecordPayload) -> anyhow::Result<alloc::string::String> | Build the wire-format `<appmsg>...</appmsg><fromusername>...</fromusername>` XML (without an outer `<msg>` wrapper) for a combine-and-forward (`49/19`) record message.
@@ -3571,6 +3673,10 @@ impl core::clone::Clone for wechat_protocol::favorites::FavoritesInfo | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::PreparedFavoriteSource | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::PreparedFavoriteUpload | impl | -
 impl core::clone::Clone for wechat_protocol::file_upload::FileUploadReservation | impl | -
+impl core::clone::Clone for wechat_protocol::finder::FinderCommentEntry | impl | -
+impl core::clone::Clone for wechat_protocol::finder::FinderCreatorProfile | impl | -
+impl core::clone::Clone for wechat_protocol::finder::FinderFeedSummary | impl | -
+impl core::clone::Clone for wechat_protocol::finder::FinderReply | impl | -
 impl core::clone::Clone for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl core::clone::Clone for wechat_protocol::forward::AppMsgSendReply | impl | -
 impl core::clone::Clone for wechat_protocol::forward::CombineRecordPayload | impl | -
@@ -3906,6 +4012,10 @@ impl core::cmp::Eq for wechat_protocol::favorites::FavoriteTagRename | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteTextItem | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteTouchReply | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoritesInfo | impl | -
+impl core::cmp::Eq for wechat_protocol::finder::FinderCommentEntry | impl | -
+impl core::cmp::Eq for wechat_protocol::finder::FinderCreatorProfile | impl | -
+impl core::cmp::Eq for wechat_protocol::finder::FinderFeedSummary | impl | -
+impl core::cmp::Eq for wechat_protocol::finder::FinderReply | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::CombineRecordPayload | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::RecordDataItem | impl | -
@@ -4186,6 +4296,10 @@ impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteTagRename | im
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteTextItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteTouchReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoritesInfo | impl | -
+impl core::cmp::PartialEq for wechat_protocol::finder::FinderCommentEntry | impl | -
+impl core::cmp::PartialEq for wechat_protocol::finder::FinderCreatorProfile | impl | -
+impl core::cmp::PartialEq for wechat_protocol::finder::FinderFeedSummary | impl | -
+impl core::cmp::PartialEq for wechat_protocol::finder::FinderReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::CombineRecordPayload | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordDataItem | impl | -
@@ -4366,6 +4480,9 @@ impl core::default::Default for wechat_protocol::favorites::FavoriteLinkContent 
 impl core::default::Default for wechat_protocol::favorites::FavoriteLocationContent | impl | -
 impl core::default::Default for wechat_protocol::favorites::FavoriteMediaContent | impl | -
 impl core::default::Default for wechat_protocol::favorites::FavoriteStoredNote | impl | -
+impl core::default::Default for wechat_protocol::finder::FinderCreatorProfile | impl | -
+impl core::default::Default for wechat_protocol::finder::FinderFeedSummary | impl | -
+impl core::default::Default for wechat_protocol::finder::FinderReply | impl | -
 impl core::default::Default for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::default::Default for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::default::Default for wechat_protocol::media_send::MediaSendOptions | impl | -
@@ -4589,6 +4706,10 @@ impl core::fmt::Debug for wechat_protocol::favorites::FavoritesInfo | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::PreparedFavoriteSource | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::PreparedFavoriteUpload | impl | -
 impl core::fmt::Debug for wechat_protocol::file_upload::FileUploadReservation | impl | -
+impl core::fmt::Debug for wechat_protocol::finder::FinderCommentEntry | impl | -
+impl core::fmt::Debug for wechat_protocol::finder::FinderCreatorProfile | impl | -
+impl core::fmt::Debug for wechat_protocol::finder::FinderFeedSummary | impl | -
+impl core::fmt::Debug for wechat_protocol::finder::FinderReply | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::AppMsgSendReply | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::CombineRecordPayload | impl | -
@@ -5021,6 +5142,10 @@ impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteT
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteTextItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteTouchReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoritesInfo | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::finder::FinderCommentEntry | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::finder::FinderCreatorProfile | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::finder::FinderFeedSummary | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::finder::FinderReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::CombineRecordPayload | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordDataItem | impl | -
@@ -5291,6 +5416,10 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteTo
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoritesInfo | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::PreparedFavoriteUpload | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::file_upload::FileUploadReservation | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::finder::FinderCommentEntry | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::finder::FinderCreatorProfile | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::finder::FinderFeedSummary | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::finder::FinderReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::AppMsgSendParams | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::CombineRecordPayload | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::RecordDataItem | impl<'de> | -
@@ -5482,6 +5611,10 @@ impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteTouchRep
 impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoritesInfo | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::favorites::PreparedFavoriteUpload | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::file_upload::FileUploadReservation | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::finder::FinderCommentEntry | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::finder::FinderCreatorProfile | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::finder::FinderFeedSummary | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::finder::FinderReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::forward::CombineRecordPayload | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::forward::RecordDataItem | impl | -
@@ -5611,6 +5744,7 @@ mod wechat_protocol::crypto | - | Cryptographic primitives shared by MMTLS, busi
 mod wechat_protocol::custom_stickers | - | Custom collection reads and mutations, separate from sticker chat sends.
 mod wechat_protocol::favorites | - | Favorites: storage usage (CGI 438), the item and tag sync streams (CGI 400) and item details (CGI 402), plus the changes this crate can make: deleting items and adding, removing, renaming and deleting tags (see [`FavoriteChangeReply`]), adding a chat message (see [`FavoriteChatItem`] and [`FavoriteAddRequest`]), with the uploads a picture or video needs first (see [`PreparedFavoriteUpload`]), and editing a note's text (see [`FavoriteStoredNote`] and [`FavoriteEditReply`]).
 mod wechat_protocol::file_upload | - | File-upload message reservation. This authenticated request can affect the account's message state; callers must persist its receipt and never retry an uncertain response automatically.
+mod wechat_protocol::finder | - | Finder / Channels (`finder*`) feed, search, creator profile, comment, and interaction codecs.
 mod wechat_protocol::forward | - | Wire codecs and XML builders for native message forwarding: - Static location pins (type `48`) over CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`). - Preserved application messages (type `49` subtypes) and combine-and-forward chat history records (type `49` / subtype `19`) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`).
 mod wechat_protocol::location | - | Static location pins (message type 48), read from the message XML without contacting a map service or joining the separate live-location protocol.
 mod wechat_protocol::media | - | Bounded native CDN transport. This uses the observed HTTP carrier on port 443, not HTTPS. Media encryption and advertised size/digests are checked separately.
@@ -5827,6 +5961,10 @@ struct wechat_protocol::favorites::FavoritesInfo | struct { public fields } | Th
 struct wechat_protocol::favorites::PreparedFavoriteSource | struct { private fields } | One file ready to stream to the Favorites CDN storage from an [`AsyncUploadSource`], encrypted one chunk at a time without holding the whole file in memory.
 struct wechat_protocol::favorites::PreparedFavoriteUpload | struct { public fields } | One file encrypted for the Favorites CDN storage.
 struct wechat_protocol::file_upload::FileUploadReservation | struct { public fields } | MISSING DOC
+struct wechat_protocol::finder::FinderCommentEntry | struct { public fields } | One comment returned by `findergetcommentdetail` (CGI 3763).
+struct wechat_protocol::finder::FinderCreatorProfile | struct { public fields } | Creator profile returned by `finderuserpage`, `finderuserpagepreview`, or `findergetfollowlist`.
+struct wechat_protocol::finder::FinderFeedSummary | struct { public fields } | Summary of one Finder video/post object.
+struct wechat_protocol::finder::FinderReply | struct { public fields } | Unified reply payload returned by Finder read and mutation codecs.
 struct wechat_protocol::forward::AppMsgSendParams | struct { public fields } | Parameters for submitting a type-`49` application message via CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`).
 struct wechat_protocol::forward::AppMsgSendReply | #[non_exhaustive] struct { public fields } | Reply to a CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`) request.
 struct wechat_protocol::forward::CombineRecordPayload | struct { public fields } | Complete combine-and-forward (`49/19`) record message payload.
@@ -6074,6 +6212,7 @@ variant wechat_protocol::Service::ContactBootstrap | - | Initial contact catalog
 variant wechat_protocol::Service::ContactSync | - | Contact catalog sync.
 variant wechat_protocol::Service::Favorites | - | Favorites and notes synchronization/mutation service.
 variant wechat_protocol::Service::FileUploadReservation | - | File upload reservation.
+variant wechat_protocol::Service::Finder | - | Finder / Channels feed, search, profile, comment, and interaction service.
 variant wechat_protocol::Service::GroupMetadata | - | Group catalog page.
 variant wechat_protocol::Service::GroupQrCode | - | A group's invite QR code.
 variant wechat_protocol::Service::Heartbeat | - | Persistent-connection heartbeat.

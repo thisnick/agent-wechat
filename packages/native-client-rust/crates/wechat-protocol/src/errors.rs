@@ -76,6 +76,8 @@ pub enum Service {
     MiniProgram,
     /// The result for one package, carried in an accepted `getwxacdndownloadurl` reply.
     MiniProgramPackage,
+    /// Finder / Channels feed, search, profile, comment, and interaction service.
+    Finder,
 }
 
 impl Service {
@@ -117,6 +119,7 @@ impl Service {
             Self::OwnQrCode => "Own QR code",
             Self::MiniProgram => "Mini Program service",
             Self::MiniProgramPackage => "Mini Program package",
+            Self::Finder => "Finder service",
         }
     }
 }
