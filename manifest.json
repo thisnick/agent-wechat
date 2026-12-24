@@ -1,0 +1,26 @@
+[
+  {
+    "name": "location-pins",
+    "description": "Location pins show WGS-84 coordinates, which can be copied, while their map links keep WeChat's own numbers. Favorites work the same way.",
+    "viewport": "desktop",
+    "seconds": 25,
+    "chapters": [
+      {
+        "title": "Location pins in a chat",
+        "at": 0.713
+      },
+      {
+        "title": "The same place in Favorites",
+        "at": 17.078
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "location-pins.gif",
+      "mp4": "location-pins.mp4",
+      "frames": "location-pins-frames.png"
+    },
+    "commit": "1b38c18be77412e40a0b579e017ec42ac666f7ae",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/51647598031"
+  }
+]
