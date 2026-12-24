@@ -1,0 +1,17 @@
+[package]
+name = "wechat-miniprogram"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Reads downloaded Mini Program packages without running them"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+aes = "0.8"
+cbc = "0.1"
+pbkdf2 = "0.12"
+sha1 = "0.10"
