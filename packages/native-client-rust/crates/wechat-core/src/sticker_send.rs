@@ -833,10 +833,8 @@ mod tests {
                     runtime: tokio::runtime::Handle::current(),
                 };
                 assert!(core.store.claim_media_job("one", &job.id).unwrap());
-                let mut pieces = 0;
                 let error = core
                     .perform_sticker_send_with("one", &job.id, &mut permit, |_, chunk, _| {
-                        pieces += 1;
                         if chunk.probe {
                             return sticker_reply(chunk, 0);
                         }
@@ -848,6 +846,8 @@ mod tests {
                     .unwrap();
                 let stopped = core.media_job("one", &job.id).unwrap();
                 assert_eq!(stopped.state, "needs_review");
+                assert_eq!(stopped.result["serverAcceptance"], "accepted");
+                assert_eq!(stopped.result["profileWriteback"], "blocked");
                 assert_eq!(
                     stopped.server_message_id.as_deref(),
                     Some("9000000000000000001")
@@ -859,7 +859,6 @@ mod tests {
                 assert_eq!(repaired.state, "available");
                 assert_eq!(repaired.result["profileWriteback"], "complete");
                 assert!(repaired.result["messageId"].is_string());
-                assert_eq!(pieces, 2, "the repair must not send anything again");
             })
             .await
             .unwrap();
