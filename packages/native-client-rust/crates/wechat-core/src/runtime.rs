@@ -1930,7 +1930,7 @@ impl Core {
             let plain = core
                 .vault
                 .open_record(&account, "send-payload", &encrypted)?;
-            let payload: SendPayload = serde_json::from_slice(&plain)?;
+            let mut payload: SendPayload = serde_json::from_slice(&plain)?;
             let mut state = core.account_state(&account)?;
             let native = core.account_upstream(&account)?;
             if let Some(mentions) = &payload.mentions {
@@ -1998,7 +1998,7 @@ impl Core {
             } else {
                 None
             };
-            if !core.store.claim_send(&account, &id)? {
+            if !core.claim_send_now(&account, &id, &mut payload)? {
                 return Ok(());
             }
             // Set by the pre-submission guard, which may run on another thread.
@@ -2676,7 +2676,7 @@ impl Core {
                 let backfill_delay = core.backfill_contact_profiles(&owned).unwrap_or(None);
                 // A failed label refresh is kept with its reason and retried
                 // later; it never stops the tick.
-                let _ = core.refresh_due_contact_labels(&owned, Some(&mut permit));
+                core.refresh_labels_in_session(&owned, &mut permit, &fence)?;
                 if core.store.pending_sync_count(&owned)? == 0 {
                     core.save_profile_checkpoint(&owned);
                 }
