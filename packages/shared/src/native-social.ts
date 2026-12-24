@@ -165,7 +165,8 @@ export class NativeSocialMethods extends NativeImageMethods {
    * `media` metadata. The daemon fetches the page with the account's web session and stores nothing.
    * A message without an `mp.weixin.qq.com` link fails with `article_link_required`; a page that
    * cannot be read fails with `article_unavailable` (with a factual `reason` and, for non-200 HTTP
-   * responses, `upstreamStatus`).
+   * responses, `upstreamStatus`),
+   * or with `article_blocked` when WeChat shows its blocked-page notice instead.
    */
   messageArticle(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageArticle> {
     return this.readArticle(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/article`, signal);
@@ -175,7 +176,8 @@ export class NativeSocialMethods extends NativeImageMethods {
    * structured `media` metadata. The daemon fetches the page with the account's web session and
    * stores nothing. A favorite without an `mp.weixin.qq.com` link fails with
    * `article_link_required`; a page that cannot be read fails with `article_unavailable` (with a
-   * factual `reason` and, for non-200 HTTP responses, `upstreamStatus`).
+   * factual `reason` and, for non-200 HTTP responses, `upstreamStatus`),
+   * or with `article_blocked` when WeChat shows its blocked-page notice instead.
    */
   favoriteArticle(accountId: string, favoriteId: number, signal?: AbortSignal): Promise<MessageArticle> {
     return this.readArticle(`v1/accounts/${id(accountId)}/favorites/${favoritePath(favoriteId)}/article`, signal);
@@ -185,7 +187,8 @@ export class NativeSocialMethods extends NativeImageMethods {
    * structured `media` metadata. The daemon fetches the page with the account's web session and
    * stores nothing. A post without an `mp.weixin.qq.com` link fails with `article_link_required`;
    * a page that cannot be read fails with `article_unavailable` (with a factual `reason` and, for
-   * non-200 HTTP responses, `upstreamStatus`).
+   * non-200 HTTP responses, `upstreamStatus`),
+   * or with `article_blocked` when WeChat shows its blocked-page notice instead.
    */
   momentArticle(accountId: string, momentId: string, signal?: AbortSignal): Promise<MessageArticle> {
     return this.readArticle(`v1/accounts/${id(accountId)}/moments/${id(momentId)}/article`, signal);

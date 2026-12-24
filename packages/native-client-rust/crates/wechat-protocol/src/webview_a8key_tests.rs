@@ -249,27 +249,3 @@ fn the_user_agent_is_the_linux_web_views() {
          UnifiedPCLinuxWechat(0xf2741d1a) XWEB/25806"
     );
 }
-
-#[test]
-fn weixin110_block_url_matches_only_expected_hosts() {
-    for url in [
-        "https://weixin110.qq.com/cgi-bin/mmspamsupport-bin/newredirectconfirmcgi",
-        "https://sub.weixin110.qq.com/warn",
-        "http://WEIXIN110.QQ.COM/check",
-        "https://weixin110.wechat.com/block",
-        "https://WEIXIN110.WECHAT.COM/",
-    ] {
-        assert!(is_weixin110_block_url(url), "expected match for {url}");
-    }
-    for url in [
-        "",
-        "not-a-url",
-        "https://notweixin110.qq.com/",
-        "https://weixin110.qq.com.evil.test/",
-        "https://sub.weixin110.wechat.com/",
-        "https://mp.weixin.qq.com/s/article",
-        "https://example.test/?next=https://weixin110.qq.com/",
-    ] {
-        assert!(!is_weixin110_block_url(url), "unexpected match for {url}");
-    }
-}

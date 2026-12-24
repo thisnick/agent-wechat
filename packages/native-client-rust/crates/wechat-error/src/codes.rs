@@ -29,6 +29,7 @@ codes! {
     ACCOUNT_SIGN_OUT_REQUIRED = "account_sign_out_required",
     AMBIGUOUS_APP_MESSAGE_METADATA = "ambiguous_app_message_metadata",
     AMBIGUOUS_APP_MESSAGE_TITLE = "ambiguous_app_message_title",
+    ARTICLE_BLOCKED = "article_blocked",
     ARTICLE_LINK_REQUIRED = "article_link_required",
     ARTICLE_UNAVAILABLE = "article_unavailable",
     ARTICLE_UPSTREAM_REJECTED = "article_upstream_rejected",
