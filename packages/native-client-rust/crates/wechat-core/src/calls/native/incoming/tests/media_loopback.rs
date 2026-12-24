@@ -486,6 +486,74 @@ fn wait_for_start(
     }
 }
 
+#[derive(Default)]
+struct NativeAudioRx {
+    start: Option<u16>,
+    packets: usize,
+    seen_tone: bool,
+    leading_silence: usize,
+    trailing_silence: usize,
+}
+
+impl NativeAudioRx {
+    fn accept(
+        &mut self,
+        opened: &audio_packet::OpenedPayload,
+        frames_per_packet: u8,
+        decoder: &mut OpusDecoder,
+        result: &mut PeerStats,
+    ) -> Result<()> {
+        let first = *self.start.get_or_insert(opened.sequence);
+        ensure!(
+            first > 0
+                && usize::from(opened.sequence) == usize::from(first) + self.packets
+                && opened.sequence < PEER_AUDIO_START,
+            "Synthetic native sender counter range or ordering"
+        );
+        self.packets += 1;
+        let audio = audio_packet::parse_ordinary95(opened.payload())?;
+        ensure!(
+            audio.primaries.len() == usize::from(frames_per_packet),
+            "Synthetic native sender packet grouping mismatch"
+        );
+        for packet in audio.primaries {
+            let pcm = decoder.decode(packet)?;
+            if !self.seen_tone {
+                let peak = pcm.iter().map(|&s| s.unsigned_abs()).max().unwrap_or(0);
+                if peak > 64 {
+                    self.seen_tone = true;
+                } else {
+                    // Keepalive silence emitted while attach_media runs under CPU load
+                    // still validates Live96 order above without counting against tone.
+                    self.leading_silence += 1;
+                    ensure!(
+                        self.leading_silence <= 250,
+                        "Synthetic native leading silence budget"
+                    );
+                    continue;
+                }
+            } else if result.received_primaries >= FRAMES {
+                let peak = pcm.iter().map(|&s| s.unsigned_abs()).max().unwrap_or(0);
+                if peak <= 64 {
+                    self.trailing_silence += 1;
+                    ensure!(
+                        self.trailing_silence <= 250,
+                        "Synthetic native trailing silence budget"
+                    );
+                    continue;
+                }
+            }
+            result.samples.extend(pcm);
+            result.received_primaries += 1;
+        }
+        ensure!(
+            result.received_primaries <= FRAMES + 8,
+            "Synthetic native media budget"
+        );
+        Ok(())
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn peer(
     socket: UdpSocket,
@@ -541,7 +609,7 @@ fn peer(
     };
     let mut next = Instant::now();
     let mut next_keepalive = Instant::now() + Duration::from_millis(50);
-    let mut native_audio_start = None;
+    let mut native_audio = NativeAudioRx::default();
     let mut pending_rx = std::collections::VecDeque::from(early_rx);
     let mut buffer = [0; 8198];
     diagnostic.stage.store(9, Ordering::Release);
@@ -595,28 +663,7 @@ fn peer(
             }
             let opened = channel.open(epoch, &pkt)?.context("Synthetic replay")?;
             if opened.packed_kind == 0x10 {
-                let first = *native_audio_start.get_or_insert(opened.sequence);
-                ensure!(
-                    first > 0
-                        && usize::from(opened.sequence)
-                            == usize::from(first)
-                                + result.received_primaries / usize::from(frames_per_packet)
-                        && opened.sequence < PEER_AUDIO_START,
-                    "Synthetic native sender counter range or ordering"
-                );
-                let audio = audio_packet::parse_ordinary95(opened.payload())?;
-                ensure!(
-                    audio.primaries.len() == usize::from(frames_per_packet),
-                    "Synthetic native sender packet grouping mismatch"
-                );
-                for packet in audio.primaries {
-                    result.samples.extend(decoder.decode(packet)?);
-                    result.received_primaries += 1;
-                }
-                ensure!(
-                    result.received_primaries <= FRAMES + 8,
-                    "Synthetic native media budget"
-                );
+                native_audio.accept(&opened, frames_per_packet, &mut decoder, &mut result)?;
             } else {
                 result.other_datagrams += 1;
                 ensure!(

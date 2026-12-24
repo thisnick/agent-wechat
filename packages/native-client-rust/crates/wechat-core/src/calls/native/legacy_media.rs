@@ -27,6 +27,11 @@ const RELAY_RETRANSMIT_INTERVAL: Duration = Duration::from_millis(200);
 const FIRST_CHECKIN_TIMEOUT: Duration = Duration::from_secs(3);
 const TOTAL_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const LEGACY_SILK_BITRATE: u32 = 24_000;
+/// Start sending paced silence frames when no local audio arrives for
+/// 100 ms (5 slots). Brief jitter stays silent so live speech is not
+/// interleaved with synthetic silence.
+const SILENCE_KEEPALIVE_AFTER_SLOTS: u64 = 5;
+const SILENCE_PCM_FRAME: [i16; 320] = [0; 320];
 
 fn epoch_ms32() -> u32 {
     SystemTime::now()
@@ -388,6 +393,10 @@ struct LegacyVoiceLoop<'a> {
     pacer: FramePacer,
     peer_idle_timeout: Duration,
     last_peer_activity: Instant,
+    encoder_generation: u32,
+    missing_audio_slots: u64,
+    silence_active: bool,
+    tx_started: bool,
     rtp_seq: u16,
     rtp_ts: u32,
     trace: bool,
@@ -431,6 +440,10 @@ impl<'a> LegacyVoiceLoop<'a> {
             pacer: FramePacer::new(format, Duration::ZERO),
             peer_idle_timeout,
             last_peer_activity: Instant::now(),
+            encoder_generation: worker.generation.load(Ordering::Acquire),
+            missing_audio_slots: 0,
+            silence_active: false,
+            tx_started: false,
             rtp_seq: 1,
             rtp_ts: 320,
             trace,
@@ -577,9 +590,35 @@ impl<'a> LegacyVoiceLoop<'a> {
         Ok(())
     }
 
+    fn reset_tx_encoder(&mut self) -> Result<()> {
+        match self.tx_codec {
+            LegacyAudioCodec::Opus => self.opus_enc.reset()?,
+            LegacyAudioCodec::Silk => self.silk_enc = SilkFrameEncoder::new(LEGACY_SILK_BITRATE)?,
+            other => bail!("Unsupported legacy audio codec {other:?}"),
+        }
+        Ok(())
+    }
+
     fn send_tx(&mut self) -> Result<()> {
+        let current_generation = self.worker.generation.load(Ordering::Acquire);
+        if current_generation != self.encoder_generation {
+            self.reset_tx_encoder()?;
+            self.encoder_generation = current_generation;
+            self.missing_audio_slots = 0;
+            self.silence_active = false;
+        }
+        let skipped_before = self.pacer.skipped_slots();
         if !self.pacer.poll(self.started.elapsed())? {
             return Ok(());
+        }
+        let skipped_now = self.pacer.skipped_slots().saturating_sub(skipped_before);
+        if skipped_now > 0 {
+            if self.tx_started {
+                self.rtp_ts = self
+                    .rtp_ts
+                    .wrapping_add((skipped_now as u32).wrapping_mul(320));
+            }
+            self.missing_audio_slots = self.missing_audio_slots.saturating_add(skipped_now);
         }
         let mut next_frame = None;
         while let Ok(item) = self.audio.try_recv() {
@@ -592,19 +631,40 @@ impl<'a> LegacyVoiceLoop<'a> {
                 .tx_stale_frames
                 .fetch_add(1, Ordering::Relaxed);
         }
-        let Some(frame) = next_frame else {
-            self.worker
-                .metrics
-                .tx_input_underruns
-                .fetch_add(1, Ordering::Relaxed);
+        if let Some(frame) = next_frame {
+            self.missing_audio_slots = 0;
+            self.silence_active = false;
+            return self.send_pcm_frame(&frame.request.samples, &[&frame]);
+        }
+        self.worker
+            .metrics
+            .tx_input_underruns
+            .fetch_add(1, Ordering::Relaxed);
+        self.missing_audio_slots = self.missing_audio_slots.saturating_add(1);
+        if self.missing_audio_slots <= SILENCE_KEEPALIVE_AFTER_SLOTS {
+            if self.tx_started {
+                self.rtp_ts = self.rtp_ts.wrapping_add(320);
+            }
             return Ok(());
-        };
+        }
+        if !self.worker.current() || self.worker.stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        if !self.silence_active {
+            self.reset_tx_encoder()?;
+            self.silence_active = true;
+        }
+        self.send_pcm_frame(&SILENCE_PCM_FRAME, &[])
+    }
+
+    fn send_pcm_frame(&mut self, samples: &[i16], frames: &[&QueuedAudio]) -> Result<()> {
         let encoded = match self.tx_codec {
-            LegacyAudioCodec::Opus => self.opus_enc.encode(&frame.request.samples)?,
-            LegacyAudioCodec::Silk => self.silk_enc.encode_frame(&frame.request.samples)?,
+            LegacyAudioCodec::Opus => self.opus_enc.encode(samples)?,
+            LegacyAudioCodec::Silk => self.silk_enc.encode_frame(samples)?,
             other => bail!("Unsupported legacy audio codec {other:?}"),
         };
         let framed = pack_legacy_audio(self.tx_codec, self.rtp_seq, self.rtp_ts, &encoded)?;
+        self.tx_started = true;
         self.rtp_seq = self.rtp_seq.wrapping_add(1);
         self.rtp_ts = self.rtp_ts.wrapping_add(320);
         let packet = self.cipher.seal(LEGACY_DATA_TYPE_AUDIO, &framed)?;
@@ -617,7 +677,62 @@ impl<'a> LegacyVoiceLoop<'a> {
                 encoded.len()
             );
         }
-        let _ = send_datagram(&self.socket, self.endpoint, &packet, self.worker, &[&frame])?;
+        if !send_datagram(&self.socket, self.endpoint, &packet, self.worker, frames)? {
+            self.reset_tx_encoder()?;
+        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_encoder_reset_discards_pre_mute_speech_before_silence_keepalive() {
+        let format = AudioFormat::new(16000, 1, 20).unwrap();
+        let loud: Vec<i16> = (0..320usize)
+            .map(|i| {
+                if (i / 8).is_multiple_of(2) {
+                    10_000
+                } else {
+                    -10_000
+                }
+            })
+            .collect();
+
+        // Opus: resetting before silence keepalive prevents lookahead leak.
+        let mut opus_enc = OpusEncoder::new(format, 20_000).unwrap();
+        let _ = opus_enc.encode(&loud).unwrap();
+        opus_enc.reset().unwrap();
+        let opus_silence = opus_enc.encode(&SILENCE_PCM_FRAME).unwrap();
+        let mut opus_dec = OpusDecoder::new(format).unwrap();
+        let opus_pcm = opus_dec.decode(&opus_silence).unwrap();
+        let opus_peak = opus_pcm
+            .iter()
+            .map(|&s| s.unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        assert!(
+            opus_peak <= 4,
+            "expected silent Opus frame, got {opus_peak}"
+        );
+
+        // SILK: recreating the encoder before silence keepalive prevents lookahead leak.
+        let mut silk_enc = SilkFrameEncoder::new(LEGACY_SILK_BITRATE).unwrap();
+        let _ = silk_enc.encode_frame(&loud).unwrap();
+        silk_enc = SilkFrameEncoder::new(LEGACY_SILK_BITRATE).unwrap();
+        let silk_silence = silk_enc.encode_frame(&SILENCE_PCM_FRAME).unwrap();
+        let mut silk_dec = SilkFrameDecoder::new().unwrap();
+        let silk_pcm = silk_dec.decode_frame(&silk_silence).unwrap();
+        let silk_peak = silk_pcm
+            .iter()
+            .map(|&s| s.unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        assert!(
+            silk_peak <= 4,
+            "expected silent SILK frame, got {silk_peak}"
+        );
     }
 }
