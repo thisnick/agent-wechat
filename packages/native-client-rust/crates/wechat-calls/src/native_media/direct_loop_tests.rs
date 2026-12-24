@@ -1,3 +1,4 @@
+use super::audio_tx::{MAX_PENDING_PAIR_GAP_SLOTS, SILENCE_KEEPALIVE_AFTER_SLOTS};
 use super::*;
 use wechat_protocol::calls::audio_packet::LiveMediaError::*;
 
