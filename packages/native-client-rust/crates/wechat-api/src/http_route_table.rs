@@ -26,6 +26,7 @@ pub(crate) fn all_routes() -> impl Iterator<Item = &'static Route> {
         .chain(crate::contact_remark_image::ROUTES)
         .chain(crate::own_profile::ROUTES)
         .chain(crate::mini_programs::ROUTES)
+        .chain(crate::voice_transcripts::ROUTES)
 }
 pub(crate) const ROUTES: &[Route] = &[
     Route {method:"POST",path:"/v1/accounts/{a}/search/contacts",id:"searchContacts",tag:"contacts",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::Type("NativeContactSearchRequest"),query:Body::None,response:Body::Type("NativeContactSearch"),status:200,sdk:&[("response","NativeContactSearch")],summary:"Discover a person on WeChat and return an opaque send reference."},
@@ -1213,20 +1214,6 @@ pub(crate) const ROUTES: &[Route] = &[
         status: 200,
         sdk: &[("response", "TransferActionResult")],
         summary: "Send back the transfer in a message you received. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.",
-    },
-    Route {
-        method: "POST",
-        path: "/v1/accounts/{a}/messages/{id}/transcript",
-        id: "transcribeMessage",
-        tag: "messages",
-        scope: Scope::All(&["read", "media"]),
-        idempotency: Idempotency::No,
-        request: Body::None,
-        query: Body::None,
-        response: Body::Type("MessageTranscript"),
-        status: 200,
-        sdk: &[("response", "MessageTranscript")],
-        summary: "Turn a voice note into text with WeChat's own transcription. The daemon downloads the note if needed, sends its audio to WeChat, waits up to a minute for the text and saves it with the message. A text that is already saved is returned without asking WeChat. The status is `failed` when no speech was heard.",
     },
     Route {
         method: "GET",

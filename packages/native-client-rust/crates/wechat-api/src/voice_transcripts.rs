@@ -1,5 +1,7 @@
 //! The text of a voice note, from WeChat's own transcription.
 use super::*;
+#[cfg(test)]
+use crate::http_route_table::{Body, Idempotency, Route, Scope};
 
 pub(super) fn routes() -> Router<App> {
     Router::new().api_route(
@@ -7,6 +9,25 @@ pub(super) fn routes() -> Router<App> {
         post(transcribe),
     )
 }
+
+/// Interface listing rows for the routes above.
+#[cfg(test)]
+pub(crate) const ROUTES: &[Route] = &[
+    Route {
+        method: "POST",
+        path: "/v1/accounts/{a}/messages/{id}/transcript",
+        id: "transcribeMessage",
+        tag: "messages",
+        scope: Scope::All(&["read", "media"]),
+        idempotency: Idempotency::No,
+        request: Body::None,
+        query: Body::None,
+        response: Body::Type("MessageTranscript"),
+        status: 200,
+        sdk: &[("response", "MessageTranscript")],
+        summary: "Turn a voice note into text with WeChat's own transcription. The daemon downloads the note if needed, sends its audio to WeChat, waits up to a minute for the text and saves it with the message. A text that is already saved is returned without asking WeChat. The status is `failed` when no speech was heard.",
+    },
+];
 
 async fn transcribe(
     State(app): State<App>,
