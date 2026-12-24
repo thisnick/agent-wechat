@@ -216,7 +216,8 @@ export class NativeSocialMethods extends NativeImageMethods {
   }
   /**
    * Translate a text message, the reply text of a quote, or the saved transcript of a voice note
-   * with WeChat's own translation. `to` is a language as WeChat names it, such as `en` or `zh_CN`.
+   * with WeChat's own translation. `to` is one of the languages WeChat
+   * translates to, such as `en`, `zh_CN` or `ja`; another fails with `invalid_translation_language`.
    * The translation is saved with the message in place of the one it had, and one already saved in
    * that language is returned without asking WeChat. `provider` says who made it: accept values you
    * don't know. A text already in that language fails with `translation_not_needed`, a voice note

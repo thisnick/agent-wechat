@@ -15,6 +15,8 @@ struct Script {
     detected: Option<&'static str>,
     /// The code detection fails with instead.
     failed: Option<ErrorCode>,
+    /// The language the reply names instead of the wanted one.
+    answered: Option<&'static str>,
     detections: usize,
 }
 
@@ -28,7 +30,7 @@ impl Translator for Script {
                 credit: Some("Translated by Weixin".into()),
                 source_lang: self.source.map(Into::into),
             }],
-            target_lang: Some(target.into()),
+            target_lang: Some(self.answered.unwrap_or(target).into()),
         })
     }
     fn detect(&mut self, _: &str) -> Result<TextLangDetectReply> {
@@ -90,6 +92,51 @@ fn a_text_in_the_wanted_language_is_told_from_a_failure() {
             ..Default::default()
         };
         assert!(codes::TRANSLATION_FAILED.is(&run(&mut other).unwrap_err()));
+    }
+}
+
+#[test]
+fn a_language_wechat_does_not_know_is_refused() {
+    // Asked for `zh` or `xx`, WeChat named `en` and returned an English text or the original.
+    for text in ["Good morning", "Hello"] {
+        let mut unknown = Script {
+            text,
+            source: Some("en"),
+            answered: Some("en"),
+            ..Default::default()
+        };
+        let error = run(&mut unknown).unwrap_err();
+        assert!(codes::INVALID_TRANSLATION_LANGUAGE.is(&error), "{error:#}");
+        assert_eq!(unknown.detections, 0);
+    }
+    let mut spelled = Script {
+        text: "你好",
+        source: Some("en"),
+        answered: Some("zh-cn"),
+        ..Default::default()
+    };
+    assert_eq!(run(&mut spelled).unwrap(), "你好");
+}
+
+#[test]
+fn close_variants_of_a_language_are_the_same_answer() {
+    for (one, other) in [("zh_TW", "zh_HK"), ("pt_BR", "pt"), ("en", "en")] {
+        assert!(written_alike(one, other) && written_alike(other, one));
+    }
+    for (one, other) in [("zh_CN", "zh_TW"), ("en", "zh_CN"), ("en", "es")] {
+        assert!(!written_alike(one, other), "{one} {other}");
+    }
+}
+
+#[test]
+fn only_the_languages_of_the_official_client_can_be_asked_for() {
+    assert_eq!(wanted_language("zh-tw").unwrap(), "zh_TW");
+    assert!(LANGUAGES
+        .iter()
+        .all(|name| wanted_language(name).is_ok_and(|asked| asked == *name)));
+    for unknown in ["zh", "zh_Hans", "xx", "en_US", "nl"] {
+        let error = wanted_language(unknown).unwrap_err();
+        assert!(codes::INVALID_TRANSLATION_LANGUAGE.is(&error), "{unknown}");
     }
 }
 

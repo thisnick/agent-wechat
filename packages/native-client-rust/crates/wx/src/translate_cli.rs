@@ -9,7 +9,8 @@ pub(crate) struct TranslateArgs {
     /// Message ID of a text message, a quoted reply or a voice note that was turned into text,
     /// from wx messages list (the id field).
     id: String,
-    /// Language to translate to, such as en, zh_CN or ja. Replaces the saved translation.
+    /// Language to translate to: zh_CN, zh_TW, zh_HK, en, id, ms, es, ko, it, ja, pt, ru, th, vi,
+    /// ar, tr, de or fr. Replaces the saved translation.
     #[arg(long, value_name = "LANG", required_unless_present = "clear")]
     to: Option<String>,
     /// Remove the translation saved with the message instead.

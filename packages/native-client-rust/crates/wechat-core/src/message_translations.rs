@@ -21,7 +21,8 @@ use wechat_protocol::msg_translate::{
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MessageTranslationRequest {
-    /// Language to translate to, as WeChat names it, such as `en`, `zh_CN` or `ja`.
+    /// Language to translate to: `zh_CN`, `zh_TW`, `zh_HK`, `en`, `id`, `ms`, `es`, `ko`, `it`,
+    /// `ja`, `pt`, `ru`, `th`, `vi`, `ar`, `tr`, `de` or `fr`. Any other is refused.
     pub to: String,
 }
 
@@ -86,6 +87,29 @@ fn language(name: &str) -> Result<String> {
     })
 }
 
+/// The languages the official client translates to.
+const LANGUAGES: [&str; 18] = [
+    "zh_CN", "zh_TW", "zh_HK", "en", "id", "ms", "es", "ko", "it", "ja", "pt", "ru", "th", "vi",
+    "ar", "tr", "de", "fr",
+];
+
+/// The language to translate to, as WeChat names it.
+fn wanted_language(name: &str) -> Result<String> {
+    let name = language(name)?;
+    ensure!(
+        LANGUAGES.contains(&name.as_str()),
+        codes::INVALID_TRANSLATION_LANGUAGE
+    );
+    Ok(name)
+}
+
+/// Whether two names stand for the same written language: `zh_TW` and `zh_HK`
+/// do, and `zh_CN` with its simplified characters is another one.
+fn written_alike(one: &str, other: &str) -> bool {
+    let base = |name: &str| name.split('_').next().map(str::to_owned);
+    base(one) == base(other) && (one == "zh_CN") == (other == "zh_CN")
+}
+
 /// The text of a saved message that WeChat can translate: a text message, the
 /// reply text of a quote, or the transcript of a voice note.
 fn message_text(message: &wechat_profile::Message) -> Result<String> {
@@ -142,6 +166,14 @@ fn translate(
     remote: &mut impl Translator,
 ) -> Result<String> {
     let reply = remote.translate(input, target)?;
+    // Asked for a language it doesn't know, WeChat answers in English, or with
+    // the text as it was, and says so.
+    if let Some(answered) = &reply.target_lang {
+        ensure!(
+            language(answered).is_ok_and(|answered| written_alike(&answered, target)),
+            codes::INVALID_TRANSLATION_LANGUAGE
+        );
+    }
     let item = reply
         .items
         .into_iter()
@@ -252,7 +284,7 @@ impl Core {
             bail!(codes::SERVICE_STOPPING);
         }
         crate::source_message_id(message_id)?;
-        let target = language(&request.to)?;
+        let target = wanted_language(&request.to)?;
         let translation = |text| MessageTranslation {
             provider: MessageResultProvider::Wechat,
             text,
