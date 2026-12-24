@@ -123,6 +123,14 @@ def sources(mic_a=True, b=True, generation_b=1):
         rows.append(dict(trackId=8, generation=generation_b, contactId='Bob', microphoneEnabled=True))
     request('conference_sources', sources=rows)
 stream_state = {'a': True, 'b': True, 'generation_b': 1}
+# Held while audio is sent and while the sources change, so that no packet reaches
+# the fixture for a source that has just left ('stale').
+stream_lock = threading.Lock()
+
+def change_streams(a=True, b=True, generation_b=1):
+    with stream_lock:
+        stream_state.update(a=a, b=b, generation_b=generation_b)
+        sources(mic_a=a, b=b, generation_b=generation_b)
 pump_error = []
 
 def pump():
@@ -131,10 +139,11 @@ def pump():
     try:
         while not pump_stop.is_set():
             slot = int((time.monotonic() - origin) / 0.02)
-            for track, value, enabled, generation in [(7, 1000, stream_state['a'], 1), (8, 2000, stream_state['b'], stream_state['generation_b'])]:
-                if enabled:
-                    request('conference_audio', trackId=track, generation=generation, sequence=sequence[track], sampleOffset=slot * 320, value=value)
-                    sequence[track] += 1
+            with stream_lock:
+                for track, value, enabled, generation in [(7, 1000, stream_state['a'], 1), (8, 2000, stream_state['b'], stream_state['generation_b'])]:
+                    if enabled:
+                        request('conference_audio', trackId=track, generation=generation, sequence=sequence[track], sampleOffset=slot * 320, value=value)
+                        sequence[track] += 1
             pump_stop.wait(max(0, origin + (slot + 1) * 0.02 - time.monotonic()))
     except BaseException as e:
         if not pump_stop.is_set():
@@ -217,19 +226,14 @@ try:
     client.send('d default')
     client.expect('Local audio devices changed.', mark)
     assert stats()['audioFrames'] > before, 'device_dialog_blocked_media'
-    stream_state['a'] = False
     mark = len(client.output())
-    sources(mic_a=False)
+    change_streams(a=False)
     client.expect('mic off', mark)
-    stream_state['a'] = True
-    sources(mic_a=True)
-    stream_state['b'] = False
+    change_streams()
     mark = len(client.output())
-    sources(b=False)
+    change_streams(b=False)
     client.expect('left', mark)
-    stream_state['generation_b'] = 2
-    sources(b=True, generation_b=2)
-    stream_state['b'] = True
+    change_streams(generation_b=2)
     time.sleep(0.4)
     assert not pump_error, pump_error
     pump_stop.set()
