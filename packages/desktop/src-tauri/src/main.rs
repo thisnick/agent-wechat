@@ -1684,7 +1684,5 @@ fn main() {
 #[path = "main_tests.rs"]
 mod tests;
 
-// Covers Windows (the target bug) and Linux (already rejects cross-address binds);
-// macOS keeps standard BSD SO_REUSEADDR semantics unchanged.
-#[cfg(all(test, any(windows, target_os = "linux")))]
+#[cfg(test)]
 mod hub_port_conflict_tests;

@@ -3,15 +3,24 @@ use crate::{
     hub,
 };
 use rand::RngCore;
+use serde_json::json;
+#[cfg(any(windows, target_os = "linux"))]
 use serde_json::Value;
 use std::{
     collections::HashSet,
     net::{Ipv4Addr, TcpListener},
-    path::{Path, PathBuf},
-    process::{Command as StdCommand, Output, Stdio},
+    path::PathBuf,
     sync::{atomic::AtomicU32, Mutex, OnceLock},
     time::Duration,
 };
+#[cfg(any(windows, target_os = "linux"))]
+use std::{
+    path::Path,
+    process::{Command as StdCommand, ExitStatus, Stdio},
+    sync::atomic::Ordering,
+    time::Instant,
+};
+#[cfg(any(windows, target_os = "linux"))]
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpListener as TokioTcpListener,
@@ -72,47 +81,296 @@ fn wx_binary() -> PathBuf {
     PathBuf::from(std::env::var_os("WX_BINARY").expect("WX_BINARY is required"))
 }
 
+/// Stopping the hub after real local HTTP and network HTTPS traffic (both
+/// server-closed `Connection: close` and active keep-alive connections) and
+/// immediately restarting it on the same ports must succeed on every platform.
+#[tokio::test]
+#[ignore = "requires the freshly built wx executable through WX_BINARY"]
+async fn hub_serve_stop_and_immediate_restart_reuses_ports_after_traffic() {
+    let binary = wx_binary();
+    let binaries = binary
+        .parent()
+        .expect("WX_BINARY must live inside a parent directory");
+    let local_port = reserve_port();
+    let net_port = reserve_port();
+    let root = wechat_platform::private_tempdir("hub-immediate-restart-").unwrap();
+    let data = root.path().join("hub");
+    let config = Config {
+        local_port,
+        network_port: net_port,
+        network_enabled: true,
+        ..Config::default()
+    };
+    let key = hub::fresh_key();
+    let mut running = hub::start(&config, &data, binaries, key.clone(), &AtomicU32::new(0))
+        .await
+        .expect("initial hub::start on free ports must succeed");
+
+    let local_conn = hub::local_connection(&config);
+    let cert_pem = std::fs::read_to_string(data.join("network/certificate.pem")).unwrap();
+    let net_conn = Connection {
+        id: "net".into(),
+        name: "net".into(),
+        endpoint: format!("https://127.0.0.1:{net_port}"),
+        local: false,
+        server_id: None,
+        certificate: Some(cert_pem),
+    };
+
+    // Exercise server-closed (`Connection: close`) and persistent keep-alive
+    // traffic on both local HTTP and network HTTPS listeners so accepted
+    // sockets enter TIME_WAIT on shutdown.
+    let local_keep_alive = hub::http(&local_conn).unwrap();
+    let net_keep_alive = hub::http(&net_conn).unwrap();
+    for (label, client, endpoint) in [
+        ("local", &local_keep_alive, local_conn.endpoint.as_str()),
+        ("network", &net_keep_alive, net_conn.endpoint.as_str()),
+    ] {
+        let closed = client
+            .get(format!("{endpoint}/v1/status"))
+            .bearer_auth(key.as_str())
+            .header(reqwest::header::CONNECTION, "close")
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{label} Connection: close request failed: {e}"));
+        assert!(
+            closed.status().is_success(),
+            "{label} Connection: close status was {}",
+            closed.status()
+        );
+        let _ = closed.bytes().await.unwrap();
+
+        let kept = client
+            .get(format!("{endpoint}/v1/status"))
+            .bearer_auth(key.as_str())
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{label} keep-alive request failed: {e}"));
+        assert!(
+            kept.status().is_success(),
+            "{label} keep-alive status was {}",
+            kept.status()
+        );
+        let _ = kept.bytes().await.unwrap();
+    }
+
+    // Exercise an authenticated write on the local listener and read it back
+    // over the TLS network listener.
+    let created = local_keep_alive
+        .post(format!("{}/v1/accounts", local_conn.endpoint))
+        .bearer_auth(key.as_str())
+        .json(&json!({ "id": "restart-traffic" }))
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .expect("POST /v1/accounts failed");
+    assert_eq!(created.status().as_u16(), 201);
+    let _ = created.bytes().await.unwrap();
+
+    let listed = net_keep_alive
+        .get(format!("{}/v1/accounts", net_conn.endpoint))
+        .bearer_auth(key.as_str())
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .expect("GET /v1/accounts over TLS failed");
+    assert!(listed.status().is_success());
+    let _ = listed.bytes().await.unwrap();
+
+    let first_server_id = running.identity["serverId"].as_str().unwrap().to_owned();
+    let first_generation = running.identity["ownershipGeneration"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Stop gracefully and immediately restart on the exact same ports while
+    // `local_keep_alive` and `net_keep_alive` remain in scope.
+    hub::stop(&mut running)
+        .await
+        .expect("graceful hub::stop must succeed");
+
+    let mut restarted = hub::start(&config, &data, binaries, key.clone(), &AtomicU32::new(0))
+        .await
+        .unwrap_or_else(|err| {
+            panic!(
+                "immediate hub restart on ports {local_port}/{net_port} failed after traffic: \
+                 {err:#}"
+            )
+        });
+
+    let local_after = hub::identity(&local_conn, key.as_str())
+        .await
+        .expect("restarted local HTTP listener must answer /v1/status");
+    let net_after = hub::identity(&net_conn, key.as_str())
+        .await
+        .expect("restarted network HTTPS listener must answer /v1/status");
+    assert_eq!(
+        local_after["serverId"].as_str(),
+        Some(first_server_id.as_str())
+    );
+    assert_eq!(
+        net_after["serverId"].as_str(),
+        Some(first_server_id.as_str())
+    );
+    assert_ne!(
+        local_after["ownershipGeneration"].as_str(),
+        Some(first_generation.as_str())
+    );
+
+    drop(local_keep_alive);
+    drop(net_keep_alive);
+    hub::stop(&mut restarted)
+        .await
+        .expect("final hub::stop must succeed");
+}
+
+// The cross-address conflict tests below cover Windows (the target bug) and
+// Linux (which already rejects 0.0.0.0:P + 127.0.0.1:P co-binds); macOS keeps
+// standard BSD SO_REUSEADDR semantics unchanged.
+
+#[cfg(windows)]
+const WSAEACCES: i32 = 10013;
+#[cfg(windows)]
+const WSAEADDRINUSE: i32 = 10048;
+#[cfg(target_os = "linux")]
+const EADDRINUSE: i32 = 98;
+
+#[cfg(any(windows, target_os = "linux"))]
+fn is_port_conflict_io_error(error: &std::io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        matches!(error.raw_os_error(), Some(WSAEADDRINUSE | WSAEACCES))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        error.raw_os_error() == Some(EADDRINUSE) && error.kind() == std::io::ErrorKind::AddrInUse
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn is_port_conflict_os_code(code: i32) -> bool {
+    #[cfg(windows)]
+    {
+        matches!(code, WSAEADDRINUSE | WSAEACCES)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        code == EADDRINUSE
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn extract_os_error_code(message: &str) -> Option<i32> {
+    let (_, tail) = message.rsplit_once("(os error ")?;
+    let (digits, _) = tail.split_once(')')?;
+    digits.parse::<i32>().ok()
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+struct CliJsonError {
+    code: String,
+    message: String,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn parse_cli_json_error(stderr: &str) -> Option<CliJsonError> {
+    stderr.lines().rev().find_map(|line| {
+        let value = serde_json::from_str::<Value>(line).ok()?;
+        let err = value.get("error")?;
+        Some(CliJsonError {
+            code: err.get("code")?.as_str()?.to_owned(),
+            message: err.get("message")?.as_str()?.to_owned(),
+        })
+    })
+}
+
+/// Validates a `wx --json` failure across a process boundary by exit code,
+/// structured JSON error code, and the OS error code reported by `io::Error`.
+#[cfg(any(windows, target_os = "linux"))]
+fn validate_bind_conflict_cli_error(
+    status: ExitStatus,
+    stderr: &str,
+    expected_address: Option<&str>,
+    context: &str,
+) -> Result<(), String> {
+    if status.code() != Some(2) {
+        return Err(format!(
+            "{context}: expected exit code 2 (invalid_configuration_or_input), got {status}; \
+             stderr={stderr}"
+        ));
+    }
+    let Some(parsed) = parse_cli_json_error(stderr) else {
+        return Err(format!(
+            "{context}: expected JSON error line in stderr, got: {stderr}"
+        ));
+    };
+    if parsed.code != "invalid_configuration_or_input" {
+        return Err(format!(
+            "{context}: expected error.code=\"invalid_configuration_or_input\", got {:?} \
+             (message={:?}); stderr={stderr}",
+            parsed.code, parsed.message
+        ));
+    }
+    let os_code = extract_os_error_code(&parsed.message);
+    if !os_code.is_some_and(is_port_conflict_os_code) {
+        return Err(format!(
+            "{context}: expected a port-conflict OS error code in message, got os_code={os_code:?} \
+             (message={:?}); stderr={stderr}",
+            parsed.message
+        ));
+    }
+    if let Some(addr) = expected_address {
+        if !parsed.message.contains(addr) {
+            return Err(format!(
+                "{context}: expected conflicting address {addr:?} in message {:?}; stderr={stderr}",
+                parsed.message
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, target_os = "linux"))]
 enum ServeOutcome {
-    Ready {
-        child: Child,
-        stderr: String,
-    },
-    Exited {
-        status: std::process::ExitStatus,
-        stderr: String,
-    },
+    Ready { child: Child, stderr: String },
+    Exited { status: ExitStatus, stderr: String },
 }
 
+#[cfg(any(windows, target_os = "linux"))]
+const AGENT_ENV_VARS: &[&str] = &[
+    "AGENT_WECHAT_TOKEN",
+    "AGENT_WECHAT_TOKEN_FILE",
+    "AGENT_WECHAT_SERVER_CONFIG",
+    "AGENT_WECHAT_DATA_DIR",
+    "AGENT_WECHAT_COMPUTER_NAME",
+    "AGENT_WECHAT_CONFIG",
+    "AGENT_WECHAT_URL",
+    "AGENT_WECHAT_SERVER",
+];
+
+#[cfg(any(windows, target_os = "linux"))]
 fn strip_agent_env(command: &mut Command) {
-    for variable in [
-        "AGENT_WECHAT_TOKEN",
-        "AGENT_WECHAT_TOKEN_FILE",
-        "AGENT_WECHAT_SERVER_CONFIG",
-        "AGENT_WECHAT_DATA_DIR",
-        "AGENT_WECHAT_COMPUTER_NAME",
-        "AGENT_WECHAT_CONFIG",
-        "AGENT_WECHAT_URL",
-        "AGENT_WECHAT_SERVER",
-    ] {
+    for variable in AGENT_ENV_VARS {
         command.env_remove(variable);
     }
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 fn strip_agent_env_std(command: &mut StdCommand) {
-    for variable in [
-        "AGENT_WECHAT_TOKEN",
-        "AGENT_WECHAT_TOKEN_FILE",
-        "AGENT_WECHAT_SERVER_CONFIG",
-        "AGENT_WECHAT_DATA_DIR",
-        "AGENT_WECHAT_COMPUTER_NAME",
-        "AGENT_WECHAT_CONFIG",
-        "AGENT_WECHAT_URL",
-        "AGENT_WECHAT_SERVER",
-    ] {
+    for variable in AGENT_ENV_VARS {
         command.env_remove(variable);
     }
 }
 
+#[cfg(any(windows, target_os = "linux"))]
+async fn kill_child(mut child: Child) {
+    let _ = child.kill().await;
+    let _ = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
+}
+
+#[cfg(any(windows, target_os = "linux"))]
 async fn spawn_wx_serve(
     binary: &Path,
     data: &Path,
@@ -150,15 +408,32 @@ async fn spawn_wx_serve(
     }
     let mut child = command.spawn().expect("failed to spawn wx serve");
     let mut stdin = child.stdin.take().unwrap();
-    if let Err(err) = stdin.write_all(token.as_bytes()).await {
-        if err.kind() != std::io::ErrorKind::BrokenPipe {
+    let write_res =
+        tokio::time::timeout(Duration::from_secs(5), stdin.write_all(token.as_bytes())).await;
+    match write_res {
+        Ok(Ok(())) => {
+            let shutdown_res = tokio::time::timeout(Duration::from_secs(5), stdin.shutdown()).await;
+            match shutdown_res {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) if err.kind() == std::io::ErrorKind::BrokenPipe => {}
+                Ok(Err(err)) => {
+                    kill_child(child).await;
+                    panic!("failed closing wx serve stdin: {err}");
+                }
+                Err(_) => {
+                    kill_child(child).await;
+                    panic!("timed out closing wx serve stdin");
+                }
+            }
+        }
+        Ok(Err(err)) if err.kind() == std::io::ErrorKind::BrokenPipe => {}
+        Ok(Err(err)) => {
             kill_child(child).await;
             panic!("failed writing token to wx serve stdin: {err}");
         }
-    } else if let Err(err) = stdin.shutdown().await {
-        if err.kind() != std::io::ErrorKind::BrokenPipe {
+        Err(_) => {
             kill_child(child).await;
-            panic!("failed closing wx serve stdin: {err}");
+            panic!("timed out writing token to wx serve stdin");
         }
     }
     drop(stdin);
@@ -189,73 +464,92 @@ async fn spawn_wx_serve(
                 }
             }
             Ok(Ok(None)) => {
-                let status = child.wait().await.unwrap();
+                let status = match tokio::time::timeout(Duration::from_secs(10), child.wait()).await
+                {
+                    Ok(Ok(status)) => status,
+                    Ok(Err(err)) => {
+                        kill_child(child).await;
+                        panic!("error waiting for wx serve exit: {err}; stderr={collected}");
+                    }
+                    Err(_) => {
+                        kill_child(child).await;
+                        panic!(
+                            "wx serve closed stderr but did not exit within 10s; stderr={collected}"
+                        );
+                    }
+                };
                 return ServeOutcome::Exited {
                     status,
                     stderr: collected,
                 };
             }
-            Ok(Err(error)) => panic!("error reading wx serve stderr: {error}; stderr={collected}"),
+            Ok(Err(error)) => {
+                kill_child(child).await;
+                panic!("error reading wx serve stderr: {error}; stderr={collected}");
+            }
             Err(_) => {
-                let _ = child.kill().await;
-                let _ = child.wait().await;
+                kill_child(child).await;
                 panic!("wx serve timed out; stderr={collected}");
             }
         }
     }
 }
 
-async fn kill_child(mut child: Child) {
-    let _ = child.kill().await;
-    let _ = child.wait().await;
+#[cfg(any(windows, target_os = "linux"))]
+struct DaemonRun {
+    status: Option<ExitStatus>,
+    timed_out: bool,
+    stdout: String,
+    stderr: String,
 }
 
-/// Parses the JSON error line emitted by `wx --json` and asserts its message
-/// describes a socket bind conflict rather than an unrelated startup failure.
-fn assert_bind_conflict_stderr(stderr: &str, context: &str) {
-    let message = stderr
-        .lines()
-        .rev()
-        .find_map(|line| {
-            serde_json::from_str::<Value>(line)
-                .ok()
-                .and_then(|v| v.get("error")?.get("message")?.as_str().map(str::to_owned))
-        })
-        .unwrap_or_else(|| {
-            panic!("{context}: expected JSON error line in stderr, got: {stderr}");
-        });
-    let lower = message.to_ascii_lowercase();
-    let is_bind_conflict = [
-        "already in use",
-        "only one usage",
-        "access permissions",
-        "os error 98",
-        "os error 10048",
-        "os error 10013",
-    ]
-    .iter()
-    .any(|needle| lower.contains(needle));
-    assert!(
-        is_bind_conflict,
-        "{context}: exited for a non-bind error ({message:?}); full stderr={stderr}"
-    );
+#[cfg(any(windows, target_os = "linux"))]
+fn wait_child_bounded(child: &mut std::process::Child, timeout: Duration) -> Option<ExitStatus> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) => {}
+            Err(_) => return None,
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
-fn run_wx_daemon(
+/// Runs a `wx daemon` subcommand with stdout/stderr sent to regular files (not
+/// pipes) and a bounded wait. A detached `wx serve` grandchild on Windows can
+/// inherit pipe handles from `Command::output()` and block EOF indefinitely;
+/// file redirection plus `try_wait()` ensures this helper can never hang.
+#[cfg(any(windows, target_os = "linux"))]
+fn run_wx_daemon_bounded(
     binary: &Path,
     root: &Path,
     data: &Path,
     local_port: u16,
     network: Option<(u16, &Path, &Path)>,
     subcommand: &[&str],
-) -> Output {
+    timeout: Duration,
+) -> DaemonRun {
+    static SEQ: AtomicU32 = AtomicU32::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let home = root.join("home");
     let config_home = home.join("config");
     let data_home = home.join("data-home");
     let runtime_dir = root.join("runtime");
+    let io_dir = root.join("cmd-io");
     std::fs::create_dir_all(&config_home).unwrap();
     std::fs::create_dir_all(&data_home).unwrap();
     std::fs::create_dir_all(&runtime_dir).unwrap();
+    std::fs::create_dir_all(&io_dir).unwrap();
+
+    let stdout_path = io_dir.join(format!("run-{seq}.stdout"));
+    let stderr_path = io_dir.join(format!("run-{seq}.stderr"));
+    let stdout_file = std::fs::File::create(&stdout_path).unwrap();
+    let stderr_file = std::fs::File::create(&stderr_path).unwrap();
+
     let mut command = StdCommand::new(binary);
     command
         .arg("--json")
@@ -274,6 +568,9 @@ fn run_wx_daemon(
     }
     command
         .args(subcommand)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(stdout_file))
+        .stderr(Stdio::from(stderr_file))
         .env("HOME", &home)
         .env("USERPROFILE", &home)
         .env("XDG_CONFIG_HOME", &config_home)
@@ -283,11 +580,134 @@ fn run_wx_daemon(
         .env("XDG_RUNTIME_DIR", &runtime_dir)
         .env_remove("DBUS_SESSION_BUS_ADDRESS");
     strip_agent_env_std(&mut command);
-    command.output().expect("failed to execute wx daemon")
+
+    let mut child = command.spawn().expect("failed to spawn wx daemon");
+    let status = wait_child_bounded(&mut child, timeout);
+    let timed_out = status.is_none();
+    if timed_out {
+        let _ = child.kill();
+        let _ = wait_child_bounded(&mut child, Duration::from_secs(5));
+    }
+    let stdout = std::fs::read_to_string(&stdout_path).unwrap_or_default();
+    let stderr = std::fs::read_to_string(&stderr_path).unwrap_or_default();
+    DaemonRun {
+        status,
+        timed_out,
+        stdout,
+        stderr,
+    }
+}
+
+/// Last-resort cleanup if a test-started daemon ignored `wx daemon stop`:
+/// verifies both creation timestamp and canonical executable before signalling.
+#[cfg(any(windows, target_os = "linux"))]
+fn force_stop_recorded_daemon(binary: &Path, record_path: &Path) {
+    let Ok(bytes) = std::fs::read(record_path) else {
+        return;
+    };
+    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+        return;
+    };
+    let Some(pid) = value["pid"].as_u64().and_then(|p| u32::try_from(p).ok()) else {
+        return;
+    };
+    let Some(start_ticks) = value["startTicks"].as_str() else {
+        return;
+    };
+    let Ok(expected_exe) = std::fs::canonicalize(binary) else {
+        return;
+    };
+    let Some((created, actual_exe)) = wechat_platform::process_identity(pid) else {
+        return;
+    };
+    if created != start_ticks || actual_exe != expected_exe {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(mut killer) = StdCommand::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            let _ = wait_child_bounded(&mut killer, Duration::from_secs(5));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        unsafe {
+            libc::kill(pid as i32, libc::SIGKILL);
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while wechat_platform::process_identity(pid).is_some() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Ensures any daemon started under `data` is stopped cleanly (and force-killed
+/// as a last resort) even if a test assertion panics.
+#[cfg(any(windows, target_os = "linux"))]
+struct DaemonGuard<'a> {
+    binary: &'a Path,
+    root: &'a Path,
+    data: &'a Path,
+    local_port: u16,
+    cleaned: bool,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+impl<'a> DaemonGuard<'a> {
+    fn new(binary: &'a Path, root: &'a Path, data: &'a Path, local_port: u16) -> Self {
+        Self {
+            binary,
+            root,
+            data,
+            local_port,
+            cleaned: false,
+        }
+    }
+
+    fn stop_now(&mut self) -> Option<String> {
+        self.cleaned = true;
+        let record_path = self.data.join("daemon").join("process.json");
+        if !record_path.exists() {
+            return None;
+        }
+        let stop = run_wx_daemon_bounded(
+            self.binary,
+            self.root,
+            self.data,
+            self.local_port,
+            None,
+            &["daemon", "stop", "--timeout", "10"],
+            Duration::from_secs(20),
+        );
+        if stop.timed_out || !stop.status.is_some_and(|s| s.success()) {
+            force_stop_recorded_daemon(self.binary, &record_path);
+            return Some(format!(
+                "cleanup `daemon stop` failed (timed_out={}, status={:?}): stdout={} stderr={}",
+                stop.timed_out, stop.status, stop.stdout, stop.stderr
+            ));
+        }
+        None
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+impl Drop for DaemonGuard<'_> {
+    fn drop(&mut self) {
+        if !self.cleaned {
+            let _ = self.stop_now();
+        }
+    }
 }
 
 /// Wildcard then loopback: desktop `hub::start` pre-check must reject
 /// `127.0.0.1:P` when another listener already holds `0.0.0.0:P`.
+#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
 #[ignore = "runs with WX_BINARY port-conflict suite so all Step 1 Windows repro cases execute in one pass"]
 async fn desktop_precheck_rejects_port_already_bound_on_wildcard() {
@@ -319,14 +739,20 @@ async fn desktop_precheck_rejects_port_already_bound_on_wildcard() {
         }
         Err(err) => err,
     };
+    let io_err = err
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<std::io::Error>());
     assert!(
-        err.to_string().contains("local port is already in use"),
-        "desktop pre-check did not reject 0.0.0.0:{port} as in use; got error: {err:#}"
+        io_err.is_some_and(is_port_conflict_io_error),
+        "desktop pre-check did not reject 0.0.0.0:{port} with a port-conflict OS error \
+         (io_err={io_err:?}, raw_os_error={:?}); got error: {err:#}",
+        io_err.and_then(std::io::Error::raw_os_error)
     );
 }
 
 /// Wildcard then loopback: `wx serve --listen 127.0.0.1:P` must fail when
 /// another listener already holds `0.0.0.0:P`.
+#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
 #[ignore = "requires the freshly built wx executable through WX_BINARY"]
 async fn hub_serve_local_rejects_port_already_bound_on_wildcard() {
@@ -357,14 +783,10 @@ async fn hub_serve_local_rejects_port_already_bound_on_wildcard() {
         }
         ServeOutcome::Exited { status, stderr } => {
             drop(occupied);
-            assert!(
-                !status.success(),
-                "wx serve exited successfully despite 0.0.0.0:{port} conflict; stderr={stderr}"
-            );
-            assert_bind_conflict_stderr(
-                &stderr,
-                &format!("wx serve --listen 127.0.0.1:{port} against 0.0.0.0:{port}"),
-            );
+            let ctx = format!("wx serve --listen 127.0.0.1:{port} against 0.0.0.0:{port}");
+            if let Err(reason) = validate_bind_conflict_cli_error(status, &stderr, None, &ctx) {
+                panic!("{reason}");
+            }
         }
     }
 }
@@ -372,6 +794,7 @@ async fn hub_serve_local_rejects_port_already_bound_on_wildcard() {
 /// Loopback then wildcard: `wx serve --network-listen 0.0.0.0:P` must fail when
 /// another program already holds `127.0.0.1:P` (otherwise clients connecting to
 /// `https://127.0.0.1:P` reach the wrong program while the hub reports ready).
+#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
 #[ignore = "requires the freshly built wx executable through WX_BINARY"]
 async fn hub_serve_network_rejects_port_already_bound_on_loopback() {
@@ -443,23 +866,20 @@ async fn hub_serve_network_rejects_port_already_bound_on_loopback() {
         }
         ServeOutcome::Exited { status, stderr } => {
             decoy_task.abort();
-            assert!(
-                !status.success(),
-                "wx serve exited successfully despite 127.0.0.1:{net_port} conflict; stderr={stderr}"
+            let ctx = format!(
+                "wx serve --network-listen 0.0.0.0:{net_port} against 127.0.0.1:{net_port}"
             );
-            assert_bind_conflict_stderr(
-                &stderr,
-                &format!(
-                    "wx serve --network-listen 0.0.0.0:{net_port} against 127.0.0.1:{net_port}"
-                ),
-            );
+            if let Err(reason) = validate_bind_conflict_cli_error(status, &stderr, None, &ctx) {
+                panic!("{reason}");
+            }
         }
     }
 }
 
 /// Hub binds first, then another socket tries the opposite address (both
 /// `0.0.0.0:net_port` -> `127.0.0.1:net_port` and `127.0.0.1:local_port` ->
-/// `0.0.0.0:local_port`): both co-binds must fail.
+/// `0.0.0.0:local_port`): both co-binds must fail with a port-conflict OS error.
+#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
 #[ignore = "requires the freshly built wx executable through WX_BINARY"]
 async fn hub_serve_listeners_prevent_later_opposite_address_cobind() {
@@ -492,86 +912,88 @@ async fn hub_serve_listeners_prevent_later_opposite_address_cobind() {
 
     let hijack_network = TcpListener::bind((Ipv4Addr::LOCALHOST, net_port));
     let shadow_local = TcpListener::bind((Ipv4Addr::UNSPECIFIED, local_port));
-    let hijack_ok = hijack_network.is_ok();
-    let shadow_ok = shadow_local.is_ok();
+    let describe = |res: &std::io::Result<TcpListener>| match res {
+        Ok(sock) => format!("Ok({:?})", sock.local_addr()),
+        Err(err) => format!(
+            "Err(kind={:?}, raw_os_error={:?}, msg={err})",
+            err.kind(),
+            err.raw_os_error()
+        ),
+    };
+    let hijack_desc = describe(&hijack_network);
+    let shadow_desc = describe(&shadow_local);
+    let hijack_rejected = hijack_network
+        .as_ref()
+        .is_err_and(is_port_conflict_io_error);
+    let shadow_rejected = shadow_local.as_ref().is_err_and(is_port_conflict_io_error);
     drop(hijack_network);
     drop(shadow_local);
     kill_child(child).await;
 
     assert!(
-        !hijack_ok && !shadow_ok,
-        "opposite-address co-bind succeeded against live wx serve \
-         (127.0.0.1:{net_port} over 0.0.0.0:{net_port}: succeeded={hijack_ok}; \
-          0.0.0.0:{local_port} over 127.0.0.1:{local_port}: succeeded={shadow_ok}); \
-         stderr={stderr}"
+        hijack_rejected && shadow_rejected,
+        "opposite-address co-bind was not rejected with a port-conflict OS error against live \
+         wx serve (127.0.0.1:{net_port} over 0.0.0.0:{net_port}: {hijack_desc}; \
+         0.0.0.0:{local_port} over 127.0.0.1:{local_port}: {shadow_desc}); stderr={stderr}"
     );
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 struct DaemonConflictCase<'a> {
     data: &'a Path,
     local_port: u16,
     network: Option<(u16, &'a Path, &'a Path)>,
     subcommand: &'a [&'a str],
     occupied: TcpListener,
-    expected_substrings: &'a [&'a str],
+    expected_address: Option<String>,
     label: String,
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 fn check_daemon_conflict(
     binary: &Path,
     root: &Path,
     case: DaemonConflictCase<'_>,
 ) -> Option<String> {
-    let out = run_wx_daemon(
+    // Declare guard before holding `occupied` so unwinding always drops
+    // `occupied` before stopping any daemon started during the case.
+    let mut guard = DaemonGuard::new(binary, root, case.data, case.local_port);
+    let occupied = case.occupied;
+    let run = run_wx_daemon_bounded(
         binary,
         root,
         case.data,
         case.local_port,
         case.network,
         case.subcommand,
+        Duration::from_secs(35),
     );
-    // Release the occupying socket before stopping any daemon that unexpectedly started.
-    drop(case.occupied);
-    if out.status.success() {
-        let stop = run_wx_daemon(
-            binary,
-            root,
-            case.data,
-            case.local_port,
-            case.network,
-            &["daemon", "stop"],
-        );
-        let stop_note = if stop.status.success() {
-            String::new()
-        } else {
-            format!(
-                "; cleanup `daemon stop` also failed ({}): stdout={} stderr={}",
-                stop.status,
-                String::from_utf8_lossy(&stop.stdout),
-                String::from_utf8_lossy(&stop.stderr)
-            )
-        };
+    drop(occupied);
+    let stop_note = guard
+        .stop_now()
+        .map(|note| format!("; {note}"))
+        .unwrap_or_default();
+
+    if run.timed_out {
         return Some(format!(
-            "{} unexpectedly succeeded: stdout={} stderr={}{stop_note}",
-            case.label,
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+            "{} timed out after 35s: stdout={} stderr={}{stop_note}",
+            case.label, run.stdout, run.stderr
         ));
     }
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    if case
-        .expected_substrings
-        .iter()
-        .any(|needle| !combined.contains(needle))
-    {
+    let status = run.status.expect("non-timed-out run must have status");
+    if status.success() {
         return Some(format!(
-            "{} failed without expected substrings {:?}: {combined}",
-            case.label, case.expected_substrings
+            "{} unexpectedly succeeded ({status}): stdout={} stderr={}{stop_note}",
+            case.label, run.stdout, run.stderr
         ));
+    }
+    if let Err(reason) = validate_bind_conflict_cli_error(
+        status,
+        &run.stderr,
+        case.expected_address.as_deref(),
+        &case.label,
+    ) {
+        return Some(format!("{reason}{stop_note}"));
     }
     None
 }
@@ -579,6 +1001,7 @@ fn check_daemon_conflict(
 /// Service port check (`wx daemon restart` -> `service::check_ports_free`) and
 /// daemon start pre-check (`wx daemon start` -> `daemon::start_locked`) must
 /// reject cross-address conflicts in both orders.
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
 #[ignore = "requires the freshly built wx executable through WX_BINARY"]
 fn wx_daemon_port_checks_reject_cross_address_conflicts() {
@@ -599,7 +1022,7 @@ fn wx_daemon_port_checks_reject_cross_address_conflicts() {
             network: None,
             subcommand: &["daemon", "restart"],
             occupied: occupied_a,
-            expected_substrings: &["already in use"],
+            expected_address: Some(format!("127.0.0.1:{port_a}")),
             label: format!(
                 "case A (0.0.0.0:{port_a} -> wx daemon restart --listen 127.0.0.1:{port_a})"
             ),
@@ -624,7 +1047,7 @@ fn wx_daemon_port_checks_reject_cross_address_conflicts() {
             network: Some((net_port_b, &cert_b, &key_b)),
             subcommand: &["daemon", "restart"],
             occupied: occupied_b,
-            expected_substrings: &["network listen address", "already in use"],
+            expected_address: Some(format!("0.0.0.0:{net_port_b}")),
             label: format!(
                 "case B (127.0.0.1:{net_port_b} -> wx daemon restart --network-listen 0.0.0.0:{net_port_b})"
             ),
@@ -646,7 +1069,7 @@ fn wx_daemon_port_checks_reject_cross_address_conflicts() {
             network: None,
             subcommand: &["daemon", "start"],
             occupied: occupied_c,
-            expected_substrings: &["daemon listener is occupied"],
+            expected_address: None,
             label: format!(
                 "case C (0.0.0.0:{port_c} -> wx daemon start --listen 127.0.0.1:{port_c})"
             ),
