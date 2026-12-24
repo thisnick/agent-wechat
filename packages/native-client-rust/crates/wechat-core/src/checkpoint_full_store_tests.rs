@@ -449,6 +449,7 @@ fn the_shared_store_stays_readable_for_one_stream_while_the_other_rewrites_it() 
         data: std::fs::read(&path).unwrap(),
         metadata: std::fs::read(path.with_extension("crc")).unwrap(),
         cursor: contact_position(400),
+        received: Vec::new(),
         rewrite: true,
     };
     receive(&core, "contact-received-cursor", &journal.cursor);
@@ -497,6 +498,7 @@ fn stop_rewrite(
         data: std::fs::read(&path).unwrap(),
         metadata: std::fs::read(path.with_extension("crc")).unwrap(),
         cursor: value.to_vec(),
+        received: Vec::new(),
         rewrite: true,
     };
     let put = |key: String, plain: &[u8]| {

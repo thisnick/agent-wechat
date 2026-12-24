@@ -119,8 +119,8 @@ impl Tone {
             self.pending = None;
             self.encoder.reset()?;
         }
-        let sequence = u16::try_from(self.sequence)?;
-        let timestamp = u32::try_from(self.timestamp)?;
+        let sequence = (self.sequence & u64::from(u16::MAX)) as u16;
+        let timestamp = (self.timestamp & u64::from(u32::MAX)) as u32;
         let mut pcm = self.source.next_frame()?;
         if !microphone_enabled {
             pcm.fill(0);
@@ -145,6 +145,9 @@ impl Tone {
                 .seal_audio(self.epoch, u64::try_from(now.as_millis())?, &packet)?;
         self.report.prepared_datagrams += 1;
         Ok(Some(datagram))
+    }
+    pub fn set_allow_legacy_wrap(&mut self, enabled: bool) {
+        self.channel.set_allow_legacy_wrap(enabled);
     }
     pub fn finish(mut self) -> ToneReport {
         self.channel.close();
@@ -272,5 +275,39 @@ mod tests {
             .unwrap()
             .is_some());
         assert_eq!(tone.report.skipped_slots, 0);
+    }
+
+    #[test]
+    fn tone_wraps_rtp_sequence_and_timestamp_cleanly() {
+        let mut tone = Tone::new(&selected(), 1, epoch(), 1).unwrap();
+        tone.set_allow_legacy_wrap(true);
+        tone.sequence = u64::from(u16::MAX - 1);
+        tone.timestamp = u64::from(u32::MAX) - 319;
+        let mut receiver = Live96::new_legacy_receive_only(
+            [7; 32],
+            77,
+            MediaContext {
+                room_id: 42,
+                own_member: 1,
+                peer_member: 0,
+                connection_id: 1,
+            },
+            epoch(),
+        )
+        .unwrap();
+        let mut seqs = Vec::new();
+        for slot in 0..4u64 {
+            let pkt = tone
+                .poll(Duration::from_millis(slot * 20), true)
+                .unwrap()
+                .unwrap();
+            let opened = receiver.open(epoch(), &pkt).unwrap().unwrap();
+            let audio = audio_packet::parse_ordinary95(opened.payload()).unwrap();
+            seqs.push((audio.last_sequence, audio.last_timestamp));
+        }
+        assert_eq!(
+            seqs,
+            [(65534, u32::MAX - 319), (65535, 0), (0, 320), (1, 640),]
+        );
     }
 }

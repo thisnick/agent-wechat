@@ -658,8 +658,10 @@
     "up": "Up to"
   },
   "mediaOutbox": {
+    "batchUploadsExpiredAttachAgain": "The uploaded files are no longer available. Attach them again.",
     "couldnTReadImageTry": "Couldn't read this image. Try exporting it as JPEG or PNG.",
     "imageTooLargeProcessResize": "Image is too large to process. Resize it or send it as a file.",
+    "uploadExpiredAttachAgain": "The uploaded file is no longer available. Attach it again.",
     "uploadInterruptedChooseFileAgain": "Upload interrupted. Choose the file again."
   },
   "mentionEditor": {
@@ -896,6 +898,7 @@
     "unsupportedQuoteSendKind": "This message kind cannot carry a reply.",
     "noLongerGroupCachedHistory": "You are no longer in this group. Cached history is still available.",
     "oneTheseContactsCannotAdded": "One of these contacts cannot be added to an ordinary group.",
+    "profileBusy": "This profile is busy right now. Try again in a moment.",
     "profileConfirmationDoesNotMatch": "The profile confirmation does not match.",
     "profileHasOperationProgressWait": "This profile has an operation in progress. Wait for it to finish, then try again.",
     "quotedMessageChangedSelectAgain": "The quoted message changed. Select it again.",
@@ -904,6 +907,8 @@
     "refreshGroupSMembersBefore": "Refresh the group’s members before sending mentions.",
     "selectMessageWantReplyAgain": "Select the message you want to reply to again.",
     "sendKeyAlreadyUse": "This send key is already in use.",
+    "sendNotReceivedTryAgain": "Not received by the hub. You can try again.",
+    "sendReceiptExpired": "This send’s status is no longer available on the hub.",
     "contactCardNotFound": "That contact couldn’t be found on WeChat.",
     "contactCardUnsupported": "That contact can’t be shared as a contact card.",
     "contactCardInvalid": "This contact card request isn’t valid.",
@@ -1576,8 +1581,8 @@
     "previewNotSentBadge": "Preview only · not sent until connected",
     "cancel": "Cancel",
     "cancelCall": "Cancel",
-    "capWarningDescription": "WeChat calls end automatically at 20 minutes. Save or wrap up within 90 seconds.",
-    "capWarningTitle": "Approaching the 20-minute call limit",
+    "capWarningDescription": "Calls end automatically at 24 hours. Wrap up within 5 minutes.",
+    "capWarningTitle": "Approaching the 24-hour call limit",
     "close": "Close",
     "closeChat": "Close chat",
     "decline": "Decline",
