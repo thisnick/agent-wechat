@@ -104,6 +104,7 @@ pub(super) async fn prepare(
         camera_enabled: AtomicBool::new(false),
         initial_camera_off_pending: AtomicBool::new(false),
         initial_camera_off_deadlines: Mutex::new(None),
+        duration_deadline: Mutex::new(None),
         rx_video_packets_seen: Arc::new(AtomicBool::new(false)),
         peer_camera_on: AtomicBool::new(true),
         video_watch: Mutex::default(),
@@ -466,22 +467,23 @@ impl Actor {
             if self.phase() == IncomingPhase::Joined {
                 if self.local_stop_requested()
                     || !self.worker.authorized()
-                    || self
-                        .joined_deadline
-                        .is_some_and(|deadline| Instant::now() >= deadline)
+                    || self.worker.media_stop.load(Ordering::Acquire)
                 {
-                    return self.exit();
+                    return self.exit(false);
+                }
+                if self
+                    .joined_deadline
+                    .is_some_and(|deadline| Instant::now() >= deadline)
+                {
+                    return self.exit(true);
                 }
                 if let Err(error) = self.start_media() {
                     if error.is::<UnsupportedCallMedia>() {
-                        return self.exit();
+                        return self.exit(false);
                     }
                     return Err(error);
                 }
                 if self.media.is_some() {
-                    if self.worker.media_stop.load(Ordering::Acquire) {
-                        return self.exit();
-                    }
                     self.worker
                         .joined_commands_ready
                         .store(true, Ordering::Release);
@@ -543,7 +545,7 @@ impl Actor {
                     if self.phase() == IncomingPhase::Joined
                         && (self.local_stop_requested() || !self.worker.authorized())
                     {
-                        return self.exit();
+                        return self.exit(false);
                     }
                     return Err(error);
                 }
@@ -551,13 +553,15 @@ impl Actor {
                     if error.is::<UnsupportedCallMedia>()
                         && self.phase() == IncomingPhase::Joined =>
                 {
-                    return self.exit()
+                    return self.exit(false)
                 }
                 Err(error) => return Err(error),
             }
             // A malformed peer must not turn a zero-timeout server into a busy
             // loop; this also bounds local command latency between polls.
-            thread::sleep(Duration::from_millis(10));
+            if !self.worker.duration_limit_due() {
+                thread::sleep(Duration::from_millis(10));
+            }
         }
     }
     fn phase(&self) -> IncomingPhase {
@@ -840,7 +844,7 @@ impl Actor {
                 if let Err(error) = result {
                     self.abort_preconnect();
                     if error.is::<UnsupportedCallMedia>() && self.phase() == IncomingPhase::Joined {
-                        self.exit()?;
+                        self.exit(false)?;
                         return Ok(BackendOutcome::Ended);
                     }
                     if error.is::<CallRpcNotSubmitted>() && self.drain_commands()? {
@@ -866,12 +870,14 @@ impl Actor {
                         // once instead of reviving it through the normal owner
                         // grace period. Established calls keep their own grace.
                         self.worker.media_stop.store(true, Ordering::Release);
-                        self.exit()?;
+                        self.exit(false)?;
                         return Ok(BackendOutcome::Ended);
                     }
                     return Err(error);
                 }
-                self.joined_deadline = Some(Instant::now() + self.inner.config.max_duration);
+                let deadline = Instant::now() + self.inner.config.max_duration;
+                self.joined_deadline = Some(deadline);
+                self.worker.arm_duration_deadline(deadline);
                 Ok(BackendOutcome::Admitted)
             }
             Operation::Reject => {
@@ -1139,12 +1145,17 @@ impl Actor {
         self.inner
             .invalidate_app_session_on_error(&self.worker.lease.authority().account_id, result)
     }
-    fn exit(&mut self) -> Result<()> {
+    fn exit(&mut self, duration_limit_reached: bool) -> Result<()> {
         let hangup = self
             .sink
             .as_ref()
             .is_some_and(BackendSink::has_accepted_end);
-        let success = self.stop_media() && hangup && self.worker.authorized();
+        let owner_current = self.sink.as_ref().is_some_and(BackendSink::is_current);
+        let normal_end = hangup
+            || (duration_limit_reached
+                && owner_current
+                && !self.worker.media_stop.load(Ordering::Acquire));
+        let success = self.stop_media() && normal_end && self.worker.authorized();
         let result = self
             .session
             .as_mut()

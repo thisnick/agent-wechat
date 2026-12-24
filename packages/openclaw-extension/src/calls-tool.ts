@@ -1,8 +1,19 @@
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from "openclaw/plugin-sdk/core";
-import { resolveWeChatAccount } from "./types.ts";
+import { resolveWeChatToolAccount } from "./account-routing.ts";
 import { callsConfigurationKey } from "./calls-secrets.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
 import type { NativeCallService } from "./calls-service.ts";
+
+function matchesCallingService(current: NativeCallService, accountId: string, configurationKey: string, callConfiguration: string): boolean {
+  const { native, calls } = current.account;
+  return (
+    current.account.accountId === accountId &&
+    native !== undefined &&
+    calls !== undefined &&
+    nativeConfigurationKey(native) === configurationKey &&
+    callsConfigurationKey(calls) === callConfiguration
+  );
+}
 
 export function registerNativeCallTool(api: OpenClawPluginApi, service: () => NativeCallService | undefined): void {
   api.registerTool(
@@ -10,13 +21,23 @@ export function registerNativeCallTool(api: OpenClawPluginApi, service: () => Na
       contextVersion: 2,
       create: (context) => {
         const cfg = context.getRuntimeConfig?.() ?? context.runtimeConfig ?? context.config;
-        const account = cfg && resolveWeChatAccount(cfg as unknown as Record<string, unknown>);
+        const account = resolveWeChatToolAccount(cfg, context);
         if (!account?.enabled || !account.calls?.voice || !account.native) return [];
+        const accountId = account.accountId;
         const configurationKey = nativeConfigurationKey(account.native);
         const callConfiguration = callsConfigurationKey(account.calls);
         const capturedService = service();
-        const consultation = capturedService?.bindOwnerConsultationTool(context);
-        const check = () => assertCallingToolAccess(context, configurationKey, callConfiguration, consultation);
+        const consultation =
+          capturedService && matchesCallingService(capturedService, accountId, configurationKey, callConfiguration)
+            ? capturedService.bindOwnerConsultationTool(context)
+            : undefined;
+        const check = (): NativeCallService => {
+          assertCallingToolAccess(context, configurationKey, callConfiguration, consultation, accountId);
+          const active = service();
+          if (!active || !matchesCallingService(active, accountId, configurationKey, callConfiguration)) throw Error("Calling service unavailable");
+          if (consultation && active !== capturedService) throw Error("Calling consultation service changed");
+          return active;
+        };
         return [
           {
             name: "wechat_call",
@@ -71,13 +92,12 @@ export function registerNativeCallTool(api: OpenClawPluginApi, service: () => Na
               )
                 throw Error("Invalid calling arguments");
               signal?.throwIfAborted();
-              check();
-              const current = service();
-              if (!current) throw Error("Calling service unavailable");
-              if (consultation && current !== capturedService) throw Error("Calling consultation service changed");
+              const current = check();
               const access = {
                 signal,
-                assertCurrent: check,
+                assertCurrent: () => {
+                  check();
+                },
                 parentSession: context.sessionKey ? { key: context.sessionKey, expectedSessionId: context.sessionId } : undefined,
               };
               const result =
@@ -107,15 +127,17 @@ export function assertCallingToolAccess(
   configurationKey: string,
   callConfiguration: string,
   consultation?: () => void,
+  accountId?: string,
 ): void {
   if (!context.assertInvocationCurrent) throw Error("Calling tool invocation authority unavailable");
   context.assertInvocationCurrent();
   const cfg = context.getRuntimeConfig?.() ?? context.runtimeConfig ?? context.config;
-  const current = cfg && resolveWeChatAccount(cfg as unknown as Record<string, unknown>);
+  const current = resolveWeChatToolAccount(cfg, context);
   if (
     !current?.enabled ||
     !current.native ||
     !current.calls?.voice ||
+    (accountId !== undefined && current.accountId !== accountId) ||
     nativeConfigurationKey(current.native) !== configurationKey ||
     callsConfigurationKey(current.calls) !== callConfiguration ||
     context.senderIsOwner !== true ||

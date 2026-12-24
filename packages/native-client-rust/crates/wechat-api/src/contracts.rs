@@ -248,6 +248,17 @@ pub struct NativeThread {
     /// Number of unread messages as saved in the profile. Null when the saved data does not say.
     #[ts(type = "number | null")]
     pub unread_count: Option<i64>,
+    /// True when the chat was marked unread by hand, here or on another device, and has not been
+    /// read since. It doesn't change `unreadCount`. Null when the saved data does not say.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub marked_unread: Option<bool>,
+    /// Number to show on the chat's unread badge, as the WeChat desktop client counts it:
+    /// `unreadCount`, plus one when the chat is marked unread (or 1 when it was empty and has at
+    /// most one unread message). Null when `unreadCount` is null.
+    #[serde(default)]
+    #[ts(optional, type = "number | null")]
+    pub badge_count: Option<i64>,
     /// Saved notification preference: true when the chat is muted and false when it is not. Null
     /// means the profile cannot establish it.
     #[serde(default)]
@@ -1067,6 +1078,8 @@ pub fn typescript() -> String {
         NativeTransferPage::decl(),
         wechat_core::TransferDirection::decl(),
         NativeReadRequest::decl(),
+        wechat_core::ThreadUnreadSyncState::decl(),
+        wechat_core::ThreadUnreadMark::decl(),
         wechat_core::TypingMode::decl(),
         wechat_core::TypingSendRequest::decl(),
         wechat_core::TypingDeliveryStatus::decl(),

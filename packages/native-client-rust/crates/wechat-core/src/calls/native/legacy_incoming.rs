@@ -125,6 +125,7 @@ fn build_worker(
         camera_enabled: AtomicBool::new(false),
         initial_camera_off_pending: AtomicBool::new(false),
         initial_camera_off_deadlines: Mutex::new(None),
+        duration_deadline: Mutex::new(None),
         rx_video_packets_seen: Arc::new(AtomicBool::new(false)),
         peer_camera_on: AtomicBool::new(false),
         video_watch: Mutex::default(),

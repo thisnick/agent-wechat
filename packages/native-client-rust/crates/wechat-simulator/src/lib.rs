@@ -5,6 +5,8 @@ mod contract;
 pub mod counts;
 pub mod engine;
 #[cfg(test)]
+mod inbound_quote_tests;
+#[cfg(test)]
 mod media_reply_tests;
 pub mod service;
 #[cfg(test)]

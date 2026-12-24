@@ -55,6 +55,60 @@ fn parse_quote_server_id(server_id: &str) -> Result<u64> {
     Ok(value)
 }
 
+fn validate_partial_quote_text(text: &str) -> Result<()> {
+    ensure!(
+        !text.is_empty()
+            && text.len() <= 16 * 1024
+            && text.chars().all(|c| {
+                (!c.is_control() || matches!(c, '\t' | '\n' | '\r'))
+                    && !matches!(c, '\u{fffe}' | '\u{ffff}')
+            }),
+        codes::INVALID_QUOTE_PARTIAL_TEXT
+    );
+    Ok(())
+}
+
+/// Validates a partial-text quote selection against `canonical` message text and builds its
+/// verified [`wechat_protocol::quote_send::PartialQuoteText`] marker.
+pub fn resolve_partial_quote_text(
+    canonical: &str,
+    text: &str,
+    occurrence: Option<u32>,
+) -> Result<wechat_protocol::quote_send::PartialQuoteText> {
+    validate_partial_quote_text(text)?;
+    ensure!(text != canonical, codes::INVALID_QUOTE_PARTIAL_TEXT);
+    let Some(first_char) = text.chars().next() else {
+        bail!(codes::INVALID_QUOTE_PARTIAL_TEXT);
+    };
+    let step = first_char.len_utf8();
+    let target_index = occurrence.unwrap_or(0) as usize;
+    let mut seen = 0usize;
+    let mut start_byte = None;
+    let mut search_from = 0usize;
+    while let Some(rel) = canonical[search_from..].find(text) {
+        let pos = search_from + rel;
+        if seen == target_index {
+            start_byte = Some(pos);
+        }
+        seen += 1;
+        if occurrence.is_none() {
+            if seen > 1 {
+                bail!(codes::QUOTE_PARTIAL_TEXT_AMBIGUOUS);
+            }
+        } else if seen > target_index {
+            break;
+        }
+        search_from = pos + step;
+    }
+    let start_byte = start_byte.context(codes::QUOTE_PARTIAL_TEXT_NOT_FOUND)?;
+    wechat_protocol::quote_send::PartialQuoteText::from_byte_range(
+        canonical,
+        start_byte,
+        start_byte + text.len(),
+    )
+    .context(codes::INVALID_QUOTE_PARTIAL_TEXT)
+}
+
 impl QuoteSendReference {
     #[cfg(test)]
     pub(crate) fn both(message_id: String, server_id: &str) -> Self {
@@ -77,15 +131,7 @@ impl QuoteSendReference {
             source_message_id(message_id).context(codes::INVALID_QUOTE_REFERENCE)?;
         }
         if let Some(partial) = &self.partial {
-            ensure!(
-                !partial.text.is_empty()
-                    && partial.text.len() <= 16 * 1024
-                    && partial.text.chars().all(|c| {
-                        (!c.is_control() || matches!(c, '\t' | '\n' | '\r'))
-                            && !matches!(c, '\u{fffe}' | '\u{ffff}')
-                    }),
-                codes::INVALID_QUOTE_PARTIAL_TEXT
-            );
+            validate_partial_quote_text(&partial.text)?;
         }
         Ok(())
     }
@@ -100,41 +146,7 @@ fn resolve_partial_selection(
     };
     let canonical = crate::quotes::canonical_partial_quote_text(original)
         .context(codes::QUOTE_PARTIAL_TEXT_UNSUPPORTED)?;
-    ensure!(
-        selection.text != canonical,
-        codes::INVALID_QUOTE_PARTIAL_TEXT
-    );
-    let Some(first_char) = selection.text.chars().next() else {
-        bail!(codes::INVALID_QUOTE_PARTIAL_TEXT);
-    };
-    let step = first_char.len_utf8();
-    let target_index = selection.occurrence.unwrap_or(0) as usize;
-    let mut seen = 0usize;
-    let mut start_byte = None;
-    let mut search_from = 0usize;
-    while let Some(rel) = canonical[search_from..].find(&selection.text) {
-        let pos = search_from + rel;
-        if seen == target_index {
-            start_byte = Some(pos);
-        }
-        seen += 1;
-        if selection.occurrence.is_none() {
-            if seen > 1 {
-                bail!(codes::QUOTE_PARTIAL_TEXT_AMBIGUOUS);
-            }
-        } else if seen > target_index {
-            break;
-        }
-        search_from = pos + step;
-    }
-    let start_byte = start_byte.context(codes::QUOTE_PARTIAL_TEXT_NOT_FOUND)?;
-    let partial = wechat_protocol::quote_send::PartialQuoteText::from_byte_range(
-        &canonical,
-        start_byte,
-        start_byte + selection.text.len(),
-    )
-    .context(codes::INVALID_QUOTE_PARTIAL_TEXT)?;
-    Ok(Some(partial))
+    resolve_partial_quote_text(&canonical, &selection.text, selection.occurrence).map(Some)
 }
 #[derive(Serialize, Deserialize)]
 pub(crate) struct ResolvedQuote {
@@ -966,16 +978,62 @@ mod tests {
         .unwrap_err();
         assert!(codes::QUOTE_PARTIAL_TEXT_NOT_FOUND.is(&missing_err));
 
-        // Non-text targets reject partial selections.
+        // Non-text targets reject partial selections before text checks run.
         let img_msg = message(3, 0, "<msg><img md5='a'/></msg>");
-        let img_err = resolve_partial_selection(
-            &img_msg,
-            Some(&QuotePartialSelection {
-                text: "img".into(),
-                occurrence: None,
-            }),
-        )
-        .unwrap_err();
-        assert!(codes::QUOTE_PARTIAL_TEXT_UNSUPPORTED.is(&img_err));
+        for text in ["img", "", "bad\u{0007}bell"] {
+            let img_err = resolve_partial_selection(
+                &img_msg,
+                Some(&QuotePartialSelection {
+                    text: text.into(),
+                    occurrence: None,
+                }),
+            )
+            .unwrap_err();
+            assert!(codes::QUOTE_PARTIAL_TEXT_UNSUPPORTED.is(&img_err));
+        }
+    }
+
+    #[test]
+    fn resolve_partial_quote_text_handles_overlaps_utf8_and_validation() {
+        let overlap = resolve_partial_quote_text("aaa", "aa", Some(1)).unwrap();
+        assert_eq!(overlap.start, 'a');
+        assert_eq!(overlap.start_index, 1);
+        assert_eq!(overlap.end, 'a');
+        assert_eq!(overlap.end_index, 2);
+
+        let cjk =
+            resolve_partial_quote_text("周二下午三点🚇见，或者五点见", "三点🚇", None).unwrap();
+        assert_eq!(cjk.start, '三');
+        assert_eq!(cjk.end, '🚇');
+
+        let newline_ok =
+            resolve_partial_quote_text("line one\nline two\nline three", "one\nline", None);
+        assert!(newline_ok.is_ok());
+
+        let too_long = "x".repeat(16 * 1024 + 1);
+        for bad in [
+            "",
+            "full text",
+            "bad\u{0007}bell",
+            "bad\u{fffe}char",
+            "bad\u{ffff}char",
+            too_long.as_str(),
+        ] {
+            let err = resolve_partial_quote_text("full text", bad, None).unwrap_err();
+            assert!(
+                codes::INVALID_QUOTE_PARTIAL_TEXT.is(&err),
+                "expected INVALID_QUOTE_PARTIAL_TEXT for len={}",
+                bad.len()
+            );
+        }
+
+        let missing = resolve_partial_quote_text("hello world", "absent", None).unwrap_err();
+        assert!(codes::QUOTE_PARTIAL_TEXT_NOT_FOUND.is(&missing));
+
+        let out_of_range = resolve_partial_quote_text("aaa", "aa", Some(2)).unwrap_err();
+        assert!(codes::QUOTE_PARTIAL_TEXT_NOT_FOUND.is(&out_of_range));
+
+        let ambiguous = resolve_partial_quote_text("aaa", "aa", None).unwrap_err();
+        assert!(codes::QUOTE_PARTIAL_TEXT_AMBIGUOUS.is(&ambiguous));
     }
 }

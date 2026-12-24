@@ -64,12 +64,15 @@ Representative JSON control bodies:
 {"op":"login","account":"personal","status":"approved"}
 {"op":"inbound","account":"personal","peer":"sim_mei","body":"Synthetic incoming message"}
 {"op":"inbound","account":"personal","peer":"sim_mei","body":"Synthetic account-originated message","self_sent":true}
+{"op":"inbound","account":"personal","peer":"sim_mei","body":"5pm works","self_sent":true,"reply_to":"9007199254740995","partial":{"text":"Tuesday at 5pm","occurrence":0}}
 {"op":"inbound","account":"personal","peer":"sim_mei","body":"Catch up after restart","notify":false}
 {"op":"inbound","account":"personal","peer":"<group room ID>","sender":"sim_mei","body":"Synthetic group message"}
 {"op":"notify","account":"personal","count":2}
 {"op":"echo_send","account":"personal","client_id":123}
 {"op":"status_notification","account":"personal","operation_id":2}
 {"op":"status_notification","account":"personal","operation_id":11}
+{"op":"thread_unread","account":"personal","peer":"sim_mei"}
+{"op":"thread_read","account":"personal","peer":"sim_mei","notify":false}
 {"op":"send_fault","account":"personal","fault":"reject"}
 {"op":"send_fault","account":"personal","fault":"lost_acknowledgment"}
 {"op":"saved_login_fault","account":"personal","code":-999}
@@ -145,6 +148,11 @@ daemon skips both as handled: it keeps their raw bytes and a skip label (shown
 under `skippedControls` in storage usage), counts them in `/wx-dev/counts`, and
 lets their batches finish. Later normal messages commit as usual. Phone
 read-state synchronization for these controls is not implemented here.
+
+`thread_unread` marks a chat unread as another device of the account would. The
+daemon applies it and announces it as `thread.updated` with `markedUnread`.
+`thread_read` opens and leaves the chat there, which reads it. With
+`"notify":false` the daemon learns of either only at its next sync.
 
 ## Isolation and current limits
 

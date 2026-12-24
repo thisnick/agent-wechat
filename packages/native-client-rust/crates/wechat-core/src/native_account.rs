@@ -654,6 +654,7 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(download_app_attach(request: &wechat_protocol::AppAttachRequest) -> wechat_protocol::AppAttachChunk => download_app_attach_chunk);
     forward!(notify_read(request: &wechat_protocol::SessionReadNotification) -> wechat_protocol::SessionReadReply => notify_read_session);
     forward!(sync_typing_tickets(synckey: u64, scene: u32) -> wechat_protocol::typing::TypingTicketSyncReply => sync_typing_tickets);
+    forward!(notify_session_mark(request: &wechat_protocol::SessionMarkNotification) -> wechat_protocol::SessionReadReply => notify_session_mark);
     forward!(notify_moment_notices_read(request: &wechat_protocol::MomentNoticesReadNotification) -> wechat_protocol::SessionReadReply => notify_moment_notices_read);
     forward!(send_share(destination: &str, client_id: &str, created_at: u32, content: &str) -> wechat_protocol::media_send::MediaSendResult => send_share);
     forward!(send_quote(destination: &str, client_id: &str, created_at: u32, content: &str, source: Option<&str>) -> wechat_protocol::media_send::MediaSendResult => send_quote);

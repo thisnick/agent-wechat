@@ -2,7 +2,7 @@ import type { ChannelMessageDurableFinalAdapter } from "openclaw/plugin-sdk/chan
 import type { NativeMessage } from "@agent-wechat/shared";
 import { createMessageReceiptFromOutboundResults } from "openclaw/plugin-sdk/channel-outbound";
 import { ensureNativeHost } from "./native-host.ts";
-import { resolveWeChatAccount } from "./types.ts";
+import { hasNamedWeChatAccounts, resolveWeChatAccount } from "./types.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
 import { nativePayloadMediaOptions } from "./outbound-options.ts";
 import { validateWeChatMentionSend, type WeChatTextMentions } from "./outbound-mentions.ts";
@@ -70,11 +70,12 @@ export function createWeChatDurableFinal(host: typeof ensureNativeHost = ensureN
           return unresolved;
         validateWeChatMentionSend(options.mentions, { ...payload, to: ctx.to, replyToId });
         validateWeChatReplySend(replyToId, payload);
-        const account = resolveWeChatAccount(ctx.cfg as Record<string, unknown>);
+        if (hasNamedWeChatAccounts(ctx.cfg) && !ctx.accountId) return unresolved;
+        const account = resolveWeChatAccount(ctx.cfg, ctx.accountId);
         if (!account?.enabled || !account.native || (ctx.accountId && ctx.accountId !== account.accountId)) return unresolved;
         const configurationKey = nativeConfigurationKey(account.native);
         const current = () => {
-          const selected = resolveWeChatAccount(ctx.cfg as Record<string, unknown>);
+          const selected = resolveWeChatAccount(ctx.cfg, ctx.accountId);
           return selected?.enabled && selected.native && nativeConfigurationKey(selected.native) === configurationKey;
         };
         const { client } = await host(account.native);
