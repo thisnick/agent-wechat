@@ -370,14 +370,16 @@ impl Core {
                 .context(codes::STICKER_SEND_REJECTED));
             }
             let ack = size.decode_acknowledgement(&raw, &chunk)?;
-            self.resume_media_state(account, id, &plan.fence)?;
             plan.offset = ack.next_offset;
             plan.probe = false;
             if plan.offset as usize == bytes.len() {
                 plan.server_id = ack.server_id;
             }
             plan.submitted = false;
+            // Record what WeChat accepted before checking for a sign-out: the
+            // local repair needs the server ID.
             self.save_sticker_send_plan(account, id, &plan)?;
+            self.resume_media_state(account, id, &plan.fence)?;
         }
         self.phase_media(account, id, "projecting")?;
         self.finish_sticker_send(account, id, &plan)
@@ -804,6 +806,62 @@ mod tests {
                 pb::int32(2, 1),
                 pb::bytes(3, &item),
             ])
+        }
+
+        #[tokio::test]
+        async fn a_sticker_accepted_during_a_sign_out_keeps_its_receipt() {
+            let (_dir, core) = crate::media::storage_tests::profile_core();
+            let sticker_id = format!("{:x}", Md5::digest(GIF));
+            cache_saved(&core, &sticker_id, GIF);
+            let _worker = core.lock_media_job("one").await.unwrap();
+            let guard = core.lock_account("one").await.unwrap();
+            let job = core
+                .send_sticker(
+                    "one",
+                    "accepted-during-sign-out",
+                    StickerSendRequest {
+                        kind: crate::StickerSendKind::Sticker,
+                        thread_id: "filehelper".into(),
+                        source: StickerSendSource::Saved { sticker_id },
+                        quote: None,
+                    },
+                )
+                .unwrap();
+            tokio::task::spawn_blocking(move || {
+                let mut permit = MediaAccountPermit {
+                    guard: Some(guard),
+                    runtime: tokio::runtime::Handle::current(),
+                };
+                assert!(core.store.claim_media_job("one", &job.id).unwrap());
+                let error = core
+                    .perform_sticker_send_with("one", &job.id, &mut permit, |_, chunk, _| {
+                        if chunk.probe {
+                            return sticker_reply(chunk, 0);
+                        }
+                        core.logout_local("one")?;
+                        sticker_reply(chunk, chunk.source.len())
+                    })
+                    .unwrap_err();
+                core.fail_media_job("one", &job.id, &super::super::super::classify_error(&error))
+                    .unwrap();
+                let stopped = core.media_job("one", &job.id).unwrap();
+                assert_eq!(stopped.state, "needs_review");
+                assert_eq!(stopped.result["serverAcceptance"], "accepted");
+                assert_eq!(stopped.result["profileWriteback"], "blocked");
+                assert_eq!(
+                    stopped.server_message_id.as_deref(),
+                    Some("9000000000000000001")
+                );
+
+                core.store.clear_runtime("one", "logged-out").unwrap();
+                core.repair_media_writeback("one", 10).unwrap();
+                let repaired = core.media_job("one", &job.id).unwrap();
+                assert_eq!(repaired.state, "available");
+                assert_eq!(repaired.result["profileWriteback"], "complete");
+                assert!(repaired.result["messageId"].is_string());
+            })
+            .await
+            .unwrap();
         }
 
         #[tokio::test]
