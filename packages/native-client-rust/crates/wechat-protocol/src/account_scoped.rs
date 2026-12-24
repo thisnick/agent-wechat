@@ -494,6 +494,12 @@ impl AsyncAccountRequest {
             request: &crate::red_packets::RedPacketDetailRequest
         ) -> crate::red_packets::RedPacketDetailReply);
     scoped!(
+        /// Translate texts to another language.
+        translate_texts(items: &[crate::msg_translate::TranslateTextInput], target_lang: &str) -> crate::msg_translate::TranslateReply);
+    scoped!(
+        /// Detect the language of a text.
+        detect_text_language(text: &str) -> crate::msg_translate::TextLangDetectReply);
+    scoped!(
         /// Ask whether the service has the text of a voice note or wants its audio.
         check_voice_trans(input: &crate::voice_trans::VoiceTransInput) -> crate::voice_trans::CheckVoiceReply);
     scoped!(

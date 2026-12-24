@@ -563,6 +563,13 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(query_red_packet_detail(
         request: &wechat_protocol::red_packets::RedPacketDetailRequest
     ) -> wechat_protocol::red_packets::RedPacketDetailReply => query_red_packet_detail);
+    forward!(translate_texts(
+        items: &[wechat_protocol::msg_translate::TranslateTextInput],
+        target_lang: &str
+    ) -> wechat_protocol::msg_translate::TranslateReply => translate_texts);
+    forward!(detect_text_language(
+        text: &str
+    ) -> wechat_protocol::msg_translate::TextLangDetectReply => detect_text_language);
     forward!(check_voice_trans(
         input: &wechat_protocol::voice_trans::VoiceTransInput
     ) -> wechat_protocol::voice_trans::CheckVoiceReply => check_voice_trans);

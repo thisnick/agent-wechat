@@ -6029,6 +6029,56 @@
         ],
         "type": "object"
       },
+      "MessageTranslation": {
+        "description": "A message's text in another language, saved with the message.",
+        "properties": {
+          "provider": {
+            "description": "Who made the translation: `wechat` for WeChat's own. Accept values you don't know, because\nothers may be added.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The translated text.",
+            "type": "string"
+          },
+          "to": {
+            "description": "Language of `text`, as WeChat names it, such as `en` or `zh_CN`. Empty when the saved\nmessage doesn't say.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "text",
+          "to"
+        ],
+        "type": "object"
+      },
+      "MessageTranslationRemoval": {
+        "description": "A message whose translation was removed.",
+        "properties": {
+          "messageId": {
+            "description": "ID of the message.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "messageId"
+        ],
+        "type": "object"
+      },
+      "MessageTranslationRequest": {
+        "additionalProperties": false,
+        "description": "The language to translate a message to.",
+        "properties": {
+          "to": {
+            "description": "Language to translate to: `zh_CN`, `zh_TW`, `zh_HK`, `en`, `id`, `ms`, `es`, `ko`, `it`,\n`ja`, `pt`, `ru`, `th`, `vi`, `ar`, `tr`, `de` or `fr`. Any other is refused.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "type": "object"
+      },
       "MiniProgram": {
         "description": "A Mini Program's public information.",
         "properties": {
@@ -10590,6 +10640,17 @@
               }
             ],
             "description": "The text of a voice note, once it was turned into text in WeChat or with\n`POST /v1/accounts/{account}/messages/{id}/transcript`. Omitted for other messages."
+          },
+          "translation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageTranslation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The message in another language, once it was translated in WeChat or with\n`POST /v1/accounts/{account}/messages/{id}/translation`. Omitted when there is none."
           },
           "type": {
             "description": "WeChat's numeric message type, such as 1 text, 3 image, 34 voice, 43 video, 47 sticker, 48\nlocation, 49 app message (links, files, quotes) and 10000 system notice.",
@@ -22231,6 +22292,132 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/TransferActionResult"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/messages/{id}/translation": {
+      "delete": {
+        "operationId": "clearMessageTranslation",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Message ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageTranslationRemoval"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Remove the translation saved with a message. Removing none is no error.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MessageTranslationRemoval"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "translateMessage",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Message ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageTranslationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageTranslation"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Translate a text message, the reply text of a quote, or the saved transcript of a voice note with WeChat's own translation. The text is sent to WeChat, and the translation is saved with the message in place of the one it had. One that is already saved in the wanted language is returned without asking WeChat.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MessageTranslation"
           }
         ]
       }

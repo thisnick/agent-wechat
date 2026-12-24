@@ -88,6 +88,11 @@ pub struct NativeMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub transcript: Option<wechat_core::MessageTranscript>,
+    /// The message in another language, once it was translated in WeChat or with
+    /// `POST /v1/accounts/{account}/messages/{id}/translation`. Omitted when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub translation: Option<wechat_core::MessageTranslation>,
     /// Recall details. Present only when the message was recalled, in which case `body` is
     /// `[Message recalled]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1086,6 +1091,9 @@ pub fn typescript() -> String {
         wechat_core::RedPacketDetail::decl(),
         wechat_core::RedPacketView::decl(),
         wechat_core::RedPacketOpenResult::decl(),
+        wechat_core::MessageTranslationRequest::decl(),
+        wechat_core::MessageTranslation::decl(),
+        wechat_core::MessageTranslationRemoval::decl(),
         wechat_core::TranscriptStatus::decl(),
         wechat_core::MessageTranscript::decl(),
         NativeTransferQuery::decl(),

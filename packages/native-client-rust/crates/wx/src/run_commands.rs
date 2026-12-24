@@ -512,6 +512,10 @@ async fn messages(
             article_cli::run(r, &args.id, output).await?;
             return Ok(None);
         }
+        MessageCommand::Translate(args) => {
+            translate_cli::run(r, args, output).await?;
+            return Ok(None);
+        }
         MessageCommand::Transcribe(args) => {
             transcribe_cli::run(r, args, output).await?;
             return Ok(None);

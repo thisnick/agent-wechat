@@ -77,6 +77,8 @@ pub enum Service {
     UploadAvatar,
     /// Logged-in account's personal QR code (`getqrcode`).
     OwnQrCode,
+    /// Message translation and language detection (`gettranstext`, `textlangdetect`).
+    Translation,
     /// Voice-to-text transcription (`checkvoicetrans`, `uploadvoicefortrans`, `getvoicetransres`).
     VoiceTranscription,
     /// Mini Program information and package addresses (`wxaattrsync`, `getwxacdndownloadurl`).
@@ -124,6 +126,7 @@ impl Service {
             Self::OwnProfile => "Own profile service",
             Self::UploadAvatar => "Avatar upload service",
             Self::OwnQrCode => "Own QR code",
+            Self::Translation => "Translation service",
             Self::VoiceTranscription => "Voice transcription service",
             Self::MiniProgram => "Mini Program service",
             Self::MiniProgramPackage => "Mini Program package",
@@ -195,6 +198,7 @@ impl ServiceRejected {
                     | Service::OwnProfile
                     | Service::UploadAvatar
                     | Service::OwnQrCode
+                    | Service::Translation
                     | Service::VoiceTranscription
                     | Service::GroupPins
                     | Service::GroupAdministration
@@ -318,6 +322,7 @@ mod tests {
             Service::OwnProfile,
             Service::UploadAvatar,
             Service::OwnQrCode,
+            Service::Translation,
             Service::VoiceTranscription,
             Service::GroupPins,
             Service::GroupAdministration,

@@ -101,6 +101,7 @@ pub mod media_send;
 pub mod miniprogram;
 pub mod mmtls;
 pub mod moments;
+pub mod msg_translate;
 pub mod music_card;
 mod notice;
 pub mod openim;

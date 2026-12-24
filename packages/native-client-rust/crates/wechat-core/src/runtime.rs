@@ -52,6 +52,8 @@ mod logout;
 #[path = "message_results.rs"]
 pub(crate) mod message_results;
 pub use message_results::{MessageResultProvider, MessageTranscript, TranscriptStatus};
+#[path = "message_translations.rs"]
+mod message_translations;
 #[path = "metadata.rs"]
 pub(crate) mod metadata;
 #[path = "openim_contacts.rs"]
@@ -62,6 +64,7 @@ mod openim_projection;
 pub(crate) mod openim_sync;
 #[path = "outgoing_recall.rs"]
 mod outgoing_recall;
+pub use message_translations::*;
 pub use outgoing_recall::{ExpiredRecall, RecallTarget, RecallsExpired};
 #[path = "transfer_actions.rs"]
 mod transfer_actions;

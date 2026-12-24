@@ -699,6 +699,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::INVALID_TOKEN_EXPIRY, 400, "invalid_token_expiry"),
     (codes::INVALID_TOKEN_NAME, 400, "invalid_token_name"),
     (codes::INVALID_TOKEN_SCOPES, 400, "invalid_token_scopes"),
+    (
+        codes::INVALID_TRANSLATION_LANGUAGE,
+        400,
+        "invalid_translation_language",
+    ),
     (codes::INVALID_UPLOAD_FILENAME, 400, "invalid_request"),
     (codes::INVALID_VIDEO_DURATION, 400, "invalid_request"),
     (codes::INVALID_VIDEO_QUALITY, 400, "invalid_request"),

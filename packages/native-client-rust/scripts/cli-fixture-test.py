@@ -83,6 +83,9 @@ with tempfile.TemporaryDirectory(prefix="native-cli-fixture-") as temporary:
             if path.endswith("/transcript"):
                 assert body == {} and self.headers.get("Idempotency-Key") is None
                 return self.reply(state["transcript"])
+            if path.endswith("/messages/m/translation"):
+                assert body == {"to": "zh_CN"} and self.headers.get("Idempotency-Key") is None
+                return self.reply({"text": "六点见\x1b[31m", "provider": "wechat", "to": "zh_CN"})
             if path.endswith("/messages/recall"):
                 key=self.headers.get("Idempotency-Key");assert key
                 receipts=[json.loads(p.read_text()) for p in (root/"receipts").glob("*.json")]
@@ -129,7 +132,11 @@ with tempfile.TemporaryDirectory(prefix="native-cli-fixture-") as temporary:
                 return self.reply({"id":"login-fixture","state":"awaiting_scan","result":{"qrAvailable":True,"qrGeneration":1}},202)
             self.reply({"error":{"code":"fixture_not_found"}},404)
         def do_DELETE(self):
-            self.authenticated();assert self.path.endswith("/account-operations/login-fixture");state["cancelled"]+=1;self.reply({"id":"login-fixture","state":"cancelled","result":{}})
+            self.authenticated()
+            if self.path == "/v1/accounts/a/messages/m/translation":
+                state["translations_removed"] = state.get("translations_removed", 0) + 1
+                return self.reply({"messageId": "m"})
+            assert self.path.endswith("/account-operations/login-fixture");state["cancelled"]+=1;self.reply({"id":"login-fixture","state":"cancelled","result":{}})
     server=ThreadingHTTPServer(("127.0.0.1",0),Fixture);threading.Thread(target=server.serve_forever,daemon=True).start()
     env={k:v for k,v in os.environ.items() if not k.startswith("AGENT_WECHAT_")};env.update(HOME=str(root),XDG_CONFIG_HOME=str(root/"config"))
     args=[binary,"--json","--config",str(config),"--server",f"http://127.0.0.1:{server.server_port}","--token-file",str(token)]
@@ -157,6 +164,10 @@ with tempfile.TemporaryDirectory(prefix="native-cli-fixture-") as temporary:
         assert human("messages", "transcribe", "voice").startswith("Meet at six") and "\x1b" not in human("messages", "transcribe", "voice")
         state["transcript"] = {"text": "", "provider": "wechat", "status": "failed"}
         assert human("messages", "transcribe", "voice") == ""
+        assert run("messages", "translate", "m", "--to", "zh_CN")["to"] == "zh_CN"
+        translated = human("messages", "translate", "m", "--to", "zh_CN")
+        assert translated.startswith("六点见") and "\x1b" not in translated
+        assert human("messages", "translate", "m", "--clear") == "Translation removed.\n" and state["translations_removed"] == 1
         history = human("messages", "list", "filehelper")
         header, first, second, *_ = history.splitlines()
         assert header.split() == ["Sender", "Message", "Timestamp", "ID"]

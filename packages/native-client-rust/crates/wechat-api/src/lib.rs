@@ -27,6 +27,7 @@ mod http_route_types;
 mod logout_local_tests;
 mod media;
 mod media_tickets;
+mod message_translations;
 mod mini_programs;
 mod moments;
 mod own_profile;
@@ -963,6 +964,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(recalls::routes())
         .merge(transfers::routes())
         .merge(red_packets::routes())
+        .merge(message_translations::routes())
         .merge(voice_transcripts::routes())
         .merge(forwards::routes())
         .merge(groups::routes())

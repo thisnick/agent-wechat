@@ -1,5 +1,5 @@
-//! The transcript a message has. It is saved with the message, in the official
-//! profile row where the official client keeps it.
+//! The transcript and the translation a message has. They are saved with the
+//! message, in the official profile row where the official client keeps them.
 use super::*;
 use anyhow::ensure;
 use serde_json::Map;
@@ -61,7 +61,7 @@ impl From<SavedTranscript> for MessageTranscript {
 
 /// The fields of a message's API payload that hold what is saved with it. A
 /// recalled message has none.
-pub(crate) const RESULT_FIELDS: [&str; 1] = ["transcript"];
+pub(crate) const RESULT_FIELDS: [&str; 2] = ["transcript", "translation"];
 
 /// The saved results of `message`, by the field of its API payload.
 pub(crate) fn saved_results(message: &wechat_profile::Message) -> Result<Map<String, Value>> {
@@ -69,6 +69,10 @@ pub(crate) fn saved_results(message: &wechat_profile::Message) -> Result<Map<Str
     if let Some(saved) = message.saved_transcript() {
         let transcript = serde_json::to_value(MessageTranscript::from(saved))?;
         results.insert("transcript".into(), transcript);
+    }
+    if let Some(saved) = message.saved_translation() {
+        let translation = serde_json::to_value(MessageTranslation::from(saved))?;
+        results.insert("translation".into(), translation);
     }
     Ok(results)
 }

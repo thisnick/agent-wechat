@@ -576,6 +576,18 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "transfer_target_unavailable",
     ),
+    (codes::TRANSLATION_FAILED, 502, "translation_failed"),
+    (codes::TRANSLATION_NOT_NEEDED, 409, "translation_not_needed"),
+    (
+        codes::TRANSLATION_TEXT_REQUIRED,
+        400,
+        "translation_text_required",
+    ),
+    (
+        codes::TRANSLATION_TEXT_TOO_LONG,
+        400,
+        "translation_text_too_long",
+    ),
     (codes::TRANSPORT_UNAVAILABLE, 500, "operation_failed"),
     (
         codes::UNEXPECTED_CONTACT_MESSAGE_COMMAND,
@@ -780,6 +792,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::VOICE_DECODE_FAILED, 500, "operation_failed"),
     (codes::VOICE_DURATION_LIMIT, 500, "operation_failed"),
     (codes::VOICE_MESSAGE_REQUIRED, 400, "voice_message_required"),
+    (
+        codes::VOICE_TRANSCRIPT_REQUIRED,
+        409,
+        "voice_transcript_required",
+    ),
     (
         codes::VOICE_TRANSCRIPTION_FAILED,
         502,

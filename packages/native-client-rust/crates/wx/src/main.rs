@@ -60,6 +60,7 @@ mod stickers_cli;
 mod store_cli;
 mod transcribe_cli;
 mod transfer_commands;
+mod translate_cli;
 mod wait;
 use messages_send_args::MessageSendArgs;
 use outcome::{failure, set_exit};
@@ -887,6 +888,8 @@ enum MessageCommand {
     },
     /// Print the Official Account article a message links to, as Markdown. The daemon fetches the page with the account's web session; only mp.weixin.qq.com links are read.
     Article(article_cli::MessageArticleArgs),
+    /// Translate a message with WeChat's own translation, or remove its translation.
+    Translate(translate_cli::TranslateArgs),
     /// Turn a voice note into text with WeChat's own transcription.
     Transcribe(transcribe_cli::TranscribeArgs),
     /// Send text, a URL share, a music card, a contact card, a location pin, an image, a file, a video, a voice note, a Group Note entry or a pat.

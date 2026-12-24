@@ -22,6 +22,8 @@ import type {
   MomentUpdate,
   NativeContactLabelList,
   NativeOperation,
+  MessageTranslation,
+  MessageTranslationRemoval,
   RedPacketOpenResult,
   RedPacketQuery,
   RedPacketView,
@@ -33,6 +35,7 @@ import { id } from "./native-transport.ts";
 
 /** How long an article read may take: up to four page loads, each authorized by WeChat first. */
 const ARTICLE_TIMEOUT_MS = 180_000;
+const TRANSLATION_TIMEOUT_MS = 120_000;
 /** How long a red packet open may take across receive, open and detail/reconcile round trips. */
 const RED_PACKET_OPEN_TIMEOUT_MS = 400_000;
 /** How long a transcription may take: a download, then up to a minute of waiting for the text. */
@@ -223,6 +226,31 @@ export class NativeSocialMethods extends NativeImageMethods {
     // The daemon asks WeChat and fetches the page once per redirect, so this can outlast an ordinary request.
     const response = await this.response(path, { signal }, false, Math.max(this.timeoutMs, ARTICLE_TIMEOUT_MS));
     return JSON.parse(new TextDecoder().decode(await this.readBounded(response))) as MessageArticle;
+  }
+  /**
+   * Translate a text message, the reply text of a quote, or the saved transcript of a voice note
+   * with WeChat's own translation. `to` is one of the languages WeChat
+   * translates to, such as `en`, `zh_CN` or `ja`; another fails with `invalid_translation_language`.
+   * The translation is saved with the message in place of the one it had, and one already saved in
+   * that language is returned without asking WeChat. `provider` says who made it: accept values you
+   * don't know. A text already in that language fails with `translation_not_needed`, a voice note
+   * without a transcript with `voice_transcript_required`, a message without text to translate with
+   * `translation_text_required`, one over 16 KiB with `translation_text_too_long`, and one WeChat
+   * didn't translate with `translation_failed`.
+   */
+  async translateMessage(accountId: string, messageId: string, to: string, signal?: AbortSignal): Promise<MessageTranslation> {
+    // The daemon may ask WeChat twice, so this can outlast an ordinary request.
+    const response = await this.response(
+      `v1/accounts/${id(accountId)}/messages/${id(messageId)}/translation`,
+      { method: "POST", body: JSON.stringify({ to }), signal },
+      false,
+      Math.max(this.timeoutMs, TRANSLATION_TIMEOUT_MS),
+    );
+    return JSON.parse(new TextDecoder().decode(await this.readBounded(response))) as MessageTranslation;
+  }
+  /** Remove the translation saved with a message. Removing none is no error. */
+  clearMessageTranslation(accountId: string, messageId: string): Promise<MessageTranslationRemoval> {
+    return this.request(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/translation`, { method: "DELETE" });
   }
   /**
    * Turn a voice note into text with WeChat's own transcription. The daemon downloads the note if
