@@ -62,6 +62,7 @@ const CALLS = {
   login: (c) => c.login(A),
   operation: (c) => c.operation(A, "op"),
   recallMessage: (c) => c.recallMessage(A, "m", "123", KEY),
+  recallMessages: (c) => c.recallMessages(A, [{ messageId: "m", serverId: "123" }], KEY),
   pendingTransfers: (c) => c.pendingTransfers(A),
   actOnTransfer: (c) => [c.actOnTransfer(A, "m", "accept"), c.actOnTransfer(A, "m", "refuse")],
   redPacket: (c) => [c.redPacket(A, "m"), c.redPacket(A, "m", { detail: true, offset: 11, beforeTimestamp: "1733550000", limit: 11 })],
@@ -103,6 +104,7 @@ const CALLS = {
   ],
   deleteFavorite: (c) => c.deleteFavorite(A, 1),
   updateFavoriteTags: (c) => c.updateFavoriteTags(A, 1, { addTags: [] }),
+  setFavoriteStarred: (c) => c.setFavoriteStarred(A, 1, true),
   editFavoriteNote: (c) => [
     c.editFavoriteNote(A, 1, "n"),
     c.editFavoriteNote(A, 1, {
@@ -243,6 +245,7 @@ const CALLS = {
   commentMoment: (c) => c.commentMoment(A, "123", { text: "Nice", replyTo: "9" }, KEY),
   deleteMomentComment: (c) => c.deleteMomentComment(A, "123", "9"),
   postMoment: (c) => c.postMoment(A, { content: { kind: "text", text: "hi" } }, KEY),
+  setMomentPinned: (c) => c.setMomentPinned(A, "123", true),
   deleteMoment: (c) => c.deleteMoment(A, "123"),
 };
 

@@ -639,9 +639,8 @@ pub fn apply_message_projection(
     }
     let (local, inserted) = if let Some(id) = ids.first() {
         let cols = fields.keys().cloned().collect::<Vec<_>>();
-        if row_values(&tx, &table, &cols, "local_id", &Value::Integer(*id))?.as_ref()
-            != Some(&fields)
-        {
+        let stored = row_values(&tx, &table, &cols, "local_id", &Value::Integer(*id))?;
+        if !stored.is_some_and(|stored| crate::compression::same_message_fields(&stored, &fields)) {
             return Err(ProfileError::InvalidMetadata);
         }
         (*id, false)
@@ -1269,16 +1268,6 @@ pub fn apply_native_roster_patch(
     )
 }
 
-/// WCDB compression state 4 observed on the supported fields. Compression is
-/// independent of media type; raw protocol bytes stay in the durable sidecar.
-pub fn compressed_profile_field(bytes: &[u8]) -> Result<SqlValue> {
-    if bytes.len() > 4 * 1024 * 1024 {
-        return Err(ProfileError::ResourceLimit);
-    }
-    let compressed =
-        zstd::stream::encode_all(bytes, 3).map_err(|_| ProfileError::InvalidMetadata)?;
-    Ok(SqlValue::Blob(STANDARD.encode(compressed)))
-}
 /// Find one exact server identity in the sole supported ordinary shard. This
 /// never adopts a first match from an ambiguous or rotated shard family.
 pub fn find_projected_message(

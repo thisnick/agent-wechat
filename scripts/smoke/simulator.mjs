@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { zstdDecompressSync } from "node:zlib";
 import { NativeWeChatClient } from "../../packages/shared/src/native-client.ts";
 import { assertSameUnavailableMedia } from "./media-assertions.mjs";
+import { checkPinAndStar } from "./pin-star.mjs";
 import { countOf, readCounts } from "./soak-counts.mjs";
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -275,6 +276,7 @@ async function pinJourney(streams) {
     assert.equal(thread.pinned, false);
     assert.equal(thread.muted, false);
   }
+  await checkPinAndStar(cli, waitFor);
   await assert.rejects(
     a.setThreadPinned("personal", "filehelper", true, "pin-unsupported-filehelper"),
     (error) => error.status === 409 && ["ordinary_contact_required", "ordinary_thread_required"].includes(error.code),

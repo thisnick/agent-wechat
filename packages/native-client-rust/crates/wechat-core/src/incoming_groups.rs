@@ -20,6 +20,18 @@ const MAX_ATTEMPTS: u8 = 3;
 /// one failing group does not block healthy groups queued behind it.
 const RETRY_BACKOFF_BASE_SECONDS: i64 = 5;
 
+/// Fails when a reply says that WeChat ended the session. Other codes are left
+/// to the reply's decoder.
+fn session_accepted(raw: &[u8]) -> Result<()> {
+    use wechat_protocol::{Service, ServiceRejected};
+    let code = p::decode(raw).and_then(|fields| p::base_code(&fields));
+    ensure!(
+        !matches!(code, Ok(ServiceRejected::SESSION_REJECTED)),
+        ServiceRejected::new(Service::Room, ServiceRejected::SESSION_REJECTED)
+    );
+    Ok(())
+}
+
 #[derive(Serialize, Deserialize)]
 struct Refresh {
     group: String,
@@ -191,6 +203,7 @@ impl Core {
             .seal(account, "account-state", &serde_json::to_vec(&state)?)?;
         self.store
             .save_push_authorization(account, &sealed, &expected, epoch)?;
+        session_accepted(&raw)?;
         Ok(raw)
     }
     fn group_read_with_permit<F>(
@@ -259,6 +272,9 @@ impl Core {
                 active_desired.as_deref(),
             )?;
         }
+        // Checked before the caller saves the reply: a saved one would be read
+        // again after the renewal and end the new session too.
+        session_accepted(&raw)?;
         Ok(raw)
     }
     fn finish_incoming_group(&self, account: &str, key: &str, job: &Refresh) -> Result<()> {
@@ -491,6 +507,13 @@ impl Core {
                         });
                     if auth_rejected || session_ended {
                         job.attempts = job.attempts.saturating_sub(1);
+                        if wechat_protocol::is_session_rejected(&error) {
+                            // Older versions saved a reply before checking it,
+                            // so a saved one may be what says so.
+                            job.contact_raw = None;
+                            job.roster_raw = None;
+                            job.detail_raw = None;
+                        }
                         let _ = self.save_incoming_group(account, &key, &job);
                         return Err(error);
                     }

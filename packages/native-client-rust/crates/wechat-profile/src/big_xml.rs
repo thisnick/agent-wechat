@@ -5,7 +5,6 @@ use crate::{
     writer::{find_database, open_write},
     *,
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, OptionalExtension};
 
 const BIG_XML_LOCAL_TYPE: i64 = (40i64 << 32) | 49;
@@ -107,12 +106,7 @@ pub fn apply_app_message_expansion(
             let mut sessions = open_write(location, &session_db, keys, options.allow_plaintext)?;
             check_known_table(&sessions, "SessionTable")?;
             let message_updated = if existing_type == BIG_XML_LOCAL_TYPE {
-                let compressed = match compressed_profile_field(content.as_bytes())? {
-                    SqlValue::Blob(encoded) => STANDARD
-                        .decode(encoded)
-                        .map_err(|_| ProfileError::InvalidMetadata)?,
-                    _ => return Err(ProfileError::InvalidMetadata),
-                };
+                let compressed = crate::compression::compress(content.as_bytes())?;
                 let tx = messages.transaction()?;
                 let updated = tx.execute(
                     &format!(

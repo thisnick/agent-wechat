@@ -11,7 +11,7 @@ const SUBMISSION_OUTCOME_UNKNOWN: &str = "submission_outcome_unknown";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum JobState {
+pub(super) enum JobState {
     Queued,
     Running,
     Available,
@@ -25,7 +25,7 @@ enum JobState {
 }
 
 impl JobState {
-    fn of(state: &str) -> Option<Self> {
+    pub(super) fn of(state: &str) -> Option<Self> {
         serde_json::from_value(Value::String(state.into())).ok()
     }
 
@@ -137,19 +137,26 @@ fn cancel_batch_children(
     skip_events: &[String],
 ) -> Result<()> {
     let (lower, upper) = batch_child_key_bounds(batch_id);
-    let mut ids = {
+    let mut rows = {
         let mut query = tx.prepare(
-            "SELECT id FROM media_jobs \
+            "SELECT id,updated_at FROM media_jobs \
              WHERE idempotency_key >= ?1 AND idempotency_key < ?2 \
                AND state IN ('queued','running')",
         )?;
-        let rows = query.query_map(params![lower, upper], |r| r.get::<_, String>(0))?;
+        let rows = query.query_map(params![lower, upper], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
-    if ids.is_empty() {
+    if rows.is_empty() {
         return Ok(());
     }
-    ids.sort();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    let child_now = projection::monotonic_now_after(
+        rows.iter()
+            .map(|(_, updated_at)| updated_at.as_str())
+            .chain(std::iter::once(now)),
+    );
     if for_logout {
         tx.execute(
             "UPDATE media_jobs \
@@ -160,7 +167,7 @@ fn cancel_batch_children(
                  updated_at=?3 \
              WHERE idempotency_key >= ?1 AND idempotency_key < ?2 \
                AND state IN ('queued','running')",
-            params![lower, upper, now, LOGOUT_BEFORE_SUBMISSION],
+            params![lower, upper, child_now, LOGOUT_BEFORE_SUBMISSION],
         )?;
     } else {
         tx.execute(
@@ -175,10 +182,10 @@ fn cancel_batch_children(
                  updated_at=?3 \
              WHERE idempotency_key >= ?1 AND idempotency_key < ?2 \
                AND state IN ('queued','running')",
-            params![lower, upper, now, MEDIA_CANCELLED],
+            params![lower, upper, child_now, MEDIA_CANCELLED],
         )?;
     }
-    for id in &ids {
+    for (id, _) in &rows {
         if !skip_events.iter().any(|skip| skip == id) {
             job_event(tx, account, &read_job(tx, id)?)?;
         }
@@ -350,7 +357,7 @@ pub(super) fn cancel_media_batch(
     if !matches!(state, JobState::Queued | JobState::Running) {
         return Ok(old.clone());
     }
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = projection::monotonic_now(&old.updated_at);
     cancel_batch_children(tx, account, &old.id, &now, false, &[])?;
     if state == JobState::Running {
         tx.execute(
@@ -400,9 +407,10 @@ pub(super) fn clear_retryable_batches_for_logout(
             } else {
                 old.data.clone()
             };
+        let updated_at = projection::monotonic_now_after([old.updated_at.as_str(), now]);
         tx.execute(
             "UPDATE media_jobs SET retryable=0,data_json=?2,updated_at=?3 WHERE id=?1",
-            params![id, serde_json::to_string(&data_value)?, now],
+            params![id, serde_json::to_string(&data_value)?, updated_at],
         )?;
         let row = read_job(tx, id)?;
         if job_changed(&old, &row) {
@@ -468,14 +476,11 @@ impl Store {
             if queued >= 100 {
                 return Err(crate::MediaQueueFullError.into());
             }
+            let now = projection::monotonic_now(&row.updated_at);
             tx.execute(
                 "UPDATE media_jobs SET state='queued',phase='queued',cancel_requested=0,\
                  error_code=NULL,retryable=0,data_json=?2,updated_at=?3 WHERE id=?1",
-                params![
-                    id,
-                    serde_json::to_string(data)?,
-                    chrono::Utc::now().to_rfc3339()
-                ],
+                params![id, serde_json::to_string(data)?, now],
             )?;
             let row = read_job(&tx, id)?;
             job_event(&tx, account, &row)?;
@@ -499,10 +504,22 @@ impl Store {
             if logout_fenced(&tx, expected_logout_epoch)? {
                 return Ok(false);
             }
+            let prev: Option<String> = tx
+                .query_row(
+                    "SELECT updated_at FROM media_jobs \
+                     WHERE id=?1 AND kind=?2 AND state='running' AND cancel_requested=0",
+                    params![id, SEND_BATCH],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(prev) = prev else {
+                return Ok(false);
+            };
+            let now = projection::monotonic_now(&prev);
             let paused = tx.execute(
                 "UPDATE media_jobs SET state='queued',updated_at=?2 \
                  WHERE id=?1 AND kind=?3 AND state='running' AND cancel_requested=0",
-                params![id, chrono::Utc::now().to_rfc3339(), SEND_BATCH],
+                params![id, now, SEND_BATCH],
             )? == 1;
             if paused {
                 job_event(&tx, account, &read_job(&tx, id)?)?;

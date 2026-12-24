@@ -13,10 +13,12 @@ fn wechat_platform::OpenOptions::truncate | fn(&mut self, value: bool) -> &mut S
 fn wechat_platform::OpenOptions::write | fn(&mut self, value: bool) -> &mut Self | MISSING DOC
 fn wechat_platform::PrivateTempDir::keep | fn(self) -> std::path::PathBuf | MISSING DOC
 fn wechat_platform::PrivateTempDir::path | fn(&self) -> &std::path::Path | MISSING DOC
+fn wechat_platform::bind_tcp_exclusive | fn(addr: core::net::socket_addr::SocketAddr) -> std::io::error::Result<std::net::tcp::TcpListener> | Bind a TCP listener exclusively to `addr`.
 fn wechat_platform::detach | fn(command: &mut std::process::Command) | MISSING DOC
 fn wechat_platform::is_admin_owned_private_path | fn(path: &std::path::Path) -> std::io::error::Result<bool> | Return whether a Windows path has a private user-only ACL while owned by `BUILTIN\Administrators` (always `false` on Unix).
 fn wechat_platform::is_elevated | fn() -> std::io::error::Result<bool> | Return whether the current process runs with an elevated administrator token on Windows (always `false` on Unix).
 fn wechat_platform::is_link | fn(metadata: &std::fs::Metadata) -> bool | Includes Windows junctions and other reparse points, not only symlinks.
+fn wechat_platform::is_port_unavailable | fn(error: &std::io::error::Error) -> bool | Return whether a TCP bind error means the port is already in use or (on Windows) blocked by an exclusive bind or system port reservation.
 fn wechat_platform::local_ipv4_addresses | fn() -> std::io::error::Result<alloc::vec::Vec<core::net::ip_addr::Ipv4Addr>> | MISSING DOC
 fn wechat_platform::owned_path | fn(path: &std::path::Path) -> std::io::error::Result<bool> | MISSING DOC
 fn wechat_platform::path_bytes | fn(path: &std::path::Path) -> alloc::vec::Vec<u8> | MISSING DOC

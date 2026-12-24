@@ -1,10 +1,12 @@
 //! Favorites changes: deleting items (CGI 403), adding and removing item tags
-//! (CGI 6983), renaming tags (CGI 6926) and deleting tags (CGI 6919).
+//! (CGI 6983), renaming tags (CGI 6926), deleting tags (CGI 6919) and starring
+//! an item (CGI 14387).
 //!
 //! Call them through [`crate::NativeClient::favorites_delete`],
 //! [`crate::NativeClient::favorites_bind_tags`],
-//! [`crate::NativeClient::favorites_rename_tags`] and
-//! [`crate::NativeClient::favorites_delete_tags`]. Each sends one request and
+//! [`crate::NativeClient::favorites_rename_tags`],
+//! [`crate::NativeClient::favorites_delete_tags`] and
+//! [`crate::NativeClient::favorites_star`]. Each sends one request and
 //! never repeats it: a reply that is lost or does not parse leaves the outcome
 //! unknown, and the next sync shows what the server holds. After every change
 //! the server announces it on the persistent connection, and the official
@@ -24,6 +26,8 @@ pub(crate) const RENAME_TAGS_CGI: u16 = 6926;
 pub(crate) const RENAME_TAGS_PATH: &str = "/cgi-bin/micromsg-bin/batchrenametags";
 pub(crate) const DELETE_TAGS_CGI: u16 = 6919;
 pub(crate) const DELETE_TAGS_PATH: &str = "/cgi-bin/micromsg-bin/batchdeltags";
+pub(crate) const STAR_CGI: u16 = 14387;
+pub(crate) const STAR_PATH: &str = "/cgi-bin/micromsg-bin/starfav";
 
 /// Most items one delete request may name; the official client deletes in
 /// batches of this size and stops at the first request that fails.
@@ -103,7 +107,8 @@ impl FavoriteChangeResult {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FavoriteChangeReply {
     /// One result per requested id, in request order. Empty for a tag binding
-    /// request, whose reply carries no per-entry result.
+    /// request, whose reply carries no per-entry result; one zero result for a
+    /// star request, whose reply only accepts or refuses the request.
     pub results: Vec<FavoriteChangeResult>,
     /// Tags the server returned: those a binding request created, or those a
     /// rename request changed. Store them as tag-stream changes, without
@@ -253,6 +258,21 @@ fn delete_tags_body(base: Vec<u8>, ids: &[u32]) -> Result<Vec<u8>> {
     id_list_body(base, ids, MAX_TAG_ENTRIES)
 }
 
+pub(crate) fn star_request(state: &AccountState, id: u32, starred: bool) -> Result<Vec<u8>> {
+    star_body(base(state)?, id, starred)
+}
+
+/// Request body of a star change: BaseRequest, item id, and 1 to star the item
+/// or 2 to take its star away.
+fn star_body(base: Vec<u8>, id: u32, starred: bool) -> Result<Vec<u8>> {
+    check_ids(&[id], 1)?;
+    p::message(&[
+        p::bytes(1, &base),
+        p::uint(2, u64::from(id)),
+        p::uint(3, if starred { 1 } else { 2 }),
+    ])
+}
+
 /// The packed `int32` results of field `number`, also accepted unpacked.
 fn packed_results(fields: &[p::Field], number: u32) -> Result<Vec<i32>> {
     let mut values = vec![];
@@ -379,6 +399,20 @@ pub(crate) fn decode_delete_tags(raw: &[u8], ids: &[u32]) -> Result<FavoriteChan
     ServiceRejected::check(Service::Favorites, p::base_code(&fields)?)?;
     Ok(FavoriteChangeReply {
         results: positional(ids, &packed_results(&fields, 3)?),
+        tags: vec![],
+        raw: raw.to_vec(),
+    })
+}
+
+/// Decode a star reply for item `id`. Its `BaseResponse` accepts or refuses
+/// the change. Field 2, the item's new XML, is left in
+/// [`FavoriteChangeReply::raw`]: the item stream announces the change, and the
+/// item's details carry the same XML with the rest of the item.
+pub(crate) fn decode_star(raw: &[u8], id: u32) -> Result<FavoriteChangeReply> {
+    let fields = p::decode(raw)?;
+    ServiceRejected::check(Service::Favorites, p::base_code(&fields)?)?;
+    Ok(FavoriteChangeReply {
+        results: positional(&[id], &[0]),
         tags: vec![],
         raw: raw.to_vec(),
     })

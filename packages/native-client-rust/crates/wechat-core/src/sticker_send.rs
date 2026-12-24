@@ -242,6 +242,7 @@ impl Core {
         row.data["result"]["serverAcceptance"] = row.data["serverAcceptance"].clone();
         if let Some(server) = &plan.server_id {
             row.data["serverMessageId"] = server.clone().into();
+            crate::recall_window::note_accepted(&mut row.data, chrono::Utc::now().timestamp());
         }
         row.data["completedBytes"] = plan.offset.into();
         row.data["sourceId"] = json!(plan.source_id);
@@ -990,6 +991,8 @@ mod tests {
                 Some(expected_server.as_str())
             );
             assert_eq!(job.result["serverMessageId"], expected_server);
+            let stored = core.store.media_job("one", &job.id).unwrap();
+            assert!(stored.data["acceptedTimes"][&expected_server].is_i64());
             let asset: MediaAsset = serde_json::from_value(job.result["sticker"].clone()).unwrap();
             assert_eq!(asset.content_type.as_deref(), Some(mime));
             assert_eq!(asset.filename.as_deref(), Some(filename.as_str()));

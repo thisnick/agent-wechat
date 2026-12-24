@@ -28,6 +28,8 @@ pub(crate) struct ApiError {
     pub(crate) upstream_status: Option<u16>,
     /// The pin that `group_pin_limit_reached` is about.
     pub(crate) pin: Option<Box<wechat_core::GroupPin>>,
+    /// The messages that made a batch recall too late.
+    pub(crate) expired: Vec<wechat_core::ExpiredRecall>,
 }
 
 impl ApiError {
@@ -38,6 +40,7 @@ impl ApiError {
             reason: None,
             upstream_status: None,
             pin: None,
+            expired: Vec::new(),
         }
     }
 
@@ -48,6 +51,7 @@ impl ApiError {
             reason: Some(error.reason().as_str()),
             upstream_status: error.upstream_status(),
             pin: None,
+            expired: Vec::new(),
         }
     }
 }
@@ -65,6 +69,13 @@ impl IntoResponse for ApiError {
         if let Some(pin) = self.pin {
             body.insert("pin".into(), json!(pin));
         }
+        if !self.expired.is_empty() {
+            let expired = self
+                .expired
+                .iter()
+                .map(|late| json!({ "messageId": late.message_id, "limit": late.limit.as_str() }));
+            body.insert("expired".into(), expired.collect());
+        }
         (self.status, Json(json!({ "error": body }))).into_response()
     }
 }
@@ -78,6 +89,19 @@ impl From<anyhow::Error> for ApiError {
         if let Some(limit) = error.downcast_ref::<wechat_core::GroupPinLimit>() {
             return Self {
                 pin: Some(Box::new(limit.earliest.clone())),
+                ..Self::new(status, code)
+            };
+        }
+        if let Some(late) = error.downcast_ref::<wechat_core::RecallsExpired>() {
+            return Self {
+                expired: late.messages.clone(),
+                ..Self::new(status, code)
+            };
+        }
+        if code == wechat_error::codes::RECALL_WINDOW_EXPIRED.as_str() {
+            return Self {
+                reason: wechat_core::RecallExpired::find(&error)
+                    .map(|expired| expired.limit().as_str()),
                 ..Self::new(status, code)
             };
         }
@@ -210,6 +234,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("group_note_unavailable", StatusCode::NOT_FOUND),
     ("image_size_limit", StatusCode::PAYLOAD_TOO_LARGE),
     ("invalid_contact_card_request", StatusCode::BAD_REQUEST),
+    ("recall_batch_mixed_chats", StatusCode::BAD_REQUEST),
     ("invalid_contact_idempotency_key", StatusCode::BAD_REQUEST),
     ("invalid_contact_input", StatusCode::BAD_REQUEST),
     ("invalid_contact_remark_image", StatusCode::BAD_REQUEST),
@@ -377,6 +402,8 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("push_session_superseded", StatusCode::SERVICE_UNAVAILABLE),
     ("service_stopping", StatusCode::SERVICE_UNAVAILABLE),
     ("session_superseded", StatusCode::SERVICE_UNAVAILABLE),
+    // Recalling a message past its time limit: nothing was stored or sent.
+    ("recall_window_expired", StatusCode::CONFLICT),
     // Accepting or refusing a transfer: WeChat not answering the status check
     // (nothing was sent), or a message that isn't a pending transfer this
     // account received.
@@ -795,6 +822,47 @@ mod tests {
                 "{code}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_late_batch_recall_names_the_late_messages() {
+        use wechat_core::{ExpiredRecall, RecallLimit, RecallsExpired};
+        let late = |message_id: &str, limit| ExpiredRecall {
+            message_id: message_id.into(),
+            limit,
+        };
+        let error = ApiError::from(anyhow::Error::new(RecallsExpired {
+            messages: vec![
+                late("text", RecallLimit::TwoMinutes),
+                late("file", RecallLimit::ThreeHours),
+            ],
+        }));
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+            json!({ "error": {
+                "code": "recall_window_expired",
+                "expired": [
+                    { "messageId": "text", "limit": "within_2_minutes" },
+                    { "messageId": "file", "limit": "within_3_hours" },
+                ],
+            } })
+        );
+    }
+
+    #[test]
+    fn a_late_recall_names_its_limit() {
+        use wechat_core::{RecallExpired, RecallLimit};
+        let error = ApiError::from(anyhow::Error::new(RecallExpired::new(
+            RecallLimit::ThreeHours,
+        )));
+        assert_eq!(error.status, StatusCode::CONFLICT);
+        assert_eq!(error.code, "recall_window_expired");
+        assert_eq!(error.reason, Some("within_3_hours"));
     }
 
     #[tokio::test]
