@@ -263,25 +263,31 @@ async fn a_read_chat_can_be_marked_unread_and_each_later_read_is_sent() {
     assert_eq!(events[0].source, None);
 }
 
+/// A reply that carries a refusal itself, inside an accepted envelope.
+fn refused(service_code: i32) -> anyhow::Result<SessionReadReply> {
+    Ok(SessionReadReply {
+        service_code,
+        accepted: false,
+    })
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn repeating_a_mark_notifies_again_and_a_new_message_adds_to_it() {
     let lab = Lab::new();
     lab.read("peer").await;
     lab.upstream.take();
-    lab.upstream.replies.lock().unwrap().extend([
-        Err(anyhow::anyhow!("lost reply")),
-        Ok(SessionReadReply {
-            service_code: -13,
-            accepted: false,
-        }),
-    ]);
+    lab.upstream
+        .replies
+        .lock()
+        .unwrap()
+        .extend([Err(anyhow::anyhow!("lost reply")), refused(-2)]);
     let failed = lab.mark("peer").await.unwrap();
     assert_eq!(failed.remote_sync, ThreadUnreadSyncState::Failed);
     assert_eq!(failed.service_code, None);
     assert_eq!(lab.unread("peer"), (0, true, 1));
     let rejected = lab.mark("peer").await.unwrap();
     assert_eq!(rejected.remote_sync, ThreadUnreadSyncState::Rejected);
-    assert_eq!(rejected.service_code, Some(-13));
+    assert_eq!(rejected.service_code, Some(-2));
     assert_eq!(lab.upstream.take().len(), 2);
     // Every accepted request is announced, so a retry replaces a lost event.
     assert_eq!(lab.mark_events().len(), 2);
@@ -440,6 +446,7 @@ async fn an_empty_chat_stays_marked_until_its_read_is_answered() {
     lab.upstream.replies.lock().unwrap().extend([
         lost,
         refuse(ServiceRejected::SESSION_REJECTED),
+        refused(ServiceRejected::SESSION_REJECTED),
         refuse(-2),
     ]);
     let version = lab.row("quiet")["readStateVersion"].clone();
@@ -448,11 +455,14 @@ async fn an_empty_chat_stays_marked_until_its_read_is_answered() {
     assert_eq!(read["phoneNotification"]["retryable"], true);
     assert_eq!(read["version"], version);
     assert_eq!(lab.row("quiet")["markedUnread"], true);
-    // A lapsed session refuses every request, so this is no answer either.
-    let read = lab.read("quiet").await;
-    assert_eq!(read["phoneNotification"]["state"], "needs_review");
-    assert_eq!(read["phoneNotification"]["serviceCode"], -13);
-    assert_eq!(lab.row("quiet")["markedUnread"], true);
+    // A lapsed session refuses every request, so this is no answer either,
+    // whether the envelope or the reply in it says so.
+    for _ in 0..2 {
+        let read = lab.read("quiet").await;
+        assert_eq!(read["phoneNotification"]["state"], "needs_review");
+        assert_eq!(read["phoneNotification"]["serviceCode"], -13);
+        assert_eq!(lab.row("quiet")["markedUnread"], true);
+    }
     // A rejection is an answer: asking again would not change it.
     let read = lab.read("quiet").await;
     assert_eq!(read["phoneNotification"]["state"], "rejected");

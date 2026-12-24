@@ -14,7 +14,7 @@ use std::sync::Arc;
 use ts_rs::TS;
 use wechat_error::codes;
 use wechat_profile::ProfileReader;
-use wechat_protocol::{SessionMark, SessionMarkNotification};
+use wechat_protocol::{ServiceRejected, SessionMark, SessionMarkNotification};
 
 /// What local unread-mark writes are for, as `WriteOptions` asks.
 const UNREAD_MARK_INTENT: &str = "thread-unread-mark";
@@ -310,22 +310,19 @@ impl Core {
         mark: SessionMark,
         fence: &SessionFence,
     ) -> (ThreadUnreadSyncState, Option<i32>) {
-        let outcome = self.try_session_mark(account, thread, mark, fence);
-        match outcome {
-            Ok(reply) if reply.accepted => {
-                (ThreadUnreadSyncState::Accepted, Some(reply.service_code))
-            }
-            Ok(reply) => (ThreadUnreadSyncState::Rejected, Some(reply.service_code)),
-            Err(error) => match wechat_protocol::ServiceRejected::find(&error) {
-                // The session lapsed, which says nothing about the mark: the
-                // same request can succeed once the session is renewed.
-                Some(rejected) if rejected.is_session_rejected() => {
-                    (ThreadUnreadSyncState::Failed, Some(rejected.code))
-                }
-                Some(rejected) => (ThreadUnreadSyncState::Rejected, Some(rejected.code)),
-                None => (ThreadUnreadSyncState::Failed, None),
-            },
-        }
+        // WeChat's answer is in the reply, or in the envelope around it.
+        let code = match self.try_session_mark(account, thread, mark, fence) {
+            Ok(reply) => Some(reply.service_code),
+            Err(error) => ServiceRejected::find(&error).map(|rejected| rejected.code),
+        };
+        let state = match code {
+            Some(0) => ThreadUnreadSyncState::Accepted,
+            // The session lapsed, which says nothing about the mark: the same
+            // request can succeed once the session is renewed.
+            None | Some(ServiceRejected::SESSION_REJECTED) => ThreadUnreadSyncState::Failed,
+            Some(_) => ThreadUnreadSyncState::Rejected,
+        };
+        (state, code)
     }
 
     fn try_session_mark(
