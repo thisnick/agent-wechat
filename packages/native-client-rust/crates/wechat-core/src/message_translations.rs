@@ -69,7 +69,7 @@ fn language(name: &str) -> Result<String> {
     };
     ensure!(
         letters(base, 2..=3)
-            && region.is_none_or(|region| letters(region, 2..=4))
+            && region.is_none_or(|part| letters(part, 2..=2) || letters(part, 4..=4))
             && parts.next().is_none(),
         codes::INVALID_TRANSLATION_LANGUAGE
     );
@@ -171,11 +171,7 @@ struct Remote<'a> {
     core: &'a Core,
     account: &'a str,
     fence: &'a SessionFence,
-    state: AccountState,
-    desired: Option<Vec<u8>>,
     permit: crate::account_network::AccountNetworkPermit,
-    /// Whether WeChat answered, which can renew the credentials in `state`.
-    answered: bool,
 }
 
 impl Remote<'_> {
@@ -183,29 +179,33 @@ impl Remote<'_> {
         &mut self,
         request: impl FnOnce(&dyn crate::upstream::Upstream, &mut AccountState) -> Result<T>,
     ) -> Result<T> {
-        self.core.session_state(self.account, self.fence)?;
-        let (core, account, state) = (self.core, self.account, &mut self.state);
+        let (core, account, fence) = (self.core, self.account, self.fence);
+        let mut state = core.session_state(account, fence)?;
+        let expected = core
+            .store
+            .runtime(account, "account-state")?
+            .context(codes::AUTH_REQUIRED)?;
+        let desired = core.store.runtime(account, "desired")?;
         let reply = self
             .permit
             .transfer(core, account, || {
-                request(core.account_upstream(account)?.as_ref(), state)
+                request(core.account_upstream(account)?.as_ref(), &mut state)
             })
             .map_err(|error| {
                 failed(core.interrupted_request_error(
                     account,
-                    self.fence,
-                    self.desired.as_deref(),
+                    fence,
+                    desired.as_deref(),
                     true,
                     error,
                 ))
             })?;
-        self.answered = true;
         ensure!(
             !core.stopping.load(Ordering::Acquire),
             codes::SERVICE_STOPPING
         );
         // A reply on a session that ended meanwhile is not returned.
-        core.session_state(account, self.fence)?;
+        core.save_network_state(account, &state, &expected, fence, desired.as_deref())?;
         Ok(reply)
     }
 }
@@ -231,6 +231,12 @@ fn failed(error: anyhow::Error) -> anyhow::Error {
     error.context(codes::TRANSLATION_FAILED)
 }
 
+/// The text of a saved translation, when it has the language `target`.
+fn saved_text(saved: wechat_profile::SavedTranslation, target: &str) -> Option<String> {
+    let same = language(&saved.language).is_ok_and(|language| language == target);
+    same.then_some(saved.text)
+}
+
 impl Core {
     /// Translate the message `message_id`: the translation saved with it when
     /// that has the wanted language, or else WeChat's, which then replaces it.
@@ -253,20 +259,17 @@ impl Core {
         };
         let (owned, id) = (account.to_owned(), message_id.to_owned());
         let saved = self
-            .read(account, move |core| {
+            .read_for_result(account, move |core| {
                 let own = core.profile_username(&owned)?.unwrap_or_default();
                 let message = core.unrecalled_message(&owned, &id, &own)?;
                 Ok(message.saved_translation())
             })
             .await?;
-        if let Some(saved) = saved {
-            if language(&saved.language).is_ok_and(|language| language == target) {
-                return Ok(translation(saved.text));
-            }
+        if let Some(text) = saved.and_then(|saved| saved_text(saved, &target)) {
+            return Ok(translation(text));
         }
-        let (core, name) = (self.clone(), account.to_owned());
-        let status = blocking(move || core.account_status(&name)).await?;
-        ensure!(status["authenticated"] == true, codes::AUTH_REQUIRED);
+        ensure!(self.signed_in(account).await?, codes::AUTH_REQUIRED);
+        let _gate = self.lock_message_result(account, message_id).await?;
         let text = self
             .session_request(account, "message_translation", |fence| async {
                 let guard = self.lock_account(account).await?;
@@ -290,52 +293,45 @@ impl Core {
         fence: &SessionFence,
         guard: tokio::sync::OwnedMutexGuard<()>,
     ) -> Result<String> {
-        let state = self.session_state(account, fence)?;
-        let own = state.own_username.clone();
+        let own = self.session_state(account, fence)?.own_username.clone();
         let message = self.unrecalled_message(account, message_id, &own)?;
+        // An earlier request for the same message may have saved it meanwhile.
+        if let Some(text) = message
+            .saved_translation()
+            .and_then(|saved| saved_text(saved, target))
+        {
+            return Ok(text);
+        }
         let input = TranslateTextInput {
             client_msg_id: 1,
             text: message_text(&message)?,
             chat_room_id: message.peer.filter(|peer| crate::pats::is_group(peer)),
         };
-        let expected = self
-            .store
-            .runtime(account, "account-state")?
-            .context(codes::AUTH_REQUIRED)?;
-        let desired = self.store.runtime(account, "desired")?;
         let mut remote = Remote {
             core: self,
             account,
             fence,
-            state,
-            desired: desired.clone(),
             permit: crate::account_network::AccountNetworkPermit {
                 guard: Some(guard),
                 runtime: tokio::runtime::Handle::current(),
             },
-            answered: false,
         };
         let answer = translate(&input, target, &mut remote);
-        if remote.answered {
-            self.save_network_state(account, &remote.state, &expected, fence, desired.as_deref())?;
-        }
         let outcome = match &answer {
-            Ok(text) => Some(MessageResult::Translation {
+            Ok(text) => MessageResult::Translation {
                 text,
                 language: target,
-            }),
-            Err(error) if session_ended(error) => None,
-            Err(_) => Some(MessageResult::TranslationFailed),
+            },
+            Err(error) if codes::TRANSLATION_FAILED.is(error) => MessageResult::TranslationFailed,
+            // Nothing was translated, or the session ended.
+            Err(_) => return answer,
         };
-        if let Some(outcome) = outcome {
-            if let Err(error) = self.save_message_result(account, message_id, outcome) {
-                eprintln!("[wechat-translate] translation outcome not saved: {error:#}");
-            }
-        }
-        let text = answer?;
         // It may have been recalled while WeChat translated it.
         self.unrecalled_message(account, message_id, &own)?;
-        Ok(text)
+        if let Err(error) = self.save_message_result(account, message_id, outcome) {
+            eprintln!("[wechat-translate] translation outcome not saved: {error:#}");
+        }
+        answer
     }
 
     /// Remove the translation saved with a message. Removing none is no error.
@@ -345,10 +341,15 @@ impl Core {
         message_id: &str,
     ) -> Result<MessageTranslationRemoval> {
         crate::source_message_id(message_id)?;
+        let _gate = self.lock_message_result(account, message_id).await?;
         let guard = self.lock_account(account).await?;
         let (core, owned, id) = (self.clone(), account.to_owned(), message_id.to_owned());
         blocking(move || {
             let _guard = guard;
+            ensure!(
+                !core.stopping.load(Ordering::Acquire),
+                codes::SERVICE_STOPPING
+            );
             let own = core.profile_username(&owned)?.unwrap_or_default();
             core.unrecalled_message(&owned, &id, &own)?;
             let cleared = MessageResult::TranslationCleared;

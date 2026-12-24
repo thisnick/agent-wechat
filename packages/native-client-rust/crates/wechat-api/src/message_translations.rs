@@ -69,5 +69,16 @@ mod tests {
         }
         let (status, _) = send(post(owner, path, r#"{"to":"en","web":true}"#)).await;
         assert!((400..500).contains(&status));
+        // This account has no profile to remove a translation from.
+        for (token, status, code) in [
+            (send_only, 403, "forbidden"),
+            (owner, 409, "profile_keys_missing"),
+        ] {
+            let mut request = post(token, path, "");
+            *request.method_mut() = axum::http::Method::DELETE;
+            let (got, body) = send(request).await;
+            let error = body["error"]["code"].as_str();
+            assert_eq!((got, error), (status, Some(code)), "{body}");
+        }
     }
 }

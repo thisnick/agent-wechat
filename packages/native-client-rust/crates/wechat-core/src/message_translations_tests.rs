@@ -122,7 +122,7 @@ fn languages_are_written_as_wechat_names_them() {
     ] {
         assert_eq!(language(given).unwrap(), sent);
     }
-    for bad in ["", "e", "english", "zh_CN_x", "zh_", "日本", "e1"] {
+    for bad in ["", "e", "english", "zh_CN_x", "zh_", "zh_abc", "日本", "e1"] {
         let error = language(bad).unwrap_err();
         assert!(codes::INVALID_TRANSLATION_LANGUAGE.is(&error), "{bad}");
     }
@@ -328,6 +328,81 @@ async fn a_voice_note_is_translated_from_its_saved_transcript() {
         message.unwrap().saved_transcript(),
         Some(SavedTranscript::Done("spoken words".into()))
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn requests_for_one_message_take_turns() {
+    let (_dir, core, upstream) = fixture(false);
+    let id = receive(&core, 1, "peer", "Hello", 761);
+    let (english, japanese) = (to("en"), to("ja"));
+    let (first, second, other) = tokio::join!(
+        core.translate_message("one", &id, &english),
+        core.translate_message("one", &id, &english),
+        core.translate_message("one", &id, &japanese),
+    );
+    assert_eq!(first.unwrap().to, "en");
+    assert_eq!(second.unwrap().to, "en");
+    assert_eq!(other.unwrap().to, "ja");
+    // The second one found what the first one saved.
+    assert_eq!(upstream.asked.lock().unwrap().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_a_saved_translation_in_the_wanted_language_is_used() {
+    let (_dir, core, upstream) = fixture(false);
+    let id = receive(&core, 1, "peer", "Hello", 762);
+    let mut asked = 0;
+    for (language, used) in [("", false), ("zh_TW", false), ("zh-cn", true)] {
+        let text = "from the official app";
+        let result = MessageResult::Translation { text, language };
+        assert!(core.save_message_result("one", &id, result).unwrap());
+        let answer = core.translate_message("one", &id, &to("zh_CN")).await;
+        assert_eq!(answer.unwrap().text == text, used, "{language}");
+        asked += usize::from(!used);
+        assert_eq!(upstream.asked.lock().unwrap().len(), asked);
+    }
+}
+
+fn row(core: &Core, id: &str) -> wechat_profile::RawFields {
+    let own = core.profile_username("one").unwrap().unwrap();
+    let message = core.unrecalled_message("one", id, &own).unwrap();
+    message.raw_fields
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_without_an_outcome_leaves_the_message_as_it_was() {
+    let (_dir, core, upstream) = fixture(false);
+    let id = receive(&core, 1, "peer", "Bonjour", 763);
+    let before = row(&core, &id);
+    // The upstream says the text is French.
+    let error = core.translate_message("one", &id, &to("fr")).await;
+    assert!(codes::TRANSLATION_NOT_NEEDED.is_in(&error.unwrap_err()));
+    assert_eq!(row(&core, &id), before);
+    // Its connection was replaced.
+    upstream.during(|| Err(wechat_protocol::AccountInterrupted::Stopped.into()));
+    let error = core.translate_message("one", &id, &to("en")).await;
+    assert!(codes::SESSION_SUPERSEDED.is_in(&error.unwrap_err()));
+    assert_eq!(row(&core, &id), before);
+    // Nothing to clear.
+    core.clear_message_translation("one", &id).await.unwrap();
+    assert_eq!(row(&core, &id), before);
+
+    // The recall is known, but the profile doesn't show it yet.
+    let recalling = core.clone();
+    upstream.during(move || {
+        let store = &recalling.store;
+        store.record_recall("one", "peer", "763", None, None, None, "live")?;
+        Ok(())
+    });
+    let error = core.translate_message("one", &id, &to("en")).await;
+    assert!(codes::MESSAGE_RECALLED.is_in(&error.unwrap_err()));
+    let source = crate::source_message_id(&id).unwrap();
+    let reader = core.profile_reader("one").unwrap();
+    assert_eq!(reader.message(&source, None).unwrap().raw_fields, before);
+
+    core.stopping.store(true, Ordering::Release);
+    let error = core.clear_message_translation("one", &id).await;
+    assert!(codes::SERVICE_STOPPING.is(&error.unwrap_err()));
 }
 
 fn recall(core: &Core, server: u64) -> Result<()> {
