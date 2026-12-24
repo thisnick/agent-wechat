@@ -769,12 +769,12 @@ wx messages media <THREAD> | position 1, required | Chat ID the message belongs 
 wx messages read | - | Mark a whole chat read using its current read-state version
 wx messages read --expected-version | required, takes <EXPECTED_VERSION> | Read-state version from wx chats get; refused if the chat changed since
 wx messages read <THREAD> | position 1, required | Chat ID from wx chats list
-wx messages recall | - | Recall an own message using its opaque local ID and exact remote ID
+wx messages recall | - | Recall messages you sent, using their opaque local IDs and exact remote IDs
 wx messages recall --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx messages recall --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
-wx messages recall --server-id | required, takes <SERVER_ID> | Exact server ID of the message, from wx messages list --json (serverId)
+wx messages recall --server-id | required, takes <SERVER_ID>, repeatable | Exact server ID of the message, from wx messages list --json (serverId). Repeat it once per message, in the same order
 wx messages recall --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
-wx messages recall <ID> | position 1, required | Message ID from wx messages list --json (the id field)
+wx messages recall <ID> | position 1, required, repeatable | Message ID from wx messages list --json (the id field). Give up to 100 of the same chat to recall them together
 wx messages red-packet | - | Inspect or open an ordinary red packet
 wx messages red-packet open | - | Open an eligible ordinary red packet. The daemon inspects it first, sends openwxhb at most once when openable, and reports how it ended
 wx messages red-packet open <ID> | position 1, required | Message ID of the red packet, from wx messages list --json (the id field)

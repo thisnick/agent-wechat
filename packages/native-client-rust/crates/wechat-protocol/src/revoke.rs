@@ -5,6 +5,10 @@
 //! Callers must persist admission before calling; errors never authorize retry.
 use super::*;
 
+#[path = "batch_revoke.rs"]
+pub(super) mod batch;
+pub use batch::{BatchMessageRecall, BATCH_RECALL_MAX};
+
 pub(crate) const CGI: u16 = 594;
 pub(crate) const PATH: &str = "/cgi-bin/micromsg-bin/revokemsg";
 
