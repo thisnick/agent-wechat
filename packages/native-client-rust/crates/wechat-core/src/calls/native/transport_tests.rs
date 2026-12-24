@@ -1096,7 +1096,7 @@ async fn caller_ringing_relay_preconnect_completes_while_ringing_and_reuses_on_j
 
 #[tokio::test]
 async fn manual_cancel_while_ringing_sends_the_hang_up_reason() {
-    use CallHostRoute::{AppAuth, Cancel, Invite};
+    use CallHostRoute::{AppAuth, Cancel, Invite, LiveSync};
     // The ring timeout is far longer than the test, so only the owner's Cancel ends it.
     let f = DialFixture::with_relay(2, false, None, None, Duration::from_secs(600));
     let mut owner = f.service.connect("one", "dial-owner", true).await.unwrap();
@@ -1147,7 +1147,10 @@ async fn manual_cancel_while_ringing_sends_the_hang_up_reason() {
     })
     .await
     .expect("cancel deadline");
-    assert_eq!(*f.host.submitted.lock().unwrap(), [AppAuth, Invite, Cancel]);
+    // The ringing call may poll before the Cancel reaches it.
+    let mut routes = f.host.submitted.lock().unwrap().clone();
+    routes.retain(|route| *route != LiveSync);
+    assert_eq!(routes, [AppAuth, Invite, Cancel]);
     assert_eq!(*f.host.cancel_reasons.lock().unwrap(), [1]);
 }
 
