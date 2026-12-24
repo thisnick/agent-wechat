@@ -614,3 +614,38 @@ fn a_refresh_is_shared_only_while_it_can_still_fetch_the_new_pins() {
     assert_eq!(queue("fifth"), 3);
     assert_eq!(queue("sixth"), 3);
 }
+
+#[test]
+fn pins_changed_while_offline_are_saved_from_catch_up() {
+    let text = |number, value: &[u8]| p::bytes(number, &p::bytes(1, value));
+    // WeChat sends the changed group, whose field 64 is the details' version,
+    // a notice, or both.
+    let group = p::message(&[
+        text(1, ROOM.as_bytes()),
+        text(2, b"Synthetic group"),
+        p::uint(7, u32::MAX.into()),
+        p::uint(8, 2),
+        p::uint(9, 3),
+        p::uint(64, 7),
+        p::uint(85, 1),
+    ])
+    .unwrap();
+    let group = wechat_protocol::wire::SyncCommand {
+        id: 2,
+        payload: group,
+    };
+    let notice = add(10002, ROOM, OWN, NOTICE.as_bytes(), 910, 300);
+    for commands in [&[&group][..], &[&notice], &[&notice, &group]] {
+        let (_temp, core, server) = joined();
+        server.apply(&pin_of(900, 1, "hello", "peer"));
+        for (index, command) in commands.iter().enumerate() {
+            let receipt = format!("projected:batch:{index}");
+            core.apply_sync_command("one", command, &receipt, "catchup")
+                .unwrap();
+        }
+        assert!(saved_pins(&core).is_empty());
+        core.refresh_incoming_groups("one", true).unwrap();
+        assert_eq!(saved_pins(&core), [900]);
+        assert_eq!(queued_refreshes(&core), 0);
+    }
+}

@@ -1,5 +1,6 @@
 //! Which messages can be pinned in a group, and the text WeChat shows for a
-//! pin, which every member sees.
+//! pin, which WeChat sends to every member. A client that has the message can
+//! show its own label instead.
 //!
 //! The types follow the official Linux 4.1.13.26 client. It pins any message
 //! except an upload notice, a transfer, a red packet, a split bill and a

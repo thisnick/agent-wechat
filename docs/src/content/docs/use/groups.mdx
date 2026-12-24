@@ -123,7 +123,7 @@ wx groups pins remove '123456@chatroom' PIN_ID
 
 Get `MESSAGE_ID` from `wx messages list`, and `PIN_ID` from the `id` in the pin list. Pinning a message that is already pinned returns its pin, so after a lost response, run the same command again. You can pin most messages, including photos, voice messages, files and links.
 
-At the top of the group, a pin shows an emoji for the message's type, followed by its own text, such as `📎 trip.pdf` or `🎤 3"`. A text message shows just its text. The official client writes the type as a word in its own language instead. The emoji are 📷 photo, 🎬 video, 😀 sticker, 🎤 voice, 📍 location, 📞 voice call, 📹 video call, 📇 account card, 🎵 music, 🔗 link, 📎 file, 💬 chat history, 📝 note, 📱 mini program, 📺 Channels post and 🔴 Channels live.
+Each pin carries a short text: an emoji for the message's type, followed by its own text, such as `📎 trip.pdf` or `🎤 3"`. This is what the API and CLI show, and what is sent to WeChat for the group. A member's WeChat app can show its own label instead, such as `[文件] trip.pdf`. A text message, a quote, a Group Note entry and a group announcement have just their text. The emoji are 📷 photo, 🎬 video, 😀 sticker, 🎤 voice, 📍 location, 📞 voice call, 📹 video call, 📇 account card, 🎵 music, 🔗 link, 📎 file, 💬 chat history, 📝 note, 📱 mini program, 📺 Channels post and 🔴 Channels live.
 
 These are refused with `group_pin_unsupported_message` or `message_recalled`:
 
