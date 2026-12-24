@@ -64,6 +64,7 @@ Representative JSON control bodies:
 {"op":"login","account":"personal","status":"approved"}
 {"op":"inbound","account":"personal","peer":"sim_mei","body":"Synthetic incoming message"}
 {"op":"inbound","account":"personal","peer":"sim_mei","body":"Synthetic account-originated message","self_sent":true}
+{"op":"inbound","account":"personal","peer":"sim_mei","body":"5pm works","self_sent":true,"reply_to":"9007199254740995","partial":{"text":"Tuesday at 5pm","occurrence":0}}
 {"op":"inbound","account":"personal","peer":"sim_mei","body":"Catch up after restart","notify":false}
 {"op":"inbound","account":"personal","peer":"<group room ID>","sender":"sim_mei","body":"Synthetic group message"}
 {"op":"notify","account":"personal","count":2}

@@ -197,6 +197,8 @@ async fn simulator_accepts_quoted_image_and_batch_sends_and_returns_quote_on_rea
             self_sent: false,
             notify: true,
             sender: None,
+            reply_to: None,
+            partial: None,
         })
         .unwrap();
     let messages = wait_messages(&hub, "sim_mei", |items| {
@@ -327,6 +329,8 @@ async fn simulator_receive_media_delivers_incoming_outgoing_and_recalled_media_r
             self_sent: false,
             notify: true,
             sender: None,
+            reply_to: None,
+            partial: None,
         })
         .unwrap();
     let initial = wait_messages(&hub, "sim_mei", |items| {
@@ -456,6 +460,8 @@ async fn simulator_accepts_quoted_voice_send_and_receive_media_group_reply() {
             self_sent: false,
             notify: true,
             sender: None,
+            reply_to: None,
+            partial: None,
         })
         .unwrap();
     let initial = wait_messages(&hub, "sim_mei", |items| {
