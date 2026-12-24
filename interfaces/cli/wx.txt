@@ -774,7 +774,7 @@ wx messages red-packet show --detail | switch | Fetch receipt totals and claim r
 wx messages red-packet show --limit | takes <LIMIT> | Maximum number of claim records to request (1 to 50; defaults to 11)
 wx messages red-packet show --offset | takes <OFFSET> | Record offset for loading another page of claim records
 wx messages red-packet show <ID> | position 1, required | Message ID of the red packet, from wx messages list --json (the id field)
-wx messages send | - | Send text, a URL share, a music card, a contact card, an image, a file, a video, a voice note, a Group Note entry or a pat
+wx messages send | - | Send text, a URL share, a music card, a contact card, a location pin, an image, a file, a video, a voice note, a Group Note entry or a pat
 wx messages send --address | takes <ADDRESS> | Address line shown below the place name of a location
 wx messages send --album | takes <ALBUM> | Album name carried on the music card
 wx messages send --app-id | takes <APP_ID> | App ID whose registered icon and name WeChat shows below the music card
