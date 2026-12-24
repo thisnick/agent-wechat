@@ -162,6 +162,8 @@ pub(crate) async fn blocking<T: Send + 'static>(
         .await
         .context("account worker stopped")?
 }
+#[cfg(test)]
+mod test_network_guard;
 mod upload_notices;
 pub use media_types::*;
 mod runtime;
