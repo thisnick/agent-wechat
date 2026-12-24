@@ -1473,6 +1473,28 @@ field wechat_protocol::media_send::MediaSendResult::client_id_matches | core::op
 field wechat_protocol::media_send::MediaSendResult::server_message_id | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_protocol::media_send::MediaSendResult::service_code | i32 | MISSING DOC
 field wechat_protocol::media_send::MediaSendResult::status | wechat_protocol::media_send::SendStatus | MISSING DOC
+field wechat_protocol::miniprogram::MiniProgramDomains::download | alloc::vec::Vec<alloc::string::String> | Downloads.
+field wechat_protocol::miniprogram::MiniProgramDomains::request | alloc::vec::Vec<alloc::string::String> | HTTPS requests.
+field wechat_protocol::miniprogram::MiniProgramDomains::upload | alloc::vec::Vec<alloc::string::String> | Uploads.
+field wechat_protocol::miniprogram::MiniProgramDomains::web_socket | alloc::vec::Vec<alloc::string::String> | WebSocket connections.
+field wechat_protocol::miniprogram::MiniProgramDomains::web_view | alloc::vec::Vec<alloc::string::String> | Pages the program may show in a web view.
+field wechat_protocol::miniprogram::MiniProgramInfo::app_id | alloc::string::String | Public AppID.
+field wechat_protocol::miniprogram::MiniProgramInfo::description | alloc::string::String | The developer's description. May be empty.
+field wechat_protocol::miniprogram::MiniProgramInfo::domains | wechat_protocol::miniprogram::MiniProgramDomains | Addresses the program may connect to.
+field wechat_protocol::miniprogram::MiniProgramInfo::icon_url | core::option::Option<alloc::string::String> | Address of the icon, when the program has one.
+field wechat_protocol::miniprogram::MiniProgramInfo::name | alloc::string::String | Display name.
+field wechat_protocol::miniprogram::MiniProgramInfo::release | core::option::Option<wechat_protocol::miniprogram::MiniProgramRelease> | The released version. `None` when nothing is released.
+field wechat_protocol::miniprogram::MiniProgramInfo::username | alloc::string::String | WeChat username, `gh_…@app`.
+field wechat_protocol::miniprogram::MiniProgramPackageLink::url | alloc::string::String | The address, exactly as WeChat sent it. Check it before use.
+field wechat_protocol::miniprogram::MiniProgramRelease::label | core::option::Option<alloc::string::String> | The developer's own version text, when there is one.
+field wechat_protocol::miniprogram::MiniProgramRelease::md5 | alloc::string::String | MD5 of the whole package, as 32 lowercase hex digits.
+field wechat_protocol::miniprogram::MiniProgramRelease::size_bytes | core::option::Option<u32> | Size of the whole package in bytes, when WeChat gives it.
+field wechat_protocol::miniprogram::MiniProgramRelease::subpackages | alloc::vec::Vec<wechat_protocol::miniprogram::MiniProgramSubpackage> | Parts the program loads on demand. The whole package contains them too.
+field wechat_protocol::miniprogram::MiniProgramRelease::version | u32 | WeChat's version number.
+field wechat_protocol::miniprogram::MiniProgramSubpackage::independent | bool | Whether the part can run without the main part.
+field wechat_protocol::miniprogram::MiniProgramSubpackage::md5 | core::option::Option<alloc::string::String> | MD5 of the part's own package, when WeChat gives it.
+field wechat_protocol::miniprogram::MiniProgramSubpackage::root | alloc::string::String | Root path inside the package.
+field wechat_protocol::miniprogram::MiniProgramSubpackage::size_bytes | core::option::Option<u32> | Size of the part's own package in bytes, when WeChat gives it.
 field wechat_protocol::mmtls::AsyncSession::certificate_region | u32 | Server certificate region advertised during the handshake.
 field wechat_protocol::mmtls::AsyncSession::certificate_version | u32 | Server certificate pin version verified during the handshake.
 field wechat_protocol::mmtls::AsyncSession::short | wechat_protocol::mmtls::ShortSession | Resumption ticket and access PSK issued by this long-link handshake.
@@ -2303,6 +2325,8 @@ fn wechat_protocol::AsyncAccountRequest::lookup_openim_contact_raw | async fn(&m
 fn wechat_protocol::AsyncAccountRequest::lookup_room | async fn(&mut self, room: &str, version: u32) -> anyhow::Result<wechat_protocol::wire::RoomRoster> | Read one group's member roster.
 fn wechat_protocol::AsyncAccountRequest::lookup_room_raw | async fn(&mut self, room: &str, version: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Read one group's member roster as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::lookup_room_receipt | async fn(&mut self, room: &str, version: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::RoomRoster>> | Read one group's member roster with its raw reply bytes.
+fn wechat_protocol::AsyncAccountRequest::mini_program_info | async fn(&mut self, app_id: &str) -> anyhow::Result<wechat_protocol::miniprogram::MiniProgramInfo> | Read a Mini Program's public information by AppID.
+fn wechat_protocol::AsyncAccountRequest::mini_program_package_link | async fn(&mut self, app_id: &str, version: u32, md5: &str) -> anyhow::Result<wechat_protocol::miniprogram::MiniProgramPackageLink> | Ask where to download the whole package of a Mini Program's released version.
 fn wechat_protocol::AsyncAccountRequest::moments_cdn_routes | async fn(&mut self) -> anyhow::Result<wechat_protocol::media::sns_upload::route::SnsCdnRoutes> | Read the Moments upload routes of `getcdndns`.
 fn wechat_protocol::AsyncAccountRequest::moments_comment | async fn(&mut self, request: &wechat_protocol::moments::actions::CommentRequest) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Like or comment on a Moments post, once.
 fn wechat_protocol::AsyncAccountRequest::moments_object_detail | async fn(&mut self, id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Read one Moments post; `None` when the server returns no post.
@@ -2442,6 +2466,8 @@ fn wechat_protocol::NativeClient::lookup_openim_contact_raw | async fn(&self, us
 fn wechat_protocol::NativeClient::lookup_room | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<wechat_protocol::wire::RoomRoster> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_room_raw | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_room_receipt | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::RoomRoster>> | MISSING DOC
+fn wechat_protocol::NativeClient::mini_program_info | async fn(&self, app_id: &str) -> anyhow::Result<wechat_protocol::miniprogram::MiniProgramInfo> | Read a Mini Program's public information by AppID (`wxaattrsync`). It doesn't open the program.
+fn wechat_protocol::NativeClient::mini_program_package_link | async fn(&self, app_id: &str, version: u32, md5: &str) -> anyhow::Result<wechat_protocol::miniprogram::MiniProgramPackageLink> | Ask where to download the whole package of a Mini Program's released `version` (`getwxacdndownloadurl`). `md5` is that version's checksum from [`mini_program_info`](Self::mini_program_info).
 fn wechat_protocol::NativeClient::moments_cdn_routes | async fn(&self) -> anyhow::Result<wechat_protocol::media::sns_upload::route::SnsCdnRoutes> | Read the Moments upload routes of a `getcdndns` reply (CGI 379), see [`moments::decode_sns_cdn_routes`].
 fn wechat_protocol::NativeClient::moments_comment | async fn(&self, request: &wechat_protocol::moments::actions::CommentRequest) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Like or comment on a Moments post, once. Returns the post as the server now has it, or `None` when the reply carries none.
 fn wechat_protocol::NativeClient::moments_object_detail | async fn(&self, id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Read one Moments post. `None` when the server returns no post for the ID.
@@ -3614,6 +3640,12 @@ impl core::clone::Clone for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::clone::Clone for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::clone::Clone for wechat_protocol::media_send::MediaSendResult | impl | -
 impl core::clone::Clone for wechat_protocol::media_send::SendStatus | impl | -
+impl core::clone::Clone for wechat_protocol::miniprogram::MiniProgramDomains | impl | -
+impl core::clone::Clone for wechat_protocol::miniprogram::MiniProgramInfo | impl | -
+impl core::clone::Clone for wechat_protocol::miniprogram::MiniProgramPackageLink | impl | -
+impl core::clone::Clone for wechat_protocol::miniprogram::MiniProgramRelease | impl | -
+impl core::clone::Clone for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
+impl core::clone::Clone for wechat_protocol::miniprogram::MiniProgramSubpackage | impl | -
 impl core::clone::Clone for wechat_protocol::mmtls::Record | impl | -
 impl core::clone::Clone for wechat_protocol::mmtls::ShortSession | impl | -
 impl core::clone::Clone for wechat_protocol::mmtls::Ticket | impl | -
@@ -3928,6 +3960,12 @@ impl core::cmp::Eq for wechat_protocol::media_send::MediaGroup | impl | -
 impl core::cmp::Eq for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::cmp::Eq for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::cmp::Eq for wechat_protocol::media_send::SendStatus | impl | -
+impl core::cmp::Eq for wechat_protocol::miniprogram::MiniProgramDomains | impl | -
+impl core::cmp::Eq for wechat_protocol::miniprogram::MiniProgramInfo | impl | -
+impl core::cmp::Eq for wechat_protocol::miniprogram::MiniProgramPackageLink | impl | -
+impl core::cmp::Eq for wechat_protocol::miniprogram::MiniProgramRelease | impl | -
+impl core::cmp::Eq for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
+impl core::cmp::Eq for wechat_protocol::miniprogram::MiniProgramSubpackage | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::CommentKind | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::CommentRequest | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::ObjectOp | impl | -
@@ -4209,6 +4247,12 @@ impl core::cmp::PartialEq for wechat_protocol::media_send::MediaGroup | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media_send::SendStatus | impl | -
+impl core::cmp::PartialEq for wechat_protocol::miniprogram::MiniProgramDomains | impl | -
+impl core::cmp::PartialEq for wechat_protocol::miniprogram::MiniProgramInfo | impl | -
+impl core::cmp::PartialEq for wechat_protocol::miniprogram::MiniProgramPackageLink | impl | -
+impl core::cmp::PartialEq for wechat_protocol::miniprogram::MiniProgramRelease | impl | -
+impl core::cmp::PartialEq for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
+impl core::cmp::PartialEq for wechat_protocol::miniprogram::MiniProgramSubpackage | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::CommentKind | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::CommentRequest | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::ObjectOp | impl | -
@@ -4368,6 +4412,7 @@ impl core::default::Default for wechat_protocol::favorites::FavoriteStoredNote |
 impl core::default::Default for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::default::Default for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::default::Default for wechat_protocol::media_send::MediaSendOptions | impl | -
+impl core::default::Default for wechat_protocol::miniprogram::MiniProgramDomains | impl | -
 impl core::default::Default for wechat_protocol::moments::PostChannelsLive | impl | -
 impl core::default::Default for wechat_protocol::moments::PostChannelsMedia | impl | -
 impl core::default::Default for wechat_protocol::moments::PostChannelsVideo | impl | -
@@ -4434,6 +4479,7 @@ impl core::error::Error for wechat_protocol::media::LargeFileDownloadError | imp
 impl core::error::Error for wechat_protocol::media::LargeFileUploadFailure | impl | -
 impl core::error::Error for wechat_protocol::media::RangeUnsupported | impl | -
 impl core::error::Error for wechat_protocol::media::VideoRepresentationMismatch | impl | -
+impl core::error::Error for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
 impl core::error::Error for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
 impl core::error::Error for wechat_protocol::moments::SnsRouteStale | impl | -
 impl core::error::Error for wechat_protocol::openim::OpenImServiceError | impl | -
@@ -4623,6 +4669,12 @@ impl core::fmt::Debug for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::fmt::Debug for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::fmt::Debug for wechat_protocol::media_send::MediaSendResult | impl | -
 impl core::fmt::Debug for wechat_protocol::media_send::SendStatus | impl | -
+impl core::fmt::Debug for wechat_protocol::miniprogram::MiniProgramDomains | impl | -
+impl core::fmt::Debug for wechat_protocol::miniprogram::MiniProgramInfo | impl | -
+impl core::fmt::Debug for wechat_protocol::miniprogram::MiniProgramPackageLink | impl | -
+impl core::fmt::Debug for wechat_protocol::miniprogram::MiniProgramRelease | impl | -
+impl core::fmt::Debug for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
+impl core::fmt::Debug for wechat_protocol::miniprogram::MiniProgramSubpackage | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::CommentKind | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::ObjectOp | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::PostChannelsLive | impl | -
@@ -4765,6 +4817,7 @@ impl core::fmt::Display for wechat_protocol::media::RangeUnsupported | impl | -
 impl core::fmt::Display for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::fmt::Display for wechat_protocol::media_send::MediaGroup | impl | -
 impl core::fmt::Display for wechat_protocol::media_send::MediaQuote | impl | -
+impl core::fmt::Display for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
 impl core::fmt::Display for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
 impl core::fmt::Display for wechat_protocol::moments::SnsRouteStale | impl | -
 impl core::fmt::Display for wechat_protocol::openim::OpenImServiceError | impl | -
@@ -4855,6 +4908,7 @@ impl core::marker::Copy for wechat_protocol::media::MediaQuality | impl | -
 impl core::marker::Copy for wechat_protocol::media::SourceEvidence | impl | -
 impl core::marker::Copy for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::marker::Copy for wechat_protocol::media_send::MediaGroup | impl | -
+impl core::marker::Copy for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
 impl core::marker::Copy for wechat_protocol::moments::CommentKind | impl | -
 impl core::marker::Copy for wechat_protocol::moments::ObjectOp | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsActionKind | impl | -
@@ -5043,6 +5097,12 @@ impl core::marker::StructuralPartialEq for wechat_protocol::media_send::MediaGro
 impl core::marker::StructuralPartialEq for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media_send::SendStatus | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::MiniProgramDomains | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::MiniProgramInfo | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::MiniProgramPackageLink | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::MiniProgramRelease | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::miniprogram::MiniProgramSubpackage | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::CommentKind | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::CommentRequest | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::ObjectOp | impl | -
@@ -5623,6 +5683,7 @@ mod wechat_protocol::forward | - | Wire codecs and XML builders for native messa
 mod wechat_protocol::location | - | Static location pins (message type 48), read from the message XML without contacting a map service or joining the separate live-location protocol.
 mod wechat_protocol::media | - | Bounded native CDN transport. This uses the observed HTTP carrier on port 443, not HTTPS. Media encryption and advertised size/digests are checked separately.
 mod wechat_protocol::media_send | - | Final media-message metadata. CDN upload and message submission are separate steps; persist source bytes, generated keys and intent before either step.
+mod wechat_protocol::miniprogram | - | Looking up a Mini Program: its public information and where its package can be downloaded.
 mod wechat_protocol::mmtls | - | Fresh pinned MMTLS handshake and authenticated shortlink exchange.
 mod wechat_protocol::moments | - | Moments: reading the account's feed (CGI 211 `mmsnstimeline`), one person's album (CGI 212 `mmsnsuserpage`) and one post (CGI 210 `mmsnsobjectdetail`), the post protobufs they carry, and downloading a post's photos and videos from the Moments CDN; the Moments sync (CGI 214 `mmsnssync`) and the notices it carries; liking and commenting (CGI 213 `mmsnscomment`), unliking, deleting a comment and deleting this account's own post (CGI 218 `mmsnsobjectop`); uploading a post's photos and video and posting (CGI 209 `mmsnspost`).
 mod wechat_protocol::music_card | - | Music cards in chat: the app message subtype `3` song card and subtype `76` music-video card.
@@ -5876,6 +5937,12 @@ struct wechat_protocol::media_send::MediaQuote | struct { private fields } | Com
 struct wechat_protocol::media_send::MediaSendOptions | struct { private fields } | Optional `<extcommoninfo>` metadata attached to an outgoing photo or video: a media set, a compact reply reference, or both on the first item of a replying set.
 struct wechat_protocol::media_send::MediaSendResult | struct { public fields } | MISSING DOC
 struct wechat_protocol::media_send::VoiceUpload | struct<'a> { private fields } | One voice note submitted through `uploadvoice`. A note of at most [`VOICE_UPLOAD_CHUNK_BYTES`] uses a single request with the end flag set. A larger note is sent as consecutive byte ranges (offset/length) under the same client message ID; only the last range sets the end flag, and later ranges carry a server message ID returned for an earlier range. Each range is submitted once: an error after any submission is an uncertain outcome.
+struct wechat_protocol::miniprogram::MiniProgramDomains | struct { public fields } | Addresses a Mini Program may connect to, by use.
+struct wechat_protocol::miniprogram::MiniProgramInfo | struct { public fields } | A Mini Program's public information.
+struct wechat_protocol::miniprogram::MiniProgramPackageLink | struct { public fields } | A temporary, signed download address for a package. `Debug` output leaves the address out.
+struct wechat_protocol::miniprogram::MiniProgramRelease | struct { public fields } | A Mini Program's released version.
+struct wechat_protocol::miniprogram::MiniProgramReplyInvalid | struct unit | WeChat's reply about a Mini Program could not be read.
+struct wechat_protocol::miniprogram::MiniProgramSubpackage | struct { public fields } | One part of a Mini Program that is loaded on demand.
 struct wechat_protocol::mmtls::AsyncSession | struct { private fields } | Asynchronous MMTLS long-link session backed by a pluggable [`AsyncByteStream`].
 struct wechat_protocol::mmtls::Cursor | struct<'a> { private fields } | MISSING DOC
 struct wechat_protocol::mmtls::Longlink | struct { public fields } | MISSING DOC
@@ -6086,6 +6153,8 @@ variant wechat_protocol::Service::GroupQrCode | - | A group's invite QR code.
 variant wechat_protocol::Service::Heartbeat | - | Persistent-connection heartbeat.
 variant wechat_protocol::Service::LargeFileUpload | - | Large-file upload.
 variant wechat_protocol::Service::LoginPoll | - | Polling an issued login challenge.
+variant wechat_protocol::Service::MiniProgram | - | Mini Program information and package addresses (`wxaattrsync`, `getwxacdndownloadurl`).
+variant wechat_protocol::Service::MiniProgramPackage | - | The result for one package, carried in an accepted `getwxacdndownloadurl` reply.
 variant wechat_protocol::Service::Moments | - | Moments timeline, detail and single-object actions.
 variant wechat_protocol::Service::NativeEnvelope | - | Outer response envelope of an authenticated or prelogin request.
 variant wechat_protocol::Service::OwnProfile | - | Logged-in account's personal profile (`getprofile` and self oplogs).

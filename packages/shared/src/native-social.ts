@@ -1,6 +1,7 @@
 import type {
   MessageArticle,
   MessageTranscript,
+  MiniProgram,
   Moment,
   MomentCommentBody,
   MomentCommentOperation,
@@ -35,8 +36,11 @@ const ARTICLE_TIMEOUT_MS = 180_000;
 const RED_PACKET_OPEN_TIMEOUT_MS = 400_000;
 /** How long a transcription may take: a download, then up to a minute of waiting for the text. */
 const TRANSCRIBE_TIMEOUT_MS = 180_000;
+/** How long a Mini Program package may take: two WeChat requests, then a download of up to 32 MiB. */
+const MINI_PROGRAM_PACKAGE_TIMEOUT_MS = 240_000;
+const MINI_PROGRAM_PACKAGE_MAX_BYTES = 32 * 1024 * 1024;
 
-/** Contact labels (tags), Moments and Official Account articles. */
+/** Contact labels (tags), Moments, Official Account articles and Mini Program lookups. */
 export class NativeSocialMethods extends NativeImageMethods {
   /** List the account's contact labels as saved in the profile, without asking WeChat. */
   contactLabels(accountId: string, signal?: AbortSignal): Promise<NativeContactLabelList> {
@@ -218,14 +222,32 @@ export class NativeSocialMethods extends NativeImageMethods {
    * Turn a voice note into text with WeChat's own transcription. The daemon downloads the note if
    * needed, sends its audio to WeChat and saves the text with the message; a text that is already
    * saved is returned without asking WeChat. `provider` says who made it: accept values you don't
-   * know. The `status` is `failed`, with an empty text, when no speech was heard. Another kind of message fails with `voice_message_required`, a refusal
-   * with `voice_transcription_failed`, and no text within a minute with
-   * `voice_transcription_timeout`.
+   * know. The `status` is `failed`, with an empty text, when no speech was heard. Another kind of
+   * message fails with `voice_message_required`, a refusal with `voice_transcription_failed`, and
+   * no text within a minute with `voice_transcription_timeout`.
    */
   async transcribeMessage(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageTranscript> {
     const path = `v1/accounts/${id(accountId)}/messages/${id(messageId)}/transcript`;
     const response = await this.response(path, { method: "POST", signal }, false, Math.max(this.timeoutMs, TRANSCRIBE_TIMEOUT_MS));
     return JSON.parse(new TextDecoder().decode(await this.readBounded(response, 1024 * 1024))) as MessageTranscript;
+  }
+  /**
+   * Look up a Mini Program by its public AppID. The daemon asks WeChat each time and stores
+   * nothing; the program isn't opened. `release` is absent when nothing is released.
+   */
+  miniProgram(accountId: string, appId: string, signal?: AbortSignal): Promise<MiniProgram> {
+    return this.request(`v1/accounts/${id(accountId)}/mini-programs/${id(appId)}`, { signal });
+  }
+  /**
+   * Download the whole package (`.wxapkg`) of a Mini Program's released `version`, checked against
+   * WeChat's MD5. Its contents are untrusted. If another version was released since you read
+   * `version` from {@link miniProgram}, it fails with `mini_program_package_changed`.
+   */
+  async miniProgramPackage(accountId: string, appId: string, version: number, signal?: AbortSignal): Promise<Uint8Array> {
+    if (!Number.isInteger(version) || version <= 0 || version > 0xffffffff) throw new Error("Invalid Mini Program version");
+    const path = `v1/accounts/${id(accountId)}/mini-programs/${id(appId)}/packages/${version}/whole`;
+    const response = await this.response(path, { signal }, false, Math.max(this.timeoutMs, MINI_PROGRAM_PACKAGE_TIMEOUT_MS));
+    return this.readBounded(response, MINI_PROGRAM_PACKAGE_MAX_BYTES);
   }
   /**
    * Inspect an ordinary red packet's cover status (`receivewxhb`) or receipt details (`qrydetailwxhb`)

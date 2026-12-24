@@ -188,6 +188,24 @@ pub trait Upstream: Send + Sync {
     ) -> Result<wechat_protocol::webview_a8key::WebA8KeyResponse> {
         bail!(unavailable(self.kind()))
     }
+    /// Read a Mini Program's public information by AppID.
+    fn mini_program_info(
+        &self,
+        _state: &mut AccountState,
+        _app_id: &str,
+    ) -> Result<wechat_protocol::miniprogram::MiniProgramInfo> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Ask where to download the whole package of a Mini Program's released version.
+    fn mini_program_package_link(
+        &self,
+        _state: &mut AccountState,
+        _app_id: &str,
+        _version: u32,
+        _md5: &str,
+    ) -> Result<wechat_protocol::miniprogram::MiniProgramPackageLink> {
+        bail!(unavailable(self.kind()))
+    }
     fn group_detail_raw(&self, _state: &mut AccountState, _room: &str) -> Result<Vec<u8>> {
         bail!(
             "{}",

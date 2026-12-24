@@ -490,6 +490,28 @@ async function bulkGroupFillJourney() {
   await waitFor(`${account} logout committed`, async () => (await a.operation(account, logout.id)).state === "succeeded");
 }
 
+// The simulator's one Mini Program, through the CLI, the daemon and the SDK.
+async function checkMiniProgram() {
+  const app = "wx0123456789abcdef";
+  const info = await cli("miniprogram", "info", app);
+  assert.equal(info.name, "Trail Map");
+  const output = join(temporary, "trail-map.wxapkg");
+  const directory = join(temporary, "trail-map");
+  const fetched = await cli("miniprogram", "fetch", app, "--output", output, "--unpack", directory);
+  assert.equal(fetched.version, info.release.version);
+  assert.equal(fetched.unpacked.files, 2);
+  const file = await readFile(output);
+  assert.equal(createHash("md5").update(file).digest("hex"), info.release.md5);
+  assert.deepEqual(file, Buffer.from(await a.miniProgramPackage("personal", app, info.release.version)));
+  assert.equal(await readFile(join(directory, "pages", "index.js"), "utf8"), "Page({})");
+  // Neither an existing file nor an existing directory is written over.
+  await assert.rejects(cli("miniprogram", "fetch", app, "--output", output), /already exists/);
+  await assert.rejects(cli("miniprogram", "fetch", app, "--unpack", directory), /already exists/);
+  const both = join(temporary, "both");
+  await assert.rejects(cli("miniprogram", "fetch", app, "--output", both, "--unpack", both), /name the same path/);
+  await assert.rejects(a.miniProgram("personal", "wxffffffffffffffff"), (error) => error.code === "mini_program_rejected");
+}
+
 try {
   remote = await start("upstream");
   controlToken = (await readFile(remote.ready.controlTokenFile, "utf8")).trim();
@@ -502,6 +524,8 @@ try {
   assert.equal(capabilities.upstream, "simulator");
   assert.deepEqual(capabilities.mediaKinds, ["image", "file", "video", "voice"]);
   await assert.rejects(a.prepareOfficialProfile({ path: "/not-a-real-profile" }), (error) => error.code === "unsupported_simulator_operation");
+
+  await checkMiniProgram();
 
   let streamA = subscribe(a, "personal");
   let streamB = subscribe(b, "personal");
@@ -890,6 +914,7 @@ try {
         "advertised media stays unavailable",
         "unhandled status controls do not block live messages",
         "unknown sync retention",
+        "Mini Program lookup, package download and unpacking",
         "launcher startup/shutdown and cleanup",
       ],
     }),

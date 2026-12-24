@@ -937,6 +937,29 @@ response MessageTranscript | object | The text of a voice note, saved with its m
 response MessageTranscript.provider | string, required | Who made the transcript: `wechat` for WeChat's own transcription. Accept values you don't know, because others may be added.
 response MessageTranscript.status | string, required, values done|failed | `done` when `text` is what the note says. `failed` when there is no text: no speech was heard, or the last attempt failed. It can be asked for again.
 response MessageTranscript.text | string, required | The recognised text. Empty when `status` is `failed`.
+response MiniProgram | object | A Mini Program's public information.
+response MiniProgram.appId | string, required | Public AppID.
+response MiniProgram.description | string, required | The developer's description. May be empty.
+response MiniProgram.domains | object, required | Addresses the program may connect to.
+response MiniProgram.domains.download | array of string, required | Downloads.
+response MiniProgram.domains.request | array of string, required | HTTPS requests.
+response MiniProgram.domains.upload | array of string, required | Uploads.
+response MiniProgram.domains.webSocket | array of string, required | WebSocket connections.
+response MiniProgram.domains.webView | array of string, required | Pages the program may show in a web view.
+response MiniProgram.iconUrl | string, nullable | Address of the icon. Omitted when the program has none.
+response MiniProgram.name | string, required | Display name.
+response MiniProgram.release | object, nullable | The released version. Omitted when nothing is released.
+response MiniProgram.release.label | string, nullable | The developer's own version text. Omitted when there is none.
+response MiniProgram.release.md5 | string, required | MD5 of the whole package, in lowercase hex.
+response MiniProgram.release.sizeBytes | integer, nullable, min 0, format uint32 | Size of the whole package in bytes. Omitted when WeChat doesn't give it.
+response MiniProgram.release.subpackages | array of object, required | Parts the program loads on demand. The whole package contains them too.
+response MiniProgram.release.subpackages[] | object | One part of a Mini Program that is loaded on demand.
+response MiniProgram.release.subpackages[].independent | boolean, required | Whether the part can run without the main part.
+response MiniProgram.release.subpackages[].md5 | string, nullable | MD5 of the part's own package. Omitted when WeChat doesn't give it.
+response MiniProgram.release.subpackages[].root | string, required | Root path inside the package.
+response MiniProgram.release.subpackages[].sizeBytes | integer, nullable, min 0, format uint32 | Size of the part's own package in bytes. Omitted when WeChat doesn't give it.
+response MiniProgram.release.version | integer, required, min 0, format uint32 | WeChat's version number.
+response MiniProgram.username | string, required | WeChat username, `gh_…@app`.
 response Moment | object | A Moments post.
 response Moment.author | string, required | Author's WeChat ID.
 response Moment.authorName | string, required, nullable | Author's display name as stored with the post, when known.
@@ -3184,6 +3207,8 @@ route GET /v1/accounts/{a}/messages/{id}/image | scope media, query MediaQuery, 
 route GET /v1/accounts/{a}/messages/{id}/items/{item}/media | scope media, response NativeMediaAssets, sdk response NativeMediaAssets | List the copies of one forwarded chat-history item's image, video or file, using an item ID from the message's `chatHistory`, and whether each file is available. Other items list nothing.
 route GET /v1/accounts/{a}/messages/{id}/media | scope media, response untyped, sdk response MediaAsset | List the copies of a message's attachment and whether each file is available. A forwarded chat history answers 409 `chat_history_item_required`: its attachments belong to its items.
 route GET /v1/accounts/{a}/messages/{id}/red-packet | scope read, query RedPacketQuery, response RedPacketView, sdk response RedPacketView | Inspect an ordinary red packet's cover status (`receivewxhb`) or receipt details (`qrydetailwxhb`) without opening it. Moves no money and updates the official profile's red-packet status.
+route GET /v1/accounts/{a}/mini-programs/{app} | scope read, response MiniProgram, sdk response MiniProgram | Look up a Mini Program by its public AppID: name, description, icon, released version and the addresses it may connect to. Asks WeChat each time and stores nothing. It does not open the program.
+route GET /v1/accounts/{a}/mini-programs/{app}/packages/{version}/{package} | scope media, response application/octet-stream | Download a Mini Program's package (.wxapkg, up to 32 MiB) as WeChat delivers it. `version` must be the released version and `package` must be `whole`. The daemon checks the file against WeChat's MD5 and never runs it.
 route GET /v1/accounts/{a}/moment-notices | scope read, query MomentNoticesQuery, response MomentNoticePage, sdk response MomentNoticePage | List the likes, comments, replies and mentions on this account's posts and comments that the Moments sync stored in the profile, newest first.
 route GET /v1/accounts/{a}/moments | scope read, query MomentsQuery, response MomentPage, sdk response MomentPage | List the feed, or one person's album, newest first; the first page is read from WeChat and stored in the profile.
 route GET /v1/accounts/{a}/moments/status | scope read, response MomentsStatus, sdk response MomentsStatus | Read the local Moments feed indicator (latest observed friend post) and unread interaction notice count from sns.db without querying WeChat.
