@@ -183,6 +183,26 @@ const wechat_protocol::quote_send::MAX_QUOTE_CONTENT_BYTES | usize | MISSING DOC
 const wechat_protocol::quote_send::MAX_QUOTE_XML_BYTES | usize | MISSING DOC
 const wechat_protocol::red_packets::DEFAULT_DETAIL_LIMIT | u32 | The default page size official Linux sends for `qrydetailwxhb`.
 const wechat_protocol::red_packets::MAX_DETAIL_LIMIT | u32 | The largest detail page size accepted by [`RedPacketDetailRequest::validate`].
+const wechat_protocol::ringback::CLEAR_ALL_HISTORY_RINGBACK_CGI | u16 | CGI number for `clearallhistoryringback` (11190).
+const wechat_protocol::ringback::CLEAR_ALL_HISTORY_RINGBACK_PATH | &str | Short-link path for `clearallhistoryringback`.
+const wechat_protocol::ringback::DELETE_HISTORY_RINGBACK_CGI | u16 | CGI number for `deletehistoryringback` (9240).
+const wechat_protocol::ringback::DELETE_HISTORY_RINGBACK_PATH | &str | Short-link path for `deletehistoryringback`.
+const wechat_protocol::ringback::GET_ALL_FRIEND_RINGBACK_CGI | u16 | CGI number for `getallfriendringback` (497).
+const wechat_protocol::ringback::GET_ALL_FRIEND_RINGBACK_PATH | &str | Short-link path for `getallfriendringback`.
+const wechat_protocol::ringback::GET_FRIEND_RINGBACK_CGI | u16 | CGI number for `getfriendringback` (6619).
+const wechat_protocol::ringback::GET_FRIEND_RINGBACK_PATH | &str | Short-link path for `getfriendringback`.
+const wechat_protocol::ringback::GET_HISTORY_RINGBACK_CGI | u16 | CGI number for `gethistoryringback` (7043).
+const wechat_protocol::ringback::GET_HISTORY_RINGBACK_PATH | &str | Short-link path for `gethistoryringback`.
+const wechat_protocol::ringback::GET_MY_RINGBACK_CGI | u16 | CGI number for `getmyringback` (5830).
+const wechat_protocol::ringback::GET_MY_RINGBACK_PATH | &str | Short-link path for `getmyringback`.
+const wechat_protocol::ringback::GET_RECOMMEND_RINGBACK_CGI | u16 | CGI number for `getrecommendringback` (4215).
+const wechat_protocol::ringback::GET_RECOMMEND_RINGBACK_PATH | &str | Short-link path for `getrecommendringback`.
+const wechat_protocol::ringback::GET_RINGBACK_DETAIL_CGI | u16 | CGI number for `getringbackdetail` (6296).
+const wechat_protocol::ringback::GET_RINGBACK_DETAIL_PATH | &str | Short-link path for `getringbackdetail`.
+const wechat_protocol::ringback::SEARCH_RINGBACK_CGI | u16 | CGI number for `searchringback` (6442).
+const wechat_protocol::ringback::SEARCH_RINGBACK_PATH | &str | Short-link path for `searchringback`.
+const wechat_protocol::ringback::SET_RINGBACK_CGI | u16 | CGI number for `setringback` (5279).
+const wechat_protocol::ringback::SET_RINGBACK_PATH | &str | Short-link path for `setringback`.
 const wechat_protocol::silk::BIT_RATE | u32 | Target bit rate of the single bundled encoder profile (`silk_bridge.c`). SILK's wideband range tops out here; the previous 16 kbit/s profile was audibly destructive for anything richer than speech, and the rate control is soft, so the actual stream lands well under this ceiling.
 const wechat_protocol::silk::FRAME_MS | u32 | Duration of one encoded SILK packet in the bundled profile.
 const wechat_protocol::silk::MAX_NOTE_BYTES | usize | Encoded-size bound for one maximum-length note from the bundled profile: the 10-byte header plus, per 20 ms packet, a 2-byte length prefix and the 40 kbit/s payload budget (100 bytes) with 1.5x headroom. SILK rate control is soft, so single packets may exceed the budget; the observed 60-second worst case (full-scale white noise) averages about 2.2 KB/s, or 131 KB.
@@ -2091,6 +2111,28 @@ field wechat_protocol::red_packets::RedPacketRef::channel_id | alloc::string::St
 field wechat_protocol::red_packets::RedPacketRef::chat | alloc::string::String | Conversation username: the peer in a direct chat or `@chatroom` in a group.
 field wechat_protocol::red_packets::RedPacketRef::native_url | alloc::string::String | Full `<wcpayinfo><nativeurl>` string.
 field wechat_protocol::red_packets::RedPacketRef::send_id | alloc::string::String | Query parameter `sendid` from `<nativeurl>`.
+field wechat_protocol::ringback::RingBackItem::audio_url | core::option::Option<alloc::string::String> | Optional audio stream URL.
+field wechat_protocol::ringback::RingBackItem::author | alloc::string::String | Artist or creator name.
+field wechat_protocol::ringback::RingBackItem::cover_url | core::option::Option<alloc::string::String> | Optional cover image URL.
+field wechat_protocol::ringback::RingBackItem::duration_ms | u32 | Clip duration in milliseconds.
+field wechat_protocol::ringback::RingBackItem::end_ts | u32 | Clip end offset in seconds.
+field wechat_protocol::ringback::RingBackItem::finder_nonce_id | core::option::Option<alloc::string::String> | Finder nonce ID (for type 2 ringtones).
+field wechat_protocol::ringback::RingBackItem::finder_username | core::option::Option<alloc::string::String> | Finder creator username, if known.
+field wechat_protocol::ringback::RingBackItem::friend_username | core::option::Option<alloc::string::String> | Friend username for exclusive ringtones.
+field wechat_protocol::ringback::RingBackItem::is_exclusive | bool | Whether this ringtone is assigned exclusively to a friend.
+field wechat_protocol::ringback::RingBackItem::is_invalid | bool | Whether the server marked this ringtone as invalid/unavailable.
+field wechat_protocol::ringback::RingBackItem::ring_id | alloc::string::String | Song ID (type 1) or Finder object ID (type 2).
+field wechat_protocol::ringback::RingBackItem::ring_type | u32 | `1` for music, `2` for Finder video.
+field wechat_protocol::ringback::RingBackItem::seq | u64 | Server pagination sequence.
+field wechat_protocol::ringback::RingBackItem::setting_count | u32 | Number of users using this ringtone.
+field wechat_protocol::ringback::RingBackItem::start_ts | u32 | Clip start offset in seconds.
+field wechat_protocol::ringback::RingBackItem::title | alloc::string::String | Ringtone title.
+field wechat_protocol::ringback::RingBackItem::update_time | u32 | History update timestamp in Unix seconds.
+field wechat_protocol::ringback::RingBackReply::has_more | bool | Whether more pages exist.
+field wechat_protocol::ringback::RingBackReply::items | alloc::vec::Vec<wechat_protocol::ringback::RingBackItem> | Returned ringtone items.
+field wechat_protocol::ringback::RingBackReply::next_offset | u32 | Offset for the next search/recommend page.
+field wechat_protocol::ringback::RingBackReply::next_seq | u64 | Sequence cursor for the next history/friends page.
+field wechat_protocol::ringback::RingBackReply::set_ok | core::option::Option<bool> | Whether a mutation succeeded.
 field wechat_protocol::sticker_packs::StickerPackCaption::captions | alloc::vec::Vec<(alloc::string::String, alloc::string::String)> | Official language/text pairs; empty values are omitted.
 field wechat_protocol::sticker_packs::StickerPackCaption::id | alloc::string::String | Content MD5 used to join the row to an item.
 field wechat_protocol::sticker_packs::StickerPackCaptions::items | alloc::vec::Vec<wechat_protocol::sticker_packs::StickerPackCaption> | Caption rows in service order.
@@ -2403,9 +2445,11 @@ fn wechat_protocol::NativeClient::cdn_config | async fn(&self) -> anyhow::Result
 fn wechat_protocol::NativeClient::channels_media | async fn(&self, post: &wechat_protocol::client::channels::ChannelsPost, ticket: &wechat_protocol::client::channels::ChannelsTicket, page: &wechat_protocol::client::channels::ChannelsPage) -> anyhow::Result<wechat_protocol::client::channels::ChannelsMedia> | Request a Channels post's detail and return its single video's fresh playback material. Submitted once.
 fn wechat_protocol::NativeClient::channels_page | async fn(&self, post: &wechat_protocol::client::channels::ChannelsPost) -> anyhow::Result<wechat_protocol::client::channels::ChannelsPage> | Request the authenticated page address for a Channels post. Submitted once.
 fn wechat_protocol::NativeClient::channels_ticket | async fn(&self) -> anyhow::Result<wechat_protocol::client::channels::ChannelsTicket> | Request a new H5 ticket for Channels post lookups. Submitted once, without renewal or retry.
+fn wechat_protocol::NativeClient::clear_all_ringback_history | async fn(&self) -> anyhow::Result<wechat_protocol::ringback::RingBackReply> | Clear all ringtone history (`clearallhistoryringback`, CGI 11190).
 fn wechat_protocol::NativeClient::complete_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::AccountState> | Asynchronously exchange an approved challenge for secret account credentials once using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::contact_rpc_raw | async fn(&self, request: &wechat_protocol::client::contact_requests::ContactRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Return authenticated contact reply bytes for protected caller-owned receipt storage.
 fn wechat_protocol::NativeClient::custom_stickers_raw | async fn(&self, request: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Return one custom-list or metadata reply for caller-owned receipt retention. The request must come from the bounded custom-sticker builders.
+fn wechat_protocol::NativeClient::delete_ringback_history | async fn(&self, ring_type: u32, ring_id: &str, finder_nonce_id: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::ringback::RingBackReply> | Delete one history ringtone entry (`deletehistoryringback`, CGI 9240).
 fn wechat_protocol::NativeClient::download_app_attach_chunk | async fn(&self, request: &wechat_protocol::wire::AppAttachRequest) -> anyhow::Result<wechat_protocol::wire::AppAttachChunk> | Fetch one chunk of an oversized application-message attachment through CGI 221.
 fn wechat_protocol::NativeClient::download_avatars | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::wire::AvatarBytes>> | MISSING DOC
 fn wechat_protocol::NativeClient::download_voice_chunk | async fn(&self, server_message_id: u64, total_length: u32, offset: u32) -> anyhow::Result<wechat_protocol::wire::VoiceChunk> | MISSING DOC
@@ -2421,6 +2465,12 @@ fn wechat_protocol::NativeClient::favorites_info | async fn(&self) -> anyhow::Re
 fn wechat_protocol::NativeClient::favorites_rename_tags | async fn(&self, renames: &[wechat_protocol::favorites::writes::FavoriteTagRename]) -> anyhow::Result<wechat_protocol::favorites::writes::FavoriteChangeReply> | Rename tags, distinct and non-zero ids. The reply has one result per tag in request order, and the renamed tags in [`fav::FavoriteChangeReply::tags`].
 fn wechat_protocol::NativeClient::favorites_sync_page | async fn(&self, selector: wechat_protocol::favorites::FavoriteSyncSelector, key: &[u8], scene: wechat_protocol::favorites::FavoriteSyncScene) -> anyhow::Result<wechat_protocol::favorites::FavoriteSyncPage> | Read one page of the `selector` stream, starting from `key` (empty on the first sync). Store the page's changes and, when [`fav::FavoriteSyncPage::stores_key`] is true, its next key together, and read on while [`fav::FavoriteSyncPage::continues`] is true. Skipped commands come back with their raw bytes; the page still applies.
 fn wechat_protocol::NativeClient::favorites_touch | async fn(&self, id: u32, update_time: u32) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteTouchReply> | Move one Favorites item's time to `update_time` (Unix seconds), as the official client does when a message already in Favorites is added again. A non-zero result comes back in [`fav::FavoriteTouchReply::ret`].
+fn wechat_protocol::NativeClient::fetch_all_friend_ringbacks | async fn(&self, cli_min_seq: u64) -> anyhow::Result<wechat_protocol::ringback::RingBackReply> | Fetch exclusive ringtones configured for friends (`getallfriendringback`, CGI 497).
+fn wechat_protocol::NativeClient::fetch_friend_ringback | async fn(&self, username: &str, is_sender: bool) -> anyhow::Result<wechat_protocol::ringback::RingBackReply> | Fetch a friend's effective ringtone (`getfriendringback`, CGI 6619).
+fn wechat_protocol::NativeClient::fetch_my_ringback | async fn(&self) -> anyhow::Result<wechat_protocol::ringback::RingBackReply> | Fetch the caller's active global ringtone (`getmyringback`, CGI 5830).
+fn wechat_protocol::NativeClient::fetch_recommend_ringbacks | async fn(&self, offset: u32) -> anyhow::Result<wechat_protocol::ringback::RingBackReply> | Fetch recommended ringtones (`getrecommendringback`, CGI 4215).
+fn wechat_protocol::NativeClient::fetch_ringback_detail | async fn(&self, ring_type: u32, ring_id: &str, finder_nonce_id: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::ringback::RingBackReply> | Fetch details for a single ringtone (`getringbackdetail`, CGI 6296).
+fn wechat_protocol::NativeClient::fetch_ringback_history | async fn(&self, cli_min_seq: u64) -> anyhow::Result<wechat_protocol::ringback::RingBackReply> | Fetch ringtone history (`gethistoryringback`, CGI 7043).
 fn wechat_protocol::NativeClient::from_account_with_transport | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Bind an accepted account to a client backed by a pluggable [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::from_account_with_transport_and_persistence | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport, persistence: alloc::sync::Arc<dyn wechat_protocol::client::account::AccountPersistence>) -> anyhow::Result<Self> | Bind an accepted account with both a pluggable [`crate::transport::ProtocolTransport`] and a data-only persistence callback. Construction performs no network operation or initial write.
 fn wechat_protocol::NativeClient::group_detail_raw | async fn(&self, group_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2476,6 +2526,7 @@ fn wechat_protocol::NativeClient::request | async fn<T, F>(&self, operation: F) 
 fn wechat_protocol::NativeClient::reserve_file_upload | async fn(&self, destination: &str, progress_client_id: &str, file_name: &str, plaintext_bytes: usize, md5: &str) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | MISSING DOC
 fn wechat_protocol::NativeClient::resolve_web_a8key | async fn(&self, request: &wechat_protocol::webview_a8key::WebA8KeyRequest) -> anyhow::Result<wechat_protocol::webview_a8key::WebA8KeyResponse> | Ask WeChat to authorize an http or https address for the signed-in account. The reply is credential material for the account's web session.
 fn wechat_protocol::NativeClient::search_contact | async fn(&self, query: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactSearchResult> | Discover a contact without saving or requesting friendship.
+fn wechat_protocol::NativeClient::search_ringbacks | async fn(&self, query: &str, offset: u32, request_id: u64) -> anyhow::Result<wechat_protocol::ringback::RingBackReply> | Search ringtones (`searchringback`, CGI 6442).
 fn wechat_protocol::NativeClient::send_app_msg | async fn(&self, params: &wechat_protocol::forward::AppMsgSendParams) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit one type-`49` application message (such as a forwarded link, Channels card, or combine-and-forward `49/19` record) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`). No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_app_msg_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(&self, params: &wechat_protocol::forward::AppMsgSendParams, before_submit: F) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Submit one type-`49` application message over CGI `222` with a final pre-submission guard invoked right before transport handoff. No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_app_msg_with_source | async fn(&self, params: &wechat_protocol::forward::AppMsgSendParams, msg_source: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::forward::AppMsgSendReply> | Submit one type-`49` application message over CGI `222` with AppMsg field `12` (msgsource), as the official client sends a Group Note, and read the server create time from the reply. No automatic renewal or retry is performed; a lost reply is an uncertain outcome.
@@ -2500,6 +2551,7 @@ fn wechat_protocol::NativeClient::send_video_with_group | async fn(&self, destin
 fn wechat_protocol::NativeClient::send_video_with_options | async fn(&self, destination: &str, client_id: &str, upload: &wechat_protocol::media::UploadedVideo, play_seconds: u32, options: wechat_protocol::media_send::quote::MediaSendOptions) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit an uploaded video with optional `<extcommoninfo>` metadata (a media set, a compact reply reference, or both on the first item of a replying set).
 fn wechat_protocol::NativeClient::send_voice | async fn(&self, destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8]) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Upload and submit one encoded voice note.
 fn wechat_protocol::NativeClient::send_voice_with_quote | async fn(&self, destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8], quote: core::option::Option<wechat_protocol::media_send::quote::MediaQuote>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Upload and submit one encoded voice note, optionally carrying a compact reply reference (`<extcommoninfo><refermsg>`) in CGI 127 field 24 on every upload piece.
+fn wechat_protocol::NativeClient::set_ringback | async fn(&self, ring_type: u32, ring_id: &str, finder_nonce_id: core::option::Option<&str>, friend_username: core::option::Option<&str>, start_ts: u32, end_ts: u32, is_reset: bool) -> anyhow::Result<wechat_protocol::ringback::RingBackReply> | Set or reset a global or per-friend ringtone (`setringback`, CGI 5279).
 fn wechat_protocol::NativeClient::set_sticker_pack_membership_raw | async fn(&self, id: &str, added: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit a single journaled eligible-free membership intent and retain the raw acknowledgement before interpreting acceptance. No automatic retry.
 fn wechat_protocol::NativeClient::shutdown | async fn(&self) -> anyhow::Result<()> | Stop account-bound admission and wait for admitted network workers to finish. Cancelling this future does not reopen admission.
 fn wechat_protocol::NativeClient::start_profile_qr_login_async | async fn(&self, device: wechat_protocol::client::DeviceProfile, computer_name: &str, key_info: &[u8]) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously request one QR challenge for an existing installation while retaining its selected key-info.
@@ -3276,6 +3328,23 @@ fn wechat_protocol::red_packets::RedPacketReceiveReply::skips_cover | fn(&self) 
 fn wechat_protocol::red_packets::RedPacketRef::is_group | fn(&self) -> bool | Whether this red packet belongs to an ordinary group chat (`@chatroom`).
 fn wechat_protocol::red_packets::RedPacketRef::validate | fn(&self) -> anyhow::Result<()> | Check that all required identifiers are bounded and free of control or whitespace characters, and that the conversation is an ordinary 1:1 or `@chatroom` chat.
 fn wechat_protocol::remove_contact_request | fn(username: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Prepare account-scoped contact removal; preserves the other account's relationship.
+fn wechat_protocol::ringback::decode_all_friend_ringback_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ringback::RingBackReply> | Decode `GetAllFriendRingBackResponse` (CGI 497).
+fn wechat_protocol::ringback::decode_friend_ringback_response | fn(raw: &[u8], peer_username: &str) -> anyhow::Result<wechat_protocol::ringback::RingBackReply> | Decode `GetFriendRingBackResponse` (CGI 6619).
+fn wechat_protocol::ringback::decode_history_ringback_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ringback::RingBackReply> | Decode `GetHistoryRingBackResponse` (CGI 7043).
+fn wechat_protocol::ringback::decode_my_ringback_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ringback::RingBackReply> | Decode `GetMyRingBackResponse` (CGI 5830).
+fn wechat_protocol::ringback::decode_recommend_ringback_response | fn(raw: &[u8], req_offset: u32) -> anyhow::Result<wechat_protocol::ringback::RingBackReply> | Decode `GetRecommendRingBackResponse` (CGI 4215).
+fn wechat_protocol::ringback::decode_ringback_detail_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ringback::RingBackReply> | Decode `GetRingBackDetailResponse` (CGI 6296).
+fn wechat_protocol::ringback::decode_ringback_ok_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ringback::RingBackReply> | Decode a mutation response for `setringback`, `deletehistoryringback`, or `clearallhistoryringback`.
+fn wechat_protocol::ringback::decode_search_ringback_response | fn(raw: &[u8], req_offset: u32) -> anyhow::Result<wechat_protocol::ringback::RingBackReply> | Decode `SearchRingBackResponse` (CGI 6442).
+fn wechat_protocol::ringback::encode_clear_all_history_ringback_request | fn(account: &wechat_protocol::client::AccountState) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `ClearAllHistoryRingBackRequest` (CGI 11190).
+fn wechat_protocol::ringback::encode_delete_history_ringback_request | fn(account: &wechat_protocol::client::AccountState, ring_type: u32, ring_id: &str, finder_nonce_id: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `DeleteHistoryRingBackRequest` (CGI 9240).
+fn wechat_protocol::ringback::encode_friend_ringback_request | fn(account: &wechat_protocol::client::AccountState, username: &str, is_sender: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetFriendRingBackRequest` (CGI 6619).
+fn wechat_protocol::ringback::encode_my_ringback_request | fn(account: &wechat_protocol::client::AccountState) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetMyRingBackRequest` (CGI 5830).
+fn wechat_protocol::ringback::encode_recommend_ringback_request | fn(account: &wechat_protocol::client::AccountState, offset: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetRecommendRingBackRequest` (CGI 4215).
+fn wechat_protocol::ringback::encode_ringback_detail_request | fn(account: &wechat_protocol::client::AccountState, ring_type: u32, ring_id: &str, finder_nonce_id: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetRingBackDetailRequest` (CGI 6296).
+fn wechat_protocol::ringback::encode_ringback_seq_request | fn(account: &wechat_protocol::client::AccountState, cli_min_seq: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetAllFriendRingBackRequest` (CGI 497) or `GetHistoryRingBackRequest` (CGI 7043).
+fn wechat_protocol::ringback::encode_search_ringback_request | fn(account: &wechat_protocol::client::AccountState, query: &str, offset: u32, request_id: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `SearchRingBackRequest` (CGI 6442).
+fn wechat_protocol::ringback::encode_set_ringback_request | fn(account: &wechat_protocol::client::AccountState, ring_type: u32, ring_id: &str, finder_nonce_id: core::option::Option<&str>, friend_username: core::option::Option<&str>, start_ts: u32, end_ts: u32, is_reset: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `SetRingBackRequest` (CGI 5279).
 fn wechat_protocol::send_contact_request_rpc | fn(state: &wechat_protocol::client::AccountState, input: &wechat_protocol::client::contact_requests::SendContactRequest) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Prepare operation 2 using the discovery ticket; no automatic fallback or retry.
 fn wechat_protocol::silk::SilkFrameDecoder::decode_frame | fn(&mut self, frame: &[u8]) -> anyhow::Result<alloc::vec::Vec<i16>> | Decode one raw SILK frame (up to 1020 bytes, or an empty slice for PLC concealment) into mono 16 kHz PCM.
 fn wechat_protocol::silk::SilkFrameDecoder::new | fn() -> anyhow::Result<Self> | Create a streaming 16 kHz SILK v3 frame decoder.
@@ -3734,6 +3803,8 @@ impl core::clone::Clone for wechat_protocol::red_packets::RedPacketOpenRequest |
 impl core::clone::Clone for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
 impl core::clone::Clone for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::clone::Clone for wechat_protocol::red_packets::RedPacketRef | impl | -
+impl core::clone::Clone for wechat_protocol::ringback::RingBackItem | impl | -
+impl core::clone::Clone for wechat_protocol::ringback::RingBackReply | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackCaption | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackCaptions | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackDetail | impl | -
@@ -4035,6 +4106,8 @@ impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketOpenRequest | impl
 impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
 impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketRef | impl | -
+impl core::cmp::Eq for wechat_protocol::ringback::RingBackItem | impl | -
+impl core::cmp::Eq for wechat_protocol::ringback::RingBackReply | impl | -
 impl core::cmp::Eq for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::DestinationPolicy | impl | -
@@ -4316,6 +4389,8 @@ impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketOpenRequest
 impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
 impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketRef | impl | -
+impl core::cmp::PartialEq for wechat_protocol::ringback::RingBackItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::ringback::RingBackReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::DestinationPolicy | impl | -
@@ -4417,6 +4492,8 @@ impl core::default::Default for wechat_protocol::red_packets::RedPacketJumpRemin
 impl core::default::Default for wechat_protocol::red_packets::RedPacketOpenReply | impl | -
 impl core::default::Default for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
 impl core::default::Default for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
+impl core::default::Default for wechat_protocol::ringback::RingBackItem | impl | -
+impl core::default::Default for wechat_protocol::ringback::RingBackReply | impl | -
 impl core::default::Default for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::default::Default for wechat_protocol::transport::SystemClock | impl | -
 impl core::default::Default for wechat_protocol::transport::TokioStreamTransport | impl | -
@@ -4721,6 +4798,8 @@ impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketOpenRequest | i
 impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
 impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketRef | impl | -
+impl core::fmt::Debug for wechat_protocol::ringback::RingBackItem | impl | -
+impl core::fmt::Debug for wechat_protocol::ringback::RingBackReply | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_packs::StickerPackFeed | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_upload::StickerUploadAcknowledgement | impl | -
@@ -5151,6 +5230,8 @@ impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPack
 impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketRef | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::ringback::RingBackItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::ringback::RingBackReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::DestinationPolicy | impl | -
@@ -5358,6 +5439,8 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacke
 impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacketRealNameInfo | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacketReceiveReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacketRef | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::ringback::RingBackItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::ringback::RingBackReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackCaption | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackCaptions | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackDetail | impl<'de> | -
@@ -5549,6 +5632,8 @@ impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketOpenR
 impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketRef | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::ringback::RingBackItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::ringback::RingBackReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackCaption | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackCaptions | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackDetail | impl | -
@@ -5628,6 +5713,7 @@ mod wechat_protocol::push | - | Persistent authenticated incoming notifications.
 mod wechat_protocol::quote_send | - | Quoted app-message metadata. Callers resolve the selected message and persist this reference and the final XML before submitting a send attempt.
 mod wechat_protocol::read_control | - | Strict parsers for the read notices another device of the same account sends as AddMsg type 51 (`statusnotify` XML): conversation reads (opcodes 1, 2 and 5, `lastMessage`), Moments notice reads (opcode 7, `MomentsUnreadMsgStatus`) and Moments feed reads (opcode 9, `MomentsTimelineStatus`). Opcode 13, a conversation another device marked unread, is parsed here too. Every other control returns `None` so the caller can keep it opaque.
 mod wechat_protocol::red_packets | - | WeChat Pay red packets (HongBao): inspect cover (`receivewxhb`), open (`openwxhb`) and query receipt details (`qrydetailwxhb`).
+mod wechat_protocol::ringback | - | WeChat RingBack (`*ringback`) discovery, search, detail, history, and friend ringtone codecs.
 mod wechat_protocol::silk | - | Bounded independent SILK SDK wrapper. Public source/license pins are under vendor/silk; no WeChat codec library is linked or loaded.
 mod wechat_protocol::sticker_packs | - | Official pack metadata reads and membership requests. Media acquisition and profile installation are separate operations; these records contain private URLs.
 mod wechat_protocol::sticker_send | - | Single-intent sticker sends with a probe and bounded byte continuations.
@@ -5969,6 +6055,8 @@ struct wechat_protocol::red_packets::RedPacketOpenRequest | struct { public fiel
 struct wechat_protocol::red_packets::RedPacketRealNameInfo | struct { public fields } | Real-name verification guidance returned by `openwxhb` (`real_name_info`).
 struct wechat_protocol::red_packets::RedPacketReceiveReply | struct { public fields } | Reply to `receivewxhb` (CGI 1581).
 struct wechat_protocol::red_packets::RedPacketRef | struct { public fields } | An eligible ordinary red packet, as its `49/2001` (`sceneid=1002`) message names it in `<wcpayinfo><nativeurl>`.
+struct wechat_protocol::ringback::RingBackItem | struct { public fields } | One ringtone entry (music or Finder-backed).
+struct wechat_protocol::ringback::RingBackReply | struct { public fields } | Reply payload returned by RingBack operations.
 struct wechat_protocol::silk::SilkFrameDecoder | #[cfg(feature = \"voice-silk\")] struct { private fields } | Streaming 16 kHz / 20 ms SILK v3 frame decoder for real-time voice calls. Requires the `voice-silk` feature.
 struct wechat_protocol::silk::SilkFrameEncoder | #[cfg(feature = \"voice-silk\")] struct { private fields } | Streaming 16 kHz / 20 ms (320-sample) SILK v3 frame encoder for real-time voice calls. Requires the `voice-silk` feature.
 struct wechat_protocol::sticker_packs::StickerPackCaption | struct { public fields } | Localized captions supplied for one pack item.
@@ -6086,6 +6174,7 @@ variant wechat_protocol::Service::NativeEnvelope | - | Outer response envelope o
 variant wechat_protocol::Service::OwnProfile | - | Logged-in account's personal profile (`getprofile` and self oplogs).
 variant wechat_protocol::Service::OwnQrCode | - | Logged-in account's personal QR code (`getqrcode`).
 variant wechat_protocol::Service::QrLogin | - | QR challenge creation.
+variant wechat_protocol::Service::RingBack | - | WeChat RingBack ringtone discovery, search, history, and assignment service.
 variant wechat_protocol::Service::Room | - | Group member roster.
 variant wechat_protocol::Service::SavedDeviceLogin | - | Confirmation push for a saved device.
 variant wechat_protocol::Service::Sync | - | Message sync.
