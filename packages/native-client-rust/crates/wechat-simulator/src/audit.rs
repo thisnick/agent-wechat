@@ -281,10 +281,12 @@ pub(crate) fn check_plans(file: &Path) -> Result<()> {
 /// Seed a stopped account's `control.sqlite` with synthetic `#1209`-scale rows
 /// across `runtime`, `media_assets`, `media_jobs`, `media_sources`,
 /// `apply_intents`, and `operations` so the large-store soak verifies indexed
-/// queries under realistic table sizes.
+/// queries under realistic table sizes, and fill the profile's message
+/// sync position store of `username`.
 pub(crate) fn seed_large(
     root: &Path,
     account: &str,
+    username: &str,
     runtime_rows: usize,
     media_rows: usize,
 ) -> Result<()> {
@@ -369,6 +371,7 @@ pub(crate) fn seed_large(
     tx.commit()?;
     db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
     drop(db);
+    crate::position_seed::fill(&hub, account, username)?;
     println!(
         "{}",
         json!({

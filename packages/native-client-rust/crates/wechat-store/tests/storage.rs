@@ -35,7 +35,9 @@ fn import_export_preserve_opaque_bytes_metadata_wal_and_safe_links() {
     assert_eq!(account.schema_compatibility, "unverified");
     assert_eq!(inventory(&account.profile_path).unwrap(), before);
     let exported = t.path().join("exported");
-    store.export("test_account", &exported, true).unwrap();
+    store
+        .export("test_account", &exported, true, |_| Ok(()))
+        .unwrap();
     assert_eq!(inventory(&exported).unwrap(), before);
     assert_eq!(inventory(&source).unwrap(), before);
     assert!(!exported.join("agent").exists());
@@ -216,7 +218,13 @@ fn official_home_exports_only_wechat_trees_with_sidecars_elsewhere_in_home() {
     assert!(store.attach_official_home("two", &home).is_err());
     drop(lease);
     let destination = home.join("wechat-export");
-    let manifest = store.export("one", &destination, true).unwrap();
+    let refused = store.export("one", &destination, true, |copy| {
+        assert!(copy.join("xwechat_files").is_dir());
+        anyhow::bail!("refused")
+    });
+    assert_eq!(refused.unwrap_err().to_string(), "refused");
+    assert!(!destination.exists());
+    let manifest = store.export("one", &destination, true, |_| Ok(())).unwrap();
     assert!(manifest
         .entries
         .iter()
@@ -232,7 +240,12 @@ fn official_home_exports_only_wechat_trees_with_sidecars_elsewhere_in_home() {
     assert!(!destination.join(".local").exists());
     assert!(!destination.join("unrelated-private-file").exists());
     assert!(store
-        .export("one", &home.join("xwechat_files/nested-export"), true)
+        .export(
+            "one",
+            &home.join("xwechat_files/nested-export"),
+            true,
+            |_| Ok(())
+        )
         .is_err());
     drop(store);
     let store = Store::open_existing(&home.join(".local/share/agent-wechat")).unwrap();

@@ -8652,6 +8652,14 @@
               }
             ]
           },
+          "description": {
+            "default": null,
+            "description": "This account's private description of the contact. Null when not set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "displayName": {
             "description": "Name to show: the remark if set, else the nickname, else the username.",
             "type": [
@@ -8745,8 +8753,16 @@
               "null"
             ]
           },
+          "remarkImageRevision": {
+            "default": null,
+            "description": "Changes when the contact's private remark image does. Null when the\ncontact has none. `GET /contacts/{id}/remark-image` returns the image.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "remarkPending": {
-            "description": "True while the contact is being fetched from WeChat: after this account\nchanged the remark, or after an update the daemon couldn't read. Edits are\nstill accepted meanwhile.",
+            "description": "True while the contact is being fetched from WeChat: after this account\nchanged the remark, the private description or the remark image, or after an update the daemon couldn't read. Edits are\nstill accepted meanwhile.",
             "type": [
               "boolean",
               "null"
@@ -8797,6 +8813,8 @@
           "region",
           "signature",
           "source",
+          "description",
+          "remarkImageRevision",
           "addedAt"
         ],
         "type": "object"
@@ -9291,6 +9309,13 @@
               "null"
             ]
           },
+          "description": {
+            "description": "New private description, which only this account sees: a string sets it,\n`null` clears it, and omitting it keeps the current one. Outer\nwhitespace is removed, line breaks are kept, and the text can take 4,096\nbytes. Only for ordinary contacts.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "expectedVersion": {
             "description": "Version from the contact's `privacyVersion` on this account.",
             "type": "string"
@@ -9316,7 +9341,7 @@
                 "type": "null"
               }
             ],
-            "description": "Desired relationship settings; unrelated contact flags are preserved.\nSend one of `privacy`, `remark`, `labelIds`, `starred` and `blocked` in\none request."
+            "description": "Desired relationship settings; unrelated contact flags are preserved.\nSend one of `privacy`, `remark`, `description`, `labelIds`, `starred`\nand `blocked` in one request."
           },
           "remark": {
             "description": "New personal remark: a string sets it, `null` clears it, and omitting\nit keeps the current remark. Outer whitespace is removed. For a WeCom\ncontact, the operation finishes when contact sync brings the remark.",
@@ -16320,7 +16345,7 @@
             ]
           }
         ],
-        "summary": "Change relationship privacy, the remark or the labels against the inspected version. A WeCom contact takes only a remark. It sets values against `expectedVersion`, so it takes no Idempotency-Key.",
+        "summary": "Change relationship privacy, the remark, the private description or the labels against the inspected version. A WeCom contact takes no description, labels or privacy. It sets values against `expectedVersion`, so it takes no Idempotency-Key.",
         "tags": [
           "contacts"
         ],
@@ -16385,6 +16410,186 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/contacts/{id}/remark-image": {
+      "delete": {
+        "operationId": "removeContactRemarkImage",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Contact ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeContact"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Remove a contact's private remark image and return the contact. `remarkPending` is true until the contact is looked up again, which clears `remarkImageRevision`.",
+        "tags": [
+          "contacts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeContact"
+          }
+        ]
+      },
+      "get": {
+        "operationId": "contactRemarkImage",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Contact ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "media"
+            ]
+          }
+        ],
+        "summary": "Download a contact's private remark image from WeChat, or return 404 contact_remark_image_not_set when there is none. The ETag is the contact's `remarkImageRevision`.",
+        "tags": [
+          "contacts"
+        ]
+      },
+      "put": {
+        "operationId": "setContactRemarkImage",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Contact ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "image/*": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeContact"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Set or replace a contact's private remark image (JPEG, PNG, WebP or GIF, up to 10 MiB; sent as a metadata-free JPEG up to 1440px) and return the contact. `remarkPending` is true until the contact is looked up again, which saves the new `remarkImageRevision`.",
+        "tags": [
+          "contacts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeContact"
           }
         ]
       }

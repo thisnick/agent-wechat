@@ -1,7 +1,7 @@
 //! The conference media loop: one pass follows the roster, sends the uplink and
 //! video requests, then receives ready datagrams.
 use super::*;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use wechat_protocol::calls::video_packet::{ReassembledVideoFrame, VideoP2sReport};
 
 /// Everything the conference media loop changes and reports. Fields drop in
@@ -16,6 +16,7 @@ pub(super) struct ConferenceLoop<'a, H: ConferenceMediaHost> {
     pub(super) last_p2s_tx: Option<Instant>,
     pub(super) unattributed: BTreeMap<u16, Receiver>,
     pub(super) receivers: BTreeMap<u16, BoundConferenceReceiver>,
+    pub(super) active_signal_bins: BTreeMap<u32, BTreeSet<u16>>,
     pub(super) seen_remote: bool,
     pub(super) output_generation: u32,
     pub(super) source_permits: Vec<H::Frame>,
@@ -293,12 +294,9 @@ impl<H: ConferenceMediaHost> ConferenceLoop<'_, H> {
                     .find(|(_, bound)| bound.active)
                     .map(|(id, _)| *id),
             ) {
-                self.sender = Some(tone::Tone::new(
-                    self.selected,
-                    reference,
-                    self.epoch,
-                    grouping,
-                )?);
+                let mut tone = tone::Tone::new(self.selected, reference, self.epoch, grouping)?;
+                tone.set_allow_legacy_wrap(self.host.allow_legacy_wrap());
+                self.sender = Some(tone);
             }
         }
         if active >= 2 && self.audio.is_none() {
@@ -347,6 +345,7 @@ impl<H: ConferenceMediaHost> ConferenceLoop<'_, H> {
                     link.ready_at.elapsed(),
                 )?;
                 conf_sender.set_prefer_live98_tx(self.host.prefer_live98_tx());
+                conf_sender.set_allow_legacy_wrap(self.host.allow_legacy_wrap());
                 self.app_sender = Some(conf_sender);
             }
         }
@@ -725,6 +724,10 @@ impl<H: ConferenceMediaHost> ConferenceLoop<'_, H> {
             elapsed,
             bound.active && bound.microphone_enabled != Some(false),
         )?;
+        if consumed.nonzero_audio {
+            let bin = (elapsed / 1000).min(u64::from(u32::MAX)) as u32;
+            record_signal_bin(&mut self.active_signal_bins, &mut self.report, bin, member);
+        }
         if consumed.peer_requested_keyframe {
             self.host.on_peer_keyframe_requested();
         }
@@ -784,5 +787,82 @@ impl<H: ConferenceMediaHost> ConferenceLoop<'_, H> {
             self.trace.last = Instant::now();
         }
         Ok(())
+    }
+
+    pub(super) fn flush_signal_bins(&mut self, flush_before_inclusive: Option<u32>) {
+        flush_signal_bins_map(
+            &mut self.active_signal_bins,
+            &mut self.report,
+            flush_before_inclusive,
+        );
+    }
+}
+
+fn record_signal_bin(
+    active_signal_bins: &mut BTreeMap<u32, BTreeSet<u16>>,
+    report: &mut ConferenceMediaReport,
+    bin: u32,
+    member: u16,
+) {
+    active_signal_bins.entry(bin).or_default().insert(member);
+    if let Some(cutoff) = bin.checked_sub(4) {
+        flush_signal_bins_map(active_signal_bins, report, Some(cutoff));
+    }
+}
+
+fn flush_signal_bins_map(
+    active_signal_bins: &mut BTreeMap<u32, BTreeSet<u16>>,
+    report: &mut ConferenceMediaReport,
+    flush_before_inclusive: Option<u32>,
+) {
+    while let Some((&bin, _)) = active_signal_bins.first_key_value() {
+        if flush_before_inclusive.is_some_and(|cutoff| bin > cutoff) {
+            break;
+        }
+        if let Some(members) = active_signal_bins.remove(&bin) {
+            let count = members.len();
+            report.max_sources_in_one_second = report.max_sources_in_one_second.max(count);
+            if count >= 2 {
+                report.overlapping_signal_second_bins += 1;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signal_bins_preserve_second_zero_overlap_and_slide_past_u16_max() {
+        let mut bins = BTreeMap::new();
+        let mut report = ConferenceMediaReport::default();
+
+        // Two members speaking during second 0 must not flush prematurely on member 1.
+        record_signal_bin(&mut bins, &mut report, 0, 1);
+        assert_eq!(bins.len(), 1);
+        assert_eq!(report.max_sources_in_one_second, 0);
+        record_signal_bin(&mut bins, &mut report, 0, 2);
+        assert_eq!(bins.get(&0).map(BTreeSet::len), Some(2));
+
+        // Second 3 still keeps second 0 open (3 < 4).
+        record_signal_bin(&mut bins, &mut report, 3, 1);
+        assert!(bins.contains_key(&0));
+
+        // Second 4 flushes second 0 with both overlapping speakers counted.
+        record_signal_bin(&mut bins, &mut report, 4, 1);
+        assert!(!bins.contains_key(&0));
+        assert_eq!(report.max_sources_in_one_second, 2);
+        assert_eq!(report.overlapping_signal_second_bins, 1);
+
+        // High timestamps past u16::MAX (over 18 hours) stay bounded and count overlaps.
+        record_signal_bin(&mut bins, &mut report, 70_000, 1);
+        record_signal_bin(&mut bins, &mut report, 70_000, 2);
+        record_signal_bin(&mut bins, &mut report, 70_000, 3);
+        assert_eq!(bins.len(), 1);
+        flush_signal_bins_map(&mut bins, &mut report, None);
+        assert!(bins.is_empty());
+        assert_eq!(report.max_sources_in_one_second, 3);
+        assert_eq!(report.overlapping_signal_second_bins, 2);
     }
 }
