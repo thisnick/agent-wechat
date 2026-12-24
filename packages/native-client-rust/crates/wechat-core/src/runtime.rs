@@ -11,6 +11,8 @@ pub use contact_requests::{ContactRequestQuery, ContactUpdate};
 pub use wechat_protocol::{ContactPrivacySettings, MAX_CONTACT_REMARK_BYTES};
 #[path = "checkpoint.rs"]
 mod checkpoint;
+#[path = "compressed_field_repair.rs"]
+mod compressed_field_repair;
 #[path = "contact_hydration.rs"]
 mod contact_hydration;
 #[path = "contact_labels.rs"]
@@ -209,6 +211,8 @@ pub struct CoreShared {
     pub(crate) bootstrap_leases: Mutex<std::collections::BTreeSet<String>>,
     /// Queued contact label list fetches, per account (`contact_labels.rs`).
     pub(crate) contact_label_refreshes: Mutex<BTreeMap<String, contact_labels::LabelRefresh>>,
+    /// Accounts whose older messages were looked at (`compressed_field_repair.rs`).
+    compressed_field_repairs: Mutex<BTreeMap<String, compressed_field_repair::RepairState>>,
     /// Accounts whose one-time contact profile lookup may have work
     /// (`contact_profile_backfill.rs`).
     pub(crate) contact_profile_backfills: Mutex<std::collections::BTreeSet<String>>,
@@ -513,6 +517,7 @@ impl Core {
                 profile_format_key: Mutex::new(Some(crate::format::global_mmkv_format_key())),
                 bootstrap_leases: Mutex::new(bootstrap_leases),
                 contact_label_refreshes: Mutex::new(BTreeMap::new()),
+                compressed_field_repairs: Mutex::default(),
                 contact_profile_backfills: Mutex::new(std::collections::BTreeSet::new()),
                 startup_profiles_recovered: AtomicBool::new(false),
                 media_storage_maintained: AtomicBool::new(false),

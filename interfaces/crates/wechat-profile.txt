@@ -129,6 +129,11 @@ field wechat_profile::ColumnSchema::hidden | i64 | MISSING DOC
 field wechat_profile::ColumnSchema::name | alloc::string::String | MISSING DOC
 field wechat_profile::ColumnSchema::not_null | bool | MISSING DOC
 field wechat_profile::ColumnSchema::primary_key_position | i64 | MISSING DOC
+field wechat_profile::CompressedFieldRepair::next | core::option::Option<wechat_profile::frame_repair::CompressedFieldPosition> | Where to continue, or `None` when every message table was read.
+field wechat_profile::CompressedFieldRepair::repaired | usize | Fields saved again with their content size.
+field wechat_profile::CompressedFieldRepair::skipped_databases | usize | Databases left out, because their key is missing or doesn't open them.
+field wechat_profile::CompressedFieldRepair::unknown_tables | usize | Message tables left alone, because their layout isn't known.
+field wechat_profile::CompressedFieldRepair::unreadable | usize | Fields without a size that were left alone, because their content can't be read or is over the size limit.
 field wechat_profile::Contact::alias | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_profile::Contact::is_group | bool | MISSING DOC
 field wechat_profile::Contact::label | alloc::string::String | MISSING DOC
@@ -1141,6 +1146,7 @@ fn wechat_profile::account_sync_store_path | fn(location: &wechat_profile::snaps
 fn wechat_profile::apply_app_message_expansion | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, peer: &str, server_id: &str, update: &wechat_profile::big_xml::AppMessageExpansion, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::model::SourceMessageId>> | Update an existing subtype-40 message row in place after BigXml download completes or fails.
 fn wechat_profile::apply_avatar_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::media::AvatarProjection<'_>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | MISSING DOC
 fn wechat_profile::apply_clear_stale_avatar_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, username: &str, expected_md5s: &[&str], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Remove a stale cached avatar row for `username` from `head_image.db` unless its stored source-URL MD5 already matches one of `expected_md5s` (ASCII case-insensitive). Returns `Ok(false)` when `head_image.db` or the row is absent, or when the cached MD5 already matches.
+fn wechat_profile::apply_compressed_field_sizes | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, from: core::option::Option<&wechat_profile::frame_repair::CompressedFieldPosition>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::frame_repair::CompressedFieldRepair> | Save compressed message fields that lack their content size again with it, for a bounded number of rows from `from` on.
 fn wechat_profile::apply_contact_flag_patch | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, username: &str, bit: u32, on: bool, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::projection::AppliedContact>> | Set or clear one `contact.flag` bit of a saved direct contact, such as mute `0x200`, star `0x40` or block `0x08`, leaving the other bits as they are. A missing, removed or incomplete contact is left untouched (`None`).
 fn wechat_profile::apply_contact_fold_patch | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, username: &str, write: wechat_profile::contact_fold::ContactFoldWrite, sort_timestamp: u32, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::projection::AppliedContactPin>> | Save one accepted fold step for an ordinary direct chat or a joined group. When the step clears the pin bit of a pinned chat, its session's `sort_timestamp` moves up to `sort_timestamp` (never back). A missing, removed or incomplete contact is left untouched (`None`). The session and contact commits are separate, session first, so a retry of the same step still sees the unpinning.
 fn wechat_profile::apply_contact_mute_patch | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, username: &str, muted: bool, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::projection::AppliedContact>> | Apply only a received direct-contact mute bit. Missing or incomplete contact identities cannot establish the other flag bits and are left untouched.
@@ -1313,6 +1319,8 @@ impl core::clone::Clone for wechat_profile::BusinessContactProjection | impl | -
 impl core::clone::Clone for wechat_profile::CachedBytes | impl | -
 impl core::clone::Clone for wechat_profile::CachedImage | impl | -
 impl core::clone::Clone for wechat_profile::ColumnSchema | impl | -
+impl core::clone::Clone for wechat_profile::CompressedFieldPosition | impl | -
+impl core::clone::Clone for wechat_profile::CompressedFieldRepair | impl | -
 impl core::clone::Clone for wechat_profile::Contact | impl | -
 impl core::clone::Clone for wechat_profile::ContactControlPlan | impl | -
 impl core::clone::Clone for wechat_profile::ContactExtField | impl | -
@@ -1480,6 +1488,8 @@ impl core::clone::Clone for wechat_profile::WriteOptions | impl | -
 impl core::cmp::Eq for wechat_profile::AccountPosition | impl | -
 impl core::cmp::Eq for wechat_profile::AppMessageExpansion | impl | -
 impl core::cmp::Eq for wechat_profile::ColumnSchema | impl | -
+impl core::cmp::Eq for wechat_profile::CompressedFieldPosition | impl | -
+impl core::cmp::Eq for wechat_profile::CompressedFieldRepair | impl | -
 impl core::cmp::Eq for wechat_profile::ContactControlPlan | impl | -
 impl core::cmp::Eq for wechat_profile::ContactExtField | impl | -
 impl core::cmp::Eq for wechat_profile::ContactExtValue | impl | -
@@ -1577,6 +1587,8 @@ impl core::cmp::Ord for wechat_profile::SourceMessageId | impl | -
 impl core::cmp::PartialEq for wechat_profile::AccountPosition | impl | -
 impl core::cmp::PartialEq for wechat_profile::AppMessageExpansion | impl | -
 impl core::cmp::PartialEq for wechat_profile::ColumnSchema | impl | -
+impl core::cmp::PartialEq for wechat_profile::CompressedFieldPosition | impl | -
+impl core::cmp::PartialEq for wechat_profile::CompressedFieldRepair | impl | -
 impl core::cmp::PartialEq for wechat_profile::ContactControlPlan | impl | -
 impl core::cmp::PartialEq for wechat_profile::ContactExtField | impl | -
 impl core::cmp::PartialEq for wechat_profile::ContactExtValue | impl | -
@@ -1679,6 +1691,7 @@ impl core::convert::From<rusqlite::error::Error> for wechat_profile::ProfileErro
 impl core::convert::From<std::io::error::Error> for wechat_profile::ProfileError | impl | -
 impl core::convert::From<wechat_profile::wal_conversion::WalConversionReport> for wechat_profile::WalConversionReport | impl | -
 impl core::default::Default for wechat_profile::BusinessContactProjection | impl | -
+impl core::default::Default for wechat_profile::CompressedFieldRepair | impl | -
 impl core::default::Default for wechat_profile::ContactControlPlan | impl | -
 impl core::default::Default for wechat_profile::ContactPinyin | impl | -
 impl core::default::Default for wechat_profile::ContactProfile | impl | -
@@ -1744,6 +1757,8 @@ impl core::fmt::Debug for wechat_profile::BusinessContactProjection | impl | -
 impl core::fmt::Debug for wechat_profile::CachedBytes | impl | -
 impl core::fmt::Debug for wechat_profile::CachedImage | impl | -
 impl core::fmt::Debug for wechat_profile::ColumnSchema | impl | -
+impl core::fmt::Debug for wechat_profile::CompressedFieldPosition | impl | -
+impl core::fmt::Debug for wechat_profile::CompressedFieldRepair | impl | -
 impl core::fmt::Debug for wechat_profile::Contact | impl | -
 impl core::fmt::Debug for wechat_profile::ContactControlPlan | impl | -
 impl core::fmt::Debug for wechat_profile::ContactExtField | impl | -
@@ -1914,6 +1929,8 @@ impl core::marker::Copy for wechat_profile::VideoQuality | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::AccountPosition | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::AppMessageExpansion | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ColumnSchema | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::CompressedFieldPosition | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::CompressedFieldRepair | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ContactControlPlan | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ContactExtField | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ContactExtValue | impl | -
@@ -2148,6 +2165,8 @@ struct wechat_profile::BusinessContactProjection | struct { public fields } | MI
 struct wechat_profile::CachedBytes | struct { public fields } | MISSING DOC
 struct wechat_profile::CachedImage | struct { public fields } | MISSING DOC
 struct wechat_profile::ColumnSchema | struct { public fields } | MISSING DOC
+struct wechat_profile::CompressedFieldPosition | struct { private fields } | Where the next pass of [`apply_compressed_field_sizes`] continues.
+struct wechat_profile::CompressedFieldRepair | struct { public fields } | What one pass of [`apply_compressed_field_sizes`] did.
 struct wechat_profile::Contact | struct { public fields } | MISSING DOC
 struct wechat_profile::ContactControlPlan | struct { private fields } | What a record's field controls do against the saved ones. Made by [`plan_contact_field_controls`].
 struct wechat_profile::ContactExtField | #[non_exhaustive] struct { public fields } | One `ContactExtData` field a record sets.
