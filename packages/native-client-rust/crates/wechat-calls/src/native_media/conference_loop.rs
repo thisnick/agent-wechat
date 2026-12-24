@@ -726,15 +726,7 @@ impl<H: ConferenceMediaHost> ConferenceLoop<'_, H> {
         )?;
         if consumed.nonzero_audio {
             let bin = (elapsed / 1000).min(u64::from(u32::MAX)) as u32;
-            self.active_signal_bins
-                .entry(bin)
-                .or_default()
-                .insert(member);
-            flush_signal_bins_map(
-                &mut self.active_signal_bins,
-                &mut self.report,
-                Some(bin.saturating_sub(4)),
-            );
+            record_signal_bin(&mut self.active_signal_bins, &mut self.report, bin, member);
         }
         if consumed.peer_requested_keyframe {
             self.host.on_peer_keyframe_requested();
@@ -806,6 +798,18 @@ impl<H: ConferenceMediaHost> ConferenceLoop<'_, H> {
     }
 }
 
+fn record_signal_bin(
+    active_signal_bins: &mut BTreeMap<u32, BTreeSet<u16>>,
+    report: &mut ConferenceMediaReport,
+    bin: u32,
+    member: u16,
+) {
+    active_signal_bins.entry(bin).or_default().insert(member);
+    if let Some(cutoff) = bin.checked_sub(4) {
+        flush_signal_bins_map(active_signal_bins, report, Some(cutoff));
+    }
+}
+
 fn flush_signal_bins_map(
     active_signal_bins: &mut BTreeMap<u32, BTreeSet<u16>>,
     report: &mut ConferenceMediaReport,
@@ -822,5 +826,43 @@ fn flush_signal_bins_map(
                 report.overlapping_signal_second_bins += 1;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signal_bins_preserve_second_zero_overlap_and_slide_past_u16_max() {
+        let mut bins = BTreeMap::new();
+        let mut report = ConferenceMediaReport::default();
+
+        // Two members speaking during second 0 must not flush prematurely on member 1.
+        record_signal_bin(&mut bins, &mut report, 0, 1);
+        assert_eq!(bins.len(), 1);
+        assert_eq!(report.max_sources_in_one_second, 0);
+        record_signal_bin(&mut bins, &mut report, 0, 2);
+        assert_eq!(bins.get(&0).map(BTreeSet::len), Some(2));
+
+        // Second 3 still keeps second 0 open (3 < 4).
+        record_signal_bin(&mut bins, &mut report, 3, 1);
+        assert!(bins.contains_key(&0));
+
+        // Second 4 flushes second 0 with both overlapping speakers counted.
+        record_signal_bin(&mut bins, &mut report, 4, 1);
+        assert!(!bins.contains_key(&0));
+        assert_eq!(report.max_sources_in_one_second, 2);
+        assert_eq!(report.overlapping_signal_second_bins, 1);
+
+        // High timestamps past u16::MAX (over 18 hours) stay bounded and count overlaps.
+        record_signal_bin(&mut bins, &mut report, 70_000, 1);
+        record_signal_bin(&mut bins, &mut report, 70_000, 2);
+        record_signal_bin(&mut bins, &mut report, 70_000, 3);
+        assert_eq!(bins.len(), 1);
+        flush_signal_bins_map(&mut bins, &mut report, None);
+        assert!(bins.is_empty());
+        assert_eq!(report.max_sources_in_one_second, 3);
+        assert_eq!(report.overlapping_signal_second_bins, 2);
     }
 }

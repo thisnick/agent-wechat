@@ -985,6 +985,7 @@ impl Live96 {
         self.base = Zeroizing::new(0);
         self.tx_scope = None;
         self.tx_wrapped_mask = 0;
+        self.tx_full_cycle_mask = 0;
         self.closed = true;
         self.rx.clear();
         self.rx_arq.clear();

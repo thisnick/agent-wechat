@@ -962,3 +962,17 @@ async fn legacy_voice_negative_int32_room_id_bubble_cancels_queued_pending() {
     fixture.stage_legacy_xml(&bubble_xml, 32, 802);
     assert!(fixture.snapshot().await.current_pending_offer.is_none());
 }
+
+#[test]
+fn legacy_incoming_duration_remains_capped_at_20_minutes() {
+    let default_max = NativeCallConfig::default().max_duration;
+    assert_eq!(default_max, Duration::from_secs(86_400));
+    assert_eq!(
+        super::actor::effective_legacy_max_duration(default_max),
+        Duration::from_secs(1200)
+    );
+    assert_eq!(
+        super::actor::effective_legacy_max_duration(Duration::from_secs(5)),
+        Duration::from_secs(5)
+    );
+}
