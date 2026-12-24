@@ -439,3 +439,7 @@ mod tests {
         assert_eq!(actual.as_slice(), cursor(7));
     }
 }
+
+#[cfg(test)]
+#[path = "checkpoint_full_store_tests.rs"]
+mod full_store_tests;
