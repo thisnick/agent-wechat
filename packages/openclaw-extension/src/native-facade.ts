@@ -40,7 +40,10 @@ export function facadePrefix(config: WeChatNativeConfig): string {
 /** The real Gateway authenticates this handler before invoking it. This proxy
  * additionally restricts scope to the selected daemon account and never exposes
  * daemon-wide token/account creation routes through a broader owner credential. */
-export function createNativeFacade(config: WeChatNativeConfig, dependencies: { endpoint?: string; token?: string; fetch?: typeof fetch } = {}) {
+export function createNativeFacade(
+  config: WeChatNativeConfig,
+  dependencies: { endpoint?: string; token?: string; fetch?: typeof fetch; accounts?: readonly WeChatNativeConfig[] } = {},
+) {
   const prefix = facadePrefix(config);
   const active = new Set<AbortController>();
   const handler = async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
@@ -60,7 +63,8 @@ export function createNativeFacade(config: WeChatNativeConfig, dependencies: { e
       fail(res, 400, "invalid_facade_path");
       return true;
     }
-    if (pieces[0] !== "v1" || pieces[1] !== "accounts" || accountId !== config.accountId) {
+    const selected = (dependencies.accounts ?? [config]).find((entry) => entry.accountId === accountId);
+    if (pieces[0] !== "v1" || pieces[1] !== "accounts" || !selected) {
       fail(res, 403, "facade_account_forbidden");
       return true;
     }
@@ -75,7 +79,7 @@ export function createNativeFacade(config: WeChatNativeConfig, dependencies: { e
     res.once("close", cancel);
     let tooLarge = false;
     try {
-      const host = dependencies.endpoint ? undefined : await ensureNativeHost(config);
+      const host = dependencies.endpoint ? undefined : await ensureNativeHost(selected);
       const headers = new Headers();
       for (const name of ["content-type", "accept", "range", "if-none-match", "if-range", "last-event-id", "idempotency-key"]) {
         const value = req.headers[name];
@@ -178,9 +182,9 @@ export function createNativeFacade(config: WeChatNativeConfig, dependencies: { e
     },
   });
 }
-export function registerNativeFacade(api: OpenClawPluginApi, config: WeChatNativeConfig): () => void {
+export function registerNativeFacade(api: OpenClawPluginApi, config: WeChatNativeConfig, accounts?: readonly WeChatNativeConfig[]): () => void {
   if (!config.gatewayFacade?.enabled) return () => {};
-  const handler = createNativeFacade(config);
+  const handler = createNativeFacade(config, { accounts });
   api.registerHttpRoute({ path: facadePrefix(config), match: "prefix", auth: "gateway", gatewayRuntimeScopeSurface: "trusted-operator", handler });
   return handler.stop;
 }

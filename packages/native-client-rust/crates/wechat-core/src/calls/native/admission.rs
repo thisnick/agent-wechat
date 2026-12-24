@@ -53,15 +53,17 @@ impl ControlAdmission {
     }
 }
 
-/// Resolves when the worker stops, loses authority, or (once joined) has
-/// `pending` commands to send, checked every 20 ms. It yields once before
-/// resolving so a live-sync reply that is already ready still wins.
+/// Resolves when the worker stops, loses authority, reaches a joined call's
+/// duration deadline, or (once joined) has `pending` commands to send, checked
+/// every 20 ms. It yields once before resolving so a live-sync reply that is
+/// already ready still wins.
 pub(super) async fn live_sync_interrupt(worker: Arc<Worker>, pending: fn(&Worker) -> bool) {
     let mut stop_check = tokio::time::interval(Duration::from_millis(20));
     loop {
         stop_check.tick().await;
         if !worker.current()
             || worker.stop.load(Ordering::Acquire)
+            || worker.duration_limit_due()
             || (worker.joined_commands_ready.load(Ordering::Acquire) && pending(&worker))
         {
             tokio::task::yield_now().await;

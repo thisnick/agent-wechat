@@ -538,6 +538,14 @@ pub enum Control {
         /// joined group and refused otherwise; groups carry no sender of their own.
         #[serde(default)]
         sender: Option<String>,
+        /// Optional server ID of an earlier text message in the same conversation that
+        /// this message quotes (type 49 / subtype 57 `<refermsg>`).
+        #[serde(default)]
+        reply_to: Option<String>,
+        /// Optional partial-text excerpt selection within the quoted message (`<partialtext>`).
+        /// Requires `reply_to`.
+        #[serde(default)]
+        partial: Option<InboundQuotePartial>,
     },
     GroupFault {
         account: String,
@@ -754,6 +762,17 @@ pub enum Control {
         #[serde(default)]
         include_media: bool,
     },
+}
+
+/// Partial-text excerpt selection for [`Control::Inbound`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InboundQuotePartial {
+    /// Exact substring of the quoted message to quote.
+    pub text: String,
+    /// Optional zero-based occurrence index when `text` appears more than once.
+    #[serde(default)]
+    pub occurrence: Option<u32>,
 }
 
 /// One photo or video item for [`Control::ReceiveMediaGroup`].
