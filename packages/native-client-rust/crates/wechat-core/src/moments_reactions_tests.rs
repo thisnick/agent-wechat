@@ -31,10 +31,8 @@ fn like(username: &str) -> SnsCommentInfo {
 
 /// Store `object` as the profile's copy of the post.
 async fn store(core: &Arc<Core>, object: SnsObject) {
-    let id = object.id;
-    core.store_reaction_post("one", id, Some(object))
-        .await
-        .unwrap();
+    let _held = core.lock_account("one").await.unwrap();
+    core.store_moment_object("one", OWN, object).unwrap();
 }
 
 fn sent(lab: &MomentsLab) -> Vec<MomentsRequest> {
