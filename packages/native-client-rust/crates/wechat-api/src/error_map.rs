@@ -94,7 +94,9 @@ mod recorded_tail;
 /// The error's own message is exactly this code.
 const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // Reading a message's article: the message has no Official Account article link; the
-    // page could not be fetched or has no article; WeChat refused to authorize the page.
+    // page could not be fetched or has no article; WeChat refused to authorize the page, or
+    // sent the read to its blocked-page notice.
+    ("article_blocked", StatusCode::BAD_GATEWAY),
     ("article_link_required", StatusCode::CONFLICT),
     ("article_unavailable", StatusCode::BAD_GATEWAY),
     ("article_upstream_rejected", StatusCode::BAD_GATEWAY),
