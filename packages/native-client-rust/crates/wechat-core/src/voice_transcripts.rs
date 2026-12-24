@@ -347,7 +347,7 @@ impl Core {
         let core = self.clone();
         blocking(move || {
             crate::media::voice::transcription_audio(bytes, format, || core.ensure_running())
-                .map_err(unusable_audio)
+                .map_err(not_converted)
         })
         .await
         .map(Into::into)
@@ -363,7 +363,7 @@ impl Core {
         let started = self.start_source_download(account, message_id, asset).await;
         let job = started.map_err(|error| match ErrorCode::of(&error) {
             Some(code) => not_downloaded(Some(code.as_str())),
-            None => error.context(codes::VOICE_AUDIO_UNAVAILABLE),
+            None => error,
         })?;
         let kept = AtomicBool::new(false);
         // A download waits while the account is disconnected.
@@ -524,8 +524,9 @@ impl Steps for Live<'_> {
     }
 }
 
-/// Give audio that can't be had or read its own code. What isn't about the
-/// audio keeps its code.
+/// Give a reason why audio can't be had or read its own code. What isn't about
+/// the audio stays as it is. That includes an error without a code, which is a
+/// failure of our own store.
 fn unusable_audio(error: anyhow::Error) -> anyhow::Error {
     const KEPT: [ErrorCode; 6] = [
         codes::AUTH_REQUIRED,
@@ -535,10 +536,19 @@ fn unusable_audio(error: anyhow::Error) -> anyhow::Error {
         codes::PROFILE_BUSY,
         codes::SERVICE_STOPPING,
     ];
-    if ErrorCode::of(&error).is_some_and(|code| KEPT.contains(&code)) {
-        return error;
+    match ErrorCode::of(&error) {
+        Some(code) if !KEPT.contains(&code) => error.context(codes::VOICE_AUDIO_UNAVAILABLE),
+        _ => error,
     }
-    error.context(codes::VOICE_AUDIO_UNAVAILABLE)
+}
+
+/// Converting the audio uses only its bytes, so an error without a code is
+/// about them too.
+fn not_converted(error: anyhow::Error) -> anyhow::Error {
+    if ErrorCode::of(&error).is_none() {
+        return error.context(codes::VOICE_AUDIO_UNAVAILABLE);
+    }
+    unusable_audio(error)
 }
 
 /// Why a download gave no audio. A reason that isn't about the audio keeps its
