@@ -14,11 +14,11 @@
 //! recalled. One that runs behind lengthens it, and a message that seems to come
 //! from the future is refused.
 //!
-//! The create time of media this daemon sent is when its job was queued, which
-//! is before a long upload. The job notes when WeChat accepted the message, and
-//! the age counts from then.
+//! The create time of media and stickers this daemon sent is when their job was
+//! queued, which is before a long upload. The job notes when WeChat accepted the
+//! message, and the age counts from then.
 use crate::app_subtypes::{FILE, FILE_VARIANT, MESSAGE_TYPE, RED_PACKET, TRANSFER};
-use crate::downloads::{MSG_TYPE_IMAGE, MSG_TYPE_VIDEO, MSG_TYPE_VOICE};
+use crate::downloads::{MSG_TYPE_IMAGE, MSG_TYPE_STICKER, MSG_TYPE_VIDEO, MSG_TYPE_VOICE};
 use serde_json::{json, Value};
 use std::fmt;
 use wechat_error::codes;
@@ -200,23 +200,23 @@ impl crate::Core {
         Ok(check(&message, now)?)
     }
 
-    /// When WeChat accepted a media message this daemon sent, if its job is
-    /// still stored.
+    /// When WeChat accepted a media message or sticker this daemon sent, if its
+    /// job is still stored.
     fn accepted_time(&self, account: &str, message: &Message) -> anyhow::Result<Option<i64>> {
-        let media = [MSG_TYPE_IMAGE, MSG_TYPE_VOICE, MSG_TYPE_VIDEO, MESSAGE_TYPE];
         let (Some(peer), Some(server)) = (&message.peer, &message.server_message_id) else {
             return Ok(None);
         };
-        if !media.contains(&message.message_type) {
-            return Ok(None);
-        }
-        let jobs = self
-            .store
-            .recall_media_send_candidates(account, peer, server)?;
-        Ok(match jobs.as_slice() {
-            [job] => job.data[ACCEPTED_TIMES][server].as_i64(),
+        let data = match message.message_type {
+            MSG_TYPE_STICKER => self.store.sent_sticker_job_data(account, peer, server)?,
+            MSG_TYPE_IMAGE | MSG_TYPE_VOICE | MSG_TYPE_VIDEO | MESSAGE_TYPE => {
+                let mut jobs = self
+                    .store
+                    .recall_media_send_candidates(account, peer, server)?;
+                jobs.pop().filter(|_| jobs.is_empty()).map(|job| job.data)
+            }
             _ => None,
-        })
+        };
+        Ok(data.and_then(|data| data[ACCEPTED_TIMES][server].as_i64()))
     }
 }
 

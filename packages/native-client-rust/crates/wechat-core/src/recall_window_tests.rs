@@ -122,7 +122,7 @@ fn built_in_and_service_chats_have_no_recall() {
     }
 }
 
-/// A photo, video or voice job is created with its message's time, and can be
+/// A photo, video, voice or sticker job is created with its message's time, and can be
 /// accepted much later.
 #[test]
 fn media_this_daemon_sent_counts_from_when_wechat_accepted_it() {
@@ -132,22 +132,23 @@ fn media_this_daemon_sent_counts_from_when_wechat_accepted_it() {
     store.create_account("one").unwrap();
     let core = crate::Core::new(store.clone(), None).unwrap();
     let accepted = SENT + 600;
-    let job = |id: &str, mut data: Value, first: bool| {
+    let job = |id: &str, mut data: Value, kind: &str, state: &str| {
         note_accepted(&mut data, accepted);
         // A later save of the job keeps the first time.
         note_accepted(&mut data, accepted + 500);
         let hash = "a".repeat(64);
         let key = format!("send:{id}");
         let (mut row, _) = store
-            .create_media_job("one", id, &key, &hash, "send", &data, b"plan")
+            .create_media_job("one", id, &key, &hash, kind, &data, b"plan")
             .unwrap();
-        row.state = if first { "accepted" } else { "needs_review" }.into();
+        row.state = state.into();
         store.save_media_job("one", &row).unwrap();
     };
     job(
         "video",
         json!({"threadId":"peer","serverMessageId":"42"}),
-        true,
+        "send",
+        "accepted",
     );
     let notes = json!([
         {"state":"accepted","serverMessageId":"43"},
@@ -156,13 +157,20 @@ fn media_this_daemon_sent_counts_from_when_wechat_accepted_it() {
     job(
         "voice",
         json!({"threadId":"peer","result":{"chunks":notes}}),
-        false,
+        "send",
+        "needs_review",
+    );
+    job(
+        "sticker",
+        json!({"threadId":"peer","serverMessageId":"45"}),
+        "sticker_send",
+        "available",
     );
     let sent = |kind: i64, server: &str| Message {
         server_message_id: Some(server.into()),
         ..message(kind, 0, 2)
     };
-    for media in [sent(43, "42"), sent(34, "43")] {
+    for media in [sent(43, "42"), sent(34, "43"), sent(47, "45")] {
         for (now, refused) in [
             (accepted, false),
             (accepted + 120, false),
@@ -173,7 +181,7 @@ fn media_this_daemon_sent_counts_from_when_wechat_accepted_it() {
         }
     }
     // Without a job, and for other kinds, the message's own time counts.
-    for other in [sent(43, "44"), sent(1, "42")] {
+    for other in [sent(43, "44"), sent(47, "44"), sent(1, "42")] {
         assert!(core.check_recall_window("one", &other, SENT + 120).is_ok());
         let late = core.check_recall_window("one", &other, SENT + 121);
         assert!(codes::RECALL_WINDOW_EXPIRED.is(&late.unwrap_err()));
