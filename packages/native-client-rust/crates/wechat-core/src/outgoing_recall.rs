@@ -116,7 +116,8 @@ impl Core {
         let worker_account = account.clone();
         let (operation, created) = blocking(move || {
             let _guard = guard;
-            core.admit_message_recall(&account, &message, &server, &key)
+            let now = chrono::Utc::now().timestamp();
+            core.admit_message_recall(&account, &message, &server, &key, now)
         })
         .await?;
         if created {
@@ -159,6 +160,7 @@ impl Core {
         message: &str,
         server: &str,
         key: &str,
+        at: i64,
     ) -> Result<(Operation, bool)> {
         if !exact_server(server) || key.is_empty() || key.len() > 200 {
             bail!(codes::INVALID_RECALL_REQUEST);
@@ -168,7 +170,7 @@ impl Core {
         if let Some(prior) = self.prior_recall(account, message, server, key, &request_hash)? {
             return Ok((prior, false));
         }
-        let planned = self.plan_recall(account, message, server)?;
+        let planned = self.plan_recall(account, message, server, at)?;
         self.store_recalls(
             account,
             &[CheckedRecall {
@@ -205,7 +207,13 @@ impl Core {
 
     /// Check one message against the saved profile and decide how its recall
     /// starts. Nothing is stored.
-    fn plan_recall(&self, account: &str, message: &str, server: &str) -> Result<PlannedRecall> {
+    fn plan_recall(
+        &self,
+        account: &str,
+        message: &str,
+        server: &str,
+        at: i64,
+    ) -> Result<PlannedRecall> {
         let state = self.account_state(account)?;
         let reader = self.profile_reader(account)?;
         let target = reader.message(
@@ -264,8 +272,8 @@ impl Core {
             ("failed", "not_self", "not_attempted")
         } else if pending || target.message_type <= 0 || target.message_type >= 10000 {
             ("failed", "unavailable", "not_attempted")
-        } else if crate::pats::recall_window_closed(&target, chrono::Utc::now().timestamp()) {
-            ("failed", "not_eligible", "not_attempted")
+        } else if crate::recall_window::expired(&target, at) {
+            bail!(codes::RECALL_WINDOW_EXPIRED);
         } else {
             ("queued", "pending", "not_attempted")
         };
@@ -761,6 +769,9 @@ mod tests {
     use base64::Engine;
     use std::sync::atomic::AtomicUsize;
 
+    /// Ten seconds after the fixture message was sent.
+    pub(super) const NOW: i64 = 110;
+
     pub(super) fn fixture() -> (tempfile::TempDir, Arc<Store>, Arc<Core>, String) {
         let temporary = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
@@ -812,7 +823,7 @@ mod tests {
     }
     fn admit(core: &Core, id: &str, key: &str) -> Operation {
         let (op, created) = core
-            .admit_message_recall("one", id, &u64::MAX.to_string(), key)
+            .admit_message_recall("one", id, &u64::MAX.to_string(), key, NOW)
             .unwrap();
         assert!(created);
         op
@@ -857,6 +868,22 @@ mod tests {
             .unwrap();
     }
 
+    // WeChat answers a recall of an old message with status 0 and tells nobody.
+    #[test]
+    fn an_old_message_is_refused_before_anything_is_stored() {
+        let (_temporary, store, core, id) = fixture();
+        let before = core.message("one", &id).unwrap();
+        let days_later = 100 + 4 * 86_400;
+        let error = core
+            .admit_message_recall("one", &id, &u64::MAX.to_string(), "late", days_later)
+            .unwrap_err();
+        assert!(codes::RECALL_WINDOW_EXPIRED.is(&error));
+        assert_eq!(store.pending_message_recalls("one").unwrap(), 0);
+        assert_eq!(core.message("one", &id).unwrap(), before);
+        // The refused request leaves its key free.
+        admit(&core, &id, "late");
+    }
+
     #[test]
     fn accepted_recall_preserves_exact_row_and_replays_all_keys_without_transport() {
         let (_temporary, store, core, id) = fixture();
@@ -888,7 +915,7 @@ mod tests {
         assert_eq!(after["body"], crate::recalls::RECALLED_BODY);
         for key in ["first", "other-key"] {
             let (again, created) = core
-                .admit_message_recall("one", &id, &u64::MAX.to_string(), key)
+                .admit_message_recall("one", &id, &u64::MAX.to_string(), key, NOW)
                 .unwrap();
             assert!(!created);
             assert_eq!(again.id, op.id);
@@ -927,7 +954,7 @@ mod tests {
         assert_eq!(store.pending_message_recalls("one").unwrap(), 1);
         for key in ["first", "second", "third"] {
             let (again, created) = core
-                .admit_message_recall("one", &id, &u64::MAX.to_string(), key)
+                .admit_message_recall("one", &id, &u64::MAX.to_string(), key, NOW)
                 .unwrap();
             assert!(!created);
             assert_eq!(again.id, op.id);
@@ -954,7 +981,7 @@ mod tests {
         )
         .unwrap();
         let (confirmed, created) = core
-            .admit_message_recall("one", &id, &u64::MAX.to_string(), "fourth")
+            .admit_message_recall("one", &id, &u64::MAX.to_string(), "fourth", NOW)
             .unwrap();
         assert!(!created);
         assert_eq!(confirmed.id, op.id);
@@ -989,7 +1016,7 @@ mod tests {
         })
         .unwrap();
         let (again, created) = core
-            .admit_message_recall("one", &id, &u64::MAX.to_string(), "second")
+            .admit_message_recall("one", &id, &u64::MAX.to_string(), "second", NOW)
             .unwrap();
         assert!(!created);
         assert_eq!(again.id, op.id);
@@ -999,7 +1026,7 @@ mod tests {
     fn wrong_server_and_reused_local_row_never_recall_another_message() {
         let (_temporary, store, core, id) = fixture();
         assert_eq!(
-            core.admit_message_recall("one", &id, "20", "first")
+            core.admit_message_recall("one", &id, "20", "first", NOW)
                 .unwrap_err()
                 .to_string(),
             "recall_target_changed"
@@ -1015,7 +1042,7 @@ mod tests {
         // Even a different key returns the frozen old operation, without
         // guessing the replacement row's current identity or submitting it.
         let (again, created) = core
-            .admit_message_recall("one", &id, &u64::MAX.to_string(), "second")
+            .admit_message_recall("one", &id, &u64::MAX.to_string(), "second", NOW)
             .unwrap();
         assert!(!created);
         assert_eq!(again.id, op.id);
@@ -1025,7 +1052,7 @@ mod tests {
     fn incoming_message_and_provisional_own_id_are_not_submitted() {
         for change in ["UPDATE __TABLE__ SET real_sender_id=(SELECT rowid FROM Name2Id WHERE user_name='peer');","UPDATE __TABLE__ SET status=7;"]{
             let (_temporary,_store,core,id)=fixture();original_sql(&core,&id,change);
-            let (op,created)=core.admit_message_recall("one",&id,&u64::MAX.to_string(),"first").unwrap();
+            let (op,created)=core.admit_message_recall("one",&id,&u64::MAX.to_string(),"first", NOW).unwrap();
             assert!(!created);assert_eq!(op.state,"failed");assert!(matches!(op.result["status"].as_str(),Some("not_self"|"unavailable")));
             core.execute_recall("one",&op.id,|_,_|panic!("not an eligible own confirmed message")).unwrap();
         }

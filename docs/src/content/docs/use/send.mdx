@@ -431,7 +431,7 @@ The request returns `202` with one operation per message in `items`, in the same
 </TabItem>
 </Tabs>
 
-If any of the messages can't be found, has another server ID or is in another chat, nothing is recalled. The limit of 100 is the daemon's own. WeChat may refuse a smaller batch, because its limit isn't known.
+If any of the messages can't be found, has another server ID, is in another chat or is past its recall time, nothing is recalled. The limit of 100 is the daemon's own. WeChat may refuse a smaller batch, because its limit isn't known.
 
 <Aside title="Good to know">
 - **A lost response doesn't mean a lost send.** Before sending, `wx` saves a receipt with the idempotency key. If the network drops, look the send up with `wx messages sends lookup --idempotency-key KEY` instead of sending again. Over HTTP, use `GET /sends/by-idempotency-key?key=`. See [Sends and recovery](/how-it-works/sends/).

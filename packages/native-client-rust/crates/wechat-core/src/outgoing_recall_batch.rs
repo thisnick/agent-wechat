@@ -61,7 +61,7 @@ impl Core {
         let worker_account = account.clone();
         let (operations, created) = blocking(move || {
             let _guard = guard;
-            core.admit_message_recalls(&account, &targets, &key)
+            core.admit_message_recalls(&account, &targets, &key, chrono::Utc::now().timestamp())
         })
         .await?;
         if !created.is_empty() {
@@ -111,6 +111,7 @@ impl Core {
         account: &str,
         targets: &[RecallTarget],
         key: &str,
+        at: i64,
     ) -> Result<(Vec<Operation>, Vec<String>)> {
         check_targets(targets, key)?;
         let batch = hash(&targets)?;
@@ -131,7 +132,7 @@ impl Core {
             };
             let recall = match prior {
                 Some(prior) => RecallPlan::Existing(prior.operation),
-                None => RecallPlan::New(Box::new(self.plan_recall(account, message, server)?)),
+                None => RecallPlan::New(Box::new(self.plan_recall(account, message, server, at)?)),
             };
             let peer = &recall.operation().result["threadId"];
             let peer = peer.as_str().unwrap_or_default();

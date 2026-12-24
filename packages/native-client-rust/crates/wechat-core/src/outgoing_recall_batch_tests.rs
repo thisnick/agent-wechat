@@ -1,13 +1,17 @@
-use super::super::tests::fixture;
+use super::super::tests::{fixture, NOW};
 use super::*;
 
 fn own_message(core: &Core, chat: &str, server: u64) -> RecallTarget {
+    own_message_sent_at(core, chat, server, 100)
+}
+
+fn own_message_sent_at(core: &Core, chat: &str, server: u64, sent: u32) -> RecallTarget {
     let source = core
         .project_accepted_text(
             "one",
             chat,
             "Synthetic own text",
-            100,
+            sent.into(),
             &server.to_string(),
             &format!("send-{server}"),
         )
@@ -30,7 +34,7 @@ fn every_message_keeps_its_own_result_and_one_request_is_sent() {
     let (_temporary, store, core, _) = fixture();
     let targets: Vec<_> = (11..15).map(|id| own_message(&core, "peer", id)).collect();
     let (admitted, created) = core
-        .admit_message_recalls("one", &targets, "batch")
+        .admit_message_recalls("one", &targets, "batch", NOW)
         .unwrap();
     assert_eq!(created.len(), 4);
     for (operation, target) in admitted.iter().zip(&targets) {
@@ -78,7 +82,7 @@ fn every_message_keeps_its_own_result_and_one_request_is_sent() {
     // The same request again returns the same operations and sends nothing,
     // and so does a single recall of one of them.
     let (again, created) = core
-        .admit_message_recalls("one", &targets, "batch")
+        .admit_message_recalls("one", &targets, "batch", NOW)
         .unwrap();
     assert!(created.is_empty());
     let ids = |operations: &[Operation]| {
@@ -89,7 +93,7 @@ fn every_message_keeps_its_own_result_and_one_request_is_sent() {
     };
     assert_eq!(ids(&again), ids(&done));
     let (single, created) = core
-        .admit_message_recall("one", &targets[2].message_id, "13", "single")
+        .admit_message_recall("one", &targets[2].message_id, "13", "single", NOW)
         .unwrap();
     assert!(!created);
     assert_eq!(single.id, done[2].id);
@@ -103,7 +107,7 @@ fn a_lost_or_short_reply_leaves_the_whole_batch_for_review() {
     let targets: Vec<_> = (11..15).map(|id| own_message(&core, "peer", id)).collect();
     for (pair, answer) in [(0, None), (2, Some(vec![reply(0)]))] {
         let (_, created) = core
-            .admit_message_recalls("one", &targets[pair..pair + 2], &format!("key-{pair}"))
+            .admit_message_recalls("one", &targets[pair..pair + 2], &format!("key-{pair}"), NOW)
             .unwrap();
         let done = core
             .execute_recalls("one", &created, |_, _| {
@@ -122,7 +126,7 @@ fn one_bad_target_recalls_nothing() {
     let second = own_message(&core, "peer", 12);
     let elsewhere = own_message(&core, "other", 13);
     let admit = |targets: &[RecallTarget]| {
-        core.admit_message_recalls("one", targets, "key")
+        core.admit_message_recalls("one", targets, "key", NOW)
             .map(|_| ())
             .unwrap_err()
     };
@@ -142,11 +146,32 @@ fn one_bad_target_recalls_nothing() {
     assert_eq!(store.pending_message_recalls("one").unwrap(), 0);
     // A refused batch does not use up its key; an admitted one does.
     let both = [first.clone(), second.clone()];
-    let (_, created) = core.admit_message_recalls("one", &both, "key").unwrap();
+    let (_, created) = core
+        .admit_message_recalls("one", &both, "key", NOW)
+        .unwrap();
     assert_eq!(created.len(), 2);
     for reused in [vec![first.clone()], vec![second, first]] {
         assert!(codes::IDEMPOTENCY_CONFLICT.is(&admit(&reused)));
     }
+}
+
+#[test]
+fn an_old_message_refuses_the_whole_batch() {
+    let (_temporary, store, core, _) = fixture();
+    let days_later: u32 = 100 + 4 * 86_400;
+    let targets = [
+        own_message_sent_at(&core, "peer", 11, days_later),
+        own_message(&core, "peer", 12),
+    ];
+    let error = core
+        .admit_message_recalls("one", &targets, "key", i64::from(days_later) + 10)
+        .unwrap_err();
+    assert!(codes::RECALL_WINDOW_EXPIRED.is(&error));
+    assert_eq!(store.pending_message_recalls("one").unwrap(), 0);
+    let (_, created) = core
+        .admit_message_recalls("one", &targets[..1], "key", i64::from(days_later) + 10)
+        .unwrap();
+    assert_eq!(created.len(), 1);
 }
 
 #[test]
@@ -156,15 +181,19 @@ fn a_refused_batch_leaves_its_key_free_when_a_message_has_a_recall_already() {
     let second = own_message(&core, "peer", 12);
     let elsewhere = own_message(&core, "other", 13);
     let (prior, _) = core
-        .admit_message_recall("one", &first.message_id, "11", "single")
+        .admit_message_recall("one", &first.message_id, "11", "single", NOW)
         .unwrap();
-    let refused = core.admit_message_recalls("one", &[first.clone(), elsewhere], "key");
+    let refused = core.admit_message_recalls("one", &[first.clone(), elsewhere], "key", NOW);
     assert!(codes::RECALL_BATCH_MIXED_CHATS.is(&refused.unwrap_err()));
     let both = [first, second];
-    let (admitted, created) = core.admit_message_recalls("one", &both, "key").unwrap();
+    let (admitted, created) = core
+        .admit_message_recalls("one", &both, "key", NOW)
+        .unwrap();
     assert_eq!(admitted[0].id, prior.id);
     assert_eq!(created, [admitted[1].id.clone()]);
-    let (again, created) = core.admit_message_recalls("one", &both, "key").unwrap();
+    let (again, created) = core
+        .admit_message_recalls("one", &both, "key", NOW)
+        .unwrap();
     assert_eq!(again[0].id, prior.id);
     assert!(created.is_empty());
 }
@@ -174,7 +203,7 @@ fn a_logout_before_submission_sends_no_part_of_the_batch() {
     let (_temporary, store, core, _) = fixture();
     let targets: Vec<_> = (11..13).map(|id| own_message(&core, "peer", id)).collect();
     let (_, created) = core
-        .admit_message_recalls("one", &targets, "batch")
+        .admit_message_recalls("one", &targets, "batch", NOW)
         .unwrap();
     let mut ready = Vec::new();
     let mut expected = Vec::new();
@@ -199,7 +228,7 @@ fn a_message_recalled_meanwhile_is_left_out_of_the_request() {
     let (_temporary, _store, core, _) = fixture();
     let targets: Vec<_> = (11..13).map(|id| own_message(&core, "peer", id)).collect();
     let (_, created) = core
-        .admit_message_recalls("one", &targets, "batch")
+        .admit_message_recalls("one", &targets, "batch", NOW)
         .unwrap();
     core.apply_confirmed_recall("one", "peer", "11", None, "sync", "synthetic")
         .unwrap();

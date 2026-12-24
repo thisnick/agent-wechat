@@ -179,3 +179,19 @@ test("facade forwards notification PUT bodies and stable mutation keys", async (
   assert.equal(result.status, 202);
   assert.deepEqual(await result.json(), { id: "operation" });
 });
+
+test("one facade restricts requests to its enabled daemon account paths", async (t) => {
+  const upstream = await server(t, (req, res) => {
+    res.end(req.url);
+  });
+  const handler = createNativeFacade(config, { endpoint: upstream, token: "fixture", accounts: [config, { ...config, accountId: "b" }] });
+  const gateway = await server(t, async (req, res) => {
+    await handler(req, res);
+  });
+  for (const id of ["a", "b", "c"]) {
+    const path = `/v1/accounts/${id}/threads`;
+    const response = await fetch(gateway + facadePrefix(config) + path);
+    assert.equal(response.status, id === "c" ? 403 : 200);
+    if (response.ok) assert.equal(await response.text(), path);
+  }
+});

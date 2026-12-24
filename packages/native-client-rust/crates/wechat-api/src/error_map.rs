@@ -338,6 +338,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("transfer_target_unavailable", StatusCode::CONFLICT),
     // Inspecting or opening a red packet: WeChat not answering the cover or
     // detail query, or a message that isn't an eligible ordinary red packet.
+    ("recall_window_expired", StatusCode::CONFLICT),
     ("red_packet_status_unavailable", StatusCode::BAD_GATEWAY),
     ("red_packet_target_unavailable", StatusCode::CONFLICT),
 ];

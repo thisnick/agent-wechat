@@ -98,7 +98,8 @@ export class MessageRecall {
     } catch (error) {
       this.publish({
         error:
-          error instanceof NativeApiError && ["recall_target_changed", "recall_target_unavailable", "recall_identity_mismatch"].includes(error.code)
+          error instanceof NativeApiError &&
+          ["recall_target_changed", "recall_target_unavailable", "recall_window_expired", "recall_identity_mismatch"].includes(error.code)
             ? t("messageRecall.messageCanTRecalled")
             : readableError(error),
         uncertain: !(error instanceof NativeApiError && error.status < 500),

@@ -7,7 +7,7 @@ import { delimiter, dirname, isAbsolute, join, toNamespacedPath } from "node:pat
 import { createConnection } from "node:net";
 import { NativeWeChatClient, validateNativeBaseUrl } from "@agent-wechat/shared";
 import type { WeChatNativeConfig } from "./types.js";
-import { nativeConfigurationKey, resolveNativeToken } from "./native-secrets.ts";
+import { nativeConnectionKey, resolveNativeToken } from "./native-secrets.ts";
 const exec = promisify(execFile);
 export type NativeHost = { client: NativeWeChatClient; forward: (path: string, init: RequestInit) => Promise<Response>; stop: () => Promise<void> };
 function host(client: NativeWeChatClient, token: string, stop: NativeHost["stop"]): NativeHost {
@@ -275,7 +275,7 @@ export async function startNativeHost(config: WeChatNativeConfig): Promise<Nativ
 }
 let active: { key: string; value: Promise<NativeHost> } | undefined;
 export function ensureNativeHost(config: WeChatNativeConfig): Promise<NativeHost> {
-  const key = nativeConfigurationKey(config);
+  const key = nativeConnectionKey(config);
   if (active && active.key !== key) throw new Error("Native service configuration changed; stop the owned generation before restart");
   if (!active) {
     const value = startNativeHost(config).catch((error) => {

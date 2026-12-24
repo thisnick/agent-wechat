@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { NativeApiError } from "@agent-wechat/shared";
 import { MessageRecall, canRecall } from "../src/message-recall.ts";
 const message = {
   id: "opaque",
@@ -60,6 +61,21 @@ test("recall uses one admission key, keeps exact IDs and double clicks submit on
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].slice(0, 3), ["a", "opaque", message.serverId]);
   assert.equal(model.snapshot().operation.state, "succeeded");
+});
+test("a message past its recall time says it can't be recalled and is not uncertain", async (t) => {
+  const model = new MessageRecall(
+    {
+      recallMessage: async () => {
+        throw new NativeApiError(409, "recall_window_expired", false);
+      },
+    },
+    message,
+    storage(),
+  );
+  t.after(() => model.close());
+  await model.recall();
+  assert.equal(model.snapshot().uncertain, false);
+  assert.match(model.snapshot().error, /can’t be recalled/);
 });
 test("lost recall admission reuses its key on deliberate recovery", async (t) => {
   const calls = [],

@@ -400,7 +400,7 @@ async fn sent_pat_is_stored_from_the_reply_and_its_echo_is_dropped() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn own_pat_recall_is_refused_after_120_seconds() {
-    let (_temporary, _store, core, _upstream) = sending_fixture();
+    let (_temporary, store, core, _upstream) = sending_fixture();
     let own = sysmsg(OWN, "peer", "peer", "I tickled ${peer}");
     core.apply_sync_command(
         "one",
@@ -411,12 +411,12 @@ async fn own_pat_recall_is_refused_after_120_seconds() {
     .unwrap();
     let [row] = pat_rows(&core, "peer").try_into().unwrap();
     let id = crate::message_id(&row.id).unwrap();
-    let operation = core
+    let error = core
         .recall_message("one", &id, "650", "late-recall")
         .await
-        .unwrap();
-    assert_eq!(operation.state, "failed");
-    assert_eq!(operation.result["status"], "not_eligible");
+        .unwrap_err();
+    assert!(codes::RECALL_WINDOW_EXPIRED.is(&error));
+    assert_eq!(store.pending_message_recalls("one").unwrap(), 0);
     assert_eq!(pat_rows(&core, "peer").len(), 1);
 }
 
