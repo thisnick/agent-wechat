@@ -136,6 +136,14 @@ fn only_a_send_that_has_not_started_takes_the_new_time() {
     assert!(progress.starts_with("filehelper_456_"), "{progress}");
     assert_eq!(plan.client_id, format!("{progress}_xwechat_1"));
 
+    // An item of a set expires 14 days after its message time.
+    let set = wechat_protocol::media_send::MediaGroup::new(uuid::Uuid::new_v4(), 2).unwrap();
+    let mut item = tests::file_plan();
+    item.media_group = Some(set.with_media_expire_at(1));
+    assert!(item.start_at(456, 1).unwrap());
+    let expires = item.media_group.unwrap().media_expire_at();
+    assert_eq!(expires, Some(456 + 14 * 86_400));
+
     // Keys and encoded notes don't contain the time; a submitted note does.
     let mut voice = tests::file_plan();
     voice.voice.push(VoicePart {

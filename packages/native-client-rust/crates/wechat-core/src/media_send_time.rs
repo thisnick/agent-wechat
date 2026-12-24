@@ -21,14 +21,19 @@ impl SendPlan {
             && self.reuse_completed_upload.is_none()
     }
 
-    /// Take `now` as the message time unless the send has started. The upload
-    /// IDs of a large file contain the time, so they are made again. Returns
-    /// whether the plan changed.
+    /// Take `now` as the message time unless the send has started. The expiry
+    /// of an item of a set moves with it, and the upload IDs of a large file,
+    /// which contain the time, are made again. Returns whether the plan changed.
     pub(super) fn start_at(&mut self, now: u32, source_len: usize) -> Result<bool> {
         if self.created_at == now || !self.not_started() {
             return Ok(false);
         }
         self.created_at = now;
+        self.media_group = self.media_group.map(|group| {
+            let expires = now.saturating_add(batch::SET_EXPIRY_SECONDS);
+            let expiry = group.media_expire_at().map_or(0, |_| expires);
+            group.with_media_expire_at(expiry)
+        });
         self.file_upload_progress_id = None;
         initialize_file_upload_ids(self, source_len)?;
         Ok(true)

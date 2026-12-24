@@ -4,7 +4,7 @@
 //! `__batch:{job}:{index}`, one at a time: an item starts only after the previous item's job has
 //! ended, as the official client waits for each upload's reply. A failed item does not stop the
 //! batch. Items of a set all carry the batch's [`MediaGroup`] in their sealed plan, each with its
-//! own expiry 14 days after its job is created.
+//! own expiry 14 days after its message time.
 //!
 //! The batch job never talks to WeChat itself, so it runs outside the account's one-at-a-time
 //! media slot that its items need. It resumes after a restart: an item whose job exists is waited
@@ -22,7 +22,7 @@ use wechat_protocol::media_send::{MediaGroup, MediaQuote};
 const ITEMS: std::ops::RangeInclusive<usize> = 2..=99;
 /// The official client marks every item of a set to expire 14 days after it is sent, its default
 /// for both images and videos.
-const SET_EXPIRY_SECONDS: u32 = 14 * 86_400;
+pub(super) const SET_EXPIRY_SECONDS: u32 = 14 * 86_400;
 /// How long an ending batch waits in all for the messages of its accepted items to reach the
 /// profile, as a forward waits for its media. The last item's message usually arrives just after
 /// its job ends.
@@ -571,7 +571,7 @@ impl Core {
 
     /// The send job of item `index`: the existing one, queued again when it failed or was
     /// cancelled and can be retried, or a new one. A new item of a set expires 14 days after its
-    /// job is created, the time its message carries; a retried job keeps both.
+    /// job is created, the time its message carries. Both are renewed when the send starts.
     fn start_batch_item(
         self: &Arc<Self>,
         account: &str,
