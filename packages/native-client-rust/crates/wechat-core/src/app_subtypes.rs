@@ -25,3 +25,7 @@ pub const FILE_UPLOAD_NOTICE: i32 = 74;
 pub const FILE_VARIANT: i32 = 130;
 /// The other upload-notice form (49/131). No sample of it has been seen on this platform.
 pub const FILE_UPLOAD_NOTICE_VARIANT: i32 = 131;
+/// A money transfer (49/2000).
+pub const TRANSFER: i32 = 2000;
+/// A red packet (49/2001).
+pub const RED_PACKET: i32 = 2001;

@@ -68,6 +68,13 @@ impl From<anyhow::Error> for ApiError {
             return Self::article_unavailable(*unavailable);
         }
         let (status, code) = classify(&error);
+        if code == wechat_error::codes::RECALL_WINDOW_EXPIRED.as_str() {
+            return Self {
+                reason: wechat_core::RecallExpired::find(&error)
+                    .map(|expired| expired.limit().as_str()),
+                ..Self::new(status, code)
+            };
+        }
         if code == wechat_error::codes::ARTICLE_UNAVAILABLE.as_str() {
             if let Some(unavailable) = wechat_core::ArticleUnavailable::find(&error) {
                 return Self::article_unavailable(unavailable);
@@ -349,6 +356,8 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("push_session_superseded", StatusCode::SERVICE_UNAVAILABLE),
     ("service_stopping", StatusCode::SERVICE_UNAVAILABLE),
     ("session_superseded", StatusCode::SERVICE_UNAVAILABLE),
+    // Recalling a message past its time limit: nothing was stored or sent.
+    ("recall_window_expired", StatusCode::CONFLICT),
     // Accepting or refusing a transfer: WeChat not answering the status check
     // (nothing was sent), or a message that isn't a pending transfer this
     // account received.
@@ -767,6 +776,17 @@ mod tests {
                 "{code}"
             );
         }
+    }
+
+    #[test]
+    fn a_late_recall_names_its_limit() {
+        use wechat_core::{RecallExpired, RecallLimit};
+        let error = ApiError::from(anyhow::Error::new(RecallExpired::new(
+            RecallLimit::ThreeHours,
+        )));
+        assert_eq!(error.status, StatusCode::CONFLICT);
+        assert_eq!(error.code, "recall_window_expired");
+        assert_eq!(error.reason, Some("within_3_hours"));
     }
 
     #[tokio::test]
