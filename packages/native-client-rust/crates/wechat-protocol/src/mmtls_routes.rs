@@ -14,15 +14,14 @@ impl std::fmt::Display for UnsupportedNativeRoute {
 impl std::error::Error for UnsupportedNativeRoute {}
 /// Routes outside `/cgi-bin/micromsg-bin/` or with other characters, allowed
 /// only by exact match: the call app-auth route, the WeChat Pay red packet
-/// routes under `/cgi-bin/mmpay-bin/`, and the translation routes under
-/// `/cgi-bin/spr-bin/`.
+/// routes (receive, open and detail) under `/cgi-bin/mmpay-bin/`, and language
+/// detection under `/cgi-bin/spr-bin/`.
 const EXACT_SHORT_ROUTES: &[&str] = &[
     "/cgi-bin/micromsg-bin/mm_ilink_cloud_app_auth",
     "/cgi-bin/mmpay-bin/receivewxhb",
     "/cgi-bin/mmpay-bin/openwxhb",
     "/cgi-bin/mmpay-bin/qrydetailwxhb",
     "/cgi-bin/spr-bin/textlangdetect",
-    "/cgi-bin/spr-bin/webtranslationh5",
 ];
 pub(crate) fn validate_short_route(path: &str) -> Result<()> {
     let ordinary = path.starts_with("/cgi-bin/micromsg-bin/")
@@ -90,24 +89,19 @@ mod tests {
         }
     }
     #[test]
-    fn translation_routes_are_allowed_only_exactly() {
-        for path in [
-            "/cgi-bin/spr-bin/textlangdetect",
-            "/cgi-bin/spr-bin/webtranslationh5",
-        ] {
-            assert!(validate_short_route(path).is_ok());
-            for suffix in ["2", "/", "/extra", "?x=1", "#x", "\0"] {
-                assert!(validate_short_route(&format!("{path}{suffix}"))
-                    .unwrap_err()
-                    .is::<UnsupportedNativeRoute>());
-            }
-        }
-        for bad in [
-            "/cgi-bin/spr-bin/",
-            "/cgi-bin/spr-bin/other",
-            "/cgi-bin/spr-bin/../x",
-        ] {
-            assert!(validate_short_route(bad)
+    fn language_detection_is_the_only_route_of_its_folder() {
+        let path = "/cgi-bin/spr-bin/textlangdetect";
+        assert!(validate_short_route(path).is_ok());
+        let mut bad: Vec<String> = ["2", "/", "/extra", "?x=1", "#x", "\0"]
+            .iter()
+            .map(|suffix| format!("{path}{suffix}"))
+            .collect();
+        bad.extend(
+            ["", "other", "webtranslationh5", "../x"]
+                .map(|name| format!("/cgi-bin/spr-bin/{name}")),
+        );
+        for path in bad {
+            assert!(validate_short_route(&path)
                 .unwrap_err()
                 .is::<UnsupportedNativeRoute>());
         }

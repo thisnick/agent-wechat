@@ -24,107 +24,110 @@ fn synthetic_state() -> AccountState {
     }
 }
 
-#[test]
-fn get_trans_text_encodes_and_decodes_roundtrip() {
-    let state = synthetic_state();
-    let req = encode_get_trans_text(
-        &state,
-        &[TranslateTextInput {
-            client_msg_id: 42,
-            text: "Hello",
-            chat_room_id: Some("123@chatroom"),
-            scene: 1,
-        }],
-        "zh_CN",
-    )
-    .unwrap();
-    let rf = p::decode(&req).unwrap();
-    assert_eq!(opt_str(&rf, 4).as_deref(), Some("zh_CN"));
-    let org = p::decode(p::data(&rf, 3).unwrap()).unwrap();
-    assert_eq!(opt_u32(&org, 4), Some(1));
-    assert!(p::optional(&org, 5).unwrap().is_none());
+/// The request after its base request (field 1), whose bytes other tests cover.
+fn after_base(request: &[u8]) -> &[u8] {
+    assert_eq!(request[0], 0x0a);
+    let (mut len, mut at, mut shift) = (0usize, 1usize, 0);
+    loop {
+        let byte = request[at];
+        len |= usize::from(byte & 0x7f) << shift;
+        (at, shift) = (at + 1, shift + 7);
+        if byte & 0x80 == 0 {
+            return &request[at + len..];
+        }
+    }
+}
 
-    let base_ok = p::message(&[p::int32(1, 0)]).unwrap();
-    let item = p::message(&[
-        p::uint(1, 42),
-        p::bytes(2, "你好".as_bytes()),
-        p::int32(3, 0),
-        p::bytes(4, "WeChat Translate".as_bytes()),
-        p::int32(6, 1),
-    ])
-    .unwrap();
-    let resp = p::message(&[
-        p::bytes(1, &base_ok),
-        p::uint(2, 1),
-        p::bytes(3, &item),
-        p::bytes(4, b"zh_CN"),
-    ])
-    .unwrap();
-    let decoded = decode_get_trans_text(&resp, "en").unwrap();
-    assert_eq!(decoded.len(), 1);
-    assert_eq!(decoded[0].translated_text, "你好");
+fn text(text: &str, room: Option<&str>) -> TranslateTextInput {
+    TranslateTextInput {
+        client_msg_id: 1,
+        text: text.into(),
+        chat_room_id: room.map(str::to_owned),
+    }
+}
+
+// The expected bytes below are written out by hand from the field layout: tag, length, value.
+#[test]
+fn a_translation_request_has_the_texts_and_the_target() {
+    let state = synthetic_state();
+    let request = encode_get_trans_text(&state, &[text("Hi", None)], "zh_CN").unwrap();
     assert_eq!(
-        decoded[0].brand_wording.as_deref(),
-        Some("WeChat Translate")
+        after_base(&request),
+        b"\x10\x01\x1a\x08\x08\x01\x12\x02Hi\x20\x00\x22\x05zh_CN"
     );
-    assert!(decoded[0].can_re_trans);
+    let request = encode_get_trans_text(&state, &[text("Hi", Some("r"))], " en ").unwrap();
+    assert_eq!(
+        after_base(&request),
+        b"\x10\x01\x1a\x0b\x08\x01\x12\x02Hi\x1a\x01r\x20\x00\x22\x02en"
+    );
+    for (items, target) in [
+        (vec![], "en"),
+        (vec![text(" ", None)], "en"),
+        (
+            vec![text(&"x".repeat(MAX_TRANSLATE_TEXT_BYTES + 1), None)],
+            "en",
+        ),
+        (vec![text("Hi", None)], ""),
+        (vec![text("Hi", None)], "a-language-name-too-long"),
+    ] {
+        assert!(encode_get_trans_text(&state, &items, target).is_err());
+    }
+}
+
+// Replies below have the shape the service returned on 2026-12-23, with synthetic text.
+#[test]
+fn a_translation_reply_keeps_the_source_language_and_the_credit() {
+    let mut reply = b"\x0a\x04\x08\x00\x12\x00\x10\x01\x1a\x32".to_vec();
+    reply.extend(b"\x08\x01\x12\x06\xe4\xbd\xa0\xe5\xa5\xbd\x18\x00\x22\x14Translated by Weixin");
+    reply.extend(b"\x2a\x08\x08\x04\x12\x04\x08\x05\x10\x03\x30\x01\x42\x02en");
+    reply.extend(b"\x22\x05zh_CN");
+    assert_eq!(
+        decode_get_trans_text(&reply).unwrap(),
+        TranslateReply {
+            items: vec![TranslatedText {
+                client_msg_id: 1,
+                text: "你好".into(),
+                ret: 0,
+                credit: Some("Translated by Weixin".into()),
+                source_lang: Some("en".into()),
+            }],
+            target_lang: Some("zh_CN".into()),
+        }
+    );
 }
 
 #[test]
-fn text_lang_detect_and_web_translate_h5_roundtrip() {
-    let state = synthetic_state();
-    let detect_req = encode_text_lang_detect(&state, "Bonjour").unwrap();
-    let df = p::decode(&detect_req).unwrap();
-    assert_eq!(opt_str(&df, 2).as_deref(), Some("Bonjour"));
-    assert_eq!(opt_u32(&df, 3), Some(1));
-    assert_eq!(opt_u32(&df, 5), Some(1));
+fn a_text_the_service_did_not_translate_keeps_its_result() {
+    let reply = b"\x0a\x04\x08\x00\x12\x00\x10\x01\x1a\x0d\x08\x01\x18\xfb\xff\xff\xff\xff\xff\xff\xff\xff\x01";
+    let reply = decode_get_trans_text(reply).unwrap();
+    assert_eq!(reply.items[0].ret, -5);
+    assert_eq!(reply.items[0].text, "");
+    assert_eq!(reply.target_lang, None);
+}
 
-    let base_ok = p::message(&[p::int32(1, 0)]).unwrap();
-    let detect_resp = p::message(&[p::bytes(1, &base_ok), p::bytes(3, b"fr")]).unwrap();
-    assert_eq!(
-        decode_text_lang_detect(&detect_resp)
-            .unwrap()
-            .detected_lang
-            .as_deref(),
-        Some("fr")
-    );
+#[test]
+fn language_detection_names_the_most_likely_language() {
+    let request = encode_text_lang_detect(&synthetic_state(), "Hi").unwrap();
+    assert_eq!(after_base(&request), b"\x12\x02Hi\x18\x01\x28\x01");
+    let mut reply = b"\x0a\x06\x08\x00\x12\x02\x0a\x00".to_vec();
+    reply.extend(b"\x12\x0f\x0a\x02en\x10\x64\x19\x00\x00\x00\x00\x00\x00\x59\x40");
+    reply.extend(b"\x12\x0f\x0a\x02es\x10\x00\x19\x00\x00\x00\x00\x00\x00\x00\x00");
+    reply.extend(b"\x1a\x02en\x20\x01\x28\x39\x30\x00");
+    let reply = decode_text_lang_detect(&reply).unwrap();
+    assert_eq!(reply.detected_lang.as_deref(), Some("en"));
+    assert!(encode_text_lang_detect(&synthetic_state(), "  ").is_err());
+}
 
-    let h5_req = encode_web_translate_h5(
-        &state,
-        "https://example.test/article",
-        &["Hello".into(), "World".into()],
-        "",
-        "zh_CN",
-    )
-    .unwrap();
-    let hf = p::decode(&h5_req).unwrap();
-    assert_eq!(opt_u32(&hf, 2), Some(2));
-    assert_eq!(opt_str(&hf, 4).as_deref(), Some("auto"));
-    assert_eq!(opt_str(&hf, 5).as_deref(), Some("zh_CN"));
-    assert_eq!(
-        opt_str(&hf, 7).as_deref(),
-        Some("https://example.test/article")
-    );
-
-    let h5_resp = p::message(&[
-        p::bytes(1, &base_ok),
-        p::bytes(3, "你好".as_bytes()),
-        p::bytes(3, "世界".as_bytes()),
-        p::int32(4, 0),
-        p::bytes(5, b"WeChat"),
-        p::bytes(6, b"zh_CN"),
-    ])
-    .unwrap();
-    let decoded = decode_web_translate_h5(&h5_resp).unwrap();
-    assert_eq!(decoded.targets, vec!["你好", "世界"]);
-    assert_eq!(decoded.to_lang.as_deref(), Some("zh_CN"));
-
-    let rejected = p::message(&[p::bytes(1, &p::message(&[p::int32(1, -44)]).unwrap())]).unwrap();
-    let err = decode_web_translate_h5(&rejected).unwrap_err();
-    assert_eq!(
-        ServiceRejected::find(&err).unwrap().service,
-        Service::Translation
-    );
-    assert!(encode_text_lang_detect(&state, "   ").is_err());
-    assert!(encode_web_translate_h5(&state, "", &[], "auto", "en").is_err());
+#[test]
+fn a_refusal_keeps_the_service_code() {
+    let reply = b"\x0a\x0d\x08\xfe\xff\xff\xff\xff\xff\xff\xff\xff\x01\x12\x00";
+    let errors = [
+        decode_get_trans_text(reply).unwrap_err(),
+        decode_text_lang_detect(reply).unwrap_err(),
+    ];
+    for error in errors {
+        let rejected = ServiceRejected::find(&error).unwrap();
+        assert_eq!(rejected.service, Service::Translation);
+        assert_eq!(rejected.code, -2);
+    }
 }

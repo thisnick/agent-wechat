@@ -339,6 +339,12 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // detail query, or a message that isn't an eligible ordinary red packet.
     ("red_packet_status_unavailable", StatusCode::BAD_GATEWAY),
     ("red_packet_target_unavailable", StatusCode::CONFLICT),
+    // Message translation: a bad language name, a message without text to
+    // translate or with too much, or WeChat didn't translate it.
+    ("invalid_translation_language", StatusCode::BAD_REQUEST),
+    ("translation_text_required", StatusCode::BAD_REQUEST),
+    ("translation_text_too_long", StatusCode::BAD_REQUEST),
+    ("translation_failed", StatusCode::BAD_GATEWAY),
 ];
 
 /// Any cause in the chain is exactly this code. Remote message metadata

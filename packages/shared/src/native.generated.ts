@@ -4516,6 +4516,33 @@ retcode?: number,
  * WeChat's refusal message, in the account's language, when present.
  */
 errorMessage?: string, };
+export type MessageTranslationRequest = {
+/**
+ * Language to translate to, as WeChat names it, such as `en`, `zh_CN` or `ja`.
+ */
+to: string, };
+export type MessageTranslation = {
+/**
+ * ID of the message.
+ */
+messageId: string,
+/**
+ * The translated text. The message's own text when it already is in the wanted language.
+ */
+text: string,
+/**
+ * Language WeChat found the message to be in, or null when it didn't say.
+ */
+sourceLanguage: string | null,
+/**
+ * Language of `text`.
+ */
+targetLanguage: string,
+/**
+ * WeChat's credit for the translation, such as "Translated by Weixin". Show it with the
+ * text. Null when nothing was translated.
+ */
+credit: string | null, };
 export type NativeTransferQuery = {
 /**
  * Only transfers this account sent, or only those sent to it.

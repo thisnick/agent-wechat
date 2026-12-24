@@ -72,7 +72,7 @@ pub enum Service {
     UploadAvatar,
     /// Logged-in account's personal QR code (`getqrcode`).
     OwnQrCode,
-    /// Message translation and language detection (`gettranstext`, `textlangdetect`, `webtranslationh5`).
+    /// Message translation and language detection (`gettranstext`, `textlangdetect`).
     Translation,
 }
 

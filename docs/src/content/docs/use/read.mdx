@@ -139,6 +139,34 @@ The daemon opens the page the way WeChat does, signed in as your account, and re
 - **In the app, pictures load directly over HTTPS from WeChat's image hosts (`mmbiz.qpic.cn`, `mmbiz.qlogo.cn`)**, without sending a referrer. Pictures on other hosts in the desktop app, or any picture that doesn't load, are shown as links to open in your browser.
 </Aside>
 
+## Translate a message
+
+WeChat can translate a text message, or the reply text of a quote, into another language.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages translate MESSAGE_ID --to en
+```
+
+The command prints the translation, then WeChat's credit on standard error.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"to":"en"}' "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/translate"
+```
+
+The response has the `text`, its `targetLanguage`, the `sourceLanguage` WeChat found, and WeChat's `credit`. The token needs `read` scope.
+
+</TabItem>
+</Tabs>
+
+Name the language as WeChat does, such as `en`, `zh_CN` or `ja`. Show the credit, such as "Translated by Weixin", with the text. A message that is already in that language comes back unchanged and without a credit. The message's text goes to WeChat for this, and the translation isn't saved, so asking again translates it again.
+
 ## Pin chats
 
 <Tabs syncKey="client">

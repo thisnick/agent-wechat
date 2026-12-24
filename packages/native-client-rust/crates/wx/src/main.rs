@@ -55,6 +55,7 @@ mod service;
 mod settings;
 mod stickers_cli;
 mod transfer_commands;
+mod translate_cli;
 mod wait;
 use messages_send_args::MessageSendArgs;
 use outcome::{failure, set_exit};
@@ -878,10 +879,9 @@ enum MessageCommand {
         id: Option<String>,
     },
     /// Print the Official Account article a message links to, as Markdown. The daemon fetches the page with the account's web session; only mp.weixin.qq.com links are read.
-    Article {
-        /// Message ID from wx messages list (the id field).
-        id: String,
-    },
+    Article(article_cli::MessageArticleArgs),
+    /// Translate a text message with WeChat's own translation.
+    Translate(translate_cli::TranslateArgs),
     /// Send text, a URL share, a music card, a contact card, an image, a file, a video, a voice note, a Group Note entry or a pat.
     Send(Box<MessageSendArgs>),
     /// Forward one or more stored messages to a chat, individually or combined into a chat-history record.

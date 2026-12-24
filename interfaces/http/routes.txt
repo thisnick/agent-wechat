@@ -147,6 +147,8 @@ request MessageForwardRequest.mode | string, required, values separate|combine |
 request MessageForwardRequest.note | string, nullable | Optional trailing comment message sent after the forwarded message(s).
 request MessageForwardRequest.sourceThreadId | string, nullable | Optional source chat ID guard. When provided, every referenced message must belong to this thread.
 request MessageForwardRequest.title | string, nullable | Optional chat-history title override for `combine` mode. Rejected when `mode` is `separate`.
+request MessageTranslationRequest | object, rejects unknown fields | The language to translate a message to.
+request MessageTranslationRequest.to | string, required | Language to translate to, as WeChat names it, such as `en`, `zh_CN` or `ja`.
 request MomentCommentBody | object, rejects unknown fields | A comment to post on a Moments post.
 request MomentCommentBody.replyTo | string, nullable | Reply to this comment of the post, by the ID the post's comments give it. Replying to the comment of someone who is not a friend is refused.
 request MomentCommentBody.text | string, required | Comment text.
@@ -933,6 +935,12 @@ response MessageDownloadPreview.summary.includedItems | integer, required, min 0
 response MessageDownloadPreview.summary.skippedItems | integer, required, min 0, format uint32 | Number of items skipped because they are expired, unsupported, or uncached under `cachedOnly`.
 response MessageDownloadPreview.summary.totalItems | integer, required, min 0, format uint32 | Total selected messages inspected.
 response MessageDownloadPreview.summary.unknownSizeCount | integer, required, min 0, format uint32 | Number of included items whose size is unknown until retrieved.
+response MessageTranslation | object | A message's text in another language.
+response MessageTranslation.credit | string, required, nullable | WeChat's credit for the translation, such as "Translated by Weixin". Show it with the text. Null when nothing was translated.
+response MessageTranslation.messageId | string, required | ID of the message.
+response MessageTranslation.sourceLanguage | string, required, nullable | Language WeChat found the message to be in, or null when it didn't say.
+response MessageTranslation.targetLanguage | string, required | Language of `text`.
+response MessageTranslation.text | string, required | The translated text. The message's own text when it already is in the wanted language.
 response Moment | object | A Moments post.
 response Moment.author | string, required | Author's WeChat ID.
 response Moment.authorName | string, required, nullable | Author's display name as stored with the post, when known.
@@ -3241,6 +3249,7 @@ route POST /v1/accounts/{a}/messages/{id}/recall | scope send, idempotency key r
 route POST /v1/accounts/{a}/messages/{id}/red-packet/open | scope admin, response RedPacketOpenResult, sdk response RedPacketOpenResult | Open an eligible ordinary red packet. The daemon inspects it first (`receivewxhb`), sends `openwxhb` at most once when openable, updates the official profile's red-packet status, and reports how it ended.
 route POST /v1/accounts/{a}/messages/{id}/transfer/accept | scope admin, response TransferActionResult, sdk response TransferActionResult | Accept the transfer in a message you received. It moves money. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.
 route POST /v1/accounts/{a}/messages/{id}/transfer/refuse | scope admin, response TransferActionResult, sdk response TransferActionResult | Send back the transfer in a message you received. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.
+route POST /v1/accounts/{a}/messages/{id}/translate | scope read, request MessageTranslationRequest, response MessageTranslation, sdk request MessageTranslationRequest, sdk response MessageTranslation | Translate a text message, or the reply text of a quote, with WeChat's own translation. The text is sent to WeChat, and the translation isn't stored.
 route POST /v1/accounts/{a}/moment-notices/read | scope read-state, response MomentNoticesRead, sdk response MomentNoticesRead | Mark stored Moments notices read in the profile and notify other devices when notices exist. Takes no idempotency key: repeating it leaves the same state.
 route POST /v1/accounts/{a}/moments | scope send, idempotency key optional, request MomentPostRequest, response MomentPostJob, status 202, sdk response MomentPostJob | Publish a post as a job; a post whose outcome is unknown is never sent again. The Idempotency-Key is optional: the same key and body return the same job, and each request without one starts a new post.
 route POST /v1/accounts/{a}/moments/read | scope read-state, request MomentFeedReadRequest (optional), response MomentFeedRead, sdk request MomentFeedReadRequest, sdk response MomentFeedRead | Mark the stored Moments feed indicator read locally in the profile. Takes no idempotency key: repeating it leaves the same state.

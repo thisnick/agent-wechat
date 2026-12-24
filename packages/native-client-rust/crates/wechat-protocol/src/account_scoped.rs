@@ -477,6 +477,12 @@ impl AsyncAccountRequest {
             request: &crate::red_packets::RedPacketDetailRequest
         ) -> crate::red_packets::RedPacketDetailReply);
     scoped!(
+        /// Translate texts to another language.
+        translate_texts(items: &[crate::msg_translate::TranslateTextInput], target_lang: &str) -> crate::msg_translate::TranslateReply);
+    scoped!(
+        /// Detect the language of a text.
+        detect_text_language(text: &str) -> crate::msg_translate::TextLangDetectReply);
+    scoped!(
         /// Sync per-contact typing tickets (`bypinfosynctypingcontactticket`, CGI 17849).
         sync_typing_tickets(synckey: u64, scene: u32) -> crate::typing::TypingTicketSyncReply);
     scoped!(

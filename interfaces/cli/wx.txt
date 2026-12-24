@@ -829,6 +829,9 @@ wx messages transfer accept | - | Accept the transfer in a message you received.
 wx messages transfer accept <ID> | position 1, required | Message ID of the transfer, from wx messages list --json or wx transfers list (the id field)
 wx messages transfer refuse | - | Send back the transfer in a message you received. The daemon checks the transfer is still pending, sends the action once, then checks again
 wx messages transfer refuse <ID> | position 1, required | Message ID of the transfer, from wx messages list --json or wx transfers list (the id field)
+wx messages translate | - | Translate a text message with WeChat's own translation
+wx messages translate --to | required, takes <LANG> | Language to translate to, such as en, zh_CN or ja
+wx messages translate <ID> | position 1, required | Message ID of a text message or a quoted reply, from wx messages list (the id field)
 wx messages voice | - | Inspect, cancel or retry outgoing voice jobs
 wx messages voice cancel | - | Ask a media job to stop
 wx messages voice cancel <ID> | position 1, required | Job ID, starting with job_, printed by a file, image, video or voice send, a download or a sticker command

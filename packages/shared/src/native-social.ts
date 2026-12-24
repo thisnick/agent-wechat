@@ -19,6 +19,7 @@ import type {
   MomentsStatus,
   NativeContactLabelList,
   NativeOperation,
+  MessageTranslation,
   RedPacketOpenResult,
   RedPacketQuery,
   RedPacketView,
@@ -207,6 +208,19 @@ export class NativeSocialMethods extends NativeImageMethods {
     // The daemon asks WeChat and fetches the page once per redirect, so this can outlast an ordinary request.
     const response = await this.response(path, { signal }, false, Math.max(this.timeoutMs, ARTICLE_TIMEOUT_MS));
     return JSON.parse(new TextDecoder().decode(await this.readBounded(response))) as MessageArticle;
+  }
+  /**
+   * Translate a text message, or the reply text of a quote, with WeChat's own translation. `to` is a
+   * language as WeChat names it, such as `en` or `zh_CN`. The translation is returned and not stored.
+   * Show its `credit` with the text. A message without text to translate fails with
+   * `translation_text_required`, and one WeChat didn't translate with `translation_failed`.
+   */
+  translateMessage(accountId: string, messageId: string, to: string, signal?: AbortSignal): Promise<MessageTranslation> {
+    return this.request(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/translate`, {
+      method: "POST",
+      body: JSON.stringify({ to }),
+      signal,
+    });
   }
   /**
    * Inspect an ordinary red packet's cover status (`receivewxhb`) or receipt details (`qrydetailwxhb`)

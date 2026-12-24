@@ -47,6 +47,8 @@ mod held_batches;
 mod incoming_groups;
 #[path = "logout.rs"]
 mod logout;
+#[path = "message_translations.rs"]
+mod message_translations;
 #[path = "metadata.rs"]
 pub(crate) mod metadata;
 #[path = "openim_contacts.rs"]
@@ -57,6 +59,7 @@ mod openim_projection;
 pub(crate) mod openim_sync;
 #[path = "outgoing_recall.rs"]
 mod outgoing_recall;
+pub use message_translations::{MessageTranslation, MessageTranslationRequest};
 #[path = "transfer_actions.rs"]
 mod transfer_actions;
 pub use wechat_protocol::GroupMutation;

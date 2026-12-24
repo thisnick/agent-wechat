@@ -5758,6 +5758,59 @@
           }
         ]
       },
+      "MessageTranslation": {
+        "description": "A message's text in another language.",
+        "properties": {
+          "credit": {
+            "description": "WeChat's credit for the translation, such as \"Translated by Weixin\". Show it with the\ntext. Null when nothing was translated.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "messageId": {
+            "description": "ID of the message.",
+            "type": "string"
+          },
+          "sourceLanguage": {
+            "description": "Language WeChat found the message to be in, or null when it didn't say.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "targetLanguage": {
+            "description": "Language of `text`.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The translated text. The message's own text when it already is in the wanted language.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "messageId",
+          "text",
+          "sourceLanguage",
+          "targetLanguage",
+          "credit"
+        ],
+        "type": "object"
+      },
+      "MessageTranslationRequest": {
+        "additionalProperties": false,
+        "description": "The language to translate a message to.",
+        "properties": {
+          "to": {
+            "description": "Language to translate to, as WeChat names it, such as `en`, `zh_CN` or `ja`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "type": "object"
+      },
       "Moment": {
         "description": "A Moments post.",
         "properties": {
@@ -20828,6 +20881,80 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/TransferActionResult"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/messages/{id}/translate": {
+      "post": {
+        "operationId": "translateMessage",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Message ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageTranslationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageTranslation"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Translate a text message, or the reply text of a quote, with WeChat's own translation. The text is sent to WeChat, and the translation isn't stored.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/MessageTranslationRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MessageTranslation"
           }
         ]
       }
