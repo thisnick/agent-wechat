@@ -5228,11 +5228,6 @@
         ],
         "type": "object"
       },
-      "MessageResultProvider": {
-        "const": "wechat",
-        "description": "Who made a text. Only WeChat's own results are saved in the official\nprofile, so a result read from there is WeChat's.",
-        "type": "string"
-      },
       "MessageSummary": {
         "description": "Structured read-only summary for a rich message type.",
         "oneOf": [
@@ -5767,8 +5762,8 @@
         "description": "The text of a voice note, saved with its message.",
         "properties": {
           "provider": {
-            "$ref": "#/components/schemas/MessageResultProvider",
-            "description": "Who made the transcript: `wechat` for WeChat's own transcription. Accept values you don't\nknow, because others may be added."
+            "description": "Who made the transcript: `wechat` for WeChat's own transcription. Accept values you don't\nknow, because others may be added.",
+            "type": "string"
           },
           "status": {
             "$ref": "#/components/schemas/TranscriptStatus",
