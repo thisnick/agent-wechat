@@ -1,7 +1,7 @@
 ---
 title: 消息发送与故障恢复
 description: 发送流程如何杜绝消息重复、needs_review 状态的含义，以及服务重启后哪些内容会保留。
-sourceHash: "d148fed54559"
+sourceHash: "2b82a6c8fffb"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -46,11 +46,11 @@ wx media-jobs get JOB_ID
 | 用旧的幂等键再次发送 | `409 idempotency_key_expired`。不会发出任何消息。请换用新的幂等键。 |
 | 通过 ID 查询已删除的发送（`GET /sends/{id}`、`wx media-jobs get` 或 `wx account-operations get`） | `410 operation_expired`。记录已经删除。 |
 
-`needs_review` 状态的发送会完整保留 7 天，或直到之后累积了 100 条更新的未决发送为止。之后它的状态仍为 `needs_review`，错误码变为 `review_expired`，但你仍可以通过幂等键查询到它。退出登录时仍在排队的发送从未发出：文字发送保持 `needs_review`，媒体发送变为 `cancelled`，两者的错误码都是 `logout_before_submission`，而不是 `review_expired`。使用新的幂等键重新发送前，请先查看聊天记录。
+`needs_review` 状态的发送会完整保留 7 天，或直到之后累积了 100 条更新的未决发送为止。被 WeChat 接受但尚未出现在聊天中的表情会始终保留 7 天，守护进程会在启动时以及每次登录后再次尝试将其添加到聊天中。之后它的状态仍为 `needs_review`，错误码变为 `review_expired`，但你仍可以通过幂等键查询到它。退出登录时仍在排队的发送从未发出：文字发送保持 `needs_review`，媒体发送变为 `cancelled`，两者的错误码都是 `logout_before_submission`，而不是 `review_expired`。使用新的幂等键重新发送前，请先查看聊天记录。
 
 ## 服务重启后的恢复机制 \{#after-a-restart}
 
-排队中的发送、下载、未完成的已读通知、事件日志以及登录状态都会在重启后保留。守护进程停止时正在处理中的任务，重启后会标记为 `needs_review`，而不会被重复执行，因为守护进程无法得知微信是否已经收到。
+排队中的发送、下载、已读通知、事件日志以及登录状态都会在重启后保留。守护进程停止时正在处理中的任务，重启后会标记为 `needs_review`，而不会被重复执行，因为守护进程无法得知微信是否已经收到。
 
 停止守护进程会保留已保存的登录状态。退出登录是另一项单独的操作。使用 `wx auth logout` 退出登录，或使用 `wx auth logout --local` 跳过向微信发出的请求。两者都会停止自动重连，直到你再次登录。退出选项参见[维护你的设置](/use/maintain/)。
 

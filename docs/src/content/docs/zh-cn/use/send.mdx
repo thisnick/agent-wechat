@@ -1,7 +1,7 @@
 ---
 title: 发送消息
 description: 发送文本、引用回复、@ 提醒和链接卡片，收款或退还转账，撤回你发出的消息，以及在朋友圈中发表、点赞或评论。
-sourceHash: "c8d871cd7713"
+sourceHash: "6949d347b3e3"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -229,6 +229,40 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 </TabItem>
 </Tabs>
 
+## 发送位置 \{#send-a-location}
+
+发送带有地点名称的位置标记。这是一个固定地点，而不是实时位置。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages send CHAT_ID --location 37.7955,-122.3937 --title "Ferry Building" \
+  --address "1 Ferry Building, San Francisco"
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: location-001" \
+  -d '{"kind": "location", "threadId": "CHAT_ID", "latitude": 37.7955, "longitude": -122.3937,
+       "name": "Ferry Building", "address": "1 Ferry Building, San Francisco"}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+令牌需要 `send` 权限范围。
+
+</TabItem>
+</Tabs>
+
+坐标为纬度在前、经度在后，单位为度。请使用 WGS-84 坐标，这是系统 GPS 和大多数工具所采用的坐标系。中国大陆的地图使用另一种坐标系 GCJ-02，因此大陆的 WGS-84 坐标会在发送前先进行转换，使位置标记落在同一地点。如果你是从微信、腾讯地图或高德地图复制的数字，请添加 `--coordinate-system gcj02`（`"coordinateSystem": "gcj02"`），以按原样发送。
+
+香港、澳门、台湾以及世界其他地区的地点会按你提供的坐标原样发送。距离大陆边界 1 或 2 公里以内的地点可能被识别为另一侧，从而偏离数百米。参见[位置消息](/how-it-works/message-types/#locations)。
+
+名称不会与地图进行核对。如果没有提供地址，地点名称也会显示在地址行中。
+
 ## 拍一拍某人 \{#pat-someone}
 
 像微信的“拍一拍”一样，拍一拍聊天中的某位成员。在桌面应用中，右键点击成员的头像并选择**拍一拍**。聊天中会显示一行居中的文字，例如“我拍了拍 Mei Chen”，其措辞由微信根据你账号的语言生成。
@@ -406,6 +440,38 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 </TabItem>
 </Tabs>
 
+要一次撤回同一聊天中的多条消息（每次最多 100 条），请按相同顺序提供每条消息的 ID 和服务器 ID：
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages recall MESSAGE_1 MESSAGE_2 --server-id SERVER_1 --server-id SERVER_2
+```
+
+结果中的 `items` 每条消息对应一项。当微信拒绝了其中部分消息时，`wx` 以退出码 9 退出；当某个结果未知时，以退出码 8 退出。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: recall-002" \
+  -d '{"messages": [{"messageId": "MESSAGE_1", "serverId": "SERVER_1"}, {"messageId": "MESSAGE_2", "serverId": "SERVER_2"}]}' \
+  "$WX/accounts/$ACCOUNT/messages/recall"
+```
+
+请求返回 `202`，并为 `items` 中的每条消息返回一个操作，顺序与请求相同。请分别轮询每个操作，因为同一批次中的消息可能有不同的结束状态。
+
+</TabItem>
+</Tabs>
+
+如果其中任何一条消息找不到、服务器 ID 不符、位于其他聊天中或已超过时限，则不会撤回任何消息。错误信息会列出已超时的消息，以便你将其排除。你未发送的消息、通话记录、转账或红包会单独失败，其余消息仍会被撤回。100 条的上限由 Daemon 自身设定；微信可能会拒绝更小的批次，因为其上限未知。
+
+大多数消息可在发送后 2 分钟内撤回，文件则可在 3 小时内撤回。之后的请求会以 `recall_window_expired` 被拒绝，双方的消息都不会有任何变化。时间以本机时钟为准，因此请保持时间准确。
+
+无法撤回通话记录、转账或红包，也无法撤回发给公众号或文件传输助手等内置聊天的消息。
+
 <Aside title="使用提示">
 - **响应丢失并不代表发送失败。** 发送前，`wx` 会保存一条带有幂等键的回执。如果网络中断，请使用 `wx messages sends lookup --idempotency-key KEY` 查询发送情况，而不是再次发送。通过 HTTP 时，使用 `GET /sends/by-idempotency-key?key=`。参见[发送与恢复](/how-it-works/sends/)。
 - **引用回复目前为实验性功能。** 服务器是否接受，以及手机上的显示方式，尚未完全验证。文本限制为 16 KiB，其中包括提及的名称。引用媒体消息并不保证之后可以下载。
@@ -439,6 +505,8 @@ wx moments post --video clip.mp4 --hidden-from WXID --mention FRIEND_WXID
 wx moments post --link https://example.com/post --title "A good read" --cover cover.jpg
 wx moments post --article ARTICLE_URL --title "Weekly notes" --account-name "Example"
 wx moments post --card channels.json --text "Watch this"
+wx moments pin POST_ID
+wx moments unpin POST_ID
 wx moments delete POST_ID
 ```
 
@@ -459,6 +527,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
   -d '{"content": {"kind": "link", "title": "A good read", "url": "https://example.com/post",
                    "cover": {"url": "https://example.com/cover.jpg"}}}' \
   "$WX/accounts/$ACCOUNT/moments"
+curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"pinned": true}' "$WX/accounts/$ACCOUNT/moments/POST_ID"
 curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments/POST_ID"
 ```
 
@@ -467,7 +537,7 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments/
 </TabItem>
 </Tabs>
 
-可见范围可选 `everyone`（默认）、`only_me`、`visible_to` 或 `hidden_from`，后两者需分别提供微信 ID 和联系人标签 ID。一条动态最多可以 @ 10 位好友，但仅自己可见时不能 @。你只能删除自己发布的动态。
+可见范围可选 `everyone`（默认）、`only_me`、`visible_to` 或 `hidden_from`，后两者需分别提供微信 ID 和联系人标签 ID。一条动态最多可以 @ 10 位好友，但仅自己可见时不能 @。你只能置顶或删除自己发布的动态。置顶的动态会一直保持在你相册的顶部，直到你取消置顶（通过 HTTP 时使用 `{"pinned": false}`）。
 
 <Aside title="使用提示">
 - **动态不会被发送两次。** 如果结果丢失，或上传的回复一直没有到达，任务会以 `needs_review` 结束；请先查看你的相册，再决定是否重新发表。要在响应丢失后找回发表任务，可使用 `GET /account-operations/{id}` 读取它，或使用相同的 `Idempotency-Key` 重新发送请求；`wx moments post` 会保存回执，使用相同的 `--idempotency-key` 再次运行时会返回同一个任务。再次删除动态是无害的。

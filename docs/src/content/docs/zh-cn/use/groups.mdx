@@ -1,7 +1,7 @@
 ---
 title: 管理群聊
 description: 读取和刷新群聊，修改群名称、成员和通知设置，以及 @ 提醒群成员。
-sourceHash: "2f3c569870b7"
+sourceHash: "c833c66bb6eb"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -27,6 +27,8 @@ wx groups members get '123456@chatroom' wxid_alice
 wx groups refresh '123456@chatroom'
 wx groups members refresh '123456@chatroom'
 ```
+
+`wx groups refresh` 会读取群的详情和成员，包括哪些人是管理员。如果只有成员列表无法读取，详情仍会保存，结果中的 `membersRefreshed` 为 `false`。`wx groups members refresh` 只读取成员。
 
 `--search` 会匹配成员的 ID、微信号、昵称、你设置的备注或其在群内的名称。找不到某位成员并不能证明其已退群；请先刷新成员列表。
 
@@ -112,6 +114,48 @@ wx groups qr-code '123456@chatroom' --output group-qr.png
 
 通过 HTTP 时，`GET /accounts/$ACCOUNT/groups/GROUP_ID/qr-code` 返回图片，通常为 PNG，其类型位于 `Content-Type` 中。微信返回二维码的文本时，该文本会放在 `X-QR-Code-Url` 响应头中。
 
+### 管理员与入群审批 \{#administrators-and-join-approval}
+
+将成员设为管理员，或取消其管理员身份。无论哪种情况，他们都会留在群中。你还可以选择新成员入群前是否需要审批。微信通常只允许群主更改管理员。
+
+```bash
+wx groups admins add '123456@chatroom' MEMBER_ID
+wx groups admins remove '123456@chatroom' MEMBER_ID
+wx groups join-approval '123456@chatroom' on
+```
+
+`wx groups get` 会在 `administratorIds` 和 `joinApproval` 中显示当前状态。
+
+每次修改后，Daemon 都会重新从微信读取该群，并且只有修改生效后才报告成功。如果微信拒绝，你会收到 `group_change_rejected`。如果修改未生效，或结果未知，你会收到 `group_change_uncertain`：请再次运行同一命令。如果修改其实已经生效，该命令不会再次发送。
+
+通过 HTTP 时，使用 `PUT` 和 `DELETE /accounts/$ACCOUNT/groups/GROUP_ID/administrators/MEMBER_ID`，以及 `PUT /accounts/$ACCOUNT/groups/GROUP_ID/join-approval`，请求体为 `{"required": true}` 或 `{"required": false}`。
+
+### 置顶消息 \{#pinned-messages}
+
+置顶一条消息，可使其在群聊顶部对所有成员保持显示。哪些成员可以置顶由微信决定，通常为群主和管理员。微信拒绝时，你会收到 `group_pin_rejected`。列表每次都会从微信实时读取。
+
+```bash
+wx groups pins list '123456@chatroom'
+wx groups pins add '123456@chatroom' MESSAGE_ID
+wx groups pins remove '123456@chatroom' PIN_ID
+```
+
+从 `wx messages list` 获取 `MESSAGE_ID`，从置顶列表中的 `id` 获取 `PIN_ID`。置顶一条已经置顶的消息会返回其已有的置顶记录，因此响应丢失后，请再次运行同一命令。大多数消息都可以置顶，包括照片、语音消息、文件和链接。
+
+每条置顶都带有一段简短文字：先是代表消息类型的表情，然后是消息自身的文字，例如 `📎 trip.pdf` 或 `🎤 3"`。这是 API 和 CLI 显示的内容，也是发送到微信群中的内容。成员的微信应用可能会改为显示其自己的标签，例如 `[文件] trip.pdf`。文本消息、引用、接龙和群公告的置顶只包含其文字。各表情的含义为：📷 照片、🎬 视频、😀 表情、🎤 语音、📍 位置、📞 语音通话、📹 视频通话、📇 账号名片、🎵 音乐、🔗 链接、📎 文件、💬 聊天记录、📝 笔记、📱 小程序、📺 视频号帖子和 🔴 视频号直播。
+
+以下消息会被拒绝，并返回 `group_pin_unsupported_message` 或 `message_recalled`：
+
+- 微信不支持置顶的消息：红包、转账、AA 收款、个人名片和上传通知。
+- 已撤回的消息和未发送成功的消息。
+- 本版本无法描述的类型，因为每位成员都会看到错误的文字：客服卡片、红包封面、店铺商品和订单，以及本版本无法识别的其他任何卡片。
+
+每个群最多置顶五条消息。第六条会被拒绝，并返回 `group_pin_limit_reached`，错误中会指出最早的那条置顶。若要替换它，请添加 `--replace-earliest`。
+
+有人置顶或取消置顶消息时，群聊历史中会显示一条通知。该通知不计入未读消息。
+
+通过 HTTP 时，使用 `GET` 和 `POST /accounts/$ACCOUNT/groups/GROUP_ID/pins`，请求体为 `{"messageId": ..., "replaceEarliest": true}`（`replaceEarliest` 为可选项），以及 `DELETE /accounts/$ACCOUNT/groups/GROUP_ID/pins/PIN_ID`。
+
 ### 消息免打扰 \{#notifications}
 
 使用 `wx chats mute` 和 `wx chats unmute` 设置或取消群聊的消息免打扰。这两个命令只是设置一个值，因此不接受幂等键；如需重试，请再次运行该命令。通过 HTTP 时，发送 `PUT /accounts/$ACCOUNT/threads/GROUP_ID/notifications`，请求体为 `{"muted": true}` 或 `{"muted": false}`。
@@ -158,7 +202,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: mention-001"
 要从 OpenClaw 提醒某人，请参阅[提醒成员](/openclaw/tools/#mention-people-in-a-group)。
 
 <Aside title="使用提示">
-- 微信会决定你的账号是否可以进行每项修改，因此请求成功后，仍可能有部分成员的变更未获确认。暂不支持发布群公告、更改管理员、转让群主和创建邀请链接。群通知设置适用于普通群聊。
+- 微信会决定你的账号是否可以进行每项修改，因此请求成功后，仍可能有部分成员的变更未获确认。只有群主和管理员可以发布群公告；群公告仅支持文字，最多 2000 个字符，不能包含图片或文件。暂不支持转让群主和创建邀请链接。群通知设置适用于普通群聊。
 - @ 提醒适用于已保存群聊中的普通文本。单聊和媒体消息会拒绝 @ 提醒。
 - 文本消息最多 64 KiB，引用回复最多 16 KiB，均包含 @ 提醒中的名称。非群主或管理员发送 @所有人 的请求会被拒绝。
 - 排队中的 @ 提醒消息在发出前会再次检查成员身份和权限。

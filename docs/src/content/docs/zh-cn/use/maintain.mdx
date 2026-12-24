@@ -1,7 +1,7 @@
 ---
 title: 备份与维护
 description: 备份数据文件夹、升级 wx、退出登录或移除 Profile、轮换 API 令牌，以及移动数据文件夹。
-sourceHash: "db256629e339"
+sourceHash: "a410f691b0b9"
 ---
 
 import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -95,7 +95,9 @@ wx --account ACCOUNT_ID auth login
 wx --account ACCOUNT_ID auth logout
 ```
 
-使用 `wx --account ACCOUNT_ID auth logout --local`，可以在 Daemon 上退出登录并保留已保存的凭据，同时不向微信发送退出登录请求。两种方式都会停止自动重连。
+使用 `wx --account ACCOUNT_ID auth logout --local`，可以在 Daemon 上退出登录并保留已保存的凭据，同时不向微信发送退出登录请求。它最多等待 20 秒，让已在运行的工作完成，例如保存到本地 Profile。若此后该工作仍在运行，你仍会退出登录，结果中会包含 `"workStillRunning": true`。两种方式都会停止自动重连。
+
+仅退出登录并不会释放 Profile：在复制其文件或在微信中打开之前，请先停止 Daemon 或从 Hub 中移除该 Profile。
 
 退出登录完成后，重复输入它的准确 ID，从 Hub 中移除该 Profile：
 
