@@ -990,3 +990,34 @@ async fn stop_core_stopping_and_revoked_authority_win_immediately_during_unready
         assert!(f.host.exits.lock().unwrap().is_empty());
     }
 }
+
+#[tokio::test]
+async fn ringing_preconnect_tolerates_unready_grace_and_stops_when_grace_expires() {
+    let f = GraceFixture::new(GraceMode::HoldAfterHandoff);
+    let client = f.connect_ready("c1", CallReadyScope::All).await;
+    f.ring(&RoomSpec::FIRST, "invite-preconnect-grace");
+    let _offer = f.offer().await;
+    let worker = f.backend.inner.active.lock().unwrap().clone().unwrap();
+    let mailbox = f.mailbox();
+    let core = Arc::downgrade(&f.core);
+
+    assert!(unanswered::preconnect_admitted(&core, &worker, &mailbox));
+
+    // Drop the sole listener into unready grace: pre-connect stays admitted so
+    // the warm relay handshake survives a brief reconnect.
+    f.entered().await;
+    f.core
+        .call_service("one")
+        .unwrap()
+        .disconnect(&client.client_id)
+        .await;
+    drop(client);
+    f.host.gate.release();
+    f.wait_grace(true).await;
+    assert!(unanswered::preconnect_admitted(&core, &worker, &mailbox));
+
+    // Once grace expires, pre-connect admission stops immediately.
+    assert!(mailbox.unready_grace.expire());
+    assert!(!unanswered::preconnect_admitted(&core, &worker, &mailbox));
+    assert!(matches!(f.ended().await, BackendOutcome::Uncertain));
+}

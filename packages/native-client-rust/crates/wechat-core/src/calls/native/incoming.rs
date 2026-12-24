@@ -970,10 +970,12 @@ impl Actor {
                 return;
             }
         };
-        let guard = self.request.guard.clone();
+        let core = Arc::downgrade(&self.core);
+        let worker = self.worker.clone();
+        let mailbox = self.mailbox.clone();
         self.preconnect =
             PreconnectHandle::start(&self.worker, target, "incoming", move |answering| {
-                answering || guard.is_current()
+                answering || unanswered::preconnect_admitted(&core, &worker, &mailbox)
             });
     }
 

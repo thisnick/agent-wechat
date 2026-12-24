@@ -228,12 +228,32 @@ impl Actor {
 }
 
 /// The service's decision for this actor's offer.
-fn ring_state(core: &Arc<Core>, worker: &Worker) -> IncomingRing {
+pub(super) fn ring_state(core: &Arc<Core>, worker: &Worker) -> IncomingRing {
     let authority = worker.lease.authority();
     core.call_service(&authority.account_id)
         .map_or(IncomingRing::Revoked, |service| {
             service.incoming_ring(authority, &worker.identity)
         })
+}
+
+/// Whether the ringing relay pre-connect thread may keep running for an
+/// unanswered offer. Tolerates `IncomingRing::Unready` while `UNREADY_GRACE`
+/// has not elapsed so a brief listener reconnect keeps the warm relay
+/// handshake, and stops immediately once grace expires or on Cancel, Expired,
+/// Revoked, stop, core shutdown, or revoked authority.
+pub(super) fn preconnect_admitted(core: &Weak<Core>, worker: &Worker, mailbox: &Mailbox) -> bool {
+    if !worker.authorized() || worker.stop.load(Ordering::Acquire) || mailbox.cancellation_pending()
+    {
+        return false;
+    }
+    core.upgrade().is_some_and(|core| {
+        !core.stopping.load(Ordering::Acquire)
+            && match ring_state(&core, worker) {
+                IncomingRing::Ringing | IncomingRing::Claimed => true,
+                IncomingRing::Unready => mailbox.unready_grace.observe_unready().is_some(),
+                IncomingRing::Expired | IncomingRing::Revoked => false,
+            }
+    })
 }
 
 impl Mailbox {
