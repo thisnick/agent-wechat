@@ -103,8 +103,8 @@ impl Core {
         .await
     }
 
-    /// Check every message before storing any recall, so a batch with one bad
-    /// target recalls nothing. Returns the operations in request order and the
+    /// Check every message before storing any recall or key, so a batch with one
+    /// bad target recalls nothing and leaves its key free. Returns the operations in request order and the
     /// IDs of those this call must submit.
     fn admit_message_recalls(
         &self,
@@ -114,46 +114,43 @@ impl Core {
     ) -> Result<(Vec<Operation>, Vec<String>)> {
         check_targets(targets, key)?;
         let batch = hash(&targets)?;
-        let request_hash =
-            |target: &RecallTarget| hash(&(account, &target.message_id, &target.server_id, &batch));
         let mut chat: Option<String> = None;
-        let mut admitted = Vec::with_capacity(targets.len());
+        let mut checked = Vec::with_capacity(targets.len());
         for (position, target) in targets.iter().enumerate() {
             let (message, server) = (&target.message_id, &target.server_id);
-            let member = member_key(key, position);
-            let prior =
-                self.prior_recall(account, message, server, &member, &request_hash(target)?)?;
-            let next = match prior {
-                Some(operation) => Err(operation),
-                None => Ok(self.plan_recall(account, message, server)?),
+            let key = member_key(key, position);
+            let request_hash = hash(&(account, message, server, &batch))?;
+            let prior = match self
+                .store
+                .message_recall_by_key(account, &key, &request_hash)?
+            {
+                Some(prior) => Some(prior),
+                None => self
+                    .store
+                    .message_recall_of_source(account, &hash(&(message, server))?)?,
             };
-            let operation = next
-                .as_ref()
-                .map_or_else(|prior| prior, |planned| &planned.operation);
-            let peer = operation.result["threadId"].as_str().unwrap_or_default();
+            let recall = match prior {
+                Some(prior) => RecallPlan::Existing(prior.operation),
+                None => RecallPlan::New(Box::new(self.plan_recall(account, message, server)?)),
+            };
+            let peer = &recall.operation().result["threadId"];
+            let peer = peer.as_str().unwrap_or_default();
             if chat.get_or_insert_with(|| peer.to_owned()) != peer {
                 bail!(codes::RECALL_BATCH_MIXED_CHATS);
             }
-            admitted.push(next);
-        }
-        let mut operations = Vec::with_capacity(targets.len());
-        let mut created = Vec::new();
-        for (position, (target, next)) in targets.iter().zip(admitted).enumerate() {
-            operations.push(match next {
-                Err(prior) => prior,
-                Ok(planned) => {
-                    let (operation, run) = self.create_planned_recall(
-                        planned,
-                        &member_key(key, position),
-                        &request_hash(target)?,
-                    )?;
-                    if run {
-                        created.push(operation.id.clone());
-                    }
-                    operation
-                }
+            checked.push(CheckedRecall {
+                key,
+                request_hash,
+                recall,
             });
         }
+        let stored = self.store_recalls(account, &checked)?;
+        let created = stored
+            .iter()
+            .filter(|(_, run)| *run)
+            .map(|(operation, _)| operation.id.clone())
+            .collect();
+        let operations = stored.into_iter().map(|(operation, _)| operation).collect();
         Ok((operations, created))
     }
 }

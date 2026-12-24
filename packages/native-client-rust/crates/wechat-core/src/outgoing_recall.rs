@@ -3,7 +3,7 @@ use super::*;
 use std::collections::HashMap;
 use wechat_error::codes;
 use wechat_protocol::{MessageRecall, MessageRecallReply};
-use wechat_store::StoredMessageRecall;
+use wechat_store::{AdmittedRecall, RecallAdmission, StoredMessageRecall};
 
 #[path = "outgoing_recall_batch.rs"]
 mod batch;
@@ -26,6 +26,28 @@ struct RecallAttempt {
 struct PlannedRecall {
     attempt: RecallAttempt,
     operation: Operation,
+}
+
+/// A checked recall request to store under its key.
+struct CheckedRecall {
+    key: String,
+    request_hash: String,
+    recall: RecallPlan,
+}
+
+enum RecallPlan {
+    /// The message already has a recall.
+    Existing(Operation),
+    New(Box<PlannedRecall>),
+}
+
+impl RecallPlan {
+    fn operation(&self) -> &Operation {
+        match self {
+            Self::Existing(operation) => operation,
+            Self::New(planned) => &planned.operation,
+        }
+    }
 }
 
 /// A queued recall whose message was read again just before submission.
@@ -147,7 +169,16 @@ impl Core {
             return Ok((prior, false));
         }
         let planned = self.plan_recall(account, message, server)?;
-        self.create_planned_recall(planned, key, &request_hash)
+        self.store_recalls(
+            account,
+            &[CheckedRecall {
+                key: key.to_owned(),
+                request_hash,
+                recall: RecallPlan::New(Box::new(planned)),
+            }],
+        )?
+        .pop()
+        .context(codes::RECALL_OPERATION_IDENTITY_CONFLICT)
     }
 
     /// The operation already stored for this key, or for this exact message
@@ -268,40 +299,75 @@ impl Core {
         Ok(PlannedRecall { attempt, operation })
     }
 
-    /// Store a planned recall once. Returns whether the caller must run it.
-    fn create_planned_recall(
+    /// Store checked recalls and their keys together, or none of them. Returns
+    /// each operation, in order, and whether the caller must run it.
+    fn store_recalls(
         &self,
-        planned: PlannedRecall,
-        key: &str,
-        request_hash: &str,
-    ) -> Result<(Operation, bool)> {
-        let PlannedRecall {
-            attempt,
-            operation: op,
-        } = planned;
-        let account = op.account_id.as_str();
-        let encrypted =
-            self.vault
-                .seal(account, &purpose(&op.id), &serde_json::to_vec(&attempt)?)?;
-        let (record, created) = self.store.create_message_recall(
-            &op,
-            key,
-            request_hash,
-            &hash(&(
-                account,
-                &attempt.request.peer_username,
-                &attempt.request.server_id,
-            ))?,
-            &hash(&(&attempt.message_id, &attempt.request.server_id))?,
-            &encrypted,
-        )?;
-        let should_run = created && record.phase == "queued";
-        let operation = if should_run {
-            record.operation
-        } else {
-            self.reconcile_recall(record)?
-        };
-        Ok((operation, should_run))
+        account: &str,
+        recalls: &[CheckedRecall],
+    ) -> Result<Vec<(Operation, bool)>> {
+        struct Row {
+            encrypted: Vec<u8>,
+            target_key: String,
+            source_key: String,
+        }
+        let mut rows = Vec::with_capacity(recalls.len());
+        for checked in recalls {
+            rows.push(match &checked.recall {
+                RecallPlan::Existing(_) => None,
+                RecallPlan::New(planned) => {
+                    let PlannedRecall { attempt, operation } = planned.as_ref();
+                    Some(Row {
+                        encrypted: self.vault.seal(
+                            account,
+                            &purpose(&operation.id),
+                            &serde_json::to_vec(attempt)?,
+                        )?,
+                        target_key: hash(&(
+                            account,
+                            &attempt.request.peer_username,
+                            &attempt.request.server_id,
+                        ))?,
+                        source_key: hash(&(&attempt.message_id, &attempt.request.server_id))?,
+                    })
+                }
+            });
+        }
+        let admissions: Vec<_> = recalls
+            .iter()
+            .zip(&rows)
+            .map(|(checked, row)| {
+                let operation = checked.recall.operation();
+                RecallAdmission {
+                    key: &checked.key,
+                    request_hash: &checked.request_hash,
+                    recall: match row {
+                        None => AdmittedRecall::Existing {
+                            operation_id: &operation.id,
+                        },
+                        Some(row) => AdmittedRecall::New {
+                            operation,
+                            target_key: &row.target_key,
+                            source_key: &row.source_key,
+                            encrypted: &row.encrypted,
+                        },
+                    },
+                }
+            })
+            .collect();
+        self.store
+            .admit_message_recalls(account, &admissions)?
+            .into_iter()
+            .map(|(record, created)| {
+                let should_run = created && record.phase == "queued";
+                let operation = if should_run {
+                    record.operation
+                } else {
+                    self.reconcile_recall(record)?
+                };
+                Ok((operation, should_run))
+            })
+            .collect()
     }
 
     /// Re-read the source-qualified row before admission. Content is never a
@@ -375,15 +441,8 @@ impl Core {
         if let Some((mut state, expected)) = session {
             let fence = self.session_fence(account)?;
             let desired = self.store.runtime(account, "desired")?;
-            let mut submitted = Vec::new();
-            for recall in ready {
-                match self.claim_ready_recall(recall, &expected)? {
-                    Ok(recall) => submitted.push(recall),
-                    Err(operation) => {
-                        settled.insert(operation.id.clone(), *operation);
-                    }
-                }
-            }
+            let (submitted, unsent) = self.claim_ready_recalls(account, ready, &expected)?;
+            settled.extend(unsent.into_iter().map(|op| (op.id.clone(), op)));
             if !submitted.is_empty() {
                 let requests: Vec<_> = submitted
                     .iter()
@@ -484,42 +543,48 @@ impl Core {
         })
     }
 
-    /// Cross the durable submission boundary for one recall. `Err` holds an
-    /// operation that must not be submitted.
-    fn claim_ready_recall(
+    /// Cross the durable submission boundary for all of these recalls at once.
+    /// Returns those to submit and the operations of those that must not be: when
+    /// the session changed, that is every one of them.
+    fn claim_ready_recalls(
         &self,
-        mut recall: ReadyRecall,
+        account: &str,
+        ready: Vec<ReadyRecall>,
         expected: &[u8],
-    ) -> Result<std::result::Result<ReadyRecall, Box<Operation>>> {
-        let (account, id) = (
-            recall.operation.account_id.clone(),
-            recall.operation.id.clone(),
-        );
-        match self.store.claim_message_recall(
-            &account,
-            &id,
-            expected,
-            recall.attempt.logout_epoch.as_deref(),
-            &self.ownership_generation,
-        ) {
-            Ok(true) => {
+    ) -> Result<(Vec<ReadyRecall>, Vec<Operation>)> {
+        let recalls: Vec<_> = ready
+            .iter()
+            .map(|recall| {
+                (
+                    recall.operation.id.as_str(),
+                    recall.attempt.logout_epoch.as_deref(),
+                )
+            })
+            .collect();
+        let claimed = self
+            .store
+            .claim_message_recalls(account, &recalls, expected, &self.ownership_generation)
+            .ok();
+        let (mut submitted, mut unsent) = (Vec::new(), Vec::new());
+        for (index, mut recall) in ready.into_iter().enumerate() {
+            if claimed.as_ref().is_some_and(|claimed| claimed[index]) {
                 // The durable submitting state exists before the single call.
                 // All I/O and parsing errors after it are uncertain, even if
                 // no bytes were sent.
                 recall.operation.state = "running".into();
                 recall.operation.result["remoteOutcome"] = json!("unknown");
-                Ok(Ok(recall))
+                submitted.push(recall);
+                continue;
             }
-            Ok(false) => {
-                let record = self.store.message_recall(&account, &id)?;
-                Ok(Err(Box::new(self.reconcile_recall(record)?)))
-            }
-            Err(_) => {
-                let mut op = recall.operation;
-                self.fail_unsent_recall(&mut op, "authorization_generation_changed")?;
-                Ok(Err(Box::new(op)))
-            }
+            let record = self.store.message_recall(account, &recall.operation.id)?;
+            unsent.push(if record.phase == "queued" {
+                self.fail_unsent_recall(&mut recall.operation, "authorization_generation_changed")?;
+                recall.operation
+            } else {
+                self.reconcile_recall(record)?
+            });
         }
+        Ok((submitted, unsent))
     }
 
     fn fail_unsent_recall(&self, op: &mut Operation, code: &str) -> Result<()> {

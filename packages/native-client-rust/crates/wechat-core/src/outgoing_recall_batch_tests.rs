@@ -150,6 +150,51 @@ fn one_bad_target_recalls_nothing() {
 }
 
 #[test]
+fn a_refused_batch_leaves_its_key_free_when_a_message_has_a_recall_already() {
+    let (_temporary, _store, core, _) = fixture();
+    let first = own_message(&core, "peer", 11);
+    let second = own_message(&core, "peer", 12);
+    let elsewhere = own_message(&core, "other", 13);
+    let (prior, _) = core
+        .admit_message_recall("one", &first.message_id, "11", "single")
+        .unwrap();
+    let refused = core.admit_message_recalls("one", &[first.clone(), elsewhere], "key");
+    assert!(codes::RECALL_BATCH_MIXED_CHATS.is(&refused.unwrap_err()));
+    let both = [first, second];
+    let (admitted, created) = core.admit_message_recalls("one", &both, "key").unwrap();
+    assert_eq!(admitted[0].id, prior.id);
+    assert_eq!(created, [admitted[1].id.clone()]);
+    let (again, created) = core.admit_message_recalls("one", &both, "key").unwrap();
+    assert_eq!(again[0].id, prior.id);
+    assert!(created.is_empty());
+}
+
+#[test]
+fn a_logout_before_submission_sends_no_part_of_the_batch() {
+    let (_temporary, store, core, _) = fixture();
+    let targets: Vec<_> = (11..13).map(|id| own_message(&core, "peer", id)).collect();
+    let (_, created) = core
+        .admit_message_recalls("one", &targets, "batch")
+        .unwrap();
+    let mut ready = Vec::new();
+    let mut expected = Vec::new();
+    for id in &created {
+        let Ok((recall, _, cipher)) = core.preflight_recall("one", id).unwrap() else {
+            panic!("the recall is not ready");
+        };
+        ready.push(recall);
+        expected = cipher;
+    }
+    store.put_runtime("one", "logged-out", b"1").unwrap();
+    let (submitted, unsent) = core.claim_ready_recalls("one", ready, &expected).unwrap();
+    assert!(submitted.is_empty());
+    assert_eq!(unsent.len(), 2);
+    assert!(unsent
+        .iter()
+        .all(|op| op.state == "failed" && op.result["code"] == "authorization_generation_changed"));
+}
+
+#[test]
 fn a_message_recalled_meanwhile_is_left_out_of_the_request() {
     let (_temporary, _store, core, _) = fixture();
     let targets: Vec<_> = (11..13).map(|id| own_message(&core, "peer", id)).collect();

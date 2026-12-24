@@ -217,14 +217,18 @@ with tempfile.TemporaryDirectory(prefix="native-cli-fixture-") as temporary:
         both=run(*batch,"--idempotency-key","batch");assert both["state"]=="succeeded" and [item["result"]["messageId"] for item in both["items"]]==["b1","b2"]
         batch_receipt=json.loads(pathlib.Path(both["receiptPath"]).read_text());assert batch_receipt["operationIds"]==[item["id"] for item in both["items"]]
         run(*batch,"--idempotency-key","batch");assert state["recall_batch_posts"]==1,"a finished batch must not be posted again"
+        state["recall_wrong_get"]=True;run(*batch,"--idempotency-key","batch",code=8);state["recall_wrong_get"]=False;assert state["recall_batch_posts"]==1
         run("messages","recall","b1","b3","--server-id","31","--server-id","33","--idempotency-key","batch",code=2);assert state["recall_batch_posts"]==1
         run("messages","recall","b1","b2","--server-id","31",code=2);assert state["recall_batch_posts"]==1
         for outcome,code in [("failed",9),("needs_review",8)]:
             state["recall_batch_states"]=["succeeded",outcome]
             mixed=run(*batch,"--idempotency-key",f"batch-{outcome}",code=code);assert [item["state"] for item in mixed["items"]]==["succeeded",outcome]
         assert state["recall_batch_posts"]==3
+        state["recall_batch_states"]=["running","running"]
+        slow=run(*batch,"--idempotency-key","batch-slow","--wait","1",code=7);assert slow["state"]=="running" and slow["clientWaitExpired"] is True and "clientWaitExpired" not in slow["items"][1]
+        assert state["recall_batch_posts"]==4
         state["recall_batch_states"]=["succeeded","succeeded"];state["recall_drop"]=True
-        run(*batch,"--idempotency-key","batch-lost",code=3);assert state["recall_batch_posts"]==4,"lost response must not cause automatic resubmission"
+        run(*batch,"--idempotency-key","batch-lost",code=3);assert state["recall_batch_posts"]==5,"lost response must not cause automatic resubmission"
         image=root/"image";result=run("messages","media","filehelper","m","--quality","best","--output",str(image));assert result["actualVariant"]=="original" and image.read_bytes()==content["original"]
         assert run("messages","media","filehelper","m","--quality","standard","--cached-only",code=9)["state"]=="not_cached"
         state["recalled_message"]=True

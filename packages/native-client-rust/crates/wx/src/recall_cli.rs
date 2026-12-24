@@ -46,6 +46,10 @@ impl Target {
     }
 }
 
+fn usage(message: &str) -> anyhow::Error {
+    failure(2, "invalid_configuration_or_input", message)
+}
+
 fn unverified() -> anyhow::Error {
     failure(
         8,
@@ -56,10 +60,14 @@ fn unverified() -> anyhow::Error {
 
 fn targets(ids: Vec<String>, server_ids: Vec<String>) -> Result<Vec<Target>> {
     if ids.len() != server_ids.len() {
-        bail!("give one --server-id for each message ID, in the same order");
+        return Err(usage(
+            "give one --server-id for each message ID, in the same order",
+        ));
     }
     if ids.len() > RECALL_MAX {
-        bail!("recall at most {RECALL_MAX} messages at once");
+        return Err(usage(&format!(
+            "recall at most {RECALL_MAX} messages at once"
+        )));
     }
     let targets: Vec<_> = ids
         .into_iter()
@@ -82,7 +90,7 @@ fn targets(ids: Vec<String>, server_ids: Vec<String>) -> Result<Vec<Target>> {
             .iter()
             .any(|other| other.message == target.message || other.server == target.server)
         {
-            bail!("a message is listed twice");
+            return Err(usage("a message is listed twice"));
         }
     }
     Ok(targets)
@@ -195,7 +203,7 @@ async fn several(
     let (path, mut saved) = receipt(
         config,
         r,
-        &format!("{} messages", targets.len()),
+        &targets.len().to_string(),
         "message_recall_batch",
         &hash,
         &key,
@@ -216,8 +224,8 @@ async fn several(
     if items.len() != targets.len() {
         return Err(unverified());
     }
-    for (target, item) in targets.iter().zip(&items) {
-        target.check(r, item, None)?;
+    for (index, (target, item)) in targets.iter().zip(&items).enumerate() {
+        target.check(r, item, saved["operationIds"][index].as_str())?;
     }
     if saved["operationIds"].is_null() {
         saved["operationIds"] = items.iter().map(|item| item["id"].clone()).collect();
@@ -251,18 +259,21 @@ async fn wait_all(r: &Remote, targets: &[Target], items: &mut [Value], wait: u64
     let deadline = std::time::Instant::now() + Duration::from_secs(wait);
     for (index, (target, item)) in targets.iter().zip(items).enumerate() {
         let id = item["id"].as_str().unwrap_or_default().to_owned();
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
         if index > 0 && wait::is_active_operation(item) {
+            if left.is_zero() {
+                item["clientWaitExpired"] = json!(true);
+                break;
+            }
             *item = operation(r, &id).await?;
+            target.check(r, item, Some(&id))?;
         }
-        let left = deadline
-            .saturating_duration_since(std::time::Instant::now())
-            .as_secs()
-            .max(1);
+        let left = left.as_secs().max(1);
         *item = wait_operation_checked(r, item.take(), left, |value| {
             target.check(r, value, Some(&id))
         })
         .await?;
-        if item["clientInterrupted"] == true {
+        if item["clientInterrupted"] == true || item["clientWaitExpired"] == true {
             break;
         }
     }
