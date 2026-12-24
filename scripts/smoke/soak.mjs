@@ -624,6 +624,7 @@ function checkCost(index, activity) {
 function checkPositionSaves(phase, report) {
   console.error(`  sync position saves, ${phase}: ${positions.sizes(report)}`);
   const findings = positions.findings(report, LIMITS.positions, nativeRoot);
+  if (!positions.saved(report)) findings.push("positionSaves.saves: no message sync position was saved");
   assert.deepEqual(findings, [], `sync position saves or worker passes, ${phase}`);
 }
 // Store admission and WAL-lock invariants (#1209), kept separate from
@@ -784,8 +785,8 @@ const largeRuntimeRows = setting("SOAK_LARGE_RUNTIME_ROWS", 200_000);
 const largeMediaRows = setting("SOAK_LARGE_MEDIA_ROWS", 20_000);
 let largeStoreReport = null;
 
-// Also fills both position stores of the official profile, as saves that only
-// append leave them after months of use.
+// Also fills the official profile's message sync position store, as saves that
+// only append leave it after months of use.
 async function seedLargeStore(username) {
   const { stdout } = await execute(
     binary,
@@ -812,7 +813,7 @@ async function seedLargeStore(username) {
 async function saveFromLargeStore() {
   const before = await hubCounts();
   await control({ op: "inbound", account, peer: peers[0], body: `Soak ${seed} large store` });
-  let work;
+  let work = counted.since(before, before);
   try {
     await waitFor("a save to the large position store", async () => {
       work = counted.since(await hubCounts(), before);

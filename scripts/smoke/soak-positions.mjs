@@ -38,12 +38,16 @@ export function sizes(report) {
 export function findings(report, limits, nativeRoot) {
   const found = report.sync
     .filter(({ label, count }) => count > 0 && (label.startsWith("workerPassFailed:push:") || label === "profileCheckpointFailed"))
-    .map(({ label, count }) => `sync.${label} ×${count}: a worker pass (Core::worker_pass) or position save (Core::save_profile_checkpoint) failed; the hub's log has the reason`);
+    .map(
+      ({ label, count }) =>
+        `sync.${label} ×${count}: a worker pass (Core::worker_pass) or position save (Core::save_profile_checkpoint) failed; the hub's log has the reason`,
+    );
   for (const [name, max] of Object.entries(limits)) {
-    if (!POSITION_COUNTERS.includes(name)) throw new Error(`no position counter ${name}`);
-    for (const save of report.positionSaves.saves) {
+    if (name === "saves" || !POSITION_COUNTERS.includes(name)) throw new Error(`no position counter ${name}`);
+    for (const save of report.positionSaves.saves.filter(({ count }) => count > 0)) {
       const bytes = perSave(report, name, save);
-      if (bytes > max) found.push(`positionSaves.${name}: ${bytes} bytes per save over ${save.count} saves, more than ${max}: ${named([save], nativeRoot)[0].label}`);
+      if (bytes > max)
+        found.push(`positionSaves.${name}: ${bytes} bytes per save over ${save.count} saves, more than ${max}: ${named([save], nativeRoot)[0].label}`);
     }
   }
   return found;

@@ -666,6 +666,9 @@ impl Core {
             .lock()
             .map_err(|_| anyhow::anyhow!("recall cache unavailable"))?
             .remove(account);
+        if let Ok(mut logged) = self.logged_failures.lock() {
+            logged.retain(|(failed, _), _| failed != account);
+        }
         self.clear_ephemeral_account_caches(account);
         Ok(())
     }
@@ -2352,7 +2355,9 @@ impl Core {
             self.publish_recovered_contact_checkpoint(account, guard);
         }
         if self.store.pending_sync_count(account)? == 0 {
-            let _ = self.publish_profile_checkpoint(account);
+            if let Err(error) = self.publish_profile_checkpoint(account) {
+                self.log_failure(account, position_save::UNSAVED, &error);
+            }
         }
         Ok(
             json!({"projectedCommands":projected,"projectedSends":sent,"pendingCommands":unsupported,"pendingBatches":self.store.pending_sync_count(account)?,"heldBatches":held}),

@@ -1821,8 +1821,12 @@ fn offline(
         } => {
             let projection = profile_export::ProjectionState::read(&store, &account)?;
             projection.require_copy_permission(allow_incomplete)?;
-            profile_export::require_finished_rewrites(&store.account(&account)?.profile_path)?;
-            let manifest = store.export(&account, &destination, source_stopped)?;
+            let manifest = store.export(
+                &account,
+                &destination,
+                source_stopped,
+                profile_export::require_finished_rewrites,
+            )?;
             output.print(&projection.receipt(manifest.entries.len())?)
         }
         StoreCommand::Usage => output.print(&store.storage_usage(&account)?),

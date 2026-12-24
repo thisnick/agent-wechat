@@ -304,19 +304,14 @@ fn a_stop_after_any_step_of_a_rewrite_loses_nothing() {
             });
             assert_eq!(result.is_ok(), steps == 3, "{context}");
             let pair = read(&path);
-            if let Some(dump) = std::env::var_os("WX_TEST_DUMP_REWRITE_STEPS") {
-                let dump = PathBuf::from(dump).join(format!("{name}-{steps}"));
-                std::fs::create_dir_all(&dump).unwrap();
-                write(&dump, &pair);
-            }
             // The data file is replaced in the second step.
             let expected = if steps < 2 { &before } else { &value };
             assert_eq!(&position(&pair, messages).unwrap(), expected, "{context}");
             // Between the two files only the last confirmed pair matches, which
             // earlier versions don't read.
             assert_eq!(
-                mmkv_pair_complete(&pair.0, &pair.1),
-                steps != 2,
+                mmkv_rewrite_unfinished(&pair.0, &pair.1),
+                steps == 2,
                 "{context}"
             );
             assert_eq!(decode(&pair).is_ok(), steps != 2, "{context}");
@@ -348,4 +343,59 @@ fn a_rewrite_leaves_files_that_changed_meanwhile() {
         Err(ProfileError::SourceChanged)
     ));
     assert_eq!(read(&path), other);
+}
+
+#[test]
+fn a_change_after_the_first_step_is_kept() {
+    let directory = tempfile::tempdir().unwrap();
+    let old = (LOGIN.to_vec(), LOGIN_CRC.to_vec());
+    let path = write(directory.path(), &old);
+    let staged = rewrite(&old, AccountPosition::Messages, b"new").unwrap();
+    let options = WriteOptions {
+        exclusive_ownership_confirmed: true,
+        durable_intent_id: "synthetic".into(),
+        allow_plaintext: false,
+    };
+    // Another writer replaces the data file while the first step runs.
+    let result = publish_mmkv_append_guarded(&path, &staged, &options, || {
+        std::fs::write(&path, b"another writer").unwrap();
+        true
+    });
+    assert!(matches!(result, Err(ProfileError::SourceChanged)));
+    assert_eq!(read(&path).0, b"another writer");
+}
+
+#[test]
+fn a_position_fits_until_the_live_records_fill_the_largest_file() {
+    let key = account_mmkv_key(USER).unwrap();
+    let mut pair = (LOGIN.to_vec(), LOGIN_CRC.to_vec());
+    // 3 MiB of records this version doesn't know.
+    for name in ["large-a", "large-b", "large-c"] {
+        let update = [(name.to_owned(), Some(vec![7; 1024 * 1024]))];
+        let staged = stage_mmkv_values(&pair.0, &pair.1, &key, &update).unwrap();
+        pair = files(&staged);
+    }
+    let value = vec![9; 900 * 1024];
+    let messages = AccountPosition::Messages;
+    assert!(!account_position_needs_rewrite(&pair.0, &pair.1, USER, messages, &value).unwrap());
+    let staged = stage_account_position(&pair.0, &pair.1, USER, messages, &value).unwrap();
+    let pair = files(&staged);
+    assert!(!account_position_needs_rewrite(&pair.0, &pair.1, USER, messages, &value).unwrap());
+    let next = vec![10; 900 * 1024];
+    assert!(account_position_needs_rewrite(&pair.0, &pair.1, USER, messages, &next).unwrap());
+    let pair = files(&rewrite(&pair, messages, &next).unwrap());
+    assert_eq!(position(&pair, messages).unwrap(), next);
+}
+
+#[test]
+fn an_empty_or_corrupt_pair_is_no_unfinished_rewrite() {
+    let (data, metadata) = (LOGIN.to_vec(), LOGIN_CRC.to_vec());
+    assert!(!mmkv_rewrite_unfinished(&data, &metadata));
+    let mut empty = metadata.clone();
+    empty[28..32].fill(0);
+    empty[..4].fill(0);
+    empty[32..40].fill(0);
+    assert!(!mmkv_rewrite_unfinished(&data, &empty));
+    assert!(position(&(data.clone(), empty), AccountPosition::Messages).is_err());
+    assert!(!mmkv_rewrite_unfinished(&data, &metadata[..64]));
 }

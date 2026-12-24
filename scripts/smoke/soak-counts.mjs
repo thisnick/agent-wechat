@@ -96,9 +96,7 @@ function combineReports(left, right, sign) {
     },
     accountLocks: combine(left.accountLocks, right.accountLocks, sign),
     sync: combine(left.sync, right.sync, sign),
-    positionSaves: Object.fromEntries(
-      POSITION_COUNTERS.map((name) => [name, combine(left.positionSaves[name], right.positionSaves[name], sign)]),
-    ),
+    positionSaves: Object.fromEntries(POSITION_COUNTERS.map((name) => [name, combine(left.positionSaves[name], right.positionSaves[name], sign)])),
     loopsBefore: { started: [], busy: [], running: [] },
     loops: { started: combine(left.loops.started, right.loops.started, sign), busy: [], running: [] },
   };

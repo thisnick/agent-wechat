@@ -7,10 +7,9 @@ use std::path::Path;
 /// position may rewrite.
 const POSITION_STORES: [&str; 2] = ["config/login_configv2", "config/rs_config"];
 
-/// Refuse to copy a profile while one of its position stores is between the
-/// two file replacements of a rewrite. `--allow-incomplete` doesn't cover this:
-/// it leaves out updates, but copies a profile that official readers accept.
-/// The next start of the daemon finishes the rewrite.
+/// Refuse a profile copy in which a rewrite of a position store is unfinished.
+/// `--allow-incomplete` doesn't cover this: it leaves out updates, not half of
+/// one. `wx store recover-projection` finishes the rewrite.
 pub fn require_finished_rewrites(profile: &Path) -> Result<()> {
     let mut accounts = vec![profile.to_owned()];
     if let Ok(entries) = std::fs::read_dir(profile.join("xwechat_files")) {
@@ -26,15 +25,26 @@ pub fn require_finished_rewrites(profile: &Path) -> Result<()> {
         if !path.is_file() || !metadata.is_file() {
             continue;
         }
-        if !wechat_profile::mmkv_pair_complete(&std::fs::read(&path)?, &std::fs::read(&metadata)?) {
+        let data = read_bounded(&path, 4 * 1024 * 1024 + 4)?;
+        if wechat_profile::mmkv_rewrite_unfinished(&data, &read_bounded(&metadata, 4096)?) {
             return Err(failure(
                 9,
                 "profile_projection_pending",
-                "a sync position is only partly saved in the official profile; start the daemon with this account connected to finish it, then stop it and export again",
+                "a sync position is only partly saved in the official profile; run `wx store recover-projection` for this account, then export again",
             ));
         }
     }
     Ok(())
+}
+
+/// The start of a file, up to one byte past what a store may have.
+fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    std::fs::File::open(path)?
+        .take(limit + 1)
+        .read_to_end(&mut out)?;
+    Ok(out)
 }
 
 #[derive(serde::Serialize)]

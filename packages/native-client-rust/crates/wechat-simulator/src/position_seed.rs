@@ -33,8 +33,8 @@ pub(crate) fn fill(hub: &Path, account: &str, username: &str) -> Result<()> {
     };
     let used = || -> Result<usize> {
         let (_, metadata) = read()?;
-        let size = metadata[28..32].try_into().context("short metadata")?;
-        Ok(4 + u32::from_le_bytes(size) as usize)
+        let size = metadata.get(28..32).context("short metadata")?;
+        Ok(4 + u32::from_le_bytes(size.try_into()?) as usize)
     };
     let (data, crc) = read()?;
     let current = decode_mmkv_records(&data, &crc, &key)?
@@ -46,7 +46,7 @@ pub(crate) fn fill(hub: &Path, account: &str, username: &str) -> Result<()> {
     let reserved = record * (1 + SAVES_LEFT);
     let mut fill = 0u8;
     loop {
-        let free = FULL - reserved - used()?;
+        let free = FULL.saturating_sub(reserved + used()?);
         let overhead = POSITION.len() + 1 + 3;
         // A length of 3 bytes needs a value of at least 16,384 bytes.
         if free < overhead + 16_384 {

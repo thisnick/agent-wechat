@@ -6,7 +6,7 @@ use wechat_protocol::contact_sync::{self, ContactSyncBatch};
 use wechat_protocol::openim::ContactSyncScene;
 
 /// A sealed `rs_config` publication journal: the original MMKV files and the
-/// value to append. The WeCom stream (`sync_12`) uses the same shape.
+/// value to save. The WeCom stream (`sync_12`) uses the same shape.
 #[derive(Serialize, Deserialize)]
 pub(super) struct Publication {
     pub(super) username: String,
@@ -55,7 +55,7 @@ impl Drop for Publication {
         self.cursor.zeroize();
     }
 }
-/// Which session fence guards an `rs_config` (`sync_11`) append.
+/// Which session fence guards a save to `rs_config`.
 #[derive(Clone, Copy)]
 pub(super) enum ContactCheckpointGuard<'a> {
     /// Active push loop (`drain_contact_sync`): checks `push_state`.
@@ -277,7 +277,7 @@ impl Core {
     }
 
     /// Run recovery, publishing the contact checkpoint before the message
-    /// checkpoint so both clear cleanly without duplicate MMKV appends.
+    /// checkpoint so both clear cleanly without duplicate saves.
     pub(super) fn finish_projection_recovery(
         &self,
         account: &str,
@@ -293,12 +293,23 @@ impl Core {
         account: &str,
         guard: ContactCheckpointGuard<'_>,
     ) {
+        let log = |saved: Result<()>| {
+            if let Err(error) = saved {
+                self.log_failure(account, position_save::UNSAVED, &error);
+            }
+        };
+        // A WeCom save that was started holds back contact saves, and an export
+        // of the profile, until it is finished.
+        let started = self.store.runtime(account, "openim-cursor-publication");
+        if matches!(started, Ok(Some(_))) {
+            log(self.publish_openim_checkpoint(account, guard));
+        }
         if self
             .store
             .pending_contact_sync_count(account)
             .is_ok_and(|pending| pending == 0)
         {
-            let _ = self.publish_contact_checkpoint_inner(account, guard);
+            log(self.publish_contact_checkpoint_inner(account, guard));
         }
     }
 
@@ -334,7 +345,7 @@ impl Core {
         if is_recovery && self.identity_binding(account)?.is_none() {
             return Ok(());
         }
-        // Both streams append to `rs_config`, and a journal binds the file as
+        // Both streams save to `rs_config`, and a journal binds the file as
         // it was. Never start a publication while the WeCom stream's journal
         // waits: that would make it stale. Its next pass finishes it first.
         if self
@@ -403,27 +414,7 @@ impl Core {
         );
         contact_sync::validate_cursor(&journal.cursor)?;
         let staged = journal.save(position).stage(journal.rewrite)?;
-        let options = self.write_options(account, purpose)?;
-        let published = match guard {
-            ContactCheckpointGuard::Push(fence) => {
-                wechat_profile::publish_mmkv_append_guarded(&path, &staged, &options, || {
-                    self.push_state(account, fence).is_ok()
-                })?
-            }
-            ContactCheckpointGuard::Session(fence) => {
-                wechat_profile::publish_mmkv_append_guarded(&path, &staged, &options, || {
-                    self.store
-                        .runtime(account, "logged-out")
-                        .ok()
-                        .flatten()
-                        .is_none()
-                        && self.session_state(account, fence).is_ok()
-                })?
-            }
-            ContactCheckpointGuard::Offline => {
-                wechat_profile::publish_mmkv_append(&path, &staged, &options)?
-            }
-        };
+        let published = self.publish_contact_position(account, &path, &staged, purpose, guard)?;
         self.count_position_save(position, &staged, &published, sealed.len());
         self.store.finish_contact_cursor_projection(
             account,

@@ -281,8 +281,8 @@ pub(crate) fn check_plans(file: &Path) -> Result<()> {
 /// Seed a stopped account's `control.sqlite` with synthetic `#1209`-scale rows
 /// across `runtime`, `media_assets`, `media_jobs`, `media_sources`,
 /// `apply_intents`, and `operations` so the large-store soak verifies indexed
-/// queries under realistic table sizes, and fill the profile's position stores
-/// of `username`.
+/// queries under realistic table sizes, and fill the profile's message
+/// sync position store of `username`.
 pub(crate) fn seed_large(
     root: &Path,
     account: &str,

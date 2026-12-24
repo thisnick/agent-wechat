@@ -492,12 +492,21 @@ fn safe_pair_path(path: &std::path::Path) -> Result<std::path::PathBuf> {
     }
     Ok(target)
 }
-fn replace_mmkv_file(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+/// Replace `path` with `bytes`. `ready` is asked once the new file is on disk,
+/// right before it takes the old one's place.
+fn replace_mmkv_file(
+    path: &std::path::Path,
+    bytes: &[u8],
+    ready: impl FnOnce() -> Result<bool>,
+) -> Result<()> {
     use std::io::Write;
     let parent = path.parent().ok_or(ProfileError::InvalidQuery)?;
     let mut staged = wechat_platform::private_tempfile_in(parent, ".wx-mmkv-")?;
     staged.write_all(bytes)?;
     staged.as_file().sync_all()?;
+    if !ready()? {
+        return Err(ProfileError::SourceChanged);
+    }
     staged
         .persist(path)
         .map_err(|e| ProfileError::Io(e.error))?;
@@ -518,8 +527,8 @@ pub fn publish_mmkv_append(
 ) -> Result<MmkvPublication> {
     publish_mmkv_append_guarded(path, staged, options, || true)
 }
-/// Recheck an external authorization fence before each independent data/metadata
-/// commit. If the fence closes between commits, the caller retains its sealed
+/// Recheck an external authorization fence, and that both files are still as the
+/// last step left them, before each independent data/metadata commit. If the fence closes between commits, the caller retains its sealed
 /// intent and the ordinary append replay rules accept the data-first state.
 pub fn publish_mmkv_append_guarded(
     path: impl AsRef<std::path::Path>,
@@ -564,28 +573,19 @@ pub fn publish_mmkv_append_guarded(
     {
         return Err(ProfileError::SourceChanged);
     }
+    let mut ready = |expected_meta: [u8; 32], expected_data: [u8; 32]| -> Result<bool> {
+        Ok(mmkv_hash(&std::fs::read(&meta)?) == expected_meta
+            && mmkv_hash(&std::fs::read(&path)?) == expected_data
+            && allowed())
+    };
     if let Some(prepared) = prepared.filter(|_| current_meta != ready_meta) {
-        if !allowed() {
-            return Err(ProfileError::SourceChanged);
-        }
-        replace_mmkv_file(&meta, prepared)?;
+        replace_mmkv_file(&meta, prepared, || ready(current_meta, current_data))?;
     }
     let replace_data = current_data != new_data;
     if replace_data {
-        if !allowed() {
-            return Err(ProfileError::SourceChanged);
-        }
-        replace_mmkv_file(&path, staged.data())?;
+        replace_mmkv_file(&path, staged.data(), || ready(ready_meta, current_data))?;
     }
-    if mmkv_hash(&std::fs::read(&meta)?) != ready_meta
-        || mmkv_hash(&std::fs::read(&path)?) != new_data
-    {
-        return Err(ProfileError::SourceChanged);
-    }
-    if !allowed() {
-        return Err(ProfileError::SourceChanged);
-    }
-    replace_mmkv_file(&meta, staged.metadata())?;
+    replace_mmkv_file(&meta, staged.metadata(), || ready(ready_meta, new_data))?;
     Ok(MmkvPublication {
         data_replaced: replace_data,
         metadata_replaced: true,

@@ -25,6 +25,7 @@ const CONFIRMED_CRC: usize = 36;
 
 /// A position that an account keeps in one of its two position stores.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AccountPosition {
     /// The message sync key in `config/login_configv2`.
     Messages,
@@ -41,6 +42,14 @@ impl AccountPosition {
             Self::Messages => "mmkv_key_sync_key",
             Self::Contacts => "sync_11",
             Self::WeCom => "sync_12",
+        }
+    }
+
+    /// The path of the store that holds the position, in the account's folder.
+    pub fn store(self) -> &'static str {
+        match self {
+            Self::Messages => "config/login_configv2",
+            Self::Contacts | Self::WeCom => "config/rs_config",
         }
     }
 
@@ -71,21 +80,29 @@ fn set(metadata: &mut [u8], offset: usize, value: u32) {
     metadata[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-fn matches(data: &[u8], size: u32, crc: u32) -> bool {
-    data.get(HEADER..)
-        .and_then(|rest| rest.get(..size as usize))
-        .is_some_and(|cipher| crc32fast::hash(cipher) == crc)
+/// Whether the data file holds a ciphertext of the size and CRC32 at these two
+/// offsets of the metadata. No store has an empty ciphertext.
+fn matches(data: &[u8], metadata: &[u8], size: usize, crc: usize) -> bool {
+    let size = number(metadata, size) as usize;
+    size > 0
+        && data
+            .get(HEADER..)
+            .and_then(|rest| rest.get(..size))
+            .is_some_and(|cipher| crc32fast::hash(cipher) == number(metadata, crc))
 }
 
-/// Whether a store's data file matches the size and checksum in its metadata.
-/// It doesn't between the two file replacements of a rewrite.
-pub fn mmkv_pair_complete(data: &[u8], metadata: &[u8]) -> bool {
-    metadata.len() >= 112 && matches(data, number(metadata, SIZE), number(metadata, CRC))
+/// Whether a store is between a rewrite's new data file and its final metadata:
+/// the data file matches only the size and checksum last confirmed. Official
+/// readers use those then; earlier versions of this crate refuse the store.
+pub fn mmkv_rewrite_unfinished(data: &[u8], metadata: &[u8]) -> bool {
+    (112..=PAGE).contains(&metadata.len())
+        && !matches(data, metadata, SIZE, CRC)
+        && matches(data, metadata, CONFIRMED_SIZE, CONFIRMED_CRC)
 }
 
 /// Read a position from a store's two files, or an empty value if the store
-/// has none. A pair left between the two file replacements of a rewrite is read
-/// through the last confirmed size and checksum, as official readers do.
+/// has none. An unfinished rewrite is read through the last confirmed size and
+/// checksum, as official readers do. See [`mmkv_rewrite_unfinished`].
 pub fn read_account_position(
     data: &[u8],
     metadata: &[u8],
@@ -93,18 +110,18 @@ pub fn read_account_position(
     position: AccountPosition,
 ) -> Result<Zeroizing<Vec<u8>>> {
     let key = account_mmkv_key(username)?;
-    let mut metadata = metadata.to_vec();
-    if metadata.len() >= 112 && !mmkv_pair_complete(data, &metadata) {
-        let (size, crc) = (
-            number(&metadata, CONFIRMED_SIZE),
-            number(&metadata, CONFIRMED_CRC),
-        );
-        if size > 0 && matches(data, size, crc) {
-            set(&mut metadata, SIZE, size);
-            set(&mut metadata, CRC, crc);
-        }
+    let mut confirmed = Vec::new();
+    if mmkv_rewrite_unfinished(data, metadata) {
+        confirmed.extend_from_slice(metadata);
+        set(&mut confirmed, SIZE, number(metadata, CONFIRMED_SIZE));
+        set(&mut confirmed, CRC, number(metadata, CONFIRMED_CRC));
     }
-    Ok(decode_mmkv_records(data, &metadata, &key)?
+    let metadata = if confirmed.is_empty() {
+        metadata
+    } else {
+        &confirmed
+    };
+    Ok(decode_mmkv_records(data, metadata, &key)?
         .string_value(position.key())?
         .unwrap_or_default())
 }
@@ -118,14 +135,15 @@ fn record_size(name: &str, value: &[u8]) -> usize {
 
 /// The file size the official growth rule gives a fresh store: room for the
 /// live records and the next one, and for at least eight more of average size,
-/// doubling from one page. `live` is the size of `count` live records.
+/// doubling from one page. `live` is the size of `count` live records, which
+/// have to fit the largest file themselves.
 fn fresh_file_size(live: usize, count: usize, incoming: usize) -> Result<usize> {
-    let needed = HEADER + HOLDER + live + incoming;
-    if needed > MAX_FILE {
+    if HEADER + HOLDER + live > MAX_FILE {
         return Err(ProfileError::ResourceLimit);
     }
+    let needed = HEADER + HOLDER + live + incoming;
     let average = needed.div_ceil(count + 1);
-    let room = needed + average * ((count + 1) / 2).max(8);
+    let room = needed + average * count.div_ceil(2).max(8);
     let mut size = PAGE;
     while size <= room && size < MAX_FILE {
         size *= 2;
@@ -202,8 +220,11 @@ pub fn account_position_needs_rewrite(
 ) -> Result<bool> {
     let key = account_mmkv_key(username)?;
     let live = live(data, metadata, &key, position.update(value)?)?;
+    if !live.changed {
+        return Ok(false);
+    }
     let fresh = fresh_file_size(live.size, live.entries.len(), live.incoming)?;
-    Ok(live.changed && HEADER + live.used + live.incoming > fresh)
+    Ok(HEADER + live.used + live.incoming > fresh)
 }
 
 /// Stage an append of `value` to the position's store. See

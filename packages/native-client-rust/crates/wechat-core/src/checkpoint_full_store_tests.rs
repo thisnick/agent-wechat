@@ -327,21 +327,12 @@ fn a_restart_between_the_two_files_of_a_rewrite_finishes_it() {
     })
     .unwrap_err();
     let metadata = std::fs::read(path.with_extension("crc")).unwrap();
-    assert!(!wechat_profile::mmkv_pair_complete(
+    assert!(wechat_profile::mmkv_rewrite_unfinished(
         &std::fs::read(&path).unwrap(),
         &metadata
     ));
     drop(core);
     let root = directory.path().join("data");
-    if let Some(copy) = std::env::var_os("WX_TEST_COPY_STOPPED_REWRITE") {
-        // For running another version of the daemon on this state.
-        let copied = std::process::Command::new("cp")
-            .arg("-a")
-            .arg(&root)
-            .arg(copy)
-            .status();
-        assert!(copied.unwrap().success());
-    }
     let store = Arc::new(Store::open_existing(&root).unwrap());
     let core = offline_core(store);
     // The new position is readable before the save is finished.
@@ -486,4 +477,62 @@ fn the_shared_store_stays_readable_for_one_stream_while_the_other_rewrites_it() 
         std::fs::read(path.with_extension("crc")).unwrap(),
         staged.metadata()
     );
+}
+
+#[test]
+fn recovery_without_a_connection_finishes_a_stopped_save_of_the_wecom_position() {
+    use super::super::contact_sync::Publication;
+    let (directory, core) = connected();
+    let (_, identity, path) = core.contact_store("one").unwrap();
+    let position = wechat_profile::AccountPosition::WeCom;
+    let journal = Publication {
+        username: identity.username.clone(),
+        data: std::fs::read(&path).unwrap(),
+        metadata: std::fs::read(path.with_extension("crc")).unwrap(),
+        cursor: b"wecom".to_vec(),
+        rewrite: true,
+    };
+    for (key, plain) in [
+        ("openim-received-cursor", b"wecom".to_vec()),
+        (
+            "openim-cursor-publication",
+            serde_json::to_vec(&journal).unwrap(),
+        ),
+    ] {
+        let sealed = core.vault.seal("one", key, &plain).unwrap();
+        core.store.put_runtime("one", key, &sealed).unwrap();
+    }
+    let staged = journal.save(position).stage(true).unwrap();
+    let options = core.write_options("one", "synthetic").unwrap();
+    let mut left = 2;
+    wechat_profile::publish_mmkv_append_guarded(&path, &staged, &options, || {
+        left -= 1;
+        left >= 0
+    })
+    .unwrap_err();
+    drop(core);
+    let store = Arc::new(Store::open_existing(&directory.path().join("data")).unwrap());
+    let core = offline_core(store);
+    core.recover_projection("one").unwrap();
+    assert_eq!(
+        std::fs::read(path.with_extension("crc")).unwrap(),
+        staged.metadata()
+    );
+    let left = core.store.runtime("one", "openim-cursor-publication");
+    assert!(left.unwrap().is_none());
+}
+
+#[test]
+fn a_failure_that_repeats_is_logged_once_in_a_while() {
+    let (_directory, core) = connected();
+    let last = |core: &Core| {
+        let logged = core.logged_failures.lock().unwrap();
+        logged.values().next().cloned().unwrap()
+    };
+    core.log_failure("one", "synthetic", &anyhow::anyhow!("first"));
+    let first = last(&core);
+    core.log_failure("one", "synthetic", &anyhow::anyhow!("first"));
+    assert_eq!(last(&core), first);
+    core.log_failure("one", "synthetic", &anyhow::anyhow!("second"));
+    assert_eq!(last(&core).0, "second");
 }

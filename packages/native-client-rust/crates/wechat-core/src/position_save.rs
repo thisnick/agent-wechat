@@ -57,6 +57,9 @@ impl PositionSave<'_> {
 /// logged: a failure that repeats on every pass is logged once in a while.
 pub(super) type LoggedFailures = Mutex<BTreeMap<(String, &'static str), (String, Instant)>>;
 
+/// What a failed save is logged as.
+pub(super) const UNSAVED: &str = "sync position not saved";
+
 const LOG_AGAIN: Duration = Duration::from_secs(600);
 
 impl Core {
@@ -70,10 +73,7 @@ impl Core {
         journal: usize,
     ) {
         let label = crate::PositionSaveLabel {
-            store: match position {
-                AccountPosition::Messages => "login_configv2",
-                AccountPosition::Contacts | AccountPosition::WeCom => "rs_config",
-            },
+            store: position.store().trim_start_matches("config/"),
             caller: Location::caller(),
         };
         let mut written = 0;
@@ -90,13 +90,37 @@ impl Core {
         counts.journal_bytes.add(label, journal as u64);
     }
 
+    /// Publish a staged save to `rs_config`, as long as `guard` holds.
+    pub(super) fn publish_contact_position(
+        &self,
+        account: &str,
+        path: &std::path::Path,
+        staged: &StagedMmkv,
+        purpose: &str,
+        guard: contact_sync::ContactCheckpointGuard<'_>,
+    ) -> Result<MmkvPublication> {
+        use contact_sync::ContactCheckpointGuard as Guard;
+        let options = self.write_options(account, purpose)?;
+        let allowed = || match guard {
+            Guard::Push(fence) => self.push_state(account, fence).is_ok(),
+            Guard::Session(fence) => {
+                let logged_out = self.store.runtime(account, "logged-out");
+                matches!(logged_out, Ok(None)) && self.session_state(account, fence).is_ok()
+            }
+            Guard::Offline => true,
+        };
+        Ok(wechat_profile::publish_mmkv_append_guarded(
+            path, staged, &options, allowed,
+        )?)
+    }
+
     /// Save the received message position to the official profile, as part of a
     /// pass with more work to do. A save that fails stays pending for the next
     /// pass. It says nothing about the connection, so it doesn't end the pass.
     pub(crate) fn save_profile_checkpoint(&self, account: &str) {
         if let Err(error) = self.publish_profile_checkpoint(account) {
             self.count_sync(crate::SyncWork::ProfileCheckpointFailed);
-            self.log_failure(account, "sync position not saved", &error);
+            self.log_failure(account, UNSAVED, &error);
         }
     }
 

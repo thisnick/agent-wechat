@@ -65,6 +65,7 @@ jobs:
               - 'scripts/smoke/media-assertions*.mjs'
               - 'scripts/smoke/soak-counts*.mjs'
               - 'scripts/smoke/soak-moments*.mjs'
+              - 'scripts/smoke/soak-positions*.mjs'
               - 'scripts/smoke/soak-retention*.mjs'
               - 'scripts/release/build*'
               - 'scripts/release/preflight*'

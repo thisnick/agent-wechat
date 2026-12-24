@@ -248,7 +248,7 @@ impl Core {
     ) -> Result<bool> {
         let mut state = self.push_state(account, fence)?;
         self.project_contact_pending(account)?;
-        self.publish_openim_checkpoint(account, fence)?;
+        self.publish_openim_checkpoint(account, contact_sync::ContactCheckpointGuard::Push(fence))?;
         let expected = self
             .store
             .runtime(account, "account-state")?
@@ -270,7 +270,7 @@ impl Core {
         };
         let more = reply.has_more();
         self.commit_openim_page(account, reply, raw, &buffer)?;
-        self.publish_openim_checkpoint(account, fence)?;
+        self.publish_openim_checkpoint(account, contact_sync::ContactCheckpointGuard::Push(fence))?;
         Ok(more)
     }
 
@@ -358,7 +358,7 @@ impl Core {
     pub(super) fn publish_openim_checkpoint(
         &self,
         account: &str,
-        fence: &SessionFence,
+        guard: contact_sync::ContactCheckpointGuard<'_>,
     ) -> Result<()> {
         if self.store.pending_openim_sync_count(account)? != 0 {
             return Ok(());
@@ -370,7 +370,7 @@ impl Core {
         else {
             return Ok(());
         };
-        // Both streams append to `rs_config`, and a journal binds the file as
+        // Both streams save to `rs_config`, and a journal binds the file as
         // it was. Never start a publication while the contact drain's journal
         // waits: that would make it stale. Its next pass finishes it first.
         if self
@@ -434,12 +434,7 @@ impl Core {
             codes::CONTACT_PUBLICATION_IDENTITY_OR_GENERATION_MISMATCH
         );
         let staged = journal.save(position).stage(journal.rewrite)?;
-        let published = wechat_profile::publish_mmkv_append_guarded(
-            &path,
-            &staged,
-            &self.write_options(account, purpose)?,
-            || self.push_state(account, fence).is_ok(),
-        )?;
+        let published = self.publish_contact_position(account, &path, &staged, purpose, guard)?;
         self.count_position_save(position, &staged, &published, sealed.len());
         self.store.finish_openim_cursor_projection(
             account,
