@@ -57,6 +57,26 @@ const wechat_protocol::contact_labels::LIST_CGI | (u16, &str) | CGI and path of 
 const wechat_protocol::contact_labels::MAX_LABEL_NAME_UTF16 | usize | Longest label name the official Contacts Manager accepts, in UTF-16 units.
 const wechat_protocol::contact_labels::MODIFY_CGI | (u16, &str) | CGI and path of the request that replaces contacts' label sets.
 const wechat_protocol::contact_labels::UPDATE_CGI | (u16, &str) | CGI and path of the label rename request.
+const wechat_protocol::ext_devices::EXT_DEVICE_CONTROL_CGI | u16 | CGI number for `extdevicecontrol` (792).
+const wechat_protocol::ext_devices::EXT_DEVICE_CONTROL_PATH | &str | Short-link path for `extdevicecontrol`.
+const wechat_protocol::ext_devices::EXT_DEVICE_LOGIN_CONFIRM_CANCEL_CGI | u16 | CGI number for `extdeviceloginconfirmcancel` (973).
+const wechat_protocol::ext_devices::EXT_DEVICE_LOGIN_CONFIRM_CANCEL_PATH | &str | Short-link path for `extdeviceloginconfirmcancel`.
+const wechat_protocol::ext_devices::EXT_DEVICE_LOGIN_CONFIRM_GET_CGI | u16 | CGI number for `extdeviceloginconfirmget` (971).
+const wechat_protocol::ext_devices::EXT_DEVICE_LOGIN_CONFIRM_GET_PATH | &str | Short-link path for `extdeviceloginconfirmget`.
+const wechat_protocol::ext_devices::EXT_DEVICE_LOGIN_CONFIRM_OK_CGI | u16 | CGI number for `extdeviceloginconfirmok` (972).
+const wechat_protocol::ext_devices::EXT_DEVICE_LOGIN_CONFIRM_OK_PATH | &str | Short-link path for `extdeviceloginconfirmok`.
+const wechat_protocol::ext_devices::EXT_DEVICE_OPLOG_CGI | u16 | CGI number for `extdeviceoplog` (4048).
+const wechat_protocol::ext_devices::EXT_DEVICE_OPLOG_PATH | &str | Short-link path for `extdeviceoplog`.
+const wechat_protocol::ext_devices::FUNCTION_SWITCH_ONLINE_PUSH_MUTE | u32 | `FunctionSwitch` ID toggling phone push mute while a desktop session is online.
+const wechat_protocol::ext_devices::GET_EXT_DEVICE_INFO_CGI | u16 | CGI number for `getextdeviceinfo` (17692).
+const wechat_protocol::ext_devices::GET_EXT_DEVICE_INFO_PATH | &str | Short-link path for `getextdeviceinfo`.
+const wechat_protocol::ext_devices::GET_ONLINE_INFO_CGI | u16 | CGI number for `getonlineinfo` (526).
+const wechat_protocol::ext_devices::GET_ONLINE_INFO_PATH | &str | Short-link path for `getonlineinfo`.
+const wechat_protocol::ext_devices::LOGOUT_WEB_WX_CGI | u16 | CGI number for `logoutwebwx` (281).
+const wechat_protocol::ext_devices::LOGOUT_WEB_WX_PATH | &str | Short-link path for `logoutwebwx`.
+const wechat_protocol::ext_devices::MOD_FUNCTION_SWITCH_CMD_ID | u32 | Oplog command ID for `FunctionSwitch`.
+const wechat_protocol::ext_devices::OPLOG_CGI | u16 | CGI number for `oplog` (681).
+const wechat_protocol::ext_devices::OPLOG_PATH | &str | Short-link path for `oplog`.
 const wechat_protocol::favorites::ADD_MISSING_FILES | i32 | Service code of an add the server refused because CDN files named in the item were not found. The reply lists them in [`FavoriteAddReply::failed_file_ids`] (empty means all of them); the official client uploads them again and repeats the add with the same client ID.
 const wechat_protocol::favorites::BATCH_GET_LIMIT | usize | Most ids one detail read may ask for; the official client reads in batches of this size.
 const wechat_protocol::favorites::BATCH_GET_SECURITY_CHECK | i32 | Service code of a detail read the server refused until the account passes a security check on the phone. The official client stops reading details when it gets this code and does not retry. It arrives as a [`ServiceRejected`] with [`Service::Favorites`].
@@ -1045,6 +1065,50 @@ field wechat_protocol::custom_stickers::StickerSources::encrypt_url | core::opti
 field wechat_protocol::custom_stickers::StickerSources::extern_md5 | core::option::Option<alloc::string::String> | Field 9: MD5 of the decrypted `extern_url` bytes. A checksum, not a key.
 field wechat_protocol::custom_stickers::StickerSources::extern_url | core::option::Option<alloc::string::String> | Field 8: encrypted external copy of the original.
 field wechat_protocol::custom_stickers::StickerSources::product_id | core::option::Option<alloc::string::String> | Field 7: sticker pack product ID, for a sticker saved from a pack.
+field wechat_protocol::ext_devices::ExtDeviceDetailInfo::enable_ext_device_auto_login | bool | Whether auto-login is enabled for this device.
+field wechat_protocol::ext_devices::ExtDeviceDetailInfo::ext_device_client_version | u32 | Reported client version integer.
+field wechat_protocol::ext_devices::ExtDeviceDetailInfo::ext_device_last_login_time | u64 | Last login timestamp in Unix seconds.
+field wechat_protocol::ext_devices::ExtDeviceDetailInfo::ext_device_name | alloc::string::String | Device display name.
+field wechat_protocol::ext_devices::ExtDeviceDetailInfo::ext_device_online | bool | Whether the device is currently online.
+field wechat_protocol::ext_devices::ExtDeviceDetailInfo::ext_device_type | alloc::string::String | Device type label.
+field wechat_protocol::ext_devices::ExtDeviceDetailInfo::ext_device_uuid | alloc::string::String | Unique external device UUID.
+field wechat_protocol::ext_devices::ExtDeviceDetailInfo::support_ext_device_auto_login | bool | Whether this device supports auto-login.
+field wechat_protocol::ext_devices::ExtDeviceDetailInfo::wording | alloc::string::String | Optional descriptive wording.
+field wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply::auto_login_tip | alloc::string::String | Optional tip explaining auto-login behavior.
+field wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply::button_cancel | alloc::string::String | Secondary cancel button label.
+field wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply::button_ok | alloc::string::String | Primary confirmation button label.
+field wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply::content | alloc::string::String | Prompt or status body text.
+field wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply::device_name | alloc::string::String | Target device display name.
+field wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply::error_message | core::option::Option<alloc::string::String> | Error message when rejected or expired, if any.
+field wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply::expired | bool | Whether the login QR challenge has expired.
+field wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply::icon_type | u32 | Icon type code.
+field wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply::login_client_version | u32 | Target desktop client version integer.
+field wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply::need_show_sync_msg_button | bool | Whether a message-sync option should be presented.
+field wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply::ok | bool | Whether the operation succeeded without error or expiration.
+field wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply::op | alloc::string::String | Operation name (`get`, `ok`, or `cancel`).
+field wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply::spam_verify_url | core::option::Option<alloc::string::String> | Optional spam verification URL returned by the server.
+field wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply::title | alloc::string::String | Prompt or status title.
+field wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply::warning | alloc::string::String | Optional security warning text.
+field wechat_protocol::ext_devices::OnlineDeviceEntry::auto_login_enabled | bool | Whether auto-login is currently enabled (flag bit 12 when shown).
+field wechat_protocol::ext_devices::OnlineDeviceEntry::banner_title | alloc::string::String | Banner title derived from summary text or device name.
+field wechat_protocol::ext_devices::OnlineDeviceEntry::client_version | u32 | Linked client version integer.
+field wechat_protocol::ext_devices::OnlineDeviceEntry::device_host_name | core::option::Option<alloc::string::String> | Reported host name from wording XML, if present.
+field wechat_protocol::ext_devices::OnlineDeviceEntry::device_id | core::option::Option<alloc::vec::Vec<u8>> | Raw device ID bytes, if present.
+field wechat_protocol::ext_devices::OnlineDeviceEntry::device_name | alloc::string::String | Resolved display label for the device.
+field wechat_protocol::ext_devices::OnlineDeviceEntry::device_type | u32 | Device type code reported by the server.
+field wechat_protocol::ext_devices::OnlineDeviceEntry::flag | u32 | Per-device capability flag bitmask.
+field wechat_protocol::ext_devices::OnlineDeviceEntry::icon_type | u32 | Server icon type code.
+field wechat_protocol::ext_devices::OnlineDeviceEntry::is_locked | bool | Whether the linked device is currently locked.
+field wechat_protocol::ext_devices::OnlineDeviceEntry::online_status | u32 | Status bitmask (bit 2 indicates locked state).
+field wechat_protocol::ext_devices::OnlineDeviceEntry::show_auto_login | bool | Whether the UI may expose auto-login toggling (flag bit 11).
+field wechat_protocol::ext_devices::OnlineDeviceEntry::stype | u32 | Sub-type reported by the server.
+field wechat_protocol::ext_devices::OnlineDeviceEntry::uuid | core::option::Option<alloc::string::String> | Session UUID used for lock/logout/detail requests.
+field wechat_protocol::ext_devices::OnlineDeviceEntry::wording | alloc::string::String | Descriptive wording or host summary.
+field wechat_protocol::ext_devices::OnlineDevicesReply::devices | alloc::vec::Vec<wechat_protocol::ext_devices::OnlineDeviceEntry> | Parsed linked device entries.
+field wechat_protocol::ext_devices::OnlineDevicesReply::flag | u32 | Response-level capability flag bitmask.
+field wechat_protocol::ext_devices::OnlineDevicesReply::online_count | u32 | Count of online linked sessions.
+field wechat_protocol::ext_devices::OnlineDevicesReply::summary_text | core::option::Option<alloc::string::String> | Extracted plain summary text, if available.
+field wechat_protocol::ext_devices::OnlineDevicesReply::summary_xml | core::option::Option<alloc::string::String> | Raw summary XML string, if supplied.
 field wechat_protocol::favorites::FavoriteAddReply::failed_file_ids | alloc::vec::Vec<alloc::string::String> | With [`ADD_MISSING_FILES`], the CDN file IDs the server did not find.
 field wechat_protocol::favorites::FavoriteAddReply::id | u32 | The favorite's ID, or 0. The server can return an ID with a non-zero result; the official client keeps it and later changes that favorite instead of adding it again.
 field wechat_protocol::favorites::FavoriteAddReply::raw | alloc::vec::Vec<u8> | The complete reply.
@@ -2399,12 +2463,15 @@ fn wechat_protocol::NativeClient::call_live_sync_with_wait_timeout | #[cfg(not(t
 fn wechat_protocol::NativeClient::call_rpc | async fn(&self, route: wechat_protocol::calls::host_policy::CallHostRoute, request: alloc::vec::Vec<u8>) -> anyhow::Result<alloc::vec::Vec<u8>> | Execute one call request using this client's account. No automatic retry.
 fn wechat_protocol::NativeClient::call_rpc_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(&self, route: wechat_protocol::calls::host_policy::CallHostRoute, request: alloc::vec::Vec<u8>, before_submit: F) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Recheck account lifetime and caller authority immediately before transport handoff. A returned error must not be interpreted as proof of no submission.
 fn wechat_protocol::NativeClient::call_rpc_observed | #[cfg(not(target_arch = \"wasm32\"))] async fn<F, O>(&self, route: wechat_protocol::calls::host_policy::CallHostRoute, request: alloc::vec::Vec<u8>, before_submit: F, retain_reply: O) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static, O: core::ops::function::Fn(&[u8]) -> anyhow::Result<()> + core::marker::Send + core::marker::Sync + 'static | Retain a verified call reply before adopting its cookie or returning it to the calling runtime. The callback must protect these account-specific bytes, must not log them, and must not reenter this client. Failure is an uncertain submitted operation, not permission to submit another request.
+fn wechat_protocol::NativeClient::cancel_ext_device_login | async fn(&self, login_url: &str) -> anyhow::Result<()> | Cancel a desktop login confirmation prompt (`extdeviceloginconfirmcancel`, CGI 973).
 fn wechat_protocol::NativeClient::cdn_config | async fn(&self) -> anyhow::Result<wechat_protocol::media::CdnConfig> | MISSING DOC
 fn wechat_protocol::NativeClient::channels_media | async fn(&self, post: &wechat_protocol::client::channels::ChannelsPost, ticket: &wechat_protocol::client::channels::ChannelsTicket, page: &wechat_protocol::client::channels::ChannelsPage) -> anyhow::Result<wechat_protocol::client::channels::ChannelsMedia> | Request a Channels post's detail and return its single video's fresh playback material. Submitted once.
 fn wechat_protocol::NativeClient::channels_page | async fn(&self, post: &wechat_protocol::client::channels::ChannelsPost) -> anyhow::Result<wechat_protocol::client::channels::ChannelsPage> | Request the authenticated page address for a Channels post. Submitted once.
 fn wechat_protocol::NativeClient::channels_ticket | async fn(&self) -> anyhow::Result<wechat_protocol::client::channels::ChannelsTicket> | Request a new H5 ticket for Channels post lookups. Submitted once, without renewal or retry.
 fn wechat_protocol::NativeClient::complete_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::AccountState> | Asynchronously exchange an approved challenge for secret account credentials once using this client's [`crate::transport::ProtocolTransport`].
+fn wechat_protocol::NativeClient::confirm_ext_device_login | async fn(&self, login_url: &str, sync_msg: bool, enable_auto_login: bool) -> anyhow::Result<()> | Approve a desktop login confirmation prompt (`extdeviceloginconfirmok`, CGI 972).
 fn wechat_protocol::NativeClient::contact_rpc_raw | async fn(&self, request: &wechat_protocol::client::contact_requests::ContactRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Return authenticated contact reply bytes for protected caller-owned receipt storage.
+fn wechat_protocol::NativeClient::control_ext_device_lock | async fn(&self, lock: bool, device_type: u32, uuid: core::option::Option<&str>) -> anyhow::Result<()> | Lock or unlock a linked desktop session (`extdevicecontrol`, CGI 792).
 fn wechat_protocol::NativeClient::custom_stickers_raw | async fn(&self, request: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Return one custom-list or metadata reply for caller-owned receipt retention. The request must come from the bounded custom-sticker builders.
 fn wechat_protocol::NativeClient::download_app_attach_chunk | async fn(&self, request: &wechat_protocol::wire::AppAttachRequest) -> anyhow::Result<wechat_protocol::wire::AppAttachChunk> | Fetch one chunk of an oversized application-message attachment through CGI 221.
 fn wechat_protocol::NativeClient::download_avatars | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::wire::AvatarBytes>> | MISSING DOC
@@ -2423,6 +2490,9 @@ fn wechat_protocol::NativeClient::favorites_sync_page | async fn(&self, selector
 fn wechat_protocol::NativeClient::favorites_touch | async fn(&self, id: u32, update_time: u32) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteTouchReply> | Move one Favorites item's time to `update_time` (Unix seconds), as the official client does when a message already in Favorites is added again. A non-zero result comes back in [`fav::FavoriteTouchReply::ret`].
 fn wechat_protocol::NativeClient::from_account_with_transport | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Bind an accepted account to a client backed by a pluggable [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::from_account_with_transport_and_persistence | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport, persistence: alloc::sync::Arc<dyn wechat_protocol::client::account::AccountPersistence>) -> anyhow::Result<Self> | Bind an accepted account with both a pluggable [`crate::transport::ProtocolTransport`] and a data-only persistence callback. Construction performs no network operation or initial write.
+fn wechat_protocol::NativeClient::get_ext_device_info | async fn(&self, uuid: &str) -> anyhow::Result<wechat_protocol::ext_devices::ExtDeviceDetailInfo> | Fetch details for a specific linked device (`getextdeviceinfo`, CGI 17692).
+fn wechat_protocol::NativeClient::get_ext_device_login_confirm | async fn(&self, login_url: &str, device_name: &str) -> anyhow::Result<wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply> | Inspect a desktop login confirmation prompt (`extdeviceloginconfirmget`, CGI 971).
+fn wechat_protocol::NativeClient::get_online_info | async fn(&self, language: &str) -> anyhow::Result<wechat_protocol::ext_devices::OnlineDevicesReply> | List currently online external devices (`getonlineinfo`, CGI 526).
 fn wechat_protocol::NativeClient::group_detail_raw | async fn(&self, group_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::group_inventory | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::client::group_inventory::GroupMetadataPage> | MISSING DOC
 fn wechat_protocol::NativeClient::group_mutation_raw | async fn(&self, request: &wechat_protocol::client::group_mutation::GroupRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2432,6 +2502,7 @@ fn wechat_protocol::NativeClient::init_contacts | async fn(&self, contact_sequen
 fn wechat_protocol::NativeClient::init_contacts_receipt | async fn(&self, contact_sequence: u32, room_sequence: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::InitContactPage>> | MISSING DOC
 fn wechat_protocol::NativeClient::large_cdn_config | async fn(&self, route: wechat_protocol::media::large_cdn_config::LargeCdnRoute) -> anyhow::Result<wechat_protocol::media::CdnConfig> | MISSING DOC
 fn wechat_protocol::NativeClient::logout | async fn(&self) -> anyhow::Result<wechat_protocol::client::logout::LogoutReply> | Fence admission, drain prior requests, then submit logout at most once. The owner stays stopped after rejection, cancellation or uncertainty; this operation does not revoke remembered-device trust or delete profiles.
+fn wechat_protocol::NativeClient::logout_ext_device | async fn(&self, device_type: u32, client_version: u32, uuid: core::option::Option<&str>) -> anyhow::Result<()> | Log out a linked desktop or web session (`logoutwebwx`, CGI 281).
 fn wechat_protocol::NativeClient::lookup_contacts | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<wechat_protocol::wire::ContactLookup> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_contacts_raw | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_contacts_receipt | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::ContactLookup>> | MISSING DOC
@@ -2500,6 +2571,8 @@ fn wechat_protocol::NativeClient::send_video_with_group | async fn(&self, destin
 fn wechat_protocol::NativeClient::send_video_with_options | async fn(&self, destination: &str, client_id: &str, upload: &wechat_protocol::media::UploadedVideo, play_seconds: u32, options: wechat_protocol::media_send::quote::MediaSendOptions) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit an uploaded video with optional `<extcommoninfo>` metadata (a media set, a compact reply reference, or both on the first item of a replying set).
 fn wechat_protocol::NativeClient::send_voice | async fn(&self, destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8]) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Upload and submit one encoded voice note.
 fn wechat_protocol::NativeClient::send_voice_with_quote | async fn(&self, destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8], quote: core::option::Option<wechat_protocol::media_send::quote::MediaQuote>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Upload and submit one encoded voice note, optionally carrying a compact reply reference (`<extcommoninfo><refermsg>`) in CGI 127 field 24 on every upload piece.
+fn wechat_protocol::NativeClient::set_ext_device_auto_login | async fn(&self, device_id: core::option::Option<&[u8]>, client_version: u32, uuid: core::option::Option<&str>, enabled: bool) -> anyhow::Result<()> | Toggle automatic login for a linked device (`extdeviceoplog`, CGI 4048).
+fn wechat_protocol::NativeClient::set_online_push_mute | async fn(&self, muted: bool) -> anyhow::Result<()> | Mute or unmute phone notifications while a desktop session is online (`oplog` cmdId 23/18).
 fn wechat_protocol::NativeClient::set_sticker_pack_membership_raw | async fn(&self, id: &str, added: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit a single journaled eligible-free membership intent and retain the raw acknowledgement before interpreting acceptance. No automatic retry.
 fn wechat_protocol::NativeClient::shutdown | async fn(&self) -> anyhow::Result<()> | Stop account-bound admission and wait for admitted network workers to finish. Cancelling this future does not reopen admission.
 fn wechat_protocol::NativeClient::start_profile_qr_login_async | async fn(&self, device: wechat_protocol::client::DeviceProfile, computer_name: &str, key_info: &[u8]) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously request one QR challenge for an existing installation while retaining its selected key-info.
@@ -2872,6 +2945,20 @@ fn wechat_protocol::decode_group_mutation | fn(rpc: &wechat_protocol::client::gr
 fn wechat_protocol::decode_group_qr_code | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::client::group_detail::GroupQrCode> | Decode a CGI 168 reply. Linux reads only fields 2 (image) and 9 (URL) besides the base response; a reply with neither is an error.
 fn wechat_protocol::delete_contact_remark_image_request | fn(state: &wechat_protocol::client::AccountState, username: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Build the request that removes a contact's remark image.
 fn wechat_protocol::download_contact_remark_image_async | async fn(address: &str, http: &dyn wechat_protocol::transport::HttpTransport) -> anyhow::Result<alloc::vec::Vec<u8>> | Download a contact's remark image from the address in its record, always over HTTPS with a verified certificate, whatever scheme the address has.
+fn wechat_protocol::ext_devices::decode_ext_device_login_confirm_get | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply> | Decode an `extdeviceloginconfirmget` (CGI 971) response payload.
+fn wechat_protocol::ext_devices::decode_ext_device_ok | fn(raw: &[u8]) -> anyhow::Result<()> | Decode a `BaseResponse`-only external device reply.
+fn wechat_protocol::ext_devices::decode_ext_device_oplog_ok | fn(raw: &[u8]) -> anyhow::Result<()> | Decode a CGI 681 (`oplog`) reply for online push mute.
+fn wechat_protocol::ext_devices::decode_get_ext_device_info | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ext_devices::ExtDeviceDetailInfo> | Decode a `getextdeviceinfo` (CGI 17692) response payload.
+fn wechat_protocol::ext_devices::decode_get_online_info | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ext_devices::OnlineDevicesReply> | Decode a `getonlineinfo` (CGI 526) response payload.
+fn wechat_protocol::ext_devices::encode_ext_device_control | fn(lock: bool, device_type: u32, uuid: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `extdevicecontrol` (CGI 792) lock/unlock request (note: no `BaseRequest`).
+fn wechat_protocol::ext_devices::encode_ext_device_login_confirm_cancel | fn(login_url: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `extdeviceloginconfirmcancel` (CGI 973) request (no `BaseRequest`).
+fn wechat_protocol::ext_devices::encode_ext_device_login_confirm_get | fn(login_url: &str, device_name: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `extdeviceloginconfirmget` (CGI 971) request (no `BaseRequest`).
+fn wechat_protocol::ext_devices::encode_ext_device_login_confirm_ok | fn(login_url: &str, sync_msg: bool, enable_auto_login: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `extdeviceloginconfirmok` (CGI 972) request (no `BaseRequest`).
+fn wechat_protocol::ext_devices::encode_ext_device_oplog | fn(state: &wechat_protocol::client::AccountState, device_id: core::option::Option<&[u8]>, client_version: u32, uuid: core::option::Option<&str>, enabled: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `extdeviceoplog` (CGI 4048) auto-login toggle request.
+fn wechat_protocol::ext_devices::encode_get_ext_device_info | fn(state: &wechat_protocol::client::AccountState, uuid: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `getextdeviceinfo` (CGI 17692) request payload.
+fn wechat_protocol::ext_devices::encode_get_online_info | fn(state: &wechat_protocol::client::AccountState, language: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `getonlineinfo` (CGI 526) request payload.
+fn wechat_protocol::ext_devices::encode_logout_ext_device | fn(state: &wechat_protocol::client::AccountState, device_type: u32, client_version: u32, uuid: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `logoutwebwx` (CGI 281) request payload.
+fn wechat_protocol::ext_devices::encode_online_push_mute_oplog | fn(muted: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `oplog` (CGI 681, cmdId 23, fnId 18) request muting phone push while online.
 fn wechat_protocol::favorites::FavoriteAddReply::applied | fn(&self) -> bool | True when the server added the favorite.
 fn wechat_protocol::favorites::FavoriteChangeResult::applied | fn(&self) -> bool | True when the server made the change for this id.
 fn wechat_protocol::favorites::FavoriteChatItem::item_type | fn(&self) -> u32 | The favorite type (`MM_FAV_ITEM_TYPE`).
@@ -3522,6 +3609,10 @@ impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerMetad
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerMutation | impl | -
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerPage | impl | -
 impl core::clone::Clone for wechat_protocol::custom_stickers::StickerSources | impl | -
+impl core::clone::Clone for wechat_protocol::ext_devices::ExtDeviceDetailInfo | impl | -
+impl core::clone::Clone for wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply | impl | -
+impl core::clone::Clone for wechat_protocol::ext_devices::OnlineDeviceEntry | impl | -
+impl core::clone::Clone for wechat_protocol::ext_devices::OnlineDevicesReply | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteAddReply | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteAddRequest | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteBatch | impl | -
@@ -3868,6 +3959,10 @@ impl core::cmp::Eq for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::cmp::Eq for wechat_protocol::crypto::Curve | impl | -
 impl core::cmp::Eq for wechat_protocol::custom_stickers::StickerSources | impl | -
+impl core::cmp::Eq for wechat_protocol::ext_devices::ExtDeviceDetailInfo | impl | -
+impl core::cmp::Eq for wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply | impl | -
+impl core::cmp::Eq for wechat_protocol::ext_devices::OnlineDeviceEntry | impl | -
+impl core::cmp::Eq for wechat_protocol::ext_devices::OnlineDevicesReply | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteAddReply | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteAddRequest | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteCdnFile | impl | -
@@ -4144,6 +4239,10 @@ impl core::cmp::PartialEq for wechat_protocol::contact_labels::ContactLabel | im
 impl core::cmp::PartialEq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::cmp::PartialEq for wechat_protocol::crypto::Curve | impl | -
 impl core::cmp::PartialEq for wechat_protocol::custom_stickers::StickerSources | impl | -
+impl core::cmp::PartialEq for wechat_protocol::ext_devices::ExtDeviceDetailInfo | impl | -
+impl core::cmp::PartialEq for wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::ext_devices::OnlineDeviceEntry | impl | -
+impl core::cmp::PartialEq for wechat_protocol::ext_devices::OnlineDevicesReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteAddReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteAddRequest | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteCdnFile | impl | -
@@ -4544,6 +4643,10 @@ impl core::fmt::Debug for wechat_protocol::contact_labels::ContactLabel | impl |
 impl core::fmt::Debug for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::fmt::Debug for wechat_protocol::crypto::Curve | impl | -
 impl core::fmt::Debug for wechat_protocol::custom_stickers::StickerSources | impl | -
+impl core::fmt::Debug for wechat_protocol::ext_devices::ExtDeviceDetailInfo | impl | -
+impl core::fmt::Debug for wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply | impl | -
+impl core::fmt::Debug for wechat_protocol::ext_devices::OnlineDeviceEntry | impl | -
+impl core::fmt::Debug for wechat_protocol::ext_devices::OnlineDevicesReply | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteAddReply | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteAddRequest | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteCdnFile | impl | -
@@ -4979,6 +5082,10 @@ impl core::marker::StructuralPartialEq for wechat_protocol::contact_labels::Cont
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::crypto::Curve | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::custom_stickers::StickerSources | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::ext_devices::ExtDeviceDetailInfo | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::ext_devices::OnlineDeviceEntry | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::ext_devices::OnlineDevicesReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteAddReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteAddRequest | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteCdnFile | impl | -
@@ -5244,6 +5351,10 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_sync::Contact
 impl serde_core::de::Deserialize<'de> for wechat_protocol::custom_stickers::CustomStickerMetadata | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::custom_stickers::CustomStickerMutation | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::custom_stickers::CustomStickerPage | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::ext_devices::ExtDeviceDetailInfo | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::ext_devices::OnlineDeviceEntry | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::ext_devices::OnlineDevicesReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteAddReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteAddRequest | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteBatch | impl<'de> | -
@@ -5435,6 +5546,10 @@ impl serde_core::ser::Serialize for wechat_protocol::contact_sync::ContactSyncBa
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerMetadata | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerMutation | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerPage | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::ext_devices::ExtDeviceDetailInfo | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::ext_devices::OnlineDeviceEntry | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::ext_devices::OnlineDevicesReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteAddReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteAddRequest | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteBatch | impl | -
@@ -5609,6 +5724,7 @@ mod wechat_protocol::contact_labels | - | Contact labels ("tags") as the officia
 mod wechat_protocol::contact_sync | - | Linux 4.1.13.26 contact stream (CGI8674). This stream has its own `rs_config`/`sync_11` cursor; the message SyncKey is only request context.
 mod wechat_protocol::crypto | - | Cryptographic primitives shared by MMTLS, business envelopes, media transfers and call packets.
 mod wechat_protocol::custom_stickers | - | Custom collection reads and mutations, separate from sticker chat sends.
+mod wechat_protocol::ext_devices | - | Online external device management and desktop login confirmation codecs.
 mod wechat_protocol::favorites | - | Favorites: storage usage (CGI 438), the item and tag sync streams (CGI 400) and item details (CGI 402), plus the changes this crate can make: deleting items and adding, removing, renaming and deleting tags (see [`FavoriteChangeReply`]), adding a chat message (see [`FavoriteChatItem`] and [`FavoriteAddRequest`]), with the uploads a picture or video needs first (see [`PreparedFavoriteUpload`]), and editing a note's text (see [`FavoriteStoredNote`] and [`FavoriteEditReply`]).
 mod wechat_protocol::file_upload | - | File-upload message reservation. This authenticated request can affect the account's message state; callers must persist its receipt and never retry an uncertain response automatically.
 mod wechat_protocol::forward | - | Wire codecs and XML builders for native message forwarding: - Static location pins (type `48`) over CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`). - Preserved application messages (type `49` subtypes) and combine-and-forward chat history records (type `49` / subtype `19`) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`).
@@ -5788,6 +5904,10 @@ struct wechat_protocol::crypto::Ecdh | struct { private fields } | Ephemeral or 
 struct wechat_protocol::custom_stickers::CustomStickerMetadata | struct { public fields } | Private transport metadata. These URLs and keys must not be exposed by an API.
 struct wechat_protocol::custom_stickers::CustomStickerPage | struct { public fields } | One custom-collection response, retained before profile writeback.
 struct wechat_protocol::custom_stickers::StickerSources | #[non_exhaustive] struct { public fields } | Download sources of a Saved sticker, fields 5 to 9 of its metadata item (CGI 697 `micromsg.EmojiInfo`). Static analysis of the official Linux client (4.1.13.26) maps them as below and shows the order it downloads in: `extern_url` (decrypt with `aes_key`, check against `extern_md5`), then `encrypt_url` (decrypt with `aes_key`, check against the sticker MD5), then the plain original URL. Both encrypted sources use AES-128-CBC with the key as the IV. These keys and signed URLs must not be exposed by an API: `Debug` leaves them out.
+struct wechat_protocol::ext_devices::ExtDeviceDetailInfo | struct { public fields } | Detailed linked device record returned by `getextdeviceinfo` (CGI 17692).
+struct wechat_protocol::ext_devices::ExtDeviceLoginConfirmReply | struct { public fields } | Decoded reply from `extdeviceloginconfirmget` / `ok` / `cancel`.
+struct wechat_protocol::ext_devices::OnlineDeviceEntry | struct { public fields } | One active linked device entry returned by `getonlineinfo` (CGI 526).
+struct wechat_protocol::ext_devices::OnlineDevicesReply | struct { public fields } | Decoded response from `getonlineinfo` (CGI 526).
 struct wechat_protocol::favorites::FavoriteAddReply | struct { public fields } | The reply to an add request.
 struct wechat_protocol::favorites::FavoriteAddRequest | struct { public fields } | One add request (CGI 401).
 struct wechat_protocol::favorites::FavoriteBatch | struct { public fields } | The reply to one detail read (CGI 402). Items may come back in any order.
@@ -6072,6 +6192,7 @@ variant wechat_protocol::Service::ChannelsPage | - | Authenticated page address 
 variant wechat_protocol::Service::Contact | - | Contact lookup.
 variant wechat_protocol::Service::ContactBootstrap | - | Initial contact catalog.
 variant wechat_protocol::Service::ContactSync | - | Contact catalog sync.
+variant wechat_protocol::Service::ExternalDevice | - | Linked external devices and desktop login confirmation.
 variant wechat_protocol::Service::Favorites | - | Favorites and notes synchronization/mutation service.
 variant wechat_protocol::Service::FileUploadReservation | - | File upload reservation.
 variant wechat_protocol::Service::GroupMetadata | - | Group catalog page.

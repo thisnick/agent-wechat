@@ -92,6 +92,7 @@ pub mod contact_card;
 pub mod contact_fields;
 pub mod contact_sync;
 pub mod crypto;
+pub mod ext_devices;
 pub mod favorites;
 pub mod file_upload;
 pub mod forward;
