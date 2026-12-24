@@ -179,33 +179,21 @@ impl Core {
     ) -> Result<MessageTranscript> {
         self.ensure_running()?;
         crate::source_message_id(message_id)?;
-        let (owned, id) = (account.to_owned(), message_id.to_owned());
-        // Refuse another kind of message before looking for its audio.
-        let (saved, format) = self
-            .read(account, move |core| {
-                let own = core.profile_username(&owned)?.unwrap_or_default();
-                let message = core.unrecalled_message(&owned, &id, &own)?;
-                voice_note(&message, &own, Arc::default())?;
-                let xml = message.content.text.as_deref().unwrap_or_default();
-                let format = crate::media::voice::parse_voice_xml(xml, message.peer.as_deref())
-                    .and_then(|meta| meta.voice_format);
-                Ok((message.saved_transcript(), format))
-            })
-            .await?;
+        let (saved, _) = self.voice_message(account, message_id).await?;
         if let Some(saved @ SavedTranscript::Done(_)) = saved {
             return Ok(saved.into());
         }
         ensure!(self.signed_in(account).await?, codes::AUTH_REQUIRED);
+        let _gate = self.lock_message_result(account, message_id).await?;
+        let (saved, format) = self.voice_message(account, message_id).await?;
+        if let Some(saved @ SavedTranscript::Done(_)) = saved {
+            return Ok(saved.into());
+        }
         let answer = self.new_transcript(account, message_id, format).await;
         self.save_transcript(account, message_id, &answer).await;
         let text = answer?;
         // It may have been recalled meanwhile.
-        let (owned, id) = (account.to_owned(), message_id.to_owned());
-        self.read(account, move |core| {
-            let own = core.account_state(&owned)?.own_username.clone();
-            core.unrecalled_message(&owned, &id, &own).map(drop)
-        })
-        .await?;
+        self.voice_message(account, message_id).await?;
         Ok(if text.is_empty() {
             SavedTranscript::Failed.into()
         } else {
@@ -213,9 +201,24 @@ impl Core {
         })
     }
 
-    async fn signed_in(self: &Arc<Self>, account: &str) -> Result<bool> {
-        let (core, name) = (self.clone(), account.to_owned());
-        blocking(move || Ok(core.account_status(&name)?["authenticated"] == true)).await
+    /// The transcript saved with a voice note, and the format its audio has.
+    /// Refuses another kind of message.
+    async fn voice_message(
+        self: &Arc<Self>,
+        account: &str,
+        message_id: &str,
+    ) -> Result<(Option<SavedTranscript>, Option<u32>)> {
+        let (owned, id) = (account.to_owned(), message_id.to_owned());
+        self.read_for_result(account, move |core| {
+            let own = core.profile_username(&owned)?.unwrap_or_default();
+            let message = core.unrecalled_message(&owned, &id, &own)?;
+            voice_note(&message, &own, Arc::default())?;
+            let xml = message.content.text.as_deref().unwrap_or_default();
+            let format = crate::media::voice::parse_voice_xml(xml, message.peer.as_deref())
+                .and_then(|meta| meta.voice_format);
+            Ok((message.saved_transcript(), format))
+        })
+        .await
     }
 
     /// Get the note's audio and ask WeChat for its text.
@@ -249,12 +252,17 @@ impl Core {
             Err(_) => return,
         };
         let saved = async {
-            let _guard = self.lock_account(account).await?;
-            if self.ensure_running().is_err() || !self.signed_in(account).await? {
-                return Ok(false);
-            }
+            let guard = self.lock_account(account).await?;
             let (core, account, id) = (self.clone(), account.to_owned(), message_id.to_owned());
             blocking(move || {
+                let _guard = guard;
+                core.ensure_running()?;
+                if core.account_status(&account)?["authenticated"] != true {
+                    return Ok(false);
+                }
+                // The recall may not have reached the profile yet.
+                let own = core.profile_username(&account)?.unwrap_or_default();
+                core.unrecalled_message(&account, &id, &own)?;
                 let result = if text.is_empty() {
                     MessageResult::TranscriptFailed
                 } else {
@@ -288,18 +296,14 @@ impl Core {
             .into_iter()
             .find(|asset| asset.variant == crate::MediaVariant::Encoded)
             .context(codes::VOICE_AUDIO_UNAVAILABLE)?;
-        let asset = if asset.state == "available" {
-            asset
+        let asset_id = if asset.state == "available" {
+            asset.id
         } else {
-            let downloaded = self
-                .download_source_asset(account, message_id, &asset, &AtomicBool::new(false))
-                .await;
-            self.ensure_running()?;
-            downloaded?.context(codes::VOICE_AUDIO_UNAVAILABLE)?
+            self.download_audio(account, message_id, &asset).await?
         };
         let owned = account.to_owned();
         let bytes = self
-            .read(account, move |core| core.media_content(&owned, &asset.id))
+            .read(account, move |core| core.media_content(&owned, &asset_id))
             .await
             .map_err(unusable_audio)?
             .bytes;
@@ -310,6 +314,58 @@ impl Core {
         })
         .await
         .map(Into::into)
+    }
+
+    /// Download the note's audio and return the ID of its copy.
+    async fn download_audio(
+        self: &Arc<Self>,
+        account: &str,
+        message_id: &str,
+        asset: &crate::MediaAsset,
+    ) -> Result<String> {
+        let started = self.start_source_download(account, message_id, asset).await;
+        let job = started.map_err(|error| match ErrorCode::of(&error) {
+            Some(code) => not_downloaded(Some(code.as_str())),
+            None => error.context(codes::VOICE_AUDIO_UNAVAILABLE),
+        })?;
+        let kept = AtomicBool::new(false);
+        // A download waits while the account is disconnected.
+        let job = tokio::select! {
+            job = self.finish_source_download(account, job, &kept) => job?,
+            ended = self.downloads_stopped(account) => return Err(ended),
+        };
+        if job.state != "available" {
+            self.can_download(account).await?;
+        }
+        job.asset_id
+            .filter(|_| job.state == "available")
+            .ok_or_else(|| not_downloaded(job.reason.as_deref()))
+    }
+
+    /// Errors when the account is signed out or disconnected, or the daemon stops.
+    async fn can_download(self: &Arc<Self>, account: &str) -> Result<()> {
+        let (core, name) = (self.clone(), account.to_owned());
+        blocking(move || {
+            core.ensure_running()?;
+            let signed_in = core.account_status(&name)?["authenticated"] == true;
+            ensure!(signed_in, codes::AUTH_REQUIRED);
+            ensure!(
+                !core.media_network_suspended(&name)?,
+                codes::SESSION_SUPERSEDED
+            );
+            Ok(())
+        })
+        .await
+    }
+
+    /// Wait until the account can't download any more, and say why.
+    async fn downloads_stopped(self: &Arc<Self>, account: &str) -> anyhow::Error {
+        loop {
+            tokio::time::sleep(STOP_CHECK).await;
+            if let Err(error) = self.can_download(account).await {
+                return error;
+            }
+        }
     }
 
     fn ensure_running(&self) -> Result<()> {
@@ -448,6 +504,25 @@ fn unusable_audio(error: anyhow::Error) -> anyhow::Error {
     error.context(codes::VOICE_AUDIO_UNAVAILABLE)
 }
 
+/// Why a download gave no audio. A reason that isn't about the audio keeps its
+/// code, or gets the one a request on a session that ended has.
+fn not_downloaded(reason: Option<&str>) -> anyhow::Error {
+    const OTHER: [(ErrorCode, ErrorCode); 6] = [
+        (codes::AUTH_REQUIRED, codes::AUTH_REQUIRED),
+        (
+            codes::MEDIA_AUTHORIZATION_CHANGED,
+            codes::SESSION_SUPERSEDED,
+        ),
+        (codes::MEDIA_DISCONNECTED, codes::SESSION_SUPERSEDED),
+        (codes::MEDIA_QUEUE_FULL, codes::MEDIA_QUEUE_FULL),
+        (codes::MESSAGE_RECALLED, codes::MESSAGE_RECALLED),
+        (codes::SERVICE_STOPPING, codes::SERVICE_STOPPING),
+    ];
+    let other = OTHER.iter().find(|(code, _)| reason == Some(code.as_str()));
+    let code = other.map_or(codes::VOICE_AUDIO_UNAVAILABLE, |(_, code)| *code);
+    anyhow::Error::from(code)
+}
+
 /// Give a refusal, a reply that can't be read or a failed connection its own
 /// code. A sign-in problem and an error that has a code keep the one they have.
 fn failed(error: anyhow::Error) -> anyhow::Error {
@@ -466,11 +541,7 @@ fn attempt_failed(error: &anyhow::Error) -> bool {
         codes::VOICE_TRANSCRIPTION_FAILED,
         codes::VOICE_TRANSCRIPTION_TIMEOUT,
     ];
-    match ErrorCode::of(error) {
-        Some(code) => FAILURES.contains(&code),
-        // A download that failed has no code of its own.
-        None => true,
-    }
+    ErrorCode::of(error).is_some_and(|code| FAILURES.contains(&code))
 }
 
 #[cfg(test)]

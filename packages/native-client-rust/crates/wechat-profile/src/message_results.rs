@@ -5,13 +5,13 @@
 //! photo belongs to. A change here replaces only the values it names and keeps
 //! every other byte, including fields this build doesn't know.
 use crate::{
-    projection::{ownership, proto_chunks, var_out},
+    projection::{ownership, proto_chunks, var_out, MAX_PROTO_BYTES},
     reader::shard,
     schema::{message_table, quote_identifier},
     writer::open_write,
     KeyFile, Message, ProfileError, ProfileLocation, Result, SourceMessageId, WriteOptions,
 };
-use rusqlite::{OptionalExtension, TransactionBehavior};
+use rusqlite::{types::Value, OptionalExtension, TransactionBehavior};
 
 /// The field of `packed_info_data` that holds a transcript.
 const TRANSCRIPT: u64 = 5;
@@ -210,6 +210,9 @@ fn updated(packed: &[u8], result: MessageResult<'_>) -> Result<Vec<u8>> {
         )
     };
     match result {
+        MessageResult::Transcript("") | MessageResult::Translation { text: "", .. } => {
+            return Err(ProfileError::InvalidMetadata);
+        }
         MessageResult::Transcript(text) => set_status(&mut saved, STATUS_DONE, text)?,
         MessageResult::TranscriptFailed => {
             if !text(&saved, TRANSCRIPT_TEXT)?.is_empty() {
@@ -234,7 +237,22 @@ fn updated(packed: &[u8], result: MessageResult<'_>) -> Result<Vec<u8>> {
             set_translated(&mut saved, "")?;
         }
     }
-    replace(packed, field, &bytes_field(field, &saved))
+    let changed = replace(packed, field, &bytes_field(field, &saved))?;
+    // A longer column couldn't be read again.
+    if changed.len() > MAX_PROTO_BYTES {
+        return Err(ProfileError::ResourceLimit);
+    }
+    Ok(changed)
+}
+
+/// The column's bytes. SQLite can hold them as text too.
+pub(crate) fn packed_bytes(column: Value) -> Option<Vec<u8>> {
+    match column {
+        Value::Null => Some(Vec::new()),
+        Value::Blob(bytes) => Some(bytes),
+        Value::Text(text) => Some(text.into_bytes()),
+        _ => None,
+    }
 }
 
 /// The column without a transcript or translation, for a recalled message.
@@ -290,7 +308,7 @@ pub fn apply_message_result(
     )?;
     let table = quote_identifier(&source.table);
     let tx = messages.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let row: Option<(Option<i64>, Option<Vec<u8>>)> = tx
+    let row: Option<(Option<i64>, Value)> = tx
         .query_row(
             &format!("SELECT local_type,packed_info_data FROM {table} WHERE local_id=?1"),
             [local],
@@ -303,7 +321,7 @@ pub fn apply_message_result(
     if local_type == Some(RECALLED) {
         return Ok(false);
     }
-    let packed = packed.unwrap_or_default();
+    let packed = packed_bytes(packed).ok_or(ProfileError::InvalidMetadata)?;
     let changed = updated(&packed, result)?;
     if changed != packed {
         tx.execute(

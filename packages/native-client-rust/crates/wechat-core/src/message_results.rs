@@ -1,6 +1,7 @@
 //! The transcript a message has. It is saved with the message, in the official
 //! profile row where the official client keeps it.
 use super::*;
+use anyhow::ensure;
 use serde_json::Map;
 use wechat_profile::{MessageResult, SavedTranscript};
 
@@ -34,6 +35,7 @@ pub enum TranscriptStatus {
 pub struct MessageTranscript {
     /// Who made the transcript: `wechat` for WeChat's own transcription. Accept values you don't
     /// know, because others may be added.
+    #[schemars(with = "String")]
     #[ts(type = "\"wechat\" | (string & {})")]
     pub provider: MessageResultProvider,
     /// `done` when `text` is what the note says. `failed` when there is no text: no speech was
@@ -71,7 +73,48 @@ pub(crate) fn saved_results(message: &wechat_profile::Message) -> Result<Map<Str
     Ok(results)
 }
 
+/// The kind of operation that gets a result of one message, before its ID.
+const RESULT_OPERATION: &str = "message-result:";
+
 impl Core {
+    pub(crate) async fn signed_in(self: &Arc<Self>, account: &str) -> Result<bool> {
+        let (core, name) = (self.clone(), account.to_owned());
+        blocking(move || Ok(core.account_status(&name)?["authenticated"] == true)).await
+    }
+
+    /// Read a message and what is saved with it. An account that has never
+    /// signed in has no profile, and says that it isn't signed in.
+    pub(crate) async fn read_for_result<T: Send + 'static>(
+        self: &Arc<Self>,
+        account: &str,
+        read: impl FnOnce(&Core) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let error = match self.read(account, read).await {
+            Err(error) if codes::PROFILE_KEYS_MISSING.is_in(&error) => error,
+            answer => return answer,
+        };
+        ensure!(self.signed_in(account).await?, codes::AUTH_REQUIRED);
+        Err(error)
+    }
+
+    /// Get one result of a message at a time: a request for the same message
+    /// waits, and then finds what the first one saved.
+    pub(crate) async fn lock_message_result(
+        &self,
+        account: &str,
+        message_id: &str,
+    ) -> Result<tokio::sync::OwnedMutexGuard<()>> {
+        self.operation_gates
+            .lock()
+            .map_err(|_| anyhow::anyhow!("operation manager unavailable"))?
+            // Drop the gates of messages that nobody holds or waits for.
+            .retain(|(_, kind), gate| {
+                !kind.starts_with(RESULT_OPERATION) || Arc::strong_count(gate) > 1
+            });
+        self.lock_operation(account, &format!("{RESULT_OPERATION}{message_id}"))
+            .await
+    }
+
     /// Save `result` with the message `message_id`. Returns `false`, and saves
     /// nothing, when the message is gone or was recalled. Call it with the
     /// account lock held.
