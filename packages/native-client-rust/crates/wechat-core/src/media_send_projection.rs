@@ -1,7 +1,9 @@
 //! Writing an accepted outgoing send into the official profile, with its
 //! media written back where the profile has a place for it.
+use super::batch::JobState;
 use super::*;
 use wechat_error::codes;
+use wechat_store::JobKind;
 
 /// An image send's original, standard and thumbnail bytes.
 type ImageVariants = images::ImageCopies;
@@ -88,51 +90,6 @@ fn with_ext_common_info(
     Ok(format!("{body}{ext}</msg>"))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ProjectionJobKind {
-    Send,
-    SendBatch,
-    Download,
-    StickerPrepare,
-    StickerSaved,
-    StickerPack,
-    StickerAcquire,
-    StickerSend,
-}
-
-impl ProjectionJobKind {
-    fn of(kind: &str) -> Option<Self> {
-        serde_json::from_value(serde_json::Value::String(kind.to_owned())).ok()
-    }
-}
-
-/// Job states recognized by send projection. Active states (`queued`,
-/// `running`) are not settled; background projection and writeback repair skip
-/// them after taking the account lock.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ProjectionJobState {
-    Queued,
-    Running,
-    Accepted,
-    Failed,
-    Cancelled,
-    NeedsReview,
-    Expired,
-    Unsupported,
-}
-
-impl ProjectionJobState {
-    fn of(state: &str) -> Option<Self> {
-        serde_json::from_value(serde_json::Value::String(state.to_owned())).ok()
-    }
-
-    fn is_settled(self) -> bool {
-        !matches!(self, Self::Queued | Self::Running)
-    }
-}
-
 impl Core {
     /// Project a `send` job only if it is still in a settled state when checked
     /// under the account lock. Returns whether a projection update was saved.
@@ -142,12 +99,10 @@ impl Core {
         id: &str,
     ) -> Result<bool> {
         let row = self.store.media_job(account, id)?;
-        if ProjectionJobKind::of(&row.kind) != Some(ProjectionJobKind::Send)
-            || row.payload.is_empty()
-        {
+        if JobKind::of(&row.kind) != Some(JobKind::Send) || row.payload.is_empty() {
             return Ok(false);
         }
-        let Some(state) = ProjectionJobState::of(&row.state).filter(|s| s.is_settled()) else {
+        let Some(state) = JobState::of(&row.state).filter(|s| s.is_settled()) else {
             return Ok(false);
         };
         self.project_media_send_receipts_for_row(account, &row, state)
@@ -157,15 +112,13 @@ impl Core {
     /// voice sends as each voice note is accepted). Queued jobs are skipped.
     pub(super) fn project_media_send_receipts(&self, account: &str, id: &str) -> Result<()> {
         let row = self.store.media_job(account, id)?;
-        if ProjectionJobKind::of(&row.kind) != Some(ProjectionJobKind::Send)
-            || row.payload.is_empty()
-        {
+        if JobKind::of(&row.kind) != Some(JobKind::Send) || row.payload.is_empty() {
             return Ok(());
         }
-        let Some(state) = ProjectionJobState::of(&row.state) else {
+        let Some(state) = JobState::of(&row.state) else {
             return Ok(());
         };
-        if !state.is_settled() && state != ProjectionJobState::Running {
+        if !state.is_settled() && state != JobState::Running {
             return Ok(());
         }
         let _ = self.project_media_send_receipts_for_row(account, &row, state)?;
@@ -176,7 +129,7 @@ impl Core {
         &self,
         account: &str,
         row: &MediaJobRecord,
-        state: ProjectionJobState,
+        state: JobState,
     ) -> Result<bool> {
         let id = &row.id;
         let plan: SendPlan = serde_json::from_slice(&self.vault.open_record(
@@ -184,7 +137,7 @@ impl Core {
             &format!("media-job:{id}"),
             &row.payload,
         )?)?;
-        if state == ProjectionJobState::Running && plan.request.kind != MediaKind::Voice {
+        if state == JobState::Running && plan.request.kind != MediaKind::Voice {
             return Ok(false);
         }
         let own = self
@@ -196,10 +149,10 @@ impl Core {
         } else {
             "unsupported"
         };
-        let mut unknown = state == ProjectionJobState::NeedsReview;
+        let mut unknown = state == JobState::NeedsReview;
         if plan.request.kind == MediaKind::Voice {
             self.project_voice_receipts(account, id, &plan, &mut unknown, &mut message_ids)?;
-        } else if state == ProjectionJobState::Accepted {
+        } else if state == JobState::Accepted {
             self.project_accepted_non_voice_receipt(
                 account,
                 row,

@@ -66,7 +66,7 @@ enum BatchRun {
 /// The media job states a batch reads from its items' jobs or ends in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum JobState {
+pub(super) enum JobState {
     Queued,
     Running,
     Available,
@@ -80,9 +80,24 @@ enum JobState {
 }
 
 impl JobState {
-    /// A job's state, or `None` for one this batch does not know.
-    fn of(state: &str) -> Option<Self> {
+    /// A job's state, or `None` for one this crate does not recognize.
+    pub(super) fn of(state: &str) -> Option<Self> {
         serde_json::from_value(serde_json::Value::String(state.into())).ok()
+    }
+
+    /// Whether a job in this state has ended (`queued` and `running` are active).
+    pub(super) fn is_settled(self) -> bool {
+        match self {
+            Self::Queued | Self::Running => false,
+            Self::Available
+            | Self::Accepted
+            | Self::Partial
+            | Self::NeedsReview
+            | Self::Cancelled
+            | Self::Expired
+            | Self::Unsupported
+            | Self::Failed => true,
+        }
     }
 
     fn name(self) -> Result<String> {

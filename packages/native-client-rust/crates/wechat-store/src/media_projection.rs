@@ -10,21 +10,31 @@ use super::batch::JobState;
 use super::*;
 use wechat_error::codes;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+/// Kind of a durable media job stored in `media_jobs`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum JobKind {
+pub enum JobKind {
+    /// One outgoing attachment or voice send.
     Send,
+    /// Multi-item batch send coordinating per-item `send` jobs.
     SendBatch,
+    /// Incoming or favorite attachment download.
     Download,
+    /// Local sticker preparation before sending.
     StickerPrepare,
+    /// Saved-sticker collection mutation.
     StickerSaved,
+    /// Sticker-pack membership mutation.
     StickerPack,
+    /// Sticker-pack archive acquisition.
     StickerAcquire,
+    /// Outgoing sticker send.
     StickerSend,
 }
 
 impl JobKind {
-    fn of(kind: &str) -> Option<Self> {
+    /// Parse a stored `media_jobs.kind` value, or return `None` if unrecognized.
+    pub fn of(kind: &str) -> Option<Self> {
         serde_json::from_value(Value::String(kind.to_owned())).ok()
     }
 }
