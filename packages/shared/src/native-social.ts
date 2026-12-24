@@ -31,6 +31,7 @@ import { id } from "./native-transport.ts";
 
 /** How long an article read may take: up to four page loads, each authorized by WeChat first. */
 const ARTICLE_TIMEOUT_MS = 180_000;
+const TRANSLATION_TIMEOUT_MS = 120_000;
 /** How long a red packet open may take across receive, open and detail/reconcile round trips. */
 const RED_PACKET_OPEN_TIMEOUT_MS = 400_000;
 
@@ -215,12 +216,15 @@ export class NativeSocialMethods extends NativeImageMethods {
    * Show its `credit` with the text. A message without text to translate fails with
    * `translation_text_required`, and one WeChat didn't translate with `translation_failed`.
    */
-  translateMessage(accountId: string, messageId: string, to: string, signal?: AbortSignal): Promise<MessageTranslation> {
-    return this.request(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/translate`, {
-      method: "POST",
-      body: JSON.stringify({ to }),
-      signal,
-    });
+  async translateMessage(accountId: string, messageId: string, to: string, signal?: AbortSignal): Promise<MessageTranslation> {
+    // The daemon may ask WeChat twice, so this can outlast an ordinary request.
+    const response = await this.response(
+      `v1/accounts/${id(accountId)}/messages/${id(messageId)}/translate`,
+      { method: "POST", body: JSON.stringify({ to }), signal },
+      false,
+      Math.max(this.timeoutMs, TRANSLATION_TIMEOUT_MS),
+    );
+    return JSON.parse(new TextDecoder().decode(await this.readBounded(response))) as MessageTranslation;
   }
   /**
    * Inspect an ordinary red packet's cover status (`receivewxhb`) or receipt details (`qrydetailwxhb`)

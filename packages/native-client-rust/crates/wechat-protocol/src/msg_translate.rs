@@ -9,7 +9,7 @@ use crate::{
     errors::{Service, ServiceRejected},
     protobuf as p, wire, AccountState, MAX_MESSAGE_BYTES,
 };
-use anyhow::{ensure, Result};
+use anyhow::{bail, ensure, Result};
 use serde::{Deserialize, Serialize};
 
 /// CGI number of `gettranstext`.
@@ -72,32 +72,31 @@ pub struct TextLangDetectReply {
     pub detected_lang: Option<String>,
 }
 
-fn opt_bytes(fields: &[p::Field], number: u32) -> Option<&[u8]> {
-    fields
-        .iter()
-        .rev()
-        .find_map(|f| match (f.number == number, &f.value) {
-            (true, p::Value::Bytes(b)) => Some(b.as_slice()),
-            _ => None,
-        })
+/// An optional text as the service sent it, with its spaces and line breaks.
+fn opt_text(fields: &[p::Field], number: u32) -> Result<Option<String>> {
+    p::optional_data(fields, number)?
+        .filter(|text| !text.is_empty())
+        .map(|text| Ok(std::str::from_utf8(text)?.to_owned()))
+        .transpose()
 }
 
-fn opt_str(fields: &[p::Field], number: u32) -> Option<String> {
-    opt_bytes(fields, number)
-        .and_then(|b| std::str::from_utf8(b).ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && s.len() <= 64 * 1024)
-        .map(str::to_owned)
+/// An optional name or caption, without spaces around it.
+fn opt_name(fields: &[p::Field], number: u32) -> Result<Option<String>> {
+    let name = opt_text(fields, number)?;
+    Ok(name
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty()))
 }
 
-fn opt_u32(fields: &[p::Field], number: u32) -> Option<u32> {
-    fields
-        .iter()
-        .rev()
-        .find_map(|f| match (f.number == number, &f.value) {
-            (true, p::Value::Varint(v)) => Some(*v as u32),
-            _ => None,
-        })
+fn opt_varint(fields: &[p::Field], number: u32) -> Result<Option<u64>> {
+    p::optional(fields, number)?
+        .map(|_| p::scalar(fields, number))
+        .transpose()
+}
+
+/// An `int32`, whose negative values are sent sign-extended to 64 bits.
+fn int32(value: u64) -> Result<i32> {
+    Ok(i32::try_from(value as i64)?)
 }
 
 /// Encode a `gettranstext` (CGI 631) batch translation request.
@@ -147,23 +146,28 @@ pub fn decode_get_trans_text(raw: &[u8]) -> Result<TranslateReply> {
     );
     let f = p::decode(raw)?;
     ServiceRejected::check(Service::Translation, p::base_code(&f)?)?;
-    let mut items = Vec::new();
+    let mut items: Vec<TranslatedText> = Vec::new();
     for field in f.iter().filter(|field| field.number == 3) {
         let p::Value::Bytes(item) = &field.value else {
-            continue;
+            bail!("invalid_translated_text");
         };
         let item = p::decode(item)?;
+        let client_msg_id = u32::try_from(p::scalar(&item, 1)?)?;
+        ensure!(
+            items.iter().all(|item| item.client_msg_id != client_msg_id),
+            "repeated_translated_text"
+        );
         items.push(TranslatedText {
-            client_msg_id: opt_u32(&item, 1).unwrap_or(0),
-            text: opt_str(&item, 2).unwrap_or_default(),
-            ret: opt_u32(&item, 3).unwrap_or(0) as i32,
-            credit: opt_str(&item, 4),
-            source_lang: opt_str(&item, 8),
+            client_msg_id,
+            text: opt_text(&item, 2)?.unwrap_or_default(),
+            ret: int32(opt_varint(&item, 3)?.unwrap_or(0))?,
+            credit: opt_name(&item, 4)?,
+            source_lang: opt_name(&item, 8)?,
         });
     }
     Ok(TranslateReply {
         items,
-        target_lang: opt_str(&f, 4),
+        target_lang: opt_name(&f, 4)?,
     })
 }
 
@@ -191,7 +195,7 @@ pub fn decode_text_lang_detect(raw: &[u8]) -> Result<TextLangDetectReply> {
     let f = p::decode(raw)?;
     ServiceRejected::check(Service::Translation, p::base_code(&f)?)?;
     Ok(TextLangDetectReply {
-        detected_lang: opt_str(&f, 3),
+        detected_lang: opt_name(&f, 3)?,
     })
 }
 

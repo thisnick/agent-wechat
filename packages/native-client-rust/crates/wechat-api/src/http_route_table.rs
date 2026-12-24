@@ -1191,7 +1191,7 @@ pub(crate) const ROUTES: &[Route] = &[
         query: Body::None,
         response: Body::Type("MessageTranslation"),
         status: 200,
-        sdk: &[("request", "MessageTranslationRequest"), ("response", "MessageTranslation")],
+        sdk: &[("response", "MessageTranslation")],
         summary: "Translate a text message, or the reply text of a quote, with WeChat's own translation. The text is sent to WeChat, and the translation isn't stored.",
     },
     Route {

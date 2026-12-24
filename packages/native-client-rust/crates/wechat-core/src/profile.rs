@@ -285,6 +285,22 @@ impl Core {
             json!({"items":items,"nextCursor":page.next_cursor,"sourceGeneration":page.source_generation,"coverage":page.coverage}),
         )
     }
+    /// The saved message with this ID, or `message_not_found` when the profile
+    /// has none.
+    pub(crate) fn saved_message(
+        reader: &ProfileReader,
+        id: &str,
+        own: Option<&str>,
+    ) -> Result<wechat_profile::Message> {
+        let id = source_message_id(id).context(codes::MESSAGE_NOT_FOUND)?;
+        match reader.message(&id, own) {
+            Err(
+                wechat_profile::ProfileError::NotCached
+                | wechat_profile::ProfileError::InvalidQuery,
+            ) => bail!(codes::MESSAGE_NOT_FOUND),
+            message => Ok(message?),
+        }
+    }
     pub fn message(&self, account: &str, id: &str) -> Result<Value> {
         let reader = self.profile_reader_owned(account)?;
         let own = self.profile_username(account)?;

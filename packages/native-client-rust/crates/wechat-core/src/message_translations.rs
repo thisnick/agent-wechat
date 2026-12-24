@@ -7,6 +7,7 @@
 //! already in the wanted language. The translation is returned and not stored:
 //! nothing here writes to the profile or a sidecar.
 use super::*;
+use crate::{app_subtypes, downloads::MSG_TYPE_TEXT};
 use anyhow::ensure;
 use wechat_protocol::msg_translate::{
     TextLangDetectReply, TranslateReply, TranslateTextInput, MAX_TRANSLATE_TEXT_BYTES,
@@ -37,7 +38,8 @@ pub struct MessageTranslation {
     pub credit: Option<String>,
 }
 
-/// Check a language name and write it as WeChat does: `zh-cn` becomes `zh_CN`.
+/// Check a language name and write it as WeChat does: `zh-cn` becomes `zh_CN`
+/// and `zh-hans` becomes `zh_Hans`.
 fn language(name: &str) -> Result<String> {
     let mut parts = name.trim().split(['-', '_']);
     let base = parts.next().unwrap_or_default();
@@ -54,7 +56,11 @@ fn language(name: &str) -> Result<String> {
     let base = base.to_ascii_lowercase();
     Ok(match region {
         Some(region) if region.len() == 2 => format!("{base}_{}", region.to_ascii_uppercase()),
-        Some(region) => format!("{base}_{region}"),
+        Some(script) => {
+            let (first, rest) = script.split_at(1);
+            let (first, rest) = (first.to_ascii_uppercase(), rest.to_ascii_lowercase());
+            format!("{base}_{first}{rest}")
+        }
         None => base,
     })
 }
@@ -63,7 +69,7 @@ fn language(name: &str) -> Result<String> {
 /// the reply text of a quote.
 fn message_text(message: &wechat_profile::Message) -> Result<String> {
     let text = match message.message_type {
-        1 => {
+        MSG_TYPE_TEXT => {
             let content = message.content.text.as_deref().unwrap_or_default();
             let text = if message.outgoing == Some(true) {
                 content
@@ -76,8 +82,8 @@ fn message_text(message: &wechat_profile::Message) -> Result<String> {
             };
             Some(text.to_owned())
         }
-        49 => crate::quotes::message_app(message)
-            .filter(|app| app.subtype == QUOTE_SUBTYPE)
+        app_subtypes::MESSAGE_TYPE => crate::quotes::message_app(message)
+            .filter(|app| app.subtype == app_subtypes::QUOTE)
             .and_then(|app| app.text),
         _ => None,
     };
@@ -91,13 +97,17 @@ fn message_text(message: &wechat_profile::Message) -> Result<String> {
     Ok(text)
 }
 
-/// App message subtype of a reply that quotes another message.
-const QUOTE_SUBTYPE: i32 = 57;
-
 /// One network step of a translation.
 trait Translator {
     fn translate(&mut self, input: &TranslateTextInput, target: &str) -> Result<TranslateReply>;
     fn detect(&mut self, text: &str) -> Result<TextLangDetectReply>;
+}
+
+/// Whether an error shows that the session ended, so its other results can't be used.
+fn session_ended(error: &anyhow::Error) -> bool {
+    authentication_required(error)
+        || codes::SESSION_SUPERSEDED.is_in(error)
+        || codes::SERVICE_STOPPING.is_in(error)
 }
 
 fn translate(
@@ -116,10 +126,12 @@ fn translate(
     let source_language = match item.source_lang {
         Some(source) => Some(source),
         // Only a detail when there is a translation, so a failure is not one.
-        None => remote
-            .detect(&input.text)
-            .ok()
-            .and_then(|reply| reply.detected_lang),
+        // A session that ended is.
+        None => match remote.detect(&input.text) {
+            Ok(reply) => reply.detected_lang,
+            Err(error) if session_ended(&error) => return Err(error),
+            Err(_) => None,
+        },
     };
     if translated {
         return Ok(MessageTranslation {
@@ -131,7 +143,10 @@ fn translate(
         });
     }
     ensure!(
-        source_language.as_deref() == Some(target),
+        source_language
+            .as_deref()
+            .and_then(|source| language(source).ok())
+            .is_some_and(|source| source == target),
         codes::TRANSLATION_FAILED
     );
     Ok(MessageTranslation {
@@ -159,11 +174,19 @@ impl Remote<'_> {
     ) -> Result<T> {
         self.core.session_state(self.account, self.fence)?;
         let (core, account, state) = (self.core, self.account, &mut self.state);
-        self.permit
+        let reply = self
+            .permit
             .transfer(core, account, || {
                 request(core.account_upstream(account)?.as_ref(), state)
             })
-            .map_err(refused)
+            .map_err(|error| failed(core.interrupted_request_error(account, self.fence, error)))?;
+        ensure!(
+            !core.stopping.load(Ordering::Acquire),
+            codes::SERVICE_STOPPING
+        );
+        // A reply on a session that ended meanwhile is not returned.
+        core.session_state(account, self.fence)?;
+        Ok(reply)
     }
 }
 
@@ -178,18 +201,14 @@ impl Translator for Remote<'_> {
     }
 }
 
-/// Give a refusal by the translation service its own code. A sign-in problem
-/// keeps the one it has.
-fn refused(error: anyhow::Error) -> anyhow::Error {
-    match wechat_protocol::ServiceRejected::find(&error) {
-        Some(rejected)
-            if rejected.service == wechat_protocol::Service::Translation
-                && !wechat_protocol::is_session_rejected(&error) =>
-        {
-            error.context(codes::TRANSLATION_FAILED)
-        }
-        _ => error,
+/// Give a refusal, a reply that can't be read or a failed connection its own
+/// code. A sign-in problem and an error that has a code keep the one they have.
+fn failed(error: anyhow::Error) -> anyhow::Error {
+    if wechat_error::ErrorCode::of(&error).is_some() || wechat_protocol::is_session_rejected(&error)
+    {
+        return error;
     }
+    error.context(codes::TRANSLATION_FAILED)
 }
 
 impl Core {
@@ -204,11 +223,11 @@ impl Core {
         if self.stopping.load(Ordering::Acquire) {
             bail!(codes::SERVICE_STOPPING);
         }
-        let source = crate::source_message_id(message_id)?;
+        crate::source_message_id(message_id)?;
         let target = language(&request.to)?;
-        if self.account_status(account)?["authenticated"] != true {
-            bail!(codes::AUTH_REQUIRED);
-        }
+        let (core, name) = (self.clone(), account.to_owned());
+        let status = blocking(move || core.account_status(&name)).await?;
+        ensure!(status["authenticated"] == true, codes::AUTH_REQUIRED);
         self.session_request(account, "message_translation", |fence| async move {
             let guard = self.lock_account(account).await?;
             let (core, account) = (self.clone(), account.to_owned());
@@ -216,9 +235,7 @@ impl Core {
             blocking(move || {
                 let state = core.session_state(&account, &fence)?;
                 let own = state.own_username.clone();
-                let message = core
-                    .profile_reader(&account)?
-                    .message(&source, Some(&own))?;
+                let message = core.unrecalled_message(&account, &message_id, &own)?;
                 let input = TranslateTextInput {
                     client_msg_id: 1,
                     text: message_text(&message)?,
@@ -240,14 +257,18 @@ impl Core {
                     },
                 };
                 let translation = translate(&message_id, &input, &target, &mut remote);
-                let _ = core.save_network_state(
+                let saved = core.save_network_state(
                     &account,
                     &remote.state,
                     &expected,
                     &fence,
                     desired.as_deref(),
                 );
-                translation
+                let translation = translation?;
+                saved?;
+                // It may have been recalled while WeChat translated it.
+                core.unrecalled_message(&account, &message_id, &own)?;
+                Ok(translation)
             })
             .await
         })

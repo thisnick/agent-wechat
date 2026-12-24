@@ -33,6 +33,8 @@ fn after_base(request: &[u8]) -> &[u8] {
         len |= usize::from(byte & 0x7f) << shift;
         (at, shift) = (at + 1, shift + 7);
         if byte & 0x80 == 0 {
+            // The base request ends with scene 0.
+            assert_eq!(request[at + len - 2..at + len], [0x30, 0x00]);
             return &request[at + len..];
         }
     }
@@ -130,4 +132,48 @@ fn a_refusal_keeps_the_service_code() {
         assert_eq!(rejected.service, Service::Translation);
         assert_eq!(rejected.code, -2);
     }
+}
+
+/// A reply with one text, whose fields are given.
+fn reply_with(item: &[u8]) -> Vec<u8> {
+    let mut reply = b"\x0a\x04\x08\x00\x12\x00".to_vec();
+    reply.extend([0x1a, item.len() as u8]);
+    reply.extend(item);
+    reply
+}
+
+#[test]
+fn a_translation_keeps_its_spaces_and_line_breaks() {
+    let reply = decode_get_trans_text(&reply_with(b"\x08\x01\x12\x05 a\nb\n")).unwrap();
+    assert_eq!(reply.items[0].text, " a\nb\n");
+
+    // More than 64 KiB: 70,000 bytes is the varint f0 a2 04.
+    let mut long = b"\x0a\x04\x08\x00\x12\x00\x1a\xf6\xa2\x04\x08\x01\x12\xf0\xa2\x04".to_vec();
+    long.extend([b'x'; 70_000]);
+    let reply = decode_get_trans_text(&long).unwrap();
+    assert_eq!(reply.items[0].text.len(), 70_000);
+}
+
+#[test]
+fn a_malformed_translation_is_an_error() {
+    for bad in [
+        // The text isn't UTF-8.
+        b"\x08\x01\x12\x01\xff".as_slice(),
+        // The text is a number.
+        b"\x08\x01\x10\x01",
+        // No number, a repeated number and one past 32 bits.
+        b"\x12\x01a",
+        b"\x08\x01\x08\x01\x12\x01a",
+        b"\x08\x80\x80\x80\x80\x10\x12\x01a",
+        // A result past 32 bits.
+        b"\x08\x01\x12\x01a\x18\x80\x80\x80\x80\x10",
+    ] {
+        assert!(decode_get_trans_text(&reply_with(bad)).is_err(), "{bad:x?}");
+    }
+    // Two entries for the same text, and an entry that is a number.
+    let twice = b"\x0a\x04\x08\x00\x12\x00\x1a\x02\x08\x01\x1a\x02\x08\x01";
+    assert!(decode_get_trans_text(twice).is_err());
+    assert!(decode_get_trans_text(b"\x0a\x04\x08\x00\x12\x00\x18\x01").is_err());
+    // A detected language that isn't UTF-8.
+    assert!(decode_text_lang_detect(b"\x0a\x04\x08\x00\x12\x00\x1a\x01\xff").is_err());
 }

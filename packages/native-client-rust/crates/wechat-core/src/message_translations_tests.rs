@@ -2,6 +2,7 @@
 use super::super::sync_projection::encrypted_roundtrip::{add, state};
 use super::*;
 use std::sync::Mutex;
+use wechat_error::ErrorCode;
 use wechat_protocol::msg_translate::TranslatedText;
 
 /// Scripted replies: the translation's result, text and source language, and
@@ -12,6 +13,8 @@ struct Script {
     text: &'static str,
     source: Option<&'static str>,
     detected: Option<&'static str>,
+    /// The code detection fails with instead.
+    failed: Option<ErrorCode>,
     detections: usize,
 }
 
@@ -30,6 +33,9 @@ impl Translator for Script {
     }
     fn detect(&mut self, _: &str) -> Result<TextLangDetectReply> {
         self.detections += 1;
+        if let Some(code) = self.failed {
+            bail!(code);
+        }
         Ok(TextLangDetectReply {
             detected_lang: Some(self.detected.context("detection failed")?.into()),
         })
@@ -103,6 +109,34 @@ fn an_untranslated_text_is_returned_only_when_it_is_in_the_wanted_language() {
 }
 
 #[test]
+fn the_wanted_language_is_recognised_however_it_is_written() {
+    for detected in ["zh-CN", "ZH_cn"] {
+        let mut same = Script {
+            ret: -1,
+            detected: Some(detected),
+            ..Default::default()
+        };
+        assert_eq!(run(&mut same).unwrap().text, "Hello");
+    }
+}
+
+#[test]
+fn a_session_that_ends_during_detection_ends_the_translation() {
+    for code in [
+        codes::AUTH_REQUIRED,
+        codes::SESSION_SUPERSEDED,
+        codes::SERVICE_STOPPING,
+    ] {
+        let mut ended = Script {
+            text: "你好",
+            failed: Some(code),
+            ..Default::default()
+        };
+        assert!(code.is_in(&run(&mut ended).unwrap_err()), "{code:?}");
+    }
+}
+
+#[test]
 fn languages_are_written_as_wechat_names_them() {
     for (given, sent) in [
         ("en", "en"),
@@ -111,6 +145,7 @@ fn languages_are_written_as_wechat_names_them() {
         ("zh_TW", "zh_TW"),
         (" ja ", "ja"),
         ("zh-Hans", "zh_Hans"),
+        ("ZH_HANT", "zh_Hant"),
     ] {
         assert_eq!(language(given).unwrap(), sent);
     }
@@ -120,11 +155,21 @@ fn languages_are_written_as_wechat_names_them() {
     }
 }
 
+type During = Box<dyn FnOnce() -> Result<()> + Send>;
+
 /// Records what it was asked to translate.
 #[derive(Default)]
 struct TranslateUpstream {
     refuse: bool,
+    /// Runs while a request is out, and may end it with an error.
+    during: Mutex<Option<During>>,
     asked: Mutex<Vec<TranslateTextInput>>,
+}
+
+impl TranslateUpstream {
+    fn during(&self, step: impl FnOnce() -> Result<()> + Send + 'static) {
+        *self.during.lock().unwrap() = Some(Box::new(step));
+    }
 }
 
 impl crate::upstream::Upstream for Arc<TranslateUpstream> {
@@ -138,6 +183,8 @@ impl crate::upstream::Upstream for Arc<TranslateUpstream> {
         target: &str,
     ) -> Result<TranslateReply> {
         self.asked.lock().unwrap().extend(items.to_vec());
+        let step = self.during.lock().unwrap().take();
+        step.map_or(Ok(()), |step| step())?;
         if self.refuse {
             // Base response code -2.
             return wechat_protocol::msg_translate::decode_get_trans_text(
@@ -231,4 +278,105 @@ async fn what_cannot_be_translated_has_its_own_code() {
     }
     // Only the first was sent to WeChat, once.
     assert_eq!(upstream.asked.lock().unwrap().len(), 1);
+}
+
+fn recall(core: &Core, server: u64) -> Result<()> {
+    let notice = format!(
+        "<sysmsg type='revokemsg'><revokemsg><session>peer</session><msgid>1</msgid>\
+        <newmsgid>{server}</newmsgid><replacemsg><![CDATA[Recalled]]></replacemsg>\
+        <revoketime>0</revoketime></revokemsg></sysmsg>"
+    );
+    let notice = add(
+        10002,
+        "peer",
+        "synthetic_self",
+        notice.as_bytes(),
+        server + 1000,
+        110,
+    );
+    core.apply_sync_command("one", &notice, &format!("recall-{server}"), "live")?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_missing_or_recalled_message_is_not_translated() {
+    let (_dir, core, upstream) = fixture(false);
+    let recalled = receive(&core, 1, "peer", "Taken back", 721);
+    let quote = "<msg><appmsg><title>My reply</title><type>57</type><refermsg><type>1</type><svrid>721</svrid><content>Taken back</content></refermsg></appmsg></msg>";
+    let quote = receive(&core, 49, "peer", quote, 722);
+    recall(&core, 721).unwrap();
+    let missing = crate::message_id(&wechat_profile::SourceMessageId {
+        local_id: "999".into(),
+        ..crate::source_message_id(&quote).unwrap()
+    })
+    .unwrap();
+    for (id, code) in [
+        (&recalled, codes::MESSAGE_RECALLED),
+        (&missing, codes::MESSAGE_NOT_FOUND),
+    ] {
+        let error = core.translate_message("one", id, &to("en")).await;
+        let error = error.unwrap_err();
+        assert!(code.is_in(&error), "{code:?}: {error:#}");
+    }
+    assert!(upstream.asked.lock().unwrap().is_empty());
+    // A reply is its own text, whatever happened to what it quotes.
+    core.translate_message("one", &quote, &to("en"))
+        .await
+        .unwrap();
+
+    // Recalled while WeChat translates it.
+    let late = receive(&core, 1, "peer", "Taken back later", 723);
+    let recalling = core.clone();
+    upstream.during(move || recall(&recalling, 723));
+    let error = core.translate_message("one", &late, &to("en")).await;
+    assert!(codes::MESSAGE_RECALLED.is_in(&error.unwrap_err()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_that_ends_meanwhile_has_its_own_code() {
+    let interrupted = || anyhow::Error::new(wechat_protocol::AccountInterrupted::Stopped);
+    // WeChat no longer accepts the session: base code -13.
+    let (_dir, core, upstream) = fixture(false);
+    let id = receive(&core, 1, "peer", "Hello", 731);
+    core.store
+        .put_runtime("one", "desired", b"connected")
+        .unwrap();
+    upstream.during(|| {
+        wechat_protocol::msg_translate::decode_get_trans_text(
+            b"\x0a\x0b\x08\xf3\xff\xff\xff\xff\xff\xff\xff\xff\x01",
+        )
+        .map(drop)
+    });
+    let error = core.translate_message("one", &id, &to("en")).await;
+    let error = error.unwrap_err();
+    assert!(codes::AUTH_REQUIRED.is_in(&error), "{error:#}");
+    assert!(!codes::TRANSLATION_FAILED.is_in(&error));
+
+    // The account was signed out: the request was cut off, or WeChat answered.
+    for cut_off in [true, false] {
+        let (_dir, core, upstream) = fixture(false);
+        let id = receive(&core, 1, "peer", "Hello", 732);
+        let signed_out = core.clone();
+        upstream.during(move || {
+            signed_out.logout_local("one")?;
+            if cut_off {
+                return Err(interrupted());
+            }
+            Ok(())
+        });
+        let error = core.translate_message("one", &id, &to("en")).await;
+        let error = error.unwrap_err();
+        assert!(codes::AUTH_REQUIRED.is_in(&error), "{cut_off}: {error:#}");
+    }
+
+    // The daemon is stopping.
+    let (_dir, core, upstream) = fixture(false);
+    let id = receive(&core, 1, "peer", "Hello", 733);
+    let stopping = core.clone();
+    upstream.during(move || {
+        stopping.stopping.store(true, Ordering::Release);
+        Ok(())
+    });
+    let error = core.translate_message("one", &id, &to("en")).await;
+    assert!(codes::SERVICE_STOPPING.is_in(&error.unwrap_err()));
 }

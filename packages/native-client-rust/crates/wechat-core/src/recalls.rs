@@ -656,6 +656,22 @@ impl Core {
         }
         Ok(None)
     }
+    /// The saved message, or `message_recalled` when it was recalled. A quote
+    /// of a recalled message still has its own text.
+    pub(crate) fn unrecalled_message(
+        &self,
+        account: &str,
+        message_id: &str,
+        own: &str,
+    ) -> Result<wechat_profile::Message> {
+        let reader = self.profile_reader_owned(account)?;
+        let message = Self::saved_message(&reader, message_id, Some(own))?;
+        ensure!(
+            self.observe_profile_recall(account, &message)?.is_none(),
+            codes::MESSAGE_RECALLED
+        );
+        Ok(message)
+    }
     pub(crate) fn ensure_message_not_recalled(&self, account: &str, id: &str) -> Result<()> {
         let reader = self.profile_reader_owned(account)?;
         self.ensure_message_not_recalled_with_reader(account, id, &reader)
