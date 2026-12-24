@@ -272,10 +272,20 @@ fn a_batch_opens_no_profile_reader_per_message() {
         || NOW,
         |_, _| {
             assert_eq!(opens(), before);
-            Ok(vec![reply(1); 5])
+            // Accepted and refused ones finish without a copy.
+            Ok(vec![reply(0), reply(0), reply(0), reply(1), reply(0)])
         },
     )
     .unwrap();
+    assert_eq!(opens(), before);
+    // The same request again reads what became of each.
+    let (again, created) = core
+        .admit_message_recalls("one", &targets, "key", NOW)
+        .unwrap();
+    assert!(created.is_empty());
+    let recalled = again.iter().filter(|op| op.state == "succeeded").count();
+    assert_eq!(recalled, 4);
+    assert_eq!(opens(), before);
 }
 
 #[test]

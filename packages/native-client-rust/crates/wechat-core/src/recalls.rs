@@ -414,7 +414,7 @@ impl Core {
         thread: &str,
         server: &str,
     ) -> Result<Option<(String, i64)>> {
-        Self::recall_source_in(&self.profile_reader(account)?, thread, server)
+        Self::recall_source_in(&*self.profile_reader_owned(account)?, thread, server)
     }
 
     fn recall_source_in(
@@ -466,7 +466,7 @@ impl Core {
         account: &str,
         marker: &RecallMarker,
     ) -> Result<Option<String>> {
-        self.recall_projection_notice_in(account, marker, &self.profile_reader(account)?)
+        self.recall_projection_notice_in(account, marker, &*self.profile_reader_owned(account)?)
     }
 
     fn recall_projection_notice_in(
@@ -559,7 +559,7 @@ impl Core {
         if let Some(source) = source {
             let id = message_id(&source)?;
             let created = self
-                .profile_reader(account)?
+                .profile_reader_owned(account)?
                 .message(&source, None)?
                 .create_time;
             self.store.record_recall(

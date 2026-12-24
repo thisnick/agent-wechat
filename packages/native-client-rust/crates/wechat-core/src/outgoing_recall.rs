@@ -761,14 +761,14 @@ impl Core {
         if record.phase == "needs_review" {
             // A later official import can provide confirmation even before a
             // sync control created the sidecar marker. Reconcile the same row.
-            if let Ok(target) =
-                self.profile_reader(&record.operation.account_id)
-                    .and_then(|reader| {
-                        Ok(reader.message(
-                            &crate::source_message_id(&attempt.message_id)?,
-                            Some(&attempt.own_username),
-                        )?)
-                    })
+            if let Ok(target) = self
+                .profile_reader_owned(&record.operation.account_id)
+                .and_then(|reader| {
+                    Ok(reader.message(
+                        &crate::source_message_id(&attempt.message_id)?,
+                        Some(&attempt.own_username),
+                    )?)
+                })
             {
                 if target.server_message_id.as_deref() == Some(attempt.request.server_id.as_str())
                     && target.peer.as_deref() == Some(attempt.request.peer_username.as_str())
