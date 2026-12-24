@@ -308,6 +308,35 @@ fn positive(value: u32) -> Option<u32> {
     (value > 0).then_some(value)
 }
 
+/// Marks the ID of a place that a user added.
+const USER_PLACE: &str = "UgcPoiEx_";
+
+/// Where a post was made. WeChat's places have the coordinates its pins have.
+/// A place a user added and a post that names only a city have the device's
+/// own position, which is WGS-84 already.
+fn moment_location(place: &wechat_profile::MomentLocation) -> MomentLocation {
+    let raw = |degrees: f32| (degrees != 0.0).then_some(f64::from(degrees));
+    let saved = (raw(place.latitude), raw(place.longitude));
+    let from_device =
+        place.poi_id.contains(USER_PLACE) || (place.poi_id.is_empty() && place.poi_name.is_empty());
+    let (latitude, longitude) = match (saved.0.zip(saved.1), from_device) {
+        (Some(point), false) => {
+            let point = crate::coordinates::wechat_to_wgs84(point);
+            (Some(point.0), Some(point.1))
+        }
+        _ => saved,
+    };
+    MomentLocation {
+        name: non_empty(&place.poi_name),
+        address: non_empty(&place.poi_address),
+        city: non_empty(&place.city),
+        latitude,
+        longitude,
+        wechat_latitude: saved.0,
+        wechat_longitude: saved.1,
+    }
+}
+
 /// Build the API payload of a stored post and its share card, if it has one.
 /// `own` is this account's WeChat ID.
 /// `files` says which files of its media are offered (all when `None`).
@@ -406,13 +435,7 @@ pub(crate) fn moment(
             }
         })
         .collect();
-    let location = post.location.as_ref().map(|l| MomentLocation {
-        name: non_empty(&l.poi_name),
-        address: non_empty(&l.poi_address),
-        city: non_empty(&l.city),
-        latitude: (l.latitude != 0.0).then_some(f64::from(l.latitude)),
-        longitude: (l.longitude != 0.0).then_some(f64::from(l.longitude)),
-    });
+    let location = post.location.as_ref().map(moment_location);
     Moment {
         id: post.id.to_string(),
         author: post.username.clone(),
@@ -433,6 +456,40 @@ pub(crate) fn moment(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_place_is_converted_unless_its_position_is_the_devices_own() {
+        // A reference pair of `coordinates_tests`, in the 32-bit numbers a post has.
+        let place = |poi_id: &str, poi_name: &str, latitude: f32, longitude: f32| {
+            moment_location(&wechat_profile::MomentLocation {
+                city: "City".into(),
+                poi_id: poi_id.into(),
+                poi_name: poi_name.into(),
+                latitude,
+                longitude,
+                ..Default::default()
+            })
+        };
+        let close = |value: Option<f64>, expected: f64| (value.unwrap() - expected).abs() < 1e-5;
+        for (id, name) in [("qqmap_1", "Place"), ("", "Place")] {
+            let shifted = place(id, name, 39.913_345, 116.384_05);
+            assert!(close(shifted.latitude, 39.911_954), "{shifted:?}");
+            assert!(close(shifted.longitude, 116.377_817), "{shifted:?}");
+            assert!(close(shifted.wechat_latitude, 39.913_345));
+            assert!(close(shifted.wechat_longitude, 116.384_05));
+        }
+        for (id, name) in [("UgcPoiEx_1", "Place"), ("", "")] {
+            let own = place(id, name, 39.913_345, 116.384_05);
+            assert_eq!(own.latitude, own.wechat_latitude);
+            assert_eq!(own.longitude, own.wechat_longitude);
+        }
+        let abroad = place("foursquare_1", "Place", 37.5, -122.25);
+        assert_eq!(
+            (abroad.latitude, abroad.longitude),
+            (Some(37.5), Some(-122.25))
+        );
+        assert_eq!(place("qqmap_1", "Place", 0.0, 0.0).latitude, None);
+    }
 
     #[test]
     fn article_addresses_keep_only_public_parameters() {

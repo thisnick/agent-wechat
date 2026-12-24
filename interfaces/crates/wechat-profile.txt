@@ -535,6 +535,7 @@ field wechat_profile::MomentLocation::city | alloc::string::String | City.
 field wechat_profile::MomentLocation::latitude | f32 | Latitude.
 field wechat_profile::MomentLocation::longitude | f32 | Longitude.
 field wechat_profile::MomentLocation::poi_address | alloc::string::String | Place address.
+field wechat_profile::MomentLocation::poi_id | alloc::string::String | ID of the place. Empty for a post that names only a city.
 field wechat_profile::MomentLocation::poi_name | alloc::string::String | Place name.
 field wechat_profile::MomentMedia::description | alloc::string::String | Description.
 field wechat_profile::MomentMedia::enc | i32 | `<enc>`'s value.

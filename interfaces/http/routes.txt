@@ -977,9 +977,11 @@ response Moment.likes[].user | string, required | Who liked the post.
 response Moment.location | object, required, nullable | Where the post was made, when it names a place or city.
 response Moment.location.address | string, required, nullable | Place address.
 response Moment.location.city | string, required, nullable | City.
-response Moment.location.latitude | number, required, nullable, format double | Latitude, when given.
-response Moment.location.longitude | number, required, nullable, format double | Longitude, when given.
+response Moment.location.latitude | number, required, nullable, format double | WGS-84 latitude in degrees, when given.
+response Moment.location.longitude | number, required, nullable, format double | WGS-84 longitude in degrees, when given.
 response Moment.location.name | string, required, nullable | Place name.
+response Moment.location.wechatLatitude | number, required, nullable, format double | Latitude as the post has it: for most places in mainland China it is GCJ-02.
+response Moment.location.wechatLongitude | number, required, nullable, format double | Longitude as the post has it, in the same system as `wechatLatitude`.
 response Moment.media | array of object, required | Photos or the video, in post order. Their content is at `/moments/{id}/media/{index}/content`.
 response Moment.media[] | object | One photo or video of a post.
 response Moment.media[].durationSeconds | number, required, nullable, format double | Video length in seconds, when advertised.
@@ -1093,9 +1095,11 @@ response MomentPage.items[].likes[].user | string, required | Who liked the post
 response MomentPage.items[].location | object, required, nullable | Where the post was made, when it names a place or city.
 response MomentPage.items[].location.address | string, required, nullable | Place address.
 response MomentPage.items[].location.city | string, required, nullable | City.
-response MomentPage.items[].location.latitude | number, required, nullable, format double | Latitude, when given.
-response MomentPage.items[].location.longitude | number, required, nullable, format double | Longitude, when given.
+response MomentPage.items[].location.latitude | number, required, nullable, format double | WGS-84 latitude in degrees, when given.
+response MomentPage.items[].location.longitude | number, required, nullable, format double | WGS-84 longitude in degrees, when given.
 response MomentPage.items[].location.name | string, required, nullable | Place name.
+response MomentPage.items[].location.wechatLatitude | number, required, nullable, format double | Latitude as the post has it: for most places in mainland China it is GCJ-02.
+response MomentPage.items[].location.wechatLongitude | number, required, nullable, format double | Longitude as the post has it, in the same system as `wechatLatitude`.
 response MomentPage.items[].media | array of object, required | Photos or the video, in post order. Their content is at `/moments/{id}/media/{index}/content`.
 response MomentPage.items[].media[] | object | One photo or video of a post.
 response MomentPage.items[].media[].durationSeconds | number, required, nullable, format double | Video length in seconds, when advertised.

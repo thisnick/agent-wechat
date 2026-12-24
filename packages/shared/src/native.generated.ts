@@ -5766,13 +5766,21 @@ address: string | null,
  */
 city: string | null,
 /**
- * Latitude, when given.
+ * WGS-84 latitude in degrees, when given.
  */
 latitude: number | null,
 /**
- * Longitude, when given.
+ * WGS-84 longitude in degrees, when given.
  */
-longitude: number | null, };
+longitude: number | null,
+/**
+ * Latitude as the post has it: for most places in mainland China it is GCJ-02.
+ */
+wechatLatitude: number | null,
+/**
+ * Longitude as the post has it, in the same system as `wechatLatitude`.
+ */
+wechatLongitude: number | null, };
 export type MomentLike = {
 /**
  * Who liked the post.

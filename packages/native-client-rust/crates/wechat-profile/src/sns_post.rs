@@ -90,6 +90,8 @@ pub struct MomentLocation {
     pub latitude: f32,
     /// Longitude.
     pub longitude: f32,
+    /// ID of the place. Empty for a post that names only a city.
+    pub poi_id: String,
 }
 
 /// A shared Channels post: its `<finderFeed>`, with empty fields when the
@@ -204,6 +206,7 @@ impl MomentPost {
             poi_address: l_node.attr("poiAddress").to_owned(),
             latitude: as_f32(l_node.attr("latitude")),
             longitude: as_f32(l_node.attr("longitude")),
+            poi_id: l_node.attr("poiClassifyId").to_owned(),
         })
         .filter(|l| !l.city.is_empty() || !l.poi_name.is_empty());
         let content_type = as_u32(c.either("contentStyle", "type").text());

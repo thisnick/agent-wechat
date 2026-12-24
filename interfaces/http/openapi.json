@@ -7108,7 +7108,7 @@
             ]
           },
           "latitude": {
-            "description": "Latitude, when given.",
+            "description": "WGS-84 latitude in degrees, when given.",
             "format": "double",
             "type": [
               "number",
@@ -7116,7 +7116,7 @@
             ]
           },
           "longitude": {
-            "description": "Longitude, when given.",
+            "description": "WGS-84 longitude in degrees, when given.",
             "format": "double",
             "type": [
               "number",
@@ -7129,6 +7129,22 @@
               "string",
               "null"
             ]
+          },
+          "wechatLatitude": {
+            "description": "Latitude as the post has it: for most places in mainland China it is GCJ-02.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "wechatLongitude": {
+            "description": "Longitude as the post has it, in the same system as `wechatLatitude`.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
           }
         },
         "required": [
@@ -7136,7 +7152,9 @@
           "address",
           "city",
           "latitude",
-          "longitude"
+          "longitude",
+          "wechatLatitude",
+          "wechatLongitude"
         ],
         "type": "object"
       },
