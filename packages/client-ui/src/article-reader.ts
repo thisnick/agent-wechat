@@ -40,7 +40,7 @@ export type ArticleProblem =
   | "not_article"
   /** The page has no article: removed, behind a verification page, or not reachable. */
   | "unavailable"
-  /** WeChat refused to open the page for this account. */
+  /** WeChat refused to open the page for this account, or blocked it. */
   | "refused"
   /** The account has to sign in again. */
   | "signed_out"
@@ -57,6 +57,7 @@ export function articleProblem(error: unknown): ArticleProblem {
     case "article_unavailable":
       return "unavailable";
     case "article_upstream_rejected":
+    case "article_blocked":
       return "refused";
     case "auth_required":
       return "signed_out";

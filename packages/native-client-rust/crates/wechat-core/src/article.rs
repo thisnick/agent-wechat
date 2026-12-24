@@ -23,6 +23,8 @@ use wechat_protocol::webview_a8key::{
 
 /// The only host articles are read from.
 const ARTICLE_HOST: &str = "mp.weixin.qq.com";
+/// The host of the notice WeChat shows in place of a page it blocks.
+const BLOCKED_PAGE_HOST: &str = "weixin110.qq.com";
 /// The first page and up to three redirects. The official web view authorizes every hop.
 const MAX_HOPS: usize = 4;
 /// Article pages carry several megabytes of inline script around a small body.
@@ -200,6 +202,17 @@ fn on_article_host(url: &Url) -> bool {
         && url.password().is_none()
 }
 
+/// The error for an address that leaves the article host: `article_blocked` when it is
+/// WeChat's blocked-page notice, otherwise `article_unavailable` with `reason`. The notice
+/// itself is never fetched.
+fn left_article_host(url: &Url, reason: ArticleUnavailableReason) -> anyhow::Error {
+    if url.host_str() == Some(BLOCKED_PAGE_HOST) {
+        anyhow::anyhow!(codes::ARTICLE_BLOCKED)
+    } else {
+        unavailable(reason)
+    }
+}
+
 /// The page to ask for, from a link a message carries. Links are often stored as `http`.
 fn article_address(link: &str) -> Result<Url> {
     let mut url = Url::parse(link)
@@ -225,7 +238,10 @@ fn redirect_target(from: &Url, location: Option<&str>) -> Result<Url> {
         .and_then(|location| from.join(location).ok())
         .ok_or_else(|| unavailable(ArticleUnavailableReason::RedirectNotAllowed))?;
     if !on_article_host(&target) || target.as_str().len() > MAX_ADDRESS_BYTES {
-        return Err(unavailable(ArticleUnavailableReason::RedirectNotAllowed));
+        return Err(left_article_host(
+            &target,
+            ArticleUnavailableReason::RedirectNotAllowed,
+        ));
     }
     Ok(target)
 }
@@ -318,7 +334,10 @@ impl Core {
                 None => target.clone(),
             };
             if !on_article_host(&page_url) || page_url.as_str().len() > MAX_ADDRESS_BYTES {
-                return Err(unavailable(ArticleUnavailableReason::AuthorizationInvalid));
+                return Err(left_article_host(
+                    &page_url,
+                    ArticleUnavailableReason::AuthorizationInvalid,
+                ));
             }
             let page = self.fetch_page(account, &page_url, grant).await?;
             match page.status {
