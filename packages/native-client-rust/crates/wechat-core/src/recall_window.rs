@@ -112,29 +112,16 @@ pub(crate) fn recallable_kind(message: &Message) -> bool {
         && !matches!(subtype(message), Some(TRANSFER | RED_PACKET))
 }
 
-/// Built-in accounts, official accounts, Mini Program customer service and
-/// enterprise sub-chats, as far as their IDs show it.
-fn excluded_id(chat: &str) -> bool {
-    ["@app", "@qy_u", "@qy_g"]
+/// Whether a message sent to this chat can be recalled. Built-in accounts,
+/// official accounts, Mini Program customer service and enterprise sub-chats
+/// have no recall.
+pub(crate) fn recallable_chat(chat: &str) -> bool {
+    !["@app", "@qy_u", "@qy_g"]
         .iter()
         .any(|end| chat.ends_with(end))
-        || chat.contains("@weclaw")
-        || chat.starts_with("gh_")
-        || crate::peer_classification::system_peer(chat)
-}
-
-/// Whether a message sent to this chat can be recalled.
-pub(crate) fn recallable_chat(reader: &wechat_profile::ProfileReader, chat: &str) -> bool {
-    if excluded_id(chat) {
-        return false;
-    }
-    if crate::pats::is_group(chat) {
-        return true;
-    }
-    // Some official accounts have ordinary-looking names; the contact row tells.
-    let metadata = reader.peer_metadata(&[chat.to_owned()]).unwrap_or_default();
-    crate::peer_classification::peer_classification(chat, metadata.get(chat)).category
-        != crate::peer_classification::PeerCategory::Business
+        && !chat.contains("@weclaw")
+        && !crate::peer_classification::system_peer(chat)
+        && !crate::runtime::contact_classification::classified_account(chat)
 }
 
 fn limit(message: &Message) -> RecallLimit {

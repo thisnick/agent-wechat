@@ -88,14 +88,15 @@ fn built_in_and_service_chats_have_no_recall() {
         "filehelper",
         "notifymessage",
         "gh_synthetic",
+        "mphelper",
         "gh_synthetic@app",
         "synthetic@qy_u",
         "synthetic@qy_g",
         "synthetic@weclaw",
     ] {
-        assert!(excluded_id(chat), "{chat}");
+        assert!(!recallable_chat(chat), "{chat}");
     }
     for chat in ["wxid_synthetic", "1@chatroom", "2@openim", "3@im.chatroom"] {
-        assert!(!excluded_id(chat), "{chat}");
+        assert!(recallable_chat(chat), "{chat}");
     }
 }

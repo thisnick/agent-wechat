@@ -249,7 +249,7 @@ test("a message past its recall time is reported as not eligible, without an ope
     value.calls.push(["recall"]);
     throw new NativeApiError(409, "recall_window_expired", false, "within_2_minutes");
   };
-  const result: any = await value.run();
+  const result = (await value.run()) as { details: Record<string, unknown> };
   assert.equal(result.details.status, "not_eligible");
   assert.equal(result.details.reason, "recall_window_expired");
   assert.equal(result.details.limit, "within_2_minutes");

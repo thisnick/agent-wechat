@@ -200,7 +200,7 @@ impl Core {
         } else if pending {
             ("failed", "unavailable", "not_attempted")
         } else if !crate::recall_window::recallable_kind(&target)
-            || !crate::recall_window::recallable_chat(&reader, peer)
+            || !crate::recall_window::recallable_chat(peer)
         {
             ("failed", "not_eligible", "not_attempted")
         } else {
