@@ -90,8 +90,6 @@ pub struct MomentLocation {
     pub latitude: f32,
     /// Longitude.
     pub longitude: f32,
-    /// ID of the place. Empty for a post that names only a city.
-    pub poi_id: String,
 }
 
 /// A shared Channels post: its `<finderFeed>`, with empty fields when the
@@ -169,6 +167,13 @@ pub(super) fn read_item<T>(
     Ok(read(t, l))
 }
 
+/// The ID of the place a stored post names. Empty when it names none.
+pub(super) fn place_id(content: &str) -> crate::Result<String> {
+    read_item(content, |t, _| {
+        t.child("location").attr("poiClassifyId").to_owned()
+    })
+}
+
 impl MomentPost {
     /// Read a stored `<SnsDataItem>` (or a bare `<TimelineObject>`).
     pub fn parse(content: &str) -> crate::Result<Self> {
@@ -206,7 +211,6 @@ impl MomentPost {
             poi_address: l_node.attr("poiAddress").to_owned(),
             latitude: as_f32(l_node.attr("latitude")),
             longitude: as_f32(l_node.attr("longitude")),
-            poi_id: l_node.attr("poiClassifyId").to_owned(),
         })
         .filter(|l| !l.city.is_empty() || !l.poi_name.is_empty());
         let content_type = as_u32(c.either("contentStyle", "type").text());

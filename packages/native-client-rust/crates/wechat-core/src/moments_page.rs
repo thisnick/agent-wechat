@@ -21,6 +21,7 @@ pub(super) fn stored_page(
         .collect();
     let cards = moments_view::cards(&reader, posts.iter().copied())?;
     let channels = moments_view::channels_posts(&reader, posts.iter().copied())?;
+    let places = moments_view::place_ids(&reader, posts.iter().copied())?;
     let files = moments_view::media_files(&reader, posts)?;
     let full = rows.len() == limit;
     let mut items = Vec::new();
@@ -41,6 +42,7 @@ pub(super) fn stored_page(
                     card,
                     channels_post,
                     offered,
+                    places.get(&row.tid).map(String::as_str),
                     own.as_deref(),
                 ));
             }

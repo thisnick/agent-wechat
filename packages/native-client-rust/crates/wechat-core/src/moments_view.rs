@@ -304,6 +304,19 @@ pub(crate) fn channels_posts<'a>(
     Ok(reader.moment_channels_posts(&tids)?.into_iter().collect())
 }
 
+/// The IDs of the places the posts name, by post ID.
+pub(crate) fn place_ids<'a>(
+    reader: &ProfileReader,
+    posts: impl IntoIterator<Item = (u64, &'a MomentPost)>,
+) -> wechat_profile::Result<std::collections::HashMap<u64, String>> {
+    let tids: Vec<u64> = posts
+        .into_iter()
+        .filter(|(_, post)| post.location.is_some())
+        .map(|(tid, _)| tid)
+        .collect();
+    Ok(reader.moment_place_ids(&tids)?.into_iter().collect())
+}
+
 fn positive(value: u32) -> Option<u32> {
     (value > 0).then_some(value)
 }
@@ -311,14 +324,13 @@ fn positive(value: u32) -> Option<u32> {
 /// Marks the ID of a place that a user added.
 const USER_PLACE: &str = "UgcPoiEx_";
 
-/// Where a post was made. WeChat's places have the coordinates its pins have.
+/// Where a post was made. `id` is the ID of the place it names. WeChat's places have the coordinates its pins have.
 /// A place a user added and a post that names only a city have the device's
 /// own position, which is WGS-84 already.
-fn moment_location(place: &wechat_profile::MomentLocation) -> MomentLocation {
+fn moment_location(place: &wechat_profile::MomentLocation, id: Option<&str>) -> MomentLocation {
     let raw = |degrees: f32| (degrees != 0.0).then_some(f64::from(degrees));
     let saved = (raw(place.latitude), raw(place.longitude));
-    let from_device =
-        place.poi_id.contains(USER_PLACE) || (place.poi_id.is_empty() && place.poi_name.is_empty());
+    let from_device = id.map_or(place.poi_name.is_empty(), |id| id.contains(USER_PLACE));
     let (latitude, longitude) = match (saved.0.zip(saved.1), from_device) {
         (Some(point), false) => {
             let point = crate::coordinates::wechat_to_wgs84(point);
@@ -339,12 +351,14 @@ fn moment_location(place: &wechat_profile::MomentLocation) -> MomentLocation {
 
 /// Build the API payload of a stored post and its share card, if it has one.
 /// `own` is this account's WeChat ID.
-/// `files` says which files of its media are offered (all when `None`).
+/// `files` says which files of its media are offered (all when `None`), and
+/// `place_id` which place it names.
 pub(crate) fn moment(
     post: &MomentPost,
     card: Option<&MomentCard>,
     channels: Option<&MomentChannelsPost>,
     files: Option<&MomentMediaFiles>,
+    place_id: Option<&str>,
     own: Option<&str>,
 ) -> Moment {
     let full = files != Some(&MomentMediaFiles::ThumbnailOnly);
@@ -435,7 +449,10 @@ pub(crate) fn moment(
             }
         })
         .collect();
-    let location = post.location.as_ref().map(moment_location);
+    let location = post
+        .location
+        .as_ref()
+        .map(|place| moment_location(place, place_id));
     Moment {
         id: post.id.to_string(),
         author: post.username.clone(),
@@ -460,15 +477,15 @@ mod tests {
     #[test]
     fn a_place_is_converted_unless_its_position_is_the_devices_own() {
         // A reference pair of `coordinates_tests`, in the 32-bit numbers a post has.
-        let place = |poi_id: &str, poi_name: &str, latitude: f32, longitude: f32| {
-            moment_location(&wechat_profile::MomentLocation {
+        let place = |id: &str, poi_name: &str, latitude: f32, longitude: f32| {
+            let place = wechat_profile::MomentLocation {
                 city: "City".into(),
-                poi_id: poi_id.into(),
                 poi_name: poi_name.into(),
                 latitude,
                 longitude,
                 ..Default::default()
-            })
+            };
+            moment_location(&place, Some(id).filter(|id| !id.is_empty()))
         };
         let close = |value: Option<f64>, expected: f64| (value.unwrap() - expected).abs() < 1e-5;
         for (id, name) in [("qqmap_1", "Place"), ("", "Place")] {
@@ -531,6 +548,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             Some("wxid_self"),
         );
         assert_eq!(m.id, "18446744073709551615");
@@ -540,9 +558,9 @@ mod tests {
         assert_eq!(m.comments.len(), 1);
         let reply = m.comments[0].reply_to.as_ref().unwrap();
         assert_eq!((reply.id.as_str(), reply.user.as_str()), ("3", "wxid_c"));
-        assert!(!moment(&post(2, ""), None, None, None, Some("wxid_other")).liked_by_me);
+        assert!(!moment(&post(2, ""), None, None, None, None, Some("wxid_other")).liked_by_me);
         assert_eq!(
-            moment(&post(2, ""), None, None, None, None).kind,
+            moment(&post(2, ""), None, None, None, None, None).kind,
             MomentKind::Text
         );
         let channels = moment(
@@ -550,6 +568,7 @@ mod tests {
                 28,
                 "<finderFeed><nickname>N</nickname><desc>D</desc></finderFeed>",
             ),
+            None,
             None,
             None,
             None,
@@ -562,6 +581,7 @@ mod tests {
                 3,
                 "<title>T</title><contentUrl>https://example.invalid/p</contentUrl>",
             ),
+            None,
             None,
             None,
             None,
@@ -597,6 +617,7 @@ mod tests {
             &MomentPost::parse(&row).unwrap(),
             card.as_ref(),
             channels.as_ref(),
+            None,
             None,
             None,
         )

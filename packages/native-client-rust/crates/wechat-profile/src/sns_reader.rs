@@ -292,6 +292,31 @@ impl ProfileReader {
         Ok(out)
     }
 
+    /// The place IDs of these stored posts (at most [`MAX_MOMENT_ROWS`]),
+    /// paired with their post IDs. Posts that are not stored, are unreadable
+    /// or name no place are left out.
+    pub fn moment_place_ids(&self, tids: &[u64]) -> Result<Vec<(u64, String)>> {
+        if tids.len() > MAX_MOMENT_ROWS {
+            return Err(ProfileError::InvalidQuery);
+        }
+        if tids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(db) = self.sns()? else {
+            return Ok(Vec::new());
+        };
+        let mut query = db.prepare("SELECT content FROM SnsTimeLine WHERE tid=?1")?;
+        let mut out = Vec::new();
+        for &tid in tids {
+            let content: Option<Option<String>> = query
+                .query_row([tid_parts(tid).0], |r| r.get(0))
+                .optional()?;
+            let id = content.flatten().and_then(|c| super::place_id(&c).ok());
+            out.extend(id.filter(|id| !id.is_empty()).map(|id| (tid, id)));
+        }
+        Ok(out)
+    }
+
     /// Which files of these posts' media the official client downloads (see
     /// [`MomentMediaFiles`]), paired with their post IDs, for at most
     /// [`MAX_MOMENT_ROWS`] posts. The stored post is read again only for a
