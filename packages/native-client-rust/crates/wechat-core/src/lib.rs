@@ -47,6 +47,7 @@ mod links;
 pub use links::{LinkCard, ShareSendRequest};
 mod music_cards;
 pub use music_cards::{LinkMusic, MusicSendRequest, SUBTYPE_MUSIC_VIDEO};
+mod coordinates;
 mod locations;
 pub use locations::{LocationCard, LocationCoordinateSystem, LocationSendRequest};
 mod media;

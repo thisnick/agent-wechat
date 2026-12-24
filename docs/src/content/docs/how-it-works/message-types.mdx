@@ -58,7 +58,9 @@ The apps show recognized WeChat face names, such as `[Lol]`, as emoji. Sending, 
 
 ## Locations
 
-A static location pin keeps the coordinates as they were sent. They are not converted to another coordinate system, and no map service is contacted automatically.
+The position of a static location pin is given in WGS-84, the system GPS uses. WeChat stores pins in mainland China in another system, GCJ-02, so those are converted when they are read. The stored message isn't changed, and `wechatLatitude` and `wechatLongitude` give its own numbers for use with WeChat, Tencent Maps or Amap. Forwarding, quoting and saving to Favorites use the stored numbers.
+
+The conversion happens on your computer; no map service is contacted. A pin within 1 or 2 km of the mainland border can be read a few hundred meters off. The place of a Moments post isn't converted.
 
 ## Voice notes
 

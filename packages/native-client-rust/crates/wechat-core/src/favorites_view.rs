@@ -275,10 +275,14 @@ pub struct FavoriteLocation {
     pub label: Option<String>,
     /// Place name. Null when there is none.
     pub poi_name: Option<String>,
-    /// Latitude in degrees, as saved. Null when missing.
+    /// WGS-84 latitude in degrees. Null when the saved position is missing or incomplete.
     pub latitude: Option<f64>,
-    /// Longitude in degrees, as saved. Null when missing.
+    /// WGS-84 longitude in degrees. Null when the saved position is missing or incomplete.
     pub longitude: Option<f64>,
+    /// Latitude exactly as saved: GCJ-02 in mainland China, WGS-84 elsewhere. Null when missing.
+    pub wechat_latitude: Option<f64>,
+    /// Longitude exactly as saved, in the same system as `wechatLatitude`. Null when missing.
+    pub wechat_longitude: Option<f64>,
 }
 
 /// One attachment or entry inside a favorite. Use the item's media routes to
@@ -488,11 +492,20 @@ fn parse(xml: &str) -> Parsed {
         title: field(web, "pagetitle").or_else(|| field(web, "title")),
         description: field(web, "pagedesc").or_else(|| field(web, "desc")),
     });
-    let location = child(root, "locitem").map(|place| FavoriteLocation {
-        label: field(place, "label"),
-        poi_name: field(place, "poiname"),
-        latitude: number(place, "lat"),
-        longitude: number(place, "lng"),
+    let location = child(root, "locitem").map(|place| {
+        let saved = (number(place, "lat"), number(place, "lng"));
+        let position = saved
+            .0
+            .zip(saved.1)
+            .map(crate::coordinates::wechat_to_wgs84);
+        FavoriteLocation {
+            label: field(place, "label"),
+            poi_name: field(place, "poiname"),
+            latitude: position.map(|point| point.0),
+            longitude: position.map(|point| point.1),
+            wechat_latitude: saved.0,
+            wechat_longitude: saved.1,
+        }
     });
     let items = child(root, "datalist")
         .into_iter()

@@ -71,6 +71,7 @@ fn pin(latitude: f64, name: &str) -> LocationSendRequest {
         thread_id: "peer".into(),
         latitude,
         longitude: -122.4194,
+        coordinate_system: Default::default(),
         name: name.into(),
         address: Some("1 Main St".into()),
     }
@@ -145,6 +146,41 @@ async fn a_pin_is_sent_once_and_saved_to_our_own_history() {
     assert_eq!(page["items"][0]["id"], id.as_str());
 }
 
+// The reference pair is an outside one, see `coordinates_tests.rs`.
+#[tokio::test]
+async fn a_pin_in_mainland_china_is_sent_as_gcj02_and_read_back_as_given() {
+    use crate::LocationCoordinateSystem as System;
+    let (_temporary, store, core, upstream) = fixture(true);
+    let at = |latitude, longitude, coordinate_system| LocationSendRequest::Location {
+        thread_id: "peer".into(),
+        latitude,
+        longitude,
+        coordinate_system,
+        name: "Palace".into(),
+        address: None,
+    };
+    for (key, request) in [
+        ("gps", at(39.911954, 116.377817, System::Wgs84)),
+        ("map", at(39.913345, 116.384047, System::Gcj02)),
+    ] {
+        let send = core.send_location("one", key, request).await.unwrap();
+        let sent = settled(&store, &send.id).await;
+        let message = core
+            .message("one", &sent.local_message_id.unwrap())
+            .unwrap();
+        let place = &message["location"];
+        let near =
+            |field: &str, expected: f64| (place[field].as_f64().unwrap() - expected).abs() < 3e-6;
+        assert!(near("latitude", 39.911954) && near("longitude", 116.377817));
+        assert!(near("wechatLatitude", 39.913345) && near("wechatLongitude", 116.384047));
+        assert_eq!(place["coordinateSystem"], "wgs84");
+    }
+    let sent = upstream.sent.lock().unwrap();
+    assert!(sent[0].1.contains("x=\"39.91334") && sent[0].1.contains("y=\"116.38404"));
+    // Numbers given as GCJ-02 are sent as they are.
+    assert!(sent[1].1.contains("x=\"39.913345\" y=\"116.384047\""));
+}
+
 #[tokio::test]
 async fn a_refused_pin_fails_and_a_bad_one_is_never_queued() {
     let (_temporary, store, core, upstream) = fixture(false);
@@ -159,6 +195,7 @@ async fn a_refused_pin_fails_and_a_bad_one_is_never_queued() {
         let LocationSendRequest::Location {
             latitude,
             longitude,
+            coordinate_system,
             name,
             address,
             ..
@@ -167,6 +204,7 @@ async fn a_refused_pin_fails_and_a_bad_one_is_never_queued() {
             thread_id: chat.into(),
             latitude,
             longitude,
+            coordinate_system,
             name,
             address,
         }

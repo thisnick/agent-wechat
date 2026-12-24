@@ -30,7 +30,7 @@ export class NativeCardSendMethods extends NativeGroupMethods {
   sendContactCard(accountId: string, input: ContactCardSendRequest, key: string, signal?: AbortSignal): Promise<NativeSendIntent> {
     return this.sendCard(accountId, input, key, signal);
   }
-  /** Send a location pin to a conversation. It is a fixed point; the coordinates are sent as given. */
+  /** Send a location pin to a conversation. It is a fixed point; coordinates are WGS-84 unless `coordinateSystem` says otherwise. */
   sendLocation(accountId: string, input: LocationSendRequest, key: string, signal?: AbortSignal): Promise<NativeSendIntent> {
     return this.sendCard(accountId, input, key, signal);
   }

@@ -110,9 +110,35 @@ pub(crate) struct LocationArgs {
         allow_hyphen_values = true
     )]
     pub(crate) location: Option<(f64, f64)>,
+    /// The system the --location degrees are in: wgs84 for GPS and most tools, gcj02 for numbers
+    /// copied from WeChat, Tencent Maps or Amap.
+    #[arg(
+        long,
+        value_name = "SYSTEM",
+        value_enum,
+        default_value_t = CoordinateSystem::Wgs84,
+        requires = "location"
+    )]
+    pub(crate) coordinate_system: CoordinateSystem,
     /// Address line shown below the place name of a location.
     #[arg(long, requires = "location")]
     pub(crate) address: Option<String>,
+}
+
+/// The `--coordinate-system` values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum CoordinateSystem {
+    Wgs84,
+    Gcj02,
+}
+
+impl From<CoordinateSystem> for wechat_core::LocationCoordinateSystem {
+    fn from(system: CoordinateSystem) -> Self {
+        match system {
+            CoordinateSystem::Wgs84 => Self::Wgs84,
+            CoordinateSystem::Gcj02 => Self::Gcj02,
+        }
+    }
 }
 
 /// Reads `LAT,LON` in degrees. The ranges are checked with the rest of the request.
@@ -136,6 +162,7 @@ impl LocationArgs {
             thread_id: thread.to_owned(),
             latitude,
             longitude,
+            coordinate_system: self.coordinate_system.into(),
             name: title.unwrap_or_default(),
             address: self.address,
         })
@@ -530,9 +557,20 @@ mod tests {
             body(&["--location", "-33.8568, 151.2153", "--title", "Opera House"]),
             serde_json::json!({
                 "kind": "location", "threadId": "peer", "latitude": -33.8568,
-                "longitude": 151.2153, "name": "Opera House", "address": null
+                "longitude": 151.2153, "coordinateSystem": "wgs84", "name": "Opera House",
+                "address": null
             })
         );
+        let from_a_chinese_map = body(&[
+            "--location",
+            "39.913345,116.384047",
+            "--title",
+            "Palace",
+            "--coordinate-system",
+            "gcj02",
+        ]);
+        assert_eq!(from_a_chinese_map["coordinateSystem"], "gcj02");
+        assert!(send_args(&["--text", "hi", "--coordinate-system", "gcj02"]).is_err());
         let with_address = body(&[
             "--location",
             "1,2",

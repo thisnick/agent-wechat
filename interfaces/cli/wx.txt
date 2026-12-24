@@ -781,6 +781,7 @@ wx messages send --app-id | takes <APP_ID> | App ID whose registered icon and na
 wx messages send --as-set | switch | Show three or more --image and --video files together as one set in the chat, as WeChat's option to show photos merged after sending does
 wx messages send --audio-url | takes <URL> | Audio stream URL the music card plays
 wx messages send --contact-card | takes <CONTACT_ID> | Send a contact card for a contact ID, Official Account ID, or "self"
+wx messages send --coordinate-system | takes <SYSTEM>, default wgs84, values wgs84|gcj02 | The system the --location degrees are in: wgs84 for GPS and most tools, gcj02 for numbers copied from WeChat, Tencent Maps or Amap
 wx messages send --cover-url | takes <URL> | Cover image URL of the music card, without a port or fragment
 wx messages send --description | takes <DESCRIPTION> | Description shown on the shared link card
 wx messages send --detach | switch | Return as soon as the work is queued instead of waiting for it

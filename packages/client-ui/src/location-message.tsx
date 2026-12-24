@@ -68,8 +68,8 @@ export function LocationMessage({ location }: { location: LocationCard }) {
           {copyState === t("locationMessage.copied") ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
         </button>
       </div>
-      <span className="location-footnote" role="status" title={t("locationMessage.coordinateSystemSuppliedWechatUnspecified")}>
-        {copyState || t("locationMessage.coordinatesShared")}
+      <span className="location-footnote" role="status" title={t("locationMessage.positionConvertedWgs84")}>
+        {copyState || t("locationMessage.wgs84Coordinates")}
       </span>
     </div>
   );

@@ -1345,19 +1345,19 @@ mod tests {
 mod read_contract_tests {
     use super::*;
     #[test]
-    fn location_is_additive_and_keeps_coordinate_system_unknown() {
+    fn location_is_additive_and_names_its_coordinate_system() {
         let mut value = serde_json::json!({"id":"pin","accountId":"a","threadId":"t","serverId":"42",
             "senderId":"u","type":48,"direction":"incoming","body":"[Location]",
             "createdAt":null,"mentions":{"state":"unknown","userIds":[],"self":null,"all":null,"source":null},"version":"v","media":[]});
         let old: NativeMessage = serde_json::from_value(value.clone()).unwrap();
         assert!(old.location.is_none());
-        value["location"] = serde_json::json!({"latitude":12.5,"longitude":-45.25,"name":"Example park","address":null,"scale":-2,"mapType":"supplied","poiId":null,"coordinateSystem":"unknown"});
+        value["location"] = serde_json::json!({"latitude":12.5,"longitude":-45.25,"wechatLatitude":12.5,"wechatLongitude":-45.25,"name":"Example park","address":null,"scale":-2,"mapType":"supplied","poiId":null,"coordinateSystem":"wgs84"});
         let parsed: NativeMessage = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(
             serde_json::to_value(parsed).unwrap()["location"],
             value["location"]
         );
-        value["location"]["coordinateSystem"] = serde_json::json!("wgs84");
+        value["location"]["coordinateSystem"] = serde_json::json!("unknown");
         assert!(serde_json::from_value::<NativeMessage>(value).is_err());
     }
     #[test]

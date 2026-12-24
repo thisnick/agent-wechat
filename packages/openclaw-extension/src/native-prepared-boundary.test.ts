@@ -35,12 +35,14 @@ test("location metadata binds prepared input without changing older message hash
   const location = {
     latitude: 12.5,
     longitude: -45.25,
+    wechatLatitude: 12.5,
+    wechatLongitude: -45.25,
     name: null,
     address: null,
     scale: null,
     mapType: null,
     poiId: null,
-    coordinateSystem: "unknown" as const,
+    coordinateSystem: "wgs84" as const,
   };
   const pin = { ...message, type: 48, location };
   const first = nativeDispatchManifest({ ...params, message: pin });

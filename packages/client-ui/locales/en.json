@@ -395,16 +395,16 @@
     "temporaryDataClearedDraftsPending": "Temporary data cleared. Drafts and pending sends kept."
   },
   "locationMessage": {
-    "coordinateSystemSuppliedWechatUnspecified": "The coordinate system supplied by WeChat is unspecified.",
-    "coordinatesShared": "Coordinates as shared",
     "copied": "Copied",
     "copyCoordinates": "Copy coordinates",
     "couldnTCopy": "Couldn’t copy",
     "location": "Location",
+    "positionConvertedWgs84": "WGS-84, the system GPS uses. WeChat’s own numbers differ in mainland China.",
     "searchPlace": "Search place",
     "sharedLocation": "Shared location",
     "viewPin": "View pin",
-    "viewPinGoogleMapsLatitude": "View pin in Google Maps at latitude {{latitude}}, longitude {{longitude}}"
+    "viewPinGoogleMapsLatitude": "View pin in Google Maps at latitude {{latitude}}, longitude {{longitude}}",
+    "wgs84Coordinates": "WGS-84 coordinates"
   },
   "main": {
     "accountBusyTryingAgain": "This account is still finishing other work. Trying again in a moment…",
