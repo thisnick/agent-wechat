@@ -49,6 +49,33 @@ const wechat_protocol::chat_history::MAX_DEPTH | usize | Deepest nesting level w
 const wechat_protocol::chat_history::MAX_ITEMS | usize | Most items read from one message, counting every nesting level.
 const wechat_protocol::chat_history::MAX_XML_BYTES | usize | Largest XML read at one nesting level.
 const wechat_protocol::chat_history::MAX_XML_NODES | u32 | Most XML nodes parsed at one nesting level.
+const wechat_protocol::chat_migration::BAK_CHAT_CREATE_QRCODE_CGI | u16 | CGI number for `bakchatcreateqrcode` (704).
+const wechat_protocol::chat_migration::BAK_CHAT_CREATE_QRCODE_PATH | &str | Short-link path for `bakchatcreateqrcode`.
+const wechat_protocol::chat_migration::GET_CONNECT_INFO_CGI | u16 | CGI number for `getconnectinfo` (595).
+const wechat_protocol::chat_migration::GET_CONNECT_INFO_PATH | &str | Short-link path for `getconnectinfo`.
+const wechat_protocol::chat_migration::GSMW_HEADER_LEN | usize | Fixed `GSMW` header length in bytes.
+const wechat_protocol::chat_migration::GSMW_MAGIC | &[u8; 4] | 4-byte `GSMW` framing magic.
+const wechat_protocol::chat_migration::MAX_FRAME_BYTES | usize | Maximum allowed `GSMW` frame size (16 MiB).
+const wechat_protocol::chat_migration::PKT_AUTH_REQ | u16 | Packet type 1: authentication request (unencrypted).
+const wechat_protocol::chat_migration::PKT_AUTH_RESP | u16 | Packet type 2: authentication response (unencrypted).
+const wechat_protocol::chat_migration::PKT_CANCEL_REQ | u16 | Packet type 5: migration cancel request.
+const wechat_protocol::chat_migration::PKT_COMMAND_REQ | u16 | Packet type 17: command request.
+const wechat_protocol::chat_migration::PKT_COMMAND_RESP | u16 | Packet type 18: command response.
+const wechat_protocol::chat_migration::PKT_DATA_PUSH | u16 | Packet type 6: data push chunk.
+const wechat_protocol::chat_migration::PKT_DATA_RESP | u16 | Packet type 7: data push acknowledgement.
+const wechat_protocol::chat_migration::PKT_DATA_TAG | u16 | Packet type 15: data tag notification.
+const wechat_protocol::chat_migration::PKT_DATA_TAG_RESP | u16 | Packet type 16: data tag acknowledgement.
+const wechat_protocol::chat_migration::PKT_FILTER_REQ | u16 | Packet type 19: filter request.
+const wechat_protocol::chat_migration::PKT_FILTER_RESP | u16 | Packet type 20: filter response.
+const wechat_protocol::chat_migration::PKT_FINISH_REQ | u16 | Packet type 8: migration finish notification.
+const wechat_protocol::chat_migration::PKT_HEARTBEAT_REQ | u16 | Packet type 9: keep-alive heartbeat request.
+const wechat_protocol::chat_migration::PKT_HEARTBEAT_RESP | u16 | Packet type 10: keep-alive heartbeat response.
+const wechat_protocol::chat_migration::PKT_REQUEST_SESSION | u16 | Packet type 11: session list request.
+const wechat_protocol::chat_migration::PKT_REQUEST_SESSION_RESP | u16 | Packet type 12: session list response.
+const wechat_protocol::chat_migration::PKT_START_REQ | u16 | Packet type 3: migration start request.
+const wechat_protocol::chat_migration::PKT_START_RESP | u16 | Packet type 4: migration start response.
+const wechat_protocol::chat_migration::PKT_SVR_ID_REQ | u16 | Packet type 13: server ID request.
+const wechat_protocol::chat_migration::PKT_SVR_ID_RESP | u16 | Packet type 14: server ID response.
 const wechat_protocol::contact_card::CHANNELS_CARD_SUBTYPE | i32 | App-message subtype of a Channels account card.
 const wechat_protocol::contact_labels::ADD_CGI | (u16, &str) | CGI and path of the label create request.
 const wechat_protocol::contact_labels::DELETE_CGI | (u16, &str) | CGI and path of the label delete request.
@@ -980,6 +1007,62 @@ field wechat_protocol::chat_history::ItemMedia::tp_data_key | core::option::Opti
 field wechat_protocol::chat_history::ItemMedia::tp_data_url | core::option::Option<alloc::string::String> | `tpdataurl`: WeCom (Enterprise WeChat) HTTPS copy, for an item from a WeCom sender that has no CDN reference.
 field wechat_protocol::chat_history::ItemMedia::tp_thumb_key | core::option::Option<alloc::string::String> | `tpthumbaeskey`: key of the WeCom thumbnail.
 field wechat_protocol::chat_history::ItemMedia::tp_thumb_url | core::option::Option<alloc::string::String> | `tpthumburl`: WeCom HTTPS thumbnail.
+field wechat_protocol::chat_migration::BakMediaRef::media_id | alloc::string::String | Referenced data ID from `BakChatMsgItem` field 11.
+field wechat_protocol::chat_migration::BakMediaRef::media_type | u32 | Media slot type code from `BakChatMsgItem` field 12.
+field wechat_protocol::chat_migration::BakMediaRef::msg_type | u32 | Message type (`3` image, `34` voice, etc.).
+field wechat_protocol::chat_migration::BakMediaRef::server_id | alloc::string::String | String form of the message's `new_msg_id`.
+field wechat_protocol::chat_migration::BakMediaRef::thread_id | alloc::string::String | Target conversation username.
+field wechat_protocol::chat_migration::ConnectInfoEndpoint::ip | alloc::string::String | IPv4 or IPv6 literal string.
+field wechat_protocol::chat_migration::ConnectInfoEndpoint::ports | alloc::vec::Vec<u16> | Non-zero TCP port numbers.
+field wechat_protocol::chat_migration::CreateMigrationQrRequest::addrs | alloc::vec::Vec<wechat_protocol::chat_migration::wire_codec::ConnectInfoEndpoint> | Local LAN endpoints advertised to the mobile device.
+field wechat_protocol::chat_migration::CreateMigrationQrRequest::pc_name | alloc::string::String | Receiver host display name.
+field wechat_protocol::chat_migration::CreateMigrationQrRequest::scene | u32 | Migration scene (`0` defaults to `100`).
+field wechat_protocol::chat_migration::CreateMigrationQrRequest::wifi_name | alloc::string::String | Optional Wi-Fi SSID hint.
+field wechat_protocol::chat_migration::CreatedMigrationServerTicket::encry_flag | u32 | Encryption flag bitmask.
+field wechat_protocol::chat_migration::CreatedMigrationServerTicket::hello | alloc::string::String | Challenge token for LAN authentication.
+field wechat_protocol::chat_migration::CreatedMigrationServerTicket::id | alloc::string::String | Assigned migration session ID.
+field wechat_protocol::chat_migration::CreatedMigrationServerTicket::key | zeroize::Zeroizing<alloc::vec::Vec<u8>> | Symmetric migration key (zeroized on drop).
+field wechat_protocol::chat_migration::CreatedMigrationServerTicket::ok | alloc::string::String | Confirmation token for LAN authentication.
+field wechat_protocol::chat_migration::CreatedMigrationServerTicket::own_account | alloc::string::String | Signed-in account username.
+field wechat_protocol::chat_migration::CreatedMigrationServerTicket::qrcode_url | alloc::string::String | QR code URL returned by the server.
+field wechat_protocol::chat_migration::CreatedMigrationServerTicket::ticket | alloc::string::String | Server-issued transfer ticket.
+field wechat_protocol::chat_migration::DecodedBakBatch::media_refs | alloc::vec::Vec<wechat_protocol::chat_migration::msg_list::BakMediaRef> | Ordered media references linked to the decoded messages.
+field wechat_protocol::chat_migration::DecodedBakBatch::messages | alloc::vec::Vec<wechat_protocol::chat_migration::msg_list::DecodedBakMessage> | Decoded message records in wire order.
+field wechat_protocol::chat_migration::DecodedBakMessage::content | alloc::string::String | Message content text or XML.
+field wechat_protocol::chat_migration::DecodedBakMessage::create_time | u32 | Creation timestamp in Unix seconds.
+field wechat_protocol::chat_migration::DecodedBakMessage::from_user | alloc::string::String | Sender username.
+field wechat_protocol::chat_migration::DecodedBakMessage::inline_buf | alloc::vec::Vec<u8> | Inline binary payload bytes from field 13, if present.
+field wechat_protocol::chat_migration::DecodedBakMessage::msg_id | u32 | Local message ID from field 9.
+field wechat_protocol::chat_migration::DecodedBakMessage::msg_source | alloc::string::String | Optional message source XML string.
+field wechat_protocol::chat_migration::DecodedBakMessage::msg_status | u32 | Status value (default `3`).
+field wechat_protocol::chat_migration::DecodedBakMessage::msg_type | u32 | WeChat message type.
+field wechat_protocol::chat_migration::DecodedBakMessage::new_msg_id | u64 | Server message ID from field 16, or deterministic fallback hash if absent.
+field wechat_protocol::chat_migration::DecodedBakMessage::thread_id | alloc::string::String | Resolved conversation username.
+field wechat_protocol::chat_migration::DecodedBakMessage::to_user | alloc::string::String | Recipient username.
+field wechat_protocol::chat_migration::GsmwFrame::payload | alloc::vec::Vec<u8> | Decrypted (or raw for auth packets) payload bytes.
+field wechat_protocol::chat_migration::GsmwFrame::pkt_type | u16 | Packet type (`PKT_*` 1..=20).
+field wechat_protocol::chat_migration::GsmwFrame::seq | u32 | Sequence number from header bytes 4..8.
+field wechat_protocol::chat_migration::GsmwFrame::was_length_prefixed | bool | Whether the frame carried a 4-byte `mars::lan_cs` outer length prefix.
+field wechat_protocol::chat_migration::MigrationQrSummary::host_hint | core::option::Option<alloc::string::String> | Optional IP or hostname hint from query parameters.
+field wechat_protocol::chat_migration::MigrationQrSummary::is_valid_migration_qr | bool | Whether the URI matched known chat migration schemes.
+field wechat_protocol::chat_migration::MigrationQrSummary::port_hint | core::option::Option<u16> | Optional TCP port hint from query parameters.
+field wechat_protocol::chat_migration::MigrationQrSummary::protocol_kind | alloc::string::String | Protocol label (`WeChat LAN Migration` or `Unknown`).
+field wechat_protocol::chat_migration::MigrationQrSummary::raw_uri | alloc::string::String | Original trimmed URI string.
+field wechat_protocol::chat_migration::MigrationQrSummary::session_id | core::option::Option<alloc::string::String> | Optional session/ticket identifier from query parameters.
+field wechat_protocol::chat_migration::ResolvedConnectInfo::addrs | alloc::vec::Vec<wechat_protocol::chat_migration::wire_codec::ConnectInfoEndpoint> | Advertised peer LAN endpoints.
+field wechat_protocol::chat_migration::ResolvedConnectInfo::conn_type | u32 | Connection type code.
+field wechat_protocol::chat_migration::ResolvedConnectInfo::data_size | u64 | Estimated transfer size in bytes.
+field wechat_protocol::chat_migration::ResolvedConnectInfo::encry_flag | u32 | Encryption flag bitmask.
+field wechat_protocol::chat_migration::ResolvedConnectInfo::hello | alloc::string::String | Challenge token sent during `PKT_AUTH_REQ`.
+field wechat_protocol::chat_migration::ResolvedConnectInfo::id | alloc::string::String | Session identifier returned by the server.
+field wechat_protocol::chat_migration::ResolvedConnectInfo::key | zeroize::Zeroizing<alloc::vec::Vec<u8>> | Symmetric migration key (zeroized on drop).
+field wechat_protocol::chat_migration::ResolvedConnectInfo::ok | alloc::string::String | Confirmation token expected in `PKT_AUTH_RESP`.
+field wechat_protocol::chat_migration::ResolvedConnectInfo::own_account | alloc::string::String | Signed-in account username bound to the resolution.
+field wechat_protocol::chat_migration::ResolvedConnectInfo::pc_acct_name | alloc::string::String | Peer account identifier.
+field wechat_protocol::chat_migration::ResolvedConnectInfo::pc_name | alloc::string::String | Peer device display name.
+field wechat_protocol::chat_migration::ResolvedConnectInfo::resource | alloc::string::String | Resource string from the server.
+field wechat_protocol::chat_migration::ResolvedConnectInfo::scene | u32 | Migration scene code.
+field wechat_protocol::chat_migration::ResolvedConnectInfo::wifi_name | alloc::string::String | Wi-Fi SSID hint reported by the peer.
 field wechat_protocol::contact_card::ContactCardProfile::alias | alloc::string::String | Public WeChat alias, when set.
 field wechat_protocol::contact_card::ContactCardProfile::antispam_ticket | alloc::string::String | Anti-spam verification ticket; empty on fresh contact-card shares.
 field wechat_protocol::contact_card::ContactCardProfile::big_head_url | alloc::string::String | Full-resolution avatar URL advertised by the contact record, if any.
@@ -2405,6 +2488,7 @@ fn wechat_protocol::NativeClient::channels_page | async fn(&self, post: &wechat_
 fn wechat_protocol::NativeClient::channels_ticket | async fn(&self) -> anyhow::Result<wechat_protocol::client::channels::ChannelsTicket> | Request a new H5 ticket for Channels post lookups. Submitted once, without renewal or retry.
 fn wechat_protocol::NativeClient::complete_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::AccountState> | Asynchronously exchange an approved challenge for secret account credentials once using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::contact_rpc_raw | async fn(&self, request: &wechat_protocol::client::contact_requests::ContactRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Return authenticated contact reply bytes for protected caller-owned receipt storage.
+fn wechat_protocol::NativeClient::create_migration_qr_ticket | async fn(&self, req: &wechat_protocol::chat_migration::wire_codec::CreateMigrationQrRequest) -> anyhow::Result<wechat_protocol::chat_migration::wire_codec::CreatedMigrationServerTicket> | Create a desktop/receiver migration ticket (`bakchatcreateqrcode`, CGI 704).
 fn wechat_protocol::NativeClient::custom_stickers_raw | async fn(&self, request: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Return one custom-list or metadata reply for caller-owned receipt retention. The request must come from the bounded custom-sticker builders.
 fn wechat_protocol::NativeClient::download_app_attach_chunk | async fn(&self, request: &wechat_protocol::wire::AppAttachRequest) -> anyhow::Result<wechat_protocol::wire::AppAttachChunk> | Fetch one chunk of an oversized application-message attachment through CGI 221.
 fn wechat_protocol::NativeClient::download_avatars | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::wire::AvatarBytes>> | MISSING DOC
@@ -2423,6 +2507,7 @@ fn wechat_protocol::NativeClient::favorites_sync_page | async fn(&self, selector
 fn wechat_protocol::NativeClient::favorites_touch | async fn(&self, id: u32, update_time: u32) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteTouchReply> | Move one Favorites item's time to `update_time` (Unix seconds), as the official client does when a message already in Favorites is added again. A non-zero result comes back in [`fav::FavoriteTouchReply::ret`].
 fn wechat_protocol::NativeClient::from_account_with_transport | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Bind an accepted account to a client backed by a pluggable [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::from_account_with_transport_and_persistence | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport, persistence: alloc::sync::Arc<dyn wechat_protocol::client::account::AccountPersistence>) -> anyhow::Result<Self> | Bind an accepted account with both a pluggable [`crate::transport::ProtocolTransport`] and a data-only persistence callback. Construction performs no network operation or initial write.
+fn wechat_protocol::NativeClient::get_migration_connect_info | async fn(&self, raw_uri: &str) -> anyhow::Result<wechat_protocol::chat_migration::wire_codec::ResolvedConnectInfo> | Resolve LAN migration peer endpoints and key (`getconnectinfo`, CGI 595).
 fn wechat_protocol::NativeClient::group_detail_raw | async fn(&self, group_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::group_inventory | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::client::group_inventory::GroupMetadataPage> | MISSING DOC
 fn wechat_protocol::NativeClient::group_mutation_raw | async fn(&self, request: &wechat_protocol::client::group_mutation::GroupRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2804,6 +2889,19 @@ fn wechat_protocol::channels_card::parse_channels_post_card | fn(content: &str) 
 fn wechat_protocol::chat_history::item_media | fn(content: &str, id: &str) -> core::option::Option<(wechat_protocol::chat_history::ChatHistoryItem, wechat_protocol::chat_history::ItemMedia)> | One listed item and its download fields. None when `id` names no item `read` lists, so an item ID can only reach a `<dataitem>` the history shows.
 fn wechat_protocol::chat_history::read | fn(content: &str) -> core::option::Option<wechat_protocol::chat_history::ForwardedChatHistory> | Reads a subtype-19 message, or a subtype-40 stub whose real type is 19 (or that carries an inline `<recorditem>` without a conflicting `<realinnertype>`), after any group sender prefix has been removed. None for anything else.
 fn wechat_protocol::chat_history::same_history | fn(a: &str, b: &str) -> bool | Whether two messages carry the same history: the same title and, item by item, the same sender, title, text and nesting, compared exactly. Other item fields are left out, as a sent history's echo may differ in them.
+fn wechat_protocol::chat_migration::aes_128_ecb_decrypt | fn(data: &[u8], key: &[u8], pkcs7_padding: bool) -> core::option::Option<alloc::vec::Vec<u8>> | Decrypt AES-128-ECB ciphertext with optional PKCS#7 unpadding.
+fn wechat_protocol::chat_migration::crc32_ieee | fn(data: &[u8]) -> u32 | Compute the IEEE 802.3 CRC-32 checksum used in `GSMW` frames.
+fn wechat_protocol::chat_migration::decode_bak_chat_create_qrcode_response | fn(raw: &[u8], own_account: &str) -> anyhow::Result<wechat_protocol::chat_migration::wire_codec::CreatedMigrationServerTicket> | Decode a `bakchatcreateqrcode` (CGI 704) response (field 1 is `uint32 Ret`, not `BaseResponse`).
+fn wechat_protocol::chat_migration::decode_bak_chat_msg_list | fn(raw_bytes: &[u8], key: &[u8], own_account: &str, fallback_thread: &str) -> wechat_protocol::chat_migration::msg_list::DecodedBakBatch | Decode a plaintext or AES-128-ECB-encrypted `BakChatMsgList` payload into messages and media refs.
+fn wechat_protocol::chat_migration::decode_get_connect_info_response | fn(raw: &[u8], own_account: &str) -> anyhow::Result<wechat_protocol::chat_migration::wire_codec::ResolvedConnectInfo> | Decode a `getconnectinfo` (CGI 595) response payload.
+fn wechat_protocol::chat_migration::decode_gsmw_frame | fn(bytes: &[u8], key: &[u8]) -> anyhow::Result<wechat_protocol::chat_migration::wire_codec::GsmwFrame> | Decode one raw or 4-byte length-prefixed `GSMW` frame from an in-memory buffer.
+fn wechat_protocol::chat_migration::decrypt_data_push_chunk | fn(chunk: &[u8], key: &[u8], encry_flag: u32, fragment_size: usize, is_final: bool, checksum: u32) -> alloc::vec::Vec<u8> | Decrypt a `PKT_DATA_PUSH` fragment using size and CRC-32 verification heuristics.
+fn wechat_protocol::chat_migration::deterministic_new_msg_id | fn(thread: &str, created_at: u32, msg_id: u32, client_msg_id: &str, index: usize) -> u64 | Derive a deterministic positive 63-bit message ID when `BakChatMsgItem.NewMsgId` is 0.
+fn wechat_protocol::chat_migration::encode_bak_chat_create_qrcode_request | fn(state: &wechat_protocol::client::AccountState, req: &wechat_protocol::chat_migration::wire_codec::CreateMigrationQrRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `bakchatcreateqrcode` (CGI 704) request payload.
+fn wechat_protocol::chat_migration::encode_get_connect_info_request | fn(state: &wechat_protocol::client::AccountState, raw_uri: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `getconnectinfo` (CGI 595) request payload.
+fn wechat_protocol::chat_migration::encode_gsmw_frame | fn(seq: u32, pkt_type: u16, body: &[u8], key: &[u8], length_prefixed: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `GSMW` LAN migration frame, optionally wrapped with a 4-byte `mars::lan_cs` length prefix.
+fn wechat_protocol::chat_migration::inspect_migration_qr | fn(raw_uri: &str) -> wechat_protocol::chat_migration::wire_codec::MigrationQrSummary | Inspect a raw chat-migration QR URI without contacting the network.
+fn wechat_protocol::chat_migration::rc4_crypt | fn(data: &[u8], key: &[u8]) -> alloc::vec::Vec<u8> | Apply RC4 stream encryption/decryption (symmetric).
 fn wechat_protocol::contact_card::contact_card_xml | fn(profile: &wechat_protocol::contact_card::ContactCardProfile) -> anyhow::Result<alloc::string::String> | Serialize a [`ContactCardProfile`] into the `<msg .../>` XML payload expected by WeChat's type-`42` contact-card send handler.
 fn wechat_protocol::contact_card::decode_contact_card_profile | fn(raw_mod_contact: &[u8]) -> anyhow::Result<wechat_protocol::contact_card::ContactCardProfile> | Extract contact-card fields from a raw protobuf-encoded `ModContact` message.
 fn wechat_protocol::contact_card::parse_channels_card | fn(content: &str) -> core::option::Option<wechat_protocol::contact_card::ReceivedContactCard> | Read a Channels account card: a full `<msg><appmsg>` body with subtype `50` and a `<findernamecard>`, after any group sender prefix has been removed. A Channels account is not a WeChat contact, so the result has no friend-request ticket.
@@ -3510,6 +3608,15 @@ impl core::clone::Clone for wechat_protocol::chat_history::ChatHistoryItemKind |
 impl core::clone::Clone for wechat_protocol::chat_history::ChatHistoryUnavailable | impl | -
 impl core::clone::Clone for wechat_protocol::chat_history::ForwardedChatHistory | impl | -
 impl core::clone::Clone for wechat_protocol::chat_history::ItemMedia | impl | -
+impl core::clone::Clone for wechat_protocol::chat_migration::BakMediaRef | impl | -
+impl core::clone::Clone for wechat_protocol::chat_migration::ConnectInfoEndpoint | impl | -
+impl core::clone::Clone for wechat_protocol::chat_migration::CreateMigrationQrRequest | impl | -
+impl core::clone::Clone for wechat_protocol::chat_migration::CreatedMigrationServerTicket | impl | -
+impl core::clone::Clone for wechat_protocol::chat_migration::DecodedBakBatch | impl | -
+impl core::clone::Clone for wechat_protocol::chat_migration::DecodedBakMessage | impl | -
+impl core::clone::Clone for wechat_protocol::chat_migration::GsmwFrame | impl | -
+impl core::clone::Clone for wechat_protocol::chat_migration::MigrationQrSummary | impl | -
+impl core::clone::Clone for wechat_protocol::chat_migration::ResolvedConnectInfo | impl | -
 impl core::clone::Clone for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::clone::Clone for wechat_protocol::contact_card::ReceivedCardKind | impl | -
 impl core::clone::Clone for wechat_protocol::contact_card::ReceivedContactCard | impl | -
@@ -3860,6 +3967,13 @@ impl core::cmp::Eq for wechat_protocol::chat_history::ChatHistoryItemKind | impl
 impl core::cmp::Eq for wechat_protocol::chat_history::ChatHistoryUnavailable | impl | -
 impl core::cmp::Eq for wechat_protocol::chat_history::ForwardedChatHistory | impl | -
 impl core::cmp::Eq for wechat_protocol::chat_history::ItemMedia | impl | -
+impl core::cmp::Eq for wechat_protocol::chat_migration::BakMediaRef | impl | -
+impl core::cmp::Eq for wechat_protocol::chat_migration::ConnectInfoEndpoint | impl | -
+impl core::cmp::Eq for wechat_protocol::chat_migration::CreateMigrationQrRequest | impl | -
+impl core::cmp::Eq for wechat_protocol::chat_migration::DecodedBakBatch | impl | -
+impl core::cmp::Eq for wechat_protocol::chat_migration::DecodedBakMessage | impl | -
+impl core::cmp::Eq for wechat_protocol::chat_migration::GsmwFrame | impl | -
+impl core::cmp::Eq for wechat_protocol::chat_migration::MigrationQrSummary | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_card::ReceivedCardKind | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_card::ReceivedContactCard | impl | -
@@ -4136,6 +4250,13 @@ impl core::cmp::PartialEq for wechat_protocol::chat_history::ChatHistoryItemKind
 impl core::cmp::PartialEq for wechat_protocol::chat_history::ChatHistoryUnavailable | impl | -
 impl core::cmp::PartialEq for wechat_protocol::chat_history::ForwardedChatHistory | impl | -
 impl core::cmp::PartialEq for wechat_protocol::chat_history::ItemMedia | impl | -
+impl core::cmp::PartialEq for wechat_protocol::chat_migration::BakMediaRef | impl | -
+impl core::cmp::PartialEq for wechat_protocol::chat_migration::ConnectInfoEndpoint | impl | -
+impl core::cmp::PartialEq for wechat_protocol::chat_migration::CreateMigrationQrRequest | impl | -
+impl core::cmp::PartialEq for wechat_protocol::chat_migration::DecodedBakBatch | impl | -
+impl core::cmp::PartialEq for wechat_protocol::chat_migration::DecodedBakMessage | impl | -
+impl core::cmp::PartialEq for wechat_protocol::chat_migration::GsmwFrame | impl | -
+impl core::cmp::PartialEq for wechat_protocol::chat_migration::MigrationQrSummary | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_card::ReceivedCardKind | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_card::ReceivedContactCard | impl | -
@@ -4360,6 +4481,7 @@ impl core::default::Default for wechat_protocol::calls::video_packet::VideoS2pCo
 impl core::default::Default for wechat_protocol::calls::video_qos::VideoNackTracker | impl | -
 impl core::default::Default for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::default::Default for wechat_protocol::chat_history::ItemMedia | impl | -
+impl core::default::Default for wechat_protocol::chat_migration::DecodedBakBatch | impl | -
 impl core::default::Default for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::default::Default for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::default::Default for wechat_protocol::favorites::FavoriteLinkContent | impl | -
@@ -4536,6 +4658,15 @@ impl core::fmt::Debug for wechat_protocol::chat_history::ChatHistoryItemKind | i
 impl core::fmt::Debug for wechat_protocol::chat_history::ChatHistoryUnavailable | impl | -
 impl core::fmt::Debug for wechat_protocol::chat_history::ForwardedChatHistory | impl | -
 impl core::fmt::Debug for wechat_protocol::chat_history::ItemMedia | impl | -
+impl core::fmt::Debug for wechat_protocol::chat_migration::BakMediaRef | impl | -
+impl core::fmt::Debug for wechat_protocol::chat_migration::ConnectInfoEndpoint | impl | -
+impl core::fmt::Debug for wechat_protocol::chat_migration::CreateMigrationQrRequest | impl | -
+impl core::fmt::Debug for wechat_protocol::chat_migration::CreatedMigrationServerTicket | impl | -
+impl core::fmt::Debug for wechat_protocol::chat_migration::DecodedBakBatch | impl | -
+impl core::fmt::Debug for wechat_protocol::chat_migration::DecodedBakMessage | impl | -
+impl core::fmt::Debug for wechat_protocol::chat_migration::GsmwFrame | impl | -
+impl core::fmt::Debug for wechat_protocol::chat_migration::MigrationQrSummary | impl | -
+impl core::fmt::Debug for wechat_protocol::chat_migration::ResolvedConnectInfo | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_card::ReceivedCardKind | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_card::ReceivedContactCard | impl | -
@@ -4971,6 +5102,13 @@ impl core::marker::StructuralPartialEq for wechat_protocol::chat_history::ChatHi
 impl core::marker::StructuralPartialEq for wechat_protocol::chat_history::ChatHistoryUnavailable | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::chat_history::ForwardedChatHistory | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::chat_history::ItemMedia | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::chat_migration::BakMediaRef | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::chat_migration::ConnectInfoEndpoint | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::chat_migration::CreateMigrationQrRequest | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::chat_migration::DecodedBakBatch | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::chat_migration::DecodedBakMessage | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::chat_migration::GsmwFrame | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::chat_migration::MigrationQrSummary | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_card::ReceivedCardKind | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_card::ReceivedContactCard | impl | -
@@ -5238,6 +5376,11 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::SyncBatch | impl<'de>
 impl serde_core::de::Deserialize<'de> for wechat_protocol::SyncCommand | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::TextSendResult | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::VoiceChunk | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::chat_migration::BakMediaRef | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::chat_migration::ConnectInfoEndpoint | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::chat_migration::DecodedBakBatch | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::chat_migration::DecodedBakMessage | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::chat_migration::MigrationQrSummary | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_card::ContactCardProfile | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_labels::ContactLabel | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_sync::ContactSyncBatch | impl<'de> | -
@@ -5429,6 +5572,11 @@ impl serde_core::ser::Serialize for wechat_protocol::SyncBatch | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::SyncCommand | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::TextSendResult | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::VoiceChunk | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::chat_migration::BakMediaRef | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::chat_migration::ConnectInfoEndpoint | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::chat_migration::DecodedBakBatch | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::chat_migration::DecodedBakMessage | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::chat_migration::MigrationQrSummary | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::contact_sync::ContactSyncBatch | impl | -
@@ -5603,6 +5751,7 @@ mod wechat_protocol::calls::video_qos | - | Deterministic video ARQ/NACK, P2S Qo
 mod wechat_protocol::calls::voice_offer | - | Local voice advertisements are distinct from returned selected capabilities. A fresh offer advertises only the supported Opus17 bit. The server's selected codec number, packet format and channel flags require separate admission.
 mod wechat_protocol::channels_card | - | Reading a received Channels post card (app message subtype `51`) from its `<finderFeed>`. A Channels card's own `title` and `url` hold WeChat's upgrade notice for clients that cannot render the post, so the card is read from `finderFeed` instead. Nothing here contacts Channels.
 mod wechat_protocol::chat_history | - | Combine and Forward chat histories: appmsg 49/19, and 49/40 stubs that carry one inline.
+mod wechat_protocol::chat_migration | - | Sans-I/O WeChat LAN chat migration protocol codecs: CGI 595 (`getconnectinfo`), CGI 704 (`bakchatcreateqrcode`), QR inspection, `GSMW` framing with CRC32/RC4/AES-128-ECB, and `BakChatMsgList` message-batch decoding.
 mod wechat_protocol::contact_card | - | Contact-card metadata extraction and XML serialization for CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`) sends.
 mod wechat_protocol::contact_fields | - | Readers for individual fields of contact sync commands (ModContact, command 2, and DelContact, command 4) and of their field controls (ModContact field 89) on Linux 4.1.13.26.
 mod wechat_protocol::contact_labels | - | Contact labels ("tags") as the official Linux 4.1.13.26 client manages them.
@@ -5778,6 +5927,15 @@ struct wechat_protocol::chat_history::ChatHistory | #[non_exhaustive] struct { p
 struct wechat_protocol::chat_history::ChatHistoryItem | #[non_exhaustive] struct { public fields } | One forwarded message inside a chat history.
 struct wechat_protocol::chat_history::ForwardedChatHistory | #[non_exhaustive] struct { public fields } | A Combine and Forward message as read once from its XML.
 struct wechat_protocol::chat_history::ItemMedia | #[non_exhaustive] struct { public fields } | The download fields of one chat-history item, read from its `<dataitem>`. CDN addresses and keys are credential material: `Debug` output leaves them out.
+struct wechat_protocol::chat_migration::BakMediaRef | struct { public fields } | One referenced media asset attached to a migrated message.
+struct wechat_protocol::chat_migration::ConnectInfoEndpoint | struct { public fields } | One advertised LAN IP address and its listening TCP ports.
+struct wechat_protocol::chat_migration::CreateMigrationQrRequest | struct { public fields } | Parameters for `bakchatcreateqrcode` (CGI 704).
+struct wechat_protocol::chat_migration::CreatedMigrationServerTicket | struct { public fields } | Decoded receiver ticket from `bakchatcreateqrcode` (CGI 704).
+struct wechat_protocol::chat_migration::DecodedBakBatch | struct { public fields } | Structured result returned by [`decode_bak_chat_msg_list`].
+struct wechat_protocol::chat_migration::DecodedBakMessage | struct { public fields } | One decoded message record extracted from a `BakChatMsgList`.
+struct wechat_protocol::chat_migration::GsmwFrame | struct { public fields } | One decoded `GSMW` LAN migration frame.
+struct wechat_protocol::chat_migration::MigrationQrSummary | struct { public fields } | Parsed summary of a LAN chat migration QR URI.
+struct wechat_protocol::chat_migration::ResolvedConnectInfo | struct { public fields } | Decoded credentials and endpoints from `getconnectinfo` (CGI 595).
 struct wechat_protocol::contact_card::ContactCardProfile | struct { public fields } | Contact attributes serialized into a WeChat type-`42` contact-card `<msg .../>` payload.
 struct wechat_protocol::contact_card::ReceivedContactCard | #[non_exhaustive] struct { public fields } | A received card's fields, as sent. The username may be an opaque server-rewritten `@stranger` token, and `antispam_ticket` is the friend-request ticket; neither is meant for display. Debug output leaves out the ticket and avatar URLs.
 struct wechat_protocol::contact_fields::ContactFieldControl | #[non_exhaustive] struct { public fields } | One entry of a ModContact's field controls (field 89, `FieldUpdateCtrlInfo`): the version WeChat stamped on a group of fields.
@@ -6069,6 +6227,7 @@ variant wechat_protocol::Service::Channels | - | The H5 transfer proxy that carr
 variant wechat_protocol::Service::ChannelsAuthorization | - | H5 ticket request for Channels post lookups.
 variant wechat_protocol::Service::ChannelsDetail | - | The Channels post detail request carried by the proxy.
 variant wechat_protocol::Service::ChannelsPage | - | Authenticated page address for a Channels post.
+variant wechat_protocol::Service::ChatMigration | - | Chat history migration signaling (`getconnectinfo`, `bakchatcreateqrcode`).
 variant wechat_protocol::Service::Contact | - | Contact lookup.
 variant wechat_protocol::Service::ContactBootstrap | - | Initial contact catalog.
 variant wechat_protocol::Service::ContactSync | - | Contact catalog sync.

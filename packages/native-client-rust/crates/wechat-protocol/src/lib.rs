@@ -81,6 +81,7 @@ pub mod business;
 pub mod calls;
 pub mod channels_card;
 pub mod chat_history;
+pub mod chat_migration;
 mod client;
 mod errors;
 pub use errors::{

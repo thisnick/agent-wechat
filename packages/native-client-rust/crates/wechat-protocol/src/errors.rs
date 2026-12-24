@@ -76,6 +76,8 @@ pub enum Service {
     MiniProgram,
     /// The result for one package, carried in an accepted `getwxacdndownloadurl` reply.
     MiniProgramPackage,
+    /// Chat history migration signaling (`getconnectinfo`, `bakchatcreateqrcode`).
+    ChatMigration,
 }
 
 impl Service {
@@ -117,6 +119,7 @@ impl Service {
             Self::OwnQrCode => "Own QR code",
             Self::MiniProgram => "Mini Program service",
             Self::MiniProgramPackage => "Mini Program package",
+            Self::ChatMigration => "Chat migration service",
         }
     }
 }
@@ -185,6 +188,7 @@ impl ServiceRejected {
                     | Service::UploadAvatar
                     | Service::OwnQrCode
                     | Service::MiniProgram
+                    | Service::ChatMigration
             )
     }
 }
@@ -304,6 +308,7 @@ mod tests {
             Service::UploadAvatar,
             Service::OwnQrCode,
             Service::MiniProgram,
+            Service::ChatMigration,
         ] {
             assert!(is_session_rejected(
                 &ServiceRejected::new(service, -13).into()

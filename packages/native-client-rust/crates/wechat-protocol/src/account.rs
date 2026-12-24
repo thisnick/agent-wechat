@@ -957,6 +957,8 @@ mod operations;
 
 #[path = "account_app_msg.rs"]
 mod app_msg;
+#[path = "account_chat_migration.rs"]
+mod chat_migration_operations;
 #[path = "account_favorites.rs"]
 mod favorites_operations;
 #[path = "account_miniprogram.rs"]
