@@ -233,14 +233,16 @@ test("location context respects mention gates, read policy and source rechecks",
   const location = {
     latitude: 12.5,
     longitude: -45.25,
+    wechatLatitude: 12.5,
+    wechatLongitude: -45.25,
     name: "Example park",
     address: null,
     scale: null,
     mapType: null,
     poiId: null,
-    coordinateSystem: "unknown" as const,
+    coordinateSystem: "wgs84" as const,
   };
-  const body = "[Location]\nExample park\nLatitude: 12.5\nLongitude: -45.25\nCoordinate system: unknown";
+  const body = "[Location]\nExample park\nLatitude: 12.5\nLongitude: -45.25\nCoordinate system: WGS-84";
   for (const group of [false, true]) {
     const value = fixture(t, { group, readPolicy: "on_model_dispatch" });
     Object.assign(value.message, { type: 48, location, body });

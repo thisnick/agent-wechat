@@ -213,6 +213,7 @@ async fn quote_on_unsupported_send_kinds_returns_declared_error_code() {
         "share",
         "music",
         "contact_card",
+        "location",
         "group_note",
         "pat",
     ] {
@@ -229,6 +230,38 @@ async fn quote_on_unsupported_send_kinds_returns_declared_error_code() {
             codes::UNSUPPORTED_QUOTE_SEND_KIND.as_str(),
             "{kind}: {reply}"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_location_send_needs_send_scope_and_a_valid_pin() {
+    let (_temp, core, app) = setup();
+    let (read, send) = (
+        "77777777777777777777777777777777",
+        "88888888888888888888888888888888",
+    );
+    issue(&core, read, &["read"]);
+    issue(&core, send, &["send"]);
+    let pin = |latitude: f64, name: &str| json!({"kind":"location","threadId":"peer","latitude":latitude,"longitude":2.0,"name":name});
+    let (status, _) = post_send(&app, read, "scope", &pin(1.0, "Pier")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let mut extra = pin(1.0, "Pier");
+    extra["poiId"] = json!("p");
+    let mut nowhere = pin(1.0, "Pier");
+    nowhere["threadId"] = json!("");
+    for (body, code) in [
+        (nowhere, "invalid_location_request"),
+        (pin(91.0, "Pier"), "invalid_location_request"),
+        (pin(1.0, " "), "invalid_location_request"),
+        (
+            json!({"kind":"location","threadId":"peer","name":"Pier"}),
+            "invalid_request",
+        ),
+        (extra, "invalid_request"),
+    ] {
+        let (status, reply) = post_send(&app, send, "bad", &body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {reply}");
+        assert_eq!(reply["error"]["code"], code, "{body}: {reply}");
     }
 }
 

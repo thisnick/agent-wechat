@@ -12,21 +12,24 @@ test("location cards search supplied place text on the fixed Google Maps origin"
   assert.equal(new URL(googleMapsLocationTarget({ name: null, address: "示例街道" })).searchParams.get("query"), "示例街道");
 });
 
-test("place searches include shared coordinate context and pins open unchanged", () => {
-  const location = { name: "Example park", address: null, latitude: 12.5, longitude: -45.25 };
+test("map links carry WeChat's own numbers", () => {
+  const location = { name: "Example park", address: null, latitude: 12.4, longitude: -45.2, wechatLatitude: 12.5, wechatLongitude: -45.25 };
   const search = new URL(googleMapsLocationTarget(location));
   assert.equal(search.searchParams.get("query"), "Example park near 12.5, -45.25");
   const pin = new URL(googleMapsCoordinateTarget(location));
   assert.equal(pin.origin, "https://www.google.com");
   assert.equal(pin.searchParams.get("api"), "1");
   assert.equal(pin.searchParams.get("query"), "12.5, -45.25");
-  for (const [latitude, longitude] of [
+  // An older daemon gives WeChat's numbers as the position.
+  const older = new URL(googleMapsCoordinateTarget({ latitude: 12.5, longitude: -45.25 }));
+  assert.equal(older.searchParams.get("query"), "12.5, -45.25");
+  for (const [wechatLatitude, wechatLongitude] of [
     [NaN, 0],
     [0, Infinity],
     [91, 0],
     [0, -181],
   ])
-    assert.equal(googleMapsCoordinateTarget({ latitude, longitude }), null);
+    assert.equal(googleMapsCoordinateTarget({ wechatLatitude, wechatLongitude }), null);
 });
 
 test("coordinate-only and unusable place text do not invent a map coordinate conversion", () => {

@@ -504,13 +504,21 @@ label: string | null,
  */
 poiName: string | null,
 /**
- * Latitude in degrees, as saved. Null when missing.
+ * WGS-84 latitude in degrees. Null when the saved position is missing or incomplete.
  */
 latitude: number | null,
 /**
- * Longitude in degrees, as saved. Null when missing.
+ * WGS-84 longitude in degrees. Null when the saved position is missing or incomplete.
  */
-longitude: number | null, };
+longitude: number | null,
+/**
+ * Latitude exactly as saved: GCJ-02 in mainland China, WGS-84 elsewhere. Null when missing.
+ */
+wechatLatitude: number | null,
+/**
+ * Longitude exactly as saved, in the same system as `wechatLatitude`. Null when missing.
+ */
+wechatLongitude: number | null, };
 export type FavoriteDataItem = {
 /**
  * WeChat's identifier for this entry (`dataid`). Pass it in an `existing`
@@ -2030,16 +2038,25 @@ mvMakerUsername: string | null,
  * Address that operates the music video.
  */
 mvOperationUrl: string | null, };
-export type LocationCoordinateSystem = "unknown";
+export type LocationCoordinateSystem = "wgs84" | "gcj02";
 export type LocationCard = {
 /**
- * Latitude in degrees, from -90 to 90.
+ * WGS-84 latitude in degrees, from -90 to 90.
  */
 latitude: number,
 /**
- * Longitude in degrees, from -180 to 180.
+ * WGS-84 longitude in degrees, from -180 to 180.
  */
 longitude: number,
+/**
+ * Latitude exactly as the message has it: GCJ-02 in mainland China, WGS-84 elsewhere. Use it
+ * with WeChat, Tencent Maps or Amap.
+ */
+wechatLatitude: number,
+/**
+ * Longitude exactly as the message has it, in the same system as `wechatLatitude`.
+ */
+wechatLongitude: number,
 /**
  * Place name supplied with the pin. Null when there is none.
  */
@@ -2061,8 +2078,7 @@ mapType: string | null,
  */
 poiId: string | null,
 /**
- * Coordinate system of the numbers. It is always `unknown`, because coordinates are reported
- * as sent.
+ * Coordinate system of `latitude` and `longitude`. It is always `wgs84`.
  */
 coordinateSystem: LocationCoordinateSystem, };
 export type ChatHistoryItemKind = "text" | "image" | "voice" | "video" | "link" | "location" | "music" | "file" | "contact_card" | "chat_history" | "mini_program" | "note" | "channels" | "channels_live" | "sticker" | "other";
@@ -4057,6 +4073,34 @@ threadId: string,
  * or a `gh_*` Official Account).
  */
 contactId: string, };
+export type LocationSendRequest = { "kind": "location",
+/**
+ * ID of the chat to send to.
+ */
+threadId: string,
+/**
+ * Latitude in degrees, from -90 to 90.
+ */
+latitude: number,
+/**
+ * Longitude in degrees, from -180 to 180.
+ */
+longitude: number,
+/**
+ * The system the coordinates are in, `wgs84` when left out. Numbers copied from WeChat,
+ * Tencent Maps or Amap are `gcj02` and are sent unchanged; WGS-84 ones in mainland China
+ * are converted, so the pin lands on the same spot.
+ */
+coordinateSystem?: LocationCoordinateSystem,
+/**
+ * Place name shown on the pin, one line of at most 4096 bytes.
+ */
+name: string,
+/**
+ * Address line shown below the name, one line of at most 4096 bytes. The name is shown
+ * there too when this is left out.
+ */
+address?: string, };
 export type PatSendRequest = { "kind": "pat",
 /**
  * ID of the chat.
@@ -5987,13 +6031,21 @@ address: string | null,
  */
 city: string | null,
 /**
- * Latitude, when given.
+ * WGS-84 latitude in degrees, when given.
  */
 latitude: number | null,
 /**
- * Longitude, when given.
+ * WGS-84 longitude in degrees, when given.
  */
-longitude: number | null, };
+longitude: number | null,
+/**
+ * Latitude as the post has it: for most places in mainland China it is GCJ-02.
+ */
+wechatLatitude: number | null,
+/**
+ * Longitude as the post has it, in the same system as `wechatLatitude`.
+ */
+wechatLongitude: number | null, };
 export type MomentLike = {
 /**
  * Who liked the post.

@@ -320,8 +320,8 @@ fn location_item(item: &mut RecordDataItem, content: &str) -> Result<String> {
     item.data_title = sanitize_opt_multiline(loc.name.clone(), 16 * 1024);
     item.data_desc = sanitize_opt_multiline(loc.address.clone(), 64 * 1024);
     item.location = Some(RecordLocationItem {
-        lng: loc.longitude.to_string(),
-        lat: loc.latitude.to_string(),
+        lng: loc.wechat_longitude.to_string(),
+        lat: loc.wechat_latitude.to_string(),
         scale: loc.scale,
         label: sanitize_opt_single_line(loc.address.clone(), 4096),
         poiname: sanitize_opt_single_line(loc.name.clone(), 4096),

@@ -890,9 +890,17 @@ fn the_view_reads_the_fields_of_each_type() {
     .location
     .unwrap();
     assert_eq!(
-        (place.poi_name.as_deref(), place.latitude, place.longitude),
+        (
+            place.poi_name.as_deref(),
+            place.wechat_latitude,
+            place.wechat_longitude
+        ),
         (Some("Cafe"), Some(31.5), Some(121.25))
     );
+    // The position is given in WGS-84, a few hundred metres from the saved numbers here.
+    let moved = 121.25 - place.longitude.unwrap();
+    assert!((0.003..0.006).contains(&moved), "{moved}");
+    assert_ne!(place.latitude, Some(31.5));
     let file = view::favorite(
         &stored(
             8,

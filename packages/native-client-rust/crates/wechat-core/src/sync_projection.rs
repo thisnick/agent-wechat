@@ -1267,7 +1267,7 @@ pub(crate) mod encrypted_roundtrip {
             assert_eq!(value["type"], 48);
             assert_eq!(value["location"]["latitude"], 12.5);
             assert_eq!(value["location"]["mapType"], "supplied");
-            assert_eq!(value["location"]["coordinateSystem"], "unknown");
+            assert_eq!(value["location"]["coordinateSystem"], "wgs84");
             assert!(!value["body"].as_str().unwrap().contains("<msg>"));
             let raw = core
                 .profile_reader("one")

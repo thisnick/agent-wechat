@@ -1,6 +1,7 @@
 //! Sends whose whole request is one JSON body for `POST /sends`: a pat
-//! (`--pat <user> [--pat-message <id>]`, `kind: "pat"`) or a music card
-//! (`--music <url> --title <title>`, `kind: "music"`). Like other sends they
+//! (`--pat <user> [--pat-message <id>]`, `kind: "pat"`), a music card
+//! (`--music <url> --title <title>`, `kind: "music"`) or a location pin
+//! (`--location <lat,lon> --title <name>`, `kind: "location"`). Like other sends they
 //! keep a local receipt, so a retry with the same key never sends twice.
 use super::*;
 use crate::client_actions::{receipt, wait_resource, write_replace};

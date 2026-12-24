@@ -91,6 +91,14 @@ request GroupNoteSendRequest.title | string, nullable | Title of a new note. Req
 request GroupPinRequest | object, rejects unknown fields | The message to pin in a group.
 request GroupPinRequest.messageId | string, required | ID of a message in this group's saved history.
 request GroupPinRequest.replaceEarliest | boolean, nullable | A group holds at most five pins. When true, a message pinned in a full group replaces the earliest pin. When false or omitted, that is refused with `group_pin_limit_reached`, whose `pin` is the one that would be replaced.
+request LocationSendRequest | object | Send a location pin to a chat. It is a fixed point, not a live location.
+request LocationSendRequest.address | string, nullable, default null | Address line shown below the name, one line of at most 4096 bytes. The name is shown there too when this is left out.
+request LocationSendRequest.coordinateSystem | string, values wgs84|gcj02, default wgs84 | The system the coordinates are in, `wgs84` when left out. Numbers copied from WeChat, Tencent Maps or Amap are `gcj02` and are sent unchanged; WGS-84 ones in mainland China are converted, so the pin lands on the same spot.
+request LocationSendRequest.kind | string, required, values location | location: Send a pin at the given coordinates
+request LocationSendRequest.latitude | number, required, format double | Latitude in degrees, from -90 to 90.
+request LocationSendRequest.longitude | number, required, format double | Longitude in degrees, from -180 to 180.
+request LocationSendRequest.name | string, required | Place name shown on the pin, one line of at most 4096 bytes.
+request LocationSendRequest.threadId | string, required | ID of the chat to send to.
 request LoginRequest | object, rejects unknown fields | Options for signing an account in. Every field is optional.
 request LoginRequest.allowQr | boolean, default true | Whether a QR code may be shown. When false, only a saved login can be used. The default is true.
 request LoginRequest.computerName | string, nullable | Deprecated and ignored; set `computerName` in `server/config.toml` or `AGENT_WECHAT_COMPUTER_NAME` on the daemon instead.
@@ -684,9 +692,11 @@ response Favorite.link.title | string, required, nullable | The page title. Null
 response Favorite.link.url | string, required, nullable | The page address. Null when the favorite carries none.
 response Favorite.location | object, required, nullable | The location, for a location favorite. Null otherwise.
 response Favorite.location.label | string, required, nullable | Address text. Null when there is none.
-response Favorite.location.latitude | number, required, nullable, format double | Latitude in degrees, as saved. Null when missing.
-response Favorite.location.longitude | number, required, nullable, format double | Longitude in degrees, as saved. Null when missing.
+response Favorite.location.latitude | number, required, nullable, format double | WGS-84 latitude in degrees. Null when the saved position is missing or incomplete.
+response Favorite.location.longitude | number, required, nullable, format double | WGS-84 longitude in degrees. Null when the saved position is missing or incomplete.
 response Favorite.location.poiName | string, required, nullable | Place name. Null when there is none.
+response Favorite.location.wechatLatitude | number, required, nullable, format double | Latitude exactly as saved: GCJ-02 in mainland China, WGS-84 elsewhere. Null when missing.
+response Favorite.location.wechatLongitude | number, required, nullable, format double | Longitude exactly as saved, in the same system as `wechatLatitude`. Null when missing.
 response Favorite.source | object, required | Where the favorite was saved from.
 response Favorite.source.chat | string, required, nullable | ID of the group it was saved from. Null when it was not saved from a group.
 response Favorite.source.from | string, required, nullable | ID of the account whose message or post was saved. Null when unknown.
@@ -740,9 +750,11 @@ response FavoriteAdd.favorite.link.title | string, required, nullable | The page
 response FavoriteAdd.favorite.link.url | string, required, nullable | The page address. Null when the favorite carries none.
 response FavoriteAdd.favorite.location | object, required, nullable | The location, for a location favorite. Null otherwise.
 response FavoriteAdd.favorite.location.label | string, required, nullable | Address text. Null when there is none.
-response FavoriteAdd.favorite.location.latitude | number, required, nullable, format double | Latitude in degrees, as saved. Null when missing.
-response FavoriteAdd.favorite.location.longitude | number, required, nullable, format double | Longitude in degrees, as saved. Null when missing.
+response FavoriteAdd.favorite.location.latitude | number, required, nullable, format double | WGS-84 latitude in degrees. Null when the saved position is missing or incomplete.
+response FavoriteAdd.favorite.location.longitude | number, required, nullable, format double | WGS-84 longitude in degrees. Null when the saved position is missing or incomplete.
 response FavoriteAdd.favorite.location.poiName | string, required, nullable | Place name. Null when there is none.
+response FavoriteAdd.favorite.location.wechatLatitude | number, required, nullable, format double | Latitude exactly as saved: GCJ-02 in mainland China, WGS-84 elsewhere. Null when missing.
+response FavoriteAdd.favorite.location.wechatLongitude | number, required, nullable, format double | Longitude exactly as saved, in the same system as `wechatLatitude`. Null when missing.
 response FavoriteAdd.favorite.source | object, required | Where the favorite was saved from.
 response FavoriteAdd.favorite.source.chat | string, required, nullable | ID of the group it was saved from. Null when it was not saved from a group.
 response FavoriteAdd.favorite.source.from | string, required, nullable | ID of the account whose message or post was saved. Null when unknown.
@@ -1064,9 +1076,11 @@ response Moment.likes[].user | string, required | Who liked the post.
 response Moment.location | object, required, nullable | Where the post was made, when it names a place or city.
 response Moment.location.address | string, required, nullable | Place address.
 response Moment.location.city | string, required, nullable | City.
-response Moment.location.latitude | number, required, nullable, format double | Latitude, when given.
-response Moment.location.longitude | number, required, nullable, format double | Longitude, when given.
+response Moment.location.latitude | number, required, nullable, format double | WGS-84 latitude in degrees, when given.
+response Moment.location.longitude | number, required, nullable, format double | WGS-84 longitude in degrees, when given.
 response Moment.location.name | string, required, nullable | Place name.
+response Moment.location.wechatLatitude | number, required, nullable, format double | Latitude as the post has it: for most places in mainland China it is GCJ-02.
+response Moment.location.wechatLongitude | number, required, nullable, format double | Longitude as the post has it, in the same system as `wechatLatitude`.
 response Moment.media | array of object, required | Photos or the video, in post order. Their content is at `/moments/{id}/media/{index}/content`.
 response Moment.media[] | object | One photo or video of a post.
 response Moment.media[].durationSeconds | number, required, nullable, format double | Video length in seconds, when advertised.
@@ -1181,9 +1195,11 @@ response MomentPage.items[].likes[].user | string, required | Who liked the post
 response MomentPage.items[].location | object, required, nullable | Where the post was made, when it names a place or city.
 response MomentPage.items[].location.address | string, required, nullable | Place address.
 response MomentPage.items[].location.city | string, required, nullable | City.
-response MomentPage.items[].location.latitude | number, required, nullable, format double | Latitude, when given.
-response MomentPage.items[].location.longitude | number, required, nullable, format double | Longitude, when given.
+response MomentPage.items[].location.latitude | number, required, nullable, format double | WGS-84 latitude in degrees, when given.
+response MomentPage.items[].location.longitude | number, required, nullable, format double | WGS-84 longitude in degrees, when given.
 response MomentPage.items[].location.name | string, required, nullable | Place name.
+response MomentPage.items[].location.wechatLatitude | number, required, nullable, format double | Latitude as the post has it: for most places in mainland China it is GCJ-02.
+response MomentPage.items[].location.wechatLongitude | number, required, nullable, format double | Longitude as the post has it, in the same system as `wechatLatitude`.
 response MomentPage.items[].media | array of object, required | Photos or the video, in post order. Their content is at `/moments/{id}/media/{index}/content`.
 response MomentPage.items[].media[] | object | One photo or video of a post.
 response MomentPage.items[].media[].durationSeconds | number, required, nullable, format double | Video length in seconds, when advertised.
@@ -1815,13 +1831,15 @@ response NativeMessage.link.title | string, required, nullable | Card title. Nul
 response NativeMessage.link.url | string, required, nullable | Address the card opens. Null when the card has none or it is not a valid http or https address.
 response NativeMessage.location | object, nullable | Pin details when the message is a static location. Omitted for other messages.
 response NativeMessage.location.address | string, required, nullable | Address text supplied with the pin. Null when there is none.
-response NativeMessage.location.coordinateSystem | string, required, values unknown | Coordinate system of the numbers. It is always `unknown`, because coordinates are reported as sent.
-response NativeMessage.location.latitude | number, required, format double | Latitude in degrees, from -90 to 90.
-response NativeMessage.location.longitude | number, required, format double | Longitude in degrees, from -180 to 180.
+response NativeMessage.location.coordinateSystem | string, required, values wgs84|gcj02 | Coordinate system of `latitude` and `longitude`. It is always `wgs84`.
+response NativeMessage.location.latitude | number, required, format double | WGS-84 latitude in degrees, from -90 to 90.
+response NativeMessage.location.longitude | number, required, format double | WGS-84 longitude in degrees, from -180 to 180.
 response NativeMessage.location.mapType | string, required, nullable | Map type text supplied with the pin, as sent. Null when there is none.
 response NativeMessage.location.name | string, required, nullable | Place name supplied with the pin. Null when there is none.
 response NativeMessage.location.poiId | string, required, nullable | Place identifier supplied with the pin, as sent. Null when there is none.
 response NativeMessage.location.scale | integer, required, nullable, format int32 | Map scale value supplied with the pin, as sent. Null when there is none.
+response NativeMessage.location.wechatLatitude | number, required, format double | Latitude exactly as the message has it: GCJ-02 in mainland China, WGS-84 elsewhere. Use it with WeChat, Tencent Maps or Amap.
+response NativeMessage.location.wechatLongitude | number, required, format double | Longitude exactly as the message has it, in the same system as `wechatLatitude`.
 response NativeMessage.media | array of any, required | Always an empty list today. Use the message's media routes to list its attachments.
 response NativeMessage.mediaGroup | object, nullable | The group of photos and videos this photo or video was sent in, which WeChat shows together as one collage. Kept when the message is recalled. Omitted for other messages.
 response NativeMessage.mediaGroup.count | integer, required, min 0, format uint32 | How many photos and videos the sender put in the group, or 0 when the message does not say. Some of them may not have arrived, or may have been recalled.
@@ -2065,13 +2083,15 @@ response NativeMessagePage.items[]<NativeMessage>.link.title | string, required,
 response NativeMessagePage.items[]<NativeMessage>.link.url | string, required, nullable | Address the card opens. Null when the card has none or it is not a valid http or https address.
 response NativeMessagePage.items[]<NativeMessage>.location | object, nullable | Pin details when the message is a static location. Omitted for other messages.
 response NativeMessagePage.items[]<NativeMessage>.location.address | string, required, nullable | Address text supplied with the pin. Null when there is none.
-response NativeMessagePage.items[]<NativeMessage>.location.coordinateSystem | string, required, values unknown | Coordinate system of the numbers. It is always `unknown`, because coordinates are reported as sent.
-response NativeMessagePage.items[]<NativeMessage>.location.latitude | number, required, format double | Latitude in degrees, from -90 to 90.
-response NativeMessagePage.items[]<NativeMessage>.location.longitude | number, required, format double | Longitude in degrees, from -180 to 180.
+response NativeMessagePage.items[]<NativeMessage>.location.coordinateSystem | string, required, values wgs84|gcj02 | Coordinate system of `latitude` and `longitude`. It is always `wgs84`.
+response NativeMessagePage.items[]<NativeMessage>.location.latitude | number, required, format double | WGS-84 latitude in degrees, from -90 to 90.
+response NativeMessagePage.items[]<NativeMessage>.location.longitude | number, required, format double | WGS-84 longitude in degrees, from -180 to 180.
 response NativeMessagePage.items[]<NativeMessage>.location.mapType | string, required, nullable | Map type text supplied with the pin, as sent. Null when there is none.
 response NativeMessagePage.items[]<NativeMessage>.location.name | string, required, nullable | Place name supplied with the pin. Null when there is none.
 response NativeMessagePage.items[]<NativeMessage>.location.poiId | string, required, nullable | Place identifier supplied with the pin, as sent. Null when there is none.
 response NativeMessagePage.items[]<NativeMessage>.location.scale | integer, required, nullable, format int32 | Map scale value supplied with the pin, as sent. Null when there is none.
+response NativeMessagePage.items[]<NativeMessage>.location.wechatLatitude | number, required, format double | Latitude exactly as the message has it: GCJ-02 in mainland China, WGS-84 elsewhere. Use it with WeChat, Tencent Maps or Amap.
+response NativeMessagePage.items[]<NativeMessage>.location.wechatLongitude | number, required, format double | Longitude exactly as the message has it, in the same system as `wechatLatitude`.
 response NativeMessagePage.items[]<NativeMessage>.media | array of any, required | Always an empty list today. Use the message's media routes to list its attachments.
 response NativeMessagePage.items[]<NativeMessage>.mediaGroup | object, nullable | The group of photos and videos this photo or video was sent in, which WeChat shows together as one collage. Kept when the message is recalled. Omitted for other messages.
 response NativeMessagePage.items[]<NativeMessage>.mediaGroup.count | integer, required, min 0, format uint32 | How many photos and videos the sender put in the group, or 0 when the message does not say. Some of them may not have arrived, or may have been recalled.
@@ -2616,13 +2636,15 @@ response NativeTransferPage.items[].message.link.title | string, required, nulla
 response NativeTransferPage.items[].message.link.url | string, required, nullable | Address the card opens. Null when the card has none or it is not a valid http or https address.
 response NativeTransferPage.items[].message.location | object, nullable | Pin details when the message is a static location. Omitted for other messages.
 response NativeTransferPage.items[].message.location.address | string, required, nullable | Address text supplied with the pin. Null when there is none.
-response NativeTransferPage.items[].message.location.coordinateSystem | string, required, values unknown | Coordinate system of the numbers. It is always `unknown`, because coordinates are reported as sent.
-response NativeTransferPage.items[].message.location.latitude | number, required, format double | Latitude in degrees, from -90 to 90.
-response NativeTransferPage.items[].message.location.longitude | number, required, format double | Longitude in degrees, from -180 to 180.
+response NativeTransferPage.items[].message.location.coordinateSystem | string, required, values wgs84|gcj02 | Coordinate system of `latitude` and `longitude`. It is always `wgs84`.
+response NativeTransferPage.items[].message.location.latitude | number, required, format double | WGS-84 latitude in degrees, from -90 to 90.
+response NativeTransferPage.items[].message.location.longitude | number, required, format double | WGS-84 longitude in degrees, from -180 to 180.
 response NativeTransferPage.items[].message.location.mapType | string, required, nullable | Map type text supplied with the pin, as sent. Null when there is none.
 response NativeTransferPage.items[].message.location.name | string, required, nullable | Place name supplied with the pin. Null when there is none.
 response NativeTransferPage.items[].message.location.poiId | string, required, nullable | Place identifier supplied with the pin, as sent. Null when there is none.
 response NativeTransferPage.items[].message.location.scale | integer, required, nullable, format int32 | Map scale value supplied with the pin, as sent. Null when there is none.
+response NativeTransferPage.items[].message.location.wechatLatitude | number, required, format double | Latitude exactly as the message has it: GCJ-02 in mainland China, WGS-84 elsewhere. Use it with WeChat, Tencent Maps or Amap.
+response NativeTransferPage.items[].message.location.wechatLongitude | number, required, format double | Longitude exactly as the message has it, in the same system as `wechatLatitude`.
 response NativeTransferPage.items[].message.media | array of any, required | Always an empty list today. Use the message's media routes to list its attachments.
 response NativeTransferPage.items[].message.mediaGroup | object, nullable | The group of photos and videos this photo or video was sent in, which WeChat shows together as one collage. Kept when the message is recalled. Omitted for other messages.
 response NativeTransferPage.items[].message.mediaGroup.count | integer, required, min 0, format uint32 | How many photos and videos the sender put in the group, or 0 when the message does not say. Some of them may not have arrived, or may have been recalled.
@@ -3415,7 +3437,7 @@ route POST /v1/accounts/{a}/moments/{id}/comments | scope send, idempotency key 
 route POST /v1/accounts/{a}/profile/qr-code/reset | scope admin, query OwnQrCodeQuery, response image/* | Revoke the logged-in account's previous personal QR code link and return the newly issued QR code image with updated x-qr-code-url header.
 route POST /v1/accounts/{a}/projection/recover | scope admin, response untyped | Repair the account profile from records the daemon already holds. It never resends messages or starts transfers.
 route POST /v1/accounts/{a}/search/contacts | scope read, request NativeContactSearchRequest, response NativeContactSearch, sdk response NativeContactSearch | Discover a person on WeChat and return an opaque send reference.
-route POST /v1/accounts/{a}/sends | scope varies, idempotency key required, request untyped, response untyped, status 202, sdk request NativeTextSendRequest|ShareSendRequest|ContactCardSendRequest|MediaSendRequest|MediaBatchSendRequest|StickerSendRequest|GroupNoteSendRequest|PatSendRequest, sdk response NativeSendIntent|MediaJob | Send text, a share card, a contact card, staged media, a batch of staged images and videos, a stable sticker reference, a Group Note entry or a pat. The body shape follows its kind; the same Idempotency-Key returns the original send. Scope: send, plus read when a send quotes a message or a Group Note is sent.
+route POST /v1/accounts/{a}/sends | scope varies, idempotency key required, request untyped, response untyped, status 202, sdk request NativeTextSendRequest|ShareSendRequest|ContactCardSendRequest|LocationSendRequest|MediaSendRequest|MediaBatchSendRequest|StickerSendRequest|GroupNoteSendRequest|PatSendRequest, sdk response NativeSendIntent|MediaJob | Send text, a share card, a contact card, a location pin, staged media, a batch of staged images and videos, a stable sticker reference, a Group Note entry or a pat. The body shape follows its kind; the same Idempotency-Key returns the original send. Scope: send, plus read when a send quotes a message or a Group Note is sent.
 route POST /v1/accounts/{a}/sends/{id}/cancel | scope send, response untyped, sdk response NativeSendIntent|MediaJob | Cancel a send that has not gone out yet.
 route POST /v1/accounts/{a}/sticker-downloads | scope media, idempotency key required, request StickerDownloadRequest, response MediaJob, status 202, sdk request StickerDownloadRequest, sdk response MediaJob | Acquire one Saved original, one pack item, one selected pack or an advertised preview asset, independently of membership.
 route POST /v1/accounts/{a}/sticker-preparations | scope send, idempotency key required, request StickerPreparationRequest, response MediaJob, status 202, sdk request StickerPreparationRequest, sdk response MediaJob | Prepare an uploaded image or GIF without saving or sending it.

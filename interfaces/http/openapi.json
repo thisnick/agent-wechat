@@ -2911,7 +2911,7 @@
             ]
           },
           "latitude": {
-            "description": "Latitude in degrees, as saved. Null when missing.",
+            "description": "WGS-84 latitude in degrees. Null when the saved position is missing or incomplete.",
             "format": "double",
             "type": [
               "number",
@@ -2919,7 +2919,7 @@
             ]
           },
           "longitude": {
-            "description": "Longitude in degrees, as saved. Null when missing.",
+            "description": "WGS-84 longitude in degrees. Null when the saved position is missing or incomplete.",
             "format": "double",
             "type": [
               "number",
@@ -2932,13 +2932,31 @@
               "string",
               "null"
             ]
+          },
+          "wechatLatitude": {
+            "description": "Latitude exactly as saved: GCJ-02 in mainland China, WGS-84 elsewhere. Null when missing.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "wechatLongitude": {
+            "description": "Longitude exactly as saved, in the same system as `wechatLatitude`. Null when missing.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
           }
         },
         "required": [
           "label",
           "poiName",
           "latitude",
-          "longitude"
+          "longitude",
+          "wechatLatitude",
+          "wechatLongitude"
         ],
         "type": "object"
       },
@@ -4095,7 +4113,7 @@
         "type": "object"
       },
       "LocationCard": {
-        "description": "A static location pin. No map service is contacted and the coordinates are not converted.",
+        "description": "A static location pin. The position is converted from WeChat's numbers here; no map service is\ncontacted.",
         "properties": {
           "address": {
             "description": "Address text supplied with the pin. Null when there is none.",
@@ -4106,15 +4124,15 @@
           },
           "coordinateSystem": {
             "$ref": "#/components/schemas/LocationCoordinateSystem",
-            "description": "Coordinate system of the numbers. It is always `unknown`, because coordinates are reported\nas sent."
+            "description": "Coordinate system of `latitude` and `longitude`. It is always `wgs84`."
           },
           "latitude": {
-            "description": "Latitude in degrees, from -90 to 90.",
+            "description": "WGS-84 latitude in degrees, from -90 to 90.",
             "format": "double",
             "type": "number"
           },
           "longitude": {
-            "description": "Longitude in degrees, from -180 to 180.",
+            "description": "WGS-84 longitude in degrees, from -180 to 180.",
             "format": "double",
             "type": "number"
           },
@@ -4146,11 +4164,23 @@
               "integer",
               "null"
             ]
+          },
+          "wechatLatitude": {
+            "description": "Latitude exactly as the message has it: GCJ-02 in mainland China, WGS-84 elsewhere. Use it\nwith WeChat, Tencent Maps or Amap.",
+            "format": "double",
+            "type": "number"
+          },
+          "wechatLongitude": {
+            "description": "Longitude exactly as the message has it, in the same system as `wechatLatitude`.",
+            "format": "double",
+            "type": "number"
           }
         },
         "required": [
           "latitude",
           "longitude",
+          "wechatLatitude",
+          "wechatLongitude",
           "name",
           "address",
           "scale",
@@ -4161,9 +4191,68 @@
         "type": "object"
       },
       "LocationCoordinateSystem": {
-        "const": "unknown",
-        "description": "Coordinate system of a location pin's latitude and longitude.",
-        "type": "string"
+        "description": "The system a latitude and longitude are given in. The two differ only in mainland China, by 100\nto 700 metres.",
+        "oneOf": [
+          {
+            "const": "wgs84",
+            "description": "WGS-84, the system of GPS, OpenStreetMap and most tools.",
+            "type": "string"
+          },
+          {
+            "const": "gcj02",
+            "description": "GCJ-02, the system of WeChat, Tencent Maps and Amap in mainland China.",
+            "type": "string"
+          }
+        ]
+      },
+      "LocationSendRequest": {
+        "additionalProperties": false,
+        "description": "Send a location pin to a chat. It is a fixed point, not a live location.",
+        "properties": {
+          "address": {
+            "default": null,
+            "description": "Address line shown below the name, one line of at most 4096 bytes. The name is shown\nthere too when this is left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "coordinateSystem": {
+            "$ref": "#/components/schemas/LocationCoordinateSystem",
+            "default": "wgs84",
+            "description": "The system the coordinates are in, `wgs84` when left out. Numbers copied from WeChat,\nTencent Maps or Amap are `gcj02` and are sent unchanged; WGS-84 ones in mainland China\nare converted, so the pin lands on the same spot."
+          },
+          "kind": {
+            "const": "location",
+            "type": "string"
+          },
+          "latitude": {
+            "description": "Latitude in degrees, from -90 to 90.",
+            "format": "double",
+            "type": "number"
+          },
+          "longitude": {
+            "description": "Longitude in degrees, from -180 to 180.",
+            "format": "double",
+            "type": "number"
+          },
+          "name": {
+            "description": "Place name shown on the pin, one line of at most 4096 bytes.",
+            "type": "string"
+          },
+          "threadId": {
+            "description": "ID of the chat to send to.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "threadId",
+          "latitude",
+          "longitude",
+          "name"
+        ],
+        "type": "object"
       },
       "LoginRequest": {
         "additionalProperties": false,
@@ -7530,7 +7619,7 @@
             ]
           },
           "latitude": {
-            "description": "Latitude, when given.",
+            "description": "WGS-84 latitude in degrees, when given.",
             "format": "double",
             "type": [
               "number",
@@ -7538,7 +7627,7 @@
             ]
           },
           "longitude": {
-            "description": "Longitude, when given.",
+            "description": "WGS-84 longitude in degrees, when given.",
             "format": "double",
             "type": [
               "number",
@@ -7551,6 +7640,22 @@
               "string",
               "null"
             ]
+          },
+          "wechatLatitude": {
+            "description": "Latitude as the post has it: for most places in mainland China it is GCJ-02.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "wechatLongitude": {
+            "description": "Longitude as the post has it, in the same system as `wechatLatitude`.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
           }
         },
         "required": [
@@ -7558,7 +7663,9 @@
           "address",
           "city",
           "latitude",
-          "longitude"
+          "longitude",
+          "wechatLatitude",
+          "wechatLongitude"
         ],
         "type": "object"
       },
@@ -24516,7 +24623,7 @@
             ]
           }
         ],
-        "summary": "Send text, a share card, a contact card, staged media, a batch of staged images and videos, a stable sticker reference, a Group Note entry or a pat. The body shape follows its kind; the same Idempotency-Key returns the original send.",
+        "summary": "Send text, a share card, a contact card, a location pin, staged media, a batch of staged images and videos, a stable sticker reference, a Group Note entry or a pat. The body shape follows its kind; the same Idempotency-Key returns the original send.",
         "tags": [
           "messages"
         ],
@@ -24530,6 +24637,9 @@
           },
           {
             "$ref": "#/components/schemas/ContactCardSendRequest"
+          },
+          {
+            "$ref": "#/components/schemas/LocationSendRequest"
           },
           {
             "$ref": "#/components/schemas/MediaSendRequest"

@@ -393,6 +393,8 @@ struct SendPayload {
     #[serde(default)]
     contact_card: Option<crate::contact_cards::ResolvedContactCardSend>,
     #[serde(default)]
+    location: Option<crate::locations::ResolvedLocationSend>,
+    #[serde(default)]
     group_note: Option<crate::group_note_send::ResolvedGroupNoteSend>,
     #[serde(default)]
     pat: Option<crate::pats::ResolvedPatSend>,
@@ -403,11 +405,16 @@ struct SendOptions {
     quote: Option<crate::QuoteSendReference>,
     mentions: Option<crate::TextMentions>,
     contact_card: Option<crate::contact_cards::ResolvedContactCardSend>,
+    location: Option<crate::locations::ResolvedLocationSend>,
     group_note: Option<crate::group_note_send::ResolvedGroupNoteSend>,
     pat: Option<crate::pats::ResolvedPatSend>,
 }
+#[path = "contact_card_send.rs"]
+mod contact_card_send;
 #[path = "group_note_intent.rs"]
 mod group_note_intent;
+#[path = "location_send.rs"]
+mod location_send;
 #[path = "pat_send.rs"]
 mod pat_send;
 #[cfg(test)]
@@ -591,10 +598,7 @@ impl Core {
             }
             let _ = core.recover_metadata(&account.id)?;
             let _ = core.recover_saved_login(&account.id);
-            let _ = core.recover_outgoing_recall_projections(&account.id);
-            let _ = core.repair_group_mutations(&account.id);
-            let _ = core.repair_contact_mutations(&account.id);
-            let _ = core.repair_message_forwards(&account.id);
+            core.save_accepted_results(&account.id);
             let _ = core.refresh_incoming_groups(&account.id, false);
             let _ = core.refresh_big_xml(&account.id, false);
             let _ = core.settle_stale_streaming_voices(&account.id, core.now_unix());
@@ -1155,13 +1159,7 @@ impl Core {
                         logout_epoch.as_deref(),
                         Some(&op.id),
                     )?;
-                    let initialize = self.clone();
-                    let profile_account = account.clone();
-                    let profile_state = state.clone();
-                    let profile = blocking(move || {
-                        initialize.ensure_managed_profile(&profile_account, &profile_state)
-                    })
-                    .await?;
+                    let profile = self.profile_after_sign_in(&account, &state).await?;
                     self.progress(
                         &op,
                         "succeeded",
@@ -1370,13 +1368,7 @@ impl Core {
                         logout_epoch.as_deref(),
                         Some(&op.id),
                     )?;
-                    let initialize = self.clone();
-                    let profile_account = account.clone();
-                    let profile_state = state.clone();
-                    let profile = blocking(move || {
-                        initialize.ensure_managed_profile(&profile_account, &profile_state)
-                    })
-                    .await?;
+                    let profile = self.profile_after_sign_in(&account, &state).await?;
                     self.progress(
                         &op,
                         "succeeded",
@@ -1602,150 +1594,6 @@ impl Core {
         )
         .await
     }
-    /// Send a native WeChat contact card (`contactId`) to a chat.
-    pub async fn send_contact_card(
-        self: &Arc<Self>,
-        account: &str,
-        key: &str,
-        request: crate::ContactCardSendRequest,
-    ) -> Result<SendIntent> {
-        request.validate()?;
-        // Replay check before any upstream lookup or profile read so an already
-        // queued/accepted send stays idempotent even if the contact or source
-        // message later changes or is removed.
-        if let Ok(prior) = self.store.send_by_key(account, key) {
-            let sealed = self.store.send_payload(account, &prior.id)?;
-            let old: SendPayload = serde_json::from_slice(&self.vault.open_record(
-                account,
-                "send-payload",
-                &sealed,
-            )?)?;
-            if old.thread_id != request.destination()
-                || !old.text.is_empty()
-                || old.share.is_some()
-                || old.quote.is_some()
-                || old.mentions.is_some()
-                || old.group_note.is_some()
-                || old.contact_card.as_ref().map(|c| &c.request) != Some(&request)
-            {
-                bail!(codes::IDEMPOTENCY_CONFLICT);
-            }
-            return Ok(prior);
-        }
-        if self.media_job_by_key(account, key).is_ok() {
-            bail!(codes::IDEMPOTENCY_CONFLICT);
-        }
-        if self.account_status(account)?["authenticated"] != true {
-            bail!(codes::AUTH_REQUIRED);
-        }
-        let resolved = self.resolve_contact_card(account, &request).await?;
-        let destination = request.destination().to_owned();
-        self.queue_message_send(
-            account,
-            key,
-            &destination,
-            "",
-            SendOptions {
-                contact_card: Some(resolved),
-                ..Default::default()
-            },
-        )
-        .await
-    }
-    async fn resolve_contact_card(
-        self: &Arc<Self>,
-        account: &str,
-        request: &crate::ContactCardSendRequest,
-    ) -> Result<crate::contact_cards::ResolvedContactCardSend> {
-        let crate::ContactCardSendRequest::ContactCard { contact_id, .. } = request;
-        let state = self.account_state(account)?;
-        let target_username = if contact_id == "self" {
-            state.own_username.clone()
-        } else {
-            contact_id.clone()
-        };
-        anyhow::ensure!(
-            !target_username.is_empty()
-                && !target_username.ends_with("@openim")
-                && !target_username.ends_with("@kefu.openim")
-                && !target_username.ends_with("@stranger"),
-            codes::UNSUPPORTED_CONTACT_CARD_TARGET
-        );
-
-        let profile = self
-            .session_request(account, "contact_card_lookup", |fence| {
-                let core = self.clone();
-                let account = account.to_owned();
-                let target_username = target_username.clone();
-                async move {
-                    let guard = core.lock_account(&account).await?;
-                    blocking(move || {
-                        let mut permit = crate::account_network::AccountNetworkPermit {
-                            guard: Some(guard),
-                            runtime: tokio::runtime::Handle::current(),
-                        };
-                        let mut state = core.session_state(&account, &fence)?;
-                        let expected = core
-                            .store
-                            .runtime(&account, "account-state")?
-                            .context(codes::AUTH_REQUIRED)?;
-                        let desired = core.store.runtime(&account, "desired")?;
-                        let ids = vec![target_username.clone()];
-                        let native = core.account_upstream(&account)?;
-                        let raw = permit.transfer(&core, &account, || {
-                            native.lookup_contacts_raw(&mut state, &ids)
-                        })?;
-                        core.save_network_state(
-                            &account,
-                            &state,
-                            &expected,
-                            &fence,
-                            desired.as_deref(),
-                        )?;
-                        let lookup = wechat_protocol::wire::decode_contacts(&raw, &ids)?;
-                        anyhow::ensure!(
-                            lookup.results.iter().all(|code| *code == 0),
-                            codes::CONTACT_NOT_FOUND
-                        );
-                        let record = lookup
-                            .contacts
-                            .into_iter()
-                            .find(|c| c.username == target_username)
-                            .context(codes::CONTACT_NOT_FOUND)?;
-                        let mut profile =
-                            wechat_protocol::contact_card::decode_contact_card_profile(
-                                &record.raw,
-                            )?;
-                        if profile.nickname.is_empty() {
-                            if let Ok(reader) = core.profile_reader_owned(&account) {
-                                if let Ok(local) = reader.contact(&target_username) {
-                                    if let Some(nick) = local
-                                        .nickname
-                                        .as_deref()
-                                        .map(str::trim)
-                                        .filter(|s| !s.is_empty())
-                                    {
-                                        profile.nickname = nick.to_owned();
-                                    }
-                                }
-                            }
-                        }
-                        Ok(profile)
-                    })
-                    .await
-                }
-            })
-            .await?;
-
-        let xml = wechat_protocol::contact_card::contact_card_xml(&profile)?;
-        let summary = crate::contact_cards::session_summary_for_card(42, &xml);
-        Ok(crate::contact_cards::ResolvedContactCardSend {
-            request: request.clone(),
-            msg_type: 42,
-            xml,
-            summary,
-        })
-    }
     pub async fn send_quoted_text(
         self: &Arc<Self>,
         account: &str,
@@ -1810,6 +1658,7 @@ impl Core {
             quote,
             mentions,
             contact_card,
+            location,
             group_note,
             pat,
         } = options;
@@ -1859,6 +1708,7 @@ impl Core {
                 .transpose()?,
             mentions: resolved_mentions,
             contact_card,
+            location,
             group_note,
             pat,
         };
@@ -1971,13 +1821,8 @@ impl Core {
                     return Ok(());
                 }
             }
-            let plain_text = payload.quote.is_none()
-                && payload.share.is_none()
-                && payload.mentions.is_none()
-                && payload.contact_card.is_none()
-                && payload.group_note.is_none()
-                && payload.pat.is_none()
-                && native.kind() == crate::upstream::UpstreamKind::Native;
+            let plain_text =
+                payload.is_plain_text() && native.kind() == crate::upstream::UpstreamKind::Native;
             let plain_authority = if plain_text {
                 Some((
                     zeroize::Zeroizing::new(
@@ -2181,6 +2026,17 @@ impl Core {
                 server,
                 &receipt,
             )?
+        } else if let Some(pin) = &payload.location {
+            self.project_accepted_media(
+                account,
+                &payload.thread_id,
+                48,
+                &pin.xml,
+                &pin.summary,
+                u64::from(payload.created_at),
+                server,
+                &receipt,
+            )?
         } else if let Some(share) = &payload.share {
             let state = self.account_state(account)?;
             let content = crate::xml_writer::wrap_msg(&share.xml(&state.own_username)?);
@@ -2298,7 +2154,6 @@ impl Core {
             let origin = self.sync_batch_origin(account, &batch_id)?;
             // A notice is dropped when a file in its own batch names it.
             self.begin_upload_batch(account, &batch.commands, &state.own_username);
-            let mut complete = true;
             let mut blockers = Vec::new();
             let mut blocked_count = 0usize;
             for (index, command) in batch.commands.iter().enumerate() {
@@ -2317,7 +2172,8 @@ impl Core {
                 match outcome {
                     Ok(()) => projected += 1,
                     Err(error) => {
-                        complete = false;
+                        let error = held_batches::unless_signed_out(error)
+                            .inspect_err(|_| self.end_upload_batch(account))?;
                         unsupported += 1;
                         blocked_count += 1;
                         if blockers.len() < 50 {
@@ -2327,7 +2183,7 @@ impl Core {
                 }
             }
             self.end_upload_batch(account);
-            if complete {
+            if blocked_count == 0 {
                 self.store.finish_sync(account, &batch_id)?;
             } else {
                 self.store.block_sync(account, &batch_id)?;
@@ -4587,7 +4443,7 @@ pub(crate) mod tests {
             core.threads("one", &Default::default()).unwrap()["items"][0]["unreadCount"],
             0
         );
-        // Logout closes the network session, not ownership of the local history.
+        // After a logout the local history can be read but not written.
         core.logout_local("one").unwrap();
         assert!(core.account_state("one").is_err());
         assert_eq!(
@@ -4599,7 +4455,7 @@ pub(crate) mod tests {
             Some("synthetic_self")
         );
         let latest = core.threads("one", &Default::default()).unwrap();
-        let read = core
+        let refused = core
             .mark_through(
                 "one",
                 "peer",
@@ -4607,8 +4463,8 @@ pub(crate) mod tests {
                 latest["items"][0]["readStateVersion"].as_str().unwrap(),
             )
             .await
-            .unwrap();
-        assert_eq!(read["projection"]["removedUnreadRows"], 0);
+            .unwrap_err();
+        assert!(codes::SESSION_SUPERSEDED.is(&refused), "{refused:#}");
         store.clear_runtime("one", "account-state").unwrap();
         assert_eq!(
             core.profile_username("one").unwrap().as_deref(),

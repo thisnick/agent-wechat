@@ -520,7 +520,7 @@ fn app_session_summary(subtype: u32, title: Option<&str>) -> String {
     }
 }
 
-fn location_session_summary(card: &crate::LocationCard) -> String {
+pub(crate) fn location_session_summary(card: &crate::LocationCard) -> String {
     match card
         .name
         .as_deref()
@@ -545,8 +545,8 @@ pub(crate) fn location_echo_matches(
     let stored_xml = strip_group_sender_prefix(Some(peer), stored_sender, stored_content);
     let incoming_xml = strip_group_sender_prefix(Some(peer), incoming_sender, incoming_content);
     match (
-        crate::locations::parse(stored_xml),
-        crate::locations::parse(incoming_xml),
+        wechat_protocol::location::parse_static_location(stored_xml),
+        wechat_protocol::location::parse_static_location(incoming_xml),
     ) {
         (Some(a), Some(b)) => a == b,
         _ => false,
