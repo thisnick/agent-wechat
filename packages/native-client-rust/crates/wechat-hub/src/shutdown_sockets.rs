@@ -133,6 +133,7 @@ impl ShutdownSockets {
             inner: Some(stream),
             tracker: Arc::clone(self),
             peer_closed: false,
+            write_shutdown: false,
         }
     }
 
@@ -352,10 +353,16 @@ async fn wait_for_peer_close(stream: &TcpStream, deadline: tokio::time::Instant)
     .unwrap_or(false)
 }
 
+fn shutdown_write(stream: &mut TcpStream) {
+    let mut cx = Context::from_waker(std::task::Waker::noop());
+    let _ = Pin::new(stream).poll_shutdown(&mut cx);
+}
+
 pub(crate) struct TrackedTcpStream {
     inner: Option<TcpStream>,
     tracker: Arc<ShutdownSockets>,
     peer_closed: bool,
+    write_shutdown: bool,
 }
 
 impl AsyncRead for TrackedTcpStream {
@@ -403,6 +410,7 @@ impl AsyncWrite for TrackedTcpStream {
         // `Connection: close` clients see EOF and close cleanly within
         // milliseconds; if a peer never sends FIN, `drain_or_abort` still holds
         // the handle and aborts it via `SO_LINGER=0` (TCP RST).
+        self.write_shutdown = true;
         match self.inner.as_mut() {
             Some(stream) => Pin::new(stream).poll_shutdown(cx),
             None => Poll::Ready(Ok(())),
@@ -429,7 +437,7 @@ impl AsyncWrite for TrackedTcpStream {
 
 impl Drop for TrackedTcpStream {
     fn drop(&mut self) {
-        let Some(stream) = self.inner.take() else {
+        let Some(mut stream) = self.inner.take() else {
             return;
         };
         if self.peer_closed {
@@ -459,6 +467,9 @@ impl Drop for TrackedTcpStream {
                     if let Some(evict_tx) = evicted {
                         let _ = evict_tx.send(());
                     }
+                    if !self.write_shutdown {
+                        shutdown_write(&mut stream);
+                    }
                     let tracker = Arc::clone(&self.tracker);
                     handle.spawn(reap_pre_shutdown(tracker, stream, evict_rx, guard));
                 } else {
@@ -466,7 +477,17 @@ impl Drop for TrackedTcpStream {
                     let _ = stream.set_zero_linger();
                 }
             }
-            Phase::Running | Phase::Draining => state.pending_close.push(stream),
+            Phase::Running | Phase::Draining => {
+                // Force-dropped streams (for example TLS streams dropped when
+                // `axum-server`'s 30 s grace expires or a handshake is cancelled)
+                // skip `AsyncWrite::poll_shutdown`; half-close here so the peer
+                // sees EOF immediately while we still keep the handle for
+                // `drain_or_abort` if the peer never closes its side.
+                if !self.write_shutdown {
+                    shutdown_write(&mut stream);
+                }
+                state.pending_close.push(stream);
+            }
             Phase::Aborting => {
                 drop(state);
                 let _ = stream.set_zero_linger();
@@ -917,11 +938,13 @@ mod tests {
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
         let (newest_server, _) = listener.accept().await.unwrap();
+        newest_server.writable().await.unwrap();
+        assert_eq!(newest_server.try_write(b"newest").unwrap(), 6);
         drop(tracker.track(newest_server));
 
-        // Dropping the second socket must evict the oldest reaper (sending RST
-        // or EOF to `oldest_client`) while keeping `newest_client`'s socket
-        // alive in the single reaper slot until `newest_client` closes cleanly.
+        // Dropping the second socket must evict the oldest reaper while keeping
+        // `newest_client`'s buffered response and clean EOF intact until
+        // `newest_client` closes its side.
         let mut buf = [0u8; 16];
         let oldest_res = oldest_client.read(&mut buf);
         assert!(
@@ -937,21 +960,11 @@ mod tests {
             "expected oldest evicted socket to close or reset, got {oldest_res:?}"
         );
 
+        let mut newest_body = Vec::new();
         newest_client
-            .set_read_timeout(Some(Duration::from_millis(50)))
-            .unwrap();
-        let newest_res = newest_client.read(&mut buf);
-        assert!(
-            matches!(
-                newest_res,
-                Err(ref err)
-                    if matches!(
-                        err.kind(),
-                        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-                    )
-            ),
-            "expected newest socket to stay open in reaper slot, got {newest_res:?}"
-        );
+            .read_to_end(&mut newest_body)
+            .expect("newest socket must deliver buffered bytes and clean EOF without reset");
+        assert_eq!(newest_body, b"newest");
 
         let wait_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         while tracker.active_reapers.load(Ordering::Acquire) != 1
@@ -961,6 +974,8 @@ mod tests {
         }
         assert_eq!(tracker.active_reapers.load(Ordering::Acquire), 1);
 
+        // Dropping `newest_client` while `oldest_client` is still open drops
+        // `active_reapers` to 0, proving `newest` (not `oldest`) held the slot.
         drop(newest_client);
         let wait_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         while tracker.active_reapers.load(Ordering::Acquire) != 0
@@ -970,5 +985,48 @@ mod tests {
         }
         assert_eq!(tracker.active_reapers.load(Ordering::Acquire), 0);
         drop(oldest_client);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn force_dropped_stream_during_draining_sends_fin_before_drain_or_abort() {
+        let tracker = ShutdownSockets::new();
+        let std_listener = wechat_platform::bind_tcp_exclusive((Ipv4Addr::LOCALHOST, 0).into())
+            .expect("bind force-drop test listener");
+        let addr = std_listener.local_addr().unwrap();
+        std_listener.set_nonblocking(true).unwrap();
+        let listener = TcpListener::from_std(std_listener).unwrap();
+
+        let mut client = StdTcpStream::connect(addr).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        let tracked = tracker.track(server);
+
+        // Enter `Draining` and drop `tracked` without calling `poll_shutdown`,
+        // matching `axum-server` aborting a TLS connection when its 30 s grace
+        // expires while `local` / `core.shutdown_gracefully()` is still pending.
+        tracker.begin_shutdown();
+        drop(tracked);
+        assert_eq!(tracker.state.lock().unwrap().pending_close.len(), 1);
+
+        // The peer must see EOF immediately (before `drain_or_abort` runs),
+        // while the lingering socket stays tracked for abort on shutdown.
+        let mut buf = [0u8; 16];
+        let n = client
+            .read(&mut buf)
+            .expect("force-dropped stream during draining must send FIN immediately");
+        assert_eq!(n, 0, "expected EOF after server half-close");
+
+        drop(listener);
+        tracker.drain_or_abort(Duration::from_millis(50)).await;
+        assert!(tracker.state.lock().unwrap().pending_close.is_empty());
+
+        let rebound = wechat_platform::bind_tcp_exclusive(addr).unwrap_or_else(|err| {
+            panic!("immediate exclusive rebind on {addr} failed after force-drop abort: {err}")
+        });
+        assert_eq!(rebound.local_addr().unwrap(), addr);
+        drop(rebound);
+        drop(client);
     }
 }

@@ -558,18 +558,21 @@ fn gated_handler(
     }
 }
 
-/// Requests already in progress when shutdown starts must finish instead of being
-/// cut off after 5 s: the TLS listener allows 30 s and the local listener waits
-/// without a limit. Uses controlled handler gates and Tokio's paused clock so the
-/// check is deterministic with no real-time wait.
-#[tokio::test(flavor = "current_thread")]
-async fn in_progress_responses_survive_past_five_seconds_across_shutdown() {
-    use axum::{routing::get, Router};
+struct ShutdownTestFixture {
+    _data: tempfile::TempDir,
+    store: Arc<Store>,
+    core: Arc<Core>,
+    local_listener: TcpListener,
+    local_port: u16,
+    network: Network,
+    net_port: u16,
+    client: reqwest::Client,
+}
 
+async fn open_shutdown_test_fixture() -> ShutdownTestFixture {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
-
     let data = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&data.path().join("hub")).unwrap());
     let core = Core::new(store.clone(), None).unwrap();
@@ -582,6 +585,43 @@ async fn in_progress_responses_survive_past_five_seconds_across_shutdown() {
     let tls_config = RustlsConfig::from_pem(certificate, key).await.unwrap();
     let tls_std = bind_listener((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
     let net_port = tls_std.local_addr().unwrap().port();
+
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .unwrap();
+
+    ShutdownTestFixture {
+        _data: data,
+        store,
+        core,
+        local_listener,
+        local_port,
+        network: (tls_std, tls_config),
+        net_port,
+        client,
+    }
+}
+
+/// Requests already in progress when shutdown starts must finish instead of being
+/// cut off after 5 s: the TLS listener allows 30 s and the local listener waits
+/// without a limit. Uses controlled handler gates and Tokio's paused clock so the
+/// check is deterministic with no real-time wait.
+#[tokio::test(flavor = "current_thread")]
+async fn in_progress_responses_survive_past_five_seconds_across_shutdown() {
+    use axum::{routing::get, Router};
+
+    let ShutdownTestFixture {
+        _data,
+        store,
+        core,
+        local_listener,
+        local_port,
+        network,
+        net_port,
+        client,
+    } = open_shutdown_test_fixture().await;
 
     let (local_entered_tx, local_entered_rx) = oneshot::channel::<()>();
     let (local_release_tx, local_release_rx) = oneshot::channel::<()>();
@@ -614,15 +654,9 @@ async fn in_progress_responses_survive_past_five_seconds_across_shutdown() {
                 core,
                 router,
                 local_listener,
-                Some((tls_std, tls_config)),
+                Some(network),
                 stop_rx,
             ));
-
-            let client = reqwest::Client::builder()
-                .no_proxy()
-                .danger_accept_invalid_certs(true)
-                .build()
-                .unwrap();
             let local_req = tokio::spawn({
                 let client = client.clone();
                 async move {
@@ -650,10 +684,14 @@ async fn in_progress_responses_survive_past_five_seconds_across_shutdown() {
             .expect("both gated requests must enter their handlers");
 
             // Pause the clock once both requests are parked at their gates, start
-            // shutdown, let both listeners enter graceful shutdown, and advance
-            // past the old 5 s cutoff.
+            // shutdown, advance past `stopping()`'s 100 ms poll so both listeners
+            // enter graceful shutdown, then advance past the old 5 s cutoff.
             tokio::time::pause();
             stop_tx.send_replace(true);
+            for _ in 0..32 {
+                tokio::task::yield_now().await;
+            }
+            tokio::time::advance(Duration::from_millis(200)).await;
             for _ in 0..32 {
                 tokio::task::yield_now().await;
             }
@@ -706,6 +744,137 @@ async fn in_progress_responses_survive_past_five_seconds_across_shutdown() {
             tokio::time::timeout(Duration::from_secs(10), serve_task)
                 .await
                 .expect("serve must finish once both in-progress responses complete")
+                .unwrap()
+                .unwrap();
+            drop(client);
+        })
+        .await;
+    close_store(store, BLOCKING_GRACE).unwrap();
+}
+
+/// The TLS listener's graceful shutdown (stopping new accepts and starting the
+/// 30 s connection grace timer) must start as soon as `core.stopping` is set,
+/// while account draining in `core.shutdown_gracefully()` is still pending,
+/// while the local listener keeps waiting on `shutdown_tx`.
+#[tokio::test(flavor = "current_thread")]
+async fn tls_listener_stops_accepting_and_runs_grace_timer_while_core_drain_is_pending() {
+    use axum::{routing::get, Router};
+
+    let ShutdownTestFixture {
+        _data,
+        store,
+        core,
+        local_listener,
+        local_port,
+        network,
+        net_port,
+        client,
+    } = open_shutdown_test_fixture().await;
+
+    let (tls_entered_tx, tls_entered_rx) = oneshot::channel::<()>();
+    let (tls_release_tx, tls_release_rx) = oneshot::channel::<()>();
+    let (drain_entered_tx, drain_entered_rx) = oneshot::channel::<()>();
+    let (drain_release_tx, drain_release_rx) = oneshot::channel::<()>();
+
+    let router = Router::new().route(
+        "/slow-tls",
+        get(gated_handler(
+            tls_entered_tx,
+            tls_release_rx,
+            "should-expire-before-drain-ends",
+        )),
+    );
+
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let core_for_drain = core.clone();
+    let local_set = tokio::task::LocalSet::new();
+    local_set
+        .run_until(async move {
+            let serve_task = tokio::task::spawn_local(serve_with_core_shutdown(
+                core,
+                router,
+                local_listener,
+                Some(network),
+                stop_rx,
+                move || async move {
+                    // Matches `Core::shutdown_gracefully`: sets `core.stopping`
+                    // before waiting for each account's client shutdown drain.
+                    core_for_drain.stopping.store(true, Ordering::SeqCst);
+                    let _ = drain_entered_tx.send(());
+                    let _ = drain_release_rx.await;
+                    core_for_drain.shutdown_gracefully().await;
+                },
+            ));
+
+            let tls_req = tokio::spawn({
+                let client = client.clone();
+                async move {
+                    client
+                        .get(format!("https://127.0.0.1:{net_port}/slow-tls"))
+                        .send()
+                        .await
+                }
+            });
+            tokio::time::timeout(Duration::from_secs(10), tls_entered_rx)
+                .await
+                .expect("gated TLS request must enter handler")
+                .unwrap();
+
+            // Trigger stop while the account drain stays parked at its gate.
+            tokio::time::pause();
+            stop_tx.send_replace(true);
+            drain_entered_rx.await.unwrap();
+            tokio::time::advance(Duration::from_millis(200)).await;
+            for _ in 0..32 {
+                tokio::task::yield_now().await;
+            }
+
+            // TLS listener must already refuse new connections while core drain is pending.
+            let tls_connect = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, net_port));
+            let err = tls_connect.expect_err(
+                "TLS listener must stop accepting once core.stopping is set while drain is pending",
+            );
+            assert_eq!(err.kind(), std::io::ErrorKind::ConnectionRefused);
+
+            // Local listener stays open on `shutdown_tx` until core drain finishes.
+            let local_probe = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, local_port))
+                .expect("local listener must remain open while core drain is pending");
+            drop(local_probe);
+
+            // TLS 30 s grace timer must already be running while drain is still pending.
+            tokio::time::advance(Duration::from_secs(20)).await;
+            for _ in 0..32 {
+                tokio::task::yield_now().await;
+            }
+            assert!(
+                !tls_req.is_finished(),
+                "TLS request must remain open at 20 s of its 30 s grace while drain is pending"
+            );
+
+            tokio::time::advance(Duration::from_secs(11)).await;
+            for _ in 0..32 {
+                tokio::task::yield_now().await;
+            }
+            tokio::time::resume();
+
+            let tls_outcome = tokio::time::timeout(Duration::from_secs(10), tls_req)
+                .await
+                .expect("TLS request must end once the 30 s grace expires during pending drain")
+                .unwrap();
+            assert!(
+                tls_outcome.is_err(),
+                "TLS request past 30 s grace must close while drain is pending, got {tls_outcome:?}"
+            );
+            assert!(
+                !serve_task.is_finished(),
+                "serve must keep waiting until core drain completes"
+            );
+
+            let _ = drain_release_tx.send(());
+            let _ = tls_release_tx.send(());
+            tokio::time::timeout(Duration::from_secs(10), serve_task)
+                .await
+                .expect("serve must finish once core drain completes")
                 .unwrap()
                 .unwrap();
             drop(client);

@@ -439,25 +439,42 @@ async fn bind_network(network: &NetworkListener) -> Result<Network> {
 }
 
 /// Serves until a stop is requested (by [`Hub::shutdown`], dropping the [`Hub`] or the
-/// HTTP API), then stops the core gracefully before the listeners close.
+/// HTTP API), then stops the core gracefully before the local listener closes.
 async fn serve(
     core: Arc<Core>,
     router: axum::Router,
     listener: TcpListener,
     network: Option<Network>,
-    mut stop: watch::Receiver<bool>,
+    stop: watch::Receiver<bool>,
 ) -> Result<()> {
+    let core_for_shutdown = core.clone();
+    serve_with_core_shutdown(core, router, listener, network, stop, move || async move {
+        core_for_shutdown.shutdown_gracefully().await;
+    })
+    .await
+}
+
+async fn serve_with_core_shutdown<F, Fut>(
+    core: Arc<Core>,
+    router: axum::Router,
+    listener: TcpListener,
+    network: Option<Network>,
+    mut stop: watch::Receiver<bool>,
+    shutdown_core: F,
+) -> Result<()>
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
     #[cfg(windows)]
     let tracker = shutdown_sockets::ShutdownSockets::with_external_stop({
         let core = core.clone();
         move || core.stopping.load(Ordering::Acquire)
     });
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let tls_handle = network.as_ref().map(|_| axum_server::Handle::new());
 
     let trigger = tokio::spawn({
         let core = core.clone();
-        let tls_handle = tls_handle.clone();
         #[cfg(windows)]
         let tracker = Arc::clone(&tracker);
         async move {
@@ -468,11 +485,8 @@ async fn serve(
             }
             #[cfg(windows)]
             tracker.begin_shutdown();
-            core.shutdown_gracefully().await;
+            shutdown_core().await;
             shutdown_tx.send_replace(true);
-            if let Some(handle) = tls_handle {
-                handle.graceful_shutdown(Some(TLS_SHUTDOWN_GRACE));
-            }
         }
     });
 
@@ -495,20 +509,33 @@ async fn serve(
         let Some((socket, tls)) = network else {
             return Ok(local.await?);
         };
-        let handle = tls_handle.expect("handle created when network listener is present");
+        let handle = axum_server::Handle::new();
         #[cfg(windows)]
         let tls_server = axum_server::from_tcp(socket)?
             .acceptor(shutdown_sockets::TrackedAcceptor::new(
                 axum_server::tls_rustls::RustlsAcceptor::new(tls),
                 Arc::clone(&tracker),
             ))
-            .handle(handle)
+            .handle(handle.clone())
             .serve(router.into_make_service());
         #[cfg(not(windows))]
         let tls_server = axum_server::tls_rustls::from_tcp_rustls(socket, tls)?
-            .handle(handle)
+            .handle(handle.clone())
             .serve(router.into_make_service());
-        tokio::try_join!(async { local.await }, tls_server)?;
+        let watcher = tokio::spawn({
+            let core = core.clone();
+            #[cfg(windows)]
+            let tracker = Arc::clone(&tracker);
+            async move {
+                stopping(&core).await;
+                #[cfg(windows)]
+                tracker.begin_shutdown();
+                handle.graceful_shutdown(Some(TLS_SHUTDOWN_GRACE));
+            }
+        });
+        let result = tokio::try_join!(async { local.await }, tls_server);
+        watcher.abort();
+        result?;
         Ok(())
     }
     .await;
