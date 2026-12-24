@@ -710,6 +710,21 @@ fn stalled_full_queue_resets_worker_instead_of_wedging() {
     );
 }
 
+/// Wait for the decoder process to exit and for its writer thread, which notices
+/// only on its next write, to end. The next push then reports the crash.
+#[cfg(unix)]
+fn wait_until_crash_is_visible(worker: &mut FfmpegDecodeWorker) {
+    worker.child.as_mut().unwrap().wait().unwrap();
+    // Keep writing: a child that another test just forked can briefly hold the
+    // pipe open, so that one write succeeds.
+    let writer = worker.writer.take().unwrap();
+    while !writer.is_finished() {
+        let _ = worker.input_tx.as_ref().unwrap().try_send(vec![0]);
+        thread::sleep(Duration::from_millis(1));
+    }
+    writer.join().unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn immediate_crash_loop_caps_restarts_and_stops_keyframe_requests() {
@@ -724,8 +739,9 @@ fn immediate_crash_loop_caps_restarts_and_stops_keyframe_requests() {
     let mut now = Instant::now();
     for _ in 0..(MAX_CONSECUTIVE_CRASHES * 3) {
         let _ = track.push_frame(65_538, Some(&crasher.bin), FLAG_KEYFRAME, 0, &idr, now);
-        // Wait briefly so the tiny shell script exits and closes stdin before the next push.
-        thread::sleep(Duration::from_millis(35));
+        if let Some(worker) = track.worker.as_mut() {
+            wait_until_crash_is_visible(worker);
+        }
         now += Duration::from_secs(2);
         if track.spawn_failed {
             break;

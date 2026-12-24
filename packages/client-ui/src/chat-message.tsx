@@ -76,7 +76,19 @@ export function SearchResults({
   );
 }
 
-export function Pending({ send, check, cancel, dismiss }: { send: PendingSend; check: () => Promise<void>; cancel: () => Promise<void>; dismiss: () => void }) {
+export function Pending({
+  send,
+  check,
+  retry,
+  cancel,
+  dismiss,
+}: {
+  send: PendingSend;
+  check: () => Promise<void>;
+  retry?: () => Promise<void>;
+  cancel: () => Promise<void>;
+  dismiss: () => void;
+}) {
   const [busy, setBusy] = useState(false);
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -87,15 +99,18 @@ export function Pending({ send, check, cancel, dismiss }: { send: PendingSend; c
     }
   };
   const state = send.intent?.state;
-  const uncertain = send.uncertain || state === "needs_review";
-  const failed = state === "rejected" || state === "failed";
+  const uncertain = Boolean(send.uncertain) || state === "needs_review";
+  const failed = !uncertain && (state === "rejected" || state === "failed" || Boolean(send.failed));
+  const canRetry = failed && !state && Boolean(send.retrySubmission) && Boolean(retry);
+  const sendState = state || (uncertain ? "uncertain" : failed ? "failed" : "submitting");
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     setSlow(false);
+    if (uncertain || failed) return;
     // Texts settle through hub events. If those are late, offer to ask.
     const timer = setTimeout(() => setSlow(true), 20_000);
     return () => clearTimeout(timer);
-  }, [state]);
+  }, [sendState, uncertain, failed]);
   const status: PendingStatus = uncertain
     ? { kind: "uncertain" }
     : failed
@@ -111,26 +126,34 @@ export function Pending({ send, check, cancel, dismiss }: { send: PendingSend; c
     <PendingMessage
       status={status}
       busy={busy}
-      data-send-state={state || (send.uncertain ? "uncertain" : "submitting")}
+      data-send-state={sendState}
       note={
-        uncertain
-          ? t("media.checkConversationBeforeSendingAgain")
-          : failed
-            ? t("media.notSent")
-            : slow && state === "accepted"
-              ? t("media.acceptedLoadingMessage")
-              : undefined
+        uncertain ? (
+          <>
+            {t("media.checkConversationBeforeSendingAgain")}
+            {send.error && <small className="send-explanation">{send.error}</small>}
+          </>
+        ) : failed ? (
+          send.error || t("media.notSent")
+        ) : slow && state === "accepted" ? (
+          t("media.acceptedLoadingMessage")
+        ) : undefined
       }
       actions={
         (uncertain || failed || slow) && (
           <>
             {!failed && (
-              <button disabled={busy} onClick={() => void run(check)}>
+              <button type="button" disabled={busy} onClick={() => void run(check)}>
                 {t("main.checkStatus")}
               </button>
             )}
+            {canRetry && retry && (
+              <button type="button" disabled={busy} onClick={() => void run(retry)}>
+                {t("media.retry")}
+              </button>
+            )}
             {(uncertain || failed) && (
-              <button disabled={busy} onClick={dismiss}>
+              <button type="button" disabled={busy} onClick={dismiss}>
                 {t("main.dismiss")}
               </button>
             )}
