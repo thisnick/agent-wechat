@@ -645,6 +645,7 @@ pub(crate) async fn dispatch(
         }
         Command::Stickers { command } => stickers_cli::run(r, command).await?,
         Command::Me { command } => me_cli::run(r, command).await?,
+        Command::MiniProgram { command } => miniprogram_cli::run(r, command).await?,
         Command::Moments {
             command: moments_cli::MomentsCommand::Article { id },
         } => {

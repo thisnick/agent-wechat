@@ -66,7 +66,7 @@ pub use message_reminders::{
 };
 pub use wechat_protocol::GroupMutation;
 #[path = "sync_projection.rs"]
-mod sync_projection;
+pub(crate) mod sync_projection;
 pub(crate) use metadata::MetadataAction;
 #[path = "actions.rs"]
 mod actions;

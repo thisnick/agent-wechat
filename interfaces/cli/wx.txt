@@ -850,6 +850,13 @@ wx messages voice status | hidden alias | Alias of wx messages voice get
 wx messages watch | - | Stream message events, optionally saving a resume cursor
 wx messages watch --after | takes <AFTER> | Start after this event cursor, such as the last one you processed. Without it, the watch resumes from --cursor-file or starts from the newest event
 wx messages watch --cursor-file | takes <CURSOR_FILE> | Save the last event cursor to this private file and resume from it next time
+wx miniprogram | - | Look up a Mini Program and download its package
+wx miniprogram fetch | - | Download the released package, checked against WeChat's MD5. The code is never run
+wx miniprogram fetch --output | takes <FILE>, short -o | Save the package (.wxapkg) to this new file
+wx miniprogram fetch --unpack | takes <DIR> | Unpack the package's files into this new directory
+wx miniprogram fetch <APP_ID> | position 1, required | Public AppID: wx and 16 lowercase hex digits
+wx miniprogram info | - | Show a Mini Program's name, description, icon, released version and the addresses it may connect to
+wx miniprogram info <APP_ID> | position 1, required | Public AppID: wx and 16 lowercase hex digits
 wx moments | - | Read the Moments feed, albums, posts and notices, save their photos and videos, like or comment on posts, and post and delete your own posts
 wx moments article | - | Print the Official Account article a Moments post links to, as Markdown. The daemon fetches the page with the account's web session; only mp.weixin.qq.com links are read
 wx moments article <POST_ID> | position 1, required | Post ID from wx moments list

@@ -71,6 +71,7 @@ payloads! {
     "MomentMediaQuery" => crate::moments::MomentMediaQuery,
     "MomentPage" => wechat_core::MomentPage,
     "MessageArticle" => wechat_core::MessageArticle,
+    "MiniProgram" => wechat_core::MiniProgram,
     "ArticleUnavailableReason" => wechat_core::ArticleUnavailableReason,
     "Moment" => wechat_core::Moment,
     "MomentNoticesQuery" => crate::moments::MomentNoticesQuery,
@@ -386,6 +387,9 @@ fn param_doc(path: &str, name: &str) -> String {
         "item" => "Item ID inside the message's forwarded chat history, from `chatHistory`, such as `3_0`.",
         "dataId" => "Data item ID inside the favorite, from `dataItems[].dataId`.",
         "index" => "Position of the photo or video in the post, from 0.",
+        "app" => "The Mini Program's public AppID: `wx` and 16 lowercase hex digits.",
+        "version" => "The released version, from `release.version`.",
+        "package" => "Which package: `whole`, which has the main part and every subpackage.",
         "comment" => "Comment ID, as the post's comments give it.",
         "id" => {
             let before = path.split("/{id}").next().unwrap_or("");
@@ -625,6 +629,10 @@ const TAGS: &[(&str, &str)] = &[
         "Saved stickers, official packs and temporary media preparation.",
     ),
     ("messages", "Saved messages, sending and recall."),
+    (
+        "mini-programs",
+        "A Mini Program's public information and its package.",
+    ),
     (
         "moments",
         "Moments: the feed, albums, posts, their photos and videos, notices, likes and comments.",

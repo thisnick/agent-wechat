@@ -39,6 +39,7 @@ use job_commands::{MediaJobAction, MediaJobsCommand, OperationAction};
 mod login;
 mod me_cli;
 mod messages_send_args;
+mod miniprogram_cli;
 mod moments_cli;
 mod outcome;
 mod output;
@@ -273,6 +274,12 @@ enum Command {
     Me {
         #[command(subcommand)]
         command: Option<me_cli::MeCommand>,
+    },
+    /// Look up a Mini Program and download its package.
+    #[command(name = "miniprogram")]
+    MiniProgram {
+        #[command(subcommand)]
+        command: miniprogram_cli::MiniProgramCommand,
     },
     /// Read the Moments feed, albums, posts and notices, save their photos and
     /// videos, like or comment on posts, and post and delete your own posts.

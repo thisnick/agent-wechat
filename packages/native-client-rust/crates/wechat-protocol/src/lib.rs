@@ -99,6 +99,7 @@ pub mod location;
 pub mod media;
 pub mod media_send;
 pub mod message_reminders;
+pub mod miniprogram;
 pub mod mmtls;
 pub mod moments;
 pub mod music_card;
