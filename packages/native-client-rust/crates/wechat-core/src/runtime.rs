@@ -49,6 +49,9 @@ mod held_batches;
 mod incoming_groups;
 #[path = "logout.rs"]
 mod logout;
+#[path = "message_results.rs"]
+pub(crate) mod message_results;
+pub use message_results::{MessageResultProvider, MessageTranscript, TranscriptStatus};
 #[path = "metadata.rs"]
 pub(crate) mod metadata;
 #[path = "openim_contacts.rs"]
@@ -62,6 +65,8 @@ mod outgoing_recall;
 pub use outgoing_recall::{ExpiredRecall, RecallTarget, RecallsExpired};
 #[path = "transfer_actions.rs"]
 mod transfer_actions;
+#[path = "voice_transcripts.rs"]
+mod voice_transcripts;
 pub use wechat_protocol::GroupMutation;
 #[path = "sync_projection.rs"]
 pub(crate) mod sync_projection;
@@ -226,6 +231,7 @@ pub struct CoreShared {
     pub(crate) loop_counts: Arc<crate::loop_counts::LoopCounts>,
     text_send_gates: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
     operation_gates: Mutex<OperationGates>,
+    silent_notes: Mutex<voice_transcripts::SilentNotes>,
     pub(crate) media_gates: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
     media_downloads: Mutex<BTreeMap<String, Arc<tokio::sync::Semaphore>>>,
     media_download_limit: Arc<tokio::sync::Semaphore>,
@@ -533,6 +539,7 @@ impl Core {
                 media_gates: Mutex::new(BTreeMap::new()),
                 text_send_gates: Mutex::new(BTreeMap::new()),
                 operation_gates: Mutex::new(BTreeMap::new()),
+                silent_notes: Mutex::default(),
                 media_downloads: Mutex::new(BTreeMap::new()),
                 media_download_limit: Arc::new(tokio::sync::Semaphore::new(4)),
                 sticker_preparation_limit: Arc::new(tokio::sync::Semaphore::new(2)),

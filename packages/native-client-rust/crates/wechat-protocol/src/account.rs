@@ -975,6 +975,8 @@ mod recall_operations;
 mod status_notify_operations;
 #[path = "account_voice.rs"]
 mod voice_operations;
+#[path = "account_voice_trans.rs"]
+mod voice_trans_operations;
 #[path = "account_webview.rs"]
 mod webview_operations;
 

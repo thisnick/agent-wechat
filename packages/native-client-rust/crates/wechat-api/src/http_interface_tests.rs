@@ -184,6 +184,7 @@ payloads! {
     "TransferActionResult" => wechat_core::TransferActionResult,
     "RedPacketQuery" => wechat_core::RedPacketQuery,
     "RedPacketView" => wechat_core::RedPacketView,
+    "MessageTranscript" => wechat_core::MessageTranscript,
     "RedPacketOpenResult" => wechat_core::RedPacketOpenResult,
     "NativeTransferQuery" => crate::contracts::NativeTransferQuery,
     "NativeTransferPage" => crate::contracts::NativeTransferPage,

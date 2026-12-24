@@ -413,6 +413,12 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // detail query, or a message that isn't an eligible ordinary red packet.
     ("red_packet_status_unavailable", StatusCode::BAD_GATEWAY),
     ("red_packet_target_unavailable", StatusCode::CONFLICT),
+    // Voice-to-text: not a voice note, its audio can't be had, or WeChat
+    // refused it or didn't answer in time.
+    ("voice_message_required", StatusCode::BAD_REQUEST),
+    ("voice_audio_unavailable", StatusCode::CONFLICT),
+    ("voice_transcription_failed", StatusCode::BAD_GATEWAY),
+    ("voice_transcription_timeout", StatusCode::GATEWAY_TIMEOUT),
 ];
 
 /// Any cause in the chain is exactly this code. Remote message metadata

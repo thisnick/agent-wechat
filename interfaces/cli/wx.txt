@@ -854,6 +854,8 @@ wx messages sends get <ID> | position 1, required | Send ID printed by wx messag
 wx messages sends lookup | - | Find an outgoing send by its original idempotency key
 wx messages sends lookup --idempotency-key | required, takes <IDEMPOTENCY_KEY> | Key that was given when the send was submitted
 wx messages sync | - | Fetch new messages for the selected account
+wx messages transcribe | - | Turn a voice note into text with WeChat's own transcription
+wx messages transcribe <ID> | position 1, required | Message ID of the voice note, from wx messages list (the id field)
 wx messages transfer | - | Accept or send back a transfer you received
 wx messages transfer accept | - | Accept the transfer in a message you received. It moves money: the daemon checks the transfer is still pending, sends the action once, then checks again
 wx messages transfer accept <ID> | position 1, required | Message ID of the transfer, from wx messages list --json or wx transfers list (the id field)
