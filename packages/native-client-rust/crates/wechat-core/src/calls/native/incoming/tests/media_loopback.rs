@@ -58,7 +58,7 @@ pub(super) struct LocalPeer {
     diagnostic: Arc<PeerDiagnostic>,
 }
 impl LocalPeer {
-    fn bind(scenario: PeerScenario) -> Result<(UdpSocket, SocketAddr, [u8; 32])> {
+    pub(super) fn bind(scenario: PeerScenario) -> Result<(UdpSocket, SocketAddr, [u8; 32])> {
         let bind_addr: SocketAddr = if scenario.ipv6_socket {
             SocketAddr::from((Ipv6Addr::LOCALHOST, 0))
         } else {
@@ -70,7 +70,11 @@ impl LocalPeer {
         let key = crypto::random::<32>()?;
         Ok((socket, endpoint, key))
     }
-    fn spawn(socket: UdpSocket, ready: ReadyMedia, scenario: PeerScenario) -> Result<Self> {
+    pub(super) fn spawn(
+        socket: UdpSocket,
+        ready: ReadyMedia,
+        scenario: PeerScenario,
+    ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let exchanged = Arc::new(Notify::new());
         let sent_primaries = Arc::new(AtomicUsize::new(0));
