@@ -22,6 +22,8 @@ pub(crate) struct MomentsLab {
     pub(crate) object_op: Mutex<Option<i32>>,
     /// Run once before the next change, or read of pinned posts, is answered.
     pub(crate) before_answer: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Run once before the next single-post read is answered.
+    pub(crate) before_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The code a pin is refused with, or `None` to accept it.
     pub(crate) pin: Mutex<Option<i32>>,
     /// The next replies to pinned-posts requests.
@@ -111,6 +113,12 @@ impl crate::upstream::Upstream for MomentsLab {
                 | MomentsRequest::PinnedPosts(..)
         ) {
             let run = self.before_answer.lock().unwrap().take();
+            if let Some(run) = run {
+                run();
+            }
+        }
+        if matches!(request, MomentsRequest::ObjectDetail(_)) {
+            let run = self.before_read.lock().unwrap().take();
             if let Some(run) = run {
                 run();
             }
