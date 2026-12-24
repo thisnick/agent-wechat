@@ -11,6 +11,20 @@ struct CursorPublication {
     cursor: Vec<u8>,
     #[serde(default)]
     received: Vec<u8>,
+    /// Whether the save rewrites the store instead of appending to it.
+    #[serde(default)]
+    rewrite: bool,
+}
+impl CursorPublication {
+    fn save(&self) -> position_save::PositionSave<'_> {
+        position_save::PositionSave {
+            position: wechat_profile::AccountPosition::Messages,
+            username: &self.username,
+            data: &self.data,
+            metadata: &self.metadata,
+            value: &self.cursor,
+        }
+    }
 }
 impl Drop for CursorPublication {
     fn drop(&mut self) {
@@ -113,11 +127,12 @@ impl Core {
                         let prior =
                             self.vault
                                 .open_record(account, "projected-cursor", &projected)?;
-                        let key = wechat_profile::account_mmkv_key(&identity.username)?;
-                        let records = wechat_profile::decode_mmkv_records(&data, &metadata, &key)?;
-                        let actual = records
-                            .string_value("mmkv_key_sync_key")?
-                            .unwrap_or_default();
+                        let actual = wechat_profile::read_account_position(
+                            &data,
+                            &metadata,
+                            &identity.username,
+                            wechat_profile::AccountPosition::Messages,
+                        )?;
                         if actual.as_slice() != prior.as_slice() {
                             self.store.put_runtime(
                                 account,
@@ -142,13 +157,15 @@ impl Core {
                     {
                         return Ok(());
                     }
-                    let journal = CursorPublication {
+                    let mut journal = CursorPublication {
                         username: identity.username.clone(),
                         data,
                         metadata,
                         cursor,
                         received,
+                        rewrite: false,
                     };
+                    journal.rewrite = journal.save().needs_rewrite()?;
                     let plain = zeroize::Zeroizing::new(serde_json::to_vec(&journal)?);
                     let sealed = self.vault.seal(account, "cursor-publication", &plain)?;
                     if !self
@@ -182,13 +199,14 @@ impl Core {
                     b"legacy-unbound-generation".to_vec()
                 };
             }
-            let staged = wechat_profile::stage_account_sync_key(
-                &journal.data,
-                &journal.metadata,
-                &journal.username,
-                &journal.cursor,
-            )?;
-            wechat_profile::publish_mmkv_append(&path, &staged, &options)?;
+            let staged = journal.save().stage(journal.rewrite)?;
+            let published = wechat_profile::publish_mmkv_append(&path, &staged, &options)?;
+            self.count_position_save(
+                wechat_profile::AccountPosition::Messages,
+                &staged,
+                &published,
+                sealed_journal.len(),
+            );
             let hash = format!("{:x}", Sha256::digest(&journal.cursor));
             if self.store.finish_cursor_projection(
                 account,
@@ -262,6 +280,7 @@ mod tests {
             metadata: std::fs::read(path.with_extension("crc")).unwrap(),
             cursor,
             received,
+            rewrite: false,
         };
         let sealed = core
             .vault
@@ -439,3 +458,7 @@ mod tests {
         assert_eq!(actual.as_slice(), cursor(7));
     }
 }
+
+#[cfg(test)]
+#[path = "checkpoint_full_store_tests.rs"]
+mod full_store_tests;

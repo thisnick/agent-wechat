@@ -143,6 +143,8 @@ export async function connect(
                     typeof s.text === "string" &&
                     typeof s.threadId === "string" &&
                     (s.dismissed === undefined || typeof s.dismissed === "boolean") &&
+                    (s.failed === undefined || typeof s.failed === "boolean") &&
+                    (s.retrySubmission === undefined || typeof s.retrySubmission === "boolean") &&
                     (s.quote === undefined || validQuoteReference(s.quote)) &&
                     (s.mentions === undefined || (s.threadId.endsWith("@chatroom") && validMentionReceipt(s.text, s.mentions))),
                 )
@@ -472,6 +474,7 @@ export async function connect(
                           typeof item.name === "string" &&
                           ["file", "image", "voice", "video"].includes(item.kind) &&
                           (item.batch === undefined || validPendingMediaBatch(item.batch)) &&
+                          (item.retrySubmission === undefined || typeof item.retrySubmission === "boolean") &&
                           (item.quote === undefined || validQuoteReference(item.quote)),
                       )
                       .slice(-50)

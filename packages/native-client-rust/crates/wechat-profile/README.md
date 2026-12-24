@@ -248,9 +248,12 @@ private input data and keys are never shipped with the crate.
 Account `login_configv2` uses the separately derived account key. MMKV append
 publication preserves unrelated records and the old ciphertext prefix, verifies
 CRC/metadata generations and supports replay after data-first interruption. A
-full data file grows to the next 4096-byte page, bounded at 4 MiB; unknown records
-are never compacted or discarded. Exhausting that bound returns a resource error
-and leaves the accepted generation pending for recovery. New-pair publication never
+full data file grows to the next 4096-byte page, bounded at 4 MiB, and an append
+beyond that bound returns a resource error. `stage_account_position_rewrite`
+writes an account's position store back with its live records, unknown ones
+included byte for byte, and may make the file smaller, which the official client
+never does. It keeps the store's IV and publishes in three steps, each of which
+leaves a store that official readers accept. New-pair publication never
 overwrites existing/partial foreign pairs. CRC is corruption detection, not
 cryptographic authentication.
 

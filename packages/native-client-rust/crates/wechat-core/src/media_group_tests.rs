@@ -13,7 +13,9 @@ fn fixture() -> (tempfile::TempDir, Arc<Core>) {
     let temporary = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
     store.create_account("one").unwrap();
-    let core = Core::new(store, None).unwrap();
+    // Marking a thread read also notifies the phone, which fails here.
+    let upstream = Arc::new(crate::test_network_guard::Offline);
+    let core = Core::with_upstream(store, None, upstream).unwrap();
     core.test_managed_profile("one", &state()).unwrap();
     (temporary, core)
 }

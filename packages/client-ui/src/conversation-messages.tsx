@@ -212,7 +212,13 @@ export function ConversationMessages({
             })}
             {pendingSends.map((s) => (
               <ConversationItem key={s.key} messageId={`pending:${s.key}`}>
-                <Pending send={s} check={() => session.checkSend(s.key)} cancel={() => session.cancelSend(s.key)} dismiss={() => session.dismissSend(s.key)} />
+                <Pending
+                  send={s}
+                  check={() => session.checkSend(s.key)}
+                  retry={() => session.retrySend(s.key)}
+                  cancel={() => session.cancelSend(s.key)}
+                  dismiss={() => session.dismissSend(s.key)}
+                />
               </ConversationItem>
             ))}
             {state.account ? (

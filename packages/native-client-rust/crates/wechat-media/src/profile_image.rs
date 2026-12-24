@@ -15,6 +15,10 @@ pub const MAX_AVATAR_EDGE: u32 = 2560;
 /// (`1440 px`), matching the official client ceiling when the server rejects a
 /// higher-resolution or PNG avatar upload.
 pub const MAX_LEGACY_AVATAR_EDGE: u32 = 1440;
+/// Maximum width or height in pixels for a prepared contact remark image. This
+/// is our own choice, the same as for the images above; WeChat's limit is not
+/// known.
+pub const MAX_CONTACT_REMARK_IMAGE_EDGE: u32 = 1440;
 /// Maximum width or height in pixels for a prepared Moments cover image.
 pub const MAX_COVER_EDGE: u32 = 1440;
 /// Maximum width or height in pixels for the companion Moments cover preview
@@ -275,6 +279,13 @@ fn prepare_avatar_image_with_png_budget(
 pub fn prepare_legacy_avatar_jpeg(source: &[u8]) -> Result<PreparedProfileImage> {
     let img = decode_checked_image(source)?;
     fit_and_encode_jpeg(&img, MAX_LEGACY_AVATAR_EDGE, PRIMARY_JPEG_QUALITY)
+}
+
+/// Validate a private contact remark image, strip its metadata and encode it
+/// as a JPEG at most [`MAX_CONTACT_REMARK_IMAGE_EDGE`] on its longest side.
+pub fn prepare_contact_remark_image(source: &[u8]) -> Result<PreparedProfileImage> {
+    let img = decode_checked_image(source)?;
+    fit_and_encode_jpeg(&img, MAX_CONTACT_REMARK_IMAGE_EDGE, PRIMARY_JPEG_QUALITY)
 }
 
 /// Validate, strip EXIF/metadata, and encode the preview (`thumb`) and full
@@ -601,6 +612,15 @@ mod tests {
         let small_legacy = prepare_legacy_avatar_jpeg(&small_png).unwrap();
         assert_eq!((small_legacy.width, small_legacy.height), (640, 640));
         assert!(small_legacy.bytes.starts_with(&[0xff, 0xd8, 0xff]));
+    }
+
+    #[test]
+    fn contact_remark_image_is_a_fitted_jpeg_without_metadata() {
+        let prepared = prepare_contact_remark_image(&make_png(2560, 2000, 128)).unwrap();
+        assert_eq!((prepared.width, prepared.height), (1440, 1125));
+        assert!(prepared.bytes.starts_with(&[0xff, 0xd8, 0xff]));
+        assert!(!prepared.bytes.windows(6).any(|w| w == b"Exif\0\0"));
+        assert!(prepare_contact_remark_image(b"not an image").is_err());
     }
 
     #[test]

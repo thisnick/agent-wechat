@@ -22,11 +22,10 @@ pub(super) fn check_exit(f: &Fixture, call_id: &str, success: bool) -> Result<()
     assert_eq!(exits[0][2], u64::from(!success), "Exit.talk_fail");
     let records = f.core.store.call_action_records("one", call_id)?;
     assert!(records.iter().all(|record| {
-        record.encrypted_request.is_some()
-            && ((record.outcome == "received" && record.encrypted_reply.is_some())
-                || (record.route == 9262
-                    && record.outcome == "not_submitted"
-                    && record.encrypted_reply.is_none()))
+        record.route != 9262
+            && record.encrypted_request.is_some()
+            && record.outcome == "received"
+            && record.encrypted_reply.is_some()
     }));
     Ok(())
 }

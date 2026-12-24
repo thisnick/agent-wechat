@@ -198,6 +198,8 @@ test("canCallThread gates filehelper, self, and capability flags", () => {
   assert.equal(formatCallDuration(0), "00:00");
   assert.equal(formatCallDuration(65), "01:05");
   assert.equal(formatCallDuration(1110), "18:30");
+  assert.equal(formatCallDuration(3600), "01:00:00");
+  assert.equal(formatCallDuration(86100), "23:55:00");
 });
 
 test("missing calls scope or disabled backend stays silent without connecting a socket", async (t) => {
@@ -442,7 +444,8 @@ test("dial distinguishes cancel vs hangup, preserves sibling controls, and flags
   assert.equal(transport.actions.filter((a) => a.type === "stopLocalMedia").length, 1);
   assert.equal(transport.actions.filter((a) => a.type === "stopMedia").length, 0);
 
-  // Advance clock past 18:30 cap threshold while connected (test on fresh connected state).
+  // Advance clock past 23:55 cap-warning threshold while connected (test on fresh connected state).
+  assert.equal(CALL_CAP_WARNING_SECONDS, 24 * 60 * 60 - 5 * 60);
   transport.emit({
     type: "call.state",
     call: {

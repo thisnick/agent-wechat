@@ -86,10 +86,12 @@ impl CallService {
         self.submit_pcm_at(id, track, generation, 0, bytes).await
     }
     /// Let an incoming offer's ring limit pass now, as if its time had run out,
-    /// so tests drive the limit instead of waiting on a short real one.
-    pub(crate) fn expire_incoming(&self, call_id: &str) {
+    /// so tests drive the limit instead of waiting on a short real one. `false`
+    /// when the offer has already ended.
+    #[must_use]
+    pub(crate) fn expire_incoming(&self, call_id: &str) -> bool {
         let mut s = self.lock().unwrap();
-        let entry = s.incoming.entries.get_mut(call_id).expect("incoming entry");
-        entry.expires = Instant::now();
+        let entry = s.incoming.entries.get_mut(call_id);
+        entry.map(|entry| entry.expires = Instant::now()).is_some()
     }
 }
