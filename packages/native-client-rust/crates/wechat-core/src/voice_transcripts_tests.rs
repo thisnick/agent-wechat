@@ -666,6 +666,12 @@ fn audio_that_cannot_be_used_has_its_own_code() {
     }
     let broken = not_converted(anyhow::anyhow!("Invalid PCM"));
     assert!(codes::VOICE_AUDIO_UNAVAILABLE.is(&broken));
+    let cut = std::io::Error::from(std::io::ErrorKind::UnexpectedEof);
+    assert!(codes::VOICE_AUDIO_UNAVAILABLE.is(&not_converted(cut.into())));
+    // A full disk says nothing about the note, so no failure is saved.
+    let full = anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::StorageFull));
+    let full = not_converted(full.context("temporary file"));
+    assert!(ErrorCode::of(&full).is_none() && !attempt_failed(&full));
     // A reply that can't be read is WeChat's failure, not a bad request.
     let unread = failed(anyhow::anyhow!("Invalid field tag"));
     assert!(codes::VOICE_TRANSCRIPTION_FAILED.is(&unread));

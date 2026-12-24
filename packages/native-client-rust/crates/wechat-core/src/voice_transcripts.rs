@@ -542,9 +542,12 @@ fn unusable_audio(error: anyhow::Error) -> anyhow::Error {
     }
 }
 
-/// Converting the audio uses only its bytes, so an error without a code is
-/// about them too.
+/// An error without a code is about the audio, unless a temporary file of the
+/// conversion failed.
 fn not_converted(error: anyhow::Error) -> anyhow::Error {
+    if crate::media::voice::local_file_failed(&error) {
+        return error;
+    }
     if ErrorCode::of(&error).is_none() {
         return error.context(codes::VOICE_AUDIO_UNAVAILABLE);
     }

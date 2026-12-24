@@ -428,6 +428,9 @@ pub(crate) fn decode_voice_to_wav(
         )
         .map_err(|error| {
             let classified = super::classify_error(&error);
+            if local_file_failed(&error) {
+                return error;
+            }
             if matches!(
                 classified.as_str(),
                 "media_cancelled"
@@ -443,6 +446,17 @@ pub(crate) fn decode_voice_to_wav(
             }
         }),
     }
+}
+
+/// Whether a conversion failed on its temporary files, for example because the
+/// disk is full, which says nothing about the audio. A decoder reports damaged
+/// audio with the two excluded kinds.
+pub(crate) fn local_file_failed(error: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{InvalidData, UnexpectedEof};
+    error
+        .chain()
+        .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
+        .any(|cause| !matches!(cause.kind(), InvalidData | UnexpectedEof))
 }
 
 /// The audio to send for transcription: a SILK or AMR note as it is, and any
