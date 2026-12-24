@@ -3675,6 +3675,36 @@
         ],
         "type": "object"
       },
+      "GroupAdministrators": {
+        "description": "A group's administrators after a change, read from WeChat.",
+        "properties": {
+          "administratorIds": {
+            "description": "IDs of the group's administrators. The owner is not listed unless WeChat lists them too.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "administratorIds"
+        ],
+        "type": "object"
+      },
+      "GroupJoinApproval": {
+        "additionalProperties": false,
+        "description": "Whether new members of a group need approval from its owner or an administrator.",
+        "properties": {
+          "required": {
+            "description": "True when new members need approval, false when they join directly.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "required"
+        ],
+        "type": "object"
+      },
       "GroupNoteEntry": {
         "description": "One entry of a Group Note.",
         "properties": {
@@ -9543,6 +9573,14 @@
               "null"
             ]
           },
+          "joinApproval": {
+            "default": null,
+            "description": "Whether new members need approval from the owner or an administrator. Only reading a single\ngroup returns it. Null in a list of groups or when the saved data does not say, and older\nservers omit the field.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "minimized": {
             "default": null,
             "description": "True when the group is minimized (folded) in the chat list and false when it is not. Null\nwhen the saved data does not say.",
@@ -9609,6 +9647,7 @@
           "displayName",
           "ownerId",
           "administratorIds",
+          "joinApproval",
           "canMentionAll",
           "announcement",
           "name",
@@ -18945,6 +18984,140 @@
         ]
       }
     },
+    "/v1/accounts/{a}/groups/{id}/administrators/{username}": {
+      "delete": {
+        "operationId": "removeGroupAdministrator",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Group ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Contact ID of the group member.",
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupAdministrators"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Take the administrator role away from a member of a joined group, and return the group's administrators. The member stays in the group. Repeating it changes nothing, so no Idempotency-Key is needed.",
+        "tags": [
+          "groups"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/GroupAdministrators"
+          }
+        ]
+      },
+      "put": {
+        "operationId": "addGroupAdministrator",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Group ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Contact ID of the group member.",
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupAdministrators"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Make a member an administrator of a joined group, and return the group's administrators. Repeating it changes nothing, so no Idempotency-Key is needed; after `group_change_uncertain`, send the request again. WeChat normally lets only the owner do this, and its refusal is `group_change_rejected`.",
+        "tags": [
+          "groups"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/GroupAdministrators"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/groups/{id}/announcement": {
       "delete": {
         "operationId": "clearGroupAnnouncement",
@@ -19078,6 +19251,80 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/groups/{id}/join-approval": {
+      "put": {
+        "operationId": "setGroupJoinApproval",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Group ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupJoinApproval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupJoinApproval"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Set whether new members of a joined group need approval, and return the setting WeChat then has. Repeating it changes nothing, so no Idempotency-Key is needed; after `group_change_uncertain`, send the request again. The group's `joinApproval` shows the saved setting.",
+        "tags": [
+          "groups"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/GroupJoinApproval"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/GroupJoinApproval"
           }
         ]
       }

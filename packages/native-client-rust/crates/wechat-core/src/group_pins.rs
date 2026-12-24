@@ -9,7 +9,7 @@
 use super::live::LiveGroup;
 use super::*;
 use crate::{GroupPin, GroupPinLimit, GroupPinList, GroupPinRequest};
-use wechat_protocol::{GroupPinChange, ServiceRejected};
+use wechat_protocol::GroupPinChange;
 
 /// How many messages a group can have pinned. WeChat makes room for one more
 /// by removing the earliest pin.
@@ -135,22 +135,11 @@ impl LiveGroup {
         change: &GroupPinChange,
         applied: impl FnOnce(Vec<wechat_protocol::GroupPin>) -> Option<T>,
     ) -> Result<T> {
-        let sent = self
-            .request(|upstream, state, group| upstream.group_pin_change_raw(state, group, change))
-            .and_then(|raw| wechat_protocol::decode_group_pin_change(&raw));
-        let lost = match sent {
-            Ok(()) => None,
-            Err(error)
-                if error.is::<wechat_protocol::NativeRequestNotSubmitted>()
-                    || authentication_required(&error) =>
-            {
-                return Err(error)
-            }
-            Err(error) if ServiceRejected::find(&error).is_some() => {
-                return Err(error.context(codes::GROUP_PIN_REJECTED))
-            }
-            Err(error) => Some(error),
-        };
+        let lost = self.send_once(
+            codes::GROUP_PIN_REJECTED,
+            |upstream, state, group| upstream.group_pin_change_raw(state, group, change),
+            wechat_protocol::decode_group_pin_change,
+        )?;
         let pins = self
             .pins()
             .map_err(|error| error.context(codes::GROUP_PIN_UNCERTAIN))?;
