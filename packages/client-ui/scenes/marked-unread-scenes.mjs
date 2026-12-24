@@ -19,6 +19,7 @@ export const markedUnreadScenes = [
     route: "chats",
     description: "A chat marked unread on the phone after it was read: its row shows a badge of 1, and opening the chat clears it.",
     viewports: ["desktop"],
+    coveredBy: "chat-list",
     setup: markedWorld,
     target: () => ({ account: ACCOUNT.id }),
     ready: marked,
