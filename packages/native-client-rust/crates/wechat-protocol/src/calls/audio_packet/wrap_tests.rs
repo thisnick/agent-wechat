@@ -814,23 +814,34 @@ fn modular_window_recovers_after_20k_video_gap_with_rollback_guard() {
         vid_rx.open(epoch(), &v_start).unwrap().unwrap().sequence,
         1_000
     );
-    // Drop 20_000 video packets (1_000 -> 21_000): 63 packets rejected, 64th resyncs.
-    for i in 0..63u16 {
-        let pkt = seal_video(&mut vid_peer, 21_000 + i, 2);
+    // Drop 20_000 video packets (1_000 -> 21_000): 63 forward-advancing packets
+    // build the run (with a duplicate and an out-of-order swap mid-run that must
+    // neither advance nor reset the candidate), and the 64th resyncs cleanly.
+    let mut seqs: Vec<u16> = (21_000..21_064).collect();
+    // Swap packets at indices 20 and 21 (21_021 arrives before 21_020).
+    seqs.swap(20, 21);
+    for (idx, seq) in seqs.into_iter().enumerate() {
+        let pkt = seal_video(&mut vid_peer, seq, 2);
         assert!(vid_rx.open(epoch(), &pkt).unwrap().is_none());
+        if idx == 10 {
+            // Re-send an exact duplicate of seq 21_010: must neither advance nor reset.
+            assert!(vid_rx.open(epoch(), &pkt).unwrap().is_none());
+        }
     }
+    // 21_020 arrived behind 21_021 so it did not increment `run`; one extra packet
+    // (21_064) supplies the 64th distinct forward step.
     assert_eq!(vid_rx.rx_highest.get(&0x21), Some(&1_000));
-    let v_64 = seal_video(&mut vid_peer, 21_063, 2);
+    let v_64 = seal_video(&mut vid_peer, 21_064, 2);
     assert_eq!(
         vid_rx.open(epoch(), &v_64).unwrap().unwrap().sequence,
-        21_063
-    );
-    let v_65 = seal_video(&mut vid_peer, 21_064, 2);
-    assert_eq!(
-        vid_rx.open(epoch(), &v_65).unwrap().unwrap().sequence,
         21_064
     );
-    assert_eq!(vid_rx.rx_highest.get(&0x21), Some(&21_064));
+    let v_65 = seal_video(&mut vid_peer, 21_065, 2);
+    assert_eq!(
+        vid_rx.open(epoch(), &v_65).unwrap().unwrap().sequence,
+        21_065
+    );
+    assert_eq!(vid_rx.rx_highest.get(&0x21), Some(&21_065));
     // Even if that 64-packet burst had been a replay, a fresh packet past 1_000
     // snaps back immediately via the rollback guard with zero real packets lost.
     let v_live = seal_video(&mut vid_peer, 1_001, 3);
@@ -894,14 +905,40 @@ fn short_calls_keep_strict_pre_wrap_guards_until_family_wraps() {
         );
     }
 
-    // 2. Pre-wrap `reply_to_probe` still returns Ok(None) if the peer already
-    // occupied local's next 0x70 sequence.
+    // 2. Pre-wrap `reply_to_probe` skips an occupied peer 0x70 sequence without
+    // reusing it, and returns Ok(None) if all 64 skip candidates are occupied.
     {
         let (mut local, mut peer) = make_pair();
-        peer.next_control = u32::from(local.first_tx_control);
+        let start = local.first_tx_control;
+        peer.next_control = u32::from(start);
         let probe = peer.seal_probe_init(epoch(), 0).unwrap();
         let opened = local.open(epoch(), &probe).unwrap().unwrap();
-        assert!(local.reply_to_probe(epoch(), 0, &opened).unwrap().is_none());
+        let reply = local
+            .reply_to_probe(epoch(), 0, &opened)
+            .unwrap()
+            .expect("reply skips peer-used sequence to next free slot");
+        assert_eq!(
+            peer.open(epoch(), &reply).unwrap().unwrap().sequence,
+            start + 1
+        );
+
+        // When >= 64 consecutive candidates are occupied pre-wrap, reply returns None
+        // (and advances next_control past them without reusing a peer nonce).
+        let next_start = local.next_control;
+        peer.next_control = next_start;
+        let mut last_probe = None;
+        for i in 0..70u32 {
+            let p = peer.seal_probe_init(epoch(), 0).unwrap();
+            let opened = local.open(epoch(), &p).unwrap().unwrap();
+            if i == 69 {
+                last_probe = Some(opened);
+            }
+        }
+        assert!(local
+            .reply_to_probe(epoch(), 0, last_probe.as_ref().unwrap())
+            .unwrap()
+            .is_none());
+        assert_eq!(local.next_control, next_start + 64);
         assert!(local.check(epoch()).is_ok());
     }
 
@@ -997,6 +1034,23 @@ fn inbound_peer_climb_past_low_rate_start_counts_overlap_without_closing() {
         );
         assert_eq!(local.known_audio_overlaps(), 1);
         assert!(local.check(epoch()).is_ok());
+
+        // If a 0x70 peer keeps climbing past `next_control` and later sends a probe,
+        // `reply_to_probe` skips peer-used sequences instead of stalling.
+        if kind == 0x70 {
+            let passed = peer.seal(epoch(), 0, 0x70, &[8, 9, 10]).unwrap();
+            assert!(local.open(epoch(), &passed).unwrap().is_some());
+            let probe = peer.seal_probe_init(epoch(), 0).unwrap();
+            let opened_probe = local.open(epoch(), &probe).unwrap().unwrap();
+            let reply = local
+                .reply_to_probe(epoch(), 0, &opened_probe)
+                .unwrap()
+                .expect("probe reply skips past peer-used sequences");
+            assert_eq!(
+                peer.open(epoch(), &reply).unwrap().unwrap().sequence,
+                first_tx + 3
+            );
+        }
 
         // Without `set_allow_legacy_wrap(true)`, the same inbound overlap still closes.
         let mut strict_legacy = Live96::new([7; 32], 11, context(), epoch()).unwrap();

@@ -996,12 +996,18 @@ impl Live96 {
         }
         match opened.payload() {
             [8, 1, 18, 2, 8, 1] => {
-                // Leave the probe unanswered if a reply would consume an
-                // inbound nonce until 0x70 has wrapped under legacy wrap opt-in.
-                if !self.family_wrap_relaxation_active(0x70)
-                    && self.rx_seen_contains(0x70, self.next_control)
-                {
-                    return Ok(None);
+                // Avoid consuming an inbound peer nonce before 0x70 wraps: when
+                // legacy wrap is enabled, skip past peer-used sequences (like
+                // `seal_rudp`) so a peer climbing past `next_control` does not
+                // stall probe replies; otherwise omit the reply.
+                if !self.family_wrap_relaxation_active(0x70) {
+                    if self.legacy_wrap_tx_enabled() {
+                        if !self.advance_pre_wrap_control_slot() {
+                            return Ok(None);
+                        }
+                    } else if self.rx_seen_contains(0x70, self.next_control) {
+                        return Ok(None);
+                    }
                 }
                 Ok(Some(self.seal(
                     current,
@@ -1015,6 +1021,42 @@ impl Live96 {
             // Ignore them without inventing a response or stopping audio.
             _ => Ok(None),
         }
+    }
+
+    fn advance_pre_wrap_control_slot(&mut self) -> bool {
+        let mut candidate = self.next_control;
+        let mut crossed_wrap = false;
+        let mut crossed_full_cycle = false;
+        let bit = window::family_wrap_bit(0x70).unwrap_or(0);
+        let already_wrapped = (self.tx_wrapped_mask & bit) != 0;
+        for _ in 0..MAX_RUDP_SEQUENCE_SKIP {
+            if !self.rx_seen_contains(0x70, candidate) {
+                self.next_control = candidate;
+                if crossed_wrap {
+                    self.tx_wrapped_mask |= bit;
+                }
+                if crossed_full_cycle {
+                    self.tx_full_cycle_mask |= bit;
+                }
+                return true;
+            }
+            let seq16 = candidate & u32::from(u16::MAX);
+            if (already_wrapped || crossed_wrap) && seq16 >= u32::from(self.first_tx_control) {
+                crossed_full_cycle = true;
+            }
+            if seq16 == u32::from(u16::MAX) {
+                crossed_wrap = true;
+            }
+            candidate = (seq16 + 1) & u32::from(u16::MAX);
+        }
+        self.next_control = candidate;
+        if crossed_wrap {
+            self.tx_wrapped_mask |= bit;
+        }
+        if crossed_full_cycle {
+            self.tx_full_cycle_mask |= bit;
+        }
+        false
     }
     /// True when the peer already used `sequence` for `nonce_kind` (16-bit ledger only).
     fn rx_seen_contains(&self, nonce_kind: u8, sequence: u32) -> bool {

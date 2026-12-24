@@ -54,20 +54,30 @@ impl ModularResync {
 }
 
 fn step_resync_candidate(slot: &mut Option<ResyncCandidate>, seq16: u16, required: u8) -> bool {
-    let next_run = match *slot {
-        Some(cand) if (1..=MAX_RESYNC_STEP).contains(&seq16.wrapping_sub(cand.last_seq)) => {
-            cand.run.saturating_add(1)
+    if let Some(cand) = *slot {
+        let ahead = seq16.wrapping_sub(cand.last_seq);
+        if (1..=MAX_RESYNC_STEP).contains(&ahead) {
+            let next_run = cand.run.saturating_add(1);
+            if next_run >= required {
+                return true;
+            }
+            *slot = Some(ResyncCandidate {
+                last_seq: seq16,
+                run: next_run,
+            });
+            return false;
         }
-        _ => 1,
-    };
-    if next_run < required {
-        *slot = Some(ResyncCandidate {
-            last_seq: seq16,
-            run: next_run,
-        });
-        return false;
+        // Duplicate or slightly reordered packet behind `last_seq`: keep the
+        // active candidate intact without advancing `run`.
+        if cand.last_seq.wrapping_sub(seq16) <= MAX_RESYNC_STEP {
+            return false;
+        }
     }
-    true
+    *slot = Some(ResyncCandidate {
+        last_seq: seq16,
+        run: 1,
+    });
+    false
 }
 
 /// Result of attempting to admit a packet into the per-kind receive window.
