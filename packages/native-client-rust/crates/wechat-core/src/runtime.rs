@@ -1639,6 +1639,20 @@ impl Core {
         text: &str,
         options: SendOptions,
     ) -> Result<SendIntent> {
+        let sealed_target = options.has_sealed_target();
+        let sealed_reference =
+            options.quote.is_some() || options.mentions.is_some() || sealed_target;
+        let gate = self.gate(account)?;
+        let _guard = if sealed_reference {
+            Some(gate.lock().await)
+        } else {
+            None
+        };
+        if sealed_reference {
+            if let Some(prior) = self.replayed_send(account, key, destination, text, &options)? {
+                return Ok(prior);
+            }
+        }
         let SendOptions {
             share,
             quote,
@@ -1648,42 +1662,6 @@ impl Core {
             group_note,
             pat,
         } = options;
-        let sealed_target =
-            contact_card.is_some() || location.is_some() || group_note.is_some() || pat.is_some();
-        let sealed_reference = quote.is_some() || mentions.is_some() || sealed_target;
-        let gate = self.gate(account)?;
-        let _guard = if sealed_reference {
-            Some(gate.lock().await)
-        } else {
-            None
-        };
-        // A replay uses the sealed reference even if the profile row was later
-        // removed or changed. It must never create a second submission.
-        if sealed_reference {
-            if let Ok(prior) = self.store.send_by_key(account, key) {
-                let sealed = self.store.send_payload(account, &prior.id)?;
-                let old: SendPayload = serde_json::from_slice(&self.vault.open_record(
-                    account,
-                    "send-payload",
-                    &sealed,
-                )?)?;
-                if old.thread_id != destination
-                    || old.text != text
-                    || old.share.is_some()
-                    || old.quote.as_ref().map(|q| q.request()) != quote.as_ref()
-                    || old.mentions.as_ref().map(|m| &m.request) != mentions.as_ref()
-                    || old.contact_card.as_ref().map(|c| &c.request)
-                        != contact_card.as_ref().map(|c| &c.request)
-                    || old.location != location
-                    || old.group_note.as_ref().map(|n| &n.request)
-                        != group_note.as_ref().map(|n| &n.request)
-                    || old.pat.as_ref().map(|p| &p.request) != pat.as_ref().map(|p| &p.request)
-                {
-                    bail!(codes::IDEMPOTENCY_CONFLICT);
-                }
-                return Ok(prior);
-            }
-        }
         let state = self.account_state(account)?;
         if self.media_job_by_key(account, key).is_ok() {
             bail!(codes::IDEMPOTENCY_CONFLICT);

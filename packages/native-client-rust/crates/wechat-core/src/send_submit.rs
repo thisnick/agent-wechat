@@ -4,6 +4,54 @@
 //! the actual `SendPayload` type.
 use super::*;
 
+impl SendOptions {
+    /// Whether this sends something other than text whose content is sealed when it is queued.
+    pub(super) fn has_sealed_target(&self) -> bool {
+        self.contact_card.is_some()
+            || self.location.is_some()
+            || self.group_note.is_some()
+            || self.pat.is_some()
+    }
+}
+
+impl Core {
+    /// The send already queued under this key, or `None` when the key is new. The same key with
+    /// another request is refused.
+    ///
+    /// A replay uses the sealed reference even if the profile row was later removed or changed.
+    /// It must never create a second submission.
+    pub(super) fn replayed_send(
+        &self,
+        account: &str,
+        key: &str,
+        destination: &str,
+        text: &str,
+        options: &SendOptions,
+    ) -> Result<Option<SendIntent>> {
+        let Ok(prior) = self.store.send_by_key(account, key) else {
+            return Ok(None);
+        };
+        let sealed = self.store.send_payload(account, &prior.id)?;
+        let old: SendPayload =
+            serde_json::from_slice(&self.vault.open_record(account, "send-payload", &sealed)?)?;
+        if old.thread_id != destination
+            || old.text != text
+            || old.share.is_some()
+            || old.quote.as_ref().map(|q| q.request()) != options.quote.as_ref()
+            || old.mentions.as_ref().map(|m| &m.request) != options.mentions.as_ref()
+            || old.contact_card.as_ref().map(|c| &c.request)
+                != options.contact_card.as_ref().map(|c| &c.request)
+            || old.location != options.location
+            || old.group_note.as_ref().map(|n| &n.request)
+                != options.group_note.as_ref().map(|n| &n.request)
+            || old.pat.as_ref().map(|p| &p.request) != options.pat.as_ref().map(|p| &p.request)
+        {
+            bail!(codes::IDEMPOTENCY_CONFLICT);
+        }
+        Ok(Some(prior))
+    }
+}
+
 impl SendPayload {
     /// Whether this is text alone, which `perform_send` submits itself.
     pub(super) fn is_plain_text(&self) -> bool {
