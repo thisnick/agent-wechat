@@ -232,7 +232,7 @@ impl Core {
             bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
         }
         let staged = journal.save(position).stage(journal.rewrite)?;
-        let options = self.write_options(account, purpose)?;
+        let options = self.repair_options(account, purpose)?;
         wechat_profile::publish_mmkv_append(&path, &staged, &options)?;
         Ok(true)
     }

@@ -590,10 +590,7 @@ impl Core {
             }
             let _ = core.recover_metadata(&account.id)?;
             let _ = core.recover_saved_login(&account.id);
-            let _ = core.recover_outgoing_recall_projections(&account.id);
-            let _ = core.repair_group_mutations(&account.id);
-            let _ = core.repair_contact_mutations(&account.id);
-            let _ = core.repair_message_forwards(&account.id);
+            core.save_accepted_results(&account.id);
             let _ = core.refresh_incoming_groups(&account.id, false);
             let _ = core.refresh_big_xml(&account.id, false);
             let _ = core.settle_stale_streaming_voices(&account.id, core.now_unix());
@@ -1154,13 +1151,7 @@ impl Core {
                         logout_epoch.as_deref(),
                         Some(&op.id),
                     )?;
-                    let initialize = self.clone();
-                    let profile_account = account.clone();
-                    let profile_state = state.clone();
-                    let profile = blocking(move || {
-                        initialize.ensure_managed_profile(&profile_account, &profile_state)
-                    })
-                    .await?;
+                    let profile = self.profile_after_sign_in(&account, &state).await?;
                     self.progress(
                         &op,
                         "succeeded",
@@ -1369,13 +1360,7 @@ impl Core {
                         logout_epoch.as_deref(),
                         Some(&op.id),
                     )?;
-                    let initialize = self.clone();
-                    let profile_account = account.clone();
-                    let profile_state = state.clone();
-                    let profile = blocking(move || {
-                        initialize.ensure_managed_profile(&profile_account, &profile_state)
-                    })
-                    .await?;
+                    let profile = self.profile_after_sign_in(&account, &state).await?;
                     self.progress(
                         &op,
                         "succeeded",
@@ -2161,7 +2146,6 @@ impl Core {
             let origin = self.sync_batch_origin(account, &batch_id)?;
             // A notice is dropped when a file in its own batch names it.
             self.begin_upload_batch(account, &batch.commands, &state.own_username);
-            let mut complete = true;
             let mut blockers = Vec::new();
             let mut blocked_count = 0usize;
             for (index, command) in batch.commands.iter().enumerate() {
@@ -2180,7 +2164,8 @@ impl Core {
                 match outcome {
                     Ok(()) => projected += 1,
                     Err(error) => {
-                        complete = false;
+                        let error = held_batches::unless_signed_out(error)
+                            .inspect_err(|_| self.end_upload_batch(account))?;
                         unsupported += 1;
                         blocked_count += 1;
                         if blockers.len() < 50 {
@@ -2190,7 +2175,7 @@ impl Core {
                 }
             }
             self.end_upload_batch(account);
-            if complete {
+            if blocked_count == 0 {
                 self.store.finish_sync(account, &batch_id)?;
             } else {
                 self.store.block_sync(account, &batch_id)?;
@@ -4450,7 +4435,7 @@ pub(crate) mod tests {
             core.threads("one", &Default::default()).unwrap()["items"][0]["unreadCount"],
             0
         );
-        // Logout closes the network session, not ownership of the local history.
+        // After a logout the local history can be read but not written.
         core.logout_local("one").unwrap();
         assert!(core.account_state("one").is_err());
         assert_eq!(
@@ -4462,7 +4447,7 @@ pub(crate) mod tests {
             Some("synthetic_self")
         );
         let latest = core.threads("one", &Default::default()).unwrap();
-        let read = core
+        let refused = core
             .mark_through(
                 "one",
                 "peer",
@@ -4470,8 +4455,8 @@ pub(crate) mod tests {
                 latest["items"][0]["readStateVersion"].as_str().unwrap(),
             )
             .await
-            .unwrap();
-        assert_eq!(read["projection"]["removedUnreadRows"], 0);
+            .unwrap_err();
+        assert!(codes::SESSION_SUPERSEDED.is(&refused), "{refused:#}");
         store.clear_runtime("one", "account-state").unwrap();
         assert_eq!(
             core.profile_username("one").unwrap().as_deref(),

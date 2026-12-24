@@ -1767,8 +1767,10 @@ impl Core {
         self.complete_download(account, id, &asset)
     }
     /// Repair only bytes and receipts already owned by this account. This method
-    /// has no transport path and is safe to call after explicit logout. The
-    /// caller holds the account mutation guard for this bounded batch.
+    /// has no transport path. While the account is signed out its profile is not
+    /// written, so items that need that count as `blocked` until the next
+    /// sign-in. The caller holds the account mutation guard for this bounded
+    /// batch.
     pub fn repair_media_writeback(&self, account: &str, limit: usize) -> Result<serde_json::Value> {
         ensure!((1..=100).contains(&limit), codes::INVALID_LIMIT);
         let mut candidates = self.store.media_writeback_candidates(account, limit + 1)?;

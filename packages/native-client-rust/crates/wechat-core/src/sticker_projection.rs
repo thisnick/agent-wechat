@@ -151,6 +151,21 @@ mod tests {
             .unwrap();
         assert_eq!(core.saved_stickers("one").unwrap().revision, saved.revision);
     }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_list_refused_after_a_sign_out_is_saved_after_sign_in() {
+        let (_dir, core) = fixture();
+        let empty = core.saved_stickers("one").unwrap().revision;
+        stage(&core, "list", &empty, &["00000000000000000000000000000000"]);
+        core.logout_local("one").unwrap();
+        assert_eq!(core.recover_saved_sticker_projections("one").unwrap(), 0);
+        assert_eq!(core.saved_stickers("one").unwrap().revision, empty);
+        // A sign-in clears the marker, then finishes the refused saves.
+        core.store.clear_runtime("one", "logged-out").unwrap();
+        core.finish_refused_saves("one").await.unwrap();
+        assert_eq!(core.saved_stickers("one").unwrap().items.len(), 1);
+        // A list left pending would hold back the sync position.
+        assert_eq!(core.store.pending_sync_count("one").unwrap(), 0);
+    }
     #[test]
     fn individual_original_uses_official_cache_without_a_second_payload() {
         let (_dir, core) = fixture();

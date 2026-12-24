@@ -99,15 +99,37 @@ impl Core {
         };
         self.check_state_profile_with(account, &state, already)
     }
+    /// What a write to the account's profile needs. Refused once the account
+    /// signed out: the sign-out answers when no write is running, and the
+    /// profile may then go to another program. What WeChat already accepted
+    /// stays recorded and is saved after the next sign-in.
     pub(crate) fn write_options(
         &self,
         account: &str,
         intent: &str,
     ) -> Result<wechat_profile::WriteOptions> {
-        let encrypted = self
+        let binding = self
             .store
-            .runtime(account, "profile-write-binding")?
-            .context(codes::PROFILE_WRITES_NOT_ENABLED)?;
+            .runtime_while_signed_in(account, "profile-write-binding")?;
+        self.write_options_with(account, intent, binding)
+    }
+    /// [`Self::write_options`] also for a signed-out account. Only for the
+    /// recovery a user asks for, which finishes a half-written file.
+    pub(crate) fn repair_options(
+        &self,
+        account: &str,
+        intent: &str,
+    ) -> Result<wechat_profile::WriteOptions> {
+        let binding = self.store.runtime(account, "profile-write-binding")?;
+        self.write_options_with(account, intent, binding)
+    }
+    fn write_options_with(
+        &self,
+        account: &str,
+        intent: &str,
+        encrypted: Option<Vec<u8>>,
+    ) -> Result<wechat_profile::WriteOptions> {
+        let encrypted = encrypted.context(codes::PROFILE_WRITES_NOT_ENABLED)?;
         let binding: IdentityBinding = serde_json::from_slice(&self.vault.open_record(
             account,
             "profile-write-binding",
