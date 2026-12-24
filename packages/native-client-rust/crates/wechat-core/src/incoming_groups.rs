@@ -203,6 +203,7 @@ impl Core {
             .seal(account, "account-state", &serde_json::to_vec(&state)?)?;
         self.store
             .save_push_authorization(account, &sealed, &expected, epoch)?;
+        session_accepted(&raw)?;
         Ok(raw)
     }
     fn group_read_with_permit<F>(
