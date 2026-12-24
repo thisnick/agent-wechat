@@ -382,12 +382,13 @@ async fn a_failed_attempt_is_saved_and_can_be_repeated() {
 async fn a_note_without_speech_is_an_answer() {
     let (_dir, core, upstream, id) = fixture("peer", false);
     *upstream.text.lock().unwrap() = "";
-    for asked in 1..3 {
+    for _ in 0..2 {
         let transcript = core.transcribe_voice("one", &id).await.unwrap();
         assert_eq!(transcript.status, TranscriptStatus::Failed);
         assert_eq!(transcript.text, "");
         assert_eq!(saved(&core, &id), Some(SavedTranscript::Failed));
-        assert_eq!(upstream.seen.lock().unwrap().len(), asked);
+        // The second answer is remembered.
+        assert_eq!(upstream.seen.lock().unwrap().len(), 1);
     }
 }
 

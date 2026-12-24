@@ -22,6 +22,10 @@ const MAX_PIECES: u32 = 512;
 /// How long to wait for the text after the audio was sent, counting WeChat's
 /// replies. It answered within one poll for notes of up to a minute.
 const RESULT_WAIT: Duration = Duration::from_secs(60);
+/// Accounts and message IDs of notes without speech.
+pub(super) type SilentNotes = std::collections::HashSet<(String, String)>;
+/// The most notes without speech to remember.
+const MAX_SILENT_NOTES: usize = 4096;
 /// How soon a pause notices that the daemon is stopping.
 const STOP_CHECK: Duration = Duration::from_millis(250);
 
@@ -171,7 +175,7 @@ impl Core {
     /// The text of the voice note `message_id`: the one saved with the message,
     /// or else WeChat's transcription, which is then saved there. An attempt
     /// that fails is saved too, and can be repeated. A note without speech is
-    /// an answer with the status `failed`.
+    /// an answer with the status `failed`, and WeChat isn't asked about it again.
     pub async fn transcribe_voice(
         self: &Arc<Self>,
         account: &str,
@@ -189,16 +193,34 @@ impl Core {
         if let Some(saved @ SavedTranscript::Done(_)) = saved {
             return Ok(saved.into());
         }
+        let note = (account.to_owned(), message_id.to_owned());
+        if self.silent_notes()?.contains(&note) {
+            return Ok(SavedTranscript::Failed.into());
+        }
         let answer = self.new_transcript(account, message_id, format).await;
         self.save_transcript(account, message_id, &answer).await;
         let text = answer?;
         // It may have been recalled meanwhile.
         self.voice_message(account, message_id).await?;
         Ok(if text.is_empty() {
+            let mut silent = self.silent_notes()?;
+            if silent.len() >= MAX_SILENT_NOTES {
+                silent.clear();
+            }
+            silent.insert(note);
             SavedTranscript::Failed.into()
         } else {
             SavedTranscript::Done(text).into()
         })
+    }
+
+    /// The notes WeChat heard no speech in since the daemon started. The
+    /// profile keeps the same mark for them as for a failed attempt, so without
+    /// this every request would ask WeChat again.
+    fn silent_notes(&self) -> Result<std::sync::MutexGuard<'_, SilentNotes>> {
+        self.silent_notes
+            .lock()
+            .map_err(|_| anyhow::anyhow!("transcripts unavailable"))
     }
 
     /// The transcript saved with a voice note, and the format its audio has.
