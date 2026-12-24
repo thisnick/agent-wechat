@@ -106,10 +106,10 @@ pub(super) fn media_receipt(
         "{:x}.json",
         Sha256::digest(format!("{}\0{}\0{key}", r.base, r.account()?).as_bytes())
     ));
-    let target_field = if kind == "message_recall" {
-        "messageId"
-    } else {
-        "threadId"
+    let target_field = match kind {
+        "message_recall" => "messageId",
+        "message_recall_batch" => "messages",
+        _ => "threadId",
     };
     let mut value = json!({"schemaVersion":1,"endpoint":r.base.as_str(),"accountId":r.account()?,"kind":kind,"sourceSha256":hash,"idempotencyKey":key,"state":"prepared"});
     value[target_field] = json!(target);

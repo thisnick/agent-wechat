@@ -34,14 +34,24 @@ mod format;
 mod forward_handle;
 pub use forward_handle::ForwardAccount;
 mod forwarded;
+mod group_administration_types;
+pub use group_administration_types::{GroupAdministrators, GroupJoinApproval};
+mod group_administrators;
 mod group_handle;
 mod group_note_send;
 pub use group_note_send::GroupNoteSendRequest;
 mod group_notes;
+mod group_pin_notices;
+mod group_pin_summary;
+mod group_pin_types;
 pub use group_handle::{group_change_is_repeatable, GroupAccount};
+pub use group_pin_types::{GroupPin, GroupPinLimit, GroupPinList, GroupPinRequest};
 mod loop_counts;
 mod qr_image;
-pub use loop_counts::{ControlProjection, LoopGuard, LoopKind, LoopSnapshot, SyncWork};
+pub use loop_counts::{
+    ControlProjection, LoopGuard, LoopKind, LoopSnapshot, PositionSaveCounts, PositionSaveLabel,
+    SyncWork,
+};
 pub use qr_image::{qr_png, GroupQrImage};
 mod links;
 pub use links::{LinkCard, ShareSendRequest};
@@ -62,6 +72,11 @@ pub use message_summary::{
     RedPacketScene, RedPacketStatus, SplitBillInvolvement, TransferStatus,
 };
 mod mention_send;
+mod mini_programs;
+pub use mini_programs::{
+    MiniProgram, MiniProgramDomains, MiniProgramPackage, MiniProgramRelease, MiniProgramSubpackage,
+    MINI_PROGRAM_WHOLE_PACKAGE,
+};
 mod moments;
 mod moments_album;
 mod moments_comments;
@@ -114,8 +129,11 @@ pub use own_profile::{
 pub use wechat_media::PreparedMomentsCover;
 /// Maximum raw image upload size accepted for own avatar and Moments cover updates (10 MiB).
 pub use wechat_media::MAX_PROFILE_IMAGE_INPUT_BYTES;
+pub use wechat_protocol::validate_contact_description;
 mod pats;
+mod recall_window;
 pub use pats::PatSendRequest;
+pub use recall_window::{RecallExpired, RecallLimit};
 mod payments;
 mod peer_classification;
 #[cfg(test)]
@@ -133,7 +151,7 @@ pub use read_view::ReadTimings;
 mod contact_handle;
 mod long_link;
 mod readonly_summaries;
-pub use contact_handle::ContactAccount;
+pub use contact_handle::{ContactAccount, ContactRemarkImage};
 mod sticker_control;
 mod sticker_handle;
 mod sticker_metadata_cache;
@@ -163,6 +181,8 @@ pub(crate) async fn blocking<T: Send + 'static>(
         .await
         .context("account worker stopped")?
 }
+#[cfg(test)]
+mod test_network_guard;
 mod upload_notices;
 pub use media_types::*;
 mod runtime;

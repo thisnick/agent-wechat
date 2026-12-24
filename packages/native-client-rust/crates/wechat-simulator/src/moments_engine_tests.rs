@@ -394,6 +394,50 @@ fn a_post_must_name_this_account_and_a_contacts_post_cannot_be_deleted() {
 }
 
 #[test]
+fn own_posts_are_pinned_and_listed_first_in_the_album_reply() {
+    let scratch = wechat_platform::private_tempdir("simulator-moments-pins-").unwrap();
+    let engine = Engine::open(&scratch.path().join("remote.sqlite")).unwrap();
+    let session = login(&engine, "personal");
+    let first = published(&engine, &session, "client-1", "first").id;
+    let second = published(&engine, &session, "client-2", "second").id;
+    let theirs = publish(&engine, Some("sim_mei"), false);
+    let pin = |id: u64, pinned: bool| {
+        m::decode_pin(&rpc(&engine, &session, MomentsRpc::Pin { id, pinned })).unwrap();
+    };
+    let pinned = || {
+        let request = MomentsRpc::PinnedPosts {
+            username: "sim_personal".into(),
+        };
+        let page = m::decode_pinned(&rpc(&engine, &session, request)).unwrap();
+        assert_eq!((page.continue_id, page.next), (0, 0));
+        assert!(page.objects.iter().all(|post| post.is_top == 1));
+        page.objects.iter().map(|post| post.id).collect::<Vec<_>>()
+    };
+    assert!(pinned().is_empty());
+    for id in [first, second, second] {
+        pin(id, true);
+    }
+    assert_eq!(pinned(), [second, first]);
+    let request = MomentsRpc::Album {
+        username: "sim_personal".into(),
+        max_id: 0,
+    };
+    let own = m::decode_user_page_pinned(&rpc(&engine, &session, request)).unwrap();
+    assert_eq!((own.objects.len(), own.next), (2, 0));
+    pin(second, false);
+    assert_eq!(pinned(), [first]);
+    let request = Request::Moments {
+        session: session.clone(),
+        request: MomentsRpc::Pin {
+            id: theirs,
+            pinned: true,
+        },
+    };
+    let error = engine.request(request).unwrap_err();
+    assert_eq!(error.to_string(), "invalid_moment_pin");
+}
+
+#[test]
 fn rich_seeded_posts_and_synthetic_media_round_trip() {
     let scratch = wechat_platform::private_tempdir("simulator-moments-rich-").unwrap();
     let engine = Engine::open(&scratch.path().join("remote.sqlite")).unwrap();

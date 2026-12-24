@@ -4,7 +4,7 @@
 //! `__batch:{job}:{index}`, one at a time: an item starts only after the previous item's job has
 //! ended, as the official client waits for each upload's reply. A failed item does not stop the
 //! batch. Items of a set all carry the batch's [`MediaGroup`] in their sealed plan, each with its
-//! own expiry 14 days after its job is created.
+//! own expiry 14 days after its message time.
 //!
 //! The batch job never talks to WeChat itself, so it runs outside the account's one-at-a-time
 //! media slot that its items need. It resumes after a restart: an item whose job exists is waited
@@ -22,7 +22,7 @@ use wechat_protocol::media_send::{MediaGroup, MediaQuote};
 const ITEMS: std::ops::RangeInclusive<usize> = 2..=99;
 /// The official client marks every item of a set to expire 14 days after it is sent, its default
 /// for both images and videos.
-const SET_EXPIRY_SECONDS: u32 = 14 * 86_400;
+pub(super) const SET_EXPIRY_SECONDS: u32 = 14 * 86_400;
 /// How long an ending batch waits in all for the messages of its accepted items to reach the
 /// profile, as a forward waits for its media. The last item's message usually arrives just after
 /// its job ends.
@@ -66,7 +66,7 @@ enum BatchRun {
 /// The media job states a batch reads from its items' jobs or ends in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum JobState {
+pub(super) enum JobState {
     Queued,
     Running,
     Available,
@@ -80,9 +80,24 @@ enum JobState {
 }
 
 impl JobState {
-    /// A job's state, or `None` for one this batch does not know.
-    fn of(state: &str) -> Option<Self> {
+    /// A job's state, or `None` for one this crate does not recognize.
+    pub(super) fn of(state: &str) -> Option<Self> {
         serde_json::from_value(serde_json::Value::String(state.into())).ok()
+    }
+
+    /// Whether a job in this state has ended (`queued` and `running` are active).
+    pub(super) fn is_settled(self) -> bool {
+        match self {
+            Self::Queued | Self::Running => false,
+            Self::Available
+            | Self::Accepted
+            | Self::Partial
+            | Self::NeedsReview
+            | Self::Cancelled
+            | Self::Expired
+            | Self::Unsupported
+            | Self::Failed => true,
+        }
     }
 
     fn name(self) -> Result<String> {
@@ -176,15 +191,25 @@ fn record_progress(
     Ok(())
 }
 
+struct CheckedMediaBatchSend {
+    request: MediaBatchSendRequest,
+    as_set: bool,
+    item_bytes: Vec<u64>,
+    hash: String,
+}
+
+enum PreparedMediaBatchSend {
+    Replay(MediaJob),
+    Ready(CheckedMediaBatchSend),
+}
+
 impl Core {
-    /// Queue a batch of images and videos. Every item and upload is checked first, so a batch
-    /// with an invalid item sends nothing.
-    pub fn send_media_batch(
-        self: &Arc<Self>,
+    fn prepare_media_batch_send(
+        &self,
         account: &str,
         key: &str,
         request: MediaBatchSendRequest,
-    ) -> Result<MediaJob> {
+    ) -> Result<PreparedMediaBatchSend> {
         let count = request.items.len();
         ensure!(
             ITEMS.contains(&count)
@@ -217,13 +242,31 @@ impl Core {
         let hash = digest(&serde_json::to_vec(&normalized)?);
         let job_key = format!("send:{key}");
         if let Some(row) = self.store.find_media_job(account, &job_key, &hash)? {
-            return Ok(public_job(account, &row));
+            return Ok(PreparedMediaBatchSend::Replay(public_job(account, &row)));
         }
-        let media_quote = request
-            .quote
-            .as_ref()
-            .map(|reference| self.resolve_media_quote(account, &request.thread_id, reference, true))
-            .transpose()?;
+        Ok(PreparedMediaBatchSend::Ready(CheckedMediaBatchSend {
+            request,
+            as_set,
+            item_bytes,
+            hash,
+        }))
+    }
+
+    fn commit_media_batch_send(
+        self: &Arc<Self>,
+        account: &str,
+        key: &str,
+        checked: CheckedMediaBatchSend,
+        media_quote: Option<MediaQuote>,
+    ) -> Result<MediaJob> {
+        let CheckedMediaBatchSend {
+            request,
+            as_set,
+            item_bytes,
+            hash,
+        } = checked;
+        let count = request.items.len();
+        let job_key = format!("send:{key}");
         let media_group = if as_set {
             Some(MediaGroup::new(uuid::Uuid::new_v4(), count as u32)?)
         } else {
@@ -285,6 +328,57 @@ impl Core {
             self.spawn_media_worker(account, &row.id);
         }
         Ok(public_job(account, &row))
+    }
+
+    /// Queue a batch of images and videos. Every item and upload is checked first, so a batch
+    /// with an invalid item sends nothing. An identical idempotency key replays before touching
+    /// the profile; new quoted batches resolve their reference on a read view.
+    pub async fn send_media_batch(
+        self: &Arc<Self>,
+        account: &str,
+        key: &str,
+        request: MediaBatchSendRequest,
+    ) -> Result<MediaJob> {
+        if request.quote.is_none() {
+            let (core, owned_account, owned_key) =
+                (self.clone(), account.to_owned(), key.to_owned());
+            return blocking(move || {
+                match core.prepare_media_batch_send(&owned_account, &owned_key, request)? {
+                    PreparedMediaBatchSend::Replay(job) => Ok(job),
+                    PreparedMediaBatchSend::Ready(checked) => {
+                        core.commit_media_batch_send(&owned_account, &owned_key, checked, None)
+                    }
+                }
+            })
+            .await;
+        }
+        let (core, owned_account, owned_key) = (self.clone(), account.to_owned(), key.to_owned());
+        let checked = match blocking(move || {
+            core.prepare_media_batch_send(&owned_account, &owned_key, request)
+        })
+        .await?
+        {
+            PreparedMediaBatchSend::Replay(job) => return Ok(job),
+            PreparedMediaBatchSend::Ready(checked) => checked,
+        };
+        let reference = checked
+            .request
+            .quote
+            .clone()
+            .context(codes::INVALID_QUOTE_REFERENCE)?;
+        let owned_account = account.to_owned();
+        let thread_id = checked.request.thread_id.clone();
+        let media_quote = self
+            .read(account, move |view| {
+                view.resolve_media_quote(&owned_account, &thread_id, &reference, true)
+            })
+            .await?;
+        let (core, owned_account, owned_key) = (self.clone(), account.to_owned(), key.to_owned());
+        blocking(move || {
+            core.admit_send_key(&owned_account, &owned_key)?;
+            core.commit_media_batch_send(&owned_account, &owned_key, checked, Some(media_quote))
+        })
+        .await
     }
 
     /// Whether the account is logged out or has logged out since this batch was queued.
@@ -432,7 +526,12 @@ impl Core {
             let started =
                 blocking(move || core.start_batch_item(&owned, &job, &batch, index)).await;
             let job = match started {
-                Ok(job) => job,
+                Ok(job) => {
+                    #[cfg(test)]
+                    self.media_projection_hooks
+                        .mark_batch_item_started(id, index);
+                    job
+                }
                 Err(error) => {
                     if self.is_batch_logout_fenced(account, plan).await? {
                         return self
@@ -571,7 +670,7 @@ impl Core {
 
     /// The send job of item `index`: the existing one, queued again when it failed or was
     /// cancelled and can be retried, or a new one. A new item of a set expires 14 days after its
-    /// job is created, the time its message carries; a retried job keeps both.
+    /// job is created, the time its message carries. Both are renewed when the send starts.
     fn start_batch_item(
         self: &Arc<Self>,
         account: &str,

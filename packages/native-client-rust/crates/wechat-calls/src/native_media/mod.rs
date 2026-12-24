@@ -117,6 +117,11 @@ pub trait DirectMediaHost {
     fn prefer_live98_tx(&self) -> bool {
         false
     }
+    /// Whether outbound `Live96` (`0x96`) sequence counters may wrap modulo
+    /// 65,536 under `LegacyRelayAudio` for long calls. Defaults to `false`.
+    fn allow_legacy_wrap(&self) -> bool {
+        false
+    }
     /// Maximum P2S incoming picture size format (`P2S_MAX_SIZE_FORMAT_*`) the attached client
     /// can accept, defaulting to `P2S_MAX_SIZE_FORMAT_1080`.
     fn max_receive_video_size_format(&self) -> u32 {

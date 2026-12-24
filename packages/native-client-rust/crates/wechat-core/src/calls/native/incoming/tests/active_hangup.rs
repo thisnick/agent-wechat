@@ -22,11 +22,10 @@ pub(super) fn check_exit(f: &Fixture, call_id: &str, success: bool) -> Result<()
     assert_eq!(exits[0][2], u64::from(!success), "Exit.talk_fail");
     let records = f.core.store.call_action_records("one", call_id)?;
     assert!(records.iter().all(|record| {
-        record.encrypted_request.is_some()
-            && ((record.outcome == "received" && record.encrypted_reply.is_some())
-                || (record.route == 9262
-                    && record.outcome == "not_submitted"
-                    && record.encrypted_reply.is_none()))
+        record.route != 9262
+            && record.encrypted_request.is_some()
+            && record.outcome == "received"
+            && record.encrypted_reply.is_some()
     }));
     Ok(())
 }
@@ -58,7 +57,7 @@ async fn answer_and_attach(
             },
         )
         .await?;
-    let (token, call) = tokio::time::timeout(Duration::from_secs(5), async {
+    let (token, call) = tokio::time::timeout(Duration::from_secs(30), async {
         let (mut token, mut connected) = (None, None);
         loop {
             match client
@@ -80,6 +79,8 @@ async fn answer_and_attach(
                     *h.owner_state.lock().unwrap() = Some(call.state);
                     if call.state == CallState::Connected {
                         connected = Some(call);
+                    } else if matches!(call.state, CallState::Ended | CallState::Uncertain) {
+                        bail!("Synthetic call ended before connecting: {:?}", call.state);
                     }
                 }
                 _ => {}
@@ -117,16 +118,56 @@ enum ActiveEnd {
     DisconnectAtDurationLimit,
 }
 
+fn spawn_tone_feeder(
+    feed_service: Arc<crate::calls::service::CallService>,
+    media_id: String,
+    audio_format: CallAudioFormat,
+    format: AudioFormat,
+    send_id: u32,
+    send_generation: u32,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut tone = tone(format, OWNER_HZ).unwrap();
+        for n in 0..80u64 {
+            let raw = frame::encode_pcm(
+                MediaHeader {
+                    track_id: send_id,
+                    generation: send_generation,
+                    sequence: n,
+                    timestamp_micros: n * u64::from(audio_format.frame_ms) * 1000,
+                },
+                format,
+                &tone.next_frame().unwrap(),
+            )
+            .unwrap();
+            if feed_service.media_frame(&media_id, &raw).await.is_err() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+}
+
 async fn run_active_stream_end(end: ActiveEnd) -> Result<()> {
-    let max_duration = match end {
-        ActiveEnd::DurationLimit => Some(Duration::from_millis(750)),
-        ActiveEnd::DisconnectAtDurationLimit => Some(Duration::from_millis(1200)),
-        ActiveEnd::LocalHangup | ActiveEnd::RemoteHangup => None,
-    };
-    let h = Harness::with_scenario_and_duration(1, PeerScenario::default(), max_duration, None)?;
+    let gated_duration = matches!(
+        end,
+        ActiveEnd::DurationLimit | ActiveEnd::DisconnectAtDurationLimit
+    );
+    let max_duration = gated_duration.then_some(Duration::from_millis(250));
+    let mut h =
+        Harness::with_scenario_and_duration(1, PeerScenario::default(), max_duration, None)?;
+    if gated_duration {
+        // Park the first joined LiveSync after start_media() so setup and live
+        // audio streaming cannot race max_duration under CPU load.
+        h.fixture
+            .host
+            .hold_joined_poll
+            .store(true, Ordering::Release);
+    }
     let test = async {
         let f = &h.fixture;
         let service = f.core.call_service("one").unwrap();
+        let joined_poll_entered = f.host.post_join_gate.entered.notified();
         let (mut client, offer, call, mut media, send_id, send_generation) =
             answer_and_attach(&h).await?;
         let audio_format = CallAudioFormat::default();
@@ -150,28 +191,14 @@ async fn run_active_stream_end(end: ActiveEnd) -> Result<()> {
             key_generation: 1,
         };
         h.peer.start.send((format, epoch))?;
-        let media_id = media.id.clone();
-        let feed_service = service.clone();
-        let feeder = tokio::spawn(async move {
-            let mut tone = tone(format, OWNER_HZ).unwrap();
-            for n in 0..80u64 {
-                let raw = frame::encode_pcm(
-                    MediaHeader {
-                        track_id: send_id,
-                        generation: send_generation,
-                        sequence: n,
-                        timestamp_micros: n * u64::from(audio_format.frame_ms) * 1000,
-                    },
-                    format,
-                    &tone.next_frame().unwrap(),
-                )
-                .unwrap();
-                if feed_service.media_frame(&media_id, &raw).await.is_err() {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        });
+        let mut feeder = Some(spawn_tone_feeder(
+            service.clone(),
+            media.id.clone(),
+            audio_format,
+            format,
+            send_id,
+            send_generation,
+        ));
         // Wait for live peer audio frames, then end mid-stream while both sides keep sending.
         for _ in 0..4 {
             media
@@ -200,25 +227,38 @@ async fn run_active_stream_end(end: ActiveEnd) -> Result<()> {
                     CallCommandStatus::Accepted
                 );
             }
-            ActiveEnd::DurationLimit => {}
-            ActiveEnd::DisconnectAtDurationLimit => {
-                // Stop the media feeder before closing the owner receiver so
-                // media_frame() does not run maintenance() and set worker.stop
-                // before the actor reaches exit(true).
-                feeder.abort();
-                f.host.hold_joined_poll.store(true, Ordering::Release);
-                tokio::time::timeout(
-                    Duration::from_secs(5),
-                    f.host.post_join_gate.entered.notified(),
-                )
-                .await
-                .context("Joined LiveSync did not park")?;
-                let wait_until = Instant::now() + Duration::from_secs(5);
+            ActiveEnd::DurationLimit => {
+                tokio::time::timeout(Duration::from_secs(30), joined_poll_entered)
+                    .await
+                    .context("Joined LiveSync did not park")?;
                 while !worker.duration_limit_due() {
-                    ensure!(
-                        Instant::now() < wait_until,
-                        "duration deadline did not fire"
-                    );
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                ensure!(!worker.stop.load(Ordering::Acquire));
+                ensure!(!worker.media_stop.load(Ordering::Acquire));
+                f.host.post_join_gate.release();
+            }
+            ActiveEnd::DisconnectAtDurationLimit => {
+                // Stop and join both TX feeder and peer RX, and drain already-sent
+                // peer frames before closing the owner receiver so neither
+                // media_frame() nor deliver_pcm() runs maintenance() or errors
+                // before the actor reaches exit(true).
+                if let Some(handle) = feeder.take() {
+                    handle.abort();
+                    let _ = handle.await;
+                }
+                let peer_sent = h.peer.stop_and_join() as u64;
+                tokio::time::timeout(Duration::from_secs(30), async {
+                    while worker.metrics.rx_delivered_frames.load(Ordering::Acquire) < peer_sent {
+                        tokio::time::sleep(Duration::from_millis(2)).await;
+                    }
+                })
+                .await
+                .context("In-flight peer frames did not drain before disconnect")?;
+                tokio::time::timeout(Duration::from_secs(30), joined_poll_entered)
+                    .await
+                    .context("Joined LiveSync did not park")?;
+                while !worker.duration_limit_due() {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
                 ensure!(!worker.stop.load(Ordering::Acquire));
@@ -227,15 +267,17 @@ async fn run_active_stream_end(end: ActiveEnd) -> Result<()> {
                 f.host.post_join_gate.release();
                 // Wait for the actor to finish exit(true) before f.finished()
                 // calls snapshot() -> maintenance() and sets worker.stop.
-                let outcome = tokio::time::timeout(Duration::from_secs(5), worker.wait())
+                let outcome = tokio::time::timeout(Duration::from_secs(30), worker.wait())
                     .await
                     .context("Incoming actor did not exit at duration limit")??;
                 ensure!(matches!(outcome, BackendOutcome::Ended));
             }
         }
         f.finished().await;
-        feeder.abort();
-        let _ = feeder.await;
+        if let Some(handle) = feeder.take() {
+            handle.abort();
+            let _ = handle.await;
+        }
         let expect_success = !matches!(end, ActiveEnd::DisconnectAtDurationLimit);
         check_exit(f, &offer.call_id, expect_success)?;
         assert!(
@@ -247,7 +289,7 @@ async fn run_active_stream_end(end: ActiveEnd) -> Result<()> {
         );
         Ok::<_, anyhow::Error>(())
     };
-    let outcome = tokio::time::timeout(Duration::from_secs(8), test).await;
+    let outcome = tokio::time::timeout(Duration::from_secs(45), test).await;
     if !matches!(&outcome, Ok(Ok(()))) {
         h.diagnose();
     }
@@ -277,11 +319,19 @@ async fn duration_limit_after_media_failure_still_reports_talk_fail() -> Result<
     let h = Harness::with_scenario_and_duration(
         1,
         PeerScenario::default(),
-        Some(Duration::from_secs(2)),
-        Some(Duration::from_millis(80)),
+        Some(Duration::from_millis(250)),
+        Some(Duration::from_secs(1)),
     )?;
+    // Park the first joined LiveSync after start_media() so neither setup nor
+    // peer_idle_timeout can race max_duration; release only once both media
+    // failure and the duration limit are reached.
+    h.fixture
+        .host
+        .hold_joined_poll
+        .store(true, Ordering::Release);
     let test = async {
         let f = &h.fixture;
+        let joined_poll_entered = f.host.post_join_gate.entered.notified();
         let (_client, offer, _call, mut media, _send_id, _send_generation) =
             answer_and_attach(&h).await?;
         let audio_format = CallAudioFormat::default();
@@ -312,8 +362,17 @@ async fn duration_limit_after_media_failure_still_reports_talk_fail() -> Result<
                 .await
                 .context("Audio stream ended before peer stop")?;
         }
-        // Stop the synthetic peer so the media loop hits peer_idle_timeout before max_duration.
+        tokio::time::timeout(Duration::from_secs(30), joined_poll_entered)
+            .await
+            .context("Joined LiveSync did not park")?;
+        // Stop the synthetic peer so the media loop hits peer_idle_timeout, and
+        // wait until both media_stop and duration_limit_due are true before
+        // releasing the parked LiveSync.
         h.peer.stop.store(true, Ordering::Release);
+        while !worker.media_stop.load(Ordering::Acquire) || !worker.duration_limit_due() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        f.host.post_join_gate.release();
         f.finished().await;
         check_exit(f, &offer.call_id, false)?;
         assert!(
@@ -325,7 +384,7 @@ async fn duration_limit_after_media_failure_still_reports_talk_fail() -> Result<
         );
         Ok::<_, anyhow::Error>(())
     };
-    let outcome = tokio::time::timeout(Duration::from_secs(8), test).await;
+    let outcome = tokio::time::timeout(Duration::from_secs(45), test).await;
     if !matches!(&outcome, Ok(Ok(()))) {
         h.diagnose();
     }

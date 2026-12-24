@@ -6,13 +6,13 @@ import type {
   PatSendRequest,
   ShareSendRequest,
 } from "./native.generated.js";
-import { NativeGroupMethods } from "./native-groups.ts";
+import { NativeRecallMethods } from "./native-recalls.ts";
 import { id } from "./native-transport.ts";
 
 type CardSendRequest = ShareSendRequest | ContactCardSendRequest | LocationSendRequest | GroupNoteSendRequest | PatSendRequest;
 
 /** Sends whose whole request is one JSON body: cards, locations, Group Notes and pats. */
-export class NativeCardSendMethods extends NativeGroupMethods {
+export class NativeCardSendMethods extends NativeRecallMethods {
   private sendCard(accountId: string, input: CardSendRequest, key: string, signal?: AbortSignal): Promise<NativeSendIntent> {
     if (!key || key.length > 200 || /[\u0000-\u001f\u007f]/.test(key)) throw new Error("An idempotency key is required");
     return this.request(`v1/accounts/${id(accountId)}/sends`, {

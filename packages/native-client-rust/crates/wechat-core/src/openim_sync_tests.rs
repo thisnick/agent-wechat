@@ -50,16 +50,22 @@ fn ok() -> Vec<u8> {
 struct WeCom {
     replies: StdMutex<VecDeque<(u16, Vec<u8>)>>,
     sent: StdMutex<Vec<(u16, Vec<u8>)>>,
+    /// Sign this account out while the next request is on its way.
+    sign_out: StdMutex<Option<Arc<Core>>>,
 }
 impl WeCom {
     fn answer(replies: Vec<(u16, Vec<u8>)>) -> Arc<Self> {
         Arc::new(Self {
             replies: StdMutex::new(replies.into()),
             sent: StdMutex::default(),
+            sign_out: StdMutex::default(),
         })
     }
     fn next(&self, cgi: u16, body: Vec<u8>) -> Result<Vec<u8>> {
         self.sent.lock().unwrap().push((cgi, body));
+        if let Some(core) = self.sign_out.lock().unwrap().take() {
+            core.logout_local("one")?;
+        }
         let (expected, reply) = self
             .replies
             .lock()
@@ -321,7 +327,8 @@ fn a_staged_page_left_by_a_stop_is_applied_before_its_buffer_is_published() {
     assert_eq!(store.pending_openim_sync_count("one").unwrap(), 1);
     // The next pass, as after a restart: apply, then publish.
     core.project_contact_pending("one").unwrap();
-    core.publish_openim_checkpoint("one", &fence).unwrap();
+    core.publish_openim_checkpoint("one", contact_sync::ContactCheckpointGuard::Push(&fence))
+        .unwrap();
     assert_eq!(saved(&core).unwrap().local_type, 5);
     assert_eq!(core.profile_openim_buffer("one").unwrap(), b"b9");
 }
@@ -445,7 +452,8 @@ fn a_waiting_contact_journal_defers_the_wecom_publication() {
     store
         .put_runtime("one", "contact-cursor-publication", b"waiting")
         .unwrap();
-    core.publish_openim_checkpoint("one", &fence).unwrap();
+    core.publish_openim_checkpoint("one", contact_sync::ContactCheckpointGuard::Push(&fence))
+        .unwrap();
     assert!(core.profile_openim_buffer("one").unwrap().is_empty());
     assert!(store
         .runtime("one", "openim-cursor-publication")
@@ -454,7 +462,8 @@ fn a_waiting_contact_journal_defers_the_wecom_publication() {
     store
         .clear_runtime("one", "contact-cursor-publication")
         .unwrap();
-    core.publish_openim_checkpoint("one", &fence).unwrap();
+    core.publish_openim_checkpoint("one", contact_sync::ContactCheckpointGuard::Push(&fence))
+        .unwrap();
     assert_eq!(core.profile_openim_buffer("one").unwrap(), b"b7");
 }
 
@@ -546,4 +555,158 @@ async fn a_failed_notified_contact_drain_is_recorded_and_the_push_session_goes_o
         .unwrap()
         .iter()
         .any(|e| e.kind == "contacts.sync"));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_contact_sync_at_sign_in_goes_on_when_its_position_cannot_be_saved() {
+    // The save fails before or after it was journaled, here or by a version
+    // that didn't record the received position. The next sync or recovery then
+    // saves both positions.
+    for (journal, recover) in [
+        (None, false),
+        (None, true),
+        (Some(("contact", "current")), false),
+        (Some(("contact", "older version")), true),
+        (Some(("openim", "current")), true),
+        (Some(("openim", "older version")), false),
+    ] {
+        contact_sync_with_a_failing_save(journal, recover).await;
+    }
+}
+
+async fn contact_sync_with_a_failing_save(journal: Option<(&str, &str)>, recover: bool) {
+    let position = |value: u64| {
+        let entry = p::message(&[p::uint(1, 11), p::uint(2, value)]).unwrap();
+        p::bytes(1, &entry)
+    };
+    let contacts =
+        |value| p::message(&[ok(), p::uint(2, 0), p::bytes(3, &position(value))]).unwrap();
+    let wecom = |buffer: &[u8]| p::message(&[ok(), p::uint(2, 0), p::bytes(3, buffer)]).unwrap();
+    let upstream = WeCom::answer(vec![
+        (8674, contacts(1)),
+        (15031, wecom(b"b1")),
+        (8674, contacts(2)),
+        (15031, wecom(b"b2")),
+        (8674, contacts(3)),
+    ]);
+    let (_dir, store, core, fence) = fixture(upstream.clone());
+    set_sync_key(&core, &key(&[(1, 5)]));
+    let login = || core.drain_contact_sync("one", &fence, ContactSyncScene::Login, 0);
+    let wecom_login = || {
+        let trigger = OpenImTrigger::Login;
+        core.drain_openim_contact_sync("one", &fence, ContactSyncScene::Login, 0, trigger)
+    };
+    login().await.unwrap();
+    wecom_login().await.unwrap();
+    assert_eq!(core.profile_contact_cursor("one").unwrap(), position(1));
+    let (_, identity, store_path) = core.contact_store("one").unwrap();
+    let path = store_path.with_extension("crc");
+    let healthy = std::fs::read(&path).unwrap();
+    if let Some((stream, version)) = journal {
+        let cursor = match stream {
+            "contact" => position(9),
+            _ => b"b9".to_vec(),
+        };
+        let put = |key: &str, plain: &[u8]| {
+            let sealed = core.vault.seal("one", key, plain).unwrap();
+            store.put_runtime("one", key, &sealed).unwrap();
+            sealed
+        };
+        let received = put(&format!("{stream}-received-cursor"), &cursor);
+        let journal = contact_sync::Publication {
+            username: identity.username.clone(),
+            data: std::fs::read(&store_path).unwrap(),
+            metadata: healthy.clone(),
+            cursor,
+            received: match version {
+                "current" => received,
+                _ => Vec::new(),
+            },
+            rewrite: false,
+        };
+        let plain = serde_json::to_vec(&journal).unwrap();
+        put(&format!("{stream}-cursor-publication"), &plain);
+    }
+    // Damage the store both positions are kept in: every save is refused.
+    let mut damaged = healthy.clone();
+    damaged[0] ^= 1;
+    std::fs::write(&path, &damaged).unwrap();
+    store.clear_runtime("one", "contact-sync-ready").unwrap();
+    login().await.unwrap();
+    let ready = store.runtime("one", "contact-sync-ready").unwrap();
+    assert!(ready.is_some(), "the contact sync didn't finish");
+    wecom_login().await.unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), damaged);
+    let failed = crate::SyncWork::ProfileCheckpointFailed;
+    // A waiting WeCom save holds the contact save back, so only it fails.
+    let wecom_waits = journal.is_some_and(|(stream, _)| stream == "openim");
+    assert!(core.sync_counts()[&failed] >= if wecom_waits { 1 } else { 2 });
+    // Nothing is lost: once the store can be written, both newest positions
+    // are saved.
+    std::fs::write(&path, &healthy).unwrap();
+    if recover {
+        core.recover_projection("one").unwrap();
+    } else {
+        let guard = contact_sync::ContactCheckpointGuard::Push(&fence);
+        if wecom_waits {
+            core.publish_openim_checkpoint("one", guard).unwrap();
+        }
+        core.publish_contact_checkpoint("one", &fence).unwrap();
+        core.publish_openim_checkpoint("one", guard).unwrap();
+    }
+    assert_eq!(core.profile_contact_cursor("one").unwrap(), position(2));
+    assert_eq!(core.profile_openim_buffer("one").unwrap(), b"b2");
+    assert!(!store.pending_cursor_projection("one").unwrap());
+    login().await.unwrap();
+    assert_eq!(core.profile_contact_cursor("one").unwrap(), position(3));
+    assert!(upstream.replies.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_contact_sync_stops_when_its_session_ended_during_a_failed_save() {
+    let (_dir, _store, core, fence) = fixture(WeCom::answer(vec![]));
+    let failed = Err(anyhow::anyhow!("synthetic"));
+    core.logout_local("one").unwrap();
+    let ended = core
+        .contact_position_saved("one", &fence, failed)
+        .unwrap_err();
+    // The WeCom drain, whose other failures don't end the push session, stops
+    // it too.
+    assert!(core.openim_outcome("one", Err(ended)).is_err());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_contact_sync_stops_when_the_profile_belongs_to_another_account() {
+    let (_dir, _store, core, fence) = fixture(WeCom::answer(vec![]));
+    let saved = |error: anyhow::Error| core.contact_position_saved("one", &fence, Err(error));
+    let mismatch = codes::CONTACT_PUBLICATION_IDENTITY_OR_GENERATION_MISMATCH;
+    assert!(saved(anyhow::anyhow!(mismatch)).is_err());
+    assert!(saved(wechat_profile::ProfileError::AccountMismatch.into()).is_err());
+    assert!(saved(anyhow::anyhow!("synthetic")).is_ok());
+}
+
+#[test]
+fn a_group_lookup_answered_after_a_sign_out_saves_nothing() {
+    for signs_out in [false, true] {
+        // Written by hand: {1: {1: 0}, 2: {1: "g@im.chatroom", 9: 2}}.
+        let reply = unhex("0a02080012110a0d6740696d2e63686174726f6f6d4802");
+        let upstream = WeCom::answer(vec![(407, reply)]);
+        let (_dir, _store, core, _fence) = fixture(upstream.clone());
+        let refresh = SyncCommand {
+            id: 404,
+            payload: p::bytes(1, b"g@im.chatroom"),
+        };
+        core.apply_openim_command("one", &refresh, "openim-g:0", "live")
+            .unwrap();
+        if signs_out {
+            *upstream.sign_out.lock().unwrap() = Some(core.clone());
+        }
+        let ran = core.refresh_contact_remarks("one", true, None);
+        assert_eq!(upstream.sent.lock().unwrap().len(), 1, "it was asked");
+        let saved = core
+            .profile_reader_owned("one")
+            .unwrap()
+            .contact("g@im.chatroom");
+        assert_eq!(saved.is_ok(), !signs_out, "{ran:?}");
+    }
 }

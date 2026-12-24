@@ -1118,3 +1118,240 @@ fn sealed_group_receipt_uses_base64_while_pending_stays_4_4_0_compatible() {
     let from_legacy: Refresh = serde_json::from_value(pending_json).unwrap();
     assert_eq!(from_legacy.contact_raw, job.contact_raw);
 }
+
+/// A versioned member reply for a group of the account and "peer". `row` is
+/// peer's changed row, with these flags, and `administrators` the list WeChat
+/// sends when it replaces the saved one.
+fn administrators_after(core: &Core, version: u64, row: Option<u64>, list: &[&str]) -> Value {
+    administrators_with(core, version, &["synthetic_self", "peer"], row, list)
+}
+
+fn administrators_with(
+    core: &Core,
+    version: u64,
+    members: &[&str],
+    row: Option<u64>,
+    list: &[&str],
+) -> Value {
+    let row = row.map(|flags| p::message(&[p::bytes(1, b"peer"), p::uint(6, flags)]).unwrap());
+    let rows: Vec<_> = std::iter::once(p::uint(1, u64::from(row.is_some())))
+        .chain(row.iter().map(|row| p::bytes(2, row)))
+        .collect();
+    let mut reply = vec![
+        p::bytes(1, &p::uint(1, 0)),
+        p::uint(3, version),
+        p::bytes(4, &p::message(&rows).unwrap()),
+        p::bytes(5, b"synthetic_self"),
+        p::uint(6, members.len() as u64),
+    ];
+    let ids = |field, ids: &[&str]| -> Vec<_> {
+        ids.iter()
+            .map(|id| p::bytes(field, &p::bytes(1, id.as_bytes())))
+            .collect()
+    };
+    reply.extend(ids(7, members));
+    if !list.is_empty() {
+        reply.push(p::uint(8, 1));
+        reply.extend(ids(9, list));
+    }
+    let raw = p::message(&reply).unwrap();
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "administrators").unwrap();
+    let value = wechat_protocol::wire::decode_room(&raw, ROOM).unwrap();
+    let reply = MetadataReply { value, raw };
+    core.project_metadata_roster(&location, &keys, &reply, &options, true)
+        .unwrap();
+    core.group_info("one", ROOM).unwrap()["administratorIds"].clone()
+}
+
+#[test]
+fn removing_the_last_administrator_clears_the_saved_list() {
+    let (_temp, core) = super::super::groups::tests::fixture();
+    super::super::groups::tests::make_group(&core);
+    let peer = json!(["peer"]);
+    assert_eq!(administrators_after(&core, 7, Some(0x801), &["peer"]), peer);
+    // Replies that say nothing about peer's role keep it.
+    assert_eq!(administrators_after(&core, 8, None, &[]), peer);
+    assert_eq!(administrators_after(&core, 9, Some(0x801), &[]), peer);
+    // WeChat sends no list for a group without administrators. Only the flag
+    // in the member's row is gone.
+    assert_eq!(administrators_after(&core, 10, Some(1), &[]), json!([]));
+    // The list itself still decides when WeChat sends it.
+    assert_eq!(administrators_after(&core, 11, Some(1), &["peer"]), peer);
+    // An administrator who left goes too.
+    let left = administrators_with(&core, 12, &["synthetic_self"], None, &[]);
+    assert_eq!(left, json!([]));
+}
+
+/// {1: {1: -13}}: WeChat ended the session.
+const SESSION_ENDED: [u8; 13] = [
+    0x0a, 0x0b, 0x08, 0xf3, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01,
+];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Read {
+    Contact,
+    Roster,
+    Detail,
+}
+
+/// Says once that the session ended, in the reply to one kind of request. Until
+/// the session is renewed, later requests fail without a reply.
+struct EndsSession {
+    ends_in: Mutex<Option<Read>>,
+    /// Requests of this kind always fail without a reply.
+    fails_in: Mutex<Option<Read>>,
+    ended: AtomicBool,
+    renewals: std::sync::atomic::AtomicUsize,
+}
+
+impl EndsSession {
+    fn answer(&self, read: Read, reply: Vec<u8>) -> Result<Vec<u8>> {
+        let fails = *self.fails_in.lock().unwrap() == Some(read);
+        ensure!(!fails && !self.ended.load(Ordering::SeqCst), "no reply");
+        if self
+            .ends_in
+            .lock()
+            .unwrap()
+            .take_if(|r| *r == read)
+            .is_some()
+        {
+            self.ended.store(true, Ordering::SeqCst);
+            return Ok(SESSION_ENDED.to_vec());
+        }
+        Ok(reply)
+    }
+}
+
+impl crate::upstream::Upstream for EndsSession {
+    fn kind(&self) -> crate::upstream::UpstreamKind {
+        crate::upstream::UpstreamKind::Native
+    }
+    fn lookup_contacts_raw(&self, _: &mut AccountState, ids: &[String]) -> Result<Vec<u8>> {
+        self.answer(Read::Contact, room_contact_reply(&ids[0], "Fresh name"))
+    }
+    fn lookup_room_raw(&self, _: &mut AccountState, _: &str, _: u32) -> Result<Vec<u8>> {
+        self.answer(Read::Roster, room_roster_reply())
+    }
+    fn lookup_room_receipt(
+        &self,
+        state: &mut AccountState,
+        room: &str,
+        version: u32,
+    ) -> Result<wechat_protocol::MetadataReply<wechat_protocol::RoomRoster>> {
+        let raw = self.lookup_room_raw(state, room, version)?;
+        let value = wechat_protocol::wire::decode_room(&raw, room)?;
+        Ok(wechat_protocol::MetadataReply { value, raw })
+    }
+    fn group_detail_raw(&self, _: &mut AccountState, _: &str) -> Result<Vec<u8>> {
+        self.answer(Read::Detail, room_detail_reply("Fresh notice"))
+    }
+    fn renew_session(&self, state: &AccountState, _: &str) -> Result<AccountState> {
+        self.renewals.fetch_add(1, Ordering::SeqCst);
+        self.ended.store(false, Ordering::SeqCst);
+        Ok(state.clone())
+    }
+}
+
+fn session_ending(ends_in: Read) -> (tempfile::TempDir, Arc<Core>, Arc<EndsSession>) {
+    let (temp, mut core) = super::super::groups::tests::fixture();
+    super::super::groups::tests::make_group(&core);
+    let server = Arc::new(EndsSession {
+        ends_in: Mutex::new(Some(ends_in)),
+        fails_in: Mutex::new(None),
+        ended: AtomicBool::new(false),
+        renewals: Default::default(),
+    });
+    Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared)
+        .unwrap()
+        .upstream = server.clone();
+    (temp, core, server)
+}
+
+#[test]
+fn a_reply_that_ended_the_session_is_fetched_again_after_the_renewal() {
+    use crate::upstream::Upstream;
+    for ends_in in [Read::Contact, Read::Roster, Read::Detail] {
+        let (_temp, core, server) = session_ending(ends_in);
+        let job = queue_room(&core, ROOM, "ended-session");
+        // The caller renews the session on this error, then tries again.
+        let error = core.refresh_incoming_groups("one", true).unwrap_err();
+        assert!(wechat_protocol::is_session_rejected(&error));
+        assert_eq!(load_pending_job(&core, &job).attempts, 0);
+        let state = core.account_state("one").unwrap();
+        server.renew_session(&state, "").unwrap();
+        core.refresh_incoming_groups("one", true).unwrap();
+        assert_eq!(core.group_info("one", ROOM).unwrap()["name"], "Fresh name");
+        assert!(core.store.runtime("one", &job).unwrap().is_none());
+    }
+}
+
+/// Run one refresh to its end and return its result.
+async fn refreshed(core: &Arc<Core>, action: crate::MetadataAction) -> Value {
+    let started = core.start_metadata("one", action).unwrap();
+    let finished = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let operation = core.store.operation("one", &started.id).unwrap();
+            if matches!(operation.state.as_str(), "succeeded" | "failed") {
+                break operation;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(finished.state, "succeeded", "{}", finished.result);
+    finished.result
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_refresh_renews_an_ended_session_once() {
+    let (_temp, core, server) = session_ending(Read::Roster);
+    let action = crate::MetadataAction::Members {
+        group_id: ROOM.into(),
+        version: 0,
+    };
+    refreshed(&core, action).await;
+    assert_eq!(server.renewals.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_refresh_renews_an_ended_session_once() {
+    for ends_in in [Read::Contact, Read::Detail, Read::Roster] {
+        let (_temp, core, server) = session_ending(ends_in);
+        let action = crate::MetadataAction::Group {
+            group_id: ROOM.into(),
+        };
+        let result = refreshed(&core, action).await;
+        assert_eq!(server.renewals.load(Ordering::SeqCst), 1);
+        assert_eq!(result["membersRefreshed"], json!(true));
+        assert_eq!(result["failedItems"], json!(0));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_refresh_corrects_the_saved_administrators() {
+    let (_temp, core, server) = session_ending(Read::Roster);
+    server.ends_in.lock().unwrap().take();
+    let saved = administrators_after(&core, 6, Some(0x801), &["peer"]);
+    assert_eq!(saved, json!(["peer"]));
+    let refresh = || crate::MetadataAction::Group {
+        group_id: ROOM.into(),
+    };
+    // Without the member list, the rest is saved and the result says so.
+    *server.fails_in.lock().unwrap() = Some(Read::Roster);
+    let result = refreshed(&core, refresh()).await;
+    assert_eq!(result["membersRefreshed"], json!(false));
+    assert_eq!(result["failedItems"], json!(1));
+    let group = core.group_info("one", ROOM).unwrap();
+    assert_eq!(group["name"], "Fresh name");
+    assert_eq!(group["administratorIds"], json!(["peer"]));
+
+    // The reply names synthetic_self as the only administrator.
+    server.fails_in.lock().unwrap().take();
+    let result = refreshed(&core, refresh()).await;
+    assert_eq!(result["membersRefreshed"], json!(true));
+    assert_eq!(result["failedItems"], json!(0));
+    let group = core.group_info("one", ROOM).unwrap();
+    assert_eq!(group["administratorIds"], json!(["synthetic_self"]));
+}

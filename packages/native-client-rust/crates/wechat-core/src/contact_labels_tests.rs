@@ -144,9 +144,12 @@ fn a_label_list_is_saved_as_received() {
 
 #[test]
 fn a_new_trigger_keeps_a_retry_delay_already_running() {
-    let (_temp, core) = super::super::groups::tests::fixture();
+    let (_temp, mut core) = super::super::groups::tests::fixture();
+    Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared)
+        .unwrap()
+        .upstream = Arc::new(crate::test_network_guard::Offline);
     core.queue_contact_label_refresh("one");
-    // The fixture's upstream refuses the request: the job waits with a delay.
+    // The upstream refuses the request: the job waits with a delay.
     assert!(!core.refresh_due_contact_labels("one", None).unwrap());
     let waiting = core.contact_label_refresh("one").unwrap();
     assert_eq!(waiting.attempts, 1);
@@ -156,4 +159,88 @@ fn a_new_trigger_keeps_a_retry_delay_already_running() {
     let kept = core.contact_label_refresh("one").unwrap();
     assert_eq!((kept.id, kept.attempts), (waiting.id, 1));
     assert_eq!(kept.not_before, waiting.not_before);
+}
+
+/// Answers the first label request with a rejected session, and renews it.
+#[derive(Default)]
+struct Renews(std::sync::atomic::AtomicBool);
+impl crate::upstream::Upstream for Renews {
+    fn kind(&self) -> crate::upstream::UpstreamKind {
+        crate::upstream::UpstreamKind::Native
+    }
+    fn renew_session(&self, state: &AccountState, _: &str) -> Result<AccountState> {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut renewed = state.clone();
+        renewed.session_key.fill(100);
+        Ok(renewed)
+    }
+    fn contact_rpc_raw(
+        &self,
+        state: &mut AccountState,
+        request: &wechat_protocol::ContactRpc,
+    ) -> Result<Vec<u8>> {
+        if !self.0.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(wechat_protocol::ServiceRejected::new(
+                wechat_protocol::Service::Contact,
+                wechat_protocol::ServiceRejected::SESSION_REJECTED,
+            )
+            .into());
+        }
+        LabelList.contact_rpc_raw(state, request)
+    }
+}
+
+/// Signs the account out while the label request is open.
+struct SignsOut(Arc<wechat_store::Store>);
+impl crate::upstream::Upstream for SignsOut {
+    fn kind(&self) -> crate::upstream::UpstreamKind {
+        crate::upstream::UpstreamKind::Native
+    }
+    fn contact_rpc_raw(
+        &self,
+        state: &mut AccountState,
+        request: &wechat_protocol::ContactRpc,
+    ) -> Result<Vec<u8>> {
+        self.0.put_runtime("one", "logout-epoch", b"later")?;
+        LabelList.contact_rpc_raw(state, request)
+    }
+}
+
+/// Refresh the labels as the account tick does, with a refresh due.
+async fn tick_labels(
+    upstream: impl FnOnce(&Core) -> Arc<dyn crate::upstream::Upstream>,
+) -> Result<()> {
+    let (_temp, mut core) = super::super::groups::tests::fixture();
+    let upstream = upstream(&core);
+    Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared)
+        .unwrap()
+        .upstream = upstream;
+    let fence = core.session_fence("one").unwrap();
+    let guard = core.lock_account("one").await.unwrap();
+    tokio::task::spawn_blocking(move || {
+        let mut permit = crate::account_network::AccountNetworkPermit {
+            guard: Some(guard),
+            runtime: tokio::runtime::Handle::current(),
+        };
+        core.queue_contact_label_refresh("one");
+        let result = core.refresh_labels_in_session("one", &mut permit, &fence);
+        // The request was made and its reply saved.
+        assert!(result.is_err() || core.contact_label_refresh("one").is_none());
+        result
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_out_during_the_label_request_ends_the_tick() {
+    let ended = tick_labels(|core| Arc::new(SignsOut(core.store.clone())))
+        .await
+        .unwrap_err();
+    assert!(codes::SESSION_SUPERSEDED.is(&ended), "{ended:#}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_renewed_for_the_label_request_does_not_end_the_tick() {
+    tick_labels(|_| Arc::new(Renews::default())).await.unwrap();
 }

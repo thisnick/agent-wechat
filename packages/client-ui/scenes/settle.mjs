@@ -251,6 +251,49 @@ export function activeVideosInView(page) {
   return runVideoAction(page, "active");
 }
 
+/**
+ * Rounds the size of every loaded image to whole pixels, then waits for the page to follow.
+ *
+ * argosScreenshot rounds them too, but takes the screenshot right after. A photo that grows
+ * by a fraction of a pixel can make its message list one pixel taller, and a list kept at its
+ * end scrolls that pixel a frame later, so the screenshot showed the list before or after the
+ * scroll. With the sizes already rounded, argosScreenshot changes nothing.
+ */
+export function roundImageSizes(page) {
+  return page.evaluate(async () => {
+    const original = new Map();
+    for (const image of document.images) {
+      if (!image.complete || image.naturalWidth === 0) continue;
+      original.set(image, [image.style.width, image.style.height]);
+      image.style.width = `${image.offsetWidth}px`;
+      image.style.height = `${image.offsetHeight}px`;
+    }
+    window.__sceneImageSizes = original;
+    // The list learns of its new height from a ResizeObserver. The browser reports to
+    // observers in the order they were created, so once a new one has been told, the list has
+    // been too. Frames alone don't show that: two could pass before the list was told.
+    await new Promise((done) => {
+      const observer = new ResizeObserver(() => {
+        observer.disconnect();
+        done();
+      });
+      observer.observe(document.documentElement);
+    });
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  });
+}
+
+/** Gives images the sizes they had before roundImageSizes. */
+export function restoreImageSizes(page) {
+  return page.evaluate(() => {
+    for (const [image, [width, height]] of window.__sceneImageSizes) {
+      image.style.width = width;
+      image.style.height = height;
+    }
+    delete window.__sceneImageSizes;
+  });
+}
+
 /** Passes through settleOnce before a page that keeps showing new placeholders fails. */
 const SETTLE_PASSES = 5;
 

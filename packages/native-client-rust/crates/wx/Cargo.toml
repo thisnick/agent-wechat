@@ -34,6 +34,7 @@ wechat-hub = { path = "../wechat-hub" }
 
 wechat-core = { path = "../wechat-core" }
 wechat-media = { path = "../wechat-media" }
+wechat-miniprogram = { path = "../wechat-miniprogram" }
 wechat-profile = { path = "../wechat-profile" }
 wechat-calls = { path = "../wechat-calls", features = ["native-opus"] }
 wechat-audio = { path = "../wechat-audio", features = ["native-audio"] }

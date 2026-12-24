@@ -421,6 +421,9 @@ wx contacts refresh | - | Refresh one entry from WeChat
 wx contacts refresh --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx contacts refresh --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts refresh <ID> | position 1, required | ID of the contact or group, from the matching list command
+wx contacts remark-image | - | Save your private image for a contact, set with `wx contacts set --remark-image`, to a new file
+wx contacts remark-image --output | required, takes <OUTPUT>, short -o | Save the image to this new file
+wx contacts remark-image <ID> | position 1, required | Exact existing contact ID
 wx contacts remove | - | Remove this account's contact relationship while preserving chat history
 wx contacts remove --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx contacts remove --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
@@ -460,16 +463,20 @@ wx contacts requests send <RECIPIENT_REF> | position 1, required | Exact recipie
 wx contacts search | - | Discover a person on WeChat by WeChat ID. Phone lookup is unverified
 wx contacts search --group | takes <GROUP> | Group (`@chatroom`) the WeCom person is a member of, to find them there
 wx contacts search <QUERY> | position 1, required | Discovery query, distinct from local contacts find. A WeCom person's ID ends in `@openim`
-wx contacts set | - | Change a contact's privacy settings, remark, labels, star or block; keep omitted settings
+wx contacts set | - | Change a contact's privacy settings, remark, private description or image, labels, star or block; keep omitted settings
 wx contacts set --blocked | takes <BLOCKED>, values true|false | Block (true) or unblock (false) this contact; it stays in `wx contacts list`. Change other settings in a separate command
 wx contacts set --chats-only | takes <CHATS_ONLY>, values true|false | Whether to restrict this relationship to chats (true or false)
+wx contacts set --clear-description | switch | Clear your private description of this contact
 wx contacts set --clear-labels | switch | Remove all labels from this contact
 wx contacts set --clear-remark | switch | Clear your private name for this contact
+wx contacts set --clear-remark-image | switch | Remove your private image for this contact
+wx contacts set --description | takes <DESCRIPTION> | Set your private description of this contact, up to 4,096 bytes; outer spaces are removed. Change other settings in a separate command
 wx contacts set --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx contacts set --hide-my-posts | takes <HIDE_MY_POSTS>, values true|false | Whether to hide your posts from this contact (true or false)
 wx contacts set --hide-their-posts | takes <HIDE_THEIR_POSTS>, values true|false | Whether to hide this contact's posts (true or false)
 wx contacts set --labels | takes <LABELS>, repeatable | Replace this contact's labels with these label IDs, comma-separated (from `wx contacts labels list`). Change privacy or the remark in a separate command
 wx contacts set --remark | takes <REMARK> | Set your private name for this contact; outer spaces are removed. Change privacy or labels in a separate command
+wx contacts set --remark-image | takes <PATH> | Set or replace your private image for this contact from this JPEG, PNG, WebP or GIF file (up to 10 MiB; `-` reads standard input). Change other settings in a separate command. This returns when WeChat has the image; `--wait` and `--detach` don't change that
 wx contacts set --starred | takes <STARRED>, values true|false | Star (true) or unstar (false) this contact. Change other settings in a separate command
 wx contacts set --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts set <ID> | position 1, required | Exact existing contact ID
@@ -523,9 +530,9 @@ wx favorites download --output | takes <PATH> | Save the downloaded file, archiv
 wx favorites download --standard | switch | Prefer a smaller copy when offered (thumbnail or cover for pictures, videos, sights and Channels favorites); otherwise download the original
 wx favorites download --wait | takes <SECONDS>, default 60 | Seconds to wait for media retrieval before returning; work continues after the wait ends
 wx favorites download <FAVORITE_ID> | position 1, required, repeatable | One or more favorite IDs from wx favorites list
-wx favorites get | - | Get one favorite with the fields of its type
+wx favorites get | - | Get one favorite with the fields of its type. Starred is unknown (null with --json) while it is pending, or when its stored copy doesn't say
 wx favorites get <ID> | position 1, required | Favorite ID from favorites list
-wx favorites list | - | List favorites, newest change first, and start reading changes from WeChat in the background
+wx favorites list | - | List favorites, newest change first, and start reading changes from WeChat in the background. Starred is unknown (null with --json) while a favorite is pending, or when its stored copy doesn't say
 wx favorites list --cursor | takes <CURSOR> | Continue from the nextCursor of the previous page
 wx favorites list --limit | takes <LIMIT> | How many favorites to show, from 1 to 200 (default 50)
 wx favorites list --tag | takes <TAG> | Only favorites with this tag, by name or ID
@@ -540,7 +547,7 @@ wx favorites media --wait | takes <WAIT>, default 20 | Seconds to wait for the d
 wx favorites media <FAVORITE_ID> | position 1, required | Favorite ID from wx favorites list
 wx favorites remove | - | Remove favorites on WeChat, one request each, stopping at the first that fails
 wx favorites remove <IDS> | position 1, required, repeatable | Favorite IDs from favorites list
-wx favorites set | - | Add tags to a favorite and remove tags from it on WeChat, in one request, or edit a note with --note, --keep, --image, --video, --file or --from-message (files up to 200 MiB; large files can make the request take minutes)
+wx favorites set | - | Add tags to a favorite and remove tags from it on WeChat, in one request, or edit a note with --note, --keep, --image, --video, --file or --from-message (files up to 200 MiB; large files can make the request take minutes), or star it with --starred
 wx favorites set --add-tag | takes <NAME_OR_ID>, repeatable | Add this tag, by name or ID; a name no tag has creates the tag (at most 28 characters). Repeat for more
 wx favorites set --file | takes <PATH>, repeatable | Upload this local file and insert it into the note in argument order. Repeat for more. Not together with tags
 wx favorites set --from-message | takes <MESSAGE_ID>, repeatable | Insert a picture, video or file from this chat message ID into the note in argument order. Repeat for more. Not together with tags
@@ -548,6 +555,7 @@ wx favorites set --image | takes <PATH>, repeatable | Upload this local picture 
 wx favorites set --keep | takes <DATA_ID>, repeatable | Keep this existing attachment from the note in argument order, by its dataId from wx favorites get --json. Repeat for more. Not together with tags
 wx favorites set --note | takes <NOTE>, repeatable | Replace the note's text (when only --note flags are given, they are joined with newlines and stored pictures, videos and files are kept), or add a text block in argument order with --keep or media flags. Not together with tags. Exit 0 also covers outcome conflict_copy, where the note changed elsewhere and the edit was saved as a new note instead: check outcome
 wx favorites set --remove-tag | takes <NAME_OR_ID>, repeatable | Remove this tag, by name or ID; removing a tag from its last favorite deletes it. Repeat for more
+wx favorites set --starred | takes <STARRED>, values true|false | Star the favorite (true) or take its star away (false). Not together with tags or note flags
 wx favorites set --video | takes <PATH>, repeatable | Upload this local video and insert it into the note in argument order. Repeat for more. Not together with tags
 wx favorites set <ID> | position 1, required | Favorite ID from favorites list
 wx favorites tags | - | Read, rename and remove Favorites tags
@@ -562,6 +570,13 @@ wx feedback --open | switch | Open the pre-filled bug-report URL in the default 
 wx groups | - | Find groups and manage their names, settings and members
 wx groups --cursor | takes <CURSOR> | Continue from the next-page cursor of the previous result
 wx groups --search | takes <SEARCH> | Only list groups whose name, remark, ID or name/remark pinyin (full or initials) contains this text
+wx groups admins | - | Add or remove a group's administrators. WeChat normally lets only the owner do this
+wx groups admins add | - | Make a member an administrator of the group. Running this again changes nothing
+wx groups admins add <ID> | position 1, required | Group ID from wx groups list
+wx groups admins add <MEMBER> | position 2, required | Contact ID of the member, from wx groups members
+wx groups admins remove | - | Take the administrator role away from a member, who stays in the group
+wx groups admins remove <ID> | position 1, required | Group ID from wx groups list
+wx groups admins remove <MEMBER> | position 2, required | Contact ID of the administrator, from administratorIds in wx groups get
 wx groups announce | - | Publish a text-only group announcement. WeChat lets only the owner and administrators publish
 wx groups announce --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx groups announce --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
@@ -588,6 +603,9 @@ wx groups find | - | Find saved entries matching a name, remark, pinyin or ID; c
 wx groups find <QUERY> | position 1, required | Text to search for: a name, remark, pinyin (full or initials) or ID
 wx groups get | - | Show a saved entry by ID
 wx groups get <ID> | position 1, required | ID of the contact or group, from the matching list command
+wx groups join-approval | - | Set whether new members of a group need approval. wx groups get shows it as joinApproval
+wx groups join-approval <APPROVAL> | position 2, required, values on|off | On to require approval, off to let new members join directly
+wx groups join-approval <ID> | position 1, required | Group ID from wx groups list
 wx groups leave | - | Leave a group while retaining local history
 wx groups leave --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx groups leave --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
@@ -629,6 +647,16 @@ wx groups my-name --detach | switch | Return as soon as the work is queued inste
 wx groups my-name --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx groups my-name <DISPLAY_NAME> | position 2, required | Your new display name in this group
 wx groups my-name <ID> | position 1, required | Group ID from wx groups list
+wx groups pins | - | List, add or remove the messages pinned at the top of a group for every member
+wx groups pins add | - | Pin a message for every member of the group. A message that is already pinned is returned as it is, so running this again is safe. A group holds five pins
+wx groups pins add --replace-earliest | switch | When the group already has five pins, replace the earliest one instead of refusing
+wx groups pins add <ID> | position 1, required | Group ID from wx groups list
+wx groups pins add <MESSAGE_ID> | position 2, required | ID of a saved message in the group, from wx messages list
+wx groups pins list | - | List the messages pinned in a joined group, read live from WeChat
+wx groups pins list <ID> | position 1, required | Group ID from wx groups list
+wx groups pins remove | - | Remove a pin for every member of the group. A pin that is already gone is reported as `group_pin_not_found`
+wx groups pins remove <ID> | position 1, required | Group ID from wx groups list
+wx groups pins remove <PIN_ID> | position 2, required | Pin ID from wx groups pins list
 wx groups qr-code | - | Save a joined group's invite QR code, fetched live from WeChat. It is valid for about 7 days
 wx groups qr-code --output | required, takes <OUTPUT> | Save the image (usually PNG) to this new file
 wx groups qr-code <ID> | position 1, required | Group ID from wx groups list
@@ -761,12 +789,12 @@ wx messages media <THREAD> | position 1, required | Chat ID the message belongs 
 wx messages read | - | Mark a whole chat read using its current read-state version
 wx messages read --expected-version | required, takes <EXPECTED_VERSION> | Read-state version from wx chats get; refused if the chat changed since
 wx messages read <THREAD> | position 1, required | Chat ID from wx chats list
-wx messages recall | - | Recall an own message using its opaque local ID and exact remote ID
+wx messages recall | - | Recall messages you sent, using their opaque local IDs and exact remote IDs
 wx messages recall --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx messages recall --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
-wx messages recall --server-id | required, takes <SERVER_ID> | Exact server ID of the message, from wx messages list --json (serverId)
+wx messages recall --server-id | required, takes <SERVER_ID>, repeatable | Exact server ID of the message, from wx messages list --json (serverId). Repeat it once per message, in the same order
 wx messages recall --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
-wx messages recall <ID> | position 1, required | Message ID from wx messages list --json (the id field)
+wx messages recall <ID> | position 1, required, repeatable | Message ID from wx messages list --json (the id field). Give up to 100 of the same chat to recall them together
 wx messages red-packet | - | Inspect or open an ordinary red packet
 wx messages red-packet open | - | Open an eligible ordinary red packet. The daemon inspects it first, sends openwxhb at most once when openable, and reports how it ended
 wx messages red-packet open <ID> | position 1, required | Message ID of the red packet, from wx messages list --json (the id field)
@@ -829,6 +857,8 @@ wx messages sends get <ID> | position 1, required | Send ID printed by wx messag
 wx messages sends lookup | - | Find an outgoing send by its original idempotency key
 wx messages sends lookup --idempotency-key | required, takes <IDEMPOTENCY_KEY> | Key that was given when the send was submitted
 wx messages sync | - | Fetch new messages for the selected account
+wx messages transcribe | - | Turn a voice note into text with WeChat's own transcription
+wx messages transcribe <ID> | position 1, required | Message ID of the voice note, from wx messages list (the id field)
 wx messages transfer | - | Accept or send back a transfer you received
 wx messages transfer accept | - | Accept the transfer in a message you received. It moves money: the daemon checks the transfer is still pending, sends the action once, then checks again
 wx messages transfer accept <ID> | position 1, required | Message ID of the transfer, from wx messages list --json or wx transfers list (the id field)
@@ -846,6 +876,13 @@ wx messages voice status | hidden alias | Alias of wx messages voice get
 wx messages watch | - | Stream message events, optionally saving a resume cursor
 wx messages watch --after | takes <AFTER> | Start after this event cursor, such as the last one you processed. Without it, the watch resumes from --cursor-file or starts from the newest event
 wx messages watch --cursor-file | takes <CURSOR_FILE> | Save the last event cursor to this private file and resume from it next time
+wx miniprogram | - | Look up a Mini Program and download its package
+wx miniprogram fetch | - | Download the released package, checked against WeChat's MD5. The code is never run
+wx miniprogram fetch --output | takes <FILE>, short -o | Save the package (.wxapkg) to this new file
+wx miniprogram fetch --unpack | takes <DIR> | Unpack the package's files into this new directory
+wx miniprogram fetch <APP_ID> | position 1, required | Public AppID: wx and 16 lowercase hex digits
+wx miniprogram info | - | Show a Mini Program's name, description, icon, released version and the addresses it may connect to
+wx miniprogram info <APP_ID> | position 1, required | Public AppID: wx and 16 lowercase hex digits
 wx moments | - | Read the Moments feed, albums, posts and notices, save their photos and videos, like or comment on posts, and post and delete your own posts
 wx moments article | - | Print the Official Account article a Moments post links to, as Markdown. The daemon fetches the page with the account's web session; only mp.weixin.qq.com links are read
 wx moments article <POST_ID> | position 1, required | Post ID from wx moments list
@@ -873,6 +910,7 @@ wx moments list | - | List the Moments feed, or one person's album, newest first
 wx moments list --author | takes <AUTHOR> | List this WeChat ID's album (your own included) instead of the feed
 wx moments list --before | takes <BEFORE> | Continue below this post ID: the previous page's `next`
 wx moments list --limit | takes <LIMIT> | Return at most this many posts (1-100, default 20)
+wx moments list --pinned | switch | List only the posts this person pinned to the top of their album
 wx moments list --refresh | switch | Read this page from WeChat again even when its posts are stored (the first page always is)
 wx moments media | - | Save one photo or video of a post to a new file
 wx moments media --output | required, takes <OUTPUT>, short -o | File to create; an existing file is never replaced
@@ -884,6 +922,8 @@ wx moments notices --before | takes <BEFORE> | Continue below this notice ID: th
 wx moments notices --limit | takes <LIMIT> | Return at most this many notices (1-100, default 20)
 wx moments notices --unread | switch | Only unread notices
 wx moments notices read | - | Mark all stored Moments notices read and notify other devices
+wx moments pin | - | Pin one of your own posts to the top of your album
+wx moments pin <ID> | position 1, required | Post ID from wx moments list
 wx moments post | - | Publish a post. It is sent once: when its outcome is unknown it is not sent again; check your album before posting again
 wx moments post --account | takes <ID> | The article's Official Account WeChat ID (gh_…)
 wx moments post --account-name | takes <NAME> | The article's Official Account name
@@ -915,6 +955,8 @@ wx moments uncomment <COMMENT> | position 2, required | Comment ID, from the pos
 wx moments uncomment <ID> | position 1, required | Post ID from wx moments list
 wx moments unlike | - | Take your like of a post back
 wx moments unlike <ID> | position 1, required | Post ID from wx moments list
+wx moments unpin | - | Take the pin of one of your own posts away
+wx moments unpin <ID> | position 1, required | Post ID from wx moments list
 wx operations | hidden alias | Alias of wx account-operations
 wx profile | hidden alias | Alias of wx profiles
 wx profiles | - | Register and read stopped local WeChat profiles

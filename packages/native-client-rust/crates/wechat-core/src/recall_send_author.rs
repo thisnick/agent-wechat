@@ -96,8 +96,9 @@ impl Core {
             + usize::from(payload.group_note.is_some())
             + usize::from(payload.pat.is_some());
         // A Group Note's row has the server's time from the reply. It can come before ours when
-        // the host clock runs ahead, or well after it when the send waited in the queue; the
-        // server ID match identifies the row, so allow some minutes either way.
+        // the host clock runs ahead, or well after it when an earlier version sent it with the
+        // time it was queued; the server ID match identifies the row, so allow some minutes
+        // either way.
         let time_matches = if payload.group_note.is_some() {
             (message.create_time - i64::from(payload.created_at)).abs() <= GROUP_NOTE_TIME_SKEW
         } else {
@@ -322,7 +323,7 @@ mod tests {
     #[test]
     fn a_group_note_author_matches_a_server_time_on_either_side_of_ours() {
         // The reply's server time can come before our local time (a fast host clock) or well
-        // after it (a send that waited in the queue).
+        // after it (a send that waited in the queue of an earlier version).
         let base: u32 = 1_700_000_000;
         for (offset, expected) in [
             (-120, true),

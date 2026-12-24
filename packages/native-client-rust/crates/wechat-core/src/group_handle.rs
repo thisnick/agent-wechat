@@ -96,6 +96,56 @@ impl GroupAccount {
     pub async fn qr_code(&self, id: &str) -> Result<crate::GroupQrImage> {
         self.core.group_qr_code(&self.account, id).await
     }
+    /// Make a member an administrator of a joined group, or take the role
+    /// away, and return the group's administrators as WeChat then lists them.
+    /// Nothing is sent when the member already is as asked.
+    pub async fn set_administrator(
+        &self,
+        id: &str,
+        member: &str,
+        administrator: bool,
+    ) -> Result<crate::GroupAdministrators> {
+        self.core
+            .set_group_administrator(&self.account, id, member, administrator)
+            .await
+    }
+    /// Set whether new members of a joined group need approval, and return
+    /// the setting as WeChat then has it. Nothing is sent when it already is
+    /// as asked.
+    pub async fn set_join_approval(
+        &self,
+        id: &str,
+        required: bool,
+    ) -> Result<crate::GroupJoinApproval> {
+        self.core
+            .set_group_join_approval(&self.account, id, required)
+            .await
+    }
+    /// The messages pinned in a joined group, read live from WeChat and saved
+    /// in the profile.
+    pub async fn pins(&self, id: &str) -> Result<crate::GroupPinList> {
+        self.core.group_pins(&self.account, id).await
+    }
+    /// Pin a stored message for every member of its group, and return its pin.
+    /// A message that is already pinned is returned without a request, and a
+    /// full group is a [`crate::GroupPinLimit`] unless `request` allows
+    /// replacing its earliest pin.
+    pub async fn pin_message(
+        &self,
+        id: &str,
+        request: &crate::GroupPinRequest,
+    ) -> Result<crate::GroupPin> {
+        self.core
+            .pin_group_message(&self.account, id, request)
+            .await
+    }
+    /// Remove a pin, named by its ID in the list, for every member of the
+    /// group, and return the pin that was removed.
+    pub async fn unpin_message(&self, id: &str, pin_id: u32) -> Result<crate::GroupPin> {
+        self.core
+            .unpin_group_message(&self.account, id, pin_id)
+            .await
+    }
     /// Start an operation that asks WeChat for one group's latest details.
     pub fn refresh(&self, id: &str) -> Result<Operation> {
         self.core.start_metadata(

@@ -57,8 +57,7 @@ async fn send_media_or_sticker(
             if request.quote.is_some() {
                 c.require(Some(&a), "read")?;
             }
-            let (core, key) = (app.core.clone(), key.to_owned());
-            let job = super::work(move || core.send_media_batch(&a, &key, request)).await?;
+            let job = app.core.send_media_batch(&a, key, request).await?;
             accepted_json(job)
         }
         _ => {
@@ -67,8 +66,7 @@ async fn send_media_or_sticker(
             if request.quote.is_some() {
                 c.require(Some(&a), "read")?;
             }
-            let (core, key) = (app.core.clone(), key.to_owned());
-            let job = super::work(move || core.send_media(&a, &key, request)).await?;
+            let job = app.core.send_media(&a, key, request).await?;
             accepted_json(job)
         }
     }

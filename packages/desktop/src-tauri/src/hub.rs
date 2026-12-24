@@ -104,6 +104,11 @@ pub fn executable(resource: &Path, name: &str) -> Result<PathBuf> {
 /// How long a hub that is still running may take to start listening.
 const STARTUP_LIMIT: Duration = Duration::from_secs(10 * 60);
 
+/// How long to wait for a newly spawned hub to exit after writing its access
+/// key to stdin fails, so its startup diagnostic on stderr is reported instead
+/// of a raw pipe error.
+const KEY_WRITE_EXIT_WAIT: Duration = Duration::from_secs(2);
+
 // A cancelled startup drops the child before Desktop can record it as owned.
 // Clear only this child's shutdown PID before the child is dropped and can be
 // reaped, so a cancelled attempt never zeroes a newer hub's PID.
@@ -395,6 +400,99 @@ pub async fn other_native_hub_on_port(config: &Config) -> bool {
         .is_ok_and(|value| value["status"] == "ok" || value["ok"] == true)
 }
 
+async fn startup_exit_error(
+    status: std::process::ExitStatus,
+    mut stderr_tail: tokio::task::JoinHandle<String>,
+) -> anyhow::Error {
+    let tail = match tokio::time::timeout(Duration::from_millis(500), &mut stderr_tail).await {
+        Ok(Ok(tail)) => tail,
+        Ok(Err(_)) => String::new(),
+        Err(_) => {
+            stderr_tail.abort();
+            String::new()
+        }
+    };
+    if let Some(line) = sanitize_stderr_line(&tail) {
+        anyhow::anyhow!(
+            "The local hub stopped during startup ({status}); existing profiles were preserved. {line}"
+        )
+    } else {
+        anyhow::anyhow!("The local hub stopped during startup; existing profiles were preserved")
+    }
+}
+
+/// Writes the access key to the child's stdin pipe and closes it.
+///
+/// If writing or closing fails (for example, `BrokenPipe` on Unix or a
+/// pipe-closed error on Windows), waits up to `exit_wait` for the child to exit
+/// and reports its diagnostic through the startup-failure path. If the child is
+/// still alive after `exit_wait`, clears `starting_pid`, stops the child, and
+/// returns the write error without logging or including the key.
+async fn write_hub_key(
+    mut input: impl tokio::io::AsyncWrite + Unpin,
+    key: &str,
+    child: &mut Child,
+    starting_pid: &mut StartingPid<'_>,
+    stderr_tail: tokio::task::JoinHandle<String>,
+    exit_wait: Duration,
+) -> Result<tokio::task::JoinHandle<String>> {
+    let write_result = async {
+        input.write_all(key.as_bytes()).await?;
+        input.shutdown().await
+    }
+    .await;
+    drop(input);
+    let Err(write_error) = write_result else {
+        return Ok(stderr_tail);
+    };
+    match tokio::time::timeout(exit_wait, child.wait()).await {
+        Ok(Ok(status)) => {
+            starting_pid.clear_now();
+            Err(startup_exit_error(status, stderr_tail).await)
+        }
+        Ok(Err(_)) | Err(_) => {
+            starting_pid.clear_now();
+            let _ = tokio::time::timeout(Duration::from_secs(2), child.kill()).await;
+            stderr_tail.abort();
+            Err(write_error.into())
+        }
+    }
+}
+
+/// Returned when the desktop pre-check cannot bind the configured local port
+/// because another listener holds it or Windows reserved it.
+#[derive(Debug)]
+struct LocalPortUnavailable {
+    source: std::io::Error,
+}
+
+impl std::fmt::Display for LocalPortUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(windows)]
+        {
+            f.write_str(
+                "The local port is already in use or reserved by Windows; choose another port in desktop settings",
+            )
+        }
+        #[cfg(not(windows))]
+        {
+            f.write_str("The local port is already in use; choose another port in desktop settings")
+        }
+    }
+}
+
+impl std::error::Error for LocalPortUnavailable {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
+/// Returns `true` when `hub::start` rejected the local port as occupied or
+/// (on Windows) reserved by the system.
+pub fn is_local_port_unavailable(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<LocalPortUnavailable>().is_some()
+}
+
 /// Starts this device's hub as a child of the app. `pid` holds the child's
 /// process ID from the moment it is spawned, so the app can stop it while it
 /// is still starting; the caller clears it once the child has stopped.
@@ -405,6 +503,21 @@ pub async fn start(
     key: Zeroizing<String>,
     pid: &AtomicU32,
 ) -> Result<OwnedHub> {
+    start_with_before_key_write(config, data, binaries, key, pid, || async {}).await
+}
+
+async fn start_with_before_key_write<F, Fut>(
+    config: &Config,
+    data: &Path,
+    binaries: &Path,
+    key: Zeroizing<String>,
+    pid: &AtomicU32,
+    before_key_write: F,
+) -> Result<OwnedHub>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
     config::token(&key)?;
     wechat_platform::private_dir(data)?;
     let data = std::fs::canonicalize(data)?;
@@ -415,8 +528,17 @@ pub async fn start(
     // An occupied listener is never adopted, and an existing process is never
     // stopped here. `stop_leftover` stops one only when the user asks.
     drop(
-        std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, config.local_port))
-            .context("The local port is already in use; choose another port in desktop settings")?,
+        wechat_platform::bind_tcp_exclusive(
+            (std::net::Ipv4Addr::LOCALHOST, config.local_port).into(),
+        )
+        .map_err(|source| {
+            if wechat_platform::is_port_unavailable(&source) {
+                anyhow::Error::new(LocalPortUnavailable { source })
+            } else {
+                anyhow::Error::new(source)
+                    .context("Cannot bind the local port; choose another port in desktop settings")
+            }
+        })?,
     );
     let connection = local_connection(config);
     let mut command = Command::new(executable(binaries, "wx")?);
@@ -471,13 +593,20 @@ pub async fn start(
     pid.store(child_pid, Ordering::Release);
     let mut starting_pid = StartingPid(Some((pid, child_pid)));
     let stderr_tail = spawn_stderr_collector(child.stderr.take());
-    let mut input = child
+    let input = child
         .stdin
         .take()
         .context("Cannot open the hub credential pipe")?;
-    input.write_all(key.as_bytes()).await?;
-    input.shutdown().await?;
-    drop(input);
+    before_key_write().await;
+    let stderr_tail = write_hub_key(
+        input,
+        &key,
+        &mut child,
+        &mut starting_pid,
+        stderr_tail,
+        KEY_WRITE_EXIT_WAIT,
+    )
+    .await?;
     // Before it listens, the hub checks its databases, and a first start after
     // an update can copy a large one. Stopping it part-way only makes the next
     // start repeat that work, so keep waiting while the process is alive.
@@ -485,18 +614,7 @@ pub async fn start(
     loop {
         if let Some(status) = child.try_wait()? {
             starting_pid.clear_now();
-            let tail = tokio::time::timeout(Duration::from_millis(500), stderr_tail)
-                .await
-                .ok()
-                .and_then(|res| res.ok())
-                .unwrap_or_default();
-            if let Some(line) = sanitize_stderr_line(&tail) {
-                bail!(
-                    "The local hub stopped during startup ({}); existing profiles were preserved. {line}",
-                    status
-                );
-            }
-            bail!("The local hub stopped during startup; existing profiles were preserved");
+            return Err(startup_exit_error(status, stderr_tail).await);
         }
         if let Ok(value) = identity(&connection, &key).await {
             if value["pid"].as_u64() != child.id().map(u64::from)
@@ -610,252 +728,10 @@ pub fn tls_files(data: &Path) -> Result<(PathBuf, PathBuf)> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    fn port() -> u16 {
-        std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn cancelled_local_start_clears_the_shutdown_pid() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let directory = tempfile::tempdir().unwrap();
-        let binary = directory.path().join("wx");
-        std::fs::write(&binary, "#!/bin/sh\nexec /bin/sleep 30\n").unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let data = directory.path().join("hub");
-        let config = Config {
-            local_port: port(),
-            ..Config::default()
-        };
-        let pid = AtomicU32::new(0);
-        tokio::time::timeout(Duration::from_secs(5), async {
-            tokio::select! {
-                result = start(&config, &data, directory.path(), fresh_key(), &pid) => {
-                    panic!("startup finished before cancellation: {:?}", result.err());
-                }
-                _ = async {
-                    while pid.load(Ordering::Acquire) == 0 {
-                        tokio::time::sleep(Duration::from_millis(10)).await;
-                    }
-                } => {}
-            }
-        })
-        .await
-        .expect("the fixture child did not start");
-        assert_eq!(pid.load(Ordering::Acquire), 0);
-    }
-
-    #[tokio::test]
-    #[ignore = "requires the freshly built wx executable through WX_BINARY"]
-    async fn private_pipe_tls_shutdown_and_independent_client_keys() {
-        let binary = PathBuf::from(std::env::var_os("WX_BINARY").expect("WX_BINARY is required"));
-        let binaries = binary.parent().unwrap();
-        let directory = tempfile::tempdir().unwrap();
-        let data = directory.path().join("hub");
-        let mut config = Config {
-            local_port: port(),
-            network_port: port(),
-            network_enabled: true,
-            ..Config::default()
-        };
-        while config.network_port == config.local_port {
-            config.network_port = port();
-        }
-        let original_key = fresh_key();
-        let mut hub = start(
-            &config,
-            &data,
-            binaries,
-            Zeroizing::new(original_key.to_string()),
-            &AtomicU32::new(0),
-        )
-        .await
-        .unwrap();
-        assert!(!data.join("api-token").exists());
-        assert!(data.join("storage-key").is_file());
-        let certificate = std::fs::read_to_string(data.join("network/certificate.pem")).unwrap();
-        let secure = Connection {
-            endpoint: format!("https://127.0.0.1:{}", config.network_port),
-            certificate: Some(certificate),
-            ..hub.connection.clone()
-        };
-        assert_eq!(
-            identity(&secure, &original_key).await.unwrap()["serverId"],
-            hub.identity["serverId"]
-        );
-        let mut client = Command::new(&binary)
-            .args(["--json", "--server", &secure.endpoint, "--ca-cert-file"])
-            .arg(data.join("network/certificate.pem"))
-            .args(["--token-stdin", "status"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut input = client.stdin.take().unwrap();
-        input.write_all(original_key.as_bytes()).await.unwrap();
-        input.shutdown().await.unwrap();
-        drop(input);
-        let output = client.wait_with_output().await.unwrap();
-        assert!(output.status.success(), "Client pipe authentication failed");
-        assert_eq!(
-            serde_json::from_slice::<Value>(&output.stdout).unwrap()["serverId"],
-            hub.identity["serverId"]
-        );
-        let untrusted = Connection {
-            certificate: None,
-            ..secure.clone()
-        };
-        assert!(identity(&untrusted, &original_key).await.is_err());
-        let issue = http(&secure)
-            .unwrap()
-            .post(format!("{}/v1/tokens", secure.endpoint))
-            .bearer_auth(original_key.as_str())
-            .json(&json!({"name":"fixture","accounts":["*"],"scopes":["read"]}))
-            .send()
-            .await
-            .unwrap();
-        assert!(issue.status().is_success());
-        let issued: Value = issue.json().await.unwrap();
-        let client_key = issued["token"].as_str().unwrap();
-        assert!(identity(&secure, client_key).await.is_ok());
-        let before = std::fs::read(data.join("storage-key")).unwrap();
-        stop(&mut hub).await.unwrap();
-        let replacement = fresh_key();
-        let mut restarted = start(&config, &data, binaries, replacement, &AtomicU32::new(0))
-            .await
-            .unwrap();
-        assert!(identity(&secure, &original_key).await.is_err());
-        assert!(identity(&secure, client_key).await.is_ok());
-        assert_eq!(std::fs::read(data.join("storage-key")).unwrap(), before);
-        stop(&mut restarted).await.unwrap();
-    }
-    #[tokio::test]
-    #[ignore = "requires the freshly built wx executable through WX_BINARY"]
-    async fn leftover_hub_is_stopped_only_when_it_uses_this_data_and_key() {
-        let binary = PathBuf::from(std::env::var_os("WX_BINARY").expect("WX_BINARY is required"));
-        let directory = tempfile::tempdir().unwrap();
-        let data = directory.path().join("hub");
-        let other = directory.path().join("other");
-        std::fs::create_dir(&other).unwrap();
-        let mut config = Config {
-            local_port: port(),
-            ..Config::default()
-        };
-        while config.network_port == config.local_port {
-            config.network_port = port();
-        }
-        let key = fresh_key();
-        let pid = AtomicU32::new(0);
-        let mut hub = start(
-            &config,
-            &data,
-            binary.parent().unwrap(),
-            Zeroizing::new(key.to_string()),
-            &pid,
-        )
-        .await
-        .unwrap();
-        assert_eq!(Some(pid.load(Ordering::Acquire)), hub.child.id());
-        // A hub using another data folder, or refusing this key, is not this app's.
-        assert!(leftover(&config, &other, &key).await.is_none());
-        assert!(leftover(&config, &data, &fresh_key()).await.is_none());
-        assert!(stop_leftover(&config, &other, &key).await.is_err());
-        assert!(hub.child.try_wait().unwrap().is_none());
-        assert!(leftover(&config, &data, &key).await.is_some());
-        stop_leftover(&config, &data, &key).await.unwrap();
-        assert!(hub.child.try_wait().unwrap().is_some());
-        assert!(std::net::TcpListener::bind(("127.0.0.1", config.local_port)).is_ok());
-    }
-    #[test]
-    fn stderr_sanitization_returns_the_json_error_or_last_clean_line() {
-        assert_eq!(sanitize_stderr_line(""), None);
-        assert_eq!(sanitize_stderr_line("\n  \n"), None);
-        assert_eq!(
-            sanitize_stderr_line("first line\n\x1b[31mfatal: db locked\x1b[0m\x07\n\x07\x1b[0m\n"),
-            Some("fatal: db locked".into())
-        );
-        let long = "a".repeat(300);
-        assert_eq!(sanitize_stderr_line(&long).unwrap().len(), 200);
-        let ready = json!({"state":"ready","listen":"127.0.0.1:1","serverId":"synthetic"});
-        let error = json!({"error":{
-            "code":"operation_failed",
-            "message":"cannot open /hub/registry.sqlite: \u{1b}[31mmissing log\u{1b}[0m;\nfiles preserved",
-            "next":["wx daemon doctor"],
-            "report":"wx feedback --json",
-            "retryable":false,
-        }});
-        assert_eq!(
-            sanitize_stderr_line(&format!("{ready}\n{error}\n")).unwrap(),
-            "cannot open /hub/registry.sqlite: missing log; files preserved"
-        );
-        // Output from before the hub was ready does not explain a later kill.
-        assert_eq!(
-            sanitize_stderr_line(&format!("startup warning\n{ready}\n\n")),
-            None
-        );
-        assert_eq!(
-            sanitize_stderr_line(&format!("{ready}\npanic: out of memory\n")).unwrap(),
-            "panic: out of memory"
-        );
-        let long = json!({"error":{"message":"a".repeat(900)}});
-        assert_eq!(sanitize_stderr_line(&long.to_string()).unwrap().len(), 500);
-        // The tail can start part-way through a long line.
-        assert_eq!(
-            sanitize_stderr_line("ed files preserved\",\"retryable\":false}}\n").unwrap(),
-            "ed files preserved\",\"retryable\":false}}"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn clean_exit_distinguishes_sigterm_and_zero_from_crash_signals() {
-        use std::os::unix::process::ExitStatusExt;
-        assert!(is_clean_exit(Some(std::process::ExitStatus::from_raw(0))));
-        assert!(is_clean_exit(Some(std::process::ExitStatus::from_raw(
-            libc::SIGTERM
-        ))));
-        assert!(is_clean_exit(Some(std::process::ExitStatus::from_raw(
-            libc::SIGINT
-        ))));
-        assert!(!is_clean_exit(Some(std::process::ExitStatus::from_raw(
-            libc::SIGKILL
-        ))));
-        assert!(!is_clean_exit(Some(std::process::ExitStatus::from_raw(
-            1 << 8
-        ))));
-        let reason = format_exit_reason(
-            Some(std::process::ExitStatus::from_raw(libc::SIGKILL)),
-            "panic: out of memory\n",
-        );
-        assert!(reason.contains("signal 9"));
-        assert!(reason.contains("panic: out of memory"));
-    }
-
-    #[tokio::test]
-    async fn occupied_listener_is_never_adopted() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let directory = tempfile::tempdir().unwrap();
-        let config = Config {
-            local_port: listener.local_addr().unwrap().port(),
-            ..Config::default()
-        };
-        assert!(start(
-            &config,
-            directory.path(),
-            directory.path(),
-            fresh_key(),
-            &AtomicU32::new(0)
-        )
-        .await
-        .is_err());
-        assert!(listener.local_addr().is_ok());
-    }
+pub(crate) fn test_port() -> u16 {
+    tests::reserve_port()
 }
+
+#[cfg(test)]
+#[path = "hub_tests.rs"]
+mod tests;

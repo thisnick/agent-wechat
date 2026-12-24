@@ -40,7 +40,7 @@ pub(super) struct DirectLoop<'a, H: DirectMediaHost> {
     pub(super) tx_audio_buf: TxAudioJitterBuffer<H::Frame>,
     pub(super) pending: Option<(Vec<u8>, H::Frame)>,
     pub(super) pending_gap_slots: u64,
-    pub(super) rtp_sequence: u32,
+    pub(super) rtp_sequence: u64,
     pub(super) rtp_timestamp: u64,
     pub(super) rx_order: RtpOrder,
     pub(super) rx_timeline: DirectRxAudioTimeline,
@@ -735,10 +735,6 @@ impl<H: DirectMediaHost> DirectLoop<'_, H> {
 
     fn send_audio_frame(&mut self, item: H::Frame) -> Result<()> {
         self.pending_gap_slots = 0;
-        ensure!(
-            self.rtp_sequence <= u32::from(u16::MAX) && self.rtp_timestamp <= u64::from(u32::MAX),
-            "Call RTP sequence exhausted"
-        );
         synchronize_encoder_generation(
             &mut self.encoder,
             &mut self.encoder_generation,
@@ -746,10 +742,10 @@ impl<H: DirectMediaHost> DirectLoop<'_, H> {
             item.generation(),
         )?;
         let encoded = self.encoder.encode(item.samples())?;
-        let sequence = self.rtp_sequence as u16;
-        let timestamp = self.rtp_timestamp as u32;
-        self.rtp_sequence += 1;
-        self.rtp_timestamp += 320;
+        let sequence = (self.rtp_sequence & u64::from(u16::MAX)) as u16;
+        let timestamp = (self.rtp_timestamp & u64::from(u32::MAX)) as u32;
+        self.rtp_sequence = self.rtp_sequence.wrapping_add(1);
+        self.rtp_timestamp = self.rtp_timestamp.wrapping_add(320);
         if !self.host.frame_current(&item) {
             self.host.record(
                 MediaMetric::StaleFrames,
@@ -922,5 +918,176 @@ mod tests {
         // Untyped failures, such as a packet too short for a Live header, are dropped.
         let untyped = anyhow::anyhow!("Unsupported Live media packet shape");
         assert!(!closed_channel(&untyped));
+    }
+
+    struct TestFrame(Vec<i16>);
+    impl DirectAudioFrame for TestFrame {
+        fn generation(&self) -> u32 {
+            1
+        }
+        fn samples(&self) -> &[i16] {
+            &self.0
+        }
+    }
+
+    struct RecordingHost {
+        sent: std::sync::Mutex<Vec<Vec<u8>>>,
+    }
+    impl DirectMediaHost for RecordingHost {
+        type Frame = TestFrame;
+        fn current(&self) -> bool {
+            true
+        }
+        fn generation(&self) -> u32 {
+            1
+        }
+        fn frame_current(&self, _frame: &Self::Frame) -> bool {
+            true
+        }
+        fn connected(&self) -> Result<()> {
+            Ok(())
+        }
+        fn receive_pcm(&self, _samples: &[i16]) -> Result<()> {
+            Ok(())
+        }
+        fn record(&self, _metric: MediaMetric, _count: u64) {}
+        fn submit(
+            &self,
+            _socket: &UdpSocket,
+            _endpoint: SocketAddr,
+            packet: &[u8],
+            _frames: &[&Self::Frame],
+        ) -> Result<bool> {
+            self.sent.lock().unwrap().push(packet.to_vec());
+            Ok(true)
+        }
+        fn allow_legacy_wrap(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn direct_audio_send_wraps_rtp_sequence_and_timestamp_preserving_gap_tracking() {
+        let epoch = MediaEpoch {
+            account_generation: 1,
+            logout_epoch: 0,
+            call_generation: 1,
+            key_generation: 1,
+        };
+        let mut channel = Live96::new(
+            [7; 32],
+            77,
+            MediaContext {
+                room_id: 42,
+                own_member: 0,
+                peer_member: 1,
+                connection_id: 1,
+            },
+            epoch,
+        )
+        .unwrap();
+        channel
+            .authorize_transmit(epoch, TransmitScope::LegacyRelayAudio { key_generation: 1 })
+            .unwrap();
+        channel.set_allow_legacy_wrap(true);
+        let relay_qos = Live96::new_relay_qos([7; 32], 77, 42, 0, 1, epoch).unwrap();
+        let format = AudioFormat::new(16000, 1, 20).unwrap();
+        let host = RecordingHost {
+            sent: std::sync::Mutex::new(Vec::new()),
+        };
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let endpoint = socket.local_addr().unwrap();
+        let (_tx, audio_rx) = std::sync::mpsc::channel::<TestFrame>();
+        let started = Instant::now();
+        let mut loop_state = DirectLoop {
+            host: &host,
+            socket: &socket,
+            audio: &audio_rx,
+            video: None,
+            endpoint,
+            epoch,
+            started,
+            peer_idle_timeout: Duration::from_secs(30),
+            own_member: 0,
+            connection_id: 1,
+            peer_member: 1,
+            frames_per_packet: 1,
+            video_enc_mask: 0,
+            video_enabled: false,
+            video_trace: false,
+            early_packets: VecDeque::new(),
+            buffer: [0u8; 8198],
+            channel,
+            relay_qos,
+            decoder: OpusDecoder::new(format).unwrap(),
+            encoder: OpusEncoder::new(format, 20_000).unwrap(),
+            encoder_generation: 1,
+            pacer: FramePacer::new(format, Duration::ZERO),
+            tx_audio_buf: TxAudioJitterBuffer::new(),
+            pending: None,
+            pending_gap_slots: 0,
+            rtp_sequence: u64::from(u16::MAX - 1),
+            rtp_timestamp: u64::from(u32::MAX) - 319,
+            rx_order: RtpOrder::new(),
+            rx_timeline: DirectRxAudioTimeline::new(),
+            video_rx: VideoStreamReceiver::new(0),
+            video_tx: VideoTxPacer::new(0, 1),
+            video_arq_cache: VideoArqSendCache::new(),
+            last_p2s_tx: None,
+            p2s_live: false,
+            p2s_seq: 1,
+            last_peer_activity: Instant::now(),
+            trace: video_trace::DirectVideoTrace::new(Instant::now()),
+            rx_trace: RxTrace::from_env(),
+            rudp_acks: RudpAckTracker::default(),
+        };
+
+        // Send 65534, 65535 -> rtp_sequence == 65536 (wire seq16 == 0).
+        loop_state
+            .send_audio_frame(TestFrame(vec![100; 320]))
+            .unwrap();
+        loop_state
+            .send_audio_frame(TestFrame(vec![200; 320]))
+            .unwrap();
+        // A missing slot right at the wrap boundary must still advance rtp_timestamp (+320).
+        loop_state.fill_missing_audio_slot().unwrap();
+        loop_state
+            .send_audio_frame(TestFrame(vec![300; 320]))
+            .unwrap();
+        loop_state
+            .send_audio_frame(TestFrame(vec![400; 320]))
+            .unwrap();
+
+        let mut peer_rx = Live96::new_legacy_receive_only(
+            [7; 32],
+            77,
+            MediaContext {
+                room_id: 42,
+                own_member: 1,
+                peer_member: 0,
+                connection_id: 1,
+            },
+            epoch,
+        )
+        .unwrap();
+        let sent = host.sent.lock().unwrap();
+        assert_eq!(sent.len(), 4);
+        let parsed: Vec<(u16, u32)> = sent
+            .iter()
+            .map(|pkt| {
+                let opened = peer_rx.open(epoch, pkt).unwrap().unwrap();
+                let audio = audio_packet::parse_ordinary95(opened.payload()).unwrap();
+                (audio.last_sequence, audio.last_timestamp)
+            })
+            .collect();
+        assert_eq!(
+            parsed,
+            [
+                (65534, u32::MAX - 319),
+                (65535, 0),
+                (0, 640), // +320 from slot 65535 and +320 from fill_missing_audio_slot
+                (1, 960),
+            ]
+        );
     }
 }

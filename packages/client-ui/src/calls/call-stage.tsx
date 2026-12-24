@@ -633,7 +633,7 @@ export function CallStage({
         toggleFullscreen={toggleFullscreen}
       />
 
-      {/* Honest floating banners for 18:30 cap warning, media warnings, and invite results */}
+      {/* Honest floating banners for 23:55 cap warning, media warnings, and invite results */}
       <CallStageNotices controller={controller} callState={callState} resolveName={resolveName} />
 
       {/* Draggable, corner-snapping, hideable self-view */}

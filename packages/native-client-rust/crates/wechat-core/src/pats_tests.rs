@@ -199,38 +199,3 @@ fn summary_names_both_members_and_whether_this_account_was_patted() {
         serde_json::json!({"kind":"pat","fromId":"wxid_a","pattedId":"synthetic_self","targetsSelf":true,"template":"\"${wxid_a}\" tickled me"})
     );
 }
-
-#[test]
-fn recall_window_is_120_seconds_for_pats_only() {
-    let message = |local_type: u64| wechat_profile::Message {
-        id: SourceMessageId {
-            database: "message/message_0.db".into(),
-            table: "Msg_synthetic".into(),
-            local_id: "1".into(),
-        },
-        server_message_id: Some("1".into()),
-        server_id_signed: None,
-        peer: Some("peer".into()),
-        sender: Some("synthetic_self".into()),
-        outgoing: Some(true),
-        message_type: (local_type & 0x7fff_ffff) as i64,
-        local_type: local_type.to_string(),
-        create_time: 1_000,
-        sort_seq: None,
-        content: wechat_profile::DecodedField {
-            text: None,
-            state: wechat_profile::DecodeState::Null,
-            compression_flag: None,
-        },
-        source: wechat_profile::DecodedField {
-            text: None,
-            state: wechat_profile::DecodeState::Null,
-            compression_flag: None,
-        },
-        raw_fields: Default::default(),
-    };
-    let pat = message(PAT_LOCAL_TYPE);
-    assert!(!recall_window_closed(&pat, 1_120));
-    assert!(recall_window_closed(&pat, 1_121));
-    assert!(!recall_window_closed(&message(1), 9_999));
-}

@@ -458,15 +458,6 @@ pub(crate) fn stored_patinfo(content: &str) -> Option<PatInfo> {
     parse_patinfo(crate::quotes::child(app, "patinfo")?)
 }
 
-/// How long the official client offers Recall on the account's own pat.
-pub(crate) const PAT_RECALL_SECONDS: i64 = 120;
-
-/// Whether a pat line is too old to recall at `now` (Unix seconds). Other
-/// messages keep the server's own limit.
-pub(crate) fn recall_window_closed(msg: &wechat_profile::Message, now: i64) -> bool {
-    is_pat(msg) && now.saturating_sub(msg.create_time) > PAT_RECALL_SECONDS
-}
-
 /// Whether a stored message is a pat line.
 pub(crate) fn is_pat(msg: &wechat_profile::Message) -> bool {
     msg.local_type.parse::<u64>().ok() == Some(PAT_LOCAL_TYPE)
@@ -519,6 +510,7 @@ fn stored_session_summary(msg: &wechat_profile::Message, own: Option<&str>) -> S
         SYSTEM_TYPE_MIN => crate::profile::plain_system_notice(content)
             .map(str::to_owned)
             .or_else(|| crate::payments::stored_notice(content))
+            .or_else(|| crate::group_pin_notices::stored_notice(content, own))
             .unwrap_or_default(),
         kind if CONTACT_CARD_TYPES.contains(&kind) => {
             crate::contact_cards::session_summary_for_card(
@@ -697,7 +689,7 @@ impl Core {
         crate::source_message_id(id)
             .ok()
             .and_then(|source| {
-                self.profile_reader(account)
+                self.profile_reader_owned(account)
                     .ok()?
                     .message(&source, None)
                     .ok()
@@ -720,7 +712,7 @@ impl Core {
     ) -> Result<bool> {
         let (thread, server) = (marker.thread_id.as_str(), marker.server_id.as_str());
         let own = self.profile_username(account)?;
-        let reader = self.profile_reader(account)?;
+        let reader = self.profile_reader_owned(account)?;
         let targets = reader.messages_by_server_id(thread, server, own.as_deref())?;
         let (source, deleting) = match targets.as_slice() {
             [target] if is_pat(target) => (target.id.clone(), true),
@@ -787,7 +779,7 @@ impl Core {
         location: &ProfileLocation,
         options: &WriteOptions,
     ) -> Result<()> {
-        let reader = self.profile_reader(account)?;
+        let reader = self.profile_reader_owned(account)?;
         let Some(latest) = session_awaiting_summary(&reader, thread, own)? else {
             return Ok(());
         };

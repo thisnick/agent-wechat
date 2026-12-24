@@ -1,6 +1,6 @@
 //! Favorites: the list, one favorite and the tags, read from the account's
 //! official profile, and adding chat messages, text or notes, editing a
-//! note's text, deleting favorites and changing tags on WeChat.
+//! note's text, deleting favorites, starring them and changing tags on WeChat.
 //! Reading the list's first page also starts reading changes from WeChat in
 //! the background, as opening the Favorites view does. A change is sent once
 //! and never retried; see `wechat_core`'s `favorites_writes.rs` and
@@ -19,7 +19,7 @@ pub(super) fn routes() -> Router<App> {
         .api_route("/v1/accounts/{a}/favorites", get(list).post(add))
         .api_route(
             "/v1/accounts/{a}/favorites/{id}",
-            get(item).patch(update_tags).delete(delete),
+            get(item).patch(update).delete(delete),
         )
         .api_route("/v1/accounts/{a}/favorites/{id}/note", put(set_note))
         .api_route(
@@ -62,7 +62,8 @@ pub(crate) struct FavoriteAddInput {
     note: Option<FavoriteNoteInput>,
 }
 
-/// Tags to add to a favorite and to remove from it, sent to WeChat together.
+/// A change to a favorite: tags to add and to remove, sent to WeChat together,
+/// or its star. Give tags or `starred`, not both.
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct FavoriteTagsUpdate {
@@ -73,6 +74,9 @@ pub(crate) struct FavoriteTagsUpdate {
     /// Tags to remove: a stored tag's ID or exact name.
     #[serde(default)]
     remove_tags: Vec<FavoriteTagName>,
+    /// True to star the favorite, false to take its star away.
+    #[serde(default)]
+    starred: Option<bool>,
 }
 
 /// A tag's new name.
@@ -231,7 +235,7 @@ async fn delete(
     Ok(Json(app.core.delete_favorite(&a, id).await?))
 }
 
-async fn update_tags(
+async fn update(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
@@ -239,11 +243,17 @@ async fn update_tags(
 ) -> ApiResult<Json<FavoriteTagsChange>> {
     c.require(Some(&a), "admin")?;
     let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
-    Ok(Json(
-        app.core
-            .update_favorite_tags(&a, id, input.add_tags, input.remove_tags)
-            .await?,
-    ))
+    let (add, remove) = (input.add_tags, input.remove_tags);
+    let change = match input.starred {
+        None => app.core.update_favorite_tags(&a, id, add, remove).await?,
+        // Tags and a star are separate requests to WeChat: one that fails
+        // would leave the other's outcome out of the answer.
+        Some(starred) if add.is_empty() && remove.is_empty() => {
+            app.core.star_favorite(&a, id, starred).await?
+        }
+        Some(_) => return Err(anyhow::Error::from(codes::INVALID_REQUEST).into()),
+    };
+    Ok(Json(change))
 }
 
 async fn set_note(

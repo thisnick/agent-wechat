@@ -639,3 +639,40 @@ async fn media_tickets_cleared_on_account_disconnect_only_for_that_account() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+#[tokio::test]
+async fn media_tickets_end_with_a_local_sign_out_whose_request_was_dropped() {
+    let (_tmp, core, app) = setup();
+    let tid = BIG + 505;
+    attach_video_moment(&core, tid, &sample_mp4());
+    let body = json!({"kind": "moment", "postId": tid.to_string(), "index": 0});
+    let path = "/v1/accounts/one/media-tickets";
+    let (status, _, body) = send(&app, "POST", path, Some(OWNER), &[], Some(body)).await;
+    assert_eq!(status, StatusCode::OK);
+    let ticket: NativeMediaTicket = serde_json::from_slice(&body).unwrap();
+    // Running work holds this lock, so the sign-out waits.
+    let running = core.lock_account("one").await.unwrap();
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v1/accounts/one/auth/logout-local")
+        .header("authorization", format!("Bearer {OWNER}"))
+        .body(Body::empty())
+        .unwrap();
+    let answer = tokio::spawn(app.clone().oneshot(request));
+    while core.store.runtime("one", "logged-out").unwrap().is_none() {
+        assert!(!answer.is_finished(), "answered without signing out");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    // The client goes away before the answer.
+    answer.abort();
+    assert!(answer.await.unwrap_err().is_cancelled());
+    drop(running);
+    for _ in 0..500 {
+        let answer = send(&app, "GET", &ticket.url, None, &[], None).await;
+        if answer.0 == StatusCode::UNAUTHORIZED {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    panic!("the ticket still works after the sign-out");
+}

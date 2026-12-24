@@ -1,4 +1,9 @@
 import type {
+  GroupAdministrators,
+  GroupJoinApproval,
+  GroupPin,
+  GroupPinList,
+  GroupPinRequest,
   NativeGroup,
   NativeGroupCreateRequest,
   NativeGroupMember,
@@ -115,6 +120,42 @@ export class NativeGroupMethods extends NativeDaemonMethods {
       throw new Error("Group QR code response is not an image");
     }
     return { bytes: await this.readBounded(response, 4 * 1024 * 1024), contentType, url: response.headers.get("x-qr-code-url") };
+  }
+  /**
+   * Make a member an administrator of the group, and return its administrators. WeChat normally lets only the owner do this.
+   * Repeating it changes nothing, so after `group_change_uncertain`, send it again.
+   */
+  addGroupAdministrator(accountId: string, groupId: string, memberId: string, signal?: AbortSignal): Promise<GroupAdministrators> {
+    return this.request(`v1/accounts/${id(accountId)}/groups/${id(groupId)}/administrators/${id(memberId)}`, { method: "PUT", signal });
+  }
+  /** Take the administrator role away from a member, who stays in the group, and return the group's administrators. */
+  removeGroupAdministrator(accountId: string, groupId: string, memberId: string, signal?: AbortSignal): Promise<GroupAdministrators> {
+    return this.request(`v1/accounts/${id(accountId)}/groups/${id(groupId)}/administrators/${id(memberId)}`, { method: "DELETE", signal });
+  }
+  /** Set whether new members of the group need approval, and return the setting WeChat then has. The group's `joinApproval` shows it. */
+  setGroupJoinApproval(accountId: string, groupId: string, required: boolean, signal?: AbortSignal): Promise<GroupJoinApproval> {
+    if (typeof required !== "boolean") throw new Error("Join approval must be a boolean");
+    const body: GroupJoinApproval = { required };
+    return this.request(`v1/accounts/${id(accountId)}/groups/${id(groupId)}/join-approval`, { method: "PUT", body: JSON.stringify(body), signal });
+  }
+  /** List the messages pinned at the top of a joined group, read live from WeChat. */
+  groupPins(accountId: string, groupId: string, signal?: AbortSignal): Promise<GroupPinList> {
+    return this.request(`v1/accounts/${id(accountId)}/groups/${id(groupId)}/pins`, { signal });
+  }
+  /**
+   * Pin a saved message for every member of the group. A message that is already pinned is returned as it
+   * is, so after an uncertain result, send it again. A group holds five pins: a sixth fails with
+   * `group_pin_limit_reached`, whose error has the earliest `pin`, unless `replaceEarliest` is true.
+   */
+  pinGroupMessage(accountId: string, groupId: string, messageId: string, options: { replaceEarliest?: boolean; signal?: AbortSignal } = {}): Promise<GroupPin> {
+    const { replaceEarliest, signal } = options;
+    const body: GroupPinRequest = replaceEarliest === undefined ? { messageId } : { messageId, replaceEarliest };
+    return this.request(`v1/accounts/${id(accountId)}/groups/${id(groupId)}/pins`, { method: "POST", body: JSON.stringify(body), signal });
+  }
+  /** Remove a pin for every member of the group. `pinId` is the pin's `id` in the list. */
+  unpinGroupMessage(accountId: string, groupId: string, pinId: number, signal?: AbortSignal): Promise<GroupPin> {
+    if (!Number.isInteger(pinId)) throw new Error("Pin ID must be an integer");
+    return this.request(`v1/accounts/${id(accountId)}/groups/${id(groupId)}/pins/${pinId}`, { method: "DELETE", signal });
   }
   setThreadMuted(accountId: string, threadId: string, muted: boolean, key?: string, signal?: AbortSignal): Promise<NativeOperation> {
     return this.groupMutation(accountId, `threads/${id(threadId)}/notifications`, "PUT", { muted }, key, "mute", threadId, signal);

@@ -62,8 +62,14 @@ mod offline_trim;
 mod reply_send_tests;
 #[path = "media_send.rs"]
 mod send;
+#[path = "media_send_admit.rs"]
+mod send_admit;
 #[path = "media_send_projection.rs"]
 mod send_projection;
+#[cfg(test)]
+pub(crate) use send_projection::ProjectionTestHooks;
+#[path = "media_send_time.rs"]
+mod send_time;
 #[path = "sticker_catalog.rs"]
 mod sticker_catalog;
 #[path = "sticker_jobs.rs"]
@@ -883,11 +889,14 @@ impl Core {
                 tokio::spawn(async move {
                     if let Ok(_guard) = core.lock_account(&account).await {
                         let local = core.clone();
+                        let job_id = id.clone();
                         let _ = tokio::task::spawn_blocking(move || {
-                            local.project_media_send_receipts(&account, &id)
+                            local.project_settled_media_send_receipts(&account, &job_id)
                         })
                         .await;
                     }
+                    #[cfg(test)]
+                    core.media_projection_hooks.mark_resume_done(&id);
                 });
             }
             let suspended = self.media_network_suspended(&account.id)?;
@@ -905,7 +914,11 @@ impl Core {
         let core = self.clone();
         let account = account.to_string();
         let id = id.to_string();
+        #[cfg(test)]
+        let worker_guard = core.media_projection_hooks.begin_worker(&id);
         tokio::spawn(async move {
+            #[cfg(test)]
+            let _worker_guard = worker_guard;
             let result = core.clone().run_media_worker(&account, &id).await;
             if result.is_err() {
                 let _ = core.fail_media_job(&account, &id, "worker_interrupted");
@@ -1268,88 +1281,6 @@ impl Core {
             self.spawn_media_worker(account, &row.id);
         }
         Ok((public_job(account, &row), created))
-    }
-    pub fn send_media(
-        self: &Arc<Self>,
-        account: &str,
-        key: &str,
-        request: MediaSendRequest,
-    ) -> Result<MediaJob> {
-        self.send_media_in_group(account, key, request, None, None)
-    }
-    /// Queue one send. An item of a batch sent as a set carries its `media_group`; the first item
-    /// of a replying batch carries its pre-resolved `pre_resolved_quote`.
-    fn send_media_in_group(
-        self: &Arc<Self>,
-        account: &str,
-        key: &str,
-        request: MediaSendRequest,
-        media_group: Option<wechat_protocol::media_send::MediaGroup>,
-        pre_resolved_quote: Option<wechat_protocol::media_send::MediaQuote>,
-    ) -> Result<MediaJob> {
-        ensure!(
-            request.kind == MediaKind::Video || request.video_quality.is_none(),
-            codes::INVALID_VIDEO_QUALITY
-        );
-        self.admit_send_key(account, key)?;
-        let CheckedMediaSend {
-            request,
-            primary_bytes,
-            hash,
-        } = self.check_media_send(account, request)?;
-        let job_key = format!("send:{key}");
-        if let Some(row) = self.store.find_media_job(account, &job_key, &hash)? {
-            return Ok(public_job(account, &row));
-        }
-        let media_quote = match (pre_resolved_quote, request.quote.as_ref()) {
-            (Some(quote), _) => Some(quote),
-            (None, Some(reference)) => Some(self.resolve_media_quote(
-                account,
-                &request.thread_id,
-                reference,
-                request.kind != MediaKind::Voice,
-            )?),
-            (None, None) => None,
-        };
-        let id = format!("job_{}", uuid::Uuid::new_v4());
-        let mut plan = SendPlan {
-            request: request.sealed(),
-            client_id: format!("aw_{}", uuid::Uuid::new_v4().simple()),
-            created_at: wechat_protocol::wire::unix_time()?,
-            material: None,
-            reservation: None,
-            file_upload_progress_id: None,
-            uploaded_file: None,
-            uploaded_image: None,
-            image_variant_sizing: ImageVariantSizing::default(),
-            uploaded_video: None,
-            prepared_video_thumbnail_source_id: None,
-            prepared_video_source_id: None,
-            original_video_material: None,
-            voice: vec![],
-            reuse_completed_upload: None,
-            media_group,
-            media_quote,
-        };
-        initialize_file_upload_ids(&mut plan, primary_bytes as usize)?;
-        let payload = self.vault.seal(
-            account,
-            &format!("media-job:{id}"),
-            &serde_json::to_vec(&plan)?,
-        )?;
-        let (row, new) = self.store.create_media_job(
-            account,
-            &id,
-            &job_key,
-            &hash,
-            "send",
-            &json!({"threadId":request.thread_id,"sourceId":request.source_id,"completedBytes":0}),
-            &payload,
-        )?;
-        if new {
-            self.spawn_media_worker(account, &row.id);
-        }
-        Ok(public_job(account, &row))
     }
     pub(crate) fn cache_asset(
         &self,
@@ -1715,7 +1646,7 @@ impl Core {
         }
         self.store.save_media_job(account, &row)?;
         if row.kind == "send" {
-            let _ = self.project_media_send_receipts(account, id);
+            let _ = self.project_settled_media_send_receipts(account, id);
         }
         Ok(())
     }
@@ -1836,8 +1767,10 @@ impl Core {
         self.complete_download(account, id, &asset)
     }
     /// Repair only bytes and receipts already owned by this account. This method
-    /// has no transport path and is safe to call after explicit logout. The
-    /// caller holds the account mutation guard for this bounded batch.
+    /// has no transport path. While the account is signed out its profile is not
+    /// written, so items that need that count as `blocked` until the next
+    /// sign-in. The caller holds the account mutation guard for this bounded
+    /// batch.
     pub fn repair_media_writeback(&self, account: &str, limit: usize) -> Result<serde_json::Value> {
         ensure!((1..=100).contains(&limit), codes::INVALID_LIMIT);
         let mut candidates = self.store.media_writeback_candidates(account, limit + 1)?;
@@ -1859,9 +1792,14 @@ impl Core {
             } else if self.store.media_job(account, id)?.kind == "sticker_saved" {
                 self.repair_saved_sticker_job(account, id)
             } else {
-                self.project_media_send_receipts(account, id)
-                    .and_then(|()| self.store.media_job(account, id))
-                    .map(|job| job.data["result"]["officialMediaWriteback"] == "complete")
+                self.project_settled_media_send_receipts(account, id)
+                    .and_then(|projected| {
+                        if !projected {
+                            return Ok(false);
+                        }
+                        let job = self.store.media_job(account, id)?;
+                        Ok(job.data["result"]["officialMediaWriteback"] == "complete")
+                    })
             };
             let complete = result.unwrap_or(false);
             self.store
@@ -2466,10 +2404,9 @@ impl Core {
             &serde_json::to_vec(plan)?,
         )?;
         if plan.request.kind == MediaKind::Voice {
-            row.data["result"]["chunks"] = json!(plan.voice.iter().enumerate().map(|(i,p)|json!({"index":i,"state":p.status,"durationMs":p.duration_ms,"serverMessageId":p.server_id})).collect::<Vec<_>>());
+            send::record_voice_notes(&mut row.data, &plan.voice);
         }
-        self.store.save_media_job(account, &row)?;
-        Ok(())
+        self.store.save_media_job(account, &row).map(drop)
     }
     fn ensure_upload_material(&self, account: &str, id: &str, plan: &mut SendPlan) -> Result<()> {
         let mut changed = if let Some(material) = plan.material.as_mut() {
@@ -2575,6 +2512,7 @@ impl Core {
             // and upload path. Authenticate the source before any network I/O.
             return self.send_reused_upload(job, permit, &plan);
         }
+        self.start_send_now(account, id, &mut plan, source_len)?;
         let mut state = self.account_state(account)?;
         if plan.request.kind == MediaKind::Video {
             self.prepare_send_video(job, permit.as_deref_mut(), &mut plan, &mut state)?;
@@ -2670,116 +2608,17 @@ impl Core {
         row.data["serverMessageId"] = receipt.server_message_id.clone().into();
         row.data["result"]["nativeReceipt"] = serde_json::to_value(receipt)?;
         if row.state == "accepted" {
+            crate::recall_window::note_accepted(&mut row.data, chrono::Utc::now().timestamp());
             row.data["result"]["profileProjection"] = "pending".into();
         }
-        self.store.save_media_job(account, &row)?;
-        if row.state == "accepted" && self.project_media_send_receipts(account, id).is_err() {
-            let mut row = self.store.media_job(account, id)?;
-            row.data["result"]["profileProjection"] = "pending".into();
-            self.store.save_media_job(account, &row)?;
+        let saved = self.store.save_media_job(account, &row)?;
+        if saved.state == "accepted" {
+            let _ = self.project_media_send_receipts(account, id);
         }
         Ok(())
     }
 }
 impl Core {
-    fn project_media_send_receipts(&self, account: &str, id: &str) -> Result<()> {
-        let row = self.store.media_job(account, id)?;
-        let plan: SendPlan = serde_json::from_slice(&self.vault.open_record(
-            account,
-            &format!("media-job:{id}"),
-            &row.payload,
-        )?)?;
-        let own = self
-            .profile_username(account)?
-            .context(codes::PROFILE_IDENTITY_UNAVAILABLE)?;
-        let mut message_ids = vec![];
-        let mut official_media_writeback = if plan.request.kind == MediaKind::Voice {
-            "complete"
-        } else {
-            "unsupported"
-        };
-        let mut unknown = row.state == "needs_review";
-        if plan.request.kind == MediaKind::Voice {
-            self.project_voice_receipts(account, id, &plan, &mut unknown, &mut message_ids)?;
-        } else if row.state == "accepted" {
-            let server = row.data["serverMessageId"]
-                .as_str()
-                .context(codes::ACCEPTED_MEDIA_IDENTITY_MISSING)?;
-            // Decrypted to a private file: a file or original video is written
-            // to the profile and the encrypted cache from it in steps.
-            let (source, source_file) = self.source_file(account, &plan.request.source_id)?;
-            let (kind, content, summary) =
-                send_projection::accepted_message_content(&own, &plan, &source)?;
-            let target = self.project_accepted_media(
-                account,
-                &plan.request.thread_id,
-                kind,
-                &content,
-                &summary,
-                plan.created_at as u64,
-                server,
-                &format!("media-projection:{id}"),
-            )?;
-            let message_id = crate::message_id(&target)?;
-            let image_bytes = self.regenerated_image_variants(account, &plan, &source_file)?;
-            for asset in self.media_assets(account, &message_id)? {
-                // `None` stands for the source file itself.
-                let Some((raw, expected, mime)) =
-                    self.expected_projection(account, &plan, &source_file, &image_bytes, &asset)?
-                else {
-                    continue;
-                };
-                let payload = match &raw {
-                    Some(bytes) => Payload::Bytes(bytes),
-                    None => Payload::File(&source_file),
-                };
-                ensure!(payload.sha256() == expected, codes::MEDIA_INTEGRITY_FAILED);
-                let status = match (plan.request.kind, payload.bytes()) {
-                    (MediaKind::Image, Some(bytes)) => {
-                        self.project_received_image(account, id, &asset, bytes)
-                    }
-                    (MediaKind::File | MediaKind::Video, _) => {
-                        self.project_received_hardlink_payload(account, id, &asset, payload)
-                    }
-                    _ => "unsupported",
-                };
-                if status != "complete" || official_media_writeback == "unsupported" {
-                    official_media_writeback = status;
-                }
-                let mut cached = self.cache_asset_payload(
-                    account,
-                    &asset.id,
-                    payload,
-                    mime,
-                    Some(asset.variant),
-                    None,
-                )?;
-                cached.official_writeback = status.into();
-                self.store.save_media_asset(
-                    account,
-                    &asset.id,
-                    &serde_json::to_value(&cached)?,
-                    None,
-                )?;
-                let _ = self.release_to_profile_payload(account, &cached, payload);
-            }
-            message_ids.push(message_id);
-        }
-        let mut row = self.store.media_job(account, id)?;
-        row.data["result"]["profileProjection"] = if unknown {
-            "unknown"
-        } else if message_ids.is_empty() {
-            "not_applicable"
-        } else {
-            "complete"
-        }
-        .into();
-        row.data["result"]["messageIds"] = message_ids.into();
-        row.data["result"]["officialMediaWriteback"] = official_media_writeback.into();
-        self.store.save_media_job(account, &row)?;
-        Ok(())
-    }
-
     pub(crate) fn repair_media_job_projection(
         &self,
         account: &str,
@@ -2801,7 +2640,7 @@ impl Core {
         if job.kind == "sticker_send" {
             let _ = self.repair_sticker_send(account, id);
         } else if job.state == "accepted" {
-            let _ = self.project_media_send_receipts(account, id);
+            let _ = self.project_settled_media_send_receipts(account, id);
         }
         let refreshed = self.media_job(account, id)?;
         Ok(extract(&refreshed))

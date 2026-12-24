@@ -1,5 +1,7 @@
 import type {
   MessageArticle,
+  MessageTranscript,
+  MiniProgram,
   Moment,
   MomentCommentBody,
   MomentCommentOperation,
@@ -17,6 +19,7 @@ import type {
   MomentQuery,
   MomentsQuery,
   MomentsStatus,
+  MomentUpdate,
   NativeContactLabelList,
   NativeOperation,
   RedPacketOpenResult,
@@ -32,8 +35,13 @@ import { id } from "./native-transport.ts";
 const ARTICLE_TIMEOUT_MS = 180_000;
 /** How long a red packet open may take across receive, open and detail/reconcile round trips. */
 const RED_PACKET_OPEN_TIMEOUT_MS = 400_000;
+/** How long a transcription may take: a download, then up to a minute of waiting for the text. */
+const TRANSCRIBE_TIMEOUT_MS = 180_000;
+/** How long a Mini Program package may take: two WeChat requests, then a download of up to 32 MiB. */
+const MINI_PROGRAM_PACKAGE_TIMEOUT_MS = 240_000;
+const MINI_PROGRAM_PACKAGE_MAX_BYTES = 32 * 1024 * 1024;
 
-/** Contact labels (tags), Moments and Official Account articles. */
+/** Contact labels (tags), Moments, Official Account articles and Mini Program lookups. */
 export class NativeSocialMethods extends NativeImageMethods {
   /** List the account's contact labels as saved in the profile, without asking WeChat. */
   contactLabels(accountId: string, signal?: AbortSignal): Promise<NativeContactLabelList> {
@@ -105,6 +113,11 @@ export class NativeSocialMethods extends NativeImageMethods {
   deleteMoment(accountId: string, postId: string): Promise<MomentDeletion> {
     return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}`, { method: "DELETE" });
   }
+  /** Pin this account's own Moments post to the top of its album, or take its pin away. Returns the post; repeating it leaves the same state. */
+  setMomentPinned(accountId: string, postId: string, pinned: boolean): Promise<Moment> {
+    const body: MomentUpdate = { pinned };
+    return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}`, { method: "PATCH", body: JSON.stringify(body) });
+  }
   /** Read the local Moments feed indicator and unread interaction notice count from sns.db without querying WeChat. */
   momentsStatus(accountId: string, signal?: AbortSignal): Promise<MomentsStatus> {
     return this.request(`v1/accounts/${id(accountId)}/moments/status`, { signal });
@@ -165,7 +178,8 @@ export class NativeSocialMethods extends NativeImageMethods {
    * `media` metadata. The daemon fetches the page with the account's web session and stores nothing.
    * A message without an `mp.weixin.qq.com` link fails with `article_link_required`; a page that
    * cannot be read fails with `article_unavailable` (with a factual `reason` and, for non-200 HTTP
-   * responses, `upstreamStatus`).
+   * responses, `upstreamStatus`),
+   * or with `article_blocked` when WeChat shows its blocked-page notice instead.
    */
   messageArticle(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageArticle> {
     return this.readArticle(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/article`, signal);
@@ -175,7 +189,8 @@ export class NativeSocialMethods extends NativeImageMethods {
    * structured `media` metadata. The daemon fetches the page with the account's web session and
    * stores nothing. A favorite without an `mp.weixin.qq.com` link fails with
    * `article_link_required`; a page that cannot be read fails with `article_unavailable` (with a
-   * factual `reason` and, for non-200 HTTP responses, `upstreamStatus`).
+   * factual `reason` and, for non-200 HTTP responses, `upstreamStatus`),
+   * or with `article_blocked` when WeChat shows its blocked-page notice instead.
    */
   favoriteArticle(accountId: string, favoriteId: number, signal?: AbortSignal): Promise<MessageArticle> {
     return this.readArticle(`v1/accounts/${id(accountId)}/favorites/${favoritePath(favoriteId)}/article`, signal);
@@ -185,7 +200,8 @@ export class NativeSocialMethods extends NativeImageMethods {
    * structured `media` metadata. The daemon fetches the page with the account's web session and
    * stores nothing. A post without an `mp.weixin.qq.com` link fails with `article_link_required`;
    * a page that cannot be read fails with `article_unavailable` (with a factual `reason` and, for
-   * non-200 HTTP responses, `upstreamStatus`).
+   * non-200 HTTP responses, `upstreamStatus`),
+   * or with `article_blocked` when WeChat shows its blocked-page notice instead.
    */
   momentArticle(accountId: string, momentId: string, signal?: AbortSignal): Promise<MessageArticle> {
     return this.readArticle(`v1/accounts/${id(accountId)}/moments/${id(momentId)}/article`, signal);
@@ -207,6 +223,37 @@ export class NativeSocialMethods extends NativeImageMethods {
     // The daemon asks WeChat and fetches the page once per redirect, so this can outlast an ordinary request.
     const response = await this.response(path, { signal }, false, Math.max(this.timeoutMs, ARTICLE_TIMEOUT_MS));
     return JSON.parse(new TextDecoder().decode(await this.readBounded(response))) as MessageArticle;
+  }
+  /**
+   * Turn a voice note into text with WeChat's own transcription. The daemon downloads the note if
+   * needed, sends its audio to WeChat and saves the text with the message; a text that is already
+   * saved is returned without asking WeChat. `provider` says who made it: accept values you don't
+   * know. The `status` is `failed`, with an empty text, when no speech was heard. Another kind of
+   * message fails with `voice_message_required`, a refusal with `voice_transcription_failed`, and
+   * no text within a minute with `voice_transcription_timeout`.
+   */
+  async transcribeMessage(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageTranscript> {
+    const path = `v1/accounts/${id(accountId)}/messages/${id(messageId)}/transcript`;
+    const response = await this.response(path, { method: "POST", signal }, false, Math.max(this.timeoutMs, TRANSCRIBE_TIMEOUT_MS));
+    return JSON.parse(new TextDecoder().decode(await this.readBounded(response, 1024 * 1024))) as MessageTranscript;
+  }
+  /**
+   * Look up a Mini Program by its public AppID. The daemon asks WeChat each time and stores
+   * nothing; the program isn't opened. `release` is absent when nothing is released.
+   */
+  miniProgram(accountId: string, appId: string, signal?: AbortSignal): Promise<MiniProgram> {
+    return this.request(`v1/accounts/${id(accountId)}/mini-programs/${id(appId)}`, { signal });
+  }
+  /**
+   * Download the whole package (`.wxapkg`) of a Mini Program's released `version`, checked against
+   * WeChat's MD5. Its contents are untrusted. If another version was released since you read
+   * `version` from {@link miniProgram}, it fails with `mini_program_package_changed`.
+   */
+  async miniProgramPackage(accountId: string, appId: string, version: number, signal?: AbortSignal): Promise<Uint8Array> {
+    if (!Number.isInteger(version) || version <= 0 || version > 0xffffffff) throw new Error("Invalid Mini Program version");
+    const path = `v1/accounts/${id(accountId)}/mini-programs/${id(appId)}/packages/${version}/whole`;
+    const response = await this.response(path, { signal }, false, Math.max(this.timeoutMs, MINI_PROGRAM_PACKAGE_TIMEOUT_MS));
+    return this.readBounded(response, MINI_PROGRAM_PACKAGE_MAX_BYTES);
   }
   /**
    * Inspect an ordinary red packet's cover status (`receivewxhb`) or receipt details (`qrydetailwxhb`)

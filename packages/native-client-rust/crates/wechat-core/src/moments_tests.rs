@@ -524,7 +524,7 @@ impl crate::upstream::Upstream for MomentsServer {
                 return Ok(MomentsReply::Timeline(page))
             }
             (MomentsRequest::UserPage(_), _, Some(page), _) => {
-                return Ok(MomentsReply::UserPage(page))
+                return Ok(MomentsReply::UserPage(page, Default::default()))
             }
             (MomentsRequest::ObjectDetail(_), _, _, Some(object)) => {
                 return Ok(MomentsReply::ObjectDetail(Some(Box::new(object))))
@@ -1197,6 +1197,7 @@ async fn the_stored_place_id_decides_whether_a_position_is_converted() {
         before: Some(BIG + 3),
         limit: 10,
         refresh: false,
+        pinned: false,
     };
     let page = core.moments_page("one", query).await.unwrap();
     assert_eq!(page.items.len(), 2);

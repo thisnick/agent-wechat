@@ -11,6 +11,7 @@ unsafe extern "C" {
     fn aw_silk_encode(
         pcm: *const i16,
         samples: i32,
+        bit_rate: i32,
         out: *mut u8,
         capacity: i32,
         length: *mut i32,
@@ -44,10 +45,10 @@ unsafe extern "C" {
     fn aw_silk_dec_free(ctx: *mut std::ffi::c_void);
 }
 pub const SAMPLE_RATE: u32 = 16000;
-/// Target bit rate of the single bundled encoder profile (`silk_bridge.c`).
-/// SILK's wideband range tops out here; the previous 16 kbit/s profile was
-/// audibly destructive for anything richer than speech, and the rate control is
-/// soft, so the actual stream lands well under this ceiling.
+/// Highest bit rate of the bundled note encoder (`silk_bridge.c`), at the top of
+/// SILK's wideband range. 16 kbit/s was audibly destructive for anything richer
+/// than speech. Notes over 32 seconds get less, down to 21 kbit/s at 60 seconds,
+/// so that WeChat's voice-to-text still takes them.
 pub const BIT_RATE: u32 = 40000;
 /// Duration of one encoded SILK packet in the bundled profile.
 pub const FRAME_MS: u32 = 20;
@@ -63,12 +64,25 @@ const MAX_DECODE_SAMPLES: usize = (MAX_DECODE_MS / 1000 * SAMPLE_RATE) as usize;
 const MAX_DECODE_STREAM_BYTES: usize = 4 * 1024 * 1024;
 /// Encoded-size bound for one maximum-length note from the bundled profile:
 /// the 10-byte header plus, per 20 ms packet, a 2-byte length prefix and the
-/// 40 kbit/s payload budget (100 bytes) with 1.5x headroom. SILK rate control
-/// is soft, so single packets may exceed the budget; the observed 60-second
-/// worst case (full-scale white noise) averages about 2.2 KB/s, or 131 KB.
+/// payload budget at [`BIT_RATE`] (100 bytes) with 1.5x headroom. SILK rate
+/// control is soft, so single packets may exceed the budget.
 pub const MAX_NOTE_BYTES: usize = 10
     + (MAX_NOTE_MS / FRAME_MS) as usize * (2 + (BIT_RATE / 8 * FRAME_MS / 1000) as usize * 3 / 2);
 const _: () = assert!(MAX_NOTE_BYTES <= MAX_STREAM_BYTES);
+
+/// Size a note's bit rate aims at. WeChat's voice-to-text returns no text for a
+/// note that is too large: a 48-second note of 188 KB was transcribed, and one of
+/// 212 KB was not.
+#[cfg(feature = "voice-silk")]
+const NOTE_TARGET_BYTES: u64 = 160_000;
+
+/// Bit rate for a note of `samples`: [`BIT_RATE`], or less for a longer note, so
+/// that it stays within [`NOTE_TARGET_BYTES`]. A 60-second note gets 21 kbit/s.
+#[cfg(feature = "voice-silk")]
+fn note_bit_rate(samples: usize) -> u32 {
+    let rate = NOTE_TARGET_BYTES * 8 * u64::from(SAMPLE_RATE) / samples.max(1) as u64;
+    rate.min(u64::from(BIT_RATE)) as u32
+}
 
 fn header_offset(input: &[u8]) -> Option<usize> {
     if input.len() >= 10 && input[1..10] == *b"#!SILK_V3" {
@@ -102,6 +116,7 @@ pub fn encode(pcm: &[i16]) -> Result<Vec<u8>> {
         aw_silk_encode(
             pcm.as_ptr(),
             pcm.len() as i32,
+            note_bit_rate(pcm.len()) as i32,
             out.as_mut_ptr(),
             out.len() as i32,
             &mut length,
@@ -381,6 +396,29 @@ mod tests {
         assert_eq!(&wav_bytes[8..12], b"WAVE");
         assert_eq!(wav_bytes.len(), 44 + 8);
         assert!(wav(&vec![0i16; MAX_DECODE_SAMPLES + 1]).is_err());
+    }
+
+    #[cfg(feature = "voice-silk")]
+    #[test]
+    fn a_long_note_stays_small_enough_for_voice_to_text() {
+        // Noise under a changing volume needs more bits than speech does.
+        let mut seed = 1u32;
+        let note = |seconds: usize, seed: &mut u32| -> Vec<i16> {
+            (0..seconds * SAMPLE_RATE as usize)
+                .map(|i| {
+                    *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let noise = (*seed >> 16) as i16 as f64 / 4.0;
+                    (noise * (i as f64 / 4000.0).sin().abs()) as i16
+                })
+                .collect()
+        };
+        assert_eq!(note_bit_rate(32 * SAMPLE_RATE as usize), BIT_RATE);
+        assert_eq!(note_bit_rate(MAX_SAMPLES), 21_333);
+        for seconds in [20, 32, 45, 50, 60] {
+            let encoded = encode(&note(seconds, &mut seed)).unwrap();
+            assert!(encoded.len() <= 188_000, "{seconds} s: {}", encoded.len());
+            assert_eq!(validate_framing(&encoded).unwrap(), seconds as u32 * 1000);
+        }
     }
 
     #[cfg(feature = "voice-silk")]

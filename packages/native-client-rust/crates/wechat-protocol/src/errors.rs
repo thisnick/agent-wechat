@@ -62,6 +62,11 @@ pub enum Service {
     Favorites,
     /// A group's invite QR code.
     GroupQrCode,
+    /// A group's pinned messages: reading the list, pinning and unpinning.
+    GroupPins,
+    /// A change only a group's managers can make: its administrators, and
+    /// whether new members need approval.
+    GroupAdministration,
     /// Web page authorization (`geta8key` family).
     WebView,
     /// Per-contact typing ticket sync (`bypinfosynctypingcontactticket`).
@@ -72,6 +77,12 @@ pub enum Service {
     UploadAvatar,
     /// Logged-in account's personal QR code (`getqrcode`).
     OwnQrCode,
+    /// Voice-to-text transcription (`checkvoicetrans`, `uploadvoicefortrans`, `getvoicetransres`).
+    VoiceTranscription,
+    /// Mini Program information and package addresses (`wxaattrsync`, `getwxacdndownloadurl`).
+    MiniProgram,
+    /// The result for one package, carried in an accepted `getwxacdndownloadurl` reply.
+    MiniProgramPackage,
 }
 
 impl Service {
@@ -106,11 +117,16 @@ impl Service {
             Self::Moments => "Moments service",
             Self::Favorites => "Favorites service",
             Self::GroupQrCode => "Group QR code",
+            Self::GroupPins => "Group pins",
+            Self::GroupAdministration => "Group administration",
             Self::WebView => "Web page authorization",
             Self::TypingTicketSync => "Typing ticket sync service",
             Self::OwnProfile => "Own profile service",
             Self::UploadAvatar => "Avatar upload service",
             Self::OwnQrCode => "Own QR code",
+            Self::VoiceTranscription => "Voice transcription service",
+            Self::MiniProgram => "Mini Program service",
+            Self::MiniProgramPackage => "Mini Program package",
         }
     }
 }
@@ -170,6 +186,7 @@ impl ServiceRejected {
                     | Service::Sync
                     | Service::Contact
                     | Service::ContactSync
+                    | Service::Room
                     | Service::TypingTicketSync
                     | Service::AppAttachment
                     | Service::SavedDeviceLogin
@@ -178,6 +195,10 @@ impl ServiceRejected {
                     | Service::OwnProfile
                     | Service::UploadAvatar
                     | Service::OwnQrCode
+                    | Service::VoiceTranscription
+                    | Service::GroupPins
+                    | Service::GroupAdministration
+                    | Service::MiniProgram
             )
     }
 }
@@ -289,6 +310,7 @@ mod tests {
             Service::Sync,
             Service::Contact,
             Service::ContactSync,
+            Service::Room,
             Service::AppAttachment,
             Service::SavedDeviceLogin,
             Service::AccountAuthentication,
@@ -296,6 +318,10 @@ mod tests {
             Service::OwnProfile,
             Service::UploadAvatar,
             Service::OwnQrCode,
+            Service::VoiceTranscription,
+            Service::GroupPins,
+            Service::GroupAdministration,
+            Service::MiniProgram,
         ] {
             assert!(is_session_rejected(
                 &ServiceRejected::new(service, -13).into()
@@ -304,7 +330,12 @@ mod tests {
                 &ServiceRejected::new(service, -130).into()
             ));
         }
-        for service in [Service::CdnBootstrap, Service::Voice, Service::LoginPoll] {
+        for service in [
+            Service::CdnBootstrap,
+            Service::Voice,
+            Service::LoginPoll,
+            Service::MiniProgramPackage,
+        ] {
             assert!(!is_session_rejected(
                 &ServiceRejected::new(service, -13).into()
             ));

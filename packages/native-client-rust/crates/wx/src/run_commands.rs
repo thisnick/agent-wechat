@@ -80,16 +80,21 @@ async fn contacts(
             marks,
             privacy,
             remark,
+            notes,
             labels,
             options,
         } => {
             let change = contact_requests_cli::ContactChange {
                 privacy,
                 remark,
+                notes,
                 labels,
                 marks,
             };
             contact_requests_cli::set_contact(r, id, change, options).await
+        }
+        ContactCommand::RemarkImage { id, output } => {
+            contact_requests_cli::download_remark_image(r, &id, output).await
         }
         ContactCommand::Remove { id, options } => {
             client_actions::setting(
@@ -450,16 +455,7 @@ async fn messages(
     count_send: &mut bool,
 ) -> Result<Option<Value>> {
     Ok(Some(match command {
-        MessageCommand::Recall {
-            id,
-            server_id,
-            idempotency_key,
-            detach,
-            wait,
-        } => {
-            client_actions::recall(r, settings, id, server_id, idempotency_key, detach, wait)
-                .await?
-        }
+        MessageCommand::Recall(args) => recall_cli::run(r, settings, args).await?,
         MessageCommand::Transfer(command) => transfer_commands::run(r, command).await?,
         MessageCommand::RedPacket(command) => red_packet_commands::run(r, command).await?,
         MessageCommand::Watch { after, cursor_file } => {
@@ -512,8 +508,12 @@ async fn messages(
             output.message(&message)?;
             return Ok(None);
         }
-        MessageCommand::Article { id } => {
-            article_cli::run(r, &id, output).await?;
+        MessageCommand::Article(args) => {
+            article_cli::run(r, &args.id, output).await?;
+            return Ok(None);
+        }
+        MessageCommand::Transcribe(args) => {
+            transcribe_cli::run(r, args, output).await?;
             return Ok(None);
         }
         MessageCommand::Send(args) => {
@@ -651,6 +651,7 @@ pub(crate) async fn dispatch(
         }
         Command::Stickers { command } => stickers_cli::run(r, command).await?,
         Command::Me { command } => me_cli::run(r, command).await?,
+        Command::MiniProgram { command } => miniprogram_cli::run(r, command).await?,
         Command::Moments {
             command: moments_cli::MomentsCommand::Article { id },
         } => {

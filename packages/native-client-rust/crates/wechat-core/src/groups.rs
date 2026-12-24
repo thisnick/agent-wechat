@@ -110,6 +110,10 @@ impl Core {
             }
         ));
         value["minimized"] = json!(flag.map(|f| f & 0x10000000 != 0));
+        value["joinApproval"] = json!(wechat_protocol::group_join_approval(integer(
+            &contact.raw_fields,
+            "chat_room_type"
+        )));
         value["savedToContacts"] = json!(flag.map(|f| f & 1 != 0));
         value["isInGroup"] = json!(
             integer(&contact.raw_fields, "is_in_chat_room").and_then(|n| match n {
@@ -964,6 +968,12 @@ impl Core {
     }
 }
 
+#[path = "group_administration.rs"]
+mod administration;
+#[path = "group_live.rs"]
+mod live;
+#[path = "group_pins.rs"]
+mod pins;
 #[path = "group_qr.rs"]
 mod qr;
 #[path = "group_snapshots.rs"]

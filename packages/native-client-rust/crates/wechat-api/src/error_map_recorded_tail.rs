@@ -305,6 +305,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (codes::READ_STATE_CONFLICT, 409, "read_state_conflict"),
+    (
+        codes::RECALL_BATCH_MIXED_CHATS,
+        400,
+        "recall_batch_mixed_chats",
+    ),
     (codes::RECALL_CONFIRMATION_REQUIRED, 500, "operation_failed"),
     (
         codes::RECALL_CONTROL_ACCOUNT_MISSING,
@@ -361,6 +366,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "recall_target_unavailable",
     ),
+    (codes::RECALL_WINDOW_EXPIRED, 409, "recall_window_expired"),
     (
         codes::RED_PACKET_STATUS_UNAVAILABLE,
         502,
@@ -765,9 +771,25 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::VIDEO_FRAME_RATE_LIMIT, 500, "operation_failed"),
     (codes::VIDEO_PREPARATION_MISSING, 500, "operation_failed"),
     (codes::VIDEO_STREAM_LIMIT, 500, "operation_failed"),
+    (
+        codes::VOICE_AUDIO_UNAVAILABLE,
+        409,
+        "voice_audio_unavailable",
+    ),
     (codes::VOICE_CANCELLED, 410, "voice_cancelled"),
     (codes::VOICE_DECODE_FAILED, 500, "operation_failed"),
     (codes::VOICE_DURATION_LIMIT, 500, "operation_failed"),
+    (codes::VOICE_MESSAGE_REQUIRED, 400, "voice_message_required"),
+    (
+        codes::VOICE_TRANSCRIPTION_FAILED,
+        502,
+        "voice_transcription_failed",
+    ),
+    (
+        codes::VOICE_TRANSCRIPTION_TIMEOUT,
+        504,
+        "voice_transcription_timeout",
+    ),
     (codes::WECOM_CONTACT_REQUIRED, 400, "wecom_contact_required"),
     (codes::WECOM_CONTEXT_REQUIRED, 400, "wecom_context_required"),
     (

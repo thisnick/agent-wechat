@@ -18,6 +18,8 @@ const SERVER_ID_BASE: u64 = 9_007_199_254_740_993;
 mod contacts;
 #[path = "favorites_engine.rs"]
 mod favorites;
+#[path = "group_pins_engine.rs"]
+mod group_pins;
 #[path = "group_engine.rs"]
 mod groups;
 #[path = "inbound_engine.rs"]
@@ -88,43 +90,20 @@ impl Engine {
             CREATE TABLE IF NOT EXISTS group_creations(account TEXT NOT NULL,key TEXT NOT NULL,hash TEXT NOT NULL,room TEXT NOT NULL,name TEXT NOT NULL,members TEXT NOT NULL,PRIMARY KEY(account,key),UNIQUE(account,room));",
         )?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS groups(account TEXT NOT NULL,room TEXT NOT NULL,name TEXT NOT NULL,members TEXT NOT NULL,my_name TEXT NOT NULL DEFAULT '',muted INTEGER NOT NULL DEFAULT 0,joined INTEGER NOT NULL DEFAULT 1,announcement TEXT NOT NULL DEFAULT '',PRIMARY KEY(account,room));
-        CREATE TABLE IF NOT EXISTS contact_notifications(account TEXT NOT NULL, username TEXT NOT NULL, muted INTEGER NOT NULL, PRIMARY KEY(account,username));
         CREATE TABLE IF NOT EXISTS thread_pins(account TEXT NOT NULL, username TEXT NOT NULL, pinned INTEGER NOT NULL, PRIMARY KEY(account,username));
         CREATE TABLE IF NOT EXISTS thread_folds(account TEXT NOT NULL, username TEXT NOT NULL, folded INTEGER NOT NULL, PRIMARY KEY(account,username));
         CREATE TABLE IF NOT EXISTS group_faults(account TEXT PRIMARY KEY, fault TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS saved_login_faults(account TEXT PRIMARY KEY, code INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS contact_settings(account TEXT NOT NULL, username TEXT NOT NULL, remark TEXT NOT NULL DEFAULT '', privacy INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account,username));
-        CREATE TABLE IF NOT EXISTS contact_labels(account TEXT NOT NULL, id INTEGER NOT NULL, name TEXT NOT NULL, PRIMARY KEY(account,id));
-        CREATE TABLE IF NOT EXISTS contact_label_sets(account TEXT NOT NULL, username TEXT NOT NULL, ids TEXT NOT NULL, PRIMARY KEY(account,username));
         CREATE TABLE IF NOT EXISTS metadata_faults(account TEXT NOT NULL, kind TEXT NOT NULL, remaining INTEGER NOT NULL, PRIMARY KEY(account,kind));
         CREATE TABLE IF NOT EXISTS typing_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT, account TEXT NOT NULL, receiver TEXT NOT NULL, status TEXT NOT NULL);
         INSERT OR IGNORE INTO groups(account,room,name,members) SELECT account,room,name,members FROM group_creations;")?;
         moments::create(&db)?;
         own_profile::create(&db)?;
-        contacts::openim::create(&db)?;
+        contacts::create(&db)?;
         favorites::create(&db)?;
         red_packets::init(&db)?;
-        // Member and detail versions advance when another member changes a group.
-        let versioned: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('groups') WHERE name='version')",
-            [],
-            |r| r.get(0),
-        )?;
-        if !versioned {
-            db.execute_batch("ALTER TABLE groups ADD COLUMN version INTEGER NOT NULL DEFAULT 1")?;
-        }
-        // This account's private remark and save-to-contacts setting per group.
-        let remarked: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('groups') WHERE name='remark')",
-            [],
-            |r| r.get(0),
-        )?;
-        if !remarked {
-            db.execute_batch(
-                "ALTER TABLE groups ADD COLUMN remark TEXT NOT NULL DEFAULT '';
-                ALTER TABLE groups ADD COLUMN saved INTEGER NOT NULL DEFAULT 0;",
-            )?;
-        }
+        group_pins::create(&db)?;
+        groups::upgrade(&db)?;
         // Upgrade only synthetic fixture snapshots from the earlier UI preview.
         // Existing messages, group identities and membership stay intact.
         if db
@@ -215,6 +194,13 @@ impl Engine {
                 take_metadata_fault(&db, &session.account, MetadataKind::GroupDetail)?;
                 Ok(serde_json::to_value(groups::detail(&db, &session, &room)?)?)
             }
+            Request::GroupPinChange {
+                session,
+                room,
+                change,
+            } => Ok(serde_json::to_value(group_pins::change(
+                &db, &session, &room, &change,
+            )?)?),
             Request::GroupQrCode { session, room } => {
                 check_session(&db, &session)?;
                 validate_destination(&db, &session.account, &room)?;
@@ -329,6 +315,9 @@ impl Engine {
                     &username,
                 )?)?)
             }
+            Request::ContactRemarkImage { session, username } => Ok(serde_json::to_value(
+                contacts::notes::image(&db, &session, &username)?,
+            )?),
             Request::Avatar { session, username } => {
                 check_session(&db, &session)?;
                 validate_destination(&db, &session.account, &username)?;

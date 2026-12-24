@@ -20,9 +20,14 @@ pub(crate) fn all_routes() -> impl Iterator<Item = &'static Route> {
     ROUTES
         .iter()
         .chain(groups::ROUTES)
+        .chain(crate::groups::administration::ROUTES)
+        .chain(crate::groups::pins::ROUTES)
         .chain(moments::ROUTES)
         .chain(crate::contact_labels::ROUTES)
+        .chain(crate::contact_remark_image::ROUTES)
         .chain(crate::own_profile::ROUTES)
+        .chain(crate::mini_programs::ROUTES)
+        .chain(crate::voice_transcripts::ROUTES)
 }
 pub(crate) const ROUTES: &[Route] = &[
     Route {method:"POST",path:"/v1/accounts/{a}/search/contacts",id:"searchContacts",tag:"contacts",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::Type("NativeContactSearchRequest"),query:Body::None,response:Body::Type("NativeContactSearch"),status:200,sdk:&[("response","NativeContactSearch")],summary:"Discover a person on WeChat and return an opaque send reference."},
@@ -32,7 +37,7 @@ pub(crate) const ROUTES: &[Route] = &[
     Route {method:"POST",path:"/v1/accounts/{a}/contact-requests/{id}/accept",id:"acceptContactRequest",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::Required,request:Body::Type("NativeContactRequestAccept"),query:Body::None,response:Body::Type("NativeOperation"),status:202,sdk:&[("response","NativeOperation")],summary:"Accept the exact inspected incoming request."},
     Route {method:"DELETE",path:"/v1/accounts/{a}/contact-requests/{id}",id:"deleteContactRequest",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::Type("NativeContactRequestVersion"),query:Body::None,response:Body::Type("NativeOperation"),status:202,sdk:&[("response","NativeOperation")],summary:"Delete local request history; does not reject or cancel on the server. Repeating it leaves the same state, so it takes no Idempotency-Key."},
     Route {method:"DELETE",path:"/v1/accounts/{a}/contacts/{id}",id:"removeContact",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::None,query:Body::None,response:Body::Type("NativeOperation"),status:202,sdk:&[("response","NativeOperation")],summary:"Remove this contact, ordinary or WeCom, keeping chat history. Repeating it leaves the same state, so it takes no Idempotency-Key."},
-    Route {method:"PATCH",path:"/v1/accounts/{a}/contacts/{id}",id:"updateContact",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::Type("NativeContactUpdate"),query:Body::None,response:Body::Type("NativeOperation"),status:202,sdk:&[("response","NativeOperation")],summary:"Change relationship privacy, the remark or the labels against the inspected version. A WeCom contact takes only a remark. It sets values against `expectedVersion`, so it takes no Idempotency-Key."},
+    Route {method:"PATCH",path:"/v1/accounts/{a}/contacts/{id}",id:"updateContact",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::Type("NativeContactUpdate"),query:Body::None,response:Body::Type("NativeOperation"),status:202,sdk:&[("response","NativeOperation")],summary:"Change relationship privacy, the remark, the private description or the labels against the inspected version. A WeCom contact takes no description, labels or privacy. It sets values against `expectedVersion`, so it takes no Idempotency-Key."},
     Route {method:"GET",path:"/v1/accounts/{a}/contact-mutations/by-idempotency-key",id:"contactMutationByKey",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("ContactMutationKeyQuery"),response:Body::Type("NativeOperation"),status:200,sdk:&[("response","NativeOperation")],summary:"Inspect a contact operation using its original idempotency key."},
 
     Route {method:"PUT",path:"/v1/accounts/{a}/sticker-packs/{id}/membership",id:"addStickerPack",tag:"stickers",scope:Scope::One("send"),idempotency:Idempotency::Required,request:Body::Type("StickerPackMembershipRequest"),query:Body::None,response:Body::Type("MediaJob"),status:202,sdk:&[("response","MediaJob")],summary:"Establish eligible-free pack membership, independently of content acquisition."},
@@ -82,7 +87,7 @@ pub(crate) const ROUTES: &[Route] = &[
         sdk: &[],
         summary: "Read or stream a Channels favorite's cover image or video with Range and If-None-Match support. Accepts an Authorization: Bearer header or a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets.",
     },
-    Route {method:"PATCH",path:"/v1/accounts/{a}/favorites/{id}",id:"updateFavoriteTags",tag:"favorites",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::Type("FavoriteTagsUpdate"),query:Body::None,response:Body::Type("FavoriteTagsChange"),status:200,sdk:&[("response","FavoriteTagsChange")],summary:"Add tags to a favorite and remove tags from it on WeChat, in one request. Names no tag has create tags."},
+    Route {method:"PATCH",path:"/v1/accounts/{a}/favorites/{id}",id:"updateFavoriteTags",tag:"favorites",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::Type("FavoriteTagsUpdate"),query:Body::None,response:Body::Type("FavoriteTagsChange"),status:200,sdk:&[("response","FavoriteTagsChange")],summary:"Add tags to a favorite and remove tags from it on WeChat, in one request, or star it. Names no tag has create tags."},
     Route {
         method: "PUT",
         path: "/v1/accounts/{a}/favorites/{id}/note",
@@ -1151,6 +1156,23 @@ pub(crate) const ROUTES: &[Route] = &[
         status: 202,
         sdk: &[("response", "NativeOperation")],
         summary: "Recall a message you sent, identified by its exact server ID. Poll the returned operation.",
+    },
+    Route {
+        method: "POST",
+        path: "/v1/accounts/{a}/messages/recall",
+        id: "recallMessages",
+        tag: "messages",
+        scope: Scope::One("send"),
+        idempotency: Idempotency::Required,
+        request: Body::Type("NativeRecallBatchRequest"),
+        query: Body::None,
+        response: Body::Type("NativeRecallBatch"),
+        status: 202,
+        sdk: &[
+            ("request", "NativeRecallBatchRequest"),
+            ("response", "NativeRecallBatch"),
+        ],
+        summary: "Recall up to 100 messages you sent in one chat. Returns one operation per message; poll each.",
     },
     Route {
         method: "GET",

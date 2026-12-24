@@ -219,6 +219,10 @@ pub struct FavoriteSummary {
     /// Description or text; a link's page description when the favorite has
     /// none of its own. Null when there is none or the favorite is pending.
     pub description: Option<String>,
+    /// Whether the favorite has a star. Null when that isn't known: the
+    /// favorite is still pending, or the official Linux client saved it, which
+    /// leaves the star out. Null doesn't mean it has no star.
+    pub starred: Option<bool>,
     /// The favorite's tags, in the order WeChat lists them.
     pub tags: Vec<FavoriteTagRef>,
     /// Where the favorite was saved from.
@@ -414,6 +418,7 @@ struct Parsed {
     title: Option<String>,
     description: Option<String>,
     created_at: Option<u32>,
+    starred: Option<bool>,
     link: Option<FavoriteLink>,
     location: Option<FavoriteLocation>,
     items: Vec<ParsedItem>,
@@ -535,6 +540,9 @@ fn parse(xml: &str) -> Parsed {
         title: field(root, "title").or(page_title),
         description: field(root, "desc").or(page_description),
         created_at: child(root, "source").and_then(|source| number(source, "createtime")),
+        // WeChat adds `<startype>` to its copy: 1 with a star, 0 without. No
+        // `fav_db_item` column holds it.
+        starred: number::<u32>(root, "startype").map(|kind| kind != 0),
         link,
         location,
         items,
@@ -588,6 +596,7 @@ pub(super) fn favorite(
         type_code: item.item_type,
         title: parsed.title,
         description: parsed.description,
+        starred: parsed.starred,
         tags: item
             .tag_ids
             .iter()

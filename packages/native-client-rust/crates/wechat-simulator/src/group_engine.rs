@@ -4,11 +4,39 @@ use super::*;
 use pinyin::ToPinyin;
 use wechat_protocol::GroupRpc;
 
+#[path = "group_administration_engine.rs"]
+mod administration;
+
 /// `contact.flag` bit of a folded group.
 const GROUP_FOLDED: u64 = 0x1000_0000;
 /// Secondary flag bit (field 83) of a folded direct chat.
 const DIRECT_FOLDED: u64 = 0x80;
 
+/// Add the group columns that databases from earlier versions lack.
+pub(super) fn upgrade(db: &Connection) -> Result<()> {
+    // Member and detail versions advance when another member changes a group.
+    let versioned: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('groups') WHERE name='version')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !versioned {
+        db.execute_batch("ALTER TABLE groups ADD COLUMN version INTEGER NOT NULL DEFAULT 1")?;
+    }
+    // This account's private remark and save-to-contacts setting per group.
+    let remarked: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('groups') WHERE name='remark')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !remarked {
+        db.execute_batch(
+            "ALTER TABLE groups ADD COLUMN remark TEXT NOT NULL DEFAULT '';
+                ALTER TABLE groups ADD COLUMN saved INTEGER NOT NULL DEFAULT 0;",
+        )?;
+    }
+    administration::upgrade(db)
+}
 fn text(fields: &[p::Field], field: u32) -> Result<String> {
     Ok(std::str::from_utf8(p::data(fields, field)?)?.into())
 }
@@ -153,6 +181,7 @@ pub(super) fn contact(db: &Connection, account: &str, username: &str) -> Result<
         fields.extend([
             p::uint(17, u64::from(!muted)),
             p::uint(85, if joined { 1 } else { 2 }),
+            administration::access_type(db, account, username)?,
         ]);
         // Member (53) and detail (64) versions announce a change that the hub
         // refreshes. A group nobody else has changed carries neither.
@@ -177,6 +206,7 @@ pub(super) fn contact(db: &Connection, account: &str, username: &str) -> Result<
     fields.push(p::bytes(6, &p::buffer(b"")));
     fields.push(p::bytes(2, &p::bytes(1, name.as_bytes())));
     if !group && !is_self {
+        fields.extend(super::contacts::notes::fields(db, account, username)?);
         // Label IDs, once labels have been set for this contact (CGI 638).
         if let Some(ids) = super::contacts::labels::label_set(db, account, username)? {
             fields.push(p::bytes(61, ids.as_bytes()));
@@ -434,6 +464,10 @@ pub(super) fn mutate(db: &mut Connection, session: &Session, rpc: &GroupRpc) -> 
                 notify(&tx, &session.account, 1)?;
             }
         }
+        889 | 259 => {
+            let add = rpc.cgi == 889;
+            administration::set_administrators(&tx, &session.account, &fields, add)?;
+        }
         681 => {
             let list = p::decode(p::data(&fields, 1)?)?;
             ensure!(p::scalar(&list, 1)? == 1, "invalid_simulator_group_request");
@@ -444,7 +478,7 @@ pub(super) fn mutate(db: &mut Connection, session: &Session, rpc: &GroupRpc) -> 
                 "invalid_simulator_group_request"
             );
             let payload = p::decode(&p::unbuffer(p::data(&item, 2)?)?)?;
-            let room = if opcode == 48 {
+            let room = if matches!(opcode, 48 | 66) {
                 text(&payload, 1)?
             } else {
                 sk(&payload, 1)?
@@ -481,6 +515,7 @@ pub(super) fn mutate(db: &mut Connection, session: &Session, rpc: &GroupRpc) -> 
                         params![session.account, room, p::scalar(&payload, 2)? == 0],
                     )?;
                 }
+                66 => administration::set_join_approval(&tx, &session.account, &room, &payload)?,
                 74 => apply_oplog_fold(&tx, &session.account, &room, &payload)?,
                 _ => bail!("unsupported_simulator_group_operation"),
             }
@@ -525,6 +560,7 @@ pub(super) fn roster(db: &Connection, session: &Session, room: &str) -> Result<V
     )?;
     let mut members: Vec<String> = serde_json::from_str(&raw)?;
     members.push(own(&session.account));
+    let administrators = administration::administrators(db, &session.account, room)?;
     let mut data = vec![p::uint(1, members.len() as u64)];
     let mut fields = vec![
         p::bytes(1, &p::uint(1, 0)),
@@ -541,11 +577,12 @@ pub(super) fn roster(db: &Connection, session: &Session, room: &str) -> Result<V
         if member == own(&session.account) && !my_name.is_empty() {
             member_fields.push(p::bytes(3, my_name.as_bytes()));
         }
-        member_fields.push(p::uint(6, 0));
+        member_fields.push(administration::member_flags(&administrators, &member));
         data.push(p::bytes(2, &p::message(&member_fields)?));
         fields.push(p::bytes(7, &p::bytes(1, member.as_bytes())));
     }
     fields.push(p::bytes(4, &p::message(&data)?));
+    fields.extend(administration::administrator_list(&administrators));
     p::message(&fields)
 }
 /// A CGI 168 reply carrying a synthetic invite code as an image, as WeChat
@@ -572,5 +609,9 @@ pub(super) fn detail(db: &Connection, session: &Session, room: &str) -> Result<V
         p::uint(3, version.into()),
         p::bytes(4, own(&session.account).as_bytes()),
         p::uint(5, clock(db)?.into()),
+        p::bytes(
+            14,
+            &p::buffer(&group_pins::list(db, &session.account, room)?),
+        ),
     ])
 }

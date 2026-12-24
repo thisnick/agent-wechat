@@ -61,6 +61,9 @@ struct OpenImJob {
     not_before: i64,
 }
 
+/// The write intent of queued WeCom work.
+const OPENIM_WORK: &str = "openim-work";
+
 fn job_key(prefix: &str, name: &str) -> String {
     format!("{prefix}{:x}", Sha256::digest(name.as_bytes()))
 }
@@ -84,6 +87,7 @@ impl Core {
             }
             if let Err(error) = self.apply_openim_command(account, command, &receipt, "openim_sync")
             {
+                let error = held_batches::unless_signed_out(error)?;
                 if blockers.len() < 50 {
                     blockers.push(held_batches::held_command(command.id, &error));
                 }
@@ -547,7 +551,9 @@ impl Core {
         mut permit: Option<&mut crate::account_network::AccountNetworkPermit>,
     ) -> Result<()> {
         let (location, keys) = self.profile_location_keys(account)?;
-        let options = self.write_options(account, "openim-work")?;
+        // Ask nothing whose reply couldn't be saved. The request releases the
+        // account lock, so each write below checks again.
+        self.write_options(account, OPENIM_WORK)?;
         let upstream = self.account_upstream(account)?;
         match work {
             OpenImWork::Lookup { username, .. } if username.ends_with("@im.chatroom") => {
@@ -558,6 +564,7 @@ impl Core {
                 self.keep_openim_receipt(account, LOOKUP_RECEIPT, &raw)?;
                 let record = openim::decode_chatroom_contact(&raw, username)?;
                 let row = openim_contacts::chatroom_row(&record);
+                let options = self.write_options(account, OPENIM_WORK)?;
                 wechat_profile::apply_openim_chatroom(&location, &keys, &row, &options)?;
             }
             OpenImWork::Lookup { username, ticket } => {
@@ -577,7 +584,7 @@ impl Core {
                 })?;
                 self.keep_openim_receipt(account, LOOKUP_RECEIPT, &raw)?;
                 let record = openim::decode_contact_reply(&raw, username)?;
-                self.save_openim_record(account, &record, "openim-work", None)?;
+                self.save_openim_record(account, &record, OPENIM_WORK, None)?;
             }
             OpenImWork::Labels {
                 app_id,
@@ -595,6 +602,7 @@ impl Core {
                     &openim::decode_resource(&raw)?,
                     chrono::Utc::now().timestamp(),
                 );
+                let options = self.write_options(account, OPENIM_WORK)?;
                 wechat_profile::save_openim_resource(&location, &keys, &rows, &options)?;
             }
         }

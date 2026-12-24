@@ -941,6 +941,20 @@ fn the_view_reads_the_fields_of_each_type() {
     );
     assert_eq!(messages[1].data_type, FavoriteDataType::Image);
     assert!(record.data_items.is_empty());
+    // The star is in the copy WeChat sends, in the shape a lab run read.
+    let starred = |field: &str| {
+        let xml = format!("<favitem type=\"1\"><desc>startype 1</desc>{field}</favitem>");
+        view::favorite(&stored(1, &xml), &tags).summary.starred
+    };
+    assert_eq!(
+        starred("<startype>1</startype><starbizkey></starbizkey>"),
+        Some(true)
+    );
+    assert_eq!(
+        starred("<startype>0</startype><starbizkey></starbizkey>"),
+        Some(false)
+    );
+    assert_eq!(starred(""), None);
     // Unknown types keep their number; unreadable XML gives no fields.
     let other = view::favorite(&stored(77, "<favitem><desc>"), &tags);
     assert_eq!(

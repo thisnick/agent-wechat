@@ -277,29 +277,13 @@ impl TestCallIo for Host {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unconfirmed_read_only_sync_retains_receipt_without_blocking_known_room_cleanup() {
+async fn unconfirmed_read_only_sync_leaves_journal_empty_without_blocking_known_room_cleanup() {
     let f = Fixture::new(Hold::AfterHandoff).await;
     f.host.fail_live_sync.store(true, Ordering::Release);
     f.host.release();
     let (_, result) = f.start(CallHostRoute::LiveSync, 1).await.unwrap();
     assert!(result.is_err());
-    let records = f.records();
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].outcome, "needs_review");
-    assert!(records[0].encrypted_request.is_some());
-    assert!(records[0].encrypted_reply.is_none());
-    assert!(!f
-        .core
-        .store
-        .begin_call_action(
-            "one",
-            &f.transport.call_id,
-            "1",
-            9262,
-            &records[0].request_digest,
-            records[0].encrypted_request.as_deref().unwrap()
-        )
-        .unwrap());
+    assert!(f.records().is_empty());
     // Only the journal admission is exercised here. Actual cleanup still
     // requires the existing account, room, owner and terminal-request fences.
     let sealed = f
@@ -575,7 +559,7 @@ impl Fixture {
             .unwrap()
     }
     async fn entered(&self) {
-        tokio::time::timeout(Duration::from_secs(2), self.host.entered.notified())
+        tokio::time::timeout(Duration::from_secs(30), self.host.entered.notified())
             .await
             .unwrap();
     }
@@ -729,14 +713,26 @@ fn dial_exit_transfer_reply() -> Vec<u8> {
     p::message(&[p::bytes(1, &[8, 0]), p::bytes(2, &body)]).unwrap()
 }
 
-fn spawn_synthetic_relay(
-    step_delay: Duration,
-) -> (
-    std::net::SocketAddr,
-    Arc<std::sync::atomic::AtomicUsize>,
-    Arc<AtomicBool>,
-    thread::JoinHandle<()>,
-) {
+struct SyntheticRelay {
+    endpoint: std::net::SocketAddr,
+    checkins: Arc<std::sync::atomic::AtomicUsize>,
+    stop: Arc<AtomicBool>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for SyntheticRelay {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(handle) = self.handle.take() {
+            let joined = handle.join();
+            if !thread::panicking() {
+                joined.unwrap();
+            }
+        }
+    }
+}
+
+fn spawn_synthetic_relay(step_delay: Duration) -> SyntheticRelay {
     use wechat_protocol::calls::relay::{
         decrypt_checkin, encrypt_checkin, frame_outer, unframe_outer,
     };
@@ -765,8 +761,8 @@ fn spawn_synthetic_relay(
     };
     let handle = thread::spawn(move || {
         let mut buf = [0u8; 8198];
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !stop_thread.load(Ordering::Acquire) && Instant::now() < deadline {
+        let mut seen_checkins = std::collections::HashSet::new();
+        while !stop_thread.load(Ordering::Acquire) {
             match server.recv_from(&mut buf) {
                 Ok((n, src)) if n > 0 && buf[0] == 0xd5 => {
                     let outer = p::decode(unframe_outer(&buf[..n]).unwrap()).unwrap();
@@ -777,8 +773,13 @@ fn spawn_synthetic_relay(
                     if !step_delay.is_zero() {
                         thread::sleep(step_delay);
                     }
-                    checkins_thread.fetch_add(1, Ordering::AcqRel);
-                    if server_text.is_empty() {
+                    let is_continuation = !server_text.is_empty();
+                    // Count unique (socket, stage) check-ins so 200 ms retransmits
+                    // under CPU load do not look like a second check-in after Join.
+                    if seen_checkins.insert((src, is_continuation)) {
+                        checkins_thread.fetch_add(1, Ordering::AcqRel);
+                    }
+                    if !is_continuation {
                         let resp = p::message(&[
                             p::uint(1, 0),
                             p::uint(2, u64::from(u32::from_le_bytes([127, 0, 0, 1]))),
@@ -816,10 +817,16 @@ fn spawn_synthetic_relay(
             }
         }
     });
-    (endpoint, checkins, stop, handle)
+    SyntheticRelay {
+        endpoint,
+        checkins,
+        stop,
+        handle: Some(handle),
+    }
 }
 
 mod dial_outcome;
+mod poll_budget;
 
 struct DialHost {
     pending_roster: Mutex<Option<dial_outcome::PendingRoster>>,
@@ -864,7 +871,7 @@ impl TestCallIo for DialHost {
                 let n = self.live_sync_calls.fetch_add(1, Ordering::AcqRel);
                 if let Some((checkins, needed)) = &self.answer_after_checkins {
                     if n == 0 {
-                        let deadline = Instant::now() + Duration::from_secs(3);
+                        let deadline = Instant::now() + Duration::from_secs(30);
                         while checkins.load(Ordering::Acquire) < *needed
                             && Instant::now() < deadline
                         {
@@ -1032,7 +1039,7 @@ impl DialFixture {
             )
             .await
             .unwrap();
-        let (call_id, outcome) = tokio::time::timeout(Duration::from_secs(2), async {
+        let (call_id, outcome) = tokio::time::timeout(Duration::from_secs(30), async {
             while let Some(event) = observer.events.recv().await {
                 if let CallEvent::State { call } = event {
                     // Not `Uncertain`: the service still holds that call, so the
@@ -1111,7 +1118,7 @@ async fn caller_ringing_relay_preconnect_completes_while_ringing_and_reuses_on_j
 
 #[tokio::test]
 async fn manual_cancel_while_ringing_sends_the_hang_up_reason() {
-    use CallHostRoute::{AppAuth, Cancel, Invite};
+    use CallHostRoute::{AppAuth, Cancel, Invite, LiveSync};
     // The ring timeout is far longer than the test, so only the owner's Cancel ends it.
     let f = DialFixture::with_relay(2, false, None, None, Duration::from_secs(600));
     let mut owner = f.service.connect("one", "dial-owner", true).await.unwrap();
@@ -1162,22 +1169,23 @@ async fn manual_cancel_while_ringing_sends_the_hang_up_reason() {
     })
     .await
     .expect("cancel deadline");
-    assert_eq!(*f.host.submitted.lock().unwrap(), [AppAuth, Invite, Cancel]);
+    // The ringing call may poll before the Cancel reaches it.
+    let mut routes = f.host.submitted.lock().unwrap().clone();
+    routes.retain(|route| *route != LiveSync);
+    assert_eq!(routes, [AppAuth, Invite, Cancel]);
     assert_eq!(*f.host.cancel_reasons.lock().unwrap(), [1]);
 }
 
 #[tokio::test]
 async fn caller_ringing_relay_preconnect_aborts_cleanly_on_ringing_cancel() {
     use CallHostRoute::{AppAuth, Cancel, Invite};
-    let (endpoint, _checkins, stop_relay, relay_handle) =
-        spawn_synthetic_relay(Duration::from_millis(10));
-    let f = DialFixture::with_relay(2, false, Some(endpoint), None, Duration::ZERO);
+    let relay = spawn_synthetic_relay(Duration::from_millis(10));
+    let f = DialFixture::with_relay(2, false, Some(relay.endpoint), None, Duration::ZERO);
     let (_, outcome, routes) = f.dial("cancel-preconnect", false).await;
     assert!(matches!(outcome, BackendOutcome::Ended));
     assert_eq!(routes, [AppAuth, Invite, Cancel]);
     assert_eq!(*f.host.cancel_reasons.lock().unwrap(), [2]);
-    stop_relay.store(true, Ordering::Release);
-    relay_handle.join().unwrap();
+    drop(relay);
 }
 
 fn stage(core: &Arc<Core>, cancel: bool) {
@@ -1282,9 +1290,9 @@ async fn writer_is_free_for_staged_control_and_newer_cookie_feeds_next_rpc() {
     assert_eq!(*f.host.cookies.lock().unwrap(), [vec![], vec![77]]);
     assert_eq!(f.host.submitted.load(Ordering::Acquire), 2);
     let records = f.records();
-    assert_eq!(records.len(), 2);
+    assert_eq!(records.len(), 1);
     assert_eq!(records[0].action_id, "1");
-    assert_eq!(records[1].action_id, "2");
+    assert_eq!(records[0].route, CallHostRoute::AppAuth.command());
     assert!(records.iter().all(|record| record.outcome == "received"
         && record.encrypted_request.is_some()
         && record.encrypted_reply.is_some()));

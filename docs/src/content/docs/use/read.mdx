@@ -1,6 +1,6 @@
 ---
 title: Read and follow chats
-description: List and search chats and messages, read shared articles, pin and fold chats, follow new messages as they arrive, mark chats read or unread, read and organize your Favorites, and read Moments and their notices.
+description: List and search chats and messages, read shared articles, look up Mini Programs, pin and fold chats, follow new messages as they arrive, mark chats read or unread, read and organize your Favorites, and read Moments and their notices.
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -134,9 +134,44 @@ The daemon opens the page the way WeChat does, signed in as your account, and re
 
 <Aside title="Good to know">
 - **Only article links are read.** A message with no link, or a link to another site, answers `article_link_required` (HTTP 409).
-- **A page with no article answers `article_unavailable` (HTTP 502)** with a factual `reason` (such as `timeout`, `destination_not_allowed`, `redirect_not_allowed`, `too_many_redirects`, `http_status` with integer `upstreamStatus`, `body_missing` or `body_empty`). `article_upstream_rejected` means WeChat refused to open the page for this account.
+- **A page with no article answers `article_unavailable` (HTTP 502)** with a factual `reason` (such as `timeout`, `destination_not_allowed`, `redirect_not_allowed`, `too_many_redirects`, `http_status` with integer `upstreamStatus`, `body_missing` or `body_empty`). `article_upstream_rejected` means WeChat refused to open the page for this account. `article_blocked` means WeChat sent the read to its blocked-page notice instead of the article; this case hasn't been confirmed with a real article yet.
 - **Each read asks WeChat once per page**, the same request the app makes when you tap the link.
 - **In the app, pictures load directly over HTTPS from WeChat's image hosts (`mmbiz.qpic.cn`, `mmbiz.qlogo.cn`)**, without sending a referrer. Pictures on other hosts in the desktop app, or any picture that doesn't load, are shown as links to open in your browser.
+</Aside>
+
+## Look up a Mini Program
+
+With a Mini Program's AppID (`wx` and 16 digits or letters `a` to `f`), you can see its public details and download the package WeChat would run. This doesn't open the program or run its code.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx miniprogram info APP_ID
+wx miniprogram fetch APP_ID --output demo.wxapkg
+wx miniprogram fetch APP_ID --unpack ./demo
+```
+
+`info` shows the name, description, icon, released version and the addresses the program may connect to. `fetch` saves the package as one file, or unpacks its files into a new directory. Give both options to get both.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/mini-programs/APP_ID"
+curl -H "Authorization: Bearer $TOKEN" -o demo.wxapkg \
+  "$WX/accounts/$ACCOUNT/mini-programs/APP_ID/packages/VERSION/whole"
+```
+
+`VERSION` is `release.version` from the first response. The first request needs `read` scope, and the package needs `media`.
+
+</TabItem>
+</Tabs>
+
+<Aside title="Good to know">
+- **Only the released version can be downloaded**, up to 32 MiB. If a new version comes out between the two requests, the second one answers `mini_program_package_changed` (HTTP 409).
+- **The package is someone else's code.** The daemon checks it against WeChat's MD5, which shows it arrived intact, not that it is safe to run.
+- **Nothing is saved in the daemon.** Each request asks WeChat again.
 </Aside>
 
 ## Pin chats
@@ -347,6 +382,7 @@ wx favorites set FAVORITE_ID --note $'Packing list\nTent\nStove\nLamp'
 wx favorites set FAVORITE_ID --note "Updated trip" --keep DATA_ID --image ./view.jpg
 wx favorites remove FAVORITE_ID
 wx favorites set FAVORITE_ID --add-tag Recipes --remove-tag Work
+wx favorites set FAVORITE_ID --starred true
 wx favorites tags rename TAG_ID Office
 wx favorites tags remove TAG_ID
 ```
@@ -368,6 +404,8 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorite
 curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"addTags":["Recipes"],"removeTags":["Work"]}' \
   "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
+curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"starred":true}' "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
 curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"text":"Packing list\nTent\nStove\nLamp"}' \
   "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID/note"
@@ -386,6 +424,8 @@ You can also save a piece of text that isn't in any chat: give `text` instead of
 To make a note, give `note` with `text` for plain text, or `blocks` to mix text, pictures, videos and files in order (`--note`, `--image`, `--video`, `--file`, `--from-message` in the CLI; flags keep their order on the command line). Local media for the HTTP API is staged first with `POST /v1/accounts/{account}/uploads` and passed by `sourceId`; chat pictures, videos and files can be referenced by `messageId`. A note can hold up to 100,000 characters of text (10,000 per line) and up to 30 media attachments, with WeChat's official 200 MiB per-file limit (files above 25 MiB stream through chunked Favorites upload). Adding or editing favorites with large files can make `POST .../favorites` and `PUT .../favorites/FAVORITE_ID/note` take several minutes while media uploads, so configure a generous HTTP client timeout when calling the API directly (`wx` and the SDK use a one-hour upload timeout). Unlike a message or `text`, every add makes a new note, even with the same content.
 
 To edit a note, send `PUT .../favorites/FAVORITE_ID/note` with `text` or `blocks` (`wx favorites set FAVORITE_ID` with `--note`, `--keep`, `--image`, `--video`, `--file`, `--from-message`). Sending `text` replaces the note's text and keeps any stored pictures, videos and files after it; sending `blocks` sets the text and media in order, keeping stored items with `existing` (`--keep DATA_ID`, using the `dataId` from `GET .../favorites/FAVORITE_ID`) and dropping any that are omitted. The note keeps its ID, creation time and tags and moves to the top of the list. Before uploading, the daemon refreshes the note from WeChat so its tags and version are current; if the note's details are still incomplete, it refuses with `favorite_details_incomplete`. Only untitled notes of text, pictures, videos and files can be edited; notes that have a title (including the conflict copies described below) or contain voice recordings, locations, Markdown bodies or other unmodeled items are refused with `unsupported_favorite_note`, and any other favorite with `favorite_not_a_note`. If the note was changed elsewhere since the daemon last read it (on your phone, say, so WeChat returns `-435`), the daemon follows the official client: it leaves the original note untouched and saves your version as a new conflict-copy note titled `Conflicting edit(YYYY-M-D)`, returning `outcome: "conflict_copy"` with `conflictCopyId`. If the copy can't be saved at all, the edit fails with `favorite_note_conflict_unsaved`: the note changed elsewhere and nothing was saved, so read it again before retrying. Once the copy exists, repeating the same edit finishes or returns it. With `wx`, exit status 0 also covers `conflict_copy`, so check `outcome`. Repeating a conflicting edit with the same content within the temporary retry window (1 hour after the copy is confirmed, or up to 24 hours while pending) returns the same copy (or resends it if still pending) instead of overwriting the original or creating another copy; editing the original later with different content, after deleting the conflict copy, or once the retry window expires works normally.
+
+To star a favorite or take its star away, set `starred` to `true` or `false`; change tags in a separate request. The list and each favorite show `starred`. It is `null` (`unknown` in the CLI's text output) when that isn't known: while the favorite is `pending`, or after the official Linux client saved it, which leaves the star out.
 
 The token needs `admin` scope. Each result says whether WeChat `applied` the change, saved a `conflict_copy` (note edits only, with `conflictCopyId`), `refused` it (with WeChat's code), or left it `unconfirmed` because the reply didn't mention that favorite or tag; the daemon reads Favorites again right after a change, and that sync shows whether it happened. Tagging a favorite with a name no tag has creates the tag (at most 28 characters), and removing a tag from its last favorite deletes it. A favorite's tag list updates a moment later, when the daemon reads the change back from WeChat.
 
@@ -410,6 +450,8 @@ List the Moments feed, or one person's album, newest first. Each post shows its 
    wx moments list --author WXID
    ```
 
+   Add `--pinned` to list only the posts this person pinned to the top of their album.
+
 2. Pass the page's `next` value as `--before` to read older posts. Save a photo or video with its post ID and position:
 
    ```bash
@@ -425,12 +467,12 @@ curl -H "Authorization: Bearer $TOKEN" -o photo.jpg \
   "$WX/accounts/$ACCOUNT/moments/POST_ID/media/0/content"
 ```
 
-Add `author=WXID` for an album and `before=NEXT` for older posts.
+Add `author=WXID` for an album, `pinned=true` with it for only the pinned posts, and `before=NEXT` for older posts.
 
 </TabItem>
 </Tabs>
 
-The first page comes from WeChat; older pages come from the profile until it runs out of stored posts. To read an older page from WeChat again, for example to see new likes and comments, add `--refresh` (`refresh=true` in the HTTP API). Posts, photos and videos are saved in the profile in the official client's format. To like or comment, see [React to Moments](/use/send/#react-to-moments); to post or delete your own post, see [Post to Moments](/use/send/#post-to-moments).
+The first page comes from WeChat; older pages come from the profile until it runs out of stored posts. To read an older page from WeChat again, for example to see new likes and comments, add `--refresh` (`refresh=true` in the HTTP API). A post's `pinned` says whether its author had pinned it when it was last read. Posts, photos and videos are saved in the profile in the official client's format. To like or comment, see [React to Moments](/use/send/#react-to-moments); to post, pin or delete your own post, see [Post to Moments](/use/send/#post-to-moments).
 
 Photos and videos are downloaded only over encrypted connections, with the server's certificate checked. As in the official client, a video on one of WeChat's video servers comes through the Moments CDN; anything else comes from its own server over HTTPS. Where the official client would fall back to an unencrypted connection, agent-wechat uses HTTPS or refuses. If a server presents a certificate that isn't valid for its name, the download fails with `moments_media_certificate_mismatch` and the daemon log names the host and the names the certificate covers.
 

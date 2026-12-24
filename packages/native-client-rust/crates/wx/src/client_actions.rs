@@ -231,6 +231,11 @@ pub async fn group(r: &Remote, config: &settings::File, command: GroupCommand) -
             private_output(&output, &bytes)?;
             Ok(json!({"output":output,"byteLength":bytes.len(),"url":url}))
         }
+        GroupCommand::Admins { command } => groups_cli::admins(r, command).await,
+        GroupCommand::JoinApproval { id, approval } => {
+            groups_cli::join_approval(r, &id, approval).await
+        }
+        GroupCommand::Pins { command } => groups_cli::pins(r, command).await,
         GroupCommand::SaveToContacts { id, options } => {
             group_setting(r, &id, json!({"savedToContacts": true}), options).await
         }
@@ -419,71 +424,6 @@ pub(crate) fn write_replace(path: &Path, value: &Value) -> Result<()> {
     wechat_platform::sync_dir(parent)?;
     Ok(())
 }
-pub async fn recall(
-    r: &Remote,
-    config: &settings::File,
-    message: String,
-    server: String,
-    key: Option<String>,
-    detach: bool,
-    wait: u64,
-) -> Result<Value> {
-    if message.is_empty()
-        || message.len() > 8192
-        || server
-            .parse::<u64>()
-            .ok()
-            .filter(|value| *value > 0)
-            .is_none_or(|value| value.to_string() != server)
-    {
-        bail!("invalid recall message or exact server ID");
-    }
-    if wait > 900 {
-        bail!("wait must be at most900seconds");
-    }
-    let hash = format!("{:x}", Sha256::digest(server.as_bytes()));
-    let key = key.unwrap_or_else(|| {
-        format!(
-            "recall-{:x}",
-            Sha256::digest(format!("{message}\0{server}").as_bytes())
-        )
-    });
-    let (path, mut saved) = receipt(
-        config,
-        r,
-        &message,
-        "message_recall",
-        &hash,
-        &key,
-        Some(&server),
-    )?;
-    eprintln!("Recall receipt: {}", path.display());
-    let op = if let Some(id) = saved["operationId"].as_str() {
-        r.get(&r.path(&format!("account-operations/{}", encode(id)))?)
-            .await?
-    } else {
-        saved["state"] = json!("submitting");
-        write_replace(&path, &saved)?;
-        let op = r.request(reqwest::Method::POST,
-            &r.path(&format!("messages/{}/recall", encode(&message)))?,
-            Some(json!({"serverId":server})), Some(&key)).await
-            .with_context(|| format!("recall response unavailable; keep the same target and key from receipt {} and inspect the daemon before another action", path.display()))?;
-        validate_recall_operation(r, &op, &message, &server, None)?;
-        saved["operationId"] = op["id"].clone();
-        saved["state"] = json!("accepted_by_daemon");
-        write_replace(&path, &saved)?;
-        op
-    };
-    let operation_id = saved["operationId"]
-        .as_str()
-        .context("invalid recall operation receipt")?;
-    let mut result = wait_operation_checked(r, op, if detach { 0 } else { wait }, |value| {
-        validate_recall_operation(r, value, &message, &server, Some(operation_id))
-    })
-    .await?;
-    result["receiptPath"] = json!(path);
-    Ok(result)
-}
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn forward(
     r: &Remote,
@@ -602,25 +542,6 @@ fn validate_forward_operation(
     }
     Ok(())
 }
-fn validate_recall_operation(
-    r: &Remote,
-    operation: &Value,
-    message: &str,
-    server: &str,
-    expected_id: Option<&str>,
-) -> Result<()> {
-    if operation["accountId"].as_str() != Some(r.account()?)
-        || operation["kind"] != "message_recall"
-        || operation["id"].as_str().is_none_or(str::is_empty)
-        || expected_id.is_some_and(|id| operation["id"].as_str() != Some(id))
-        || operation["result"]["messageId"].as_str() != Some(message)
-        || operation["result"]["serverId"].as_str() != Some(server)
-    {
-        return Err(failure(8, "recall_result_unverified", "Recall operation identity could not be verified; inspect the retained receipt before another action"));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)] // Mirrors one command's mutually exclusive payload flags.
 pub async fn send(

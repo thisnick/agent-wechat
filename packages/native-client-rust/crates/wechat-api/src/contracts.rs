@@ -83,6 +83,11 @@ pub struct NativeMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub chat_history: Option<wechat_core::ChatHistory>,
+    /// The text of a voice note, once it was turned into text in WeChat or with
+    /// `POST /v1/accounts/{account}/messages/{id}/transcript`. Omitted for other messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub transcript: Option<wechat_core::MessageTranscript>,
     /// Recall details. Present only when the message was recalled, in which case `body` is
     /// `[Message recalled]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -376,6 +381,12 @@ pub struct NativeGroup {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub administrator_ids: Option<Vec<String>>,
+    /// Whether new members need approval from the owner or an administrator. Only reading a single
+    /// group returns it. Null in a list of groups or when the saved data does not say, and older
+    /// servers omit the field.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub join_approval: Option<bool>,
     /// Whether this account may mention everyone: true for the owner and administrators and false
     /// for other members. Null means permission is not established, and older servers omit the
     /// field.
@@ -852,6 +863,11 @@ pub fn typescript() -> String {
         wechat_core::StickerSendSource::decl(),
         wechat_core::StickerSendRequest::decl(),
         wechat_core::GroupNoteSendRequest::decl(),
+        wechat_core::GroupAdministrators::decl(),
+        wechat_core::GroupJoinApproval::decl(),
+        wechat_core::GroupPin::decl(),
+        wechat_core::GroupPinList::decl(),
+        wechat_core::GroupPinRequest::decl(),
         wechat_core::StickerSyncRequest::decl(),
         wechat_core::StickerSyncScope::decl(),
         wechat_core::FavoriteType::decl(),
@@ -1056,6 +1072,9 @@ pub fn typescript() -> String {
         wechat_core::MessageDownloadPreview::decl(),
         wechat_core::MessageDownload::decl(),
         NativeRecallRequest::decl(),
+        wechat_core::RecallTarget::decl(),
+        crate::recalls::NativeRecallBatchRequest::decl(),
+        crate::recalls::NativeRecallBatch::decl(),
         wechat_core::TransferActionOutcome::decl(),
         wechat_core::TransferActionResult::decl(),
         wechat_core::TransferRefusal::decl(),
@@ -1067,6 +1086,8 @@ pub fn typescript() -> String {
         wechat_core::RedPacketDetail::decl(),
         wechat_core::RedPacketView::decl(),
         wechat_core::RedPacketOpenResult::decl(),
+        wechat_core::TranscriptStatus::decl(),
+        wechat_core::MessageTranscript::decl(),
         NativeTransferQuery::decl(),
         NativeTransfer::decl(),
         NativeTransferPage::decl(),
@@ -1113,11 +1134,13 @@ pub fn typescript() -> String {
     let mut output=format!("// Generated from wechat-api/src/contracts.rs. Do not edit.\nexport const NATIVE_MAX_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_ORDINARY_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_VIDEO_SOURCE_BYTES = {} as const;\n",wechat_core::MAX_SOURCE_BYTES,wechat_core::MAX_ORDINARY_SOURCE_BYTES,wechat_core::MAX_VIDEO_SOURCE_BYTES);
     let moments = crate::moments::declarations();
     let article = crate::article::declarations();
+    let mini_programs = crate::mini_programs::declarations();
     let events = crate::event_catalogue::declarations();
     for declaration in declarations
         .into_iter()
         .chain(moments)
         .chain(article)
+        .chain(mini_programs)
         .chain(events)
     {
         output.push_str("export ");

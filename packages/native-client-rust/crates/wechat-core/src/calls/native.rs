@@ -73,7 +73,8 @@ mod incoming;
 mod legacy_incoming;
 mod legacy_media;
 use admission::{
-    admission_open, live_sync_interrupt, retain_host_result, AnyCallRoute, ControlAdmission,
+    admission_open, begin_journaled_action, live_sync_interrupt, retain_host_result, AnyCallRoute,
+    ControlAdmission,
 };
 mod media;
 use wechat_calls::native_media::{
@@ -86,6 +87,9 @@ use transport_state::CallNetworkState;
 
 type BackendFuture<T> =
     Pin<Box<dyn Future<Output = std::result::Result<T, CallServiceError>> + Send + 'static>>;
+
+/// Default native call duration cap (24 hours).
+pub(super) const DEFAULT_MAX_CALL_DURATION: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone)]
 struct NativeCallConfig {
@@ -112,8 +116,7 @@ impl Default for NativeCallConfig {
             prefer_live98: std::env::var("WX_CALL_LIVE98").as_deref() == Ok("1"),
             ring_timeout: Duration::from_secs(60),
             peer_idle_timeout: Duration::from_secs(60),
-            // The supported media counter must not roll over without rekeying.
-            max_duration: Duration::from_secs(1200),
+            max_duration: DEFAULT_MAX_CALL_DURATION,
             // Direct video calls join/invite with the video status bit set so the
             // relay forwards initial keyframe requests and peers establish video;
             // when the user chose camera-off, SwitchAV clears the camera bit once
@@ -983,9 +986,11 @@ async fn stop_inner(
 
 #[cfg(test)]
 trait TestCallIo: Send + Sync {
-    fn park_incoming_sync(&self) -> bool {
+    fn parks_incoming_sync(&self) -> bool {
         false
     }
+    /// The parked poll passed its final check, as one the server holds has.
+    fn incoming_sync_parked(&self) {}
     fn call(
         &self,
         state: &mut AccountState,
@@ -1191,26 +1196,14 @@ impl FencedTransport {
         } else {
             None
         };
-        let ordinal = self.ordinal.fetch_add(1, Ordering::AcqRel);
-        ensure!(ordinal < 4096, "Call action budget exhausted");
-        let action = ordinal.to_string();
-        let digest = format!("{:x}", Sha256::digest(request));
-        let sealed_request = core.vault.seal(
+        let action = begin_journaled_action(
+            &core,
             &self.account,
-            &format!("call-request:{}:{action}", self.call_id),
+            &self.call_id,
+            &self.ordinal,
+            route,
             request,
         )?;
-        ensure!(
-            core.store.begin_call_action(
-                &self.account,
-                &self.call_id,
-                &action,
-                route.command(),
-                &digest,
-                &sealed_request
-            )?,
-            "Call action already spent"
-        );
         // The account writer is not a network-lifetime lock. A fresh owner or
         // account change can now be accepted while this one exchange waits.
         drop(guard);
@@ -1259,11 +1252,11 @@ impl FencedTransport {
                 .as_ref()
                 .context("Missing synthetic call host")
                 .and_then(|io| match route {
-                    AnyCallRoute::ILink(r)
-                        if self.pre_answer_poll(route) && io.park_incoming_sync() =>
+                    AnyCallRoute::ILink(_)
+                        if self.pre_answer_poll(route) && io.parks_incoming_sync() =>
                     {
-                        let _ = r;
                         handoff()?;
+                        io.incoming_sync_parked();
                         self.wait_for_incoming_sync(std::future::pending())
                     }
                     AnyCallRoute::ILink(r) => io.call(&mut exchanged, r, request, &mut handoff),
@@ -1285,17 +1278,19 @@ impl FencedTransport {
                     reply_retained.clone(),
                 );
                 move |reply: &[u8]| {
-                    crate::async_bridge::blocking_section(|| {
-                        retain_host_result(
-                            &account,
-                            &call_id,
-                            &core,
-                            &action,
-                            route,
-                            &Ok(reply.to_vec()),
-                            true,
-                        )
-                    })?;
+                    if let Some(action) = action.as_deref() {
+                        crate::async_bridge::blocking_section(|| {
+                            retain_host_result(
+                                &account,
+                                &call_id,
+                                &core,
+                                action,
+                                route,
+                                &Ok(reply.to_vec()),
+                                true,
+                            )
+                        })?;
+                    }
                     retained.store(true, Ordering::Release);
                     Ok(())
                 }
@@ -1359,33 +1354,36 @@ impl FencedTransport {
                 .as_ref()
                 .is_err_and(|error| error.is::<CallLiveSyncInterrupted>())
         {
-            core.store
-                .finish_interrupted_live_sync(&self.account, &self.call_id, &action)?;
             return result;
         }
         #[cfg(test)]
-        let retained = retain_host_result(
-            &self.account,
-            &self.call_id,
-            &core,
-            &action,
-            route,
-            &result,
-            handed_off,
-        );
+        let retained = match action.as_deref() {
+            Some(action) => retain_host_result(
+                &self.account,
+                &self.call_id,
+                &core,
+                action,
+                route,
+                &result,
+                handed_off,
+            ),
+            None => Ok(()),
+        };
         #[cfg(not(test))]
         let retained = if reply_retained.load(Ordering::Acquire) {
             Ok(())
-        } else {
+        } else if let Some(action) = action.as_deref() {
             retain_host_result(
                 &self.account,
                 &self.call_id,
                 &core,
-                &action,
+                action,
                 route,
                 &result,
                 handed_off,
             )
+        } else {
+            Ok(())
         };
         if let Some(t) = timing {
             t.lock2_started = Some(Instant::now());
@@ -1410,8 +1408,9 @@ struct Tasks {
 }
 impl Tasks {
     fn new() -> Result<Self> {
-        let seed = u32::from_le_bytes(crypto::random::<4>()?).max(1);
-        ensure!(seed < u32::MAX - 4096, "Call task seed exhausted");
+        // Keep the top bit clear so a long-lived call's sequential host task
+        // IDs have over 2^31 steps before u32::MAX without weakening randomness.
+        let seed = (u32::from_le_bytes(crypto::random::<4>()?) & 0x7fff_ffff).max(1);
         Ok(Self { host: seed, sdk: 0 })
     }
     fn next(&mut self) -> Result<TaskIds> {
@@ -1696,6 +1695,7 @@ fn run_control(
                 admitted,
                 probe: inner.config.conference_probe_mode,
                 prefer_live98: inner.config.prefer_live98,
+                max_duration: inner.config.max_duration,
                 audio,
                 video,
                 keyframe_rx,

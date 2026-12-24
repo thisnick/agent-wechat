@@ -66,6 +66,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (codes::AMBIGUOUS_APP_MESSAGE_TITLE, 500, "operation_failed"),
+    (codes::ARTICLE_BLOCKED, 502, "article_blocked"),
     (codes::ARTICLE_LINK_REQUIRED, 409, "article_link_required"),
     (codes::ARTICLE_UNAVAILABLE, 502, "article_unavailable"),
     (
@@ -212,6 +213,21 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (codes::CONTACT_RECEIPT_TIME_MISSING, 500, "operation_failed"),
+    (
+        codes::CONTACT_REMARK_IMAGE_NOT_SET,
+        404,
+        "contact_remark_image_not_set",
+    ),
+    (
+        codes::CONTACT_REMARK_IMAGE_UNAVAILABLE,
+        502,
+        "contact_remark_image_unavailable",
+    ),
+    (
+        codes::CONTACT_REMARK_IMAGE_UPDATE_FAILED,
+        502,
+        "contact_remark_image_update_failed",
+    ),
     (codes::CONTACT_REPLY_MISSING, 500, "operation_failed"),
     (codes::CONTACT_REPLY_UNVERIFIED, 500, "operation_failed"),
     (
@@ -393,6 +409,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         400,
         "gender_cannot_be_cleared",
     ),
+    (codes::GROUP_CHANGE_REJECTED, 502, "group_change_rejected"),
+    (codes::GROUP_CHANGE_UNCERTAIN, 502, "group_change_uncertain"),
     (
         codes::GROUP_CONTACT_UNAVAILABLE,
         409,
@@ -404,6 +422,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         500,
         "operation_failed",
     ),
+    (codes::GROUP_MEMBER_NOT_FOUND, 404, "group_member_not_found"),
     (
         codes::GROUP_NOTE_SEND_PENDING,
         409,
@@ -415,6 +434,21 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         500,
         "operation_failed",
     ),
+    (codes::GROUP_PIN_ID_INVALID, 400, "group_pin_id_invalid"),
+    (
+        codes::GROUP_PIN_LIMIT_REACHED,
+        409,
+        "group_pin_limit_reached",
+    ),
+    (codes::GROUP_PIN_NOT_FOUND, 404, "group_pin_not_found"),
+    (codes::GROUP_PIN_REJECTED, 502, "group_pin_rejected"),
+    (codes::GROUP_PIN_UNCERTAIN, 502, "group_pin_uncertain"),
+    (
+        codes::GROUP_PIN_UNSUPPORTED_MESSAGE,
+        400,
+        "group_pin_unsupported_message",
+    ),
+    (codes::GROUP_PINS_UNAVAILABLE, 502, "group_pins_unavailable"),
     (codes::GROUP_PROJECTION_SUPERSEDED, 500, "operation_failed"),
     (
         codes::GROUP_QR_CODE_UNAVAILABLE,
@@ -483,6 +517,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::INVALID_CONTACT_INPUT, 400, "invalid_contact_input"),
     (codes::INVALID_CONTACT_OPERATION, 400, "invalid_request"),
     (codes::INVALID_CONTACT_RECORD, 400, "invalid_request"),
+    (
+        codes::INVALID_CONTACT_REMARK_IMAGE,
+        400,
+        "invalid_contact_remark_image",
+    ),
     (
         codes::INVALID_CONTACT_REQUEST_ID,
         400,
@@ -554,6 +593,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "invalid_request",
     ),
     (codes::INVALID_METADATA_IDENTITY, 400, "invalid_request"),
+    (
+        codes::INVALID_MINI_PROGRAM_APP,
+        400,
+        "invalid_mini_program_app",
+    ),
     (
         codes::INVALID_MOMENT_COMMENT_TRANSITION,
         400,
@@ -769,6 +813,32 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::METADATA_PAGE_LIMIT, 500, "operation_failed"),
     (codes::METADATA_RECEIPT_MISSING, 500, "operation_failed"),
     (codes::METADATA_TIME_BOUND, 500, "operation_failed"),
+    (
+        codes::MINI_PROGRAM_DOWNLOAD_FAILED,
+        502,
+        "mini_program_download_failed",
+    ),
+    (
+        codes::MINI_PROGRAM_PACKAGE_CHANGED,
+        409,
+        "mini_program_package_changed",
+    ),
+    (
+        codes::MINI_PROGRAM_PACKAGE_INVALID,
+        502,
+        "mini_program_package_invalid",
+    ),
+    (
+        codes::MINI_PROGRAM_PACKAGE_TOO_LARGE,
+        409,
+        "mini_program_package_too_large",
+    ),
+    (
+        codes::MINI_PROGRAM_PACKAGE_UNAVAILABLE,
+        404,
+        "mini_program_package_unavailable",
+    ),
+    (codes::MINI_PROGRAM_REJECTED, 502, "mini_program_rejected"),
     (codes::MISSING_APP_MESSAGE_METADATA, 500, "operation_failed"),
     (codes::MISSING_APP_MESSAGE_TYPE, 500, "operation_failed"),
     (

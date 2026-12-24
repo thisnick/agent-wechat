@@ -1,8 +1,13 @@
 //! A recall has one durable target claim and at most one native submission.
 use super::*;
+use std::collections::HashMap;
 use wechat_error::codes;
 use wechat_protocol::{MessageRecall, MessageRecallReply};
-use wechat_store::StoredMessageRecall;
+use wechat_store::{AdmittedRecall, RecallAdmission, StoredMessageRecall};
+
+#[path = "outgoing_recall_batch.rs"]
+mod batch;
+pub use batch::{ExpiredRecall, RecallTarget, RecallsExpired};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -15,6 +20,41 @@ struct RecallAttempt {
     authorization_generation: String,
     ownership_generation: String,
     logout_epoch: Option<Vec<u8>>,
+}
+
+/// A recall checked against its saved message but not stored yet.
+struct PlannedRecall {
+    attempt: RecallAttempt,
+    operation: Operation,
+}
+
+/// A checked recall request to store under its key.
+struct CheckedRecall {
+    key: String,
+    request_hash: String,
+    recall: RecallPlan,
+}
+
+enum RecallPlan {
+    /// The message already has a recall.
+    Existing(Operation),
+    New(Box<PlannedRecall>),
+}
+
+impl RecallPlan {
+    fn operation(&self) -> &Operation {
+        match self {
+            Self::Existing(operation) => operation,
+            Self::New(planned) => &planned.operation,
+        }
+    }
+}
+
+/// A queued recall whose message was read again just before submission.
+struct ReadyRecall {
+    operation: Operation,
+    attempt: RecallAttempt,
+    message: wechat_profile::Message,
 }
 
 fn hash(value: &impl Serialize) -> Result<String> {
@@ -77,7 +117,8 @@ impl Core {
         let worker_account = account.clone();
         let (operation, created) = blocking(move || {
             let _guard = guard;
-            core.admit_message_recall(&account, &message, &server, &key)
+            let now = chrono::Utc::now().timestamp();
+            core.admit_message_recall(&account, &message, &server, &key, now)
         })
         .await?;
         if created {
@@ -95,7 +136,8 @@ impl Core {
                             guard: Some(guard),
                             runtime: tokio::runtime::Handle::current(),
                         };
-                        worker.execute_recall(&account, &operation_id, |state, request| {
+                        let at = chrono::Utc::now().timestamp();
+                        worker.execute_recall(&account, &operation_id, at, |state, request| {
                             permit.transfer(&worker, &account, || {
                                 worker.native_request(&account, state, async |operation| {
                                     operation.recall_message(request).await
@@ -120,36 +162,67 @@ impl Core {
         message: &str,
         server: &str,
         key: &str,
+        at: i64,
     ) -> Result<(Operation, bool)> {
         if !exact_server(server) || key.is_empty() || key.len() > 200 {
             bail!(codes::INVALID_RECALL_REQUEST);
         }
         crate::source_message_id(message)?;
         let request_hash = hash(&(account, message, server))?;
-        let account = account.to_owned();
-        let message = message.to_owned();
-        let server = server.to_owned();
-        let key = key.to_owned();
+        if let Some(prior) = self.prior_recall(account, message, server, key, &request_hash)? {
+            return Ok((prior, false));
+        }
+        let planned = self.plan_recall(account, message, server, at)?;
+        self.store_recalls(
+            account,
+            &[CheckedRecall {
+                key: key.to_owned(),
+                request_hash,
+                recall: RecallPlan::New(Box::new(planned)),
+            }],
+        )?
+        .pop()
+        .context(codes::RECALL_OPERATION_IDENTITY_CONFLICT)
+    }
+
+    /// The operation already stored for this key, or for this exact message
+    /// under another key.
+    fn prior_recall(
+        &self,
+        account: &str,
+        message: &str,
+        server: &str,
+        key: &str,
+        request_hash: &str,
+    ) -> Result<Option<Operation>> {
         if let Some(prior) = self
             .store
-            .message_recall_by_key(&account, &key, &request_hash)?
+            .message_recall_by_key(account, key, request_hash)?
         {
-            return Ok((self.reconcile_recall(prior)?, false));
+            return self.reconcile_recall(prior).map(Some);
         }
-        let source_key = hash(&(&message, &server))?;
-        if let Some(prior) =
-            self.store
-                .message_recall_by_source(&account, &key, &request_hash, &source_key)?
-        {
-            return Ok((self.reconcile_recall(prior)?, false));
-        }
-        let state = self.account_state(&account)?;
-        let reader = self.profile_reader(&account)?;
+        self.store
+            .message_recall_by_source(account, key, request_hash, &hash(&(message, server))?)?
+            .map(|prior| self.reconcile_recall(prior))
+            .transpose()
+    }
+
+    /// Check one message against the saved profile and decide how its recall
+    /// starts. Nothing is stored.
+    fn plan_recall(
+        &self,
+        account: &str,
+        message: &str,
+        server: &str,
+        at: i64,
+    ) -> Result<PlannedRecall> {
+        let state = self.account_state(account)?;
+        let reader = self.profile_reader_owned(account)?;
         let target = reader.message(
-            &crate::source_message_id(&message)?,
+            &crate::source_message_id(message)?,
             Some(&state.own_username),
         )?;
-        if target.server_message_id.as_deref() != Some(server.as_str()) {
+        if target.server_message_id.as_deref() != Some(server) {
             bail!(codes::RECALL_TARGET_CHANGED);
         }
         let peer = target
@@ -174,19 +247,24 @@ impl Core {
             .context(codes::RECALL_TARGET_UNAVAILABLE)?;
         let cipher = self
             .store
-            .runtime(&account, "account-state")?
+            .runtime(account, "account-state")?
             .context(codes::AUTH_REQUIRED)?;
         let attempt = RecallAttempt {
-            message_id: message.clone(),
+            message_id: message.to_owned(),
             own_username: state.own_username.clone(),
             own_uin: state.uin,
-            request: MessageRecall::for_source(peer.into(), server, source_local, created_at),
+            request: MessageRecall::for_source(
+                peer.into(),
+                server.to_owned(),
+                source_local,
+                created_at,
+            ),
             message_type: target.message_type,
             authorization_generation: format!("{:x}", Sha256::digest(&cipher)),
             ownership_generation: self.ownership_generation.clone(),
-            logout_epoch: self.store.runtime(&account, "logout-epoch")?,
+            logout_epoch: self.store.runtime(account, "logout-epoch")?,
         };
-        let marker = self.observe_profile_recall(&account, &target)?;
+        let marker = self.observe_profile_recall(account, &target)?;
         let self_owned = target.outgoing == Some(true)
             && target.sender.as_deref() == Some(state.own_username.as_str());
         let pending = matches!(target.raw_fields.get("status"),Some(wechat_profile::SqlValue::Integer(n)) if n=="7");
@@ -194,22 +272,25 @@ impl Core {
             ("succeeded", "already_recalled", "confirmed")
         } else if !self_owned {
             ("failed", "not_self", "not_attempted")
-        } else if pending || target.message_type <= 0 || target.message_type >= 10000 {
+        } else if pending {
             ("failed", "unavailable", "not_attempted")
-        } else if crate::pats::recall_window_closed(&target, chrono::Utc::now().timestamp()) {
+        } else if !crate::recall_window::recallable_kind(&target)
+            || !crate::recall_window::recallable_chat(peer)
+        {
             ("failed", "not_eligible", "not_attempted")
         } else {
+            self.check_recall_window(account, &target, at)?;
             ("queued", "pending", "not_attempted")
         };
         if op_state == "queued"
             && (self
                 .store
-                .runtime(&account, "validated-generation")?
+                .runtime(account, "validated-generation")?
                 .as_deref()
                 != Some(self.ownership_generation.as_bytes())
-                || self.store.runtime(&account, "desired")?.as_deref() != Some(b"connected")
+                || self.store.runtime(account, "desired")?.as_deref() != Some(b"connected")
                 || !self.store.saved_login_authorization_current(
-                    &account,
+                    account,
                     &cipher,
                     attempt.logout_epoch.as_deref(),
                 )?)
@@ -219,51 +300,104 @@ impl Core {
             bail!(codes::AUTH_REQUIRED);
         }
         let stamp = now();
-        let op = Operation {
+        let operation = Operation {
             id: uuid::Uuid::new_v4().to_string(),
-            account_id: account.clone(),
+            account_id: account.to_owned(),
             kind: "message_recall".into(),
             state: op_state.into(),
             result: result(&attempt, status, remote),
             created_at: stamp.clone(),
             updated_at: stamp,
         };
-        let encrypted =
-            self.vault
-                .seal(&account, &purpose(&op.id), &serde_json::to_vec(&attempt)?)?;
-        let (record, created) = self.store.create_message_recall(
-            &op,
-            &key,
-            &request_hash,
-            &hash(&(
-                &account,
-                &attempt.request.peer_username,
-                &attempt.request.server_id,
-            ))?,
-            &hash(&(&message, &attempt.request.server_id))?,
-            &encrypted,
-        )?;
-        let should_run = created && record.phase == "queued";
-        let operation = if should_run {
-            record.operation
-        } else {
-            self.reconcile_recall(record)?
-        };
-        Ok((operation, should_run))
+        Ok(PlannedRecall { attempt, operation })
     }
 
-    /// Re-read the source-qualified row before admission. Content is never a
-    /// selector, and an opaque local ID alone never identifies a recall target.
+    /// Store checked recalls and their keys together, or none of them. Returns
+    /// each operation, in order, and whether the caller must run it.
+    fn store_recalls(
+        &self,
+        account: &str,
+        recalls: &[CheckedRecall],
+    ) -> Result<Vec<(Operation, bool)>> {
+        struct Row {
+            encrypted: Vec<u8>,
+            target_key: String,
+            source_key: String,
+        }
+        let mut rows = Vec::with_capacity(recalls.len());
+        for checked in recalls {
+            rows.push(match &checked.recall {
+                RecallPlan::Existing(_) => None,
+                RecallPlan::New(planned) => {
+                    let PlannedRecall { attempt, operation } = planned.as_ref();
+                    Some(Row {
+                        encrypted: self.vault.seal(
+                            account,
+                            &purpose(&operation.id),
+                            &serde_json::to_vec(attempt)?,
+                        )?,
+                        target_key: hash(&(
+                            account,
+                            &attempt.request.peer_username,
+                            &attempt.request.server_id,
+                        ))?,
+                        source_key: hash(&(&attempt.message_id, &attempt.request.server_id))?,
+                    })
+                }
+            });
+        }
+        let admissions: Vec<_> = recalls
+            .iter()
+            .zip(&rows)
+            .map(|(checked, row)| {
+                let operation = checked.recall.operation();
+                RecallAdmission {
+                    key: &checked.key,
+                    request_hash: &checked.request_hash,
+                    recall: match row {
+                        None => AdmittedRecall::Existing {
+                            operation_id: &operation.id,
+                        },
+                        Some(row) => AdmittedRecall::New {
+                            operation,
+                            target_key: &row.target_key,
+                            source_key: &row.source_key,
+                            encrypted: &row.encrypted,
+                        },
+                    },
+                }
+            })
+            .collect();
+        self.store
+            .admit_message_recalls(account, &admissions)?
+            .into_iter()
+            .map(|(record, created)| {
+                let should_run = created && record.phase == "queued";
+                let operation = if should_run {
+                    record.operation
+                } else {
+                    self.reconcile_recall(record)?
+                };
+                Ok((operation, should_run))
+            })
+            .collect()
+    }
+
+    /// Re-read the source-qualified row just before submission. Content is never
+    /// a selector, and an opaque local ID alone never identifies a recall target.
+    /// A message whose time ran out while its recall was queued is refused.
+    /// Returns the message, or `None` when it is already recalled.
     fn current_recall_target(
         &self,
         account: &str,
         attempt: &RecallAttempt,
         state: &AccountState,
-    ) -> Result<bool> {
+        at: i64,
+    ) -> Result<Option<wechat_profile::Message>> {
         if state.own_username != attempt.own_username || state.uin != attempt.own_uin {
             bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
         }
-        let target = self.profile_reader(account)?.message(
+        let target = self.profile_reader_owned(account)?.message(
             &crate::source_message_id(&attempt.message_id)?,
             Some(&state.own_username),
         )?;
@@ -275,7 +409,7 @@ impl Core {
             bail!(codes::RECALL_TARGET_CHANGED);
         }
         if self.observe_profile_recall(account, &target)?.is_some() {
-            return Ok(true);
+            return Ok(None);
         }
         if target.message_type != attempt.message_type
             || target.outgoing != Some(true)
@@ -284,27 +418,133 @@ impl Core {
         {
             bail!(codes::RECALL_TARGET_CHANGED);
         }
-        Ok(false)
+        self.check_recall_window(account, &target, at)?;
+        Ok(Some(target))
     }
 
-    fn execute_recall<F>(&self, account: &str, id: &str, remote: F) -> Result<Operation>
+    fn execute_recall<F>(&self, account: &str, id: &str, at: i64, remote: F) -> Result<Operation>
     where
         F: FnOnce(&mut AccountState, &MessageRecall) -> Result<MessageRecallReply>,
     {
+        self.execute_recalls(
+            account,
+            &[id.to_owned()],
+            || at,
+            |state, requests| remote(state, &requests[0]).map(|reply| vec![Some(reply)]),
+        )?
+        .pop()
+        .context(codes::RECALL_OPERATION_IDENTITY_CONFLICT)
+    }
+
+    /// Submit the queued recalls among `ids` in one call of `remote`, which
+    /// answers them in order; `None` leaves that message's outcome unknown.
+    /// Every other recall settles on its own. `now` is the time in Unix seconds,
+    /// read again as the batch goes on. Returns the operations in the order of
+    /// `ids`.
+    fn execute_recalls<F>(
+        &self,
+        account: &str,
+        ids: &[String],
+        now: impl Fn() -> i64,
+        remote: F,
+    ) -> Result<Vec<Operation>>
+    where
+        F: FnOnce(&mut AccountState, &[MessageRecall]) -> Result<Vec<Option<MessageRecallReply>>>,
+    {
+        let mut session = None;
+        let mut ready = Vec::new();
+        let mut settled = HashMap::new();
+        for id in ids {
+            match self.preflight_recall(account, id, now())? {
+                Ok((recall, state, expected)) => {
+                    session = Some((state, expected));
+                    ready.push(recall);
+                }
+                Err(operation) => {
+                    settled.insert(id.clone(), *operation);
+                }
+            }
+        }
+        if let Some((mut state, expected)) = session {
+            let fence = self.session_fence(account)?;
+            let desired = self.store.runtime(account, "desired")?;
+            // Reading a large batch takes a while, so its first messages may have
+            // run out of time since they were checked.
+            let (ready, expired) = self.drop_expired_recalls(account, ready, now())?;
+            let (submitted, unsent) = self.claim_ready_recalls(account, ready, &expected)?;
+            settled.extend(
+                expired
+                    .into_iter()
+                    .chain(unsent)
+                    .map(|op| (op.id.clone(), op)),
+            );
+            if !submitted.is_empty() {
+                let requests: Vec<_> = submitted
+                    .iter()
+                    .map(|recall| recall.attempt.request.clone())
+                    .collect();
+                let replies = remote(&mut state, &requests)
+                    .ok()
+                    .filter(|replies| replies.len() == requests.len())
+                    .unwrap_or_else(|| vec![None; requests.len()]);
+                let mut accepted = Vec::new();
+                for (mut recall, reply) in submitted.into_iter().zip(replies) {
+                    if self.retain_recall_reply(&mut recall.operation, reply)? {
+                        accepted.push(recall);
+                    } else {
+                        settled.insert(recall.operation.id.clone(), recall.operation);
+                    }
+                }
+                if !accepted.is_empty() {
+                    // An older callback cannot replace a newer login/logout.
+                    let installed = self
+                        .save_network_state(account, &state, &expected, &fence, desired.as_deref())
+                        .is_ok();
+                    for mut recall in accepted {
+                        recall.operation.result["authorizationSaved"] = json!(installed);
+                        let operation = self.finish_confirmed_recall(
+                            recall.operation,
+                            &recall.attempt,
+                            "recalled",
+                            true,
+                        )?;
+                        settled.insert(operation.id.clone(), operation);
+                    }
+                }
+            }
+        }
+        ids.iter()
+            .map(|id| {
+                settled
+                    .remove(id)
+                    .context(codes::RECALL_OPERATION_IDENTITY_CONFLICT)
+            })
+            .collect()
+    }
+
+    /// Read one stored recall and its message again. `Err` holds an operation
+    /// that needs no submission.
+    #[allow(clippy::type_complexity)]
+    fn preflight_recall(
+        &self,
+        account: &str,
+        id: &str,
+        at: i64,
+    ) -> Result<std::result::Result<(ReadyRecall, AccountState, Vec<u8>), Box<Operation>>> {
         let record = self.store.message_recall(account, id)?;
         if record.phase != "queued" {
-            return self.reconcile_recall(record);
+            return Ok(Err(Box::new(self.reconcile_recall(record)?)));
         }
         let attempt = self.recall_attempt(&record)?;
         let mut op = record.operation;
-        let preflight = (|| -> Result<(AccountState, Vec<u8>)> {
+        let preflight = (|| -> Result<Option<(AccountState, Vec<u8>, wechat_profile::Message)>> {
             if self.stopping.load(Ordering::Acquire) {
                 bail!(codes::SERVICE_STOPPING);
             }
             let state = self.account_state(account)?;
-            if self.current_recall_target(account, &attempt, &state)? {
-                return Ok((state, vec![]));
-            }
+            let Some(message) = self.current_recall_target(account, &attempt, &state, at)? else {
+                return Ok(None);
+            };
             let cipher = self
                 .store
                 .runtime(account, "account-state")?
@@ -315,78 +555,148 @@ impl Core {
                 bail!(codes::AUTHORIZATION_GENERATION_CHANGED);
             }
             attempt.request.validate()?;
-            Ok((state, cipher))
+            Ok(Some((state, cipher, message)))
         })();
-        let (mut state, expected) = match preflight {
-            Ok((_state, cipher)) if cipher.is_empty() => {
-                return self.finish_confirmed_recall(op, &attempt, "already_recalled", false)
+        Ok(match preflight {
+            Ok(Some((state, cipher, message))) => Ok((
+                ReadyRecall {
+                    operation: op,
+                    attempt,
+                    message,
+                },
+                state,
+                cipher,
+            )),
+            Ok(None) => Err(Box::new(self.finish_confirmed_recall(
+                op,
+                &attempt,
+                "already_recalled",
+                false,
+            )?)),
+            Err(error) => {
+                self.fail_preflight(&mut op, &error)?;
+                Err(Box::new(op))
             }
-            Ok(value) => value,
-            Err(_) => {
-                op.state = "failed".into();
-                op.result["status"] = json!("unavailable");
-                op.result["code"] = json!("recall_preflight_failed");
-                op.updated_at = now();
-                self.store.save_message_recall_progress(&op, "failed")?;
-                return Ok(op);
-            }
-        };
-        let fence = self.session_fence(account)?;
-        let desired = self.store.runtime(account, "desired")?;
-        match self.store.claim_message_recall(
-            account,
-            id,
-            &expected,
-            attempt.logout_epoch.as_deref(),
-            &self.ownership_generation,
-        ) {
-            Ok(true) => {}
-            Ok(false) => return self.reconcile_recall(self.store.message_recall(account, id)?),
-            Err(_) => {
-                op.state = "failed".into();
-                op.result["status"] = json!("unavailable");
-                op.result["code"] = json!("authorization_generation_changed");
-                op.updated_at = now();
-                self.store.save_message_recall_progress(&op, "failed")?;
-                return Ok(op);
-            }
+        })
+    }
+
+    fn fail_preflight(&self, op: &mut Operation, error: &anyhow::Error) -> Result<()> {
+        if let Some(expired) = crate::recall_window::RecallExpired::find(error) {
+            op.result["reason"] = json!(expired.limit().as_str());
         }
-        // The durable submitting state exists before this single call. All I/O
-        // and parsing errors after it are uncertain, even if no bytes were sent.
-        op.state = "running".into();
-        op.result["remoteOutcome"] = json!("unknown");
-        match remote(&mut state, &attempt.request) {
-            Ok(reply) => {
-                op.result["serviceCode"] = json!(reply.service_code);
-                op.updated_at = now();
-                if reply.accepted {
-                    op.result["remoteOutcome"] = json!("accepted");
-                    self.store.save_message_recall_progress(&op, "accepted")?;
-                    // An older callback cannot replace a newer login/logout.
-                    let installed = self
-                        .save_network_state(account, &state, &expected, &fence, desired.as_deref())
-                        .is_ok();
-                    op.result["authorizationSaved"] = json!(installed);
-                    self.finish_confirmed_recall(op, &attempt, "recalled", true)
-                } else {
-                    op.state = "failed".into();
-                    op.result["status"] = json!("not_eligible");
-                    op.result["remoteOutcome"] = json!("rejected");
-                    self.store.save_message_recall_progress(&op, "failed")?;
-                    Ok(op)
+        let code = if codes::RECALL_WINDOW_EXPIRED.is(error) {
+            codes::RECALL_WINDOW_EXPIRED.as_str()
+        } else {
+            "recall_preflight_failed"
+        };
+        self.fail_unsent_recall(op, code)
+    }
+
+    /// Fail the ready recalls whose message is past its limit at `at`. Returns
+    /// the rest and the failed operations.
+    fn drop_expired_recalls(
+        &self,
+        account: &str,
+        ready: Vec<ReadyRecall>,
+        at: i64,
+    ) -> Result<(Vec<ReadyRecall>, Vec<Operation>)> {
+        let (mut current, mut expired) = (Vec::new(), Vec::new());
+        for mut recall in ready {
+            match self.check_recall_window(account, &recall.message, at) {
+                Ok(()) => current.push(recall),
+                Err(error) => {
+                    self.fail_preflight(&mut recall.operation, &error)?;
+                    expired.push(recall.operation);
                 }
             }
-            Err(_) => {
-                op.state = "needs_review".into();
-                op.result["status"] = json!("needs_review");
-                op.result["remoteOutcome"] = json!("unknown");
-                op.result["code"] = json!("recall_outcome_unknown");
-                op.updated_at = now();
-                self.store
-                    .save_message_recall_progress(&op, "needs_review")?;
-                Ok(op)
-            }
         }
+        Ok((current, expired))
+    }
+
+    /// Cross the durable submission boundary for all of these recalls at once.
+    /// Returns those to submit and the operations of those that must not be: when
+    /// the session changed, that is every one of them.
+    fn claim_ready_recalls(
+        &self,
+        account: &str,
+        ready: Vec<ReadyRecall>,
+        expected: &[u8],
+    ) -> Result<(Vec<ReadyRecall>, Vec<Operation>)> {
+        let recalls: Vec<_> = ready
+            .iter()
+            .map(|recall| {
+                (
+                    recall.operation.id.as_str(),
+                    recall.attempt.logout_epoch.as_deref(),
+                )
+            })
+            .collect();
+        let claimed = self
+            .store
+            .claim_message_recalls(account, &recalls, expected, &self.ownership_generation)
+            .ok();
+        let (mut submitted, mut unsent) = (Vec::new(), Vec::new());
+        for (index, mut recall) in ready.into_iter().enumerate() {
+            if claimed.as_ref().is_some_and(|claimed| claimed[index]) {
+                // The durable submitting state exists before the single call.
+                // All I/O and parsing errors after it are uncertain, even if
+                // no bytes were sent.
+                recall.operation.state = "running".into();
+                recall.operation.result["remoteOutcome"] = json!("unknown");
+                submitted.push(recall);
+                continue;
+            }
+            let record = self.store.message_recall(account, &recall.operation.id)?;
+            unsent.push(if record.phase == "queued" {
+                self.fail_unsent_recall(&mut recall.operation, "authorization_generation_changed")?;
+                recall.operation
+            } else {
+                self.reconcile_recall(record)?
+            });
+        }
+        Ok((submitted, unsent))
+    }
+
+    fn fail_unsent_recall(&self, op: &mut Operation, code: &str) -> Result<()> {
+        op.state = "failed".into();
+        op.result["status"] = json!(if code == codes::RECALL_WINDOW_EXPIRED.as_str() {
+            "not_eligible"
+        } else {
+            "unavailable"
+        });
+        op.result["code"] = json!(code);
+        op.updated_at = now();
+        self.store.save_message_recall_progress(op, "failed")
+    }
+
+    /// Store what the service said about one submitted recall, before any
+    /// projection. Returns whether it was accepted.
+    fn retain_recall_reply(
+        &self,
+        op: &mut Operation,
+        reply: Option<MessageRecallReply>,
+    ) -> Result<bool> {
+        op.updated_at = now();
+        let Some(reply) = reply else {
+            op.state = "needs_review".into();
+            op.result["status"] = json!("needs_review");
+            op.result["remoteOutcome"] = json!("unknown");
+            op.result["code"] = json!("recall_outcome_unknown");
+            self.store
+                .save_message_recall_progress(op, "needs_review")?;
+            return Ok(false);
+        };
+        op.result["serviceCode"] = json!(reply.service_code);
+        if reply.accepted {
+            op.result["remoteOutcome"] = json!("accepted");
+            self.store.save_message_recall_progress(op, "accepted")?;
+        } else {
+            op.state = "failed".into();
+            op.result["status"] = json!("not_eligible");
+            op.result["remoteOutcome"] = json!("rejected");
+            self.store.save_message_recall_progress(op, "failed")?;
+        }
+        Ok(reply.accepted)
     }
 
     fn finish_confirmed_recall(
@@ -451,14 +761,14 @@ impl Core {
         if record.phase == "needs_review" {
             // A later official import can provide confirmation even before a
             // sync control created the sidecar marker. Reconcile the same row.
-            if let Ok(target) =
-                self.profile_reader(&record.operation.account_id)
-                    .and_then(|reader| {
-                        Ok(reader.message(
-                            &crate::source_message_id(&attempt.message_id)?,
-                            Some(&attempt.own_username),
-                        )?)
-                    })
+            if let Ok(target) = self
+                .profile_reader_owned(&record.operation.account_id)
+                .and_then(|reader| {
+                    Ok(reader.message(
+                        &crate::source_message_id(&attempt.message_id)?,
+                        Some(&attempt.own_username),
+                    )?)
+                })
             {
                 if target.server_message_id.as_deref() == Some(attempt.request.server_id.as_str())
                     && target.peer.as_deref() == Some(attempt.request.peer_username.as_str())
@@ -525,7 +835,10 @@ mod tests {
     use base64::Engine;
     use std::sync::atomic::AtomicUsize;
 
-    fn fixture() -> (tempfile::TempDir, Arc<Store>, Arc<Core>, String) {
+    /// Ten seconds after the fixture message was sent.
+    pub(super) const NOW: i64 = 110;
+
+    pub(super) fn fixture() -> (tempfile::TempDir, Arc<Store>, Arc<Core>, String) {
         let temporary = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
         store.create_account("one").unwrap();
@@ -576,7 +889,7 @@ mod tests {
     }
     fn admit(core: &Core, id: &str, key: &str) -> Operation {
         let (op, created) = core
-            .admit_message_recall("one", id, &u64::MAX.to_string(), key)
+            .admit_message_recall("one", id, &u64::MAX.to_string(), key, NOW)
             .unwrap();
         assert!(created);
         op
@@ -621,6 +934,73 @@ mod tests {
             .unwrap();
     }
 
+    // WeChat answers a recall of an old message with status 0 and tells nobody.
+    #[test]
+    fn an_old_message_is_refused_before_anything_is_stored() {
+        let (_temporary, store, core, id) = fixture();
+        let days_later = 100 + 4 * 86_400;
+        let error = core
+            .admit_message_recall("one", &id, &u64::MAX.to_string(), "late", days_later)
+            .unwrap_err();
+        assert!(codes::RECALL_WINDOW_EXPIRED.is(&error));
+        assert_eq!(store.pending_message_recalls("one").unwrap(), 0);
+        assert_eq!(
+            core.message("one", &id).unwrap()["body"],
+            "Synthetic own text"
+        );
+        // The refused request leaves its key free.
+        admit(&core, &id, "late");
+    }
+
+    #[test]
+    fn a_message_that_expires_while_its_recall_is_queued_is_not_sent() {
+        let (_temporary, store, core, id) = fixture();
+        let op = admit(&core, &id, "first");
+        let done = core
+            .execute_recall("one", &op.id, 100 + 121, |_, _| {
+                panic!("an expired message must not be sent")
+            })
+            .unwrap();
+        assert_eq!(done.state, "failed");
+        assert_eq!(done.result["status"], "not_eligible");
+        assert_eq!(done.result["code"], "recall_window_expired");
+        assert_eq!(done.result["reason"], "within_2_minutes");
+        assert_eq!(done.result["remoteOutcome"], "not_attempted");
+        assert_eq!(store.pending_message_recalls("one").unwrap(), 0);
+        assert_eq!(core.message("one", &id).unwrap()["recall"], Value::Null);
+    }
+
+    #[test]
+    fn a_file_has_a_longer_limit_and_a_payment_none() {
+        let server = u64::MAX.to_string();
+        let as_subtype = |subtype: i64| {
+            let (temporary, store, core, id) = fixture();
+            let local_type = (subtype << 32) | 49;
+            let sql = format!("UPDATE __TABLE__ SET local_type={local_type};");
+            original_sql(&core, &id, &sql);
+            (temporary, store, core, id)
+        };
+        let (_temporary, _store, core, id) = as_subtype(6);
+        let late = core
+            .admit_message_recall("one", &id, &server, "late", 100 + 10_801)
+            .unwrap_err();
+        assert!(codes::RECALL_WINDOW_EXPIRED.is(&late));
+        let (_, created) = core
+            .admit_message_recall("one", &id, &server, "in-time", 100 + 10_800)
+            .unwrap();
+        assert!(created);
+        for payment in [2000, 2001] {
+            let (_temporary, _store, core, id) = as_subtype(payment);
+            let (op, created) = core
+                .admit_message_recall("one", &id, &server, "payment", NOW)
+                .unwrap();
+            assert!(!created);
+            assert_eq!(op.state, "failed");
+            assert_eq!(op.result["status"], "not_eligible");
+            assert_eq!(op.result["remoteOutcome"], "not_attempted");
+        }
+    }
+
     #[test]
     fn accepted_recall_preserves_exact_row_and_replays_all_keys_without_transport() {
         let (_temporary, store, core, id) = fixture();
@@ -628,7 +1008,7 @@ mod tests {
         let op = admit(&core, &id, "first");
         let calls = AtomicUsize::new(0);
         let done = core
-            .execute_recall("one", &op.id, |_, request| {
+            .execute_recall("one", &op.id, NOW, |_, request| {
                 calls.fetch_add(1, Ordering::SeqCst);
                 assert_eq!(
                     store.message_recall("one", &op.id).unwrap().phase,
@@ -652,13 +1032,13 @@ mod tests {
         assert_eq!(after["body"], crate::recalls::RECALLED_BODY);
         for key in ["first", "other-key"] {
             let (again, created) = core
-                .admit_message_recall("one", &id, &u64::MAX.to_string(), key)
+                .admit_message_recall("one", &id, &u64::MAX.to_string(), key, NOW)
                 .unwrap();
             assert!(!created);
             assert_eq!(again.id, op.id);
             assert_eq!(again.state, "succeeded");
         }
-        core.execute_recall("one", &op.id, |_, _| panic!("must not submit again"))
+        core.execute_recall("one", &op.id, NOW, |_, _| panic!("must not submit again"))
             .unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(store.pending_message_recalls("one").unwrap(), 0);
@@ -684,21 +1064,25 @@ mod tests {
         let (_temporary, store, core, id) = fixture();
         let op = admit(&core, &id, "first");
         let done = core
-            .execute_recall("one", &op.id, |_, _| bail!("synthetic connection loss"))
+            .execute_recall("one", &op.id, NOW, |_, _| {
+                bail!("synthetic connection loss")
+            })
             .unwrap();
         assert_eq!(done.state, "needs_review");
         assert_eq!(done.result["remoteOutcome"], "unknown");
         assert_eq!(store.pending_message_recalls("one").unwrap(), 1);
         for key in ["first", "second", "third"] {
             let (again, created) = core
-                .admit_message_recall("one", &id, &u64::MAX.to_string(), key)
+                .admit_message_recall("one", &id, &u64::MAX.to_string(), key, NOW)
                 .unwrap();
             assert!(!created);
             assert_eq!(again.id, op.id);
             assert_eq!(again.state, "needs_review");
         }
-        core.execute_recall("one", &op.id, |_, _| panic!("unknown outcome cannot retry"))
-            .unwrap();
+        core.execute_recall("one", &op.id, NOW, |_, _| {
+            panic!("unknown outcome cannot retry")
+        })
+        .unwrap();
         assert_eq!(
             core.cancel_operation("one", &op.id)
                 .unwrap_err()
@@ -718,7 +1102,7 @@ mod tests {
         )
         .unwrap();
         let (confirmed, created) = core
-            .admit_message_recall("one", &id, &u64::MAX.to_string(), "fourth")
+            .admit_message_recall("one", &id, &u64::MAX.to_string(), "fourth", NOW)
             .unwrap();
         assert!(!created);
         assert_eq!(confirmed.id, op.id);
@@ -732,7 +1116,7 @@ mod tests {
         let (_temporary, store, core, id) = fixture();
         let op = admit(&core, &id, "first");
         let done = core
-            .execute_recall("one", &op.id, |_, request| {
+            .execute_recall("one", &op.id, NOW, |_, request| {
                 assert_eq!(request.create_time, 100);
                 Ok(MessageRecallReply {
                     accepted: false,
@@ -748,12 +1132,12 @@ mod tests {
             .unwrap()
             .is_none());
         assert_eq!(store.pending_message_recalls("one").unwrap(), 0);
-        core.execute_recall("one", &op.id, |_, _| {
+        core.execute_recall("one", &op.id, NOW, |_, _| {
             panic!("definitive rejection must not retry")
         })
         .unwrap();
         let (again, created) = core
-            .admit_message_recall("one", &id, &u64::MAX.to_string(), "second")
+            .admit_message_recall("one", &id, &u64::MAX.to_string(), "second", NOW)
             .unwrap();
         assert!(!created);
         assert_eq!(again.id, op.id);
@@ -763,7 +1147,7 @@ mod tests {
     fn wrong_server_and_reused_local_row_never_recall_another_message() {
         let (_temporary, store, core, id) = fixture();
         assert_eq!(
-            core.admit_message_recall("one", &id, "20", "first")
+            core.admit_message_recall("one", &id, "20", "first", NOW)
                 .unwrap_err()
                 .to_string(),
             "recall_target_changed"
@@ -771,7 +1155,7 @@ mod tests {
         let op = admit(&core, &id, "first");
         original_sql(&core, &id, "UPDATE __TABLE__ SET server_id=20;");
         let done = core
-            .execute_recall("one", &op.id, |_, _| panic!("row was reused"))
+            .execute_recall("one", &op.id, NOW, |_, _| panic!("row was reused"))
             .unwrap();
         assert_eq!(done.state, "failed");
         assert_eq!(done.result["remoteOutcome"], "not_attempted");
@@ -779,7 +1163,7 @@ mod tests {
         // Even a different key returns the frozen old operation, without
         // guessing the replacement row's current identity or submitting it.
         let (again, created) = core
-            .admit_message_recall("one", &id, &u64::MAX.to_string(), "second")
+            .admit_message_recall("one", &id, &u64::MAX.to_string(), "second", NOW)
             .unwrap();
         assert!(!created);
         assert_eq!(again.id, op.id);
@@ -789,9 +1173,9 @@ mod tests {
     fn incoming_message_and_provisional_own_id_are_not_submitted() {
         for change in ["UPDATE __TABLE__ SET real_sender_id=(SELECT rowid FROM Name2Id WHERE user_name='peer');","UPDATE __TABLE__ SET status=7;"]{
             let (_temporary,_store,core,id)=fixture();original_sql(&core,&id,change);
-            let (op,created)=core.admit_message_recall("one",&id,&u64::MAX.to_string(),"first").unwrap();
+            let (op,created)=core.admit_message_recall("one",&id,&u64::MAX.to_string(),"first", NOW).unwrap();
             assert!(!created);assert_eq!(op.state,"failed");assert!(matches!(op.result["status"].as_str(),Some("not_self"|"unavailable")));
-            core.execute_recall("one",&op.id,|_,_|panic!("not an eligible own confirmed message")).unwrap();
+            core.execute_recall("one", &op.id, NOW, |_,_|panic!("not an eligible own confirmed message")).unwrap();
         }
     }
 
@@ -801,7 +1185,7 @@ mod tests {
         let op = admit(&core, &id, "first");
         let mut new_cipher = vec![];
         let done = core
-            .execute_recall("one", &op.id, |state, _| {
+            .execute_recall("one", &op.id, NOW, |state, _| {
                 let stamp = now();
                 let logout = Operation {
                     id: "synthetic-logout".into(),
@@ -840,6 +1224,35 @@ mod tests {
         );
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_recall_accepted_during_a_sign_out_is_saved_after_sign_in() {
+        let (_temporary, store, core, id) = fixture();
+        let op = admit(&core, &id, "first");
+        let done = core
+            .execute_recall("one", &op.id, NOW, |_, _| {
+                core.logout_local("one")?;
+                accepted()
+            })
+            .unwrap();
+        assert_eq!(done.state, "succeeded");
+        assert_eq!(done.result["remoteOutcome"], "accepted");
+        assert_eq!(done.result["profileProjection"], "pending");
+        assert_eq!(store.pending_recall_projections("one").unwrap(), 1);
+        // A sign-in clears the marker, then finishes the refused saves.
+        store.clear_runtime("one", "logged-out").unwrap();
+        let state = core.account_state("one").unwrap();
+        core.profile_after_sign_in("one", &state).await.unwrap();
+        for _ in 0..500 {
+            if store.pending_recall_projections("one").unwrap() == 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let repaired = store.message_recall("one", &op.id).unwrap().operation;
+        assert_eq!(repaired.result["profileProjection"], "complete");
+        assert_eq!(store.pending_recall_projections("one").unwrap(), 0);
+    }
+
     #[test]
     fn projection_failure_keeps_marker_and_repairs_locally_without_resubmission() {
         let (_temporary, store, core, id) = fixture();
@@ -849,7 +1262,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let done = core
-            .execute_recall("one", &op.id, |_, _| {
+            .execute_recall("one", &op.id, NOW, |_, _| {
                 store.clear_runtime("one", "profile-write-binding")?;
                 accepted()
             })
@@ -864,7 +1277,9 @@ mod tests {
             .put_runtime("one", "profile-write-binding", &binding)
             .unwrap();
         let repaired = core
-            .execute_recall("one", &op.id, |_, _| panic!("local repair cannot submit"))
+            .execute_recall("one", &op.id, NOW, |_, _| {
+                panic!("local repair cannot submit")
+            })
             .unwrap();
         assert_eq!(repaired.result["profileProjection"], "complete");
         assert_eq!(store.pending_recall_projections("one").unwrap(), 0);
