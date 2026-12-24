@@ -52,7 +52,7 @@ async fn a_queued_photo_gets_the_time_it_is_sent() {
         quote: None,
     };
     let guard = core.lock_account("one").await.unwrap();
-    let job = core.send_media("one", "waited", request).unwrap();
+    let job = core.send_media("one", "waited", request).await.unwrap();
     queue_long_ago(&core, &job.id);
     let started = i64::from(wechat_protocol::wire::unix_time().unwrap());
     drop(guard);
