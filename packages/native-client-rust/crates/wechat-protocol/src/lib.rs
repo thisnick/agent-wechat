@@ -76,6 +76,7 @@
 //! - [`NativeRequestNotSubmitted`] says nothing was handed to transport. An
 //!   interruption without it has an unknown outcome.
 
+pub mod biz_ext;
 pub mod business;
 
 pub mod calls;

@@ -7,6 +7,14 @@ const wechat_protocol::MAX_CONTACT_REMARK_IMAGE_BYTES | usize | Largest remark i
 const wechat_protocol::MAX_GROUP_ANNOUNCEMENT_CHARS | usize | Longest announcement the Linux editor saves, in characters.
 const wechat_protocol::MAX_MESSAGE_BYTES | usize | MISSING DOC
 const wechat_protocol::ServiceRejected::SESSION_REJECTED | i32 | Code the session boundaries return when they no longer accept the account's credentials.
+const wechat_protocol::biz_ext::BIZ_PROFILE_V2_CGI | u16 | CGI number for `bizprofilev2` (2899).
+const wechat_protocol::biz_ext::BIZ_PROFILE_V2_PATH | &str | Short-link path for `bizprofilev2`.
+const wechat_protocol::biz_ext::CLICK_COMMAND_CGI | u16 | CGI number for `clickcommand` (359).
+const wechat_protocol::biz_ext::CLICK_COMMAND_PATH | &str | Short-link path for `clickcommand`.
+const wechat_protocol::biz_ext::SUBSCRIBE_MSG_CGI | u16 | CGI number for `subscribemsg` (2920).
+const wechat_protocol::biz_ext::SUBSCRIBE_MSG_PATH | &str | Short-link path for `subscribemsg`.
+const wechat_protocol::biz_ext::TIMELINE_RECOMMEND_FEEDS_V2_CGI | u16 | CGI number for `getrecommendfeedsv2` (4326).
+const wechat_protocol::biz_ext::TIMELINE_RECOMMEND_FEEDS_V2_PATH | &str | Short-link path for `getrecommendfeedsv2`.
 const wechat_protocol::calls::app_session::AUTH_COMMAND | u16 | MISSING DOC
 const wechat_protocol::calls::app_session::AUTH_PATH | &str | MISSING DOC
 const wechat_protocol::calls::legacy::DEFAULT_LINUX_CAP_INFO | [u8; 36] | Default 36-byte legacy VoIP capability structure advertised in `VoipAck` and `VoipAnswer` (`VoipRelayData` type `3`), advertising both wideband SILK (`0x2`) and wideband Opus (`0x40000`) in `u32[4]`.
@@ -551,6 +559,76 @@ field wechat_protocol::VoiceChunk::next_offset | u32 | MISSING DOC
 field wechat_protocol::VoiceChunk::offset | u32 | MISSING DOC
 field wechat_protocol::VoiceChunk::offset_matches | bool | MISSING DOC
 field wechat_protocol::VoiceChunk::total_length | u32 | MISSING DOC
+field wechat_protocol::biz_ext::BizArticleItem::author | core::option::Option<alloc::string::String> | Author name, if present.
+field wechat_protocol::biz_ext::BizArticleItem::content_url | alloc::string::String | Canonical article URL.
+field wechat_protocol::biz_ext::BizArticleItem::cover_url | core::option::Option<alloc::string::String> | Primary cover image URL.
+field wechat_protocol::biz_ext::BizArticleItem::cover_url_square | core::option::Option<alloc::string::String> | Square cover image URL.
+field wechat_protocol::biz_ext::BizArticleItem::create_time | u32 | Publish timestamp in Unix seconds.
+field wechat_protocol::biz_ext::BizArticleItem::digest | alloc::string::String | Article digest/summary.
+field wechat_protocol::biz_ext::BizArticleItem::group_id | u64 | Parent app-message group ID.
+field wechat_protocol::biz_ext::BizArticleItem::item_index | u32 | Zero-based index inside the group.
+field wechat_protocol::biz_ext::BizArticleItem::item_show_type | u32 | Display style code.
+field wechat_protocol::biz_ext::BizArticleItem::like_num | u32 | Like counter, if populated.
+field wechat_protocol::biz_ext::BizArticleItem::read_num | u32 | Read counter, if populated.
+field wechat_protocol::biz_ext::BizArticleItem::title | alloc::string::String | Article title.
+field wechat_protocol::biz_ext::BizMenuButton::act_type | u32 | Action type code.
+field wechat_protocol::biz_ext::BizMenuButton::button_type | u32 | Button type code.
+field wechat_protocol::biz_ext::BizMenuButton::ecs_h5_url | core::option::Option<alloc::string::String> | Optional ECS H5 fallback URL.
+field wechat_protocol::biz_ext::BizMenuButton::ecs_mini_app_id | core::option::Option<alloc::string::String> | Optional ECS Mini Program AppID.
+field wechat_protocol::biz_ext::BizMenuButton::ecs_mini_app_path | core::option::Option<alloc::string::String> | Optional ECS Mini Program page path.
+field wechat_protocol::biz_ext::BizMenuButton::ecs_mini_app_scene | core::option::Option<u32> | Optional ECS Mini Program launch scene.
+field wechat_protocol::biz_ext::BizMenuButton::ecs_mini_app_username | core::option::Option<alloc::string::String> | Optional ECS Mini Program username.
+field wechat_protocol::biz_ext::BizMenuButton::ecs_mini_app_version_type | core::option::Option<u32> | Optional ECS Mini Program version type.
+field wechat_protocol::biz_ext::BizMenuButton::ecs_native_uri | core::option::Option<alloc::string::String> | Optional ECS native URI.
+field wechat_protocol::biz_ext::BizMenuButton::id | u32 | Button ID.
+field wechat_protocol::biz_ext::BizMenuButton::key | alloc::string::String | Event key reported to `clickcommand`.
+field wechat_protocol::biz_ext::BizMenuButton::name | alloc::string::String | Display label.
+field wechat_protocol::biz_ext::BizMenuButton::native_url | core::option::Option<alloc::string::String> | Optional native deep-link URL.
+field wechat_protocol::biz_ext::BizMenuButton::show_icon_type | u32 | Icon display flag.
+field wechat_protocol::biz_ext::BizMenuButton::sub_buttons | alloc::vec::Vec<wechat_protocol::biz_ext::BizMenuButton> | Child buttons when this entry opens a submenu.
+field wechat_protocol::biz_ext::BizMenuButton::value | alloc::string::String | Target URL or value string.
+field wechat_protocol::biz_ext::BizProfileReply::articles | alloc::vec::Vec<wechat_protocol::biz_ext::BizArticleItem> | Recent article entries.
+field wechat_protocol::biz_ext::BizProfileReply::brand_icon_url | core::option::Option<alloc::string::String> | Account avatar URL (populated via contact enrichment).
+field wechat_protocol::biz_ext::BizProfileReply::friend_subscribe_count | u32 | Number of friends following this account.
+field wechat_protocol::biz_ext::BizProfileReply::friend_subscribe_str | core::option::Option<alloc::string::String> | Formatted friend-follower label.
+field wechat_protocol::biz_ext::BizProfileReply::has_more | bool | Whether additional message pages remain.
+field wechat_protocol::biz_ext::BizProfileReply::is_subscribed | bool | Whether the current user follows this account.
+field wechat_protocol::biz_ext::BizProfileReply::is_verified | bool | Whether the account is verified.
+field wechat_protocol::biz_ext::BizProfileReply::menu_buttons | alloc::vec::Vec<wechat_protocol::biz_ext::BizMenuButton> | Custom menu buttons.
+field wechat_protocol::biz_ext::BizProfileReply::next_offset_base64 | core::option::Option<alloc::string::String> | Base64-encoded pagination cursor for the next message page.
+field wechat_protocol::biz_ext::BizProfileReply::nickname | core::option::Option<alloc::string::String> | Account nickname, if present.
+field wechat_protocol::biz_ext::BizProfileReply::original_article_count | u32 | Number of original articles.
+field wechat_protocol::biz_ext::BizProfileReply::original_content_str | core::option::Option<alloc::string::String> | Formatted original-content label.
+field wechat_protocol::biz_ext::BizProfileReply::region | core::option::Option<alloc::string::String> | Region string, if available.
+field wechat_protocol::biz_ext::BizProfileReply::service_type | u32 | Service type code.
+field wechat_protocol::biz_ext::BizProfileReply::signature | core::option::Option<alloc::string::String> | Account biography/signature (opaque base64 tokens filtered out).
+field wechat_protocol::biz_ext::BizProfileReply::username | alloc::string::String | Official Account username (`gh_...`).
+field wechat_protocol::biz_ext::BizProfileReply::verify_info | core::option::Option<alloc::string::String> | Verification description, if populated.
+field wechat_protocol::biz_ext::BizRecommendFeedItem::doc_id | alloc::string::String | Stable document identifier (URL, card ID, or title fallback).
+field wechat_protocol::biz_ext::BizRecommendFeedItem::friend_avatars | alloc::vec::Vec<alloc::string::String> | Friend avatar URLs associated with the recommendation card.
+field wechat_protocol::biz_ext::BizRecommendFeedItem::item_type | alloc::string::String | Item kind (`"article"` or `"video"`).
+field wechat_protocol::biz_ext::BizRecommendFeedItem::object_buffer | core::option::Option<alloc::string::String> | Optional opaque canvas buffer string.
+field wechat_protocol::biz_ext::BizRecommendFeedItem::publish_time | core::option::Option<alloc::string::String> | Optional publish timestamp string.
+field wechat_protocol::biz_ext::BizRecommendFeedItem::source | alloc::string::String | Source Official Account display name or username.
+field wechat_protocol::biz_ext::BizRecommendFeedItem::source_avatar | core::option::Option<alloc::string::String> | Source avatar URL.
+field wechat_protocol::biz_ext::BizRecommendFeedItem::summary | alloc::string::String | Card digest or recommendation wording.
+field wechat_protocol::biz_ext::BizRecommendFeedItem::tag_label | core::option::Option<alloc::string::String> | Optional recommendation tag label.
+field wechat_protocol::biz_ext::BizRecommendFeedItem::thumb_urls | alloc::vec::Vec<alloc::string::String> | Thumbnail image URLs.
+field wechat_protocol::biz_ext::BizRecommendFeedItem::title | alloc::string::String | Card title text.
+field wechat_protocol::biz_ext::BizRecommendFeedItem::url | alloc::string::String | Target article/video URL.
+field wechat_protocol::biz_ext::BizRecommendFeedPage::has_more | bool | Whether another page may be available.
+field wechat_protocol::biz_ext::BizRecommendFeedPage::items | alloc::vec::Vec<wechat_protocol::biz_ext::BizRecommendFeedItem> | Recommended items in server order.
+field wechat_protocol::biz_ext::BizRecommendFeedPage::last_buffer_base64 | core::option::Option<alloc::string::String> | Base64-encoded continuation cursor for the next page.
+field wechat_protocol::biz_ext::SubscribeMsgItemSummary::is_ban | bool | Whether this template is banned by the server.
+field wechat_protocol::biz_ext::SubscribeMsgItemSummary::is_open | bool | Whether notifications for this template are enabled.
+field wechat_protocol::biz_ext::SubscribeMsgItemSummary::setting_status | u32 | Raw setting status code.
+field wechat_protocol::biz_ext::SubscribeMsgItemSummary::template_id | alloc::string::String | Subscription template ID.
+field wechat_protocol::biz_ext::SubscribeMsgItemSummary::title | alloc::string::String | Template display title.
+field wechat_protocol::biz_ext::SubscribeMsgReply::detail | core::option::Option<alloc::string::String> | Optional human-readable detail.
+field wechat_protocol::biz_ext::SubscribeMsgReply::is_open | bool | Global subscription switch for this account.
+field wechat_protocol::biz_ext::SubscribeMsgReply::items | alloc::vec::Vec<wechat_protocol::biz_ext::SubscribeMsgItemSummary> | Template-level subscription items.
+field wechat_protocol::biz_ext::SubscribeMsgReply::notify_switch_status | u32 | Raw notification switch status integer.
+field wechat_protocol::biz_ext::SubscribeMsgReply::ok | bool | Whether the request succeeded.
 field wechat_protocol::business::AuthenticatedPacket::packet | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::business::Envelope::cgi | u64 | MISSING DOC
 field wechat_protocol::business::Envelope::compression | u8 | MISSING DOC
@@ -2403,6 +2481,7 @@ fn wechat_protocol::NativeClient::cdn_config | async fn(&self) -> anyhow::Result
 fn wechat_protocol::NativeClient::channels_media | async fn(&self, post: &wechat_protocol::client::channels::ChannelsPost, ticket: &wechat_protocol::client::channels::ChannelsTicket, page: &wechat_protocol::client::channels::ChannelsPage) -> anyhow::Result<wechat_protocol::client::channels::ChannelsMedia> | Request a Channels post's detail and return its single video's fresh playback material. Submitted once.
 fn wechat_protocol::NativeClient::channels_page | async fn(&self, post: &wechat_protocol::client::channels::ChannelsPost) -> anyhow::Result<wechat_protocol::client::channels::ChannelsPage> | Request the authenticated page address for a Channels post. Submitted once.
 fn wechat_protocol::NativeClient::channels_ticket | async fn(&self) -> anyhow::Result<wechat_protocol::client::channels::ChannelsTicket> | Request a new H5 ticket for Channels post lookups. Submitted once, without renewal or retry.
+fn wechat_protocol::NativeClient::click_biz_menu | async fn(&self, biz_username: &str, button_id: u32, key: &str, click_type: u32) -> anyhow::Result<()> | Report a custom menu click on an Official Account (`clickcommand`, CGI 359).
 fn wechat_protocol::NativeClient::complete_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::AccountState> | Asynchronously exchange an approved challenge for secret account credentials once using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::contact_rpc_raw | async fn(&self, request: &wechat_protocol::client::contact_requests::ContactRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Return authenticated contact reply bytes for protected caller-owned receipt storage.
 fn wechat_protocol::NativeClient::custom_stickers_raw | async fn(&self, request: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Return one custom-list or metadata reply for caller-owned receipt retention. The request must come from the bounded custom-sticker builders.
@@ -2421,8 +2500,11 @@ fn wechat_protocol::NativeClient::favorites_info | async fn(&self) -> anyhow::Re
 fn wechat_protocol::NativeClient::favorites_rename_tags | async fn(&self, renames: &[wechat_protocol::favorites::writes::FavoriteTagRename]) -> anyhow::Result<wechat_protocol::favorites::writes::FavoriteChangeReply> | Rename tags, distinct and non-zero ids. The reply has one result per tag in request order, and the renamed tags in [`fav::FavoriteChangeReply::tags`].
 fn wechat_protocol::NativeClient::favorites_sync_page | async fn(&self, selector: wechat_protocol::favorites::FavoriteSyncSelector, key: &[u8], scene: wechat_protocol::favorites::FavoriteSyncScene) -> anyhow::Result<wechat_protocol::favorites::FavoriteSyncPage> | Read one page of the `selector` stream, starting from `key` (empty on the first sync). Store the page's changes and, when [`fav::FavoriteSyncPage::stores_key`] is true, its next key together, and read on while [`fav::FavoriteSyncPage::continues`] is true. Skipped commands come back with their raw bytes; the page still applies.
 fn wechat_protocol::NativeClient::favorites_touch | async fn(&self, id: u32, update_time: u32) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteTouchReply> | Move one Favorites item's time to `update_time` (Unix seconds), as the official client does when a message already in Favorites is added again. A non-zero result comes back in [`fav::FavoriteTouchReply::ret`].
+fn wechat_protocol::NativeClient::fetch_biz_profile_v2 | async fn(&self, biz_username: &str, offset: &[u8], page_size: u32, session_id: u32) -> anyhow::Result<wechat_protocol::biz_ext::BizProfileReply> | Fetch an Official Account's profile, menu buttons, and article list (`bizprofilev2`, CGI 2899).
+fn wechat_protocol::NativeClient::fetch_biz_recommend_feeds_v2 | async fn(&self, scene: u32, buffer: core::option::Option<&[u8]>) -> anyhow::Result<wechat_protocol::biz_ext::BizRecommendFeedPage> | Fetch recommended Official Account feed cards (`getrecommendfeedsv2`, CGI 4326).
 fn wechat_protocol::NativeClient::from_account_with_transport | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Bind an accepted account to a client backed by a pluggable [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::from_account_with_transport_and_persistence | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport, persistence: alloc::sync::Arc<dyn wechat_protocol::client::account::AccountPersistence>) -> anyhow::Result<Self> | Bind an accepted account with both a pluggable [`crate::transport::ProtocolTransport`] and a data-only persistence callback. Construction performs no network operation or initial write.
+fn wechat_protocol::NativeClient::get_biz_subscribe_msg | async fn(&self, biz_username: &str) -> anyhow::Result<wechat_protocol::biz_ext::SubscribeMsgReply> | Query template subscription message settings (`subscribemsg`, CGI 2920).
 fn wechat_protocol::NativeClient::group_detail_raw | async fn(&self, group_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::group_inventory | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::client::group_inventory::GroupMetadataPage> | MISSING DOC
 fn wechat_protocol::NativeClient::group_mutation_raw | async fn(&self, request: &wechat_protocol::client::group_mutation::GroupRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2500,6 +2582,7 @@ fn wechat_protocol::NativeClient::send_video_with_group | async fn(&self, destin
 fn wechat_protocol::NativeClient::send_video_with_options | async fn(&self, destination: &str, client_id: &str, upload: &wechat_protocol::media::UploadedVideo, play_seconds: u32, options: wechat_protocol::media_send::quote::MediaSendOptions) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit an uploaded video with optional `<extcommoninfo>` metadata (a media set, a compact reply reference, or both on the first item of a replying set).
 fn wechat_protocol::NativeClient::send_voice | async fn(&self, destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8]) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Upload and submit one encoded voice note.
 fn wechat_protocol::NativeClient::send_voice_with_quote | async fn(&self, destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8], quote: core::option::Option<wechat_protocol::media_send::quote::MediaQuote>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Upload and submit one encoded voice note, optionally carrying a compact reply reference (`<extcommoninfo><refermsg>`) in CGI 127 field 24 on every upload piece.
+fn wechat_protocol::NativeClient::set_biz_subscribe_msg | async fn(&self, biz_username: &str, is_open: bool) -> anyhow::Result<wechat_protocol::biz_ext::SubscribeMsgReply> | Toggle template subscription message notifications (`subscribemsg`, CGI 2920).
 fn wechat_protocol::NativeClient::set_sticker_pack_membership_raw | async fn(&self, id: &str, added: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit a single journaled eligible-free membership intent and retain the raw acknowledgement before interpreting acceptance. No automatic retry.
 fn wechat_protocol::NativeClient::shutdown | async fn(&self) -> anyhow::Result<()> | Stop account-bound admission and wait for admitted network workers to finish. Cancelling this future does not reopen admission.
 fn wechat_protocol::NativeClient::start_profile_qr_login_async | async fn(&self, device: wechat_protocol::client::DeviceProfile, computer_name: &str, key_info: &[u8]) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously request one QR challenge for an existing installation while retaining its selected key-info.
@@ -2535,6 +2618,15 @@ fn wechat_protocol::StickerPackId::as_str | fn(&self) -> &str | Borrow the origi
 fn wechat_protocol::StickerPackId::parse | fn(value: impl core::convert::AsRef<str>) -> anyhow::Result<Self> | Validate a nonempty bounded product identity without interpreting its spelling.
 fn wechat_protocol::SyncBatch::requests_moments_sync | fn(&self) -> bool | Whether this NewSync reply's continue flag (`flags`, its field 3, every bit as received) asks for a Moments sync, as the official client reads it after every NewSync reply.
 fn wechat_protocol::accept_contact_request_rpc | fn(state: &wechat_protocol::client::AccountState, input: &wechat_protocol::client::contact_requests::AcceptContactRequest) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Prepare operation 3 using the received ticket and empty verification text.
+fn wechat_protocol::biz_ext::decode_biz_profile_v2_response | fn(raw: &[u8], biz_username: &str) -> anyhow::Result<wechat_protocol::biz_ext::BizProfileReply> | Decode `BizProfileV2Resp` (CGI 2899).
+fn wechat_protocol::biz_ext::decode_click_command_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode `ClickCommandResponse` (CGI 359), verifying the base response code.
+fn wechat_protocol::biz_ext::decode_recommend_feeds_v2_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::biz_ext::BizRecommendFeedPage> | Decode `GetRecommendFeedsResp` (CGI 4326).
+fn wechat_protocol::biz_ext::decode_subscribe_msg_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::biz_ext::SubscribeMsgReply> | Decode `SubscribeMsgResp` (CGI 2920).
+fn wechat_protocol::biz_ext::encode_biz_profile_v2_request | fn(account: &wechat_protocol::client::AccountState, biz_username: &str, offset: &[u8], page_size: u32, session_id: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `BizProfileV2Req` (CGI 2899).
+fn wechat_protocol::biz_ext::encode_click_command_request | fn(account: &wechat_protocol::client::AccountState, biz_username: &str, button_id: u32, key: &str, click_type: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `ClickCommandRequest` (CGI 359) for an Official Account custom menu tap.
+fn wechat_protocol::biz_ext::encode_get_subscribe_msg_request | fn(account: &wechat_protocol::client::AccountState, biz_username: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `SubscribeMsgReq` (CGI 2920) to query template subscription status.
+fn wechat_protocol::biz_ext::encode_recommend_feeds_v2_request | fn(account: &wechat_protocol::client::AccountState, scene: u32, buffer: core::option::Option<&[u8]>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetRecommendFeedsReq` (CGI 4326).
+fn wechat_protocol::biz_ext::encode_set_subscribe_msg_request | fn(account: &wechat_protocol::client::AccountState, biz_username: &str, is_open: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `SubscribeMsgReq` (CGI 2920) to toggle the global notification switch.
 fn wechat_protocol::business::AuthenticatedPacket::decode_verified_transport_reply | fn(&self, input: &[u8]) -> anyhow::Result<(alloc::vec::Vec<u8>, alloc::vec::Vec<u8>)> | Call only on the plaintext returned by the authenticated MMTLS transport.
 fn wechat_protocol::business::AuthenticatedPacket::prepare | fn(state: &wechat_protocol::client::AccountState, cgi: u16, plain: &[u8]) -> anyhow::Result<Self> | MISSING DOC
 fn wechat_protocol::business::Prelogin::decrypt_reply | fn(&self, reply: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -3458,6 +3550,13 @@ impl core::clone::Clone for wechat_protocol::SyncCommand | impl | -
 impl core::clone::Clone for wechat_protocol::TextSendOptions | impl | -
 impl core::clone::Clone for wechat_protocol::TextSendResult | impl | -
 impl core::clone::Clone for wechat_protocol::VoiceChunk | impl | -
+impl core::clone::Clone for wechat_protocol::biz_ext::BizArticleItem | impl | -
+impl core::clone::Clone for wechat_protocol::biz_ext::BizMenuButton | impl | -
+impl core::clone::Clone for wechat_protocol::biz_ext::BizProfileReply | impl | -
+impl core::clone::Clone for wechat_protocol::biz_ext::BizRecommendFeedItem | impl | -
+impl core::clone::Clone for wechat_protocol::biz_ext::BizRecommendFeedPage | impl | -
+impl core::clone::Clone for wechat_protocol::biz_ext::SubscribeMsgItemSummary | impl | -
+impl core::clone::Clone for wechat_protocol::biz_ext::SubscribeMsgReply | impl | -
 impl core::clone::Clone for wechat_protocol::calls::app_session::AppAuthority | impl | -
 impl core::clone::Clone for wechat_protocol::calls::app_session::AppSession | impl | -
 impl core::clone::Clone for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
@@ -3809,6 +3908,13 @@ impl core::cmp::Eq for wechat_protocol::SessionReadNotification | impl | -
 impl core::cmp::Eq for wechat_protocol::SessionReadReply | impl | -
 impl core::cmp::Eq for wechat_protocol::StickerId | impl | -
 impl core::cmp::Eq for wechat_protocol::StickerPackId | impl | -
+impl core::cmp::Eq for wechat_protocol::biz_ext::BizArticleItem | impl | -
+impl core::cmp::Eq for wechat_protocol::biz_ext::BizMenuButton | impl | -
+impl core::cmp::Eq for wechat_protocol::biz_ext::BizProfileReply | impl | -
+impl core::cmp::Eq for wechat_protocol::biz_ext::BizRecommendFeedItem | impl | -
+impl core::cmp::Eq for wechat_protocol::biz_ext::BizRecommendFeedPage | impl | -
+impl core::cmp::Eq for wechat_protocol::biz_ext::SubscribeMsgItemSummary | impl | -
+impl core::cmp::Eq for wechat_protocol::biz_ext::SubscribeMsgReply | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::app_session::AppAuthority | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::audio_packet::MediaContext | impl | -
@@ -4085,6 +4191,13 @@ impl core::cmp::PartialEq for wechat_protocol::SessionReadNotification | impl | 
 impl core::cmp::PartialEq for wechat_protocol::SessionReadReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::StickerId | impl | -
 impl core::cmp::PartialEq for wechat_protocol::StickerPackId | impl | -
+impl core::cmp::PartialEq for wechat_protocol::biz_ext::BizArticleItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::biz_ext::BizMenuButton | impl | -
+impl core::cmp::PartialEq for wechat_protocol::biz_ext::BizProfileReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::biz_ext::BizRecommendFeedItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::biz_ext::BizRecommendFeedPage | impl | -
+impl core::cmp::PartialEq for wechat_protocol::biz_ext::SubscribeMsgItemSummary | impl | -
+impl core::cmp::PartialEq for wechat_protocol::biz_ext::SubscribeMsgReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::app_session::AppAuthority | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::audio_packet::MediaContext | impl | -
@@ -4346,6 +4459,13 @@ impl core::convert::TryFrom<alloc::string::String> for wechat_protocol::StickerP
 impl core::default::Default for wechat_protocol::AuthSnapshot | impl | -
 impl core::default::Default for wechat_protocol::ContactPrivacySettings | impl | -
 impl core::default::Default for wechat_protocol::NativeOptions | impl | -
+impl core::default::Default for wechat_protocol::biz_ext::BizArticleItem | impl | -
+impl core::default::Default for wechat_protocol::biz_ext::BizMenuButton | impl | -
+impl core::default::Default for wechat_protocol::biz_ext::BizProfileReply | impl | -
+impl core::default::Default for wechat_protocol::biz_ext::BizRecommendFeedItem | impl | -
+impl core::default::Default for wechat_protocol::biz_ext::BizRecommendFeedPage | impl | -
+impl core::default::Default for wechat_protocol::biz_ext::SubscribeMsgItemSummary | impl | -
+impl core::default::Default for wechat_protocol::biz_ext::SubscribeMsgReply | impl | -
 impl core::default::Default for wechat_protocol::calls::rudp::RudpAckTracker | impl | -
 impl core::default::Default for wechat_protocol::calls::signaling::CloudRequest | impl | -
 impl core::default::Default for wechat_protocol::calls::signaling::CommonRequest | impl | -
@@ -4484,6 +4604,13 @@ impl core::fmt::Debug for wechat_protocol::StickerId | impl | -
 impl core::fmt::Debug for wechat_protocol::StickerPackId | impl | -
 impl core::fmt::Debug for wechat_protocol::TextSendOptions | impl | -
 impl core::fmt::Debug for wechat_protocol::TextSendResult | impl | -
+impl core::fmt::Debug for wechat_protocol::biz_ext::BizArticleItem | impl | -
+impl core::fmt::Debug for wechat_protocol::biz_ext::BizMenuButton | impl | -
+impl core::fmt::Debug for wechat_protocol::biz_ext::BizProfileReply | impl | -
+impl core::fmt::Debug for wechat_protocol::biz_ext::BizRecommendFeedItem | impl | -
+impl core::fmt::Debug for wechat_protocol::biz_ext::BizRecommendFeedPage | impl | -
+impl core::fmt::Debug for wechat_protocol::biz_ext::SubscribeMsgItemSummary | impl | -
+impl core::fmt::Debug for wechat_protocol::biz_ext::SubscribeMsgReply | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::app_session::AppAuthority | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::audio_packet::MediaContext | impl | -
@@ -4920,6 +5047,13 @@ impl core::marker::StructuralPartialEq for wechat_protocol::SessionReadNotificat
 impl core::marker::StructuralPartialEq for wechat_protocol::SessionReadReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::StickerId | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::StickerPackId | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::biz_ext::BizArticleItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::biz_ext::BizMenuButton | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::biz_ext::BizProfileReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::biz_ext::BizRecommendFeedItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::biz_ext::BizRecommendFeedPage | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::biz_ext::SubscribeMsgItemSummary | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::biz_ext::SubscribeMsgReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::app_session::AppAuthority | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::audio_packet::MediaContext | impl | -
@@ -5238,6 +5372,13 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::SyncBatch | impl<'de>
 impl serde_core::de::Deserialize<'de> for wechat_protocol::SyncCommand | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::TextSendResult | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::VoiceChunk | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::biz_ext::BizArticleItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::biz_ext::BizMenuButton | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::biz_ext::BizProfileReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::biz_ext::BizRecommendFeedItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::biz_ext::BizRecommendFeedPage | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::biz_ext::SubscribeMsgItemSummary | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::biz_ext::SubscribeMsgReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_card::ContactCardProfile | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_labels::ContactLabel | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_sync::ContactSyncBatch | impl<'de> | -
@@ -5429,6 +5570,13 @@ impl serde_core::ser::Serialize for wechat_protocol::SyncBatch | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::SyncCommand | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::TextSendResult | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::VoiceChunk | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::biz_ext::BizArticleItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::biz_ext::BizMenuButton | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::biz_ext::BizProfileReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::biz_ext::BizRecommendFeedItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::biz_ext::BizRecommendFeedPage | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::biz_ext::SubscribeMsgItemSummary | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::biz_ext::SubscribeMsgReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::contact_sync::ContactSyncBatch | impl | -
@@ -5580,6 +5728,7 @@ impl wechat_protocol::transport::HttpTransport for wechat_protocol::transport::N
 impl wechat_protocol::transport::StreamTransport for wechat_protocol::transport::TokioStreamTransport | impl | -
 impl wechat_protocol::transport::TaskSpawner for wechat_protocol::transport::TokioSpawner | impl | -
 mod wechat_protocol | - | Connect to WeChat, authenticate, synchronize and submit messages with [`NativeClient`].
+mod wechat_protocol::biz_ext | - | Official Account (Biz) profile v2, custom menu click, subscribe message, and timeline recommend codecs.
 mod wechat_protocol::business | - | Business encryption is separate from authenticated MMTLS records.
 mod wechat_protocol::calls | - | Call signaling codecs, authenticated host routes and media packet transforms.
 mod wechat_protocol::calls::app_frame | - | Selected call-app task framing. Only the explicitly negotiated crypto0 app session is supported. Host transport authentication and media AEAD are separate. These functions prepare/parse bytes; they do not send or retry an operation.
@@ -5700,6 +5849,13 @@ struct wechat_protocol::SyncCommand | struct { public fields } | MISSING DOC
 struct wechat_protocol::TextSendOptions | struct { public fields } | Correlation values must be recorded with the application's send intent before submission. Neither a task ID nor a transport error authorizes a blind retry.
 struct wechat_protocol::TextSendResult | struct { public fields } | MISSING DOC
 struct wechat_protocol::VoiceChunk | struct { public fields } | MISSING DOC
+struct wechat_protocol::biz_ext::BizArticleItem | struct { public fields } | One article entry returned in a Biz profile v2 message list.
+struct wechat_protocol::biz_ext::BizMenuButton | struct { public fields } | One custom menu button (or nested sub-button) on an Official Account profile.
+struct wechat_protocol::biz_ext::BizProfileReply | struct { public fields } | Decoded response from `bizprofilev2` (CGI 2899).
+struct wechat_protocol::biz_ext::BizRecommendFeedItem | struct { public fields } | One recommended article/video card from `getrecommendfeedsv2` (CGI 4326).
+struct wechat_protocol::biz_ext::BizRecommendFeedPage | struct { public fields } | Decoded page returned by `getrecommendfeedsv2` (CGI 4326).
+struct wechat_protocol::biz_ext::SubscribeMsgItemSummary | struct { public fields } | One template subscription entry returned by `subscribemsg` (CGI 2920).
+struct wechat_protocol::biz_ext::SubscribeMsgReply | struct { public fields } | Decoded response from `subscribemsg` (CGI 2920).
 struct wechat_protocol::business::AuthenticatedPacket | struct { private fields } | MISSING DOC
 struct wechat_protocol::business::Envelope | struct { public fields } | MISSING DOC
 struct wechat_protocol::business::PacketPolicy | struct<'a> { public fields } | MISSING DOC
@@ -6062,6 +6218,7 @@ variant wechat_protocol::Service::AccountAuthentication | - | Credential exchang
 variant wechat_protocol::Service::AppAttachment | - | Application attachment chunk download.
 variant wechat_protocol::Service::AutomaticAuthentication | - | Session renewal with saved credentials.
 variant wechat_protocol::Service::Avatar | - | Avatar lookup.
+variant wechat_protocol::Service::Biz | - | Official Account (Biz) profile, menu click, subscribe message, and timeline recommend service.
 variant wechat_protocol::Service::CdnBootstrap | - | CDN credential bootstrap.
 variant wechat_protocol::Service::CdnDownload | - | CDN download.
 variant wechat_protocol::Service::CdnUpload | - | CDN upload.
