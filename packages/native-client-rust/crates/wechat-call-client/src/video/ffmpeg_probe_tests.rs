@@ -69,6 +69,28 @@ fn a_probe_where_ffmpeg_fails_serves_that_call_only() {
     assert!(!probe_ffmpeg_capabilities(Some(&fake.bin)).h264_encode);
 }
 
+/// The runs of a probe share one time limit. Here the second one uses it up: the third
+/// isn't started, and the encoders the first one listed still count.
+#[cfg(unix)]
+#[test]
+fn a_probe_that_runs_out_of_time_keeps_what_it_already_read() {
+    let script = concat!(
+        "#!/bin/sh\n",
+        "echo \"$*\" >> \"$0.starts\"\n",
+        "case \"$*\" in *-encoders*) printf ' V..... libx265\\n'; exit 0;; esac\n",
+        "exec sleep 60\n",
+    );
+    let fake = FakeFfmpeg::new("out-of-time", script, 0o755);
+    let (caps, complete) = probe(&fake.bin, Duration::from_secs(1));
+    assert!(!complete);
+    let starts = std::fs::read_to_string(fake.dir.join("ffmpeg.starts")).unwrap_or_default();
+    assert!(!starts.contains("-h long"), "{starts}");
+    // On a very busy machine the first run alone can use up the time.
+    if starts.contains("-decoders") {
+        assert!(caps.h265_encode);
+    }
+}
+
 /// Linux refuses to run a file that is open for writing. A start that hits it retries,
 /// gives up with the same error if the file stays busy, and succeeds once it is free.
 #[cfg(target_os = "linux")]
