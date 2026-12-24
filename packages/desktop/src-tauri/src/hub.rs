@@ -685,14 +685,83 @@ pub fn tls_files(data: &Path) -> Result<(PathBuf, PathBuf)> {
 }
 
 #[cfg(test)]
+pub(crate) fn test_port() -> u16 {
+    tests::reserve_port()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    fn port() -> u16 {
-        std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
+    use std::{
+        collections::HashSet,
+        net::{Ipv4Addr, TcpListener},
+        sync::{Mutex, OnceLock},
+    };
+
+    /// Disjoint from the default Linux (32768..=60999), macOS, and Windows
+    /// (49152..=65535) ephemeral ranges and above `Config::validate`'s 1024
+    /// floor (and away from defaults 6174/6175), so concurrent `127.0.0.1:0`
+    /// listeners and outbound sockets cannot reclaim a reserved test port.
+    const TEST_PORT_START: u16 = 16_384;
+    const TEST_PORT_END: u16 = 32_768;
+    const TEST_PORT_COUNT: u16 = TEST_PORT_END - TEST_PORT_START;
+
+    struct TestPortAllocator {
+        next_offset: u16,
+        used: HashSet<u16>,
+    }
+
+    impl TestPortAllocator {
+        fn new() -> Self {
+            let offset = (rand::rngs::OsRng.next_u32() % u32::from(TEST_PORT_COUNT)) as u16;
+            Self::starting_at(TEST_PORT_START + offset)
+        }
+
+        fn starting_at(port: u16) -> Self {
+            Self {
+                next_offset: port.saturating_sub(TEST_PORT_START) % TEST_PORT_COUNT,
+                used: HashSet::new(),
+            }
+        }
+
+        fn reserve(&mut self) -> u16 {
+            self.reserve_with(port_available)
+        }
+
+        fn reserve_with(&mut self, mut available: impl FnMut(u16) -> bool) -> u16 {
+            for _ in 0..TEST_PORT_COUNT {
+                let candidate = TEST_PORT_START + self.next_offset;
+                self.next_offset = (self.next_offset + 1) % TEST_PORT_COUNT;
+                if self.used.contains(&candidate) {
+                    continue;
+                }
+                if available(candidate) {
+                    self.used.insert(candidate);
+                    return candidate;
+                }
+            }
+            panic!("no free test port left in {TEST_PORT_START}..{TEST_PORT_END}");
+        }
+    }
+
+    /// Probes both `127.0.0.1` and `0.0.0.0` sequentially because Windows allows
+    /// a wildcard listener and a loopback listener on the same port to coexist
+    /// under default socket options (`SO_EXCLUSIVEADDRUSE` unset).
+    fn port_available(port: u16) -> bool {
+        let Ok(local) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)) else {
+            return false;
+        };
+        drop(local);
+        TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).is_ok()
+    }
+
+    pub(super) fn reserve_port() -> u16 {
+        static ALLOCATOR: OnceLock<Mutex<TestPortAllocator>> = OnceLock::new();
+        let mut allocator = ALLOCATOR
+            .get_or_init(|| Mutex::new(TestPortAllocator::new()))
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        allocator.reserve()
     }
 
     #[cfg(unix)]
@@ -706,7 +775,7 @@ mod tests {
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
         let data = directory.path().join("hub");
         let config = Config {
-            local_port: port(),
+            local_port: test_port(),
             ..Config::default()
         };
         let pid = AtomicU32::new(0);
@@ -734,15 +803,13 @@ mod tests {
         let binaries = binary.parent().unwrap();
         let directory = tempfile::tempdir().unwrap();
         let data = directory.path().join("hub");
-        let mut config = Config {
-            local_port: port(),
-            network_port: port(),
+        let config = Config {
+            local_port: test_port(),
+            network_port: test_port(),
             network_enabled: true,
             ..Config::default()
         };
-        while config.network_port == config.local_port {
-            config.network_port = port();
-        }
+        assert_ne!(config.local_port, config.network_port);
         let original_key = fresh_key();
         let mut hub = start(
             &config,
@@ -820,13 +887,11 @@ mod tests {
         let data = directory.path().join("hub");
         let other = directory.path().join("other");
         std::fs::create_dir(&other).unwrap();
-        let mut config = Config {
-            local_port: port(),
+        let config = Config {
+            local_port: test_port(),
             ..Config::default()
         };
-        while config.network_port == config.local_port {
-            config.network_port = port();
-        }
+        assert_ne!(config.local_port, config.network_port);
         let key = fresh_key();
         let pid = AtomicU32::new(0);
         let mut hub = start(
@@ -1195,5 +1260,51 @@ mod tests {
         .await
         .is_err());
         assert!(listener.local_addr().is_ok());
+    }
+
+    #[test]
+    fn test_port_reservations_are_unique_across_concurrent_threads() {
+        let defaults = Config::default();
+        let handles: Vec<_> = (0..8)
+            .map(|_| std::thread::spawn(|| (0..16).map(|_| test_port()).collect::<Vec<u16>>()))
+            .collect();
+        let mut seen = HashSet::new();
+        for handle in handles {
+            for port in handle.join().unwrap() {
+                assert!(port >= 1024);
+                assert_ne!(port, defaults.local_port);
+                assert_ne!(port, defaults.network_port);
+                assert!(seen.insert(port), "duplicate test port reserved: {port}");
+            }
+        }
+        assert_eq!(seen.len(), 128);
+    }
+
+    #[test]
+    fn port_available_rejects_occupied_loopback_and_wildcard_listeners() {
+        let port = test_port();
+        assert!(port_available(port));
+        let local = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+        assert!(!port_available(port));
+        drop(local);
+        let wildcard = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).unwrap();
+        assert!(!port_available(port));
+        drop(wildcard);
+        assert!(port_available(port));
+    }
+
+    #[test]
+    fn test_port_allocator_wraps_skips_busy_and_never_repeats_ports() {
+        let mut allocator = TestPortAllocator::starting_at(TEST_PORT_END - 1);
+        let picked: Vec<u16> = (0..3).map(|_| allocator.reserve_with(|_| true)).collect();
+        assert_eq!(
+            picked,
+            vec![TEST_PORT_END - 1, TEST_PORT_START, TEST_PORT_START + 1]
+        );
+        let skipped = allocator.reserve_with(|port| port != TEST_PORT_START + 2);
+        assert_eq!(skipped, TEST_PORT_START + 3);
+        // Rewinding past previously issued ports must skip them even when free.
+        allocator.next_offset = 0;
+        assert_eq!(allocator.reserve_with(|_| true), TEST_PORT_START + 2);
     }
 }
