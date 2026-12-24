@@ -67,7 +67,7 @@ event_kinds! {
     /// A message was recalled, by its sender or by this account.
     MessageRecalled = "message.recalled", Consumer;
     /// A chat's entry in the chat list changed, such as its pin, fold or
-    /// mute setting. Read the chat again.
+    /// mute setting or an unread mark. Read the chat again.
     ThreadUpdated = "thread.updated", Consumer;
     /// Messages in a chat were marked read, here or on another device.
     ThreadReadState = "thread.read-state", Consumer;

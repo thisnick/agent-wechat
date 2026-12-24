@@ -113,6 +113,12 @@ pub enum Request {
         session: Session,
         notification: wechat_protocol::SessionReadNotification,
     },
+    /// Cross-device conversation mark that names no message (`statusnotify`,
+    /// opcode 1 or 13).
+    SessionMark {
+        session: Session,
+        notification: wechat_protocol::SessionMarkNotification,
+    },
     /// Cross-device Moments notice read notification (`statusnotify`, opcode 7).
     MomentNoticesRead {
         session: Session,
@@ -220,6 +226,7 @@ impl Request {
             Self::Poll { .. } => "poll",
             Self::Media { .. } => "media",
             Self::Read { .. } => "read",
+            Self::SessionMark { .. } => "session_mark",
             Self::MomentNoticesRead { .. } => "moment_notices_read",
             Self::Contacts { .. } => "contacts",
             Self::OpenImContact { .. } => "openim_contact",
@@ -538,6 +545,14 @@ pub enum Control {
         /// joined group and refused otherwise; groups carry no sender of their own.
         #[serde(default)]
         sender: Option<String>,
+        /// Optional server ID of an earlier text message in the same conversation that
+        /// this message quotes (type 49 / subtype 57 `<refermsg>`).
+        #[serde(default)]
+        reply_to: Option<String>,
+        /// Optional partial-text excerpt selection within the quoted message (`<partialtext>`).
+        /// Requires `reply_to`.
+        #[serde(default)]
+        partial: Option<InboundQuotePartial>,
     },
     GroupFault {
         account: String,
@@ -721,6 +736,25 @@ pub enum Control {
         #[serde(default = "yes")]
         notify: bool,
     },
+    /// Another device of this account marked a chat unread. Delivered as
+    /// incoming `AddMsg` type 51 (`StatusNotify` opcode 13).
+    ThreadUnread {
+        account: String,
+        /// The chat's username.
+        peer: String,
+        #[serde(default = "yes")]
+        notify: bool,
+    },
+    /// Another device of this account opened a chat and left it, which reads
+    /// it. Delivered as incoming `AddMsg` type 51 (`StatusNotify` opcodes 2 and
+    /// 5).
+    ThreadRead {
+        account: String,
+        /// The chat's username.
+        peer: String,
+        #[serde(default = "yes")]
+        notify: bool,
+    },
     /// Another device of this account marked Moments notices read. Delivered
     /// as incoming `AddMsg` type 51 (`StatusNotify` opcode 7,
     /// `MomentsUnreadMsgStatus`).
@@ -754,6 +788,17 @@ pub enum Control {
         #[serde(default)]
         include_media: bool,
     },
+}
+
+/// Partial-text excerpt selection for [`Control::Inbound`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InboundQuotePartial {
+    /// Exact substring of the quoted message to quote.
+    pub text: String,
+    /// Optional zero-based occurrence index when `text` appears more than once.
+    #[serde(default)]
+    pub occurrence: Option<u32>,
 }
 
 /// One photo or video item for [`Control::ReceiveMediaGroup`].

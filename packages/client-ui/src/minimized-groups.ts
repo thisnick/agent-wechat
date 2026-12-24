@@ -1,4 +1,5 @@
 import type { NativeThread } from "@agent-wechat/shared";
+import { threadBadgeCount } from "./thread-preview.ts";
 
 export type ThreadFoldSupport = "supported" | "wecom_group" | "unsupported_chat" | "capability_missing";
 
@@ -79,7 +80,7 @@ export function buildChatSidebarItems(threads: readonly NativeThread[]): ChatSid
       latest = thread;
       latestTime = time;
     }
-    const unread = Math.max(0, thread.unreadCount ?? 0);
+    const unread = threadBadgeCount(thread);
     if (unread > 0) {
       unreadChats += 1;
       unreadMessages += unread;

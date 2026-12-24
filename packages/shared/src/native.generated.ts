@@ -2578,6 +2578,17 @@ displayName: string | null,
  */
 unreadCount: number | null,
 /**
+ * True when the chat was marked unread by hand, here or on another device, and has not been
+ * read since. It doesn't change `unreadCount`. Null when the saved data does not say.
+ */
+markedUnread?: boolean | null,
+/**
+ * Number to show on the chat's unread badge, as the WeChat desktop client counts it:
+ * `unreadCount`, plus one when the chat is marked unread (or 1 when it was empty and has at
+ * most one unread message). Null when `unreadCount` is null.
+ */
+badgeCount?: number | null,
+/**
  * Saved notification preference: true when the chat is muted and false when it is not. Null
  * means the profile cannot establish it.
  */
@@ -4569,6 +4580,28 @@ export type NativeReadRequest = {
  * changed since.
  */
 expectedVersion: string, };
+export type ThreadUnreadSyncState = "accepted" | "rejected" | "failed";
+export type ThreadUnreadMark = {
+/**
+ * ID of the chat.
+ */
+threadId: string,
+/**
+ * True: the chat is marked unread in the profile.
+ */
+markedUnread: boolean,
+/**
+ * The chat's new read-state version, to send when marking it read.
+ */
+readStateVersion: string,
+/**
+ * Outcome of telling the account's other devices.
+ */
+remoteSync: ThreadUnreadSyncState,
+/**
+ * WeChat's service code for the notification, or null when there was no reply.
+ */
+serviceCode: number | null, };
 export type TypingMode = "typing" | "recording";
 export type TypingSendRequest = {
 /**
@@ -6341,6 +6374,11 @@ operationId?: string,
  * Omitted when `source` says it.
  */
 origin?: string,
+/**
+ * True when the chat was marked unread by hand, here or on another device. Omitted otherwise;
+ * a `thread.read-state` event reports that the chat was read, which removes the mark.
+ */
+markedUnread?: boolean,
 /**
  * The chat's new pin setting, when that changed. Omitted otherwise.
  */

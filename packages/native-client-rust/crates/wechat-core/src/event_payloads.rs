@@ -101,6 +101,11 @@ pub struct ThreadUpdatedEvent {
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// True when the chat was marked unread by hand, here or on another device. Omitted otherwise;
+    /// a `thread.read-state` event reports that the chat was read, which removes the mark.
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marked_unread: Option<bool>,
     /// The chat's new pin setting, when that changed. Omitted otherwise.
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -126,6 +131,7 @@ impl ThreadUpdatedEvent {
         Self {
             operation_id: None,
             origin: None,
+            marked_unread: None,
             pinned: None,
             refetch_required: None,
             source: None,

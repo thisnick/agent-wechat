@@ -969,6 +969,8 @@ mod pat_operations;
 mod payment_operations;
 #[path = "account_recalls.rs"]
 mod recall_operations;
+#[path = "account_status_notify.rs"]
+mod status_notify_operations;
 #[path = "account_voice.rs"]
 mod voice_operations;
 #[path = "account_webview.rs"]

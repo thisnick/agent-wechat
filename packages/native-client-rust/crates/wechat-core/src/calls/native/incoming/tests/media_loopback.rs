@@ -49,7 +49,7 @@ pub(super) struct LocalPeer {
     endpoint: SocketAddr,
     key: [u8; 32],
     pub(super) start: SyncSender<(AudioFormat, MediaEpoch)>,
-    stop: Arc<AtomicBool>,
+    pub(super) stop: Arc<AtomicBool>,
     task: Option<thread::JoinHandle<Result<PeerStats>>>,
     diagnostic: Arc<PeerDiagnostic>,
 }
@@ -123,17 +123,24 @@ pub(super) struct Harness {
 }
 impl Harness {
     pub(super) fn with_scenario(frames_per_packet: u8, scenario: PeerScenario) -> Result<Self> {
+        Self::with_scenario_and_duration(frames_per_packet, scenario, None, None)
+    }
+    pub(super) fn with_scenario_and_duration(
+        frames_per_packet: u8,
+        scenario: PeerScenario,
+        max_duration: Option<Duration>,
+        peer_idle_timeout: Option<Duration>,
+    ) -> Result<Self> {
         let peer = LocalPeer::new(frames_per_packet, scenario)?;
-        let fixture = Fixture::with_media(
-            Case::Normal,
-            Some(ReadyMedia {
-                endpoint: peer.endpoint,
-                key: peer.key,
-                frames_per_packet,
-                merge_mode: scenario.merge_mode,
-                ack_preconnect: scenario.ack_preconnect,
-            }),
-        );
+        let ready = Some(ReadyMedia {
+            endpoint: peer.endpoint,
+            key: peer.key,
+            frames_per_packet,
+            merge_mode: scenario.merge_mode,
+            ack_preconnect: scenario.ack_preconnect,
+        });
+        let fixture =
+            Fixture::with_options(Case::Normal, ready, false, max_duration, peer_idle_timeout);
         Ok(Self {
             fixture,
             peer,
