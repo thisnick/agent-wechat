@@ -53,7 +53,16 @@ fn accepted_sticker_jobs_that_failed_are_kept_for_the_review_window_only() {
             sticker_job(&store, &id, kind, accepted(&id), state, 0);
         }
     }
+    // Interrupted while reading the list back: it could still be retried.
+    for kind in ["sticker_send", "sticker_saved", "sticker_pack"] {
+        let id = format!("retryable-{kind}");
+        sticker_job(&store, &id, kind, accepted(&id), "failed", 0);
+    }
     sql(&store, |db| {
+        db.execute(
+            "UPDATE media_jobs SET retryable=1 WHERE id LIKE 'retryable-%'",
+            [],
+        )?;
         db.execute("UPDATE media_jobs SET updated_at=?1", [cutoff(now, 0)])?;
         Ok(())
     });
@@ -77,8 +86,11 @@ fn accepted_sticker_jobs_that_failed_are_kept_for_the_review_window_only() {
     settle(&store, now + REVIEW_DAYS * DAY + minute);
     for id in &ids {
         assert!(!has_plan(&store, id), "{id} kept its plan");
+        assert!(!store.media_job("a", id).unwrap().retryable, "{id}");
     }
-    assert!(released().contains(&"failed-sticker_send".to_string()));
+    for id in ["failed-sticker_send", "retryable-sticker_send"] {
+        assert!(released().contains(&id.to_string()), "{id}");
+    }
     assert!(store
         .media_writeback_candidates("a", 101)
         .unwrap()

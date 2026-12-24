@@ -202,14 +202,18 @@ pub(super) fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<us
     // for an acquisition, by a later pack add that reuses one of the newest
     // owned archives of that pack. A finished acquisition of a pack that was
     // not added needs no writeback, and a failed one without an owned archive
-    // cannot be repaired: repair never starts a transfer. The row's update
-    // time is kept: it orders the newest acquisitions.
+    // cannot be repaired: repair never starts a transfer. The review window
+    // also ends an accepted job that could be retried; without its plan it no
+    // longer can. The row's update time is kept: it orders the newest
+    // acquisitions.
     compacted += take(
         budget,
         write_found(
             tx,
-            "UPDATE media_jobs SET payload=x'' WHERE id IN",
-            &format!("SELECT id FROM media_jobs WHERE length(payload)>0 AND retryable=0 AND updated_at<=?1
+            "UPDATE media_jobs SET payload=x'',retryable=0 WHERE id IN",
+            &format!("SELECT id FROM media_jobs WHERE length(payload)>0 AND updated_at<=?1
+                AND (retryable=0 OR (updated_at<=?3 AND coalesce(json_extract(data_json,'$.serverAcceptance'),'')='accepted'
+                    AND coalesce(json_extract(data_json,'$.profileWriteback'),'')!='complete'))
                 AND kind IN ('sticker_pack','sticker_saved','sticker_send','sticker_acquire')
                 AND state IN ('available','failed','cancelled','expired','unsupported')
                 AND NOT (coalesce(json_extract(data_json,'$.serverAcceptance'),'')='accepted' AND coalesce(json_extract(data_json,'$.profileWriteback'),'')!='complete'
