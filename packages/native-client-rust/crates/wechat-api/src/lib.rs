@@ -24,6 +24,7 @@ mod http_route_table;
 mod http_route_types;
 mod media;
 mod media_tickets;
+mod mini_programs;
 mod moments;
 mod own_profile;
 mod read_state;
@@ -953,6 +954,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(moments::routes())
         .merge(own_profile::routes())
         .merge(article::routes())
+        .merge(mini_programs::routes())
         .merge(contact_labels::routes())
         .merge(typing::routes())
         .merge(call_routes())

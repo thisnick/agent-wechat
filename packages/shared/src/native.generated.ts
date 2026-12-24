@@ -6170,6 +6170,94 @@ markdown: string,
  * embedded players and ID-only media references. Omitted when the article has none.
  */
 media?: Array<ArticleMedia>, };
+export type MiniProgramSubpackage = {
+/**
+ * Root path inside the package.
+ */
+root: string,
+/**
+ * MD5 of the part's own package. Omitted when WeChat doesn't give it.
+ */
+md5?: string,
+/**
+ * Size of the part's own package in bytes. Omitted when WeChat doesn't give it.
+ */
+sizeBytes?: number,
+/**
+ * Whether the part can run without the main part.
+ */
+independent: boolean, };
+export type MiniProgramRelease = {
+/**
+ * WeChat's version number.
+ */
+version: number,
+/**
+ * The developer's own version text. Omitted when there is none.
+ */
+label?: string,
+/**
+ * MD5 of the whole package, in lowercase hex.
+ */
+md5: string,
+/**
+ * Size of the whole package in bytes. Omitted when WeChat doesn't give it.
+ */
+sizeBytes?: number,
+/**
+ * Parts the program loads on demand. The whole package contains them too.
+ */
+subpackages: Array<MiniProgramSubpackage>, };
+export type MiniProgramDomains = {
+/**
+ * HTTPS requests.
+ */
+request: Array<string>,
+/**
+ * WebSocket connections.
+ */
+webSocket: Array<string>,
+/**
+ * Uploads.
+ */
+upload: Array<string>,
+/**
+ * Downloads.
+ */
+download: Array<string>,
+/**
+ * Pages the program may show in a web view.
+ */
+webView: Array<string>, };
+export type MiniProgram = {
+/**
+ * Public AppID.
+ */
+appId: string,
+/**
+ * WeChat username, `gh_…@app`.
+ */
+username: string,
+/**
+ * Display name.
+ */
+name: string,
+/**
+ * The developer's description. May be empty.
+ */
+description: string,
+/**
+ * Address of the icon. Omitted when the program has none.
+ */
+iconUrl?: string,
+/**
+ * The released version. Omitted when nothing is released.
+ */
+release?: MiniProgramRelease,
+/**
+ * Addresses the program may connect to.
+ */
+domains: MiniProgramDomains, };
 export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "moment_notice.read" | "moment_feed.updated" | "moment_feed.read" | "moment.published" | "account.push" | "projection.blocked" | "group.refresh_blocked";
 export type MessageDirection = "incoming" | "outgoing";
 export type MessageChange = "file_upload_completed" | "file_upload_removed" | "payment_status_changed" | "voice_note_finished" | "chat_history_expanded";

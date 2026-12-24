@@ -138,13 +138,10 @@ async fn start_local_waits_for_stopping_hub_instead_of_returning_stale_identity(
     )
     .unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
     let desktop = fixture(
         temporary.path(),
         Config {
-            local_port: port,
+            local_port: hub::test_port(),
             ..Config::default()
         },
     );
@@ -290,11 +287,8 @@ async fn cancelled_start_does_not_overwrite_stopped_status_on_bootstrap() {
     let executable = temporary.path().join("wx");
     std::fs::write(&executable, "#!/bin/sh\nexec /bin/sleep 30\n").unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
     let mut config = remote_selected_with_local_saved();
-    config.local_port = port;
+    config.local_port = hub::test_port();
     config.keep_local_hub_running = true;
     config.active = Some("remote".into());
     let desktop = fixture(temporary.path(), config);
@@ -385,13 +379,10 @@ async fn slow_local_start_keeps_inner_unlocked_and_cancels_on_quit() {
     let executable = temporary.path().join("wx");
     std::fs::write(&executable, "#!/bin/sh\nexec /bin/sleep 30\n").unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
     let desktop = fixture(
         temporary.path(),
         Config {
-            local_port: port,
+            local_port: hub::test_port(),
             ..Config::default()
         },
     );
@@ -442,13 +433,10 @@ async fn failed_local_start_records_stderr_and_does_not_loop() {
     )
     .unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
     let desktop = fixture(
         temporary.path(),
         Config {
-            local_port: port,
+            local_port: hub::test_port(),
             ..Config::default()
         },
     );
@@ -618,16 +606,12 @@ async fn queued_local_start_cannot_launch_a_hub_after_quit_begins() {
 async fn local_hub_resumes_without_changing_the_selected_remote_connection() {
     let binary = PathBuf::from(std::env::var_os("WX_BINARY").expect("WX_BINARY is required"));
     let temporary = wechat_platform::private_tempdir("desktop-background-").unwrap();
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let mut config = Config {
-        local_port: listener.local_addr().unwrap().port(),
+        local_port: hub::test_port(),
         active: Some("remote".into()),
         ..Config::default()
     };
-    drop(listener);
-    if config.local_port == config.network_port {
-        config.network_port += 1;
-    }
+    assert_ne!(config.local_port, config.network_port);
     config.connections.push(hub::local_connection(&config));
     config.connections.push(Connection {
         id: "remote".into(),
