@@ -999,7 +999,7 @@ fn contact_lists_default_to_friends_and_bind_filters_before_pagination() {
 }
 
 /// A complete synthetic `ModContact` for "peer" as an exact lookup returns it.
-fn full_peer_record(remark: &str) -> Vec<u8> {
+pub(super) fn full_peer_record(remark: &str) -> Vec<u8> {
     p::message(&[
         p::bytes(1, &p::bytes(1, b"peer")),
         p::bytes(2, &p::bytes(1, b"Peer")),

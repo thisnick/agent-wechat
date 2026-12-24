@@ -30,6 +30,8 @@ test("calling stays disabled independently of open messaging and requires its ow
   const consultation = { enabled: true, realtime: { provider: "p" }, agentId: "a" };
   assert.equal(resolveWeChatCallsConfig({ voice: consultation })!.voice!.toolPolicy, "none");
   assert.equal(resolveWeChatCallsConfig({ voice: consultation })!.voice!.maxDurationSeconds, 3600);
+  assert.equal(resolveWeChatCallsConfig({ voice: { ...consultation, maxDurationSeconds: 86400 } })?.voice?.maxDurationSeconds, 86400);
+  assert.throws(() => resolveWeChatCallsConfig({ voice: { ...consultation, maxDurationSeconds: 86401 } }), /duration/);
   assert.equal(resolveWeChatCallsConfig({ voice: { ...consultation, allowConsultSessionPersistence: true } })!.voice!.toolPolicy, "safe-read-only");
   assert.equal(resolveWeChatCallsConfig({ voice: { ...consultation, allowConsultSessionPersistence: true, toolPolicy: "none" } })!.voice!.toolPolicy, "none");
   const cfg = configuration();

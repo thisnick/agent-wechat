@@ -142,6 +142,7 @@ fn a_new_row_gets_every_record_field_and_the_accepted_control() {
             ContactExtField::varint(8, 3),
             ContactExtField::varint(10, 0xffff_ffff),
             ContactExtField::bytes(30, Vec::new()),
+            ContactExtField::bytes(35, b"x/y".to_vec()),
             ContactExtField::varint(41, 1_700_000_000),
         ],
         plan_contact_field_controls(Vec::new(), Some(&incoming)),
@@ -155,7 +156,7 @@ fn a_new_row_gets_every_record_field_and_the_accepted_control() {
         saved_extra(&location, &keys, "peer"),
         bytes(
             "1002220268692a025553320a43616c69666f726e69613a074f616b6c616e64400350ffffffff0f\
-             f20100c80280e2cfaa06da0216080112120801100518032202080a2202080b2202080c"
+             f201009a0203782f79c80280e2cfaa06da0216080112120801100518032202080a2202080b2202080c"
         )
     );
     // The same record again, planned against the saved control, changes nothing.
@@ -181,6 +182,7 @@ fn a_new_row_gets_every_record_field_and_the_accepted_control() {
             province: Some("California".into()),
             city: Some("Oakland".into()),
             source: 3,
+            remark_image_url: Some("x/y".into()),
             added_at: 1_700_000_000,
             rebuilt: true,
         }

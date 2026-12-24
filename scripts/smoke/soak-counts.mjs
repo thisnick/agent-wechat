@@ -6,9 +6,12 @@
 // by caller; and its background loops' passes begun, passes under way and
 // loops running, read both before (`loopsBefore`) and after (`loops`) the
 // store counts; and its sync and diagnostic work (`sync`: push notices, sync
-// batches, profile checkpoints, contact/WeCom syncs, auto-downloads and
-// observed controls), which the soak doesn't check. They count from the hub's start and live in memory, so a
-// restart sets them back to zero.
+// batches, profile checkpoints, contact/WeCom syncs, auto-downloads, observed
+// controls and failed worker passes), of which the soak checks the failures;
+// and its saves of sync positions to the official profile (`positionSaves`):
+// how many, and the bytes written, the store file's size and the journal's size
+// summed over them, each by store and the code that saved. They count from the
+// hub's start and live in memory, so a restart sets them back to zero.
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
@@ -18,6 +21,8 @@ export const COUNTS_PATH = "/wx-dev/counts";
 const STORE_COUNTERS = ["opens", "snapshotOpens", "closes", "statements", "transactions", "rowsChanged", "emptyWrites", "rollbacks", "abandoned"];
 const QUERY_COUNTERS = ["fullscanSteps", "autoindexRows"];
 const ADMISSION_COUNTERS = ["rawFdOpens", "rawFdClosesWhileOpen", "validationCopies", "controlEvictions"];
+/** What `positionSaves` counts: the saves, and sums of bytes over them. */
+export const POSITION_COUNTERS = ["saves", "writtenBytes", "fileBytes", "journalBytes"];
 const LOOP_GAUGES = ["busy", "running"];
 
 function emptyQueries() {
@@ -37,6 +42,8 @@ export function empty() {
       admission: emptyAdmission(),
     },
     accountLocks: [],
+    sync: [],
+    positionSaves: Object.fromEntries(POSITION_COUNTERS.map((name) => [name, []])),
     loopsBefore: { started: [], busy: [], running: [] },
     loops: { started: [], busy: [], running: [] },
   };
@@ -88,6 +95,8 @@ function combineReports(left, right, sign) {
       admission: Object.fromEntries(ADMISSION_COUNTERS.map((name) => [name, combine(leftAdmission[name] ?? [], rightAdmission[name] ?? [], sign)])),
     },
     accountLocks: combine(left.accountLocks, right.accountLocks, sign),
+    sync: combine(left.sync, right.sync, sign),
+    positionSaves: Object.fromEntries(POSITION_COUNTERS.map((name) => [name, combine(left.positionSaves[name], right.positionSaves[name], sign)])),
     loopsBefore: { started: [], busy: [], running: [] },
     loops: { started: combine(left.loops.started, right.loops.started, sign), busy: [], running: [] },
   };
@@ -104,6 +113,8 @@ export function since(after, before) {
     ...QUERY_COUNTERS.flatMap((name) => delta.store.queries[name]),
     ...ADMISSION_COUNTERS.flatMap((name) => delta.store.admission[name]),
     ...delta.accountLocks,
+    ...delta.sync,
+    ...POSITION_COUNTERS.flatMap((name) => delta.positionSaves[name]),
     ...delta.loops.started,
   ].filter((entry) => entry.count < 0);
   if (fell.length > 0) throw new Error(`hub counts went down, so the hub restarted in between: ${describe(fell)}`);
@@ -182,6 +193,9 @@ export function validate(report) {
   if (!report.store.admission) throw problem("store.admission", report.store.admission);
   for (const name of ADMISSION_COUNTERS) entries(`store.admission.${name}`, report.store.admission[name]);
   entries("accountLocks", report.accountLocks);
+  entries("sync", report.sync);
+  if (!report.positionSaves) throw problem("positionSaves", report.positionSaves);
+  for (const name of POSITION_COUNTERS) entries(`positionSaves.${name}`, report.positionSaves[name]);
   for (const loops of ["loopsBefore", "loops"]) for (const name of ["started", ...LOOP_GAUGES]) entries(`${loops}.${name}`, report[loops]?.[name]);
   return report;
 }
@@ -236,7 +250,7 @@ export class Ledger {
   }
 }
 
-const LABEL = /^(?:(?:registry|control)\.sqlite from )?(.+?):(\d+):\d+$/;
+const LABEL = /^(?:(?:registry\.sqlite|control\.sqlite|login_configv2|rs_config) from )?(.+?):(\d+):\d+$/;
 const sources = new Map();
 
 /**

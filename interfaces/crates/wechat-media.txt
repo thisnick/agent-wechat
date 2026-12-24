@@ -3,6 +3,7 @@
 const wechat_media::DEFAULT_VIDEO_STICKER_EDGE | u32 | Longest edge of stickers made from video when the caller sets none.
 const wechat_media::DEFAULT_VIDEO_STICKER_FPS | u32 | Frame rate of stickers made from video when the caller sets none.
 const wechat_media::MAX_AVATAR_EDGE | u32 | Longest prepared avatar edge. Local policy based on successful 2560 px uploads.
+const wechat_media::MAX_CONTACT_REMARK_IMAGE_EDGE | u32 | Maximum width or height in pixels for a prepared contact remark image. This is our own choice, the same as for the images above; WeChat's limit is not known.
 const wechat_media::MAX_COVER_EDGE | u32 | Maximum width or height in pixels for a prepared Moments cover image.
 const wechat_media::MAX_COVER_THUMB_EDGE | u32 | Maximum width or height in pixels for the companion Moments cover preview image (`media[0]`, whose URL WeChat stores as `SnsBGImgID`).
 const wechat_media::MAX_FILE_BYTES | usize | Native ordinary-file plaintext limit, shared by transport and local storage.
@@ -84,6 +85,7 @@ fn wechat_media::isaac64::Isaac64Keystream::apply | fn(&mut self, data: &mut [u8
 fn wechat_media::isaac64::Isaac64Keystream::fill | fn(&mut self, out: &mut [u8]) | Write the next `out.len()` keystream bytes to `out`.
 fn wechat_media::isaac64::Isaac64Keystream::new | fn(seed: u64) -> Self | Seed the generator with a media key.
 fn wechat_media::prepare_avatar_image | fn(source: &[u8]) -> anyhow::Result<wechat_media::profile_image::PreparedProfileImage> | Strip metadata and fit an avatar within MAX_AVATAR_EDGE. Keep PNG within the 10 MiB upload budget when possible; other inputs and oversized PNG outputs fall back to JPEG.
+fn wechat_media::prepare_contact_remark_image | fn(source: &[u8]) -> anyhow::Result<wechat_media::profile_image::PreparedProfileImage> | Validate a private contact remark image, strip its metadata and encode it as a JPEG at most [`MAX_CONTACT_REMARK_IMAGE_EDGE`] on its longest side.
 fn wechat_media::prepare_legacy_avatar_jpeg | fn(source: &[u8]) -> anyhow::Result<wechat_media::profile_image::PreparedProfileImage> | Validate, strip metadata, and encode an avatar as a legacy JPEG fitted within [`MAX_LEGACY_AVATAR_EDGE`] (`1440 px`). Used as a fallback when WeChat rejects a higher-resolution or PNG avatar upload with `ret = -2`.
 fn wechat_media::prepare_moments_cover_image | fn(source: &[u8]) -> anyhow::Result<wechat_media::profile_image::PreparedMomentsCover> | Validate, strip EXIF/metadata, and encode the preview (`thumb`) and full (`cover`) JPEGs for a Moments cover photo.
 fn wechat_media::prepare_sticker | fn(input: &[u8], options: &wechat_media::stickers::StickerImageOptions, cancelled: impl core::ops::function::FnMut() -> anyhow::Result<()>) -> anyhow::Result<wechat_media::stickers::PreparedStickerImage> | Prepare a supported still image/GIF or a bounded MOV/MP4 video. Video timing and shape are probed first, and a clip longer than ten seconds needs a trim. Video is always re-encoded: without audio, at `fps` (default 10) and shrunk to `max_edge` (default 240 pixels); it is never enlarged.

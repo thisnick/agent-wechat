@@ -33,6 +33,8 @@ pub struct ConferenceConsumeOutput {
     /// `(stream_id, max_pkt_num)` to acknowledge when the datagram was in-band RUDP
     /// (`0x50`) data from this member.
     pub rudp_ack: Option<(u32, u64)>,
+    /// True when at least one decoded audio frame had peak magnitude above the silence floor.
+    pub nonzero_audio: bool,
 }
 
 pub struct DecodedAudio {
@@ -64,7 +66,7 @@ pub struct StreamReport {
     pub aggregate_packets: u64,
     pub malformed_aggregates: u64,
     pub aggregate_member_hints: BTreeMap<u16, u64>,
-    pub nonzero_second_bins: BTreeMap<u16, u64>,
+    pub nonzero_second_bins: BTreeMap<u32, u64>,
     pub joined_events: u64,
     pub left_events: u64,
     pub identity_quarantined: bool,
@@ -73,6 +75,10 @@ pub struct StreamReport {
 
 /// Holds what the reassembler passes on at once after it waited for an older frame.
 const MAX_READY_VIDEO_FRAMES: usize = 24;
+
+/// Maximum per-second signal-bin entries retained in [`StreamReport::nonzero_second_bins`]
+/// so long conference calls keep bounded RAM and persisted report size.
+const MAX_NONZERO_SECOND_BINS: usize = 1024;
 
 /// Queue completed frames, discarding the oldest ones beyond [`MAX_READY_VIDEO_FRAMES`].
 fn queue_video(queue: &mut VecDeque<ReassembledVideoFrame>, frames: Vec<ReassembledVideoFrame>) {
@@ -393,7 +399,8 @@ impl ConferenceReceiver {
         let first_offset = (elapsed_ms / 20)
             .saturating_mul(320)
             .saturating_sub((count as u64 - 1) * 320);
-        let (origin, offset) = *self.timeline.get_or_insert((first_timestamp, first_offset));
+        let (mut last_ts, mut last_offset) =
+            *self.timeline.get_or_insert((first_timestamp, first_offset));
         for (index, frame) in primary
             .primaries
             .into_iter()
@@ -401,18 +408,24 @@ impl ConferenceReceiver {
             .skip(admitted.skip)
         {
             let timestamp = first_timestamp.wrapping_add(index as u32 * 320);
-            let delta = timestamp.wrapping_sub(origin);
+            let delta = timestamp.wrapping_sub(last_ts);
             let sequence = self.sequence;
             self.sequence = self
                 .sequence
                 .checked_add(1)
                 .context("Conference PCM sequence exhausted")?;
-            if !decode_audio || delta >= 1 << 31 {
+            if delta >= 1 << 31 {
                 continue;
             }
-            let sample_offset = offset
+            let sample_offset = last_offset
                 .checked_add(u64::from(delta))
                 .context("Conference presentation clock exhausted")?;
+            last_ts = timestamp;
+            last_offset = sample_offset;
+            self.timeline = Some((last_ts, last_offset));
+            if !decode_audio {
+                continue;
+            }
             let pcm = match self.decoder.decode(frame) {
                 Ok(pcm) => pcm,
                 Err(_) => {
@@ -430,11 +443,13 @@ impl ConferenceReceiver {
             self.report.peak_magnitude = self.report.peak_magnitude.max(peak);
             self.report.nonzero_frames += u64::from(peak > 8);
             if peak > 8 {
-                *self
-                    .report
-                    .nonzero_second_bins
-                    .entry((elapsed_ms / 1000).min(u64::from(u16::MAX)) as u16)
-                    .or_default() += 1;
+                out.nonzero_audio = true;
+                let bin = (elapsed_ms / 1000).min(u64::from(u32::MAX)) as u32;
+                if self.report.nonzero_second_bins.len() < MAX_NONZERO_SECOND_BINS
+                    || self.report.nonzero_second_bins.contains_key(&bin)
+                {
+                    *self.report.nonzero_second_bins.entry(bin).or_default() += 1;
+                }
             }
             out.audio.push(DecodedAudio {
                 sequence,
@@ -478,6 +493,10 @@ fn invalid_reason(error: &anyhow::Error) -> &'static str {
         _ => "other",
     }
 }
+
+#[cfg(test)]
+#[path = "conference_media_tests.rs"]
+mod timestamp_tests;
 
 #[cfg(test)]
 mod tests {

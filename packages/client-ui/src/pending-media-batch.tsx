@@ -3,7 +3,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
 import { collageLayout, MAX_COLLAGE_TILES } from "./media-groups.ts";
-import { parseMediaBatchResult, type MediaOutbox, type PendingBatchItem, type PendingMedia } from "./media-outbox.ts";
+import { canRetryMediaSubmission, parseMediaBatchResult, type MediaOutbox, type PendingBatchItem, type PendingMedia } from "./media-outbox.ts";
 import { cachedVariant, imagePreview, videoAsset } from "./media-variants.ts";
 import { useAssetPreview } from "./media.tsx";
 import { messageTime } from "./message-time.ts";
@@ -189,7 +189,7 @@ export function PendingBatchAttachment({
           </>
         ) : failed ? (
           <>
-            {job?.retryable && (
+            {(job?.retryable || canRetryMediaSubmission(item)) && (
               <button type="button" onClick={() => void outbox.retry(item.key)}>
                 {t("media.retry")}
               </button>
