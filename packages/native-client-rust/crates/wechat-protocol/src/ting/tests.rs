@@ -114,9 +114,98 @@ fn ting_config_sync_album_and_biz_listen_roundtrip() {
         Some("https://audio.example/art.mp3")
     );
 
+    let biz_nested = p::message(&[
+        p::bytes(1, b"lid_nested"),
+        p::bytes(5, b"https://audio.example/nested.mp3"),
+    ])
+    .unwrap();
+    let biz_nested_raw = p::message(&[p::bytes(1, &ok_base()), p::bytes(4, &biz_nested)]).unwrap();
+    let biz_n = decode_biz_listen_audio_init_response(&biz_nested_raw).unwrap();
+    assert_eq!(biz_n.listen_id.as_deref(), Some("lid_nested"));
+    assert_eq!(
+        biz_n.audio_url.as_deref(),
+        Some("https://audio.example/nested.mp3")
+    );
+
     let asr_raw = p::message(&[p::bytes(1, &ok_base()), p::bytes(6, b"Summary")]).unwrap();
     assert_eq!(
         decode_biz_listen_asr_response(&asr_raw).unwrap().as_deref(),
         Some("Summary")
     );
+}
+
+#[test]
+fn ting_tts_and_feed_and_search_roundtrip() {
+    let tts_seg = p::message(&[
+        p::uint(2, 4200),
+        p::bytes(3, b"https://audio.example/tts.mp3"),
+        p::bytes(4, b"Hello"),
+    ])
+    .unwrap();
+    let info_raw = p::message(&[p::bytes(1, &ok_base()), p::bytes(3, &tts_seg)]).unwrap();
+    let info = decode_ting_tts_info_response(&info_raw, "lid_t").unwrap();
+    assert_eq!(
+        info.play_url.as_deref(),
+        Some("https://audio.example/tts.mp3")
+    );
+    assert_eq!(info.duration_ms, 4200);
+    assert_eq!(info.tts_text.as_deref(), Some("Hello"));
+
+    let play_raw = p::message(&[p::bytes(1, &ok_base()), p::bytes(2, &tts_seg)]).unwrap();
+    let play = decode_ting_tts_play_response(&play_raw, "lid_t").unwrap();
+    assert_eq!(
+        play.play_url.as_deref(),
+        Some("https://audio.example/tts.mp3")
+    );
+    assert_eq!(play.tts_text.as_deref(), Some("Hello"));
+
+    let track = p::message(&[p::bytes(1, b"lid_f"), p::bytes(13, b"Track F")]).unwrap();
+    let disc_item = p::message(&[p::bytes(1, b"di1"), p::bytes(101, &track)]).unwrap();
+    let line = p::message(&[
+        p::bytes(1, b"l1"),
+        p::bytes(3, b"Daily"),
+        p::bytes(4, &disc_item),
+    ])
+    .unwrap();
+    let disc_raw = p::message(&[p::bytes(1, &ok_base()), p::bytes(25, &line)]).unwrap();
+    let disc = decode_ting_discover_response(&disc_raw).unwrap();
+    assert_eq!(disc.tracks.len(), 1);
+    assert_eq!(disc.sections[0].title, "Daily");
+
+    let cat = p::message(&[p::bytes(1, b"cat_9"), p::bytes(2, b"Jazz")]).unwrap();
+    let sec = p::message(&[p::bytes(1, b"My Lists"), p::bytes(2, &cat)]).unwrap();
+    let up_raw = p::message(&[p::bytes(1, &ok_base()), p::bytes(3, &sec)]).unwrap();
+    let up = decode_ting_user_page_response(&up_raw).unwrap();
+    assert_eq!(up.categories[0].name, "Jazz");
+
+    let cats_raw = p::message(&[p::bytes(1, &ok_base()), p::bytes(3, &cat)]).unwrap();
+    assert_eq!(
+        decode_ting_categories_response(&cats_raw, "")
+            .unwrap()
+            .categories[0]
+            .category_id,
+        "cat_9"
+    );
+
+    let feed_raw = p::message(&[
+        p::bytes(1, &ok_base()),
+        p::bytes(3, &track),
+        p::uint(5, 1),
+        p::bytes(2, b"cur"),
+    ])
+    .unwrap();
+    let feed = decode_ting_feed_response(&feed_raw).unwrap();
+    assert_eq!(feed.tracks.len(), 1);
+    assert!(feed.has_more);
+
+    let item_raw = p::message(&[p::bytes(1, &ok_base()), p::bytes(2, &track)]).unwrap();
+    assert_eq!(
+        decode_ting_listen_item_response(&item_raw).unwrap()[0].listen_id,
+        "lid_f"
+    );
+
+    let bucket = p::message(&[p::bytes(1, &track)]).unwrap();
+    let search_raw = p::message(&[p::bytes(1, &ok_base()), p::bytes(2, &bucket)]).unwrap();
+    let search = decode_ting_search_response(&search_raw).unwrap();
+    assert_eq!(search.tracks[0].title, "Track F");
 }

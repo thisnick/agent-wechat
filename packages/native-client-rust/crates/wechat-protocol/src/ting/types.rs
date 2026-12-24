@@ -193,3 +193,72 @@ pub struct BizListenArticleReply {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
 }
+
+/// One card inside a Ting discovery, user-page, category, or search section.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TingCardItem {
+    /// Card identifier.
+    pub card_id: String,
+    /// Target `categoryId`, if this card opens a category or playlist.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category_id: Option<String>,
+    /// Target `listenId`, if this card links directly to a track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listen_id: Option<String>,
+    /// Display title.
+    pub title: String,
+    /// Subtitle or secondary label.
+    pub sub_title: String,
+    /// Cover HTTP(S) URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_url: Option<String>,
+    /// Card type discriminator.
+    pub card_type: u32,
+    /// Number of items inside this card/category.
+    pub item_count: u32,
+    /// Whether the current account liked/subscribed to this card.
+    pub is_liked: bool,
+    /// Preview tracks embedded in the card, when provided.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preview_tracks: Vec<TingTrackItem>,
+}
+
+/// One titled section returned by Ting discovery, user-page, category, or search RPCs.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TingSectionItem {
+    /// Section identifier.
+    pub section_id: String,
+    /// Section heading.
+    pub title: String,
+    /// Section subtitle.
+    pub sub_title: String,
+    /// Cards contained in this section.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<TingCardItem>,
+    /// Tracks contained in this section.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tracks: Vec<TingTrackItem>,
+}
+
+/// Decoded response from Ting discovery, user-page, category, feed, and search RPCs.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TingFeedReply {
+    /// Tracks collected across all lines or buckets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tracks: Vec<TingTrackItem>,
+    /// Categories / playlists collected across the response.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<TingCategoryItem>,
+    /// Titled sections preserving server grouping.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<TingSectionItem>,
+    /// Whether another page is available.
+    #[serde(default)]
+    pub has_more: bool,
+    /// Base64-encoded continuation cursor for the next page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_buffer_base64: Option<String>,
+}

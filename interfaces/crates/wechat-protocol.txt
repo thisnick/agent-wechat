@@ -2200,6 +2200,16 @@ field wechat_protocol::sticker_upload::StickerUploadAcknowledgement::total_bytes
 field wechat_protocol::ting::BizListenArticleReply::audio_url | core::option::Option<alloc::string::String> | Direct audio URL returned by `bizlistenaudioinit`.
 field wechat_protocol::ting::BizListenArticleReply::listen_id | core::option::Option<alloc::string::String> | Resolved `listenId` for the article, if returned.
 field wechat_protocol::ting::BizListenArticleReply::summary | core::option::Option<alloc::string::String> | ASR paragraph summary returned by `bizlistengetasrparagraph`.
+field wechat_protocol::ting::TingCardItem::card_id | alloc::string::String | Card identifier.
+field wechat_protocol::ting::TingCardItem::card_type | u32 | Card type discriminator.
+field wechat_protocol::ting::TingCardItem::category_id | core::option::Option<alloc::string::String> | Target `categoryId`, if this card opens a category or playlist.
+field wechat_protocol::ting::TingCardItem::cover_url | core::option::Option<alloc::string::String> | Cover HTTP(S) URL.
+field wechat_protocol::ting::TingCardItem::is_liked | bool | Whether the current account liked/subscribed to this card.
+field wechat_protocol::ting::TingCardItem::item_count | u32 | Number of items inside this card/category.
+field wechat_protocol::ting::TingCardItem::listen_id | core::option::Option<alloc::string::String> | Target `listenId`, if this card links directly to a track.
+field wechat_protocol::ting::TingCardItem::preview_tracks | alloc::vec::Vec<wechat_protocol::ting::types::TingTrackItem> | Preview tracks embedded in the card, when provided.
+field wechat_protocol::ting::TingCardItem::sub_title | alloc::string::String | Subtitle or secondary label.
+field wechat_protocol::ting::TingCardItem::title | alloc::string::String | Display title.
 field wechat_protocol::ting::TingCategoryItem::category_id | alloc::string::String | Server `categoryId`.
 field wechat_protocol::ting::TingCategoryItem::category_type | u32 | `MMListenCategoryItem.type`.
 field wechat_protocol::ting::TingCategoryItem::cover_url | core::option::Option<alloc::string::String> | Cover HTTP(S) URL.
@@ -2217,6 +2227,11 @@ field wechat_protocol::ting::TingCommentEntry::nickname | alloc::string::String 
 field wechat_protocol::ting::TingCommentEntry::reply_to | core::option::Option<alloc::string::String> | Reply target nickname, if formatted as a reply.
 field wechat_protocol::ting::TingCommentsReply::comment_num | u32 | Total comment count reported by the server.
 field wechat_protocol::ting::TingCommentsReply::comments | alloc::vec::Vec<wechat_protocol::ting::types::TingCommentEntry> | Parsed comment entries.
+field wechat_protocol::ting::TingFeedReply::categories | alloc::vec::Vec<wechat_protocol::ting::types::TingCategoryItem> | Categories / playlists collected across the response.
+field wechat_protocol::ting::TingFeedReply::has_more | bool | Whether another page is available.
+field wechat_protocol::ting::TingFeedReply::sections | alloc::vec::Vec<wechat_protocol::ting::types::TingSectionItem> | Titled sections preserving server grouping.
+field wechat_protocol::ting::TingFeedReply::session_buffer_base64 | core::option::Option<alloc::string::String> | Base64-encoded continuation cursor for the next page.
+field wechat_protocol::ting::TingFeedReply::tracks | alloc::vec::Vec<wechat_protocol::ting::types::TingTrackItem> | Tracks collected across all lines or buckets.
 field wechat_protocol::ting::TingLyricReply::lyric | core::option::Option<alloc::string::String> | Original lyric text (LRC or plain text).
 field wechat_protocol::ting::TingLyricReply::translate_lyric | core::option::Option<alloc::string::String> | Translated lyric text, when supplied.
 field wechat_protocol::ting::TingPlayInfo::duration_ms | u32 | Resolved duration in milliseconds.
@@ -2229,6 +2244,11 @@ field wechat_protocol::ting::TingPlayInfo::play_url | core::option::Option<alloc
 field wechat_protocol::ting::TingPlayInfo::try_wording | core::option::Option<alloc::string::String> | Server wording for trial playback.
 field wechat_protocol::ting::TingPlayInfo::tts_text | core::option::Option<alloc::string::String> | Synthesized TTS text returned with audio chunks.
 field wechat_protocol::ting::TingPlayInfo::unplayable_msg | core::option::Option<alloc::string::String> | Server explanation when unplayable.
+field wechat_protocol::ting::TingSectionItem::cards | alloc::vec::Vec<wechat_protocol::ting::types::TingCardItem> | Cards contained in this section.
+field wechat_protocol::ting::TingSectionItem::section_id | alloc::string::String | Section identifier.
+field wechat_protocol::ting::TingSectionItem::sub_title | alloc::string::String | Section subtitle.
+field wechat_protocol::ting::TingSectionItem::title | alloc::string::String | Section heading.
+field wechat_protocol::ting::TingSectionItem::tracks | alloc::vec::Vec<wechat_protocol::ting::types::TingTrackItem> | Tracks contained in this section.
 field wechat_protocol::ting::TingSyncItem::category_id | core::option::Option<alloc::string::String> | Associated `categoryId`, if any.
 field wechat_protocol::ting::TingSyncItem::desc | alloc::string::String | Description text.
 field wechat_protocol::ting::TingSyncItem::item_type | u32 | Sync item type discriminator.
@@ -2521,6 +2541,7 @@ fn wechat_protocol::NativeClient::account_identity | fn(&self) -> anyhow::Result
 fn wechat_protocol::NativeClient::account_lease | fn(&self) -> anyhow::Result<wechat_protocol::client::account::AccountLease> | MISSING DOC
 fn wechat_protocol::NativeClient::account_status | fn(&self) -> anyhow::Result<wechat_protocol::client::account::AccountStatus> | MISSING DOC
 fn wechat_protocol::NativeClient::act_on_transfer | async fn(&self, transfer: &wechat_protocol::payments::TransferRef, action: wechat_protocol::payments::TransferAction) -> anyhow::Result<wechat_protocol::payments::TransferActionReply> | Accept or refuse a received transfer (command 85). This moves money and carries no request ID, so the service can't recognize a repeat: after any error the outcome is uncertain. Never send it again; query the transfer instead.
+fn wechat_protocol::NativeClient::add_ting_to_playlist | async fn(&self, listen_id: &str, category_id: core::option::Option<&str>, cancel: bool) -> anyhow::Result<()> | Add or remove a track from a Ting playlist (`listenaddtoplaylist`, CGI 10585).
 fn wechat_protocol::NativeClient::call_live_sync_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F, C>(&self, request: alloc::vec::Vec<u8>, before_submit: F, cancellation: C) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static, C: core::future::future::Future<Output = ()> + core::marker::Send + 'static | Poll call notifications with caller cancellation and account shutdown. Interruption is not proof that the read-only request was never submitted.
 fn wechat_protocol::NativeClient::call_live_sync_observed | #[cfg(not(target_arch = \"wasm32\"))] async fn<F, C, O>(&self, request: alloc::vec::Vec<u8>, wait_timeout: core::time::Duration, before_submit: F, cancellation: C, retain_reply: O) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static, C: core::future::future::Future<Output = ()> + core::marker::Send + 'static, O: core::ops::function::Fn(&[u8]) -> anyhow::Result<()> + core::marker::Send + core::marker::Sync + 'static | Poll call notifications with independent wait timeout, cancellation, and a reply-retention observer invoked before adopting any updated cookie.
 fn wechat_protocol::NativeClient::call_live_sync_with_wait_timeout | #[cfg(not(target_arch = \"wasm32\"))] async fn<F, C>(&self, request: alloc::vec::Vec<u8>, wait_timeout: core::time::Duration, before_submit: F, cancellation: C) -> anyhow::Result<alloc::vec::Vec<u8>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static, C: core::future::future::Future<Output = ()> + core::marker::Send + 'static | Keep the handshake deadline independent of the long read-only wait. The caller owns any retry/reconciliation policy; this submits at most once.
@@ -2550,11 +2571,28 @@ fn wechat_protocol::NativeClient::favorites_info | async fn(&self) -> anyhow::Re
 fn wechat_protocol::NativeClient::favorites_rename_tags | async fn(&self, renames: &[wechat_protocol::favorites::writes::FavoriteTagRename]) -> anyhow::Result<wechat_protocol::favorites::writes::FavoriteChangeReply> | Rename tags, distinct and non-zero ids. The reply has one result per tag in request order, and the renamed tags in [`fav::FavoriteChangeReply::tags`].
 fn wechat_protocol::NativeClient::favorites_sync_page | async fn(&self, selector: wechat_protocol::favorites::FavoriteSyncSelector, key: &[u8], scene: wechat_protocol::favorites::FavoriteSyncScene) -> anyhow::Result<wechat_protocol::favorites::FavoriteSyncPage> | Read one page of the `selector` stream, starting from `key` (empty on the first sync). Store the page's changes and, when [`fav::FavoriteSyncPage::stores_key`] is true, its next key together, and read on while [`fav::FavoriteSyncPage::continues`] is true. Skipped commands come back with their raw bytes; the page still applies.
 fn wechat_protocol::NativeClient::favorites_touch | async fn(&self, id: u32, update_time: u32) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteTouchReply> | Move one Favorites item's time to `update_time` (Unix seconds), as the official client does when a message already in Favorites is added again. A non-zero result comes back in [`fav::FavoriteTouchReply::ret`].
+fn wechat_protocol::NativeClient::fetch_biz_listen_asr | async fn(&self, listen_id: &str) -> anyhow::Result<core::option::Option<alloc::string::String>> | Fetch ASR paragraph summary for a BizListen article (`bizlistengetasrparagraph`, CGI 27343).
+fn wechat_protocol::NativeClient::fetch_ting_audio_discover | async fn(&self, session_buffer: core::option::Option<&[u8]>) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Fetch the Ting audio discovery feed (`listenaudiodiscover`, CGI 4369).
+fn wechat_protocol::NativeClient::fetch_ting_audio_user_page | async fn(&self) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Fetch the user's Ting audio page (`listenaudiouserpage`, CGI 8166).
+fn wechat_protocol::NativeClient::fetch_ting_categories | async fn(&self, category_id: &str, session_buffer: core::option::Option<&[u8]>) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Fetch Ting sub-categories (`listencategories`, CGI 6264).
+fn wechat_protocol::NativeClient::fetch_ting_category_feed | async fn(&self, category_id: &str, count: u32, session_buffer: core::option::Option<&[u8]>) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Fetch tracks inside a Ting category (`listencategoryfeed`, CGI 10345).
+fn wechat_protocol::NativeClient::fetch_ting_category_list | async fn(&self, category_id: &str, list_type: u32) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Fetch a Ting category list (`listencategorylist`, CGI 22787).
 fn wechat_protocol::NativeClient::fetch_ting_comments | async fn(&self, listen_id: &str) -> anyhow::Result<wechat_protocol::ting::types::TingCommentsReply> | Fetch comments for a Ting item (`listencommentinfo`, CGI 8141).
+fn wechat_protocol::NativeClient::fetch_ting_discover | async fn(&self, session_buffer: core::option::Option<&[u8]>) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Fetch the Ting music discovery feed (`discover`, CGI 11780).
+fn wechat_protocol::NativeClient::fetch_ting_discover_item | async fn(&self, discover_line_id: &str, discover_id: &str, recommend_info: core::option::Option<&[u8]>) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Refresh one Ting discovery card item (`listendiscoveritem`, CGI 8541).
+fn wechat_protocol::NativeClient::fetch_ting_feed | async fn(&self, category_id: &str, count: u32, session_buffer: core::option::Option<&[u8]>) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Fetch a Ting feed (`listenfeed`, CGI 6493).
+fn wechat_protocol::NativeClient::fetch_ting_feed_id_list | async fn(&self, category_id: &str, count: u32, session_buffer: core::option::Option<&[u8]>) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Fetch a Ting feed ID list (`listenfeedidlist`, CGI 8657).
+fn wechat_protocol::NativeClient::fetch_ting_feed_mixed_list | async fn(&self, category_id: &str, count: u32, session_buffer: core::option::Option<&[u8]>) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Fetch a mixed Ting feed list (`listenfeedmixedlist`, CGI 10812).
+fn wechat_protocol::NativeClient::fetch_ting_listen_item | async fn(&self, listen_id: &str) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::ting::types::TingTrackItem>> | Fetch details for a single Ting item (`listenitem`, CGI 8167).
 fn wechat_protocol::NativeClient::fetch_ting_lyric | async fn(&self, listen_id: &str) -> anyhow::Result<wechat_protocol::ting::types::TingLyricReply> | Fetch lyrics for a Ting track (`listengetlyric`, CGI 5950).
+fn wechat_protocol::NativeClient::fetch_ting_mp_discover | async fn(&self, session_buffer: core::option::Option<&[u8]>) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Fetch the Ting Official Account discovery feed (`listenmpdiscover`, CGI 4577).
 fn wechat_protocol::NativeClient::fetch_ting_play_info | async fn(&self, listen_id: &str) -> anyhow::Result<wechat_protocol::ting::types::TingPlayInfo> | Resolve playback info for a Ting item (`listenplay`, CGI 9409).
 fn wechat_protocol::NativeClient::fetch_ting_search_sug | async fn(&self, query: &str, search_type: u32, request_id: &str) -> anyhow::Result<alloc::vec::Vec<alloc::string::String>> | Fetch Ting search suggestions (`listensearchsug`, CGI 8355).
+fn wechat_protocol::NativeClient::fetch_ting_tag_discover | async fn(&self, session_buffer: core::option::Option<&[u8]>) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Fetch the Ting tag discovery feed (`listentagdiscover`, CGI 10197).
+fn wechat_protocol::NativeClient::fetch_ting_tts_info | async fn(&self, listen_id: &str) -> anyhow::Result<wechat_protocol::ting::types::TingPlayInfo> | Fetch TTS metadata for a Ting item (`listenaudiogetttsinfo`, CGI 20406).
+fn wechat_protocol::NativeClient::fetch_ting_tts_play | async fn(&self, listen_id: &str, item_type: u32, title: core::option::Option<&str>, author: core::option::Option<&str>, web_url: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::ting::types::TingPlayInfo> | Resolve TTS playback segments for a Ting item (`listenaudiottsplay`, CGI 10120).
 fn wechat_protocol::NativeClient::fetch_ting_user_config | async fn(&self) -> anyhow::Result<wechat_protocol::ting::types::TingUserConfig> | Fetch Ting user configuration (`listengetuserconfig`, CGI 7324).
+fn wechat_protocol::NativeClient::fetch_ting_user_page | async fn(&self) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Fetch the user's Ting music page (`listenuserpage`, CGI 11775).
 fn wechat_protocol::NativeClient::from_account_with_transport | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Bind an accepted account to a client backed by a pluggable [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::from_account_with_transport_and_persistence | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport, persistence: alloc::sync::Arc<dyn wechat_protocol::client::account::AccountPersistence>) -> anyhow::Result<Self> | Bind an accepted account with both a pluggable [`crate::transport::ProtocolTransport`] and a data-only persistence callback. Construction performs no network operation or initial write.
 fn wechat_protocol::NativeClient::group_detail_raw | async fn(&self, group_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2577,6 +2615,7 @@ fn wechat_protocol::NativeClient::lookup_room_raw | async fn(&self, room_id: &st
 fn wechat_protocol::NativeClient::lookup_room_receipt | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::RoomRoster>> | MISSING DOC
 fn wechat_protocol::NativeClient::mini_program_info | async fn(&self, app_id: &str) -> anyhow::Result<wechat_protocol::miniprogram::MiniProgramInfo> | Read a Mini Program's public information by AppID (`wxaattrsync`). It doesn't open the program.
 fn wechat_protocol::NativeClient::mini_program_package_link | async fn(&self, app_id: &str, version: u32, md5: &str) -> anyhow::Result<wechat_protocol::miniprogram::MiniProgramPackageLink> | Ask where to download the whole package of a Mini Program's released `version` (`getwxacdndownloadurl`). `md5` is that version's checksum from [`mini_program_info`](Self::mini_program_info).
+fn wechat_protocol::NativeClient::modify_ting_feed_list | async fn(&self, category_id: &str, listen_id: &str, cancel: bool) -> anyhow::Result<()> | Modify a Ting audio feed list such as Listen Later (`listenaudiomodifyfeedlist`, CGI 26473).
 fn wechat_protocol::NativeClient::moments_cdn_routes | async fn(&self) -> anyhow::Result<wechat_protocol::media::sns_upload::route::SnsCdnRoutes> | Read the Moments upload routes of a `getcdndns` reply (CGI 379), see [`moments::decode_sns_cdn_routes`].
 fn wechat_protocol::NativeClient::moments_comment | async fn(&self, request: &wechat_protocol::moments::actions::CommentRequest) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Like or comment on a Moments post, once. Returns the post as the server now has it, or `None` when the reply carries none.
 fn wechat_protocol::NativeClient::moments_object_detail | async fn(&self, id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Read one Moments post. `None` when the server returns no post for the ID.
@@ -2586,6 +2625,7 @@ fn wechat_protocol::NativeClient::moments_sync | async fn(&self, key: &[u8]) -> 
 fn wechat_protocol::NativeClient::moments_timeline | async fn(&self, request: &wechat_protocol::moments::pages::TimelineRequest) -> anyhow::Result<wechat_protocol::moments::pages::TimelinePage> | Read one page of the account's Moments feed.
 fn wechat_protocol::NativeClient::moments_user_page | async fn(&self, request: &wechat_protocol::moments::pages::UserPageRequest) -> anyhow::Result<wechat_protocol::moments::pages::UserPage> | Read one page of one person's Moments album, the account's own included.
 fn wechat_protocol::NativeClient::mutate_custom_sticker | async fn(&self, id: &str, action: &wechat_protocol::custom_stickers::CustomStickerMutation) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled Saved mutation and return the original response even on service rejection. Retain it before decoding and then refresh the list. A transport error after submission leaves an uncertain outcome.
+fn wechat_protocol::NativeClient::new_sync_ting | async fn(&self, sync_buffer: core::option::Option<&[u8]>) -> anyhow::Result<wechat_protocol::ting::types::TingSyncReply> | Sync Ting state via the newer endpoint (`listennewsync`, CGI 23111).
 fn wechat_protocol::NativeClient::notify_moment_notices_read | async fn(&self, notification: &wechat_protocol::client::status_notify::MomentNoticesReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell other devices of this account that Moments notices up to `notification.max_create_time` were read (`statusnotify`, opcode 7).
 fn wechat_protocol::NativeClient::notify_read_session | async fn(&self, notification: &wechat_protocol::client::status_notify::SessionReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | MISSING DOC
 fn wechat_protocol::NativeClient::notify_session_mark | async fn(&self, notification: &wechat_protocol::client::status_notify::SessionMarkNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell the account's other devices that a conversation was marked unread, or read without naming a message. Sent once; the server does not echo the mark back to this session, so the caller records it locally.
@@ -2598,6 +2638,7 @@ fn wechat_protocol::NativeClient::own_qr_code | async fn(&self, style: wechat_pr
 fn wechat_protocol::NativeClient::own_qr_code_raw | async fn(&self, style: wechat_protocol::own_profile::OwnQrCodeStyle, reset: bool, current_url: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Fetch or reset (`reset = true`) the logged-in account's own QR code via CGI 168 (`getqrcode`), returning the raw protobuf reply bytes.
 fn wechat_protocol::NativeClient::poll_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::LoginStatus> | Asynchronously poll an issued login challenge using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::poll_login_guarded_async | #[cfg(not(target_arch = \"wasm32\"))] async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt, deadline: std::time::Instant, cancelled: impl core::ops::function::Fn() -> bool + core::marker::Send + core::marker::Sync + 'static) -> anyhow::Result<wechat_protocol::client::LoginStatus> | As [`Self::poll_login_async`], with a bound on any LAN risk-challenge listener: it closes at `deadline` (or the attempt's 15-minute limit, whichever is first) or as soon as `cancelled` returns true. The guard is polled while the listener runs; it must not block.
+fn wechat_protocol::NativeClient::post_ting_comment | async fn(&self, listen_id: &str, op_type: u32, content: core::option::Option<&str>, comment_id: core::option::Option<&str>) -> anyhow::Result<()> | Post or delete a Ting comment (`listencomment`, CGI 11268).
 fn wechat_protocol::NativeClient::prepare_logout | fn(&self) -> anyhow::Result<wechat_protocol::client::account::PendingLogout> | Reserve one terminal operation before the embedding application commits its own local inhibition. No network work is started by reservation.
 fn wechat_protocol::NativeClient::query_red_packet_detail | async fn(&self, request: &wechat_protocol::red_packets::RedPacketDetailRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketDetailReply> | Query a red packet's receipt totals and claim records (`qrydetailwxhb`, CGI 1585). It moves no money and may be repeated.
 fn wechat_protocol::NativeClient::query_transfer | async fn(&self, transfer: &wechat_protocol::payments::TransferRef) -> anyhow::Result<wechat_protocol::payments::TransferQuery> | Ask the service for a received transfer's status (command 84). It moves no money and may be repeated.
@@ -2612,6 +2653,7 @@ fn wechat_protocol::NativeClient::request | async fn<T, F>(&self, operation: F) 
 fn wechat_protocol::NativeClient::reserve_file_upload | async fn(&self, destination: &str, progress_client_id: &str, file_name: &str, plaintext_bytes: usize, md5: &str) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | MISSING DOC
 fn wechat_protocol::NativeClient::resolve_web_a8key | async fn(&self, request: &wechat_protocol::webview_a8key::WebA8KeyRequest) -> anyhow::Result<wechat_protocol::webview_a8key::WebA8KeyResponse> | Ask WeChat to authorize an http or https address for the signed-in account. The reply is credential material for the account's web session.
 fn wechat_protocol::NativeClient::search_contact | async fn(&self, query: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactSearchResult> | Discover a contact without saving or requesting friendship.
+fn wechat_protocol::NativeClient::search_ting | async fn(&self, query: &str, search_type: u32, session_buffer: core::option::Option<&[u8]>, request_id: &str) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Search Ting tracks, singers, playlists, albums, and accounts (`listensearch`, CGI 7253).
 fn wechat_protocol::NativeClient::send_app_msg | async fn(&self, params: &wechat_protocol::forward::AppMsgSendParams) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit one type-`49` application message (such as a forwarded link, Channels card, or combine-and-forward `49/19` record) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`). No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_app_msg_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(&self, params: &wechat_protocol::forward::AppMsgSendParams, before_submit: F) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Submit one type-`49` application message over CGI `222` with a final pre-submission guard invoked right before transport handoff. No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_app_msg_with_source | async fn(&self, params: &wechat_protocol::forward::AppMsgSendParams, msg_source: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::forward::AppMsgSendReply> | Submit one type-`49` application message over CGI `222` with AppMsg field `12` (msgsource), as the official client sends a Group Note, and read the server create time from the reply. No automatic renewal or retry is performed; a lost reply is an uncertain outcome.
@@ -2637,6 +2679,9 @@ fn wechat_protocol::NativeClient::send_video_with_options | async fn(&self, dest
 fn wechat_protocol::NativeClient::send_voice | async fn(&self, destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8]) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Upload and submit one encoded voice note.
 fn wechat_protocol::NativeClient::send_voice_with_quote | async fn(&self, destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8], quote: core::option::Option<wechat_protocol::media_send::quote::MediaQuote>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Upload and submit one encoded voice note, optionally carrying a compact reply reference (`<extcommoninfo><refermsg>`) in CGI 127 field 24 on every upload piece.
 fn wechat_protocol::NativeClient::set_sticker_pack_membership_raw | async fn(&self, id: &str, added: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit a single journaled eligible-free membership intent and retain the raw acknowledgement before interpreting acceptance. No automatic retry.
+fn wechat_protocol::NativeClient::set_ting_like | async fn(&self, listen_id: core::option::Option<&str>, category_id: core::option::Option<&str>, cancel: bool) -> anyhow::Result<()> | Like or unlike a Ting item or category (`like`, CGI 7310).
+fn wechat_protocol::NativeClient::set_ting_star | async fn(&self, listen_id: core::option::Option<&str>, category_id: core::option::Option<&str>, cancel: bool) -> anyhow::Result<()> | Star or unstar a Ting item or category (`listenstar`, CGI 11910).
+fn wechat_protocol::NativeClient::set_ting_subscribe | async fn(&self, category_id: &str, cancel: bool) -> anyhow::Result<()> | Subscribe or unsubscribe from a Ting category (`listensubscribe`, CGI 9876).
 fn wechat_protocol::NativeClient::shutdown | async fn(&self) -> anyhow::Result<()> | Stop account-bound admission and wait for admitted network workers to finish. Cancelling this future does not reopen admission.
 fn wechat_protocol::NativeClient::start_profile_qr_login_async | async fn(&self, device: wechat_protocol::client::DeviceProfile, computer_name: &str, key_info: &[u8]) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously request one QR challenge for an existing installation while retaining its selected key-info.
 fn wechat_protocol::NativeClient::start_profile_saved_device_login_async | async fn(&self, device: &wechat_protocol::client::DeviceProfile, username: &str, auto_auth_key: &[u8], cookie: &[u8], key_info: &[u8], computer_name: &str) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously initiate phone approval from remembered official-profile trust without inventing active session keys.
@@ -2655,6 +2700,7 @@ fn wechat_protocol::NativeClient::sync_scene | async fn(&self, cursor: &[u8], sc
 fn wechat_protocol::NativeClient::sync_ting | async fn(&self, sync_buffer: core::option::Option<&[u8]>) -> anyhow::Result<wechat_protocol::ting::types::TingSyncReply> | Sync Ting state (`listensync`, CGI 10541).
 fn wechat_protocol::NativeClient::sync_typing_tickets | async fn(&self, synckey: u64, scene: u32) -> anyhow::Result<wechat_protocol::typing::TypingTicketSyncReply> | Sync per-contact typing tickets (CGI 17849, `bypinfosynctypingcontactticket`).
 fn wechat_protocol::NativeClient::update_own_profile_oplogs | async fn(&self, ops: &[wechat_protocol::own_profile::OwnProfileOplog]) -> anyhow::Result<wechat_protocol::own_profile::OwnProfileOplogReply> | Submit one or more personal-profile oplog operations via CGI 681 (`oplog`) and decode the per-operation server results.
+fn wechat_protocol::NativeClient::update_ting_album | async fn(&self, category_id: &str, listen_id: &str, remove: bool) -> anyhow::Result<()> | Add or remove an item inside a Ting album (`updatealbum`, CGI 11035).
 fn wechat_protocol::NativeClient::upload_own_avatar | async fn(&self, jpeg_bytes: &[u8]) -> anyhow::Result<wechat_protocol::own_profile::UploadedAvatar> | Upload a prepared JPEG or PNG avatar via CGI 157 (`uploadhdheadimg`, direct chunked `UploadMode = 0`) and return the final server-assigned URLs.
 fn wechat_protocol::NativeClient::upload_sticker_chunk | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<wechat_protocol::sticker_upload::StickerUploadAcknowledgement> | Upload one direct custom-sticker chunk. Journal before submission and retain the receipt; failure does not authorize an automatic resend.
 fn wechat_protocol::NativeClient::upload_sticker_chunk_raw | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one direct custom-sticker upload chunk and return its raw acknowledgement for retention before validation. Journal each attempted offset; an error after submission has an uncertain outcome.
@@ -3439,16 +3485,27 @@ fn wechat_protocol::sticker_send::sticker_wire_type | fn(bytes: &[u8]) -> i32 | 
 fn wechat_protocol::sticker_upload::decode_sticker_upload | fn(raw: &[u8], offset: u32, total: u32, expected_md5: &str) -> anyhow::Result<wechat_protocol::sticker_upload::StickerUploadAcknowledgement> | Validate chunk progress or identity-bound completion of an existing upload. Rejected, stale, nonadvancing and mismatched replies never grant a resend.
 fn wechat_protocol::sticker_upload::sticker_upload_request | fn(source: &[u8], offset: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode one direct upload chunk from an owned source. Unlike chat sticker sends this request carries raw bytes immediately, without a BaseRequest or a nested builtin buffer. Offsets are bounded signed-32-bit wire scalars.
 fn wechat_protocol::ting::decode_biz_listen_asr_response | fn(raw: &[u8]) -> anyhow::Result<core::option::Option<alloc::string::String>> | Decode a `bizlistengetasrparagraph` (27343) response payload.
-fn wechat_protocol::ting::decode_biz_listen_audio_init_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ting::types::BizListenArticleReply> | Decode a `bizlistenaudioinit` (23050) response payload.
+fn wechat_protocol::ting::decode_biz_listen_audio_init_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ting::types::BizListenArticleReply> | Decode a `bizlistenaudioinit` (23050) response payload, traversing nested sub-messages.
+fn wechat_protocol::ting::decode_ting_categories_response | fn(raw: &[u8], requested_category_id: &str) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Decode a `listencategories` (6264) response payload.
+fn wechat_protocol::ting::decode_ting_category_item | fn(raw: &[u8]) -> core::option::Option<wechat_protocol::ting::types::TingCategoryItem> | Decode one nested `MMListenCategoryItem` message.
+fn wechat_protocol::ting::decode_ting_category_list_response | fn(raw: &[u8], requested_category_id: &str) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Decode a `listencategorylist` (22787) response payload.
 fn wechat_protocol::ting::decode_ting_comment_info_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ting::types::TingCommentsReply> | Decode a `listencommentinfo` (8141) response payload.
 fn wechat_protocol::ting::decode_ting_create_album_response | fn(raw: &[u8]) -> anyhow::Result<core::option::Option<alloc::string::String>> | Decode a `createalbum` (10670) response payload, returning the new `categoryId`.
+fn wechat_protocol::ting::decode_ting_discover_item_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Decode a `listendiscoveritem` (8541) response payload.
+fn wechat_protocol::ting::decode_ting_discover_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Decode a `discover` (11780), `listenaudiodiscover` (4369), `listentagdiscover` (10197), or `listenmpdiscover` (4577) response payload.
+fn wechat_protocol::ting::decode_ting_feed_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Decode a `listenfeed` (6493), `listencategoryfeed` (10345), `listenfeedidlist` (8657), or `listenfeedmixedlist` (10812) response payload.
+fn wechat_protocol::ting::decode_ting_listen_item_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::ting::types::TingTrackItem>> | Decode a `listenitem` (8167) response payload.
 fn wechat_protocol::ting::decode_ting_lyric_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ting::types::TingLyricReply> | Decode a `listengetlyric` (5950) response payload.
 fn wechat_protocol::ting::decode_ting_ok_response | fn(raw: &[u8]) -> anyhow::Result<()> | Validate `BaseResponse` for simple Ting mutation RPCs.
 fn wechat_protocol::ting::decode_ting_play_response | fn(raw: &[u8], listen_id: &str) -> anyhow::Result<wechat_protocol::ting::types::TingPlayInfo> | Decode a `listenplay` (9409) response payload.
+fn wechat_protocol::ting::decode_ting_search_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Decode a `listensearch` (7253) response payload.
 fn wechat_protocol::ting::decode_ting_search_sug_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<alloc::string::String>> | Decode a `listensearchsug` (8355) response payload.
 fn wechat_protocol::ting::decode_ting_sync_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ting::types::TingSyncReply> | Decode a `listensync` (10541) or `listennewsync` (23111) response payload.
 fn wechat_protocol::ting::decode_ting_track_item | fn(raw: &[u8]) -> core::option::Option<wechat_protocol::ting::types::TingTrackItem> | Decode one nested `MMListenItem` message.
+fn wechat_protocol::ting::decode_ting_tts_info_response | fn(raw: &[u8], listen_id: &str) -> anyhow::Result<wechat_protocol::ting::types::TingPlayInfo> | Decode a `listenaudiogetttsinfo` (20406) response payload.
+fn wechat_protocol::ting::decode_ting_tts_play_response | fn(raw: &[u8], listen_id: &str) -> anyhow::Result<wechat_protocol::ting::types::TingPlayInfo> | Decode a `listenaudiottsplay` (10120) response payload.
 fn wechat_protocol::ting::decode_ting_user_config_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ting::types::TingUserConfig> | Decode a `listengetuserconfig` (7324) response payload.
+fn wechat_protocol::ting::decode_ting_user_page_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::ting::types::TingFeedReply> | Decode a `listenuserpage` (11775) or `listenaudiouserpage` (8166) response payload.
 fn wechat_protocol::ting::encode_biz_listen_asr_request | fn(state: &wechat_protocol::client::AccountState, listen_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `bizlistengetasrparagraph` (27343) request for a `listenId`.
 fn wechat_protocol::ting::encode_biz_listen_audio_init_request | fn(state: &wechat_protocol::client::AccountState, url: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `bizlistenaudioinit` (23050) request for an article URL.
 fn wechat_protocol::ting::encode_ting_add_to_playlist_request | fn(state: &wechat_protocol::client::AccountState, listen_id: &str, category_id: core::option::Option<&str>, cancel: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `listenaddtoplaylist` (10585) request.
@@ -3472,7 +3529,8 @@ fn wechat_protocol::ting::encode_ting_search_sug_request | fn(state: &wechat_pro
 fn wechat_protocol::ting::encode_ting_star_request | fn(state: &wechat_protocol::client::AccountState, listen_id: core::option::Option<&str>, category_id: core::option::Option<&str>, cancel: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `listenstar` (11910) request.
 fn wechat_protocol::ting::encode_ting_subscribe_request | fn(state: &wechat_protocol::client::AccountState, category_id: &str, cancel: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `listensubscribe` (9876) request.
 fn wechat_protocol::ting::encode_ting_sync_request | fn(state: &wechat_protocol::client::AccountState, sync_buffer: core::option::Option<&[u8]>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `listensync` (10541) or `listennewsync` (23111) request.
-fn wechat_protocol::ting::encode_ting_tts_request | fn(state: &wechat_protocol::client::AccountState, listen_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `listenaudiogetttsinfo` (20406) or `listenaudiottsplay` (10120) request.
+fn wechat_protocol::ting::encode_ting_tts_info_request | fn(state: &wechat_protocol::client::AccountState, listen_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `listenaudiogetttsinfo` (20406) request.
+fn wechat_protocol::ting::encode_ting_tts_play_request | fn(state: &wechat_protocol::client::AccountState, listen_id: &str, item_type: u32, title: core::option::Option<&str>, author: core::option::Option<&str>, web_url: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `listenaudiottsplay` (10120) request with item context.
 fn wechat_protocol::ting::encode_ting_update_album_request | fn(state: &wechat_protocol::client::AccountState, category_id: &str, listen_id: &str, remove: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an `updatealbum` (11035) request.
 fn wechat_protocol::ting::encode_ting_user_page_request | fn(state: &wechat_protocol::client::AccountState) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `listenuserpage` (11775) or `listenaudiouserpage` (8166) request.
 fn wechat_protocol::transport::AsyncByteStream::close | required fn<'a>(&'a mut self) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Best-effort prompt teardown of the underlying stream.
@@ -3918,11 +3976,14 @@ impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackSummary |
 impl core::clone::Clone for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_upload::StickerUploadAcknowledgement | impl | -
 impl core::clone::Clone for wechat_protocol::ting::BizListenArticleReply | impl | -
+impl core::clone::Clone for wechat_protocol::ting::TingCardItem | impl | -
 impl core::clone::Clone for wechat_protocol::ting::TingCategoryItem | impl | -
 impl core::clone::Clone for wechat_protocol::ting::TingCommentEntry | impl | -
 impl core::clone::Clone for wechat_protocol::ting::TingCommentsReply | impl | -
+impl core::clone::Clone for wechat_protocol::ting::TingFeedReply | impl | -
 impl core::clone::Clone for wechat_protocol::ting::TingLyricReply | impl | -
 impl core::clone::Clone for wechat_protocol::ting::TingPlayInfo | impl | -
+impl core::clone::Clone for wechat_protocol::ting::TingSectionItem | impl | -
 impl core::clone::Clone for wechat_protocol::ting::TingSyncItem | impl | -
 impl core::clone::Clone for wechat_protocol::ting::TingSyncReply | impl | -
 impl core::clone::Clone for wechat_protocol::ting::TingTrackItem | impl | -
@@ -4221,11 +4282,14 @@ impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketReceiveReply | imp
 impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketRef | impl | -
 impl core::cmp::Eq for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::cmp::Eq for wechat_protocol::ting::BizListenArticleReply | impl | -
+impl core::cmp::Eq for wechat_protocol::ting::TingCardItem | impl | -
 impl core::cmp::Eq for wechat_protocol::ting::TingCategoryItem | impl | -
 impl core::cmp::Eq for wechat_protocol::ting::TingCommentEntry | impl | -
 impl core::cmp::Eq for wechat_protocol::ting::TingCommentsReply | impl | -
+impl core::cmp::Eq for wechat_protocol::ting::TingFeedReply | impl | -
 impl core::cmp::Eq for wechat_protocol::ting::TingLyricReply | impl | -
 impl core::cmp::Eq for wechat_protocol::ting::TingPlayInfo | impl | -
+impl core::cmp::Eq for wechat_protocol::ting::TingSectionItem | impl | -
 impl core::cmp::Eq for wechat_protocol::ting::TingSyncItem | impl | -
 impl core::cmp::Eq for wechat_protocol::ting::TingSyncReply | impl | -
 impl core::cmp::Eq for wechat_protocol::ting::TingTrackItem | impl | -
@@ -4512,11 +4576,14 @@ impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketReceiveRepl
 impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketRef | impl | -
 impl core::cmp::PartialEq for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ting::BizListenArticleReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::ting::TingCardItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ting::TingCategoryItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ting::TingCommentEntry | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ting::TingCommentsReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::ting::TingFeedReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ting::TingLyricReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ting::TingPlayInfo | impl | -
+impl core::cmp::PartialEq for wechat_protocol::ting::TingSectionItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ting::TingSyncItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ting::TingSyncReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ting::TingTrackItem | impl | -
@@ -4623,11 +4690,14 @@ impl core::default::Default for wechat_protocol::red_packets::RedPacketRealNameI
 impl core::default::Default for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::default::Default for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::default::Default for wechat_protocol::ting::BizListenArticleReply | impl | -
+impl core::default::Default for wechat_protocol::ting::TingCardItem | impl | -
 impl core::default::Default for wechat_protocol::ting::TingCategoryItem | impl | -
 impl core::default::Default for wechat_protocol::ting::TingCommentEntry | impl | -
 impl core::default::Default for wechat_protocol::ting::TingCommentsReply | impl | -
+impl core::default::Default for wechat_protocol::ting::TingFeedReply | impl | -
 impl core::default::Default for wechat_protocol::ting::TingLyricReply | impl | -
 impl core::default::Default for wechat_protocol::ting::TingPlayInfo | impl | -
+impl core::default::Default for wechat_protocol::ting::TingSectionItem | impl | -
 impl core::default::Default for wechat_protocol::ting::TingSyncItem | impl | -
 impl core::default::Default for wechat_protocol::ting::TingSyncReply | impl | -
 impl core::default::Default for wechat_protocol::ting::TingTrackItem | impl | -
@@ -4939,11 +5009,14 @@ impl core::fmt::Debug for wechat_protocol::sticker_packs::StickerPackFeed | impl
 impl core::fmt::Debug for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_upload::StickerUploadAcknowledgement | impl | -
 impl core::fmt::Debug for wechat_protocol::ting::BizListenArticleReply | impl | -
+impl core::fmt::Debug for wechat_protocol::ting::TingCardItem | impl | -
 impl core::fmt::Debug for wechat_protocol::ting::TingCategoryItem | impl | -
 impl core::fmt::Debug for wechat_protocol::ting::TingCommentEntry | impl | -
 impl core::fmt::Debug for wechat_protocol::ting::TingCommentsReply | impl | -
+impl core::fmt::Debug for wechat_protocol::ting::TingFeedReply | impl | -
 impl core::fmt::Debug for wechat_protocol::ting::TingLyricReply | impl | -
 impl core::fmt::Debug for wechat_protocol::ting::TingPlayInfo | impl | -
+impl core::fmt::Debug for wechat_protocol::ting::TingSectionItem | impl | -
 impl core::fmt::Debug for wechat_protocol::ting::TingSyncItem | impl | -
 impl core::fmt::Debug for wechat_protocol::ting::TingSyncReply | impl | -
 impl core::fmt::Debug for wechat_protocol::ting::TingTrackItem | impl | -
@@ -5377,11 +5450,14 @@ impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPack
 impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketRef | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ting::BizListenArticleReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::ting::TingCardItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ting::TingCategoryItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ting::TingCommentEntry | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ting::TingCommentsReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::ting::TingFeedReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ting::TingLyricReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ting::TingPlayInfo | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::ting::TingSectionItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ting::TingSyncItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ting::TingSyncReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ting::TingTrackItem | impl | -
@@ -5599,11 +5675,14 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::Sticke
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackPage | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackSummary | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::ting::BizListenArticleReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::ting::TingCardItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::ting::TingCategoryItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::ting::TingCommentEntry | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::ting::TingCommentsReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::ting::TingFeedReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::ting::TingLyricReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::ting::TingPlayInfo | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::ting::TingSectionItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::ting::TingSyncItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::ting::TingSyncReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::ting::TingTrackItem | impl<'de> | -
@@ -5800,11 +5879,14 @@ impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackI
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackPage | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackSummary | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::ting::BizListenArticleReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::ting::TingCardItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::ting::TingCategoryItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::ting::TingCommentEntry | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::ting::TingCommentsReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::ting::TingFeedReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::ting::TingLyricReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::ting::TingPlayInfo | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::ting::TingSectionItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::ting::TingSyncItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::ting::TingSyncReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::ting::TingTrackItem | impl | -
@@ -6236,11 +6318,14 @@ struct wechat_protocol::sticker_send::StickerSendAcknowledgement | struct { publ
 struct wechat_protocol::sticker_send::StickerSendChunk | struct<'a> { public fields } | Journaled request identity and bytes, shared by the probe and all continuations.
 struct wechat_protocol::sticker_upload::StickerUploadAcknowledgement | struct { public fields } | A validated acknowledgement for one direct upload chunk.
 struct wechat_protocol::ting::BizListenArticleReply | struct { public fields } | Decoded BizListen article-to-audio metadata.
+struct wechat_protocol::ting::TingCardItem | struct { public fields } | One card inside a Ting discovery, user-page, category, or search section.
 struct wechat_protocol::ting::TingCategoryItem | struct { public fields } | One Ting playlist, album, or radio category.
 struct wechat_protocol::ting::TingCommentEntry | struct { public fields } | One comment entry from `listencommentinfo`.
 struct wechat_protocol::ting::TingCommentsReply | struct { public fields } | Decoded comment list payload from `listencommentinfo`.
+struct wechat_protocol::ting::TingFeedReply | struct { public fields } | Decoded response from Ting discovery, user-page, category, feed, and search RPCs.
 struct wechat_protocol::ting::TingLyricReply | struct { public fields } | Decoded lyric payload from `listengetlyric`.
 struct wechat_protocol::ting::TingPlayInfo | struct { public fields } | Playback resolution result from `listenplay`, `listenaudiogetttsinfo`, or `listenaudiottsplay`.
+struct wechat_protocol::ting::TingSectionItem | struct { public fields } | One titled section returned by Ting discovery, user-page, category, or search RPCs.
 struct wechat_protocol::ting::TingSyncItem | struct { public fields } | One incremental sync item from `listensync` or `listennewsync`.
 struct wechat_protocol::ting::TingSyncReply | struct { public fields } | Decoded incremental sync payload from `listensync` / `listennewsync`.
 struct wechat_protocol::ting::TingTrackItem | struct { public fields } | One playable audio or music track item.

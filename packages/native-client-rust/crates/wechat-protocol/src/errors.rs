@@ -188,6 +188,7 @@ impl ServiceRejected {
                     | Service::UploadAvatar
                     | Service::OwnQrCode
                     | Service::MiniProgram
+                    | Service::Ting
             )
     }
 }
@@ -307,6 +308,7 @@ mod tests {
             Service::UploadAvatar,
             Service::OwnQrCode,
             Service::MiniProgram,
+            Service::Ting,
         ] {
             assert!(is_session_rejected(
                 &ServiceRejected::new(service, -13).into()
@@ -320,7 +322,6 @@ mod tests {
             Service::Voice,
             Service::LoginPoll,
             Service::MiniProgramPackage,
-            Service::Ting,
         ] {
             assert!(!is_session_rejected(
                 &ServiceRejected::new(service, -13).into()

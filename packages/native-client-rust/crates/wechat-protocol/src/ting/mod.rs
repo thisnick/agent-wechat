@@ -15,12 +15,14 @@
 //!   `bizlistengetasrparagraph`).
 
 mod codecs;
+mod feed_codecs;
 mod types;
 
 #[cfg(test)]
 mod tests;
 
 pub use codecs::*;
+pub use feed_codecs::*;
 pub use types::*;
 
 use crate::protobuf as p;

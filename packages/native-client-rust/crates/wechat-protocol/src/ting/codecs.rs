@@ -13,7 +13,7 @@ use anyhow::{ensure, Result};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 
-fn check_ting_response(raw: &[u8]) -> Result<Vec<p::Field>> {
+pub(crate) fn check_ting_response(raw: &[u8]) -> Result<Vec<p::Field>> {
     ensure!(raw.len() <= MAX_MESSAGE_BYTES, "ting_response_too_large");
     let fields = p::decode(raw)?;
     ServiceRejected::check(Service::Ting, p::base_code(&fields)?)?;
@@ -162,12 +162,121 @@ pub fn encode_ting_play_request(state: &AccountState, listen_id: &str) -> Result
     )
 }
 
-/// Encode a `listenaudiogetttsinfo` (20406) or `listenaudiottsplay` (10120) request.
-pub fn encode_ting_tts_request(state: &AccountState, listen_id: &str) -> Result<Vec<u8>> {
+fn encode_listen_ctx(
+    listen_id: &str,
+    item_type: u32,
+    title: Option<&str>,
+    author: Option<&str>,
+    web_url: Option<&str>,
+) -> Result<Vec<u8>> {
+    let mut f = vec![
+        p::bytes(1, listen_id.as_bytes()),
+        p::uint(2, u64::from(item_type)),
+    ];
+    if let Some(t) = title.filter(|s| !s.is_empty()) {
+        f.push(p::bytes(13, t.as_bytes()));
+    }
+    if let Some(a) = author.filter(|s| !s.is_empty()) {
+        f.push(p::bytes(14, a.as_bytes()));
+    }
+    if let Some(u) = web_url.filter(|s| s.starts_with("http")) {
+        f.push(p::bytes(24, u.as_bytes()));
+    }
+    p::message(&f)
+}
+
+/// Encode a `listenaudiogetttsinfo` (20406) request.
+pub fn encode_ting_tts_info_request(state: &AccountState, listen_id: &str) -> Result<Vec<u8>> {
     with_base(
         state,
         vec![p::bytes(2, listen_id.as_bytes()), p::uint(9, 1)],
     )
+}
+
+/// Encode a `listenaudiottsplay` (10120) request with item context.
+pub fn encode_ting_tts_play_request(
+    state: &AccountState,
+    listen_id: &str,
+    item_type: u32,
+    title: Option<&str>,
+    author: Option<&str>,
+    web_url: Option<&str>,
+) -> Result<Vec<u8>> {
+    let ctx = encode_listen_ctx(listen_id, item_type, title, author, web_url)?;
+    with_base(
+        state,
+        vec![
+            p::bytes(2, listen_id.as_bytes()),
+            p::uint(3, 0),
+            p::bytes(5, &ctx),
+            boolean(6, false),
+            p::uint(12, 10),
+        ],
+    )
+}
+
+/// Decode a `listenaudiogetttsinfo` (20406) response payload.
+pub fn decode_ting_tts_info_response(raw: &[u8], listen_id: &str) -> Result<TingPlayInfo> {
+    let f = check_ting_response(raw)?;
+    let mut play_url = non_empty_http_url(opt_str(&f, 6)?);
+    let mut duration_ms = 0u32;
+    let mut texts = Vec::new();
+    for sb in repeated_bytes(&f, 3) {
+        if let Ok(sf) = p::decode(sb) {
+            if play_url.is_none() {
+                if let Some(u) = non_empty_http_url(opt_str(&sf, 3).ok().flatten()) {
+                    play_url = Some(u);
+                    duration_ms = opt_u32(&sf, 2).ok().flatten().unwrap_or(0);
+                }
+            }
+            if let Some(t) = opt_str(&sf, 4)
+                .ok()
+                .flatten()
+                .filter(|s| !s.trim().is_empty())
+            {
+                texts.push(t);
+            }
+        }
+    }
+    Ok(TingPlayInfo {
+        listen_id: listen_id.to_owned(),
+        play_url,
+        duration_ms,
+        tts_text: (!texts.is_empty()).then(|| texts.join("\n")),
+        ..Default::default()
+    })
+}
+
+/// Decode a `listenaudiottsplay` (10120) response payload.
+pub fn decode_ting_tts_play_response(raw: &[u8], listen_id: &str) -> Result<TingPlayInfo> {
+    let f = check_ting_response(raw)?;
+    let mut play_url = None;
+    let mut duration_ms = 0u32;
+    let mut texts = Vec::new();
+    for sb in repeated_bytes(&f, 2) {
+        if let Ok(sf) = p::decode(sb) {
+            if play_url.is_none() {
+                if let Some(u) = non_empty_http_url(opt_str(&sf, 3).ok().flatten()) {
+                    play_url = Some(u);
+                    duration_ms = opt_u32(&sf, 2).ok().flatten().unwrap_or(0);
+                }
+            }
+            if let Some(t) = opt_str(&sf, 4)
+                .ok()
+                .flatten()
+                .filter(|s| !s.trim().is_empty())
+            {
+                texts.push(t);
+            }
+        }
+    }
+    Ok(TingPlayInfo {
+        listen_id: listen_id.to_owned(),
+        play_url,
+        duration_ms,
+        tts_text: (!texts.is_empty()).then(|| texts.join("\n")),
+        ..Default::default()
+    })
 }
 
 /// Encode a `listengetlyric` (5950) request.
@@ -668,12 +777,16 @@ pub fn decode_ting_ok_response(raw: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Decode a `bizlistenaudioinit` (23050) response payload.
-pub fn decode_biz_listen_audio_init_response(raw: &[u8]) -> Result<BizListenArticleReply> {
-    let fields = check_ting_response(raw)?;
+fn find_first_audio_or_listen_id(
+    fields: &[p::Field],
+    skip_base_response: bool,
+) -> (Option<String>, Option<String>) {
     let mut audio_url = None;
     let mut listen_id = None;
-    for f in &fields {
+    for f in fields {
+        if skip_base_response && f.number == 1 {
+            continue;
+        }
         if let p::Value::Bytes(b) = &f.value {
             if let Ok(s) = std::str::from_utf8(b) {
                 let t = s.trim();
@@ -682,12 +795,35 @@ pub fn decode_biz_listen_audio_init_response(raw: &[u8]) -> Result<BizListenArti
                     && !t.contains("mp.weixin.qq.com/s")
                 {
                     audio_url = Some(t.to_owned());
-                } else if listen_id.is_none() && f.number == 2 && !t.is_empty() && t.is_ascii() {
+                } else if listen_id.is_none()
+                    && (f.number == 1 || f.number == 2)
+                    && !t.is_empty()
+                    && t.len() <= 128
+                    && t.bytes().all(|byte| byte.is_ascii_graphic())
+                {
                     listen_id = Some(t.to_owned());
+                }
+            }
+            if audio_url.is_none() || listen_id.is_none() {
+                if let Ok(sub) = p::decode(b) {
+                    let (a, l) = find_first_audio_or_listen_id(&sub, false);
+                    if audio_url.is_none() {
+                        audio_url = a;
+                    }
+                    if listen_id.is_none() {
+                        listen_id = l;
+                    }
                 }
             }
         }
     }
+    (audio_url, listen_id)
+}
+
+/// Decode a `bizlistenaudioinit` (23050) response payload, traversing nested sub-messages.
+pub fn decode_biz_listen_audio_init_response(raw: &[u8]) -> Result<BizListenArticleReply> {
+    let fields = check_ting_response(raw)?;
+    let (audio_url, listen_id) = find_first_audio_or_listen_id(&fields, true);
     Ok(BizListenArticleReply {
         listen_id,
         audio_url,
