@@ -166,12 +166,11 @@ impl Host {
     }
 }
 impl TestCallIo for Host {
-    fn park_incoming_sync(&self) -> bool {
-        if matches!(self.case, Case::ParkIncomingSync) {
-            self.gate.entered.notify_one();
-            return true;
-        }
-        false
+    fn parks_incoming_sync(&self) -> bool {
+        matches!(self.case, Case::ParkIncomingSync)
+    }
+    fn incoming_sync_parked(&self) {
+        self.gate.entered.notify_one();
     }
 
     fn call(
