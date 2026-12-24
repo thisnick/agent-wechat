@@ -8,6 +8,7 @@ use wechat_protocol::{calls::app_frame::TaskFrame, AuthSnapshot, DeviceProfile};
 
 mod active_hangup;
 use active_hangup::check_exit;
+mod av_before_roster;
 mod media_loopback;
 mod notifications;
 mod replies;
@@ -89,6 +90,8 @@ struct Host {
     exits: Mutex<Vec<[u64; 3]>>, // member, reason and talk_fail of each Exit
     join_av_statuses: Mutex<Vec<u64>>,
     switch_av_statuses: Mutex<Vec<u64>>,
+    live_sync_replies: Mutex<std::collections::VecDeque<Vec<u8>>>,
+    live_sync_seen: Notify,
 }
 impl Host {
     fn with_video_mode(case: Case, ready_media: Option<ReadyMedia>, video_mode: bool) -> Arc<Self> {
@@ -105,6 +108,8 @@ impl Host {
             exits: Mutex::new(vec![]),
             join_av_statuses: Mutex::new(vec![]),
             switch_av_statuses: Mutex::new(vec![]),
+            live_sync_replies: Mutex::new(std::collections::VecDeque::new()),
+            live_sync_seen: Notify::new(),
             gate: Gate::default(),
             post_join_gate: Gate::default(),
         })
@@ -268,10 +273,17 @@ impl TestCallIo for Host {
                 },
                 self.ready_media.filter(|m| m.ack_preconnect),
             )),
-            CallHostRoute::LiveSync => match self.peer_end.swap(0, Ordering::AcqRel) {
-                0 => Ok(host_reply(&p::bytes(2, b"cursor"))),
-                status => peer_left_reply(status),
-            },
+            CallHostRoute::LiveSync => {
+                self.live_sync_seen.notify_waiters();
+                if let Some(reply) = self.live_sync_replies.lock().unwrap().pop_front() {
+                    Ok(reply)
+                } else {
+                    match self.peer_end.swap(0, Ordering::AcqRel) {
+                        0 => Ok(host_reply(&p::bytes(2, b"cursor"))),
+                        status => peer_left_reply(status),
+                    }
+                }
+            }
             CallHostRoute::Transfer => match command {
                 Some(3361) => Ok(join_reply_with_media(
                     3,
