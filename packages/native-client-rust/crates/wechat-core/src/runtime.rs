@@ -2220,14 +2220,6 @@ impl Core {
         }
         Ok(done)
     }
-    pub fn recover_projection(&self, account: &str) -> Result<Value> {
-        self.finish_projection_recovery(
-            account,
-            contact_sync::ContactCheckpointGuard::Offline,
-            None,
-        )
-    }
-
     /// Serialize online recovery with sync and allow queued reads between chunks.
     pub async fn recover_projection_online(self: &Arc<Self>, account: &str) -> Result<Value> {
         let replay = self.lock_sync_replay(account).await?;

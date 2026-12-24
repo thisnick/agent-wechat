@@ -398,4 +398,66 @@ fn an_empty_or_corrupt_pair_is_no_unfinished_rewrite() {
     assert!(!mmkv_rewrite_unfinished(&data, &empty));
     assert!(position(&(data.clone(), empty), AccountPosition::Messages).is_err());
     assert!(!mmkv_rewrite_unfinished(&data, &metadata[..64]));
+    // The library's own last confirmed pair covers only the start of the
+    // records, so a damaged checksum doesn't make this look like a rewrite.
+    let mut damaged = metadata.clone();
+    damaged[0] ^= 1;
+    assert_eq!(
+        official_reader_loads(&(data.clone(), damaged.clone())),
+        Some(4)
+    );
+    assert!(!mmkv_rewrite_unfinished(&data, &damaged));
+    assert!(position(&(data, damaged), AccountPosition::Messages).is_err());
+}
+
+#[test]
+fn an_unfinished_rewrite_has_a_known_format_and_a_bounded_size() {
+    let old = (LOGIN.to_vec(), LOGIN_CRC.to_vec());
+    let staged = rewrite(&old, AccountPosition::Messages, b"next").unwrap();
+    let data = staged.data().to_vec();
+    let metadata = prepared(&old, &staged);
+    assert!(mmkv_rewrite_unfinished(&data, &metadata));
+    for (at, name) in [(4, "version"), (104, "flags")] {
+        let mut other = metadata.clone();
+        other[at] += 1;
+        assert!(!mmkv_rewrite_unfinished(&data, &other), "{name}");
+    }
+    let mut large = data.clone();
+    large.resize(4 * 1024 * 1024 + 4, 0);
+    assert!(mmkv_rewrite_unfinished(&large, &metadata));
+    large.push(0);
+    assert!(!mmkv_rewrite_unfinished(&large, &metadata));
+    let mut longer = data;
+    *longer.last_mut().unwrap() = 1;
+    assert!(!mmkv_rewrite_unfinished(&longer, &metadata));
+}
+
+#[test]
+fn a_position_that_only_an_append_has_room_for_is_appended() {
+    let messages = AccountPosition::Messages;
+    let value = pattern(1, 900 * 1024);
+    // One byte of holder, 24 bytes around the position and 11 around the rest.
+    let used = 1 + 24 + value.len();
+    for (total, fits) in [(4 * 1024 * 1024 - 4, true), (4 * 1024 * 1024 - 3, false)] {
+        let mut records = Vec::new();
+        let mut left = total - used;
+        for name in ["large-a", "large-b", "large-c", "large-d"] {
+            let length = left.min(1024 * 1024) - 11;
+            records.push((name, vec![7; length]));
+            left -= length + 11;
+        }
+        assert_eq!(left, 0);
+        let pair = appended(&records, 4 * 1024 * 1024, &[]);
+        assert_eq!(number(&pair.1, 28) as usize, total - 24 - value.len());
+        let needed = account_position_needs_rewrite(&pair.0, &pair.1, USER, messages, &value);
+        let staged = stage_account_position(&pair.0, &pair.1, USER, messages, &value);
+        if fits {
+            assert!(!needed.unwrap());
+            assert_eq!(position(&files(&staged.unwrap()), messages).unwrap(), value);
+            assert!(rewrite(&pair, messages, &value).is_err());
+        } else {
+            assert!(matches!(needed, Err(ProfileError::ResourceLimit)));
+            assert!(staged.is_err());
+        }
+    }
 }

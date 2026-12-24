@@ -528,8 +528,10 @@ pub fn publish_mmkv_append(
     publish_mmkv_append_guarded(path, staged, options, || true)
 }
 /// Recheck an external authorization fence, and that both files are still as the
-/// last step left them, before each independent data/metadata commit. If the fence closes between commits, the caller retains its sealed
-/// intent and the ordinary append replay rules accept the data-first state.
+/// last step left them, before each independent commit: data then metadata for
+/// an append, and one more metadata commit before those for a rewrite. If the
+/// fence closes between commits, the caller retains its sealed intent, and
+/// publishing the same staged pair again finishes it from any of those states.
 pub fn publish_mmkv_append_guarded(
     path: impl AsRef<std::path::Path>,
     staged: &StagedMmkv,

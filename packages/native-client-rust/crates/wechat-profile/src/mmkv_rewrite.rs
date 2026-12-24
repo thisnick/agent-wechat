@@ -13,11 +13,12 @@ const PAGE: usize = 4096;
 /// The reserved header at the start of the data file.
 const HEADER: usize = 4;
 const MAX_FILE: usize = 4 * 1024 * 1024;
-/// Offsets in the metadata: the ciphertext's CRC32, the full-rewrite sequence,
-/// the ciphertext's size, and the size and CRC32 last confirmed. Official
+/// Offsets in the metadata: the ciphertext's CRC32, the format version, the
+/// full-rewrite sequence, the ciphertext's size, and the size and CRC32 last confirmed. Official
 /// readers use the last confirmed pair when the first pair doesn't match the
 /// data file.
 const CRC: usize = 0;
+const VERSION: usize = 4;
 const SEQUENCE: usize = 8;
 const SIZE: usize = 28;
 const CONFIRMED_SIZE: usize = 32;
@@ -92,12 +93,22 @@ fn matches(data: &[u8], metadata: &[u8], size: usize, crc: usize) -> bool {
 }
 
 /// Whether a store is between a rewrite's new data file and its final metadata:
-/// the data file matches only the size and checksum last confirmed. Official
-/// readers use those then; earlier versions of this crate refuse the store.
+/// the data file matches only the size and checksum last confirmed, and holds
+/// nothing after them. Official readers use those then; earlier versions of
+/// this crate refuse the store.
+///
+/// A damaged store can match its last confirmed pair too, but has the records
+/// appended since after it. That one isn't an unfinished rewrite.
 pub fn mmkv_rewrite_unfinished(data: &[u8], metadata: &[u8]) -> bool {
-    (112..=PAGE).contains(&metadata.len())
+    (HEADER..=HEADER + MAX_FILE).contains(&data.len())
+        && (112..=PAGE).contains(&metadata.len())
+        && number(metadata, VERSION) == 4
+        && metadata[104..112].iter().all(|byte| *byte == 0)
         && !matches(data, metadata, SIZE, CRC)
         && matches(data, metadata, CONFIRMED_SIZE, CONFIRMED_CRC)
+        && data[HEADER + number(metadata, CONFIRMED_SIZE) as usize..]
+            .iter()
+            .all(|byte| *byte == 0)
 }
 
 /// Read a position from a store's two files, or an empty value if the store
@@ -223,8 +234,14 @@ pub fn account_position_needs_rewrite(
     if !live.changed {
         return Ok(false);
     }
-    let fresh = fresh_file_size(live.size, live.entries.len(), live.incoming)?;
-    Ok(HEADER + live.used + live.incoming > fresh)
+    let appended = HEADER + live.used + live.incoming;
+    match fresh_file_size(live.size, live.entries.len(), live.incoming) {
+        Ok(fresh) => Ok(appended > fresh),
+        // A rewritten store starts with a longer varint than a new one, so a
+        // few bytes below the limit only the append fits.
+        Err(ProfileError::ResourceLimit) if appended <= MAX_FILE => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// Stage an append of `value` to the position's store. See

@@ -479,28 +479,35 @@ fn the_shared_store_stays_readable_for_one_stream_while_the_other_rewrites_it() 
     );
 }
 
-#[test]
-fn recovery_without_a_connection_finishes_a_stopped_save_of_the_wecom_position() {
+/// Stop a rewrite of the store that holds `position` between its data file and
+/// its final metadata, after journaling it as a save does. Returns the store's
+/// path and the metadata still to be written.
+fn stop_rewrite(
+    core: &Core,
+    position: wechat_profile::AccountPosition,
+    stream: &str,
+    value: &[u8],
+) -> (std::path::PathBuf, Vec<u8>) {
     use super::super::contact_sync::Publication;
-    let (directory, core) = connected();
-    let (_, identity, path) = core.contact_store("one").unwrap();
-    let position = wechat_profile::AccountPosition::WeCom;
+    let (_, identity, _) = core.contact_store("one").unwrap();
+    let messages = position_file(core);
+    let path = messages.ancestors().nth(2).unwrap().join(position.store());
     let journal = Publication {
         username: identity.username.clone(),
         data: std::fs::read(&path).unwrap(),
         metadata: std::fs::read(path.with_extension("crc")).unwrap(),
-        cursor: b"wecom".to_vec(),
+        cursor: value.to_vec(),
         rewrite: true,
     };
     for (key, plain) in [
-        ("openim-received-cursor", b"wecom".to_vec()),
+        (format!("{stream}received-cursor"), value.to_vec()),
         (
-            "openim-cursor-publication",
+            format!("{stream}cursor-publication"),
             serde_json::to_vec(&journal).unwrap(),
         ),
     ] {
-        let sealed = core.vault.seal("one", key, &plain).unwrap();
-        core.store.put_runtime("one", key, &sealed).unwrap();
+        let sealed = core.vault.seal("one", &key, &plain).unwrap();
+        core.store.put_runtime("one", &key, &sealed).unwrap();
     }
     let staged = journal.save(position).stage(true).unwrap();
     let options = core.write_options("one", "synthetic").unwrap();
@@ -510,16 +517,85 @@ fn recovery_without_a_connection_finishes_a_stopped_save_of_the_wecom_position()
         left >= 0
     })
     .unwrap_err();
+    (path, staged.metadata().to_vec())
+}
+
+#[test]
+fn recovery_without_a_connection_finishes_a_stopped_save_of_the_wecom_position() {
+    let (directory, core) = connected();
+    let wecom = wechat_profile::AccountPosition::WeCom;
+    let (path, metadata) = stop_rewrite(&core, wecom, "openim-", b"wecom");
     drop(core);
     let store = Arc::new(Store::open_existing(&directory.path().join("data")).unwrap());
     let core = offline_core(store);
     core.recover_projection("one").unwrap();
-    assert_eq!(
-        std::fs::read(path.with_extension("crc")).unwrap(),
-        staged.metadata()
-    );
+    assert_eq!(std::fs::read(path.with_extension("crc")).unwrap(), metadata);
     let left = core.store.runtime("one", "openim-cursor-publication");
     assert!(left.unwrap().is_none());
+}
+
+#[test]
+fn a_rewrite_that_sign_out_stopped_is_finished_without_signing_in() {
+    use wechat_profile::AccountPosition;
+    let (directory, core) = connected();
+    receive_small(&core, 1);
+    core.publish_profile_checkpoint("one").unwrap();
+    let stopped = [
+        stop_rewrite(&core, AccountPosition::Messages, "", &small_position(2)),
+        stop_rewrite(
+            &core,
+            AccountPosition::Contacts,
+            "contact-",
+            &contact_position(2),
+        ),
+    ];
+    core.logout_local("one").unwrap();
+    drop(core);
+    let store = Arc::new(Store::open_existing(&directory.path().join("data")).unwrap());
+    let core = offline_core(store);
+    let recovered = core.recover_projection("one").unwrap();
+    assert_eq!(recovered["pendingBatches"], 0);
+    for (path, metadata) in &stopped {
+        let current = std::fs::read(path.with_extension("crc")).unwrap();
+        assert_eq!(&current, metadata, "{}", path.display());
+    }
+    assert_eq!(saved(&core), small_position(2));
+    // Nothing is left that recovery can do while signed out.
+    let error = core.recover_projection("one").unwrap_err();
+    assert!(codes::AUTH_REQUIRED.is(&error), "{error:#}");
+}
+
+#[test]
+fn a_stopped_rewrite_is_finished_while_a_later_batch_is_held() {
+    use super::super::sync_projection::encrypted_roundtrip::add;
+    let (_directory, core) = connected();
+    receive_small(&core, 1);
+    core.publish_profile_checkpoint("one").unwrap();
+    let messages = wechat_profile::AccountPosition::Messages;
+    let (path, metadata) = stop_rewrite(&core, messages, "", &small_position(2));
+    // A command that can't be applied: the location isn't a number.
+    let location = b"<msg><location x='NaN' y='1'/></msg>";
+    let batch = wechat_protocol::wire::SyncBatch {
+        code: 0,
+        flags: 0,
+        cursor: small_position(3),
+        continuation: false,
+        commands: vec![add(48, "peer", "synthetic_self", location, 47, 105)],
+    };
+    let plain = serde_json::to_vec(&batch).unwrap();
+    let payload = core.vault.seal("one", "apply:held", &plain).unwrap();
+    let cursor = core.vault.seal("one", "received-cursor", &batch.cursor);
+    core.store
+        .stage_sync("one", "held", &payload, &cursor.unwrap())
+        .unwrap();
+    let recovered = core.recover_projection("one").unwrap();
+    assert_eq!(recovered["pendingBatches"], 1, "{recovered}");
+    let current = std::fs::read(path.with_extension("crc")).unwrap();
+    assert_eq!(current, metadata);
+    // The files have the position from before the held batch, and the save is
+    // still pending.
+    assert_eq!(saved(&core), small_position(2));
+    assert!(core.store.pending_cursor_projection("one").unwrap());
 }
 
 #[test]
