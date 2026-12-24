@@ -103,7 +103,12 @@ fn a_list_keeps_chat_message_reminders() {
     let item = |kind: u8| {
         let mut item = head.to_vec();
         item.extend([0x20, kind]);
-        item.extend(message);
+        // What another kind has in this field is not a message.
+        item.extend(if kind == 1 {
+            &message[..]
+        } else {
+            b"\x2a\x02\xff\xff"
+        });
         item.extend(tail);
         item
     };

@@ -169,6 +169,7 @@ impl Core {
         let (input, id, saved) = self
             .reminder_request(
                 account,
+                false,
                 move |core, account, state| {
                     core.reminder_input(account, &message_id, remind_at, &state.own_username)
                 },
@@ -192,6 +193,7 @@ impl Core {
         let ((), mut pending, saved) = self
             .reminder_request(
                 account,
+                true,
                 |_, _, _| Ok(()),
                 |upstream, state, ()| upstream.message_reminders(state),
             )
@@ -219,6 +221,7 @@ impl Core {
         let (id, (), saved) = self
             .reminder_request(
                 account,
+                true,
                 move |_, _, _| Ok(id),
                 |upstream, state, id| upstream.remove_message_reminder(state, id),
             )
@@ -260,12 +263,14 @@ impl Core {
     }
 
     /// Prepare one request from the profile, then send it once with the account
-    /// lock released. An error after sending leaves its outcome unknown. The
-    /// last part of the result says whether the session the request was sent on
+    /// lock released. An error after sending leaves its outcome unknown;
+    /// `repeatable` says that sending the request again does no harm. The last
+    /// part of the result says whether the session the request was sent on
     /// was still the account's when WeChat answered.
     async fn reminder_request<I, T>(
         self: &Arc<Self>,
         account: &str,
+        repeatable: bool,
         prepare: impl FnOnce(&Core, &str, &AccountState) -> Result<I> + Send + 'static,
         send: impl FnOnce(&dyn crate::upstream::Upstream, &mut AccountState, &I) -> Result<T>
             + Send
@@ -285,28 +290,36 @@ impl Core {
             let guard = self.lock_account(account).await?;
             let (core, account) = (self.clone(), account.to_owned());
             blocking(move || {
+                let desired = core.store.runtime(&account, "desired")?;
+                if core.account_status(&account)?["authenticated"] != true {
+                    bail!(codes::AUTH_REQUIRED);
+                }
                 let mut state = core.session_state(&account, &fence)?;
                 let input = prepare(&core, &account, &state)?;
                 let expected = core
                     .store
                     .runtime(&account, "account-state")?
                     .context(codes::AUTH_REQUIRED)?;
-                let desired = core.store.runtime(&account, "desired")?;
                 let mut permit = crate::account_network::AccountNetworkPermit {
                     guard: Some(guard),
                     runtime: tokio::runtime::Handle::current(),
                 };
                 let reply = permit
                     .transfer(&core, &account, || {
-                        send(
-                            core.account_upstream(&account)?.as_ref(),
-                            &mut state,
-                            &input,
-                        )
+                        let upstream = core.account_upstream(&account).map_err(|error| {
+                            error.context(wechat_protocol::NativeRequestNotSubmitted)
+                        })?;
+                        send(upstream.as_ref(), &mut state, &input)
                     })
                     .map_err(|error| {
-                        core.interrupted_request_error(&account, &fence, refused(error))
-                    });
+                        core.interrupted_request_error(
+                            &account,
+                            &fence,
+                            desired.as_deref(),
+                            repeatable,
+                            refused(error),
+                        )
+                    })?;
                 let saved = core.save_network_state(
                     &account,
                     &state,
@@ -314,7 +327,7 @@ impl Core {
                     &fence,
                     desired.as_deref(),
                 );
-                Ok((input, reply?, saved))
+                Ok((input, reply, saved))
             })
             .await
         })

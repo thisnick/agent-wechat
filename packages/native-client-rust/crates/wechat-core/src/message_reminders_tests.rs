@@ -251,6 +251,11 @@ async fn a_missing_recalled_or_own_transfer_message_gets_no_reminder() {
     let notice = add(10002, "peer", "synthetic_self", notice.as_bytes(), 734, 110);
     core.apply_sync_command("one", &notice, "batch-734", "live")
         .unwrap();
+    // The recall is known, but the saved message still has its text.
+    let marked = receive(&core, 1, "peer", "Being taken back", 735);
+    core.store
+        .record_recall("one", "peer", "735", Some(&marked), None, None, "sync")
+        .unwrap();
     let missing = crate::message_id(&wechat_profile::SourceMessageId {
         local_id: "999".into(),
         ..crate::source_message_id(&received).unwrap()
@@ -259,6 +264,7 @@ async fn a_missing_recalled_or_own_transfer_message_gets_no_reminder() {
     for (id, code) in [
         (&own, codes::REMINDER_MESSAGE_UNSUPPORTED),
         (&recalled, codes::REMINDER_MESSAGE_UNSUPPORTED),
+        (&marked, codes::REMINDER_MESSAGE_UNSUPPORTED),
         (&missing, codes::MESSAGE_NOT_FOUND),
     ] {
         let error = core.add_message_reminder("one", &request(id)).await;
@@ -328,6 +334,49 @@ async fn a_sign_out_during_a_request_ends_it() {
     });
     let error = core.message_reminders("one").await.unwrap_err();
     assert!(codes::SERVICE_STOPPING.is_in(&error), "{error:#}");
+
+    // The account was disconnected, which keeps it signed in.
+    let (_dir, core, upstream) = fixture(false);
+    let disconnected = core.clone();
+    upstream.during(move || {
+        disconnected.disconnect("one")?;
+        Err(interrupted())
+    });
+    let error = core.message_reminders("one").await.unwrap_err();
+    assert!(codes::SESSION_SUPERSEDED.is_in(&error), "{error:#}");
+}
+
+/// A code that says "send it again" would set a second reminder if WeChat had
+/// already set this one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_reminder_with_an_unknown_outcome_is_not_called_repeatable() {
+    for sent in [true, false] {
+        let (_dir, core, upstream) = fixture(false);
+        let id = receive(&core, 1, "peer", "Hello", 751);
+        let disconnected = core.clone();
+        upstream.during(move || {
+            disconnected.disconnect("one")?;
+            let error = anyhow::anyhow!("synthetic connection reset");
+            Err(if sent {
+                error
+            } else {
+                error.context(wechat_protocol::NativeRequestNotSubmitted)
+            })
+        });
+        let error = core.add_message_reminder("one", &request(&id)).await;
+        let error = error.unwrap_err();
+        assert_eq!(codes::SESSION_SUPERSEDED.is_in(&error), !sent, "{error:#}");
+    }
+}
+
+/// A request that failed says nothing about the credentials, so they aren't saved again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_request_leaves_the_saved_session_alone() {
+    let (_dir, core, upstream) = fixture(false);
+    let before = core.store.runtime("one", "account-state").unwrap();
+    upstream.during(|| Err(anyhow::anyhow!("synthetic connection reset")));
+    core.message_reminders("one").await.unwrap_err();
+    assert_eq!(core.store.runtime("one", "account-state").unwrap(), before);
 }
 
 /// A long chat history is offered a reminder like a short one.
