@@ -2732,7 +2732,7 @@ privacyVersion?: string,
 privacyPending?: boolean,
 /**
  * True while the contact is being fetched from WeChat: after this account
- * changed the remark, or after an update the daemon couldn't read. Edits are
+ * changed the remark, the private description or the remark image, or after an update the daemon couldn't read. Edits are
  * still accepted meanwhile.
  */
 remarkPending?: boolean,
@@ -2771,6 +2771,15 @@ signature: string | null,
  * How the contact was added. Null when WeChat sent none.
  */
 source: ContactSource | null,
+/**
+ * This account's private description of the contact. Null when not set.
+ */
+description: string | null,
+/**
+ * Changes when the contact's private remark image does. Null when the
+ * contact has none. `GET /contacts/{id}/remark-image` returns the image.
+ */
+remarkImageRevision: string | null,
 /**
  * When the contact was added, in RFC 3339. Null when WeChat sent no time.
  */
@@ -2996,8 +3005,8 @@ hideTheirPosts: boolean, };
 export type NativeContactUpdate = {
 /**
  * Desired relationship settings; unrelated contact flags are preserved.
- * Send one of `privacy`, `remark`, `labelIds`, `starred` and `blocked` in
- * one request.
+ * Send one of `privacy`, `remark`, `description`, `labelIds`, `starred`
+ * and `blocked` in one request.
  */
 privacy?: NativeContactPrivacySettings,
 /**
@@ -3006,6 +3015,13 @@ privacy?: NativeContactPrivacySettings,
  * contact, the operation finishes when contact sync brings the remark.
  */
 remark?: string | null,
+/**
+ * New private description, which only this account sees: a string sets it,
+ * `null` clears it, and omitting it keeps the current one. Outer
+ * whitespace is removed, line breaks are kept, and the text can take 4,096
+ * bytes. Only for ordinary contacts.
+ */
+description?: string | null,
 /**
  * The contact's complete new set of labels, as IDs from
  * `GET /contact-labels`; `[]` removes all of them. The contact's `labels`

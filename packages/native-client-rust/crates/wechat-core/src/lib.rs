@@ -111,8 +111,9 @@ pub use own_profile::{
 };
 /// Prepared Moments cover thumbnail and full-resolution image pair.
 pub use wechat_media::PreparedMomentsCover;
-/// Maximum raw image upload size accepted for own avatar and Moments cover updates (10 MiB).
 pub use wechat_media::MAX_PROFILE_IMAGE_INPUT_BYTES;
+/// Maximum raw image upload size accepted for own avatar and Moments cover updates (10 MiB).
+pub use wechat_protocol::validate_contact_description;
 mod pats;
 pub use pats::PatSendRequest;
 mod payments;
@@ -132,7 +133,7 @@ pub use read_view::ReadTimings;
 mod contact_handle;
 mod long_link;
 mod readonly_summaries;
-pub use contact_handle::ContactAccount;
+pub use contact_handle::{ContactAccount, ContactRemarkImage};
 mod sticker_control;
 mod sticker_handle;
 mod sticker_metadata_cache;

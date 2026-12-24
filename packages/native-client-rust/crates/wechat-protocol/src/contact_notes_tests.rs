@@ -2,6 +2,7 @@
 //! reply bytes are written out by hand from the field layout, not produced by
 //! our encoder; all values are made up.
 use super::*;
+use crate::is_session_rejected;
 use crate::transport::{HttpResponse, TransportError, TransportFuture};
 use std::sync::Mutex;
 
@@ -11,7 +12,7 @@ fn state() -> AccountState {
         device: DeviceProfile {
             device_id: b"0123456789abcdef".to_vec(),
             device_type: "D".into(),
-            client_version: 1,
+            client_version: -227271398,
         },
         uin: 42,
         own_username: "self".into(),
@@ -28,9 +29,10 @@ fn state() -> AccountState {
     }
 }
 
-/// The request's field 1 for `state()`: `{1: "\0", 2: 42, 3: device ID, 4: 1,
-/// 5: "D", 6: 0}`.
-const BASE: &str = "0a1e 0a0100 102a 1a10 30313233343536373839616263646566 2001 2a0144 3000";
+/// The request's field 1 for `state()`: `{1: "\0", 2: 42, 3: device ID,
+/// 4: -227271398, 5: "D", 6: 0}`.
+const BASE: &str =
+    "0a27 0a0100 102a 1a10 30313233343536373839616263646566 209abad093ffffffffff01 2a0144 3000";
 
 fn bytes(text: &str) -> Vec<u8> {
     hex::decode(text.replace(char::is_whitespace, "")).unwrap()
@@ -58,7 +60,10 @@ fn a_description_is_command_54_with_the_username_and_the_whole_text() {
 #[test]
 fn descriptions_and_contacts_that_do_not_fit_are_refused() {
     for text in [" a", "a\n", "a\tb", "a\r\nb", "a\0"] {
-        assert!(contact_description_request("peer", text).is_err(), "{text:?}");
+        assert!(
+            contact_description_request("peer", text).is_err(),
+            "{text:?}"
+        );
     }
     let longest = "x".repeat(MAX_CONTACT_DESCRIPTION_BYTES);
     assert!(contact_description_request("peer", &longest).is_ok());
@@ -151,14 +156,12 @@ impl HttpTransport for Hosts {
         self.seen.lock().unwrap().push(request.url.to_string());
         let host = request.url.host_str().unwrap().to_owned();
         let reply = if self.mismatched.contains(&host.as_str()) {
-            Err(
-                anyhow::Error::from(TransportError::Disconnected).context(
-                    CertificateNameMismatch {
-                        host,
-                        presented: vec!["*.example.com".into()],
-                    },
-                ),
-            )
+            Err(anyhow::Error::from(TransportError::Disconnected).context(
+                CertificateNameMismatch {
+                    host,
+                    presented: vec!["*.example.com".into()],
+                },
+            ))
         } else {
             Ok(HttpResponse {
                 status: self.status,

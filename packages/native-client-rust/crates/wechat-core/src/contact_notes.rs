@@ -163,8 +163,7 @@ impl Core {
                 // Checks that this is a saved ordinary contact.
                 core.current_contact_privacy(&account, &username, None)?;
                 core.authorized_contact_admission(&account)?;
-                let sent =
-                    core.send_remark_image(&account, &username, &fence, change, &mut permit);
+                let sent = core.send_remark_image(&account, &username, &fence, change, &mut permit);
                 // Whatever came of it, WeChat's copy may have changed: a reply
                 // can be lost after WeChat took the last piece.
                 core.session_state(&account, &fence)?;

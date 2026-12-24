@@ -28,6 +28,7 @@ mod wecom_fold;
 pub use mutation::ContactMutation;
 pub use mutation::ContactUpdate;
 use mutation::{Attempt, Receipts};
+pub use notes::ContactRemarkImage;
 pub(crate) use wecom::is_wecom;
 pub(super) use wecom_edits::wecom_chat_setting;
 pub(crate) use wecom_edits::ContactFlag;

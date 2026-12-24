@@ -136,7 +136,7 @@ impl ContactMutation {
 }
 
 /// Supported updates to an existing contact, checked against its canonical version.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ContactUpdate {
     /// Complete desired relationship privacy selections, when changing privacy.
@@ -397,13 +397,11 @@ impl Core {
                     codes::STALE_CONTACT_REQUEST
                 );
                 if matches!(action, ContactMutation::AcceptRequest { .. }) {
-                    if matches!(
-                        action,
-                        ContactMutation::AcceptRequest {
-                            privacy: Some(_),
-                            ..
-                        }
-                    ) {
+                    let privacy = match action {
+                        ContactMutation::AcceptRequest { privacy, .. } => *privacy,
+                        _ => None,
+                    };
+                    if privacy.is_some() {
                         self.ensure_no_pending_contact_privacy(account, &row.username)?;
                         self.ensure_no_active_contact_privacy(account, &row.username, None)?;
                     }
@@ -415,10 +413,6 @@ impl Core {
                         username: row.username,
                         ticket: row.ticket,
                         scene: row.scene,
-                    };
-                    let privacy = match action {
-                        ContactMutation::AcceptRequest { privacy, .. } => *privacy,
-                        _ => None,
                     };
                     let rpc = if super::wecom::is_wecom(&t.username) {
                         super::wecom::wecom_accept_rpc(&t, privacy.as_ref())?

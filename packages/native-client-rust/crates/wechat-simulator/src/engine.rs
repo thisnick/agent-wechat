@@ -90,6 +90,9 @@ impl Engine {
         CREATE TABLE IF NOT EXISTS group_faults(account TEXT PRIMARY KEY, fault TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS saved_login_faults(account TEXT PRIMARY KEY, code INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS contact_settings(account TEXT NOT NULL, username TEXT NOT NULL, remark TEXT NOT NULL DEFAULT '', privacy INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account,username));
+        CREATE TABLE IF NOT EXISTS contact_notes(
+            account TEXT NOT NULL, username TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+            image BLOB, upload_id TEXT, upload BLOB, PRIMARY KEY(account,username));
         CREATE TABLE IF NOT EXISTS contact_labels(account TEXT NOT NULL, id INTEGER NOT NULL, name TEXT NOT NULL, PRIMARY KEY(account,id));
         CREATE TABLE IF NOT EXISTS contact_label_sets(account TEXT NOT NULL, username TEXT NOT NULL, ids TEXT NOT NULL, PRIMARY KEY(account,username));
         CREATE TABLE IF NOT EXISTS metadata_faults(account TEXT NOT NULL, kind TEXT NOT NULL, remaining INTEGER NOT NULL, PRIMARY KEY(account,kind));
@@ -348,6 +351,11 @@ impl Engine {
                     &session.account,
                     &username,
                 )?)?)
+            }
+            Request::ContactRemarkImage { session, username } => {
+                check_session(&db, &session)?;
+                let image = contacts::notes::image(&db, &session.account, &username)?;
+                Ok(serde_json::to_value(image)?)
             }
             Request::Avatar { session, username } => {
                 check_session(&db, &session)?;

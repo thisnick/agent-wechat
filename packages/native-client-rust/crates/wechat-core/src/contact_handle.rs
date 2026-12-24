@@ -3,6 +3,7 @@
 //! refreshes and avatars. Most methods call the one `Core` operation that does
 //! the work, which keeps its own account guard and thread; `update` builds its
 //! mutation here and `mutation_by_key` reads the store directly.
+pub use crate::runtime::contact_requests::ContactRemarkImage;
 use crate::runtime::contact_requests::{ContactFlag, ContactMutation};
 use crate::*;
 use anyhow::{bail, ensure, Context, Result};

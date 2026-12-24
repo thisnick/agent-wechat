@@ -44,7 +44,7 @@ pub struct NativeContact {
     #[ts(optional)]
     pub privacy_pending: Option<bool>,
     /// True while the contact is being fetched from WeChat: after this account
-    /// changed the remark, or after an update the daemon couldn't read. Edits are
+    /// changed the remark, the private description or the remark image, or after an update the daemon couldn't read. Edits are
     /// still accepted meanwhile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -80,6 +80,13 @@ pub struct NativeContact {
     /// How the contact was added. Null when WeChat sent none.
     #[serde(default)]
     pub source: Option<wechat_core::ContactSource>,
+    /// This account's private description of the contact. Null when not set.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Changes when the contact's private remark image does. Null when the
+    /// contact has none. `GET /contacts/{id}/remark-image` returns the image.
+    #[serde(default)]
+    pub remark_image_revision: Option<String>,
     /// When the contact was added, in RFC 3339. Null when WeChat sent no time.
     #[serde(default)]
     pub added_at: Option<String>,

@@ -66,8 +66,8 @@ pub struct NativeContactPrivacySettings {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NativeContactUpdate {
     /// Desired relationship settings; unrelated contact flags are preserved.
-    /// Send one of `privacy`, `remark`, `labelIds`, `starred` and `blocked` in
-    /// one request.
+    /// Send one of `privacy`, `remark`, `description`, `labelIds`, `starred`
+    /// and `blocked` in one request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub privacy: Option<NativeContactPrivacySettings>,
@@ -82,6 +82,18 @@ pub struct NativeContactUpdate {
     #[ts(optional, type = "string | null")]
     #[schemars(with = "Option<String>")]
     pub remark: Option<Option<String>>,
+    /// New private description, which only this account sees: a string sets it,
+    /// `null` clears it, and omitting it keeps the current one. Outer
+    /// whitespace is removed, line breaks are kept, and the text can take 4,096
+    /// bytes. Only for ordinary contacts.
+    #[serde(
+        default,
+        deserialize_with = "present_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional, type = "string | null")]
+    #[schemars(with = "Option<String>")]
+    pub description: Option<Option<String>>,
     /// The contact's complete new set of labels, as IDs from
     /// `GET /contact-labels`; `[]` removes all of them. The contact's `labels`
     /// change when WeChat sends the contact back through contact sync. WeCom
