@@ -1229,7 +1229,7 @@ mod tests {
         let (_temporary, store, core, id) = fixture();
         let op = admit(&core, &id, "first");
         let done = core
-            .execute_recall("one", &op.id, |_, _| {
+            .execute_recall("one", &op.id, NOW, |_, _| {
                 core.logout_local("one")?;
                 accepted()
             })
