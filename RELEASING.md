@@ -120,7 +120,7 @@ For each release affecting the public libraries:
   portable WASM compilation and doc tests. Verify that its archive contains the
   MIT license and all Opus notices. It must not acquire device/Core dependencies
   or require PulseAudio for startup. Publishing the crate does not claim the
-  unfinished account-bound facade or remove the native worker's 20-minute limit.
+  unfinished account-bound facade or remove the native worker's call duration limit.
 
 ### One-time crates.io setup
 

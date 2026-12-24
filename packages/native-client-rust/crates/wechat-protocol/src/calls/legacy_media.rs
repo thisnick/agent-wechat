@@ -114,6 +114,7 @@ pub struct LegacyRelayCipher {
     envelope: LegacyEnvelopeKind,
     next_sn: u16,
     next_seq_by_type: [u32; 256],
+    allow_sequence_wrap: bool,
 }
 
 impl LegacyRelayCipher {
@@ -148,7 +149,18 @@ impl LegacyRelayCipher {
             envelope,
             next_sn: 1,
             next_seq_by_type: [1; 256],
+            allow_sequence_wrap: false,
         })
+    }
+
+    /// Allow outbound `0x97`/`0x75` per-type sequence counters to wrap modulo
+    /// 65,536 instead of failing closed at `u16::MAX`.
+    ///
+    /// Defaults to `false`. Enabling this trades per-call nonce uniqueness past
+    /// 65,536 packets per `data_type` for continuity in calls longer than
+    /// ~20 minutes without an in-call rekey mechanism.
+    pub fn set_allow_sequence_wrap(&mut self, enabled: bool) {
+        self.allow_sequence_wrap = enabled;
     }
 
     /// Seal one legacy plaintext payload with `data_type` into a UDP datagram.
@@ -167,12 +179,19 @@ impl LegacyRelayCipher {
                     .as_ref()
                     .ok_or_else(|| anyhow::anyhow!("Missing ChaCha20 key"))?;
                 let seq = self.next_seq_by_type[usize::from(data_type)];
-                ensure!(
-                    seq <= u32::from(u16::MAX),
-                    "Legacy media sequence exhausted; verified rekey required"
-                );
-                self.next_seq_by_type[usize::from(data_type)] = seq + 1;
-                let seq16 = seq as u16;
+                let seq16 = if self.allow_sequence_wrap {
+                    let current = seq as u16;
+                    self.next_seq_by_type[usize::from(data_type)] =
+                        u32::from(current.wrapping_add(1));
+                    current
+                } else {
+                    ensure!(
+                        seq <= u32::from(u16::MAX),
+                        "Legacy media sequence exhausted; verified rekey required"
+                    );
+                    self.next_seq_by_type[usize::from(data_type)] = seq + 1;
+                    seq as u16
+                };
                 let nonce = tx_nonce(*self.nonce_base, data_type, seq16);
                 let cipher = seal_original(key, nonce, plaintext)?;
                 let mut out = match self.envelope {
@@ -803,6 +822,24 @@ mod tests {
             tx.next_seq_by_type[usize::from(LEGACY_DATA_TYPE_AUDIO)] = u32::from(u16::MAX);
             assert!(tx.seal(LEGACY_DATA_TYPE_AUDIO, &[1, 2, 3]).is_ok());
             assert!(tx.seal(LEGACY_DATA_TYPE_AUDIO, &[1, 2, 3]).is_err());
+
+            // Opt-in wrap continues 65535 -> 0 -> 1 across multiple wrap cycles
+            // while remaining decodable by the stateless receiver.
+            let mut wrapping =
+                LegacyRelayCipher::new(Some(key), room_key, room_id, 0, 1, envelope).unwrap();
+            let rx = LegacyRelayCipher::new(Some(key), room_key, room_id, 1, 1, envelope).unwrap();
+            wrapping.set_allow_sequence_wrap(true);
+            for cycle in 0..3u8 {
+                wrapping.next_seq_by_type[usize::from(LEGACY_DATA_TYPE_AUDIO)] =
+                    u32::from(u16::MAX - 1);
+                for expected_seq in [65534u16, 65535, 0, 1, 2] {
+                    let payload = [1, cycle, expected_seq as u8];
+                    let pkt = wrapping.seal(LEGACY_DATA_TYPE_AUDIO, &payload).unwrap();
+                    let opened = rx.open(&pkt).unwrap().expect("peer wrapped legacy packet");
+                    assert_eq!(opened.seq, expected_seq);
+                    assert_eq!(opened.payload(), &payload);
+                }
+            }
         }
 
         // Literal wire packets generated externally in Python 3 using stdlib
@@ -887,3 +924,7 @@ mod tests {
         assert_eq!(od7.payload(), PLAIN);
     }
 }
+
+#[cfg(test)]
+#[path = "legacy_media_wrap_tests.rs"]
+mod wrap_tests;
