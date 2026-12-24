@@ -566,11 +566,13 @@ async fn local_logout(
     // Shorter than the clients' request limits, of which the SDK's 30 s is the
     // shortest.
     let wait = std::time::Duration::from_secs(20);
-    app.core.logout_local_and_wait(&a, wait).await?;
+    let finished = app.core.logout_local_and_wait(&a, wait).await?;
     app.media_tickets.clear_account(&a);
-    Ok(Json(
-        json!({"state":"logged_out","serverRevocation":"not_requested"}),
-    ))
+    let mut reply = json!({"state":"logged_out","serverRevocation":"not_requested"});
+    if !finished {
+        reply["workStillRunning"] = json!(true);
+    }
+    Ok(Json(reply))
 }
 async fn sync(
     State(app): State<App>,

@@ -550,7 +550,7 @@ impl Core {
 
     /// Applying a reply takes the account lock once per step, so a sign-out can
     /// come between two of them. What is left then stays staged.
-    fn refuse_signed_out(&self, account: &str) -> Result<()> {
+    pub(crate) fn refuse_signed_out(&self, account: &str) -> Result<()> {
         if self.store.runtime(account, "logged-out")?.is_some() {
             anyhow::bail!(codes::AUTH_REQUIRED);
         }
@@ -609,6 +609,7 @@ impl Core {
         let account_owned = account.to_owned();
         tokio::task::spawn_blocking(move || -> Result<()> {
             let _guard = guard;
+            core.refuse_signed_out(&account_owned)?;
             core.announce_remote_moment_published(&account_owned, posts)
         })
         .await

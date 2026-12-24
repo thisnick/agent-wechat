@@ -23,11 +23,18 @@ async fn a_local_sign_out_answers_after_a_running_profile_save() {
         .unwrap();
     let mut answer = tokio::spawn(app.oneshot(request));
     // The sign-out takes effect at once, but the answer has to wait.
-    while core.store.runtime("one", "logged-out").unwrap().is_none() {
+    while !answer.is_finished() && core.store.runtime("one", "logged-out").unwrap().is_none() {
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
     let early = tokio::time::timeout(Duration::from_millis(300), &mut answer).await;
     assert!(early.is_err(), "signed out while a save was running");
     drop(saving);
-    assert_eq!(answer.await.unwrap().unwrap().status(), 200);
+    let answer = answer.await.unwrap().unwrap();
+    assert_eq!(answer.status(), 200);
+    let body = axum::body::to_bytes(answer.into_body(), 4096)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["state"], "logged_out");
+    assert!(body.get("workStillRunning").is_none(), "{body}");
 }

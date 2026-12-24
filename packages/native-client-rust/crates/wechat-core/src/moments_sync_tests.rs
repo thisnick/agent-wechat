@@ -333,9 +333,36 @@ async fn a_reply_staged_before_a_crash_is_applied_after_it_and_holds_the_checkpo
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_staged_reply_is_not_written_to_the_profile_after_a_sign_out() {
     let (_temporary, core) = fixture(Arc::new(MomentsLab::default()));
-    let write = MomentSyncWrite::DeletePost { tid: BIG + 1 };
+    let friend = post(BIG + 1, "friend");
+    let own = post(BIG + 2, OWN);
+    // One reply for each kind of step: the red-dot row, a deleted post, and a
+    // published post, which is only announced.
+    let steps = [
+        item(SYNC_CMD_OBJECT, object_bytes(&friend)),
+        item(
+            SYNC_CMD_ACTION_GROUP,
+            group(BIG + 3, 11, "delete", 0, 0, 1_790_000_000),
+        ),
+        item(SYNC_CMD_OBJECT, object_bytes(&own)),
+    ];
+    for command in steps {
+        let reply = SyncReply {
+            commands: vec![command],
+            ..Default::default()
+        };
+        core.stage_moments_reply("one", &reply).unwrap();
+        core.logout_local("one").unwrap();
+        let error = core.apply_staged_moments("one").await.unwrap_err();
+        assert!(codes::AUTH_REQUIRED.is(&error), "{error:#}");
+        assert_eq!(core.store.pending_moments_sync("one").unwrap().len(), 1);
+        // It is applied after the next sign-in.
+        core.store.clear_runtime("one", "logged-out").unwrap();
+        core.apply_staged_moments("one").await.unwrap();
+        assert!(core.store.pending_moments_sync("one").unwrap().is_empty());
+    }
     core.logout_local("one").unwrap();
-    let error = core.write_moments("one", vec![write]).await.unwrap_err();
+    let notice = MomentSyncWrite::DeletePost { tid: BIG + 1 };
+    let error = core.write_moments("one", vec![notice]).await.unwrap_err();
     assert!(codes::AUTH_REQUIRED.is(&error), "{error:#}");
 }
 

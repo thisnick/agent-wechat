@@ -1,5 +1,5 @@
 use super::*;
-use std::future::Future;
+use std::{future::Future, task::Poll};
 use wechat_error::codes;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -313,24 +313,31 @@ impl Core {
 
     /// Sign the account out on this daemon only, then wait up to `wait` for
     /// work that began before it: that can still be saving to the profile. The
-    /// sign-out has taken effect when this returns `Ok`, also after a wait that
-    /// was too short; a request already sent to WeChat can hold that work up.
+    /// sign-out has taken effect when this returns `Ok`. `Ok(false)` means that
+    /// the wait was too short and such work can still be running; a request
+    /// already sent to WeChat can hold it up.
     pub async fn logout_local_and_wait(
         self: &Arc<Self>,
         account: &str,
         wait: Duration,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let core = self.clone();
         let account = account.to_owned();
-        let gate = crate::blocking(move || {
-            // Looked up first: once signed out, the account can be removed.
-            let gate = core.gate(&account)?;
-            core.logout_local(&account)?;
-            Ok(gate)
+        // Looked up first: once signed out, the account can be removed.
+        let gate = crate::blocking({
+            let (core, account) = (core.clone(), account.clone());
+            move || core.gate(&account)
         })
         .await?;
-        let _ = tokio::time::timeout(wait, gate.lock()).await;
-        Ok(())
+        // Join the lock's queue before signing out, so that a sign-in that
+        // follows the sign-out can't take the lock ahead of this wait.
+        let mut lock = std::pin::pin!(gate.lock());
+        let taken = std::future::poll_fn(|cx| Poll::Ready(lock.as_mut().poll(cx))).await;
+        crate::blocking(move || core.logout_local(&account)).await?;
+        Ok(match taken {
+            Poll::Ready(_unlocks_here) => true,
+            Poll::Pending => tokio::time::timeout(wait, lock).await.is_ok(),
+        })
     }
 
     async fn logout_rejected_session(
