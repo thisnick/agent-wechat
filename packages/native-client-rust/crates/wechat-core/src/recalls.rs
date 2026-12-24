@@ -932,6 +932,9 @@ impl Core {
                 object.remove("location");
                 object.remove("summary");
                 object.remove("chatHistory");
+                for field in crate::runtime::message_results::RESULT_FIELDS {
+                    object.remove(field);
+                }
             }
             value["appMessageType"] = Value::Null;
             value["mentions"] =

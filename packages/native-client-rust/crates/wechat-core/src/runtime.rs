@@ -48,7 +48,8 @@ mod incoming_groups;
 #[path = "logout.rs"]
 mod logout;
 #[path = "message_results.rs"]
-mod message_results;
+pub(crate) mod message_results;
+pub use message_results::{MessageResultProvider, MessageTranscript, TranscriptStatus};
 #[path = "metadata.rs"]
 pub(crate) mod metadata;
 #[path = "openim_contacts.rs"]
@@ -63,7 +64,6 @@ mod outgoing_recall;
 mod transfer_actions;
 #[path = "voice_transcripts.rs"]
 mod voice_transcripts;
-pub use voice_transcripts::VoiceTranscript;
 pub use wechat_protocol::GroupMutation;
 #[path = "sync_projection.rs"]
 mod sync_projection;

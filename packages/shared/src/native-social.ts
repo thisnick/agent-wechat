@@ -1,5 +1,6 @@
 import type {
   MessageArticle,
+  MessageTranscript,
   Moment,
   MomentCommentBody,
   MomentCommentOperation,
@@ -22,7 +23,6 @@ import type {
   RedPacketOpenResult,
   RedPacketQuery,
   RedPacketView,
-  VoiceTranscript,
 } from "./native.generated.js";
 import { NATIVE_MAX_SOURCE_BYTES } from "./native.generated.ts";
 import type { NativeBinaryContent } from "./native-images.ts";
@@ -213,15 +213,16 @@ export class NativeSocialMethods extends NativeImageMethods {
   }
   /**
    * Turn a voice note into text with WeChat's own transcription. The daemon downloads the note if
-   * needed and sends its audio to WeChat; the text is returned and not stored, so a second call
-   * transcribes it again. Another kind of message fails with `voice_message_required`, a refusal
+   * needed, sends its audio to WeChat and saves the text with the message; a text that is already
+   * saved is returned without asking WeChat. `provider` says who made it: accept values you don't
+   * know. The `status` is `failed`, with an empty text, when no speech was heard. Another kind of message fails with `voice_message_required`, a refusal
    * with `voice_transcription_failed`, and no text within a minute with
    * `voice_transcription_timeout`.
    */
-  async transcribeMessage(accountId: string, messageId: string, signal?: AbortSignal): Promise<VoiceTranscript> {
-    const path = `v1/accounts/${id(accountId)}/messages/${id(messageId)}/transcribe`;
+  async transcribeMessage(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageTranscript> {
+    const path = `v1/accounts/${id(accountId)}/messages/${id(messageId)}/transcript`;
     const response = await this.response(path, { method: "POST", signal }, false, Math.max(this.timeoutMs, TRANSCRIBE_TIMEOUT_MS));
-    return JSON.parse(new TextDecoder().decode(await this.readBounded(response, 1024 * 1024))) as VoiceTranscript;
+    return JSON.parse(new TextDecoder().decode(await this.readBounded(response, 1024 * 1024))) as MessageTranscript;
   }
   /**
    * Inspect an ordinary red packet's cover status (`receivewxhb`) or receipt details (`qrydetailwxhb`)

@@ -192,6 +192,7 @@ type During = Box<dyn FnOnce() -> Result<()> + Send>;
 struct VoiceUpstream {
     note: Vec<u8>,
     refuse: bool,
+    text: Mutex<&'static str>,
     seen: Mutex<Vec<VoiceTransInput>>,
     uploaded: Mutex<Vec<u8>>,
     downloads: std::sync::atomic::AtomicUsize,
@@ -265,7 +266,7 @@ impl crate::upstream::Upstream for Arc<VoiceUpstream> {
         assert_eq!(voice_id, self.seen.lock().unwrap()[0].voice_id);
         let step = self.during.lock().unwrap().take();
         step.map_or(Ok(()), |step| step())?;
-        Ok(result("hello there", true))
+        Ok(result(*self.text.lock().unwrap(), true))
     }
 }
 
@@ -281,6 +282,7 @@ fn account(note: Vec<u8>, refuse: bool) -> (tempfile::TempDir, Arc<Core>, Arc<Vo
     let upstream = Arc::new(VoiceUpstream {
         note,
         refuse,
+        text: Mutex::new("hello there"),
         seen: Mutex::default(),
         uploaded: Mutex::default(),
         downloads: Default::default(),
@@ -316,8 +318,9 @@ async fn a_note_is_downloaded_once_and_its_audio_sent_unchanged() {
     let transcript = core.transcribe_voice("one", &id).await.unwrap();
     assert_eq!(
         transcript,
-        VoiceTranscript {
-            message_id: id.clone(),
+        MessageTranscript {
+            provider: MessageResultProvider::Wechat,
+            status: TranscriptStatus::Done,
             text: "hello there".into()
         }
     );
@@ -336,6 +339,10 @@ async fn a_note_is_downloaded_once_and_its_audio_sent_unchanged() {
     assert_eq!(
         saved(&core, &id),
         Some(SavedTranscript::Done("hello there".into()))
+    );
+    assert_eq!(
+        core.message("one", &id).unwrap()["transcript"],
+        json!({"provider": "wechat", "status": "done", "text": "hello there"})
     );
     core.logout_local("one").unwrap();
     let again = core.transcribe_voice("one", &id).await.unwrap();
@@ -359,12 +366,29 @@ async fn a_failed_attempt_is_saved_and_can_be_repeated() {
     let error = core.transcribe_voice("one", &id).await.unwrap_err();
     assert!(codes::VOICE_TRANSCRIPTION_FAILED.is_in(&error), "{error:#}");
     assert_eq!(saved(&core, &id), Some(SavedTranscript::Failed));
+    assert_eq!(
+        core.message("one", &id).unwrap()["transcript"],
+        json!({"provider": "wechat", "status": "failed", "text": ""})
+    );
     let transcript = core.transcribe_voice("one", &id).await.unwrap();
     assert_eq!(transcript.text, "hello there");
     assert_eq!(
         saved(&core, &id),
         Some(SavedTranscript::Done("hello there".into()))
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_note_without_speech_is_an_answer() {
+    let (_dir, core, upstream, id) = fixture("peer", false);
+    *upstream.text.lock().unwrap() = "";
+    for asked in 1..3 {
+        let transcript = core.transcribe_voice("one", &id).await.unwrap();
+        assert_eq!(transcript.status, TranscriptStatus::Failed);
+        assert_eq!(transcript.text, "");
+        assert_eq!(saved(&core, &id), Some(SavedTranscript::Failed));
+        assert_eq!(upstream.seen.lock().unwrap().len(), asked);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

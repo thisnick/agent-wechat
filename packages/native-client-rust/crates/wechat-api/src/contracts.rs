@@ -83,6 +83,11 @@ pub struct NativeMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub chat_history: Option<wechat_core::ChatHistory>,
+    /// The text of a voice note, once it was turned into text in WeChat or with
+    /// `POST /v1/accounts/{account}/messages/{id}/transcript`. Omitted for other messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub transcript: Option<wechat_core::MessageTranscript>,
     /// Recall details. Present only when the message was recalled, in which case `body` is
     /// `[Message recalled]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1055,7 +1060,8 @@ pub fn typescript() -> String {
         wechat_core::RedPacketDetail::decl(),
         wechat_core::RedPacketView::decl(),
         wechat_core::RedPacketOpenResult::decl(),
-        wechat_core::VoiceTranscript::decl(),
+        wechat_core::TranscriptStatus::decl(),
+        wechat_core::MessageTranscript::decl(),
         NativeTransferQuery::decl(),
         NativeTransfer::decl(),
         NativeTransferPage::decl(),

@@ -238,7 +238,7 @@ fn message_row(message: &Value) -> [String; 4] {
     };
     let label = match kind {
         Some(3) => "[Photo]",
-        Some(34) => "[Voice message]",
+        Some(34) => &transcript_label(message),
         Some(43 | 62) => "[Video]",
         Some(47) => "[Sticker]",
         Some(wechat_core::app_subtypes::MESSAGE_TYPE) => app_message_label(message),
@@ -271,6 +271,27 @@ fn message_row(message: &Value) -> [String; 4] {
         one_line(timestamp.as_deref().unwrap_or("—")),
         id,
     ]
+}
+
+/// The name of the service that made a transcript, for people to read.
+pub(crate) fn provider_name(provider: &Value) -> String {
+    match provider.as_str() {
+        Some("wechat") => "WeChat".into(),
+        Some(other) => one_line(other),
+        None => "Unknown provider".into(),
+    }
+}
+
+/// A voice note's label, with its transcript and who made it when it has one.
+fn transcript_label(message: &Value) -> String {
+    let transcript = &message["transcript"];
+    match transcript["text"].as_str().filter(|text| !text.is_empty()) {
+        Some(text) => format!(
+            "[Voice message, text by {}] {text}",
+            provider_name(&transcript["provider"])
+        ),
+        None => "[Voice message]".into(),
+    }
 }
 
 /// `label` with the size of the group of photos and videos the message was
@@ -656,6 +677,23 @@ mod tests {
         let recalled =
             serde_json::json!({"type":10000,"body":"[Message recalled]","mediaGroup":group});
         assert_eq!(body(recalled), "[Message recalled]");
+    }
+
+    #[test]
+    fn a_transcript_prints_with_its_provider() {
+        let body = |transcript: Value| {
+            message_row(&serde_json::json!({"type":34,"body":null,"transcript":transcript}))[1]
+                .clone()
+        };
+        assert_eq!(body(Value::Null), "[Voice message]");
+        let said = |provider: &str| serde_json::json!({"provider":provider,"status":"done","text":"hello"});
+        assert_eq!(
+            body(said("wechat")),
+            "[Voice message, text by WeChat] hello"
+        );
+        assert_eq!(body(said("other")), "[Voice message, text by other] hello");
+        let failed = serde_json::json!({"provider":"wechat","status":"failed","text":""});
+        assert_eq!(body(failed), "[Voice message]");
     }
 
     #[test]
