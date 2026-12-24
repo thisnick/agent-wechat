@@ -33,6 +33,8 @@ pub struct ConferenceConsumeOutput {
     /// `(stream_id, max_pkt_num)` to acknowledge when the datagram was in-band RUDP
     /// (`0x50`) data from this member.
     pub rudp_ack: Option<(u32, u64)>,
+    /// True when at least one decoded audio frame had peak magnitude above the silence floor.
+    pub nonzero_audio: bool,
 }
 
 pub struct DecodedAudio {
@@ -73,6 +75,10 @@ pub struct StreamReport {
 
 /// Holds what the reassembler passes on at once after it waited for an older frame.
 const MAX_READY_VIDEO_FRAMES: usize = 24;
+
+/// Maximum per-second signal-bin entries retained in [`StreamReport::nonzero_second_bins`]
+/// so long conference calls keep bounded RAM and persisted report size.
+const MAX_NONZERO_SECOND_BINS: usize = 1024;
 
 /// Queue completed frames, discarding the oldest ones beyond [`MAX_READY_VIDEO_FRAMES`].
 fn queue_video(queue: &mut VecDeque<ReassembledVideoFrame>, frames: Vec<ReassembledVideoFrame>) {
@@ -437,11 +443,13 @@ impl ConferenceReceiver {
             self.report.peak_magnitude = self.report.peak_magnitude.max(peak);
             self.report.nonzero_frames += u64::from(peak > 8);
             if peak > 8 {
-                *self
-                    .report
-                    .nonzero_second_bins
-                    .entry((elapsed_ms / 1000).min(u64::from(u32::MAX)) as u32)
-                    .or_default() += 1;
+                out.nonzero_audio = true;
+                let bin = (elapsed_ms / 1000).min(u64::from(u32::MAX)) as u32;
+                if self.report.nonzero_second_bins.len() < MAX_NONZERO_SECOND_BINS
+                    || self.report.nonzero_second_bins.contains_key(&bin)
+                {
+                    *self.report.nonzero_second_bins.entry(bin).or_default() += 1;
+                }
             }
             out.audio.push(DecodedAudio {
                 sequence,

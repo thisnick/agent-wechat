@@ -1,7 +1,7 @@
 //! The conference media loop: one pass follows the roster, sends the uplink and
 //! video requests, then receives ready datagrams.
 use super::*;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use wechat_protocol::calls::video_packet::{ReassembledVideoFrame, VideoP2sReport};
 
 /// Everything the conference media loop changes and reports. Fields drop in
@@ -16,6 +16,7 @@ pub(super) struct ConferenceLoop<'a, H: ConferenceMediaHost> {
     pub(super) last_p2s_tx: Option<Instant>,
     pub(super) unattributed: BTreeMap<u16, Receiver>,
     pub(super) receivers: BTreeMap<u16, BoundConferenceReceiver>,
+    pub(super) active_signal_bins: BTreeMap<u32, BTreeSet<u16>>,
     pub(super) seen_remote: bool,
     pub(super) output_generation: u32,
     pub(super) source_permits: Vec<H::Frame>,
@@ -723,6 +724,18 @@ impl<H: ConferenceMediaHost> ConferenceLoop<'_, H> {
             elapsed,
             bound.active && bound.microphone_enabled != Some(false),
         )?;
+        if consumed.nonzero_audio {
+            let bin = (elapsed / 1000).min(u64::from(u32::MAX)) as u32;
+            self.active_signal_bins
+                .entry(bin)
+                .or_default()
+                .insert(member);
+            flush_signal_bins_map(
+                &mut self.active_signal_bins,
+                &mut self.report,
+                Some(bin.saturating_sub(4)),
+            );
+        }
         if consumed.peer_requested_keyframe {
             self.host.on_peer_keyframe_requested();
         }
@@ -782,5 +795,32 @@ impl<H: ConferenceMediaHost> ConferenceLoop<'_, H> {
             self.trace.last = Instant::now();
         }
         Ok(())
+    }
+
+    pub(super) fn flush_signal_bins(&mut self, flush_before_inclusive: Option<u32>) {
+        flush_signal_bins_map(
+            &mut self.active_signal_bins,
+            &mut self.report,
+            flush_before_inclusive,
+        );
+    }
+}
+
+fn flush_signal_bins_map(
+    active_signal_bins: &mut BTreeMap<u32, BTreeSet<u16>>,
+    report: &mut ConferenceMediaReport,
+    flush_before_inclusive: Option<u32>,
+) {
+    while let Some((&bin, _)) = active_signal_bins.first_key_value() {
+        if flush_before_inclusive.is_some_and(|cutoff| bin > cutoff) {
+            break;
+        }
+        if let Some(members) = active_signal_bins.remove(&bin) {
+            let count = members.len();
+            report.max_sources_in_one_second = report.max_sources_in_one_second.max(count);
+            if count >= 2 {
+                report.overlapping_signal_second_bins += 1;
+            }
+        }
     }
 }

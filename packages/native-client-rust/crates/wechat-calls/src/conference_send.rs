@@ -199,7 +199,9 @@ impl ConferenceSender {
     }
 
     /// Seal one in-band RUDP packet (`0x50`), such as a feedback acknowledgement; `None`
-    /// when no free sequence number avoids a nonce the peer already used.
+    /// when no free sequence number avoids a nonce the peer already used (unless
+    /// [`Self::set_allow_legacy_wrap`] is enabled, in which case it falls back to sealing
+    /// at the current sequence with unit stride).
     pub fn seal_rudp(&mut self, now: Duration, payload: &[u8]) -> Result<Option<Vec<u8>>> {
         self.channel
             .seal_rudp(self.epoch, u64::try_from(now.as_millis())?, payload)
@@ -324,7 +326,7 @@ mod tests {
     }
 
     #[test]
-    fn conference_sender_wraps_rtp_and_live96_across_u16_and_u32_boundaries() {
+    fn conference_sender_wraps_rtp_across_u16_and_u32_boundaries() {
         for grouping in [1u8, 2u8] {
             let selected = SelectedRelay {
                 room_id: 42,

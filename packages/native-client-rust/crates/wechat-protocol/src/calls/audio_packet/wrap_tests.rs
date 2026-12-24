@@ -520,3 +520,94 @@ fn simulated_24h_counter_budget_wraps_cleanly_for_live96_and_live98() {
     assert!(rx98.seal_qos_p2s(epoch(), 0, &[0x0b, 1]).is_ok());
     assert!(rx98.seal_video(epoch(), 0, 1, true, &[3, 9, 1]).is_ok());
 }
+
+#[test]
+fn seal_rudp_wrap_tracks_65535_skip_and_keeps_unit_stride_when_saturated() {
+    let mut local = Live96::new([7; 32], 11, context(), epoch()).unwrap();
+    let mut peer = Live96::new([7; 32], 11, swapped(context()), epoch()).unwrap();
+    for ch in [&mut local, &mut peer] {
+        ch.authorize_transmit(
+            epoch(),
+            TransmitScope::LegacyRelayAudio { key_generation: 1 },
+        )
+        .unwrap();
+        ch.set_allow_legacy_wrap(true);
+    }
+
+    // 1. Peer occupies seq 65535 on 0x50; local's next_rudp is 65535. Skipping
+    // 65535 to seal 0 must set tx_wrapped_mask so tx_has_used still tracks both
+    // 0 and prior cycle-0 sequences (>= first_tx_rudp).
+    peer.next_rudp = u32::from(u16::MAX);
+    let peer_65535 = peer.seal(epoch(), 0, 0x50, b"peer-65535").unwrap();
+    assert_eq!(
+        local.open(epoch(), &peer_65535).unwrap().unwrap().sequence,
+        65535
+    );
+    local.next_rudp = u32::from(u16::MAX);
+    let local_pkt = local.seal_rudp(epoch(), 0, b"ack-0").unwrap().unwrap();
+    let opened = peer.open(epoch(), &local_pkt).unwrap().unwrap();
+    assert_eq!(opened.sequence, 0);
+    assert!(local.tx_has_used(0x50, 0));
+    assert!(local.tx_has_used(0x50, u32::from(local.first_tx_rudp)));
+
+    // 2. Peer fills >= MAX_RUDP_SEQUENCE_SKIP (64) contiguous 0x50 sequences.
+    // Fallback sealing must advance by +1 per packet (not +65) so out-of-order
+    // delivery still fits inside the peer's 64-packet reorder window.
+    peer.next_rudp = 100;
+    for i in 0..80u16 {
+        let p = peer.seal(epoch(), 0, 0x50, &[0x50, i as u8]).unwrap();
+        assert_eq!(local.open(epoch(), &p).unwrap().unwrap().sequence, 100 + i);
+    }
+    local.next_rudp = 100;
+    let mut sealed = Vec::new();
+    for i in 0..4u8 {
+        sealed.push(local.seal_rudp(epoch(), 0, &[0xaa, i]).unwrap().unwrap());
+    }
+    // Deliver out of order: #1, #3, #0, #2 — all four must open with seqs 100..=103.
+    let s1 = peer.open(epoch(), &sealed[1]).unwrap().unwrap().sequence;
+    let s3 = peer.open(epoch(), &sealed[3]).unwrap().unwrap().sequence;
+    let s0 = peer.open(epoch(), &sealed[0]).unwrap().unwrap().sequence;
+    let s2 = peer.open(epoch(), &sealed[2]).unwrap().unwrap().sequence;
+    assert_eq!([s0, s1, s2, s3], [100, 101, 102, 103]);
+}
+
+#[test]
+fn tx_has_used_persists_across_second_wrap_cycle_and_live98_transition() {
+    let mut ch = Live96::new([7; 32], 11, context(), epoch()).unwrap();
+    ch.authorize_transmit(
+        epoch(),
+        TransmitScope::LegacyRelayAudio { key_generation: 1 },
+    )
+    .unwrap();
+    ch.set_allow_legacy_wrap(true);
+    let first = u32::from(ch.first_tx_audio);
+    assert!(first > 10);
+    let raw = ordinary95_single(0, 1, 320, &[1, 2, 3]).unwrap();
+
+    // Cycle 0 wrap: 65535 -> 0 sets tx_wrapped_mask.
+    ch.next_audio = u32::from(u16::MAX);
+    ch.seal_audio(epoch(), 0, &raw).unwrap();
+    assert!(!ch.tx_has_used(0x10, 5));
+
+    // Cycle 1 crosses first_tx -> marks full 16-bit cycle used.
+    ch.next_audio = first;
+    ch.seal_audio(epoch(), 20, &raw).unwrap();
+    // Wrap again into cycle 2 and advance to next_audio = 5.
+    ch.next_audio = u32::from(u16::MAX);
+    ch.seal_audio(epoch(), 40, &raw).unwrap();
+    for i in 0..5u64 {
+        ch.seal_audio(epoch(), 60 + i * 20, &raw).unwrap();
+    }
+    assert_eq!(ch.next_audio, 5);
+    // Sequence 10 (in [own_next, first_tx)) was used in cycle 1 and must stay tracked.
+    assert!(ch.tx_has_used(0x10, 10));
+    assert!(ch.tx_has_used(0x10, first));
+    assert!(ch.tx_has_used(0x10, u32::from(u16::MAX)));
+
+    // Switching to Live98 TX after a Live96 wrap still tracks sequences > u16::MAX.
+    ch.set_prefer_live98_tx(true);
+    ch.next_audio = u32::from(u16::MAX) + 1;
+    ch.seal_audio(epoch(), 200, &raw).unwrap();
+    assert!(ch.tx_has_used(0x10, u32::from(u16::MAX) + 1));
+    assert!(!ch.tx_has_used(0x10, u32::from(u16::MAX) + 2));
+}

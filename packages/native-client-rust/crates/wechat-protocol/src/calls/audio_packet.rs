@@ -171,6 +171,7 @@ pub struct Live96 {
     prefer_live98_tx: bool,
     allow_legacy_wrap: bool,
     tx_wrapped_mask: u8,
+    tx_full_cycle_mask: u8,
     first_tx_audio: u16,
     first_tx_video: u16,
     first_tx_control: u16,
@@ -303,6 +304,7 @@ impl Live96 {
             prefer_live98_tx: false,
             allow_legacy_wrap: false,
             tx_wrapped_mask: 0,
+            tx_full_cycle_mask: 0,
             first_tx_audio: 0,
             first_tx_video: 0,
             first_tx_control: 0,
@@ -416,19 +418,34 @@ impl Live96 {
             && matches!(self.tx_scope, Some(TransmitScope::LegacyRelayAudio { .. }))
     }
 
+    fn first_tx_for_family(&self, nonce_kind: u8) -> u32 {
+        match nonce_kind & 0xf0 {
+            0x10 => u32::from(self.first_tx_audio),
+            0x20 => u32::from(self.first_tx_video),
+            0x30 => 0,
+            0x50 => u32::from(self.first_tx_rudp),
+            0x70 => u32::from(self.first_tx_control),
+            _ => 0,
+        }
+    }
+
     fn tx_has_used(&self, nonce_kind: u8, sequence32: u32) -> bool {
-        let (own_next, first_tx) = match nonce_kind & 0xf0 {
-            0x10 => (self.next_audio, u32::from(self.first_tx_audio)),
-            0x20 => (self.next_video, u32::from(self.first_tx_video)),
-            0x30 => (self.next_qos, 0),
-            0x50 => (self.next_rudp, u32::from(self.first_tx_rudp)),
-            0x70 => (self.next_control, u32::from(self.first_tx_control)),
+        let own_next = match nonce_kind & 0xf0 {
+            0x10 => self.next_audio,
+            0x20 => self.next_video,
+            0x30 => self.next_qos,
+            0x50 => self.next_rudp,
+            0x70 => self.next_control,
             _ => return false,
         };
-        let wrapped = window::family_wrap_bit(nonce_kind)
-            .is_some_and(|bit| (self.tx_wrapped_mask & bit) != 0);
-        if wrapped {
-            sequence32 <= u32::from(u16::MAX) && (sequence32 >= first_tx || sequence32 < own_next)
+        let first_tx = self.first_tx_for_family(nonce_kind);
+        let bit = window::family_wrap_bit(nonce_kind);
+        let wrapped = bit.is_some_and(|b| (self.tx_wrapped_mask & b) != 0);
+        let full_cycle = bit.is_some_and(|b| (self.tx_full_cycle_mask & b) != 0);
+        if full_cycle {
+            sequence32 <= u32::from(u16::MAX) || sequence32 < own_next
+        } else if wrapped {
+            sequence32 < own_next || (sequence32 <= u32::from(u16::MAX) && sequence32 >= first_tx)
         } else {
             sequence32 < own_next && sequence32 >= first_tx
         }
@@ -555,7 +572,9 @@ impl Live96 {
     /// Seal one in-band RUDP packet (`packed_kind = 0x50`, relay command `0xd9`), such as
     /// a feedback acknowledgement. Sequence numbers the peer already used for `0x50` are
     /// skipped so no nonce is reused; returns `Ok(None)`, sending nothing, if a short run
-    /// of following sequence numbers is also taken.
+    /// of following sequence numbers is also taken (unless [`Self::set_allow_legacy_wrap`]
+    /// is enabled under [`TransmitScope::LegacyRelayAudio`], in which case it falls back
+    /// to sealing at the current sequence with unit stride).
     pub fn seal_rudp(
         &mut self,
         current: MediaEpoch,
@@ -564,19 +583,43 @@ impl Live96 {
     ) -> Result<Option<Vec<u8>>> {
         self.check(current)?;
         let wrap_tx = self.legacy_wrap_tx_enabled();
+        let start = self.next_rudp;
+        let mut candidate = start;
+        let mut crossed_wrap = false;
+        let mut crossed_full_cycle = false;
+        let bit = window::family_wrap_bit(0x50).unwrap_or(0);
+        let already_wrapped = (self.tx_wrapped_mask & bit) != 0;
         for _ in 0..MAX_RUDP_SEQUENCE_SKIP {
-            if !self.rx_seen_contains(0x50, self.next_rudp) {
+            if !self.rx_seen_contains(0x50, candidate) {
+                self.next_rudp = candidate;
+                if crossed_wrap {
+                    self.tx_wrapped_mask |= bit;
+                }
+                if crossed_full_cycle {
+                    self.tx_full_cycle_mask |= bit;
+                }
                 return Ok(Some(self.seal(current, now_ms, 0x50, payload)?));
             }
-            self.next_rudp = if wrap_tx {
-                (self.next_rudp + 1) & u32::from(u16::MAX)
+            if wrap_tx {
+                let seq16 = candidate & u32::from(u16::MAX);
+                if (already_wrapped || crossed_wrap) && seq16 >= u32::from(self.first_tx_rudp) {
+                    crossed_full_cycle = true;
+                }
+                if seq16 == u32::from(u16::MAX) {
+                    crossed_wrap = true;
+                }
+                candidate = (seq16 + 1) & u32::from(u16::MAX);
             } else {
-                self.next_rudp.saturating_add(1)
-            };
+                candidate = candidate.saturating_add(1);
+            }
         }
         if wrap_tx {
+            // Keep consecutive +1 stride when all skip candidates are occupied so
+            // the peer's 64-packet reorder window stays intact.
+            self.next_rudp = start;
             return Ok(Some(self.seal(current, now_ms, 0x50, payload)?));
         }
+        self.next_rudp = candidate;
         Ok(None)
     }
 
@@ -638,9 +681,16 @@ impl Live96 {
             *next += 1;
             seq
         };
-        if wrap_live96 && sequence == u32::from(u16::MAX) {
+        if wrap_live96 {
             if let Some(bit) = window::family_wrap_bit(nonce_kind) {
-                self.tx_wrapped_mask |= bit;
+                if (self.tx_wrapped_mask & bit) != 0
+                    && sequence >= self.first_tx_for_family(nonce_kind)
+                {
+                    self.tx_full_cycle_mask |= bit;
+                }
+                if sequence == u32::from(u16::MAX) {
+                    self.tx_wrapped_mask |= bit;
+                }
             }
         }
         let nonce = self.nonce32(nonce_kind, sequence);

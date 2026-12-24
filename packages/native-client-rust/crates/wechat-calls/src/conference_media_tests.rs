@@ -120,7 +120,7 @@ fn conference_audio_timestamp_unwraps_past_half_range_and_full_32bit_wrap() {
     assert_eq!(out_fwd.audio[0].sample_offset, expected_offset);
 
     // 4. nonzero_second_bins must record second bins beyond u16::MAX (65,535 s)
-    // without saturating at 65,535.
+    // without saturating at 65,535, and stay capped on long calls.
     assert!(
         rx.report.nonzero_second_bins.contains_key(&90_000),
         "expected bin 90_000 in {:?}",
@@ -130,4 +130,21 @@ fn conference_audio_timestamp_unwraps_past_half_range_and_full_32bit_wrap() {
         .report
         .nonzero_second_bins
         .contains_key(&u32::from(u16::MAX)));
+
+    for extra_sec in 1..=1_100u64 {
+        rtp_seq = rtp_seq.wrapping_add(1);
+        ts = ts.wrapping_add(320);
+        expected_offset += 320;
+        let raw_extra = ordinary95_single(0, rtp_seq, ts, &opus).unwrap();
+        let pkt_extra = tx
+            .seal_audio(epoch, (90_000 + extra_sec) * 1000, &raw_extra)
+            .unwrap();
+        let out_extra = rx
+            .consume_media(epoch, &pkt_extra, (90_000 + extra_sec) * 1000, true)
+            .unwrap();
+        assert_eq!(out_extra.audio.len(), 1);
+        assert!(out_extra.nonzero_audio);
+        assert_eq!(out_extra.audio[0].sample_offset, expected_offset);
+    }
+    assert_eq!(rx.report.nonzero_second_bins.len(), 1024);
 }
