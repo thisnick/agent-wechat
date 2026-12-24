@@ -269,6 +269,16 @@ export function roundImageSizes(page) {
       image.style.height = `${image.offsetHeight}px`;
     }
     window.__sceneImageSizes = original;
+    // The list learns of its new height from a ResizeObserver. The browser reports to
+    // observers in the order they were created, so once a new one has been told, the list has
+    // been too. Frames alone don't show that: two could pass before the list was told.
+    await new Promise((done) => {
+      const observer = new ResizeObserver(() => {
+        observer.disconnect();
+        done();
+      });
+      observer.observe(document.documentElement);
+    });
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
   });
 }
