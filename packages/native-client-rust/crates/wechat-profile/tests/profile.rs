@@ -870,6 +870,18 @@ fn narrow_text_writer_allocates_preserves_and_retries_without_duplicates() {
     assert!(a.message_inserted && a.session_projected);
     assert_eq!(a.source_id.local_id, "4");
     assert!(!a.cross_database_atomic);
+    // Older versions saved frames without their content size.
+    let messages =
+        Connection::open(d.path().join("account/db_storage/message/message_0.db")).unwrap();
+    let older = zstd::stream::encode_all(b"<msgsource/>".as_slice(), 3).unwrap();
+    let table = &a.source_id.table;
+    messages
+        .execute(
+            &format!("UPDATE {table} SET source=?1 WHERE local_id=4 AND source<>?1"),
+            [older],
+        )
+        .map(|changed| assert_eq!(changed, 1))
+        .unwrap();
     let b = apply_incoming_text(&loc, &keys, &incoming(), &write_options()).unwrap();
     assert!(!b.message_inserted);
     assert_eq!(a.source_id, b.source_id);
