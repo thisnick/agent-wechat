@@ -39,6 +39,7 @@ fn executed_sql_across_store_operations_has_no_disallowed_plans() {
     // Runtime & #1212 prefix queries
     store.put_runtime("a", "desired", b"connected").unwrap();
     let _ = store.runtime("a", "desired").unwrap();
+    let _ = store.runtime_while_signed_in("a", "desired").unwrap();
     let _ = store.runtime_prefix("a", "received-media:", 10).unwrap();
     let _ = store.runtime_prefix("a", "received-voice:", 10).unwrap();
     let _ = store.runtime_prefix("a", "\u{10FFFF}", 10).unwrap();

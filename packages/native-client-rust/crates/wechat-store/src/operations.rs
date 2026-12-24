@@ -386,6 +386,20 @@ impl Store {
             })
         })
     }
+    /// [`Self::runtime`] for an account that is signed in here; one that
+    /// signed out is refused. Both are read in one statement.
+    pub fn runtime_while_signed_in(&self, id: &str, key: &str) -> Result<Option<Vec<u8>>> {
+        self.control(id, |db| {
+            let (value, signed_out): (Option<Vec<u8>>, bool) = db.query_row(
+                "SELECT (SELECT value FROM runtime WHERE key=?1),
+                        EXISTS(SELECT 1 FROM runtime WHERE key='logged-out')",
+                [key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            anyhow::ensure!(!signed_out, codes::SESSION_SUPERSEDED);
+            Ok(value)
+        })
+    }
     /// Read a page of operational markers in one account-local query.
     pub fn runtime_keys(
         &self,

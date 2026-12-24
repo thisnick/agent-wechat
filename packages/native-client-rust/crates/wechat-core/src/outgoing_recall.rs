@@ -840,6 +840,28 @@ mod tests {
         );
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_recall_accepted_during_a_sign_out_is_saved_after_sign_in() {
+        let (_temporary, store, core, id) = fixture();
+        let op = admit(&core, &id, "first");
+        let done = core
+            .execute_recall("one", &op.id, |_, _| {
+                core.logout_local("one")?;
+                accepted()
+            })
+            .unwrap();
+        assert_eq!(done.state, "succeeded");
+        assert_eq!(done.result["remoteOutcome"], "accepted");
+        assert_eq!(done.result["profileProjection"], "pending");
+        assert_eq!(store.pending_recall_projections("one").unwrap(), 1);
+        // A sign-in clears the marker, then finishes the refused saves.
+        store.clear_runtime("one", "logged-out").unwrap();
+        core.finish_refused_saves("one").await.unwrap();
+        let repaired = store.message_recall("one", &op.id).unwrap().operation;
+        assert_eq!(repaired.result["profileProjection"], "complete");
+        assert_eq!(store.pending_recall_projections("one").unwrap(), 0);
+    }
+
     #[test]
     fn projection_failure_keeps_marker_and_repairs_locally_without_resubmission() {
         let (_temporary, store, core, id) = fixture();
