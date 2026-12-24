@@ -171,7 +171,7 @@ pub fn run_conference_media_with_video<H: ConferenceMediaHost>(
     if result.is_err() {
         report.failure = Some(stage);
     }
-    let mut signal_sources = BTreeMap::<u16, usize>::new();
+    let mut signal_sources = BTreeMap::<u32, usize>::new();
     for (member, mut bound) in receivers {
         bound.receiver.close();
         for (bin, frames) in &bound.receiver.report.nonzero_second_bins {
