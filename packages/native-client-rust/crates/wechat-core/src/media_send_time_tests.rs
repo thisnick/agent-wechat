@@ -6,10 +6,19 @@ const QUEUED: u32 = 1_700_000_000;
 
 /// Change the sealed plan of a queued job as if it was queued at `QUEUED`.
 fn queue_long_ago(core: &Core, id: &str) {
+    change_plan(core, id, |plan| {
+        plan["created_at"] = QUEUED.into();
+        if plan.get("cache_month").is_some() {
+            plan["cache_month"] = "2023-11".into();
+        }
+    });
+}
+
+fn change_plan(core: &Core, id: &str, change: impl FnOnce(&mut serde_json::Value)) {
     let name = format!("media-job:{id}");
     let mut row = core.store.media_job("one", id).unwrap();
     let mut plan = sealed_plan(core, id);
-    plan["created_at"] = QUEUED.into();
+    change(&mut plan);
     row.payload = core
         .vault
         .seal("one", &name, &serde_json::to_vec(&plan).unwrap())
@@ -82,6 +91,32 @@ async fn a_queued_sticker_gets_the_time_it_is_sent() {
     let plan = sealed_plan(&core, &job.id);
     assert_eq!(plan["submitted"], true);
     assert!(plan["created_at"].as_u64().unwrap() >= u64::from(started));
+    assert_ne!(plan["cache_month"], "2023-11");
+}
+
+#[tokio::test]
+async fn a_sticker_that_is_partly_sent_keeps_its_time() {
+    let upstream = Arc::new(ShortLinkFallbackUpstream {
+        calls: Arc::new(AtomicUsize::new(0)),
+    });
+    let (_dir, core) = managed_reply_core_with(Arc::new(upstream));
+    let sticker_id = save_sticker(&core);
+    let request = StickerSendRequest {
+        kind: StickerSendKind::Sticker,
+        thread_id: PEER.into(),
+        source: StickerSendSource::Saved { sticker_id },
+        quote: None,
+    };
+    let guard = core.lock_account("one").await.unwrap();
+    let job = core.send_sticker("one", "partly-sent", request).unwrap();
+    queue_long_ago(&core, &job.id);
+    change_plan(&core, &job.id, |plan| plan["offset"] = 1.into());
+    drop(guard);
+
+    wait_job_done(&core, &job.id).await;
+    let plan = sealed_plan(&core, &job.id);
+    assert_eq!(plan["submitted"], true);
+    assert_eq!(plan["created_at"], QUEUED);
 }
 
 #[test]
@@ -100,6 +135,21 @@ fn only_a_send_that_has_not_started_takes_the_new_time() {
     let progress = plan.file_upload_progress_id.clone().unwrap();
     assert!(progress.starts_with("filehelper_456_"), "{progress}");
     assert_eq!(plan.client_id, format!("{progress}_xwechat_1"));
+
+    // Keys and encoded notes don't contain the time; a submitted note does.
+    let mut voice = tests::file_plan();
+    voice.voice.push(VoicePart {
+        client_id: "note".into(),
+        encoded: vec![1],
+        duration_ms: 1_000,
+        status: "prepared".into(),
+        server_id: None,
+    });
+    assert!(voice.start_at(456, 1).unwrap());
+    for status in ["submitting", "accepted"] {
+        voice.voice[0].status = status.into();
+        assert!(!voice.start_at(789, 1).unwrap(), "{status}");
+    }
 
     plan.reservation = Some(tests::reservation());
     let started = serde_json::to_value(&plan).unwrap();

@@ -1,20 +1,23 @@
 //! The time of a queued media or sticker send.
 //!
 //! A job can wait long after it was queued, for example until the account
-//! reconnects. Its message gets the time the job starts, as a queued text does,
-//! so both keep their order in the chat.
+//! reconnects, or be retried after a network failure. Its message gets the time
+//! the job starts, as a queued text gets the time it is submitted.
 use super::*;
 
 impl SendPlan {
-    /// Whether nothing was uploaded or prepared for upload yet, so nothing
-    /// depends on the message time.
+    /// Whether nothing was reserved, uploaded or submitted yet, so nothing
+    /// depends on the message time. Upload keys and encoded voice notes may
+    /// exist; they don't contain it.
     fn not_started(&self) -> bool {
-        self.material.is_none()
-            && self.reservation.is_none()
+        self.reservation.is_none()
             && self.uploaded_file.is_none()
             && self.uploaded_image.is_none()
             && self.uploaded_video.is_none()
-            && self.voice.is_empty()
+            && self
+                .voice
+                .iter()
+                .all(|note| note.status == send::VOICE_NOTE_PREPARED)
             && self.reuse_completed_upload.is_none()
     }
 
