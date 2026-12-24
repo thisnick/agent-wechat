@@ -381,7 +381,7 @@ impl Core {
             let _guard = guard;
             core.refuse_signed_out(&account)?;
             if core.store.pending_sync_count(&account)? == 0 {
-                core.publish_profile_checkpoint(&account)?;
+                core.save_profile_checkpoint(&account);
             }
             Ok(())
         })

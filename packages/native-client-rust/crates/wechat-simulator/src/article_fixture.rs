@@ -84,14 +84,22 @@ pub(crate) fn authorize(request: &WebA8KeyRequest) -> Result<WebA8KeyResponse> {
     })
 }
 
-/// Serves the synthetic article pages and nothing else.
+/// Serves the synthetic article pages and Mini Program package, and nothing else.
 pub(crate) struct Pages;
 
 impl HttpTransport for Pages {
     fn send<'a>(&'a self, request: HttpRequest) -> TransportFuture<'a, Result<HttpResponse>> {
         Box::pin(async move {
+            if request.url.host_str() == Some(crate::miniprogram_fixture::HOST) {
+                let package = crate::miniprogram_fixture::download(request.url.path());
+                return Ok(HttpResponse {
+                    status: if package.is_some() { 200 } else { 404 },
+                    headers: Vec::new(),
+                    body: package.unwrap_or_default(),
+                });
+            }
             if request.url.host_str() != Some(HOST) {
-                bail!("the simulator serves only its synthetic article pages");
+                bail!("the simulator serves only its synthetic pages and packages");
             }
             let is_seeded_moment_article = request.url.path() == "/s"
                 && request

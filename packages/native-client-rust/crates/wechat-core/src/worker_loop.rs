@@ -137,6 +137,11 @@ impl Core {
                 schedule.next_poll_heartbeat = deadline;
             }
             Err(error) => {
+                self.count_sync(crate::SyncWork::WorkerPassFailed {
+                    push_connected: self.push_connected(account),
+                    code: wechat_error::ErrorCode::of(&error).map(|code| code.as_str()),
+                });
+                self.log_failure(account, "worker pass stopped", &error);
                 let (code, state) = if authentication_required(&error) {
                     ("auth_required", crate::ConnectionState::AuthRequired)
                 } else {

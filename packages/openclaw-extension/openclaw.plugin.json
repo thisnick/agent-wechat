@@ -572,8 +572,9 @@
               "maxDurationSeconds": {
                 "type": "integer",
                 "minimum": 30,
-                "maximum": 3600,
-                "default": 3600
+                "maximum": 86400,
+                "default": 3600,
+                "description": "Longest call in seconds, from 30 to 86,400 (24 hours; default 3,600)."
               }
             }
           },
@@ -1175,8 +1176,9 @@
                   "maxDurationSeconds": {
                     "type": "integer",
                     "minimum": 30,
-                    "maximum": 3600,
-                    "default": 3600
+                    "maximum": 86400,
+                    "default": 3600,
+                    "description": "Longest call in seconds, from 30 to 86,400 (24 hours; default 3,600)."
                   }
                 }
               },
@@ -1730,9 +1732,9 @@
                         "maxDurationSeconds": {
                           "type": "integer",
                           "minimum": 30,
-                          "maximum": 3600,
+                          "maximum": 86400,
                           "default": 3600,
-                          "description": "Maximum voice call length in seconds."
+                          "description": "Longest call in seconds, from 30 to 86,400 (24 hours; default 3,600)."
                         }
                       },
                       "description": "Voice calling settings for this account."

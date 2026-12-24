@@ -1,4 +1,5 @@
 mod audit;
+mod position_seed;
 
 use anyhow::{ensure, Context, Result};
 use clap::{Parser, Subcommand};
@@ -93,6 +94,9 @@ enum Commands {
         /// Account ID to seed
         #[arg(long)]
         account: String,
+        /// The account's own username, which its sync position stores are encrypted with
+        #[arg(long)]
+        own_username: String,
         /// Number of synthetic `runtime` rows to insert
         #[arg(long, default_value_t = 200_000)]
         runtime_rows: usize,
@@ -138,9 +142,10 @@ async fn main() -> Result<()> {
         Commands::SeedLarge {
             data_dir,
             account,
+            own_username,
             runtime_rows,
             media_rows,
-        } => audit::seed_large(&data_dir, &account, runtime_rows, media_rows),
+        } => audit::seed_large(&data_dir, &account, &own_username, runtime_rows, media_rows),
         Commands::WalProbe { database, pid } => wal_probe(&database, pid),
     }
 }

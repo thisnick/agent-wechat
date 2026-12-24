@@ -61,7 +61,7 @@ mod outgoing_recall;
 mod transfer_actions;
 pub use wechat_protocol::GroupMutation;
 #[path = "sync_projection.rs"]
-mod sync_projection;
+pub(crate) mod sync_projection;
 pub(crate) use metadata::MetadataAction;
 #[path = "actions.rs"]
 mod actions;
@@ -93,6 +93,8 @@ mod saved_login;
 mod session_auth;
 use crate::blocking;
 pub(crate) use session_auth::{authentication_required, SessionFence};
+#[path = "position_save.rs"]
+mod position_save;
 #[path = "status_control.rs"]
 mod status_control;
 #[path = "system_control.rs"]
@@ -225,6 +227,7 @@ pub struct CoreShared {
     pub(crate) cancels: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
     pub(crate) workers: Mutex<std::collections::BTreeSet<String>>,
     pub(crate) push_health: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
+    logged_failures: position_save::LoggedFailures,
     /// Wakes an account loop before its next scheduled tick (up to 30 seconds away).
     pub(crate) account_wakers: Mutex<BTreeMap<String, Arc<tokio::sync::Notify>>>,
     /// Sessions a renewal produced that no request has been accepted on yet.
@@ -527,6 +530,7 @@ impl Core {
                 cancels: Mutex::new(BTreeMap::new()),
                 workers: Mutex::new(std::collections::BTreeSet::new()),
                 push_health: Mutex::new(BTreeMap::new()),
+                logged_failures: Mutex::default(),
                 official_profiles: AsyncMutex::new(()),
                 stopping: AtomicBool::new(false),
                 read_pools: Mutex::new(BTreeMap::new()),
@@ -662,6 +666,9 @@ impl Core {
             .lock()
             .map_err(|_| anyhow::anyhow!("recall cache unavailable"))?
             .remove(account);
+        if let Ok(mut logged) = self.logged_failures.lock() {
+            logged.retain(|(failed, _), _| failed != account);
+        }
         self.clear_ephemeral_account_caches(account);
         Ok(())
     }
@@ -2213,14 +2220,6 @@ impl Core {
         }
         Ok(done)
     }
-    pub fn recover_projection(&self, account: &str) -> Result<Value> {
-        self.finish_projection_recovery(
-            account,
-            contact_sync::ContactCheckpointGuard::Offline,
-            None,
-        )
-    }
-
     /// Serialize online recovery with sync and allow queued reads between chunks.
     pub async fn recover_projection_online(self: &Arc<Self>, account: &str) -> Result<Value> {
         let replay = self.lock_sync_replay(account).await?;
@@ -2348,7 +2347,9 @@ impl Core {
             self.publish_recovered_contact_checkpoint(account, guard);
         }
         if self.store.pending_sync_count(account)? == 0 {
-            let _ = self.publish_profile_checkpoint(account);
+            if let Err(error) = self.publish_profile_checkpoint(account) {
+                self.log_failure(account, position_save::UNSAVED, &error);
+            }
         }
         Ok(
             json!({"projectedCommands":projected,"projectedSends":sent,"pendingCommands":unsupported,"pendingBatches":self.store.pending_sync_count(account)?,"heldBatches":held}),
@@ -2667,11 +2668,7 @@ impl Core {
                 // later; it never stops the tick.
                 core.refresh_labels_in_session(&owned, &mut permit, &fence)?;
                 if core.store.pending_sync_count(&owned)? == 0 {
-                    if core.push_connected(&owned) {
-                        core.publish_profile_checkpoint(&owned)?;
-                    } else {
-                        let _ = core.publish_profile_checkpoint(&owned);
-                    }
+                    core.save_profile_checkpoint(&owned);
                 }
                 // BigXml expansion and heartbeat do not advance the replay journal; release the replay lock before I/O.
                 drop(replay);
@@ -2684,11 +2681,7 @@ impl Core {
                 )? > 0
                     && core.store.pending_sync_count(&owned)? == 0
                 {
-                    if core.push_connected(&owned) {
-                        core.publish_profile_checkpoint(&owned)?;
-                    } else {
-                        let _ = core.publish_profile_checkpoint(&owned);
-                    }
+                    core.save_profile_checkpoint(&owned);
                 }
                 let _ = core.settle_stale_streaming_voices(&owned, chrono::Utc::now().timestamp());
                 let retry_delay = match (

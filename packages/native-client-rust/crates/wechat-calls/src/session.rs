@@ -201,6 +201,8 @@ pub struct NativePersonalSession {
     control: Option<PersonalControl>,
     host_tasks: BTreeSet<u32>,
     sdk_tasks: BTreeSet<u32>,
+    last_poll_host: Option<u32>,
+    last_poll_sdk: Option<u32>,
     video_mode: bool,
     av_timestamp: u64,
 }
@@ -264,6 +266,8 @@ impl NativePersonalSession {
             control: None,
             host_tasks: BTreeSet::new(),
             sdk_tasks: BTreeSet::new(),
+            last_poll_host: None,
+            last_poll_sdk: None,
             video_mode: false,
             av_timestamp: 0,
         }
@@ -373,11 +377,33 @@ impl NativePersonalSession {
             "Invalid or exhausted call task IDs"
         );
         ensure!(
-            !self.host_tasks.contains(&tasks.host) && !self.sdk_tasks.contains(&tasks.sdk),
+            !self.host_tasks.contains(&tasks.host)
+                && !self.sdk_tasks.contains(&tasks.sdk)
+                && self.last_poll_host.is_none_or(|prev| tasks.host > prev)
+                && self.last_poll_sdk.is_none_or(|prev| tasks.sdk > prev),
             "Call task already spent"
         );
         self.host_tasks.insert(tasks.host);
         self.sdk_tasks.insert(tasks.sdk);
+        Ok(())
+    }
+    /// Reserve task IDs for read-only LiveSync polls without consuming the 4,096
+    /// mutating-action budget. Poll IDs stay strictly increasing and disjoint
+    /// from mutating actions in O(1) memory.
+    fn reserve_poll(&mut self, tasks: TaskIds) -> Result<()> {
+        ensure!(
+            tasks.host != 0 && tasks.sdk != 0,
+            "Invalid or exhausted call task IDs"
+        );
+        ensure!(
+            !self.host_tasks.contains(&tasks.host)
+                && !self.sdk_tasks.contains(&tasks.sdk)
+                && self.last_poll_host.is_none_or(|prev| tasks.host > prev)
+                && self.last_poll_sdk.is_none_or(|prev| tasks.sdk > prev),
+            "Call task already spent"
+        );
+        self.last_poll_host = Some(tasks.host);
+        self.last_poll_sdk = Some(tasks.sdk);
         Ok(())
     }
     fn host(
@@ -629,7 +655,7 @@ impl NativePersonalSession {
             matches!(self.phase, PersonalPhase::Ringing | PersonalPhase::Joined),
             "Personal caller sync unavailable"
         );
-        self.reserve(tasks)?;
+        self.reserve_poll(tasks)?;
         let result = self.poll_once(client, state, tasks);
         if result.as_ref().is_err_and(|error| {
             !error.is::<CallRpcNotSubmitted>()
@@ -1909,6 +1935,7 @@ mod tests {
         ])
         .unwrap()
     }
+    mod poll_budget;
     mod video_answer;
 
     pub(super) fn av_status(sequence: u32, peer_status: u32) -> Vec<u8> {

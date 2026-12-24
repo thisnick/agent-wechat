@@ -66,6 +66,7 @@ async fn voice_reply_submits_quote_projects_official_xml_and_reads_back() {
             "voice-reply-direct",
             voice_request(PEER, voice_src.id.clone(), Some(target)),
         )
+        .await
         .unwrap();
     let done = wait_job_done(&core, &job.id).await;
     assert_eq!(done.state, "accepted", "{done:?}");
@@ -126,6 +127,7 @@ async fn voice_reply_submits_quote_projects_official_xml_and_reads_back() {
             "voice-reply-group",
             voice_request(ROOM, voice_src.id, Some(group_target)),
         )
+        .await
         .unwrap();
     let group_done = wait_job_done(&core, &group_job.id).await;
     assert_eq!(group_done.state, "accepted", "{group_done:?}");
@@ -176,15 +178,16 @@ async fn multipart_voice_reply_attaches_quote_only_to_first_part() {
         .upload_source("one", "long.wav", "audio/wav", &wav)
         .unwrap();
 
-    // Hold the account lock while pre-seeding two prepared voice parts, matching
+    // Hold the media job lock while pre-seeding two prepared voice parts, matching
     // what `send_voice_notes` writes when an audio clip exceeds 60 seconds.
-    let guard = core.lock_account("one").await.unwrap();
+    let guard = core.lock_media_job("one").await.unwrap();
     let job = core
         .send_media(
             "one",
             "voice-reply-multipart",
             voice_request(PEER, voice_src.id, Some(target)),
         )
+        .await
         .unwrap();
     let mut plan = tests::saved_plan(&core, &job.id);
     assert_eq!(plan.media_quote.as_ref(), Some(&expected_quote));
@@ -263,6 +266,7 @@ async fn voice_reply_replays_idempotently_after_target_recalled_and_detects_conf
 
     let first = core
         .send_media("one", "voice-reply-idem", request.clone())
+        .await
         .unwrap();
     let done = wait_job_done(&core, &first.id).await;
     assert_eq!(done.state, "accepted", "{done:?}");
@@ -270,7 +274,10 @@ async fn voice_reply_replays_idempotently_after_target_recalled_and_detects_conf
 
     // Recall the quoted target; repeating the exact request still replays cleanly.
     recall_message(&core, PEER, QUOTED_SERVER_ID);
-    let replay = core.send_media("one", "voice-reply-idem", request).unwrap();
+    let replay = core
+        .send_media("one", "voice-reply-idem", request)
+        .await
+        .unwrap();
     assert_eq!(replay.id, first.id);
     assert_eq!(upstream.submissions.lock().unwrap().len(), 1);
 
@@ -281,6 +288,7 @@ async fn voice_reply_replays_idempotently_after_target_recalled_and_detects_conf
             "voice-reply-idem",
             voice_request(PEER, voice_src.id.clone(), None),
         )
+        .await
         .unwrap_err();
     assert!(
         codes::IDEMPOTENCY_CONFLICT.is_in(&unquoted_err),
@@ -292,6 +300,7 @@ async fn voice_reply_replays_idempotently_after_target_recalled_and_detects_conf
             "voice-reply-idem",
             voice_request(PEER, voice_src.id, Some(other_target)),
         )
+        .await
         .unwrap_err();
     assert!(
         codes::IDEMPOTENCY_CONFLICT.is_in(&other_quote_err),
@@ -353,60 +362,65 @@ async fn voice_reply_refuses_invalid_recalled_wrong_thread_and_system_targets() 
     let voice_src = core
         .upload_source("one", "bad.wav", "audio/wav", &synthetic_pcm16k_wav(400))
         .unwrap();
-    let send_voice_with = |key: &str, quote: QuoteSendReference| {
-        core.send_media(
-            "one",
-            key,
-            voice_request(PEER, voice_src.id.clone(), Some(quote)),
-        )
-        .unwrap_err()
-    };
-
-    let err = send_voice_with(
-        "voice-refuse-zero",
-        QuoteSendReference {
-            message_id: target.message_id.clone(),
-            server_id: Some("0".into()),
-            partial: None,
-        },
-    );
-    assert!(codes::INVALID_QUOTE_REFERENCE.is_in(&err), "{err:#}");
-
-    let err = send_voice_with(
-        "voice-refuse-mismatch",
-        QuoteSendReference {
-            message_id: target.message_id,
-            server_id: Some("9000000000000000999".into()),
-            partial: None,
-        },
-    );
-    assert!(codes::QUOTE_TARGET_MISMATCH.is_in(&err), "{err:#}");
-
-    let err = send_voice_with("voice-refuse-other-thread", other_thread);
-    assert!(codes::QUOTE_TARGET_MISMATCH.is_in(&err), "{err:#}");
-
     let missing_id = crate::message_id(&wechat_profile::SourceMessageId {
         database: "message/message_0.db".into(),
         table: "Msg_00000000000000000000000000000000".into(),
         local_id: "99999".into(),
     })
     .unwrap();
-    let err = send_voice_with(
-        "voice-refuse-missing",
-        QuoteSendReference {
-            message_id: Some(missing_id),
-            server_id: Some(QUOTED_SERVER_ID.into()),
-            partial: None,
-        },
-    );
-    assert!(codes::QUOTE_TARGET_UNAVAILABLE.is_in(&err), "{err:#}");
-
-    let err = send_voice_with("voice-refuse-recalled", recalled);
-    assert!(codes::MESSAGE_RECALLED.is_in(&err), "{err:#}");
-
-    let err = send_voice_with("voice-refuse-system", system_target);
-    assert!(codes::UNSUPPORTED_QUOTE_TYPE.is_in(&err), "{err:#}");
-
-    let err = send_voice_with("voice-refuse-announcement", announcement);
-    assert!(codes::UNSUPPORTED_QUOTE_TYPE.is_in(&err), "{err:#}");
+    for (key, quote, expected) in [
+        (
+            "voice-refuse-zero",
+            QuoteSendReference {
+                message_id: target.message_id.clone(),
+                server_id: Some("0".into()),
+                partial: None,
+            },
+            codes::INVALID_QUOTE_REFERENCE,
+        ),
+        (
+            "voice-refuse-mismatch",
+            QuoteSendReference {
+                message_id: target.message_id,
+                server_id: Some("9000000000000000999".into()),
+                partial: None,
+            },
+            codes::QUOTE_TARGET_MISMATCH,
+        ),
+        (
+            "voice-refuse-other-thread",
+            other_thread,
+            codes::QUOTE_TARGET_MISMATCH,
+        ),
+        (
+            "voice-refuse-missing",
+            QuoteSendReference {
+                message_id: Some(missing_id),
+                server_id: Some(QUOTED_SERVER_ID.into()),
+                partial: None,
+            },
+            codes::QUOTE_TARGET_UNAVAILABLE,
+        ),
+        ("voice-refuse-recalled", recalled, codes::MESSAGE_RECALLED),
+        (
+            "voice-refuse-system",
+            system_target,
+            codes::UNSUPPORTED_QUOTE_TYPE,
+        ),
+        (
+            "voice-refuse-announcement",
+            announcement,
+            codes::UNSUPPORTED_QUOTE_TYPE,
+        ),
+    ] {
+        let err = core
+            .send_media(
+                "one",
+                key,
+                voice_request(PEER, voice_src.id.clone(), Some(quote)),
+            )
+            .await
+            .unwrap_err();
+        assert!(expected.is_in(&err), "{key}: {err:#}");
+    }
 }

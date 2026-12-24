@@ -694,6 +694,7 @@ impl Store {
         id: &str,
         destination: &Path,
         source_stopped: bool,
+        check: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<copy::Manifest> {
         let account = self
             .accounts()?
@@ -701,9 +702,9 @@ impl Store {
             .find(|a| a.id == id)
             .context("account is not registered")?;
         if account.storage_mode == "official" {
-            copy::copy_official_home(&account.profile_path, destination, source_stopped)
+            copy::copy_official_home(&account.profile_path, destination, source_stopped, check)
         } else {
-            copy::copy_profile(&account.profile_path, destination, source_stopped)
+            copy::copy_checked(&account.profile_path, destination, source_stopped, check)
         }
     }
     pub fn profile_leases(&self) -> Result<std::collections::BTreeMap<String, Vec<Lease>>> {

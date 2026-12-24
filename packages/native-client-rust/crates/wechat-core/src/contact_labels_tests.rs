@@ -144,9 +144,12 @@ fn a_label_list_is_saved_as_received() {
 
 #[test]
 fn a_new_trigger_keeps_a_retry_delay_already_running() {
-    let (_temp, core) = super::super::groups::tests::fixture();
+    let (_temp, mut core) = super::super::groups::tests::fixture();
+    Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared)
+        .unwrap()
+        .upstream = Arc::new(crate::test_network_guard::Offline);
     core.queue_contact_label_refresh("one");
-    // The fixture's upstream refuses the request: the job waits with a delay.
+    // The upstream refuses the request: the job waits with a delay.
     assert!(!core.refresh_due_contact_labels("one", None).unwrap());
     let waiting = core.contact_label_refresh("one").unwrap();
     assert_eq!(waiting.attempts, 1);
