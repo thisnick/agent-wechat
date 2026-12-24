@@ -147,8 +147,6 @@ request MessageForwardRequest.mode | string, required, values separate|combine |
 request MessageForwardRequest.note | string, nullable | Optional trailing comment message sent after the forwarded message(s).
 request MessageForwardRequest.sourceThreadId | string, nullable | Optional source chat ID guard. When provided, every referenced message must belong to this thread.
 request MessageForwardRequest.title | string, nullable | Optional chat-history title override for `combine` mode. Rejected when `mode` is `separate`.
-request MessageTranslationRequest | object, rejects unknown fields | The language to translate a message to.
-request MessageTranslationRequest.to | string, required | Language to translate to, as WeChat names it, such as `en`, `zh_CN` or `ja`.
 request MomentCommentBody | object, rejects unknown fields | A comment to post on a Moments post.
 request MomentCommentBody.replyTo | string, nullable | Reply to this comment of the post, by the ID the post's comments give it. Replying to the comment of someone who is not a friend is refused.
 request MomentCommentBody.text | string, required | Comment text.
@@ -935,12 +933,10 @@ response MessageDownloadPreview.summary.includedItems | integer, required, min 0
 response MessageDownloadPreview.summary.skippedItems | integer, required, min 0, format uint32 | Number of items skipped because they are expired, unsupported, or uncached under `cachedOnly`.
 response MessageDownloadPreview.summary.totalItems | integer, required, min 0, format uint32 | Total selected messages inspected.
 response MessageDownloadPreview.summary.unknownSizeCount | integer, required, min 0, format uint32 | Number of included items whose size is unknown until retrieved.
-response MessageTranslation | object | A message's text in another language.
-response MessageTranslation.credit | string, required, nullable | WeChat's credit for the translation, such as "Translated by Weixin". Show it with the text. Null when nothing was translated.
-response MessageTranslation.messageId | string, required | ID of the message.
-response MessageTranslation.sourceLanguage | string, required, nullable | Language WeChat found the message to be in, or null when it didn't say.
-response MessageTranslation.targetLanguage | string, required | Language of `text`.
-response MessageTranslation.text | string, required | The translated text. The message's own text when it already is in the wanted language.
+response MessageTranscript | object | The text of a voice note, saved with its message.
+response MessageTranscript.provider | string, required, values wechat | Who made the transcript: `wechat` for WeChat's own transcription. Accept values you don't know, because others may be added.
+response MessageTranscript.status | string, required, values done|failed | `done` when `text` is what the note says. `failed` when there is no text: no speech was heard, or the last attempt failed. It can be asked for again.
+response MessageTranscript.text | string, required | The recognised text. Empty when `status` is `failed`.
 response Moment | object | A Moments post.
 response Moment.author | string, required | Author's WeChat ID.
 response Moment.authorName | string, required, nullable | Author's display name as stored with the post, when known.
@@ -1898,6 +1894,10 @@ response NativeMessage.summary[split_bill].title | string, nullable, when kind s
 response NativeMessage.summary[transfer].recipientId | string, nullable, when kind transfer | Targeted recipient username when explicitly carried on the transfer payload.
 response NativeMessage.summary[transfer].status | string, required, values pending|pending_delayed|accepted|accepted_delayed|rejected|expired|unknown, when kind transfer | Status recorded on this transfer message row.
 response NativeMessage.threadId | string, required | ID of the chat the message is in.
+response NativeMessage.transcript | object, nullable | The text of a voice note, once it was turned into text in WeChat or with `POST /v1/accounts/{account}/messages/{id}/transcript`. Omitted for other messages.
+response NativeMessage.transcript.provider | string, required, values wechat | Who made the transcript: `wechat` for WeChat's own transcription. Accept values you don't know, because others may be added.
+response NativeMessage.transcript.status | string, required, values done|failed | `done` when `text` is what the note says. `failed` when there is no text: no speech was heard, or the last attempt failed. It can be asked for again.
+response NativeMessage.transcript.text | string, required | The recognised text. Empty when `status` is `failed`.
 response NativeMessage.type | integer, required, format int32 | WeChat's numeric message type, such as 1 text, 3 image, 34 voice, 43 video, 47 sticker, 48 location, 49 app message (links, files, quotes) and 10000 system notice.
 response NativeMessage.version | string, required | Fingerprint of the saved profile data this message was read from. It changes whenever the profile files change, not only when this message changes.
 response NativeMessagePage | object | One page of a list. `items` holds the resources, `nextCursor` continues the list, and the other fields describe the saved data the list was read from.
@@ -2140,6 +2140,10 @@ response NativeMessagePage.items[]<NativeMessage>.summary[split_bill].title | st
 response NativeMessagePage.items[]<NativeMessage>.summary[transfer].recipientId | string, nullable, when kind transfer | Targeted recipient username when explicitly carried on the transfer payload.
 response NativeMessagePage.items[]<NativeMessage>.summary[transfer].status | string, required, values pending|pending_delayed|accepted|accepted_delayed|rejected|expired|unknown, when kind transfer | Status recorded on this transfer message row.
 response NativeMessagePage.items[]<NativeMessage>.threadId | string, required | ID of the chat the message is in.
+response NativeMessagePage.items[]<NativeMessage>.transcript | object, nullable | The text of a voice note, once it was turned into text in WeChat or with `POST /v1/accounts/{account}/messages/{id}/transcript`. Omitted for other messages.
+response NativeMessagePage.items[]<NativeMessage>.transcript.provider | string, required, values wechat | Who made the transcript: `wechat` for WeChat's own transcription. Accept values you don't know, because others may be added.
+response NativeMessagePage.items[]<NativeMessage>.transcript.status | string, required, values done|failed | `done` when `text` is what the note says. `failed` when there is no text: no speech was heard, or the last attempt failed. It can be asked for again.
+response NativeMessagePage.items[]<NativeMessage>.transcript.text | string, required | The recognised text. Empty when `status` is `failed`.
 response NativeMessagePage.items[]<NativeMessage>.type | integer, required, format int32 | WeChat's numeric message type, such as 1 text, 3 image, 34 voice, 43 video, 47 sticker, 48 location, 49 app message (links, files, quotes) and 10000 system notice.
 response NativeMessagePage.items[]<NativeMessage>.version | string, required | Fingerprint of the saved profile data this message was read from. It changes whenever the profile files change, not only when this message changes.
 response NativeMessagePage.items[]<NativeTombstone> | object | Stands in for a resource that was in the list when it was first read but is no longer in the saved profile. It keeps the resource's place in the list.
@@ -2673,6 +2677,10 @@ response NativeTransferPage.items[].message.summary[split_bill].title | string, 
 response NativeTransferPage.items[].message.summary[transfer].recipientId | string, nullable, when kind transfer | Targeted recipient username when explicitly carried on the transfer payload.
 response NativeTransferPage.items[].message.summary[transfer].status | string, required, values pending|pending_delayed|accepted|accepted_delayed|rejected|expired|unknown, when kind transfer | Status recorded on this transfer message row.
 response NativeTransferPage.items[].message.threadId | string, required | ID of the chat the message is in.
+response NativeTransferPage.items[].message.transcript | object, nullable | The text of a voice note, once it was turned into text in WeChat or with `POST /v1/accounts/{account}/messages/{id}/transcript`. Omitted for other messages.
+response NativeTransferPage.items[].message.transcript.provider | string, required, values wechat | Who made the transcript: `wechat` for WeChat's own transcription. Accept values you don't know, because others may be added.
+response NativeTransferPage.items[].message.transcript.status | string, required, values done|failed | `done` when `text` is what the note says. `failed` when there is no text: no speech was heard, or the last attempt failed. It can be asked for again.
+response NativeTransferPage.items[].message.transcript.text | string, required | The recognised text. Empty when `status` is `failed`.
 response NativeTransferPage.items[].message.type | integer, required, format int32 | WeChat's numeric message type, such as 1 text, 3 image, 34 voice, 43 video, 47 sticker, 48 location, 49 app message (links, files, quotes) and 10000 system notice.
 response NativeTransferPage.items[].message.version | string, required | Fingerprint of the saved profile data this message was read from. It changes whenever the profile files change, not only when this message changes.
 response NativeUploadRelease | object | Result of deleting an upload.
@@ -3111,9 +3119,6 @@ response TypingUpdate.delivered | boolean, required | True when the typing frame
 response TypingUpdate.mode | string, required, values typing|recording | Indicator mode that was requested.
 response TypingUpdate.status | string, required, values sent|unsupported_thread|ticket_unavailable|disconnected | Outcome status explaining delivery or why the request was skipped.
 response TypingUpdate.threadId | string, required | Target conversation ID.
-response VoiceTranscript | object | The text of a voice note.
-response VoiceTranscript.messageId | string, required | ID of the voice message.
-response VoiceTranscript.text | string, required | The recognised text. Empty when WeChat heard no speech.
 route DELETE /v1/accounts/{a} | scope admin, request NativeAccountRemovalRequest, response NativeAccountRemoval, sdk response NativeAccountRemoval | Unregister a signed-out account. Its local files are kept. The body must repeat the account ID to confirm.
 route DELETE /v1/accounts/{a}/account-operations/{id} | scope varies, response NativeOperation, sdk response NativeOperation | Ask an account operation to stop. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
 route DELETE /v1/accounts/{a}/contact-labels/{id} | scope admin, response NativeOperation, status 202, sdk response NativeOperation | Delete a saved contact label, addressed by its ID. It no longer shows on any contact. Takes no idempotency key; a label that is already gone returns 404 `contact_label_not_found`.
@@ -3260,10 +3265,9 @@ route POST /v1/accounts/{a}/messages/{id}/items/{item}/media-transfers | scope m
 route POST /v1/accounts/{a}/messages/{id}/media-transfers | scope media, request MediaTransferRequest, response untyped, status 202, sdk request MediaTransferRequest, sdk response MediaJob | Start downloading one media file of a message. Poll the returned job.
 route POST /v1/accounts/{a}/messages/{id}/recall | scope send, idempotency key required, request NativeRecallRequest, response NativeOperation, status 202, sdk response NativeOperation | Recall a message you sent, identified by its exact server ID. Poll the returned operation.
 route POST /v1/accounts/{a}/messages/{id}/red-packet/open | scope admin, response RedPacketOpenResult, sdk response RedPacketOpenResult | Open an eligible ordinary red packet. The daemon inspects it first (`receivewxhb`), sends `openwxhb` at most once when openable, updates the official profile's red-packet status, and reports how it ended.
-route POST /v1/accounts/{a}/messages/{id}/transcribe | scope read, response VoiceTranscript, sdk response VoiceTranscript | Turn a voice note into text with WeChat's own transcription. The daemon downloads the note if needed, sends its audio to WeChat and waits up to a minute for the text, which it doesn't store.
+route POST /v1/accounts/{a}/messages/{id}/transcript | scope read and media, response MessageTranscript, sdk response MessageTranscript | Turn a voice note into text with WeChat's own transcription. The daemon downloads the note if needed, sends its audio to WeChat, waits up to a minute for the text and saves it with the message. A text that is already saved is returned without asking WeChat. The status is `failed` when no speech was heard.
 route POST /v1/accounts/{a}/messages/{id}/transfer/accept | scope admin, response TransferActionResult, sdk response TransferActionResult | Accept the transfer in a message you received. It moves money. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.
 route POST /v1/accounts/{a}/messages/{id}/transfer/refuse | scope admin, response TransferActionResult, sdk response TransferActionResult | Send back the transfer in a message you received. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.
-route POST /v1/accounts/{a}/messages/{id}/translate | scope read, request MessageTranslationRequest, response MessageTranslation, sdk request MessageTranslationRequest, sdk response MessageTranslation | Translate a text message, or the reply text of a quote, with WeChat's own translation. The text is sent to WeChat, and the translation isn't stored.
 route POST /v1/accounts/{a}/moment-notices/read | scope read-state, response MomentNoticesRead, sdk response MomentNoticesRead | Mark stored Moments notices read in the profile and notify other devices when notices exist. Takes no idempotency key: repeating it leaves the same state.
 route POST /v1/accounts/{a}/moments | scope send, idempotency key optional, request MomentPostRequest, response MomentPostJob, status 202, sdk response MomentPostJob | Publish a post as a job; a post whose outcome is unknown is never sent again. The Idempotency-Key is optional: the same key and body return the same job, and each request without one starts a new post.
 route POST /v1/accounts/{a}/moments/read | scope read-state, request MomentFeedReadRequest (optional), response MomentFeedRead, sdk request MomentFeedReadRequest, sdk response MomentFeedRead | Mark the stored Moments feed indicator read locally in the profile. Takes no idempotency key: repeating it leaves the same state.

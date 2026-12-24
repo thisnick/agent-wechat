@@ -88,7 +88,10 @@ impl Core {
         }
         match self.store.runtime(account, "logged-out") {
             Ok(Some(_)) => error.context(codes::AUTH_REQUIRED),
-            _ if self.session_state(account, fence).is_err()
+            // Its connection was closed for a new one, even if the account is
+            // back in the same session by now.
+            _ if wechat_protocol::AccountInterrupted::find(&error).is_some()
+                || self.session_state(account, fence).is_err()
                 || !matches!(
                     self.store.runtime(account, "desired"),
                     Ok(now) if now.as_deref() == desired

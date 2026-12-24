@@ -120,6 +120,41 @@ fn a_recalled_message_keeps_only_the_other_fields() {
     assert_eq!(without_results(&packed).unwrap(), expected);
 }
 
+#[test]
+fn a_field_written_in_parts_is_merged_and_written_once() {
+    // The transcript in two parts, as protobuf allows, around another field.
+    let parts = b"\x2a\x04\x08\x03\x12\x00\x58\x00\x2a\x04\x12\x02hi";
+    assert_eq!(
+        transcript(parts).unwrap(),
+        Some(SavedTranscript::Done("hi".into()))
+    );
+    assert_eq!(
+        updated(parts, MessageResult::Transcript("hello")).unwrap(),
+        b"\x2a\x09\x08\x02\x12\x05hello\x58\x00"
+    );
+}
+
+#[test]
+fn an_empty_text_and_one_too_long_to_read_back_are_refused() {
+    let french = |text| MessageResult::Translation {
+        text,
+        language: "fr",
+    };
+    for empty in [MessageResult::Transcript(""), french("")] {
+        assert!(matches!(
+            updated(FULL, empty),
+            Err(ProfileError::InvalidMetadata)
+        ));
+    }
+    let long = "a".repeat(MAX_PROTO_BYTES);
+    for long in [MessageResult::Transcript(&long), french(&long)] {
+        assert!(matches!(
+            updated(PLAIN, long),
+            Err(ProfileError::ResourceLimit)
+        ));
+    }
+}
+
 const TABLE: &str = "Msg_0123456789abcdef0123456789abcdef";
 
 struct Profile {
@@ -213,6 +248,25 @@ fn only_the_one_column_of_the_one_row_changes() {
     assert!(!profile.apply(3, hello).unwrap());
     assert_eq!(profile.row(3), before[2]);
     assert!(!profile.apply(4, hello).unwrap());
+}
+
+/// SQLite lets text stand in the column, and the reader takes it.
+#[test]
+fn a_column_stored_as_text_takes_a_result() {
+    let profile = Profile::new(&[(34, None), (34, None)]);
+    let path = "account/db_storage/message/message_0.db";
+    let db = rusqlite::Connection::open(profile.directory.path().join(path)).unwrap();
+    let set = format!("UPDATE {TABLE} SET packed_info_data=?2 WHERE local_id=?1");
+    db.execute(&set, rusqlite::params![1, ""]).unwrap();
+    db.execute(&set, rusqlite::params![2, 7]).unwrap();
+    let hello = MessageResult::Transcript("hello");
+    assert!(profile.apply(1, hello).unwrap());
+    let written = Value::Blob(b"\x2a\x09\x08\x02\x12\x05hello".to_vec());
+    assert!(profile.row(1).contains(&written));
+    // A number is nothing this build knows.
+    let before = profile.row(2);
+    assert!(profile.apply(2, hello).is_err());
+    assert_eq!(profile.row(2), before);
 }
 
 #[test]

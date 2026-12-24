@@ -136,15 +136,17 @@ pub fn apply_recall_projection_with_notice(
     remove_recalled_search(location, keys, peer, server_id, &source, created, options)?;
     let xml = build_recall_xml(notice, recalled_at.unwrap_or(0), group.as_ref());
     let tx = messages.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let packed: Option<Vec<u8>> = tx.query_row(
+    let packed: rusqlite::types::Value = tx.query_row(
         &format!("SELECT packed_info_data FROM {table} WHERE local_id=?1 AND server_id=?2"),
         params![local, sid as i64],
         |r| r.get(0),
     )?;
     // The official client drops the message's transcript and translation too.
     // A column that can't be read doesn't hold up the recall.
-    let packed =
-        packed.map(|packed| crate::message_results::without_results(&packed).unwrap_or(packed));
+    let stripped = crate::message_results::packed_bytes(packed.clone())
+        .filter(|bytes| !bytes.is_empty())
+        .and_then(|bytes| crate::message_results::without_results(&bytes).ok());
+    let packed = stripped.map_or(packed, rusqlite::types::Value::Blob);
     tx.execute(
         "INSERT INTO Name2Id(user_name,is_session) VALUES('',0) ON CONFLICT(user_name) DO NOTHING",
         [],

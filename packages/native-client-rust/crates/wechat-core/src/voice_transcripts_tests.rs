@@ -420,6 +420,93 @@ async fn an_attempt_the_daemon_or_the_session_ended_is_not_saved() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_requests_for_a_note_ask_wechat_once() {
+    let (_dir, core, upstream, id) = fixture("peer", false);
+    let (first, second) = tokio::join!(
+        core.transcribe_voice("one", &id),
+        core.transcribe_voice("one", &id)
+    );
+    assert_eq!(first.unwrap().text, "hello there");
+    assert_eq!(second.unwrap().text, "hello there");
+    assert_eq!(upstream.seen.lock().unwrap().len(), 1);
+    // The next message drops the gate this one used.
+    drop(core.lock_message_result("one", "another").await.unwrap());
+    assert_eq!(core.operation_gates.lock().unwrap().len(), 1);
+}
+
+/// The recall is known, but the profile doesn't show it yet.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_note_recalled_meanwhile_gets_no_transcript() {
+    let (_dir, core, upstream, id) = fixture("peer", false);
+    let recalling = core.clone();
+    upstream.during(move || {
+        let store = &recalling.store;
+        store.record_recall("one", "peer", "9001", None, None, None, "live")?;
+        Ok(())
+    });
+    let error = core.transcribe_voice("one", &id).await.unwrap_err();
+    assert!(codes::MESSAGE_RECALLED.is_in(&error), "{error:#}");
+    let source = crate::source_message_id(&id).unwrap();
+    let message = core.profile_reader("one").unwrap().message(&source, None);
+    assert_eq!(message.unwrap().saved_transcript(), None);
+}
+
+/// The download is queued when the account goes offline, so it never runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_that_waits_ends_with_the_connection() {
+    type End = fn(&Core) -> Result<()>;
+    let ends: [(End, ErrorCode); 2] = [
+        (
+            |core| core.store.put_runtime("one", "desired", b"disconnected"),
+            codes::SESSION_SUPERSEDED,
+        ),
+        (|core| core.logout_local("one"), codes::AUTH_REQUIRED),
+    ];
+    for (end, code) in ends {
+        let (_dir, core, upstream, id) = fixture("peer", false);
+        // Other downloads take every place.
+        let mut others = vec![];
+        let wait = Duration::from_millis(50);
+        while let Ok(place) = tokio::time::timeout(wait, core.download_permit("one")).await {
+            others.push(place.unwrap());
+        }
+        let asking = core.clone();
+        let note = id.clone();
+        let asked = tokio::spawn(async move { asking.transcribe_voice("one", &note).await });
+        while core.store.queued_media_jobs("one").unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        end(&core).unwrap();
+        drop(others);
+        let error = asked.await.unwrap().unwrap_err();
+        assert!(code.is_in(&error), "{error:#}");
+        assert_eq!(saved(&core, &id), None);
+        assert!(upstream.seen.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_failed_download_keeps_a_reason_that_is_not_about_the_audio() {
+    for (reason, code) in [
+        ("auth_required", codes::AUTH_REQUIRED),
+        ("media_authorization_changed", codes::SESSION_SUPERSEDED),
+        ("media_queue_full", codes::MEDIA_QUEUE_FULL),
+        ("message_recalled", codes::MESSAGE_RECALLED),
+    ] {
+        let error = not_downloaded(Some(reason));
+        assert!(code.is(&error), "{reason}");
+        assert!(!attempt_failed(&error), "{reason}");
+    }
+    for reason in [Some("media_expired"), None] {
+        let error = not_downloaded(reason);
+        assert!(codes::VOICE_AUDIO_UNAVAILABLE.is(&error));
+        assert!(attempt_failed(&error));
+    }
+    // A failure of our own store says nothing about the note.
+    assert!(!attempt_failed(&anyhow::anyhow!("database is locked")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refusal_and_another_kind_of_message_have_their_own_codes() {
     let (_dir, core, upstream, id) = fixture("peer", true);
     let error = core.transcribe_voice("one", &id).await.unwrap_err();
@@ -564,6 +651,13 @@ async fn a_session_that_ends_meanwhile_has_its_own_code() {
         let error = core.transcribe_voice("one", &id).await.unwrap_err();
         assert!(codes::AUTH_REQUIRED.is_in(&error), "{cut_off}: {error:#}");
     }
+
+    // Its connection was replaced, and the account is back in the session.
+    let (_dir, core, upstream, id) = fixture("peer", false);
+    upstream.during(move || Err(interrupted()));
+    let error = core.transcribe_voice("one", &id).await.unwrap_err();
+    assert!(codes::SESSION_SUPERSEDED.is_in(&error), "{error:#}");
+    assert_eq!(saved(&core, &id), None);
 
     // The daemon is stopping.
     let (_dir, core, upstream, id) = fixture("peer", false);
