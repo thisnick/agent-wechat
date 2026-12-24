@@ -5961,6 +5961,7 @@ latitude: number | null,
 longitude: number | null,
 /**
  * Latitude as the post has it: for most places in mainland China it is GCJ-02.
+ * Put back in order when the post has latitude and longitude exchanged and its latitude is impossible.
  */
 wechatLatitude: number | null,
 /**

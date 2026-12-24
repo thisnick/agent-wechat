@@ -7,7 +7,7 @@
 //! (`child()` instead of `append_child()`), the result is reproduced: such
 //! children are never written. Parts whose serializer is not known (a note's
 //! `<dataitem>` entries and a mini-program's `<imageConf>`) are copied as
-//! received.
+//! received. One quirk is left out on purpose; see `write_location`.
 use super::sns_xml::{
     as_bool, as_f32, as_i32, as_i64, as_u32, as_u64, copy_subtree, Attributes, Src, Xml,
 };
@@ -134,6 +134,10 @@ pub(crate) fn write_timeline(x: &mut Xml, t: Src<'_, '_>, overlay: &TimelineOver
     x.close("TimelineObject");
 }
 
+/// Writes latitude and longitude under their own names. The official client
+/// exchanges the two when it saves a post, although it reads them in order, so a
+/// place it saved comes back wrong. That is not reproduced here. Posts it saved
+/// are put back in order when read, where that can be recognized.
 fn write_location(x: &mut Xml, l: Src<'_, '_>) {
     let mut a = Attributes::default();
     a.add_if("city", l.attr("city"))
