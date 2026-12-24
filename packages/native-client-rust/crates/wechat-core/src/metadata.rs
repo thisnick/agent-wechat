@@ -1212,6 +1212,8 @@ impl Core {
         Ok(())
     }
 }
+#[path = "metadata_live.rs"]
+mod live;
 #[cfg(test)]
 #[path = "metadata_tests.rs"]
 mod tests;

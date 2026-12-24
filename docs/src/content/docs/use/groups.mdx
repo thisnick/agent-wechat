@@ -113,6 +113,22 @@ wx groups qr-code '123456@chatroom' --output group-qr.png
 
 Over HTTP, `GET /accounts/$ACCOUNT/groups/GROUP_ID/qr-code` returns the image, usually a PNG, with its type in `Content-Type`. When WeChat sends the code's text, the `X-QR-Code-Url` response header carries it.
 
+### Administrators and join approval
+
+Make a member an administrator, or take the role away. They stay in the group either way. You can also choose whether new members need approval before they join. WeChat normally lets only the group's owner change administrators.
+
+```bash
+wx groups admins add '123456@chatroom' MEMBER_ID
+wx groups admins remove '123456@chatroom' MEMBER_ID
+wx groups join-approval '123456@chatroom' on
+```
+
+`wx groups get` shows the current state in `administratorIds` and `joinApproval`.
+
+After each change, the daemon reads the group from WeChat again and reports success only if the change shows. If WeChat refuses, you get `group_change_rejected`. If the change doesn't show, or its result is unknown, you get `group_change_uncertain`: run the same command again, which sends nothing if the change was made after all.
+
+Over HTTP, use `PUT` and `DELETE /accounts/$ACCOUNT/groups/GROUP_ID/administrators/MEMBER_ID`, and `PUT /accounts/$ACCOUNT/groups/GROUP_ID/join-approval` with `{"required": true}` or `{"required": false}`.
+
 ### Pinned messages
 
 Pin a message to keep it at the top of a group for every member. WeChat decides who can pin, normally the group's owner and admins. When it refuses, you get `group_pin_rejected`. The list is read live from WeChat each time.
@@ -185,7 +201,7 @@ Use either `userIds` or `all: true`. Check `canMentionAll` on `GET /accounts/$AC
 To mention someone from OpenClaw, see [Mention people](/openclaw/tools/#mention-people-in-a-group).
 
 <Aside title="Good to know">
-- WeChat decides whether your account may make each edit, so a successful request can still leave some member changes unconfirmed. Only the group owner and administrators can publish an announcement; announcements are text only, up to 2000 characters, with no images or files. Changing administrators, transferring ownership and creating invitation links are not supported. Notification changes work for ordinary groups.
+- WeChat decides whether your account may make each edit, so a successful request can still leave some member changes unconfirmed. Only the group owner and administrators can publish an announcement; announcements are text only, up to 2000 characters, with no images or files. Transferring ownership and creating invitation links are not supported. Notification changes work for ordinary groups.
 - Mentions work in saved groups with ordinary text. Direct chats and media messages reject them.
 - A text message can hold up to 64 KiB, and a quote reply up to 16 KiB, counting the mention names. A mention-everyone send from a member who isn't the owner or an administrator is refused.
 - A queued mention send checks membership and permission again before it goes out.

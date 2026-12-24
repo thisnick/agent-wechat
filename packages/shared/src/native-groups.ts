@@ -1,4 +1,6 @@
 import type {
+  GroupAdministrators,
+  GroupJoinApproval,
   GroupPin,
   GroupPinList,
   GroupPinRequest,
@@ -118,6 +120,23 @@ export class NativeGroupMethods extends NativeDaemonMethods {
       throw new Error("Group QR code response is not an image");
     }
     return { bytes: await this.readBounded(response, 4 * 1024 * 1024), contentType, url: response.headers.get("x-qr-code-url") };
+  }
+  /**
+   * Make a member an administrator of the group, and return its administrators. WeChat normally lets only the owner do this.
+   * Repeating it changes nothing, so after `group_change_uncertain`, send it again.
+   */
+  addGroupAdministrator(accountId: string, groupId: string, memberId: string, signal?: AbortSignal): Promise<GroupAdministrators> {
+    return this.request(`v1/accounts/${id(accountId)}/groups/${id(groupId)}/administrators/${id(memberId)}`, { method: "PUT", signal });
+  }
+  /** Take the administrator role away from a member, who stays in the group, and return the group's administrators. */
+  removeGroupAdministrator(accountId: string, groupId: string, memberId: string, signal?: AbortSignal): Promise<GroupAdministrators> {
+    return this.request(`v1/accounts/${id(accountId)}/groups/${id(groupId)}/administrators/${id(memberId)}`, { method: "DELETE", signal });
+  }
+  /** Set whether new members of the group need approval, and return the setting WeChat then has. The group's `joinApproval` shows it. */
+  setGroupJoinApproval(accountId: string, groupId: string, required: boolean, signal?: AbortSignal): Promise<GroupJoinApproval> {
+    if (typeof required !== "boolean") throw new Error("Join approval must be a boolean");
+    const body: GroupJoinApproval = { required };
+    return this.request(`v1/accounts/${id(accountId)}/groups/${id(groupId)}/join-approval`, { method: "PUT", body: JSON.stringify(body), signal });
   }
   /** List the messages pinned at the top of a joined group, read live from WeChat. */
   groupPins(accountId: string, groupId: string, signal?: AbortSignal): Promise<GroupPinList> {

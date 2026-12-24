@@ -34,6 +34,8 @@ mod format;
 mod forward_handle;
 pub use forward_handle::ForwardAccount;
 mod forwarded;
+mod group_administration_types;
+pub use group_administration_types::{GroupAdministrators, GroupJoinApproval};
 mod group_administrators;
 mod group_handle;
 mod group_note_send;

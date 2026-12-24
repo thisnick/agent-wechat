@@ -2,6 +2,9 @@
 //! must journal request admission and retain raw replies before decoding them.
 use super::*;
 use std::collections::HashSet;
+#[path = "group_administration.rs"]
+mod administration;
+pub use administration::*;
 #[path = "thread_fold.rs"]
 mod thread_fold;
 pub use thread_fold::contact_folding_requests;
@@ -747,14 +750,16 @@ pub fn decode_group_member_pinyin(
 }
 pub(crate) fn validate_group_rpc(request: &GroupRpc) -> Result<()> {
     ensure!(
-        matches!(request.cgi, 119 | 120 | 179 | 681 | 993),
+        matches!(request.cgi, 119 | 120 | 179 | 259 | 681 | 889 | 993),
         "invalid_group_rpc"
     );
     let expected = match request.cgi {
         119 => "createchatroom",
         120 => "addchatroommember",
         179 => "delchatroommember",
+        259 => "delchatroomadmin",
         681 => "oplog",
+        889 => "addchatroomadmin",
         _ => "setchatroomannouncement",
     };
     ensure!(

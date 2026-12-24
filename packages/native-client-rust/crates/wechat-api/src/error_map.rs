@@ -133,6 +133,11 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("chat_history_item_not_found", StatusCode::NOT_FOUND),
     ("contact_card_avatar_unavailable", StatusCode::NOT_FOUND),
     ("contact_discovery_rejected", StatusCode::BAD_GATEWAY),
+    // WeChat refused to change the group's administrators or join approval; nothing changed.
+    ("group_change_rejected", StatusCode::BAD_GATEWAY),
+    // The change was or may have been sent, but the group does not show its result.
+    ("group_change_uncertain", StatusCode::BAD_GATEWAY),
+    ("group_member_not_found", StatusCode::NOT_FOUND),
     ("group_pin_id_invalid", StatusCode::BAD_REQUEST),
     // The group is full, and the request didn't allow replacing the earliest pin.
     ("group_pin_limit_reached", StatusCode::CONFLICT),

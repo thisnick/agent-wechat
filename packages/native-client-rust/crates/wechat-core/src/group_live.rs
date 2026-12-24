@@ -1,6 +1,7 @@
 //! Live requests about one joined group, such as its invite QR code and its
 //! pinned messages.
 use super::*;
+use wechat_protocol::ServiceRejected;
 
 /// A joined group and the account writer lock, held by one blocking worker.
 pub(super) struct LiveGroup {
@@ -37,6 +38,29 @@ impl LiveGroup {
         })?;
         core.save_network_state(account, &state, &expected, fence, desired.as_deref())?;
         Ok(raw)
+    }
+
+    /// Send one change and `check` its reply. A refusal gets the code
+    /// `rejected`, and one reported as not submitted keeps its own error. Any
+    /// other failure is returned as `Ok`: the change may have been made, and
+    /// only reading the group again shows it.
+    pub(super) fn send_once(
+        &mut self,
+        rejected: wechat_error::ErrorCode,
+        call: impl FnOnce(&dyn crate::upstream::Upstream, &mut AccountState, &str) -> Result<Vec<u8>>,
+        check: impl FnOnce(&[u8]) -> Result<()>,
+    ) -> Result<Option<anyhow::Error>> {
+        match self.request(call).and_then(|raw| check(&raw)) {
+            Ok(()) => Ok(None),
+            Err(error)
+                if error.is::<wechat_protocol::NativeRequestNotSubmitted>()
+                    || authentication_required(&error) =>
+            {
+                Err(error)
+            }
+            Err(error) if ServiceRejected::find(&error).is_some() => Err(error.context(rejected)),
+            Err(error) => Ok(Some(error)),
+        }
     }
 }
 
