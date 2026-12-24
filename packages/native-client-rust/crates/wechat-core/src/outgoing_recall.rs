@@ -279,7 +279,7 @@ impl Core {
         {
             ("failed", "not_eligible", "not_attempted")
         } else {
-            crate::recall_window::check(&target, at)?;
+            self.check_recall_window(&account, &target, at)?;
             ("queued", "pending", "not_attempted")
         };
         if op_state == "queued"
@@ -418,7 +418,7 @@ impl Core {
         {
             bail!(codes::RECALL_TARGET_CHANGED);
         }
-        crate::recall_window::check(&target, at)?;
+        self.check_recall_window(account, &target, at)?;
         Ok(Some(target))
     }
 
@@ -426,9 +426,12 @@ impl Core {
     where
         F: FnOnce(&mut AccountState, &MessageRecall) -> Result<MessageRecallReply>,
     {
-        self.execute_recalls(account, &[id.to_owned()], || at, |state, requests| {
-            remote(state, &requests[0]).map(|reply| vec![Some(reply)])
-        })?
+        self.execute_recalls(
+            account,
+            &[id.to_owned()],
+            || at,
+            |state, requests| remote(state, &requests[0]).map(|reply| vec![Some(reply)]),
+        )?
         .pop()
         .context(codes::RECALL_OPERATION_IDENTITY_CONFLICT)
     }
@@ -467,9 +470,14 @@ impl Core {
             let desired = self.store.runtime(account, "desired")?;
             // Reading a large batch takes a while, so its first messages may have
             // run out of time since they were checked.
-            let (ready, expired) = self.drop_expired_recalls(ready, now())?;
+            let (ready, expired) = self.drop_expired_recalls(account, ready, now())?;
             let (submitted, unsent) = self.claim_ready_recalls(account, ready, &expected)?;
-            settled.extend(expired.into_iter().chain(unsent).map(|op| (op.id.clone(), op)));
+            settled.extend(
+                expired
+                    .into_iter()
+                    .chain(unsent)
+                    .map(|op| (op.id.clone(), op)),
+            );
             if !submitted.is_empty() {
                 let requests: Vec<_> = submitted
                     .iter()
@@ -588,15 +596,16 @@ impl Core {
     /// the rest and the failed operations.
     fn drop_expired_recalls(
         &self,
+        account: &str,
         ready: Vec<ReadyRecall>,
         at: i64,
     ) -> Result<(Vec<ReadyRecall>, Vec<Operation>)> {
         let (mut current, mut expired) = (Vec::new(), Vec::new());
         for mut recall in ready {
-            match crate::recall_window::check(&recall.message, at) {
+            match self.check_recall_window(account, &recall.message, at) {
                 Ok(()) => current.push(recall),
                 Err(error) => {
-                    self.fail_preflight(&mut recall.operation, &error.into())?;
+                    self.fail_preflight(&mut recall.operation, &error)?;
                     expired.push(recall.operation);
                 }
             }

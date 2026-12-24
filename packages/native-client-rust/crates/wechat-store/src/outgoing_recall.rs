@@ -509,15 +509,15 @@ mod tests {
     fn create(store: &Store, account: &str, id: &str, key: &str, target: &str) -> Operation {
         let op = op(account, id);
         let (saved, created) = admit_one(
-                store,
-                &op,
-                key,
-                &digest(&format!("request:{target}")),
-                &digest(&format!("target:{target}")),
-                &digest(&format!("source:{target}")),
-                b"encrypted-synthetic-request",
-            )
-            .unwrap();
+            store,
+            &op,
+            key,
+            &digest(&format!("request:{target}")),
+            &digest(&format!("target:{target}")),
+            &digest(&format!("source:{target}")),
+            b"encrypted-synthetic-request",
+        )
+        .unwrap();
         assert!(created);
         saved.operation
     }
@@ -532,15 +532,15 @@ mod tests {
         let (_temporary, store) = fixture();
         let first = create(&store, "a", "first", "key1", "one");
         let (same, created) = admit_one(
-                &store,
-                &op("a", "second"),
-                "key2",
-                &digest("another-payload-alias"),
-                &digest("target:one"),
-                &digest("another-source"),
-                b"encrypted-alias",
-            )
-            .unwrap();
+            &store,
+            &op("a", "second"),
+            "key2",
+            &digest("another-payload-alias"),
+            &digest("target:one"),
+            &digest("another-source"),
+            b"encrypted-alias",
+        )
+        .unwrap();
         assert!(!created);
         assert_eq!(same.operation.id, first.id);
         assert_eq!(
@@ -556,15 +556,15 @@ mod tests {
             .message_recall_by_key("a", "key2", &digest("different-payload"))
             .is_err());
         assert!(admit_one(
-                &store,
-                &op("a", "third"),
-                "key1",
-                &digest("different-payload"),
-                &digest("target:two"),
-                &digest("source:two"),
-                b"encrypted"
-            )
-            .is_err());
+            &store,
+            &op("a", "third"),
+            "key1",
+            &digest("different-payload"),
+            &digest("target:two"),
+            &digest("source:two"),
+            b"encrypted"
+        )
+        .is_err());
         assert!(claim(&store, "a", "first"));
         assert!(!claim(&store, "a", "first"));
         assert_eq!(

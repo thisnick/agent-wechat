@@ -13,10 +13,20 @@
 //! no such estimate. A clock that runs ahead shortens the time a message can be
 //! recalled. One that runs behind lengthens it, and a message that seems to come
 //! from the future is refused.
+//!
+//! The create time of media this daemon sent is when its job was queued, which
+//! is before a long upload. The job notes when WeChat accepted the message, and
+//! the age counts from then.
 use crate::app_subtypes::{FILE, FILE_VARIANT, MESSAGE_TYPE, RED_PACKET, TRANSFER};
+use crate::downloads::{MSG_TYPE_IMAGE, MSG_TYPE_VIDEO, MSG_TYPE_VOICE};
+use serde_json::{json, Value};
 use std::fmt;
 use wechat_error::codes;
 use wechat_profile::{Message, SqlValue};
+
+/// In a media job's data: when WeChat accepted each message, in Unix seconds
+/// by server ID.
+const ACCEPTED_TIMES: &str = "acceptedTimes";
 
 /// The message type of a call record.
 const CALL_RECORD: i64 = 50;
@@ -148,6 +158,66 @@ pub(crate) fn check(message: &Message, now: i64) -> Result<(), RecallExpired> {
         return Ok(());
     }
     Err(RecallExpired::new(limit))
+}
+
+/// Note in an accepted media job's data when WeChat accepted its message, or
+/// each voice note of it that isn't noted yet.
+pub(crate) fn note_accepted(data: &mut Value, now: i64) {
+    let notes = data["result"]["chunks"].as_array().into_iter().flatten();
+    let accepted: Vec<String> = notes
+        .filter(|note| note["state"] == "accepted")
+        .chain([&*data])
+        .filter_map(|sent| Some(sent["serverMessageId"].as_str()?.to_owned()))
+        .collect();
+    for server in accepted {
+        let time = &mut data[ACCEPTED_TIMES][server];
+        if time.is_null() {
+            *time = json!(now);
+        }
+    }
+}
+
+impl crate::Core {
+    /// Refuse an own message that is too old to recall at `now` (Unix
+    /// seconds), counting from when WeChat accepted it where that is known.
+    pub(crate) fn check_recall_window(
+        &self,
+        account: &str,
+        message: &Message,
+        now: i64,
+    ) -> anyhow::Result<()> {
+        let Err(expired) = check(message, now) else {
+            return Ok(());
+        };
+        let accepted = self.accepted_time(account, message)?;
+        let Some(create_time) = accepted.filter(|time| *time > message.create_time) else {
+            return Err(expired.into());
+        };
+        let message = Message {
+            create_time,
+            ..message.clone()
+        };
+        Ok(check(&message, now)?)
+    }
+
+    /// When WeChat accepted a media message this daemon sent, if its job is
+    /// still stored.
+    fn accepted_time(&self, account: &str, message: &Message) -> anyhow::Result<Option<i64>> {
+        let media = [MSG_TYPE_IMAGE, MSG_TYPE_VOICE, MSG_TYPE_VIDEO, MESSAGE_TYPE];
+        let (Some(peer), Some(server)) = (&message.peer, &message.server_message_id) else {
+            return Ok(None);
+        };
+        if !media.contains(&message.message_type) {
+            return Ok(None);
+        }
+        let jobs = self
+            .store
+            .recall_media_send_candidates(account, peer, server)?;
+        Ok(match jobs.as_slice() {
+            [job] => job.data[ACCEPTED_TIMES][server].as_i64(),
+            _ => None,
+        })
+    }
 }
 
 #[cfg(test)]
