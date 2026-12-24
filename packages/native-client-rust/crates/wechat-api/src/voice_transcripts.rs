@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) fn routes() -> Router<App> {
     Router::new().api_route(
-        "/v1/accounts/{a}/messages/{id}/transcribe",
+        "/v1/accounts/{a}/messages/{id}/transcript",
         post(transcribe),
     )
 }
@@ -12,7 +12,7 @@ async fn transcribe(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
-) -> ApiResult<Json<wechat_core::VoiceTranscript>> {
+) -> ApiResult<Json<wechat_core::MessageTranscript>> {
     // The daemon may have to download the note.
     c.require(Some(&a), "read")?;
     c.require(Some(&a), "media")?;
@@ -46,7 +46,7 @@ mod tests {
         };
         let (read_only, media_only) = (issue("read").await, issue("media").await);
         let request = |token: &str, id: &str| {
-            axum::http::Request::post(format!("/v1/accounts/one/messages/{id}/transcribe"))
+            axum::http::Request::post(format!("/v1/accounts/one/messages/{id}/transcript"))
                 .header("authorization", format!("Bearer {token}"))
                 .body(Body::empty())
                 .unwrap()

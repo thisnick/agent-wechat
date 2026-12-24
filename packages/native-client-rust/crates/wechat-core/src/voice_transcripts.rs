@@ -25,16 +25,6 @@ const RESULT_WAIT: Duration = Duration::from_secs(60);
 /// How soon a pause notices that the daemon is stopping.
 const STOP_CHECK: Duration = Duration::from_millis(250);
 
-/// The text of a voice note.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct VoiceTranscript {
-    /// ID of the voice message.
-    pub message_id: String,
-    /// The recognised text. Empty when WeChat heard no speech.
-    pub text: String,
-}
-
 /// One network step of a transcription.
 enum Call {
     Check,
@@ -180,12 +170,13 @@ fn voice_note(
 impl Core {
     /// The text of the voice note `message_id`: the one saved with the message,
     /// or else WeChat's transcription, which is then saved there. An attempt
-    /// that fails is saved too, and can be repeated.
+    /// that fails is saved too, and can be repeated. A note without speech is
+    /// an answer with the status `failed`.
     pub async fn transcribe_voice(
         self: &Arc<Self>,
         account: &str,
         message_id: &str,
-    ) -> Result<VoiceTranscript> {
+    ) -> Result<MessageTranscript> {
         self.ensure_running()?;
         crate::source_message_id(message_id)?;
         let (owned, id) = (account.to_owned(), message_id.to_owned());
@@ -201,11 +192,8 @@ impl Core {
                 Ok((message.saved_transcript(), format))
             })
             .await?;
-        if let Some(SavedTranscript::Done(text)) = saved {
-            return Ok(VoiceTranscript {
-                message_id: message_id.to_owned(),
-                text,
-            });
+        if let Some(saved @ SavedTranscript::Done(_)) = saved {
+            return Ok(saved.into());
         }
         ensure!(self.signed_in(account).await?, codes::AUTH_REQUIRED);
         let answer = self.new_transcript(account, message_id, format).await;
@@ -218,9 +206,10 @@ impl Core {
             core.unrecalled_message(&owned, &id, &own).map(drop)
         })
         .await?;
-        Ok(VoiceTranscript {
-            message_id: message_id.to_owned(),
-            text,
+        Ok(if text.is_empty() {
+            SavedTranscript::Failed.into()
+        } else {
+            SavedTranscript::Done(text).into()
         })
     }
 

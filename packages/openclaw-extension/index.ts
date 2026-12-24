@@ -1,7 +1,7 @@
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/core";
 import type { OpenClawPluginConfigSchema } from "openclaw/plugin-sdk/core";
 import { nativePluginConfigSchema } from "./src/native-config.js";
-import { resolveWeChatAccount } from "./src/types.js";
+import { listWeChatAccountIds, resolveWeChatAccount } from "./src/types.js";
 import { ensureNativeHost, stopNativeHost } from "./src/native-host.js";
 import { wechatPlugin } from "./src/channel.js";
 import { setWeChatRuntime } from "./src/runtime.js";
@@ -33,7 +33,12 @@ const plugin: {
   configSchema: { jsonSchema: nativePluginConfigSchema, uiHints: { "native.token": { sensitive: true } } },
   register(api: OpenClawPluginApi) {
     setWeChatRuntime(api.runtime);
-    const selected = resolveWeChatAccount(api.config as unknown as Record<string, unknown>);
+    const cfg = api.config;
+    const enabled = (config: typeof cfg) =>
+      listWeChatAccountIds(config)
+        .map((id) => resolveWeChatAccount(config, id))
+        .filter((account) => account?.enabled);
+    const connections = enabled(cfg).flatMap((account) => (account?.native ? [account.native] : []));
     api.registerChannel({ plugin: wechatPlugin });
     registerNativeHistoryTools(api);
     registerNativeShareTools(api);
@@ -47,29 +52,34 @@ const plugin: {
     let calls: NativeCallService | undefined;
     registerNativeCallTool(api, () => calls);
     installCallConsultAuthority(api);
-    const stopFacade = selected?.native ? registerNativeFacade(api, selected.native) : () => {};
-    const stopPreparedBoundary = selected?.native?.readPolicy && selected.native.readPolicy !== "on_inbound" ? registerNativePreparedBoundary(api) : () => {};
+    const stopFacade = connections[0] ? registerNativeFacade(api, connections[0], connections) : () => {};
+    const prepareInput = (policy: string | undefined) => policy !== undefined && policy !== "on_inbound";
+    const needsPreparedBoundary = connections.some((native) => prepareInput(native.readPolicy));
+    const stopPreparedBoundary = needsPreparedBoundary ? registerNativePreparedBoundary(api) : () => {};
     api.registerService({
       id: "agent-wechat-native",
       reload: { configPrefixes: ["plugins.entries.agent-wechat.config", "channels.agent-wechat", "secrets"] },
       start: async (context) => {
-        const account = resolveWeChatAccount(context.config as unknown as Record<string, unknown>);
+        const accounts = enabled(context.config);
+        const account = accounts.find((entry) => entry?.calls) ?? accounts[0];
         if (account?.native && account.enabled) await ensureNativeHost(account.native);
         if (account?.native && account.enabled && account.calls) {
-          calls = new NativeCallService(account, context.config, api.runtime, {
+          const started = new NativeCallService(account, context.config, api.runtime, {
             logAudioTrace: (line) => context.logger.info(line),
             warn: (line) => context.logger.warn(line),
             info: (line) => context.logger.info(line),
             runInBackgroundContext: api.lifecycle?.runInBackgroundContext,
             stateDir: context.stateDir,
           });
-          await calls.start();
-          if (calls.status().state === "unavailable") context.logger.warn("WeChat calling unavailable; messaging remains active");
+          calls = started;
+          await started.start();
+          if (calls === started && started.status().state === "unavailable") context.logger.warn("WeChat calling unavailable; messaging remains active");
         }
       },
       stop: async () => {
-        await calls?.stop();
+        const activeCalls = calls;
         calls = undefined;
+        await activeCalls?.stop();
         stopFacade();
         stopPreparedBoundary();
         await stopNativeHost();

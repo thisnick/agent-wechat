@@ -238,7 +238,7 @@ fn message_row(message: &Value) -> [String; 4] {
     };
     let label = match kind {
         Some(3) => "[Photo]",
-        Some(34) => "[Voice message]",
+        Some(34) => &transcript_label(message),
         Some(43 | 62) => "[Video]",
         Some(47) => "[Sticker]",
         Some(wechat_core::app_subtypes::MESSAGE_TYPE) => app_message_label(message),
@@ -253,6 +253,13 @@ fn message_row(message: &Value) -> [String; 4] {
     let body = match upload_size(message) {
         Some(size) => format!("{body} ({})", format_size(size)),
         None => body,
+    };
+    let body = match message["translation"]["text"].as_str() {
+        Some(text) if !text.is_empty() => {
+            let provider = provider_name(&message["translation"]["provider"]);
+            format!("{body} [translated by {provider}] {text}")
+        }
+        _ => body,
     };
     let id = message["id"]
         .as_str()
@@ -271,6 +278,27 @@ fn message_row(message: &Value) -> [String; 4] {
         one_line(timestamp.as_deref().unwrap_or("—")),
         id,
     ]
+}
+
+/// The name of the service that made a transcript or translation, for people to read.
+pub(crate) fn provider_name(provider: &Value) -> String {
+    match provider.as_str() {
+        Some("wechat") => "WeChat".into(),
+        Some(other) => one_line(other),
+        None => "Unknown provider".into(),
+    }
+}
+
+/// A voice note's label, with its transcript and who made it when it has one.
+fn transcript_label(message: &Value) -> String {
+    let transcript = &message["transcript"];
+    match transcript["text"].as_str().filter(|text| !text.is_empty()) {
+        Some(text) => format!(
+            "[Voice message, text by {}] {text}",
+            provider_name(&transcript["provider"])
+        ),
+        None => "[Voice message]".into(),
+    }
 }
 
 /// `label` with the size of the group of photos and videos the message was
@@ -439,6 +467,18 @@ fn format_size(bytes: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
+/// The unread count, with a note when the chat was marked unread by hand.
+fn unread_cell(chat: &Value) -> String {
+    let count = chat["unreadCount"]
+        .as_i64()
+        .map_or_else(|| "—".into(), |count| count.to_string());
+    if chat["markedUnread"] == true {
+        format!("{count} (marked)")
+    } else {
+        count
+    }
+}
+
 fn chat_row(chat: &Value) -> [String; 5] {
     let id = chat["id"].as_str().or_else(|| chat["username"].as_str());
     let name = chat["displayName"]
@@ -459,9 +499,7 @@ fn chat_row(chat: &Value) -> [String; 5] {
         shortened(name.unwrap_or("—"), 28),
         one_line(id.unwrap_or("—")),
         one_line(kind.unwrap_or("—")),
-        chat["unreadCount"]
-            .as_i64()
-            .map_or_else(|| "—".into(), |count| count.to_string()),
+        unread_cell(chat),
         shortened(chat["lastMessage"]["text"].as_str().unwrap_or("—"), 40),
     ]
 }
@@ -616,6 +654,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_chat_list_notes_a_chat_marked_unread_by_hand() {
+        use serde_json::json;
+        let unread = |chat: Value| chat_row(&chat)[3].clone();
+        assert_eq!(
+            unread(json!({"unreadCount": 0, "markedUnread": true})),
+            "0 (marked)"
+        );
+        assert_eq!(
+            unread(json!({"unreadCount": 2, "markedUnread": false})),
+            "2"
+        );
+        assert_eq!(unread(json!({"unreadCount": null})), "—");
+    }
+
+    #[test]
     fn app_messages_without_text_print_their_subtype() {
         let body = |message: Value| message_row(&message)[1].clone();
         for (subtype, label) in [
@@ -656,6 +709,32 @@ mod tests {
         let recalled =
             serde_json::json!({"type":10000,"body":"[Message recalled]","mediaGroup":group});
         assert_eq!(body(recalled), "[Message recalled]");
+    }
+
+    #[test]
+    fn a_transcript_prints_with_its_provider() {
+        let body = |transcript: Value| {
+            message_row(&serde_json::json!({"type":34,"body":null,"transcript":transcript}))[1]
+                .clone()
+        };
+        assert_eq!(body(Value::Null), "[Voice message]");
+        let said = |provider: &str| serde_json::json!({"provider":provider,"status":"done","text":"hello"});
+        assert_eq!(
+            body(said("wechat")),
+            "[Voice message, text by WeChat] hello"
+        );
+        assert_eq!(body(said("other")), "[Voice message, text by other] hello");
+        let failed = serde_json::json!({"provider":"wechat","status":"failed","text":""});
+        assert_eq!(body(failed), "[Voice message]");
+    }
+
+    #[test]
+    fn a_translation_prints_after_the_text_with_its_provider() {
+        let mut message = serde_json::json!({"type":1,"body":"Hi",
+            "translation":{"provider":"wechat","text":"你好","to":"zh_CN"}});
+        assert_eq!(message_row(&message)[1], "Hi [translated by WeChat] 你好");
+        message["translation"]["provider"] = "other".into();
+        assert_eq!(message_row(&message)[1], "Hi [translated by other] 你好");
     }
 
     #[test]

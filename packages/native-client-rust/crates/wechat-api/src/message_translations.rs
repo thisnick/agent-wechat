@@ -2,7 +2,10 @@
 use super::*;
 
 pub(super) fn routes() -> Router<App> {
-    Router::new().api_route("/v1/accounts/{a}/messages/{id}/translate", post(translate))
+    Router::new().api_route(
+        "/v1/accounts/{a}/messages/{id}/translation",
+        post(translate).delete(clear),
+    )
 }
 
 async fn translate(
@@ -13,6 +16,15 @@ async fn translate(
 ) -> ApiResult<Json<wechat_core::MessageTranslation>> {
     c.require(Some(&a), "read")?;
     Ok(Json(app.core.translate_message(&a, &id, &request).await?))
+}
+
+async fn clear(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+) -> ApiResult<Json<wechat_core::MessageTranslationRemoval>> {
+    c.require(Some(&a), "read")?;
+    Ok(Json(app.core.clear_message_translation(&a, &id).await?))
 }
 
 #[cfg(test)]
@@ -45,7 +57,7 @@ mod tests {
         let issue = r#"{"name":"sender","accounts":["one"],"scopes":["send"]}"#;
         let (_, issued) = send(post(owner, "/v1/tokens", issue)).await;
         let send_only = issued["token"].as_str().unwrap();
-        let path = "/v1/accounts/one/messages/msg_eyJkYXRhYmFzZSI6Im1lc3NhZ2VfMC5kYiIsInRhYmxlIjoiTXNnX2EiLCJsb2NhbElkIjoiMSJ9/translate";
+        let path = "/v1/accounts/one/messages/msg_eyJkYXRhYmFzZSI6Im1lc3NhZ2VfMC5kYiIsInRhYmxlIjoiTXNnX2EiLCJsb2NhbElkIjoiMSJ9/translation";
         for (token, body, status, code) in [
             (send_only, r#"{"to":"en"}"#, 403, "forbidden"),
             (owner, r#"{"to":"x"}"#, 400, "invalid_translation_language"),

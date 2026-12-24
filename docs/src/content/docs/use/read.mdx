@@ -1,6 +1,6 @@
 ---
 title: Read and follow chats
-description: List and search chats and messages, read shared articles, pin and fold chats, follow new messages as they arrive, mark chats read, read and organize your Favorites, and read Moments and their notices.
+description: List and search chats and messages, read shared articles, pin and fold chats, follow new messages as they arrive, mark chats read or unread, read and organize your Favorites, and read Moments and their notices.
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -141,31 +141,42 @@ The daemon opens the page the way WeChat does, signed in as your account, and re
 
 ## Translate a message
 
-WeChat can translate a text message, or the reply text of a quote, into another language.
+WeChat can translate a text message, the reply text of a quote, or a voice note that was [turned into text](/use/media/#turn-a-voice-note-into-text).
 
 <Tabs syncKey="client">
 <TabItem label="CLI">
 
 ```bash
 wx messages translate MESSAGE_ID --to en
+wx messages translate MESSAGE_ID --clear
 ```
 
-The command prints the translation, then WeChat's credit on standard error.
+The command prints the translation, and who made it on standard error. `--clear` removes the saved translation.
 
 </TabItem>
 <TabItem label="HTTP API">
 
 ```bash
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"to":"en"}' "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/translate"
+  -d '{"to":"en"}' "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/translation"
+curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/translation"
 ```
 
-The response has the `text`, its `targetLanguage`, the `sourceLanguage` WeChat found, and WeChat's `credit`. The token needs `read` scope.
+The response has the `text`, its language in `to`, and the `provider` that made it. `DELETE` removes the saved translation. The token needs `read` scope.
 
 </TabItem>
 </Tabs>
 
-Name the language as WeChat does, such as `en`, `zh_CN` or `ja`. Show the credit, such as "Translated by Weixin", with the text. A message that is already in that language comes back unchanged and without a credit. The message's text goes to WeChat for this, and the translation isn't saved, so asking again translates it again.
+Name the language as WeChat does, such as `en`, `zh_CN` or `ja`. The message's text goes to WeChat for this.
+
+The translation is saved with the message, as the official app does, and the message then has it as `translation`. A message has one translation: another language replaces it, and asking for the saved language again returns it without asking WeChat. A recall removes it. `provider` says who made the text. A text saved in the WeChat profile is reported as `wechat`, because WeChat's own translation is the only one that is saved there today. Accept values you don't know.
+
+| Error | Meaning |
+| --- | --- |
+| `translation_not_needed` | The message already is in that language. |
+| `voice_transcript_required` | Turn the voice note into text first. |
+| `translation_text_required` | The message has no text to translate. |
+| `translation_failed` | WeChat didn't translate it. You can try again, and a translation saved earlier stays. |
 
 ## Pin chats
 
@@ -302,6 +313,32 @@ Add `--json` for one JSON event per line. The first run starts from the newest e
 </Tabs>
 
 This marks the whole chat read on your other devices too. If the chat changed since you read it, the request is refused. Read the chat again and retry.
+
+## Mark a chat unread
+
+To come back to a chat later, mark it unread, as you can from the chat list in WeChat:
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx chats unread CHAT_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" \
+  "$WX/accounts/$ACCOUNT/threads/CHAT_ID/unread-mark"
+```
+
+</TabItem>
+</Tabs>
+
+The chat then shows `markedUnread: true` and a `badgeCount` of at least 1. Its `unreadCount` still counts only unread messages. The mark goes to your other devices too: `remoteSync` in the response says whether WeChat accepted it. Marking the chat read, here or on another device, removes the mark. Official accounts and WeChat's built-in service chats can't be marked unread.
+
+If WeChat's answer is lost when you mark a chat read, `phoneNotification.state` is `needs_review` and your other devices may still show the chat as unread. To send the read again, mark the chat unread and then read.
 
 ## Read your Favorites
 

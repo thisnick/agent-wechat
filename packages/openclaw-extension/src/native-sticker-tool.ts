@@ -5,7 +5,7 @@ import type { OpenClawPluginApi, OpenClawPluginToolContext } from "openclaw/plug
 import type { MediaAsset, PreparedSticker } from "@agent-wechat/shared";
 import { ensureNativeHost } from "./native-host.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
-import { resolveWeChatAccount } from "./types.ts";
+import { resolveWeChatToolAccount } from "./account-routing.ts";
 import { withStickerFiles } from "./sticker-files.ts";
 const name = "wechat_stickers";
 const extensions: Record<string, string[]> = {
@@ -45,7 +45,7 @@ export function createNativeStickerTools(
 ): ChannelAgentTool[] {
   if (context.senderIsOwner !== true || !context.assertInvocationCurrent) return [];
   const config = () => context.getRuntimeConfig?.() ?? context.runtimeConfig ?? context.config;
-  const selected = resolveWeChatAccount(config() as Record<string, unknown>);
+  const selected = resolveWeChatToolAccount(config(), context);
   if (
     !selected?.enabled ||
     !selected.native ||
@@ -139,7 +139,7 @@ export function createNativeStickerTools(
         const guard = () => {
           signal?.throwIfAborted();
           context.assertInvocationCurrent!();
-          const account = resolveWeChatAccount(config() as Record<string, unknown>);
+          const account = resolveWeChatToolAccount(config(), context);
           if (
             context.senderIsOwner !== true ||
             !account?.enabled ||

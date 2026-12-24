@@ -83,6 +83,16 @@ pub struct NativeMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub chat_history: Option<wechat_core::ChatHistory>,
+    /// The text of a voice note, once it was turned into text in WeChat or with
+    /// `POST /v1/accounts/{account}/messages/{id}/transcript`. Omitted for other messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub transcript: Option<wechat_core::MessageTranscript>,
+    /// The message in another language, once it was translated in WeChat or with
+    /// `POST /v1/accounts/{account}/messages/{id}/translation`. Omitted when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub translation: Option<wechat_core::MessageTranslation>,
     /// Recall details. Present only when the message was recalled, in which case `body` is
     /// `[Message recalled]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -243,6 +253,17 @@ pub struct NativeThread {
     /// Number of unread messages as saved in the profile. Null when the saved data does not say.
     #[ts(type = "number | null")]
     pub unread_count: Option<i64>,
+    /// True when the chat was marked unread by hand, here or on another device, and has not been
+    /// read since. It doesn't change `unreadCount`. Null when the saved data does not say.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub marked_unread: Option<bool>,
+    /// Number to show on the chat's unread badge, as the WeChat desktop client counts it:
+    /// `unreadCount`, plus one when the chat is marked unread (or 1 when it was empty and has at
+    /// most one unread message). Null when `unreadCount` is null.
+    #[serde(default)]
+    #[ts(optional, type = "number | null")]
+    pub badge_count: Option<i64>,
     /// Saved notification preference: true when the chat is muted and false when it is not. Null
     /// means the profile cannot establish it.
     #[serde(default)]
@@ -1057,12 +1078,16 @@ pub fn typescript() -> String {
         wechat_core::RedPacketOpenResult::decl(),
         wechat_core::MessageTranslationRequest::decl(),
         wechat_core::MessageTranslation::decl(),
-        wechat_core::VoiceTranscript::decl(),
+        wechat_core::MessageTranslationRemoval::decl(),
+        wechat_core::TranscriptStatus::decl(),
+        wechat_core::MessageTranscript::decl(),
         NativeTransferQuery::decl(),
         NativeTransfer::decl(),
         NativeTransferPage::decl(),
         wechat_core::TransferDirection::decl(),
         NativeReadRequest::decl(),
+        wechat_core::ThreadUnreadSyncState::decl(),
+        wechat_core::ThreadUnreadMark::decl(),
         wechat_core::TypingMode::decl(),
         wechat_core::TypingSendRequest::decl(),
         wechat_core::TypingDeliveryStatus::decl(),

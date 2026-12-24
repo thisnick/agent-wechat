@@ -213,10 +213,21 @@ export function seeder(stack, { templates } = {}) {
     refuseSavedLogin: (account, code) => stack.control({ op: "saved_login_fault", account: account.id, code }),
     /**
      * A message from a contact; `self` makes it a message from the account itself. In a
-     * group, `sender` names the contact who speaks.
+     * group, `sender` names the contact who speaks. Pass `replyTo` (and optionally
+     * `partial`) to quote an earlier text message in the same conversation.
      */
-    inbound: (peer, body, { self = false, notify = true, sender } = {}) =>
-      stack.control({ op: "inbound", account: ACCOUNT.id, peer, body, self_sent: self, notify, sender }),
+    inbound: (peer, body, { self = false, notify = true, sender, replyTo, partial } = {}) =>
+      stack.control({
+        op: "inbound",
+        account: ACCOUNT.id,
+        peer,
+        body,
+        self_sent: self,
+        notify,
+        sender,
+        ...(replyTo !== undefined ? { reply_to: replyTo } : {}),
+        ...(partial !== undefined ? { partial } : {}),
+      }),
     /**
      * An image, file, video, voice note, sticker, forwarded chat history (`chat_history`), Group
      * Note (`group_note`, then `group_note_joined` for its next copy) or Channels contact card
@@ -281,6 +292,20 @@ export function seeder(stack, { templates } = {}) {
         `${thread} to hold ${minimum} message(s)`,
         async () => (await client.messages(ACCOUNT.id, thread, { limit: 100 })).items,
         (items) => items.length >= minimum,
+      );
+    },
+    /** Marks a conversation read on the hub, at the state the hub shows now. */
+    async markRead(thread) {
+      const { readStateVersion } = await client.thread(ACCOUNT.id, thread);
+      await client.markRead(ACCOUNT.id, thread, readStateVersion);
+    },
+    /** Marks a conversation unread on another device of the account and waits for the hub to show it. */
+    async markUnreadElsewhere(thread) {
+      await stack.control({ op: "thread_unread", account: ACCOUNT.id, peer: thread });
+      return until(
+        `${thread} to be marked unread`,
+        () => client.thread(ACCOUNT.id, thread),
+        (current) => current.markedUnread === true,
       );
     },
     /** Messages of a conversation, oldest first. */

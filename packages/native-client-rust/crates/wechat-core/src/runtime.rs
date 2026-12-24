@@ -2,7 +2,7 @@
 mod article;
 pub use article::*;
 #[path = "contact_classification.rs"]
-mod contact_classification;
+pub(crate) mod contact_classification;
 #[path = "contact_privacy_state.rs"]
 mod contact_privacy_state;
 #[path = "contact_requests.rs"]
@@ -48,7 +48,8 @@ mod incoming_groups;
 #[path = "logout.rs"]
 mod logout;
 #[path = "message_results.rs"]
-mod message_results;
+pub(crate) mod message_results;
+pub use message_results::{MessageResultProvider, MessageTranscript, TranscriptStatus};
 #[path = "message_translations.rs"]
 mod message_translations;
 #[path = "metadata.rs"]
@@ -61,12 +62,13 @@ mod openim_projection;
 pub(crate) mod openim_sync;
 #[path = "outgoing_recall.rs"]
 mod outgoing_recall;
-pub use message_translations::{MessageTranslation, MessageTranslationRequest};
+pub use message_translations::{
+    MessageTranslation, MessageTranslationRemoval, MessageTranslationRequest,
+};
 #[path = "transfer_actions.rs"]
 mod transfer_actions;
 #[path = "voice_transcripts.rs"]
 mod voice_transcripts;
-pub use voice_transcripts::VoiceTranscript;
 pub use wechat_protocol::GroupMutation;
 #[path = "sync_projection.rs"]
 mod sync_projection;

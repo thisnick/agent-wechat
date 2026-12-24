@@ -881,7 +881,7 @@ enum MessageCommand {
     },
     /// Print the Official Account article a message links to, as Markdown. The daemon fetches the page with the account's web session; only mp.weixin.qq.com links are read.
     Article(article_cli::MessageArticleArgs),
-    /// Translate a text message with WeChat's own translation.
+    /// Translate a message with WeChat's own translation, or remove its translation.
     Translate(translate_cli::TranslateArgs),
     /// Turn a voice note into text with WeChat's own transcription.
     Transcribe(transcribe_cli::TranscribeArgs),

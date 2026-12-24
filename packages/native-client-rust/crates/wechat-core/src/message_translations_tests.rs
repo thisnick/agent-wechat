@@ -223,7 +223,7 @@ async fn a_message_is_sent_for_translation_without_its_group_sender() {
         .await
         .unwrap();
     assert_eq!(translation.text, "translated");
-    assert_eq!(translation.target_language, "zh_CN");
+    assert_eq!(translation.to, "zh_CN");
     let quote = "<msg><appmsg><title>My reply</title><type>57</type><refermsg><type>1</type><svrid>1</svrid><content>Original</content></refermsg></appmsg></msg>";
     let id = receive(&core, 49, "peer", quote, 702);
     core.translate_message("one", &id, &to("en")).await.unwrap();
@@ -273,6 +273,9 @@ async fn a_translation_is_saved_once_per_message_and_can_be_cleared() {
     let first = core.translate_message("one", &id, &to("zh-cn")).await;
     let first = first.unwrap();
     assert_eq!(saved(&core, &id), pair("translated", "zh_CN"));
+    let shown = json!({"provider": "wechat", "text": "translated", "to": "zh_CN"});
+    assert_eq!(core.message("one", &id).unwrap()["translation"], shown);
+    assert_eq!(serde_json::to_value(&first).unwrap(), shown);
     // The same language again needs no request, another one replaces it.
     let again = core.translate_message("one", &id, &to("zh_CN")).await;
     assert_eq!(again.unwrap(), first);
@@ -289,10 +292,12 @@ async fn a_translation_is_saved_once_per_message_and_can_be_cleared() {
     // A signed-out account still has what was saved, and can remove it.
     core.logout_local("one").unwrap();
     let offline = core.translate_message("one", &id, &to("ja")).await;
-    assert_eq!(offline.unwrap().target_language, "ja");
+    assert_eq!(offline.unwrap().to, "ja");
     for _ in 0..2 {
         core.clear_message_translation("one", &id).await.unwrap();
         assert_eq!(saved(&core, &id), None);
+        let message = core.message("one", &id).unwrap();
+        assert!(message.get("translation").is_none());
     }
     let error = core.translate_message("one", &id, &to("ja")).await;
     assert!(codes::AUTH_REQUIRED.is_in(&error.unwrap_err()));

@@ -1,5 +1,6 @@
 import type {
   MessageArticle,
+  MessageTranscript,
   Moment,
   MomentCommentBody,
   MomentCommentOperation,
@@ -20,10 +21,10 @@ import type {
   NativeContactLabelList,
   NativeOperation,
   MessageTranslation,
+  MessageTranslationRemoval,
   RedPacketOpenResult,
   RedPacketQuery,
   RedPacketView,
-  VoiceTranscript,
 } from "./native.generated.js";
 import { NATIVE_MAX_SOURCE_BYTES } from "./native.generated.ts";
 import type { NativeBinaryContent } from "./native-images.ts";
@@ -214,33 +215,40 @@ export class NativeSocialMethods extends NativeImageMethods {
     return JSON.parse(new TextDecoder().decode(await this.readBounded(response))) as MessageArticle;
   }
   /**
-   * Translate a text message, or the reply text of a quote, with WeChat's own translation. `to` is a
-   * language as WeChat names it, such as `en` or `zh_CN`. The translation is returned and not stored.
-   * Show its `credit` with the text. A message without text to translate fails with
+   * Translate a text message, the reply text of a quote, or the saved transcript of a voice note
+   * with WeChat's own translation. `to` is a language as WeChat names it, such as `en` or `zh_CN`.
+   * The translation is saved with the message in place of the one it had, and one already saved in
+   * that language is returned without asking WeChat. `provider` says who made it: accept values you
+   * don't know. A text already in that language fails with `translation_not_needed`, a voice note
+   * without a transcript with `voice_transcript_required`, a message without text to translate with
    * `translation_text_required`, and one WeChat didn't translate with `translation_failed`.
    */
   async translateMessage(accountId: string, messageId: string, to: string, signal?: AbortSignal): Promise<MessageTranslation> {
     // The daemon may ask WeChat twice, so this can outlast an ordinary request.
     const response = await this.response(
-      `v1/accounts/${id(accountId)}/messages/${id(messageId)}/translate`,
+      `v1/accounts/${id(accountId)}/messages/${id(messageId)}/translation`,
       { method: "POST", body: JSON.stringify({ to }), signal },
       false,
       Math.max(this.timeoutMs, TRANSLATION_TIMEOUT_MS),
     );
     return JSON.parse(new TextDecoder().decode(await this.readBounded(response))) as MessageTranslation;
   }
-
+  /** Remove the translation saved with a message. Removing none is no error. */
+  clearMessageTranslation(accountId: string, messageId: string): Promise<MessageTranslationRemoval> {
+    return this.request(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/translation`, { method: "DELETE" });
+  }
   /**
    * Turn a voice note into text with WeChat's own transcription. The daemon downloads the note if
-   * needed and sends its audio to WeChat; the text is returned and not stored, so a second call
-   * transcribes it again. Another kind of message fails with `voice_message_required`, a refusal
+   * needed, sends its audio to WeChat and saves the text with the message; a text that is already
+   * saved is returned without asking WeChat. `provider` says who made it: accept values you don't
+   * know. The `status` is `failed`, with an empty text, when no speech was heard. Another kind of message fails with `voice_message_required`, a refusal
    * with `voice_transcription_failed`, and no text within a minute with
    * `voice_transcription_timeout`.
    */
-  async transcribeMessage(accountId: string, messageId: string, signal?: AbortSignal): Promise<VoiceTranscript> {
-    const path = `v1/accounts/${id(accountId)}/messages/${id(messageId)}/transcribe`;
+  async transcribeMessage(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageTranscript> {
+    const path = `v1/accounts/${id(accountId)}/messages/${id(messageId)}/transcript`;
     const response = await this.response(path, { method: "POST", signal }, false, Math.max(this.timeoutMs, TRANSCRIBE_TIMEOUT_MS));
-    return JSON.parse(new TextDecoder().decode(await this.readBounded(response, 1024 * 1024))) as VoiceTranscript;
+    return JSON.parse(new TextDecoder().decode(await this.readBounded(response, 1024 * 1024))) as MessageTranscript;
   }
   /**
    * Inspect an ordinary red packet's cover status (`receivewxhb`) or receipt details (`qrydetailwxhb`)

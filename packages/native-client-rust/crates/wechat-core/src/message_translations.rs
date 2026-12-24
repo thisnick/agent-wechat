@@ -12,7 +12,7 @@ use crate::{
     downloads::{MSG_TYPE_TEXT, MSG_TYPE_VOICE},
 };
 use anyhow::ensure;
-use wechat_profile::{MessageResult, SavedTranscript};
+use wechat_profile::{MessageResult, SavedTranscript, SavedTranslation};
 use wechat_protocol::msg_translate::{
     TextLangDetectReply, TranslateReply, TranslateTextInput, MAX_TRANSLATE_TEXT_BYTES,
 };
@@ -25,16 +25,37 @@ pub struct MessageTranslationRequest {
     pub to: String,
 }
 
-/// A message's text in another language.
+/// A message's text in another language, saved with the message.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageTranslation {
-    /// ID of the message.
-    pub message_id: String,
+    /// Who made the translation: `wechat` for WeChat's own. Accept values you don't know, because
+    /// others may be added.
+    #[ts(type = "\"wechat\" | (string & {})")]
+    pub provider: MessageResultProvider,
     /// The translated text.
     pub text: String,
-    /// Language of `text`.
-    pub target_language: String,
+    /// Language of `text`, as WeChat names it, such as `en` or `zh_CN`. Empty when the saved
+    /// message doesn't say.
+    pub to: String,
+}
+
+impl From<SavedTranslation> for MessageTranslation {
+    fn from(saved: SavedTranslation) -> Self {
+        Self {
+            provider: MessageResultProvider::Wechat,
+            text: saved.text,
+            to: saved.language,
+        }
+    }
+}
+
+/// A message whose translation was removed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageTranslationRemoval {
+    /// ID of the message.
+    pub message_id: String,
 }
 
 /// Check a language name and write it as WeChat does: `zh-cn` becomes `zh_CN`
@@ -226,9 +247,9 @@ impl Core {
         crate::source_message_id(message_id)?;
         let target = language(&request.to)?;
         let translation = |text| MessageTranslation {
-            message_id: message_id.to_owned(),
+            provider: MessageResultProvider::Wechat,
             text,
-            target_language: target.clone(),
+            to: target.clone(),
         };
         let (owned, id) = (account.to_owned(), message_id.to_owned());
         let saved = self
@@ -322,11 +343,12 @@ impl Core {
         self: &Arc<Self>,
         account: &str,
         message_id: &str,
-    ) -> Result<()> {
+    ) -> Result<MessageTranslationRemoval> {
         crate::source_message_id(message_id)?;
-        let _guard = self.lock_account(account).await?;
-        let (owned, id) = (account.to_owned(), message_id.to_owned());
-        self.read(account, move |core| {
+        let guard = self.lock_account(account).await?;
+        let (core, owned, id) = (self.clone(), account.to_owned(), message_id.to_owned());
+        blocking(move || {
+            let _guard = guard;
             let own = core.profile_username(&owned)?.unwrap_or_default();
             core.unrecalled_message(&owned, &id, &own)?;
             let cleared = MessageResult::TranslationCleared;
@@ -334,7 +356,7 @@ impl Core {
                 core.save_message_result(&owned, &id, cleared)?,
                 codes::MESSAGE_RECALLED
             );
-            Ok(())
+            Ok(MessageTranslationRemoval { message_id: id })
         })
         .await
     }
