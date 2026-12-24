@@ -9,6 +9,7 @@ mod attr;
 mod auth;
 mod crypto;
 mod download;
+mod launch;
 mod usage_search;
 mod wxapkg;
 
@@ -21,22 +22,22 @@ pub use attr::{
     decode_launch_wxa_app_response, decode_wxa_attr_sync_response,
     decode_wxa_attr_sync_response_merging, encode_batch_wxa_attr_sync_request,
     encode_check_short_link_request, encode_get_runtime_session_request,
-    encode_launch_business_wxaapp_request, encode_launch_wxa_app_request,
-    encode_wxa_attr_sync_request, encode_wxa_attr_sync_request_with_version,
-    BatchWxaAttrSyncReqItem, CheckShortLinkResult, LaunchActionResult, LaunchBusinessWxaappResult,
-    MiniProgramMetadata, WxaModuleInfo, WxaPluginInfo, WxaWidgetInfo, CGI_BATCH_WXA_ATTR_SYNC,
-    CGI_GET_RUNTIME_SESSION, CGI_LAUNCH_BIZ_WXA_APP, CGI_LAUNCH_WXA_APP, CGI_WXA_ATTR_SYNC,
-    CGI_WXA_CHECK_SHORT_LINK, PATH_BATCH_WXA_ATTR_SYNC, PATH_GET_RUNTIME_SESSION,
-    PATH_LAUNCH_BIZ_WXA_APP, PATH_LAUNCH_WXA_APP, PATH_WXA_ATTR_SYNC, PATH_WXA_CHECK_SHORT_LINK,
-    WXA_RUNTIME_APP_ID,
+    encode_get_runtime_session_request_with_profile, encode_launch_business_wxaapp_request,
+    encode_launch_wxa_app_request, encode_wxa_attr_sync_request,
+    encode_wxa_attr_sync_request_with_version, BatchWxaAttrSyncReqItem, CheckShortLinkResult,
+    LaunchActionResult, LaunchBusinessWxaappResult, MiniProgramMetadata, WxaModuleInfo,
+    WxaPluginInfo, WxaWidgetInfo, CGI_BATCH_WXA_ATTR_SYNC, CGI_GET_RUNTIME_SESSION,
+    CGI_LAUNCH_BIZ_WXA_APP, CGI_LAUNCH_WXA_APP, CGI_WXA_ATTR_SYNC, CGI_WXA_CHECK_SHORT_LINK,
+    PATH_BATCH_WXA_ATTR_SYNC, PATH_GET_RUNTIME_SESSION, PATH_LAUNCH_BIZ_WXA_APP,
+    PATH_LAUNCH_WXA_APP, PATH_WXA_ATTR_SYNC, PATH_WXA_CHECK_SHORT_LINK, WXA_RUNTIME_APP_ID,
 };
 pub use auth::{
     decode_js_authorize_confirm_response, decode_js_authorize_response, decode_js_login_response,
     decode_js_operate_wx_data_response, decode_js_refresh_session_response,
     decode_jsapi_preverify_response, decode_wxa_get_auth_info_response,
     encode_js_authorize_confirm_request, encode_js_authorize_request,
-    encode_js_get_user_wx_phone_request, encode_js_login_request,
-    encode_js_operate_wx_data_request, encode_js_refresh_session_request,
+    encode_js_get_user_wx_phone_request, encode_js_get_user_wx_phone_request_with_profile,
+    encode_js_login_request, encode_js_operate_wx_data_request, encode_js_refresh_session_request,
     encode_jsapi_preverify_request, encode_wxa_get_auth_info_request, mask_mobile_number,
     JsApiPreVerifyResult, JsAuthorizeResult, JsLoginResult, JsOperateWxDataResult,
     JsRefreshSessionResult, WxaAuthItem, WxaGetAuthInfoResult, CGI_JSAPI_PREVERIFY,
@@ -48,24 +49,31 @@ pub use auth::{
 pub use crypto::{decrypt_wxapkg_if_needed, hmac_sha1, pbkdf2_hmac_sha1, sha1, V1MMWX_MAGIC};
 pub use download::{
     decode_batch_get_download_url_response, decode_get_wxa_cdn_download_url_response,
-    encode_batch_get_download_url_requests, encode_get_wxa_cdn_download_url_request,
-    CdnDownloadUrlReqSpec, CdnDownloadUrlResult, DownloadUrlItem, DownloadUrlReqSpec,
+    encode_batch_get_download_url_requests, encode_batch_get_download_url_requests_with_profile,
+    encode_get_wxa_cdn_download_url_request, CdnDownloadUrlReqSpec, CdnDownloadUrlResult,
+    DownloadRequestProfile, DownloadUrlItem, DownloadUrlReqSpec, SessionKeyMode,
     CGI_BATCH_GET_DOWNLOAD_URL, CGI_GET_WXA_CDN_DOWNLOAD_URL, PATH_BATCH_GET_DOWNLOAD_URL,
-    PATH_GET_WXA_CDN_DOWNLOAD_URL,
+    PATH_GET_WXA_CDN_DOWNLOAD_URL, WXA_ANDROID_CLIENT_VERSION, WXA_IMAC_PLUGIN_CLIENT_VERSION,
+    WXA_IOS_CLIENT_VERSION, WXA_MAC_CLIENT_VERSION, WXA_MAC_DEVICE_TYPE,
 };
+pub use launch::{scene, MiniProgramLaunchContext, MiniProgramReferrerInfo};
 pub use usage_search::{
-    decode_get_wxa_usage_record_response, decode_h5_auth_response, decode_h5_ext_transfer_response,
+    build_wxa_pc_search_json, build_wxa_search_json, decode_get_wxa_usage_record_response,
+    decode_h5_auth_response, decode_h5_ext_transfer_response,
     decode_update_wxa_usage_record_response, decode_web_search_response,
-    encode_get_wxa_usage_record_request, encode_h5_auth_request, encode_h5_ext_transfer_request,
-    encode_update_wxa_usage_record_request, encode_web_search_request, H5AuthSession,
-    H5ExtTransferReply, TransferCgiRoute, WxaUsageRecordItem, WxaUsageRecordList,
+    encode_get_wxa_usage_record_request, encode_h5_auth_request,
+    encode_h5_auth_request_with_profile, encode_h5_ext_transfer_request,
+    encode_h5_ext_transfer_request_with_profile, encode_update_wxa_usage_record_request,
+    encode_web_search_request, inspect_search_json_error, parse_miniprogram_search_json,
+    strip_search_highlight_tags, H5AuthSession, H5ExtTransferReply, MiniProgramSearchItem,
+    MiniProgramSearchPage, TransferCgiRoute, WxaUsageRecordItem, WxaUsageRecordList,
     CGI_ACCOUNT_SUG_SEARCH, CGI_ACCOUNT_WEB_SEARCH, CGI_GET_WXA_USAGE_RECORD, CGI_H5_AUTH,
     CGI_H5_EXT_TRANSFER, CGI_MM_PC_WEB_SEARCH, CGI_SEARCH_SUGGESTION, CGI_UPDATE_WXA_USAGE_RECORD,
-    CGI_WEAPP_SUG_SEARCH, H5_AUTH_CONTEXT, H5_TRANSFER_CONTROL_DEFAULT, PATH_ACCOUNT_SUG_SEARCH,
-    PATH_ACCOUNT_WEB_SEARCH, PATH_GET_WXA_USAGE_RECORD, PATH_H5_AUTH, PATH_H5_EXT_TRANSFER,
-    PATH_MM_PC_WEB_SEARCH, PATH_SEARCH_SUGGESTION, PATH_UPDATE_WXA_USAGE_RECORD,
-    PATH_WEAPP_SUG_SEARCH, WXA_SEARCH_BUSINESS_TYPE, WXA_SEARCH_CLI_VERSION,
-    WXA_SEARCH_SCENE_GLOBAL, WXA_SEARCH_SCENE_WXAPP,
+    CGI_WEAPP_SUG_SEARCH, H5_AUTH_CONTEXT, H5_SEARCH_URL, H5_TRANSFER_CONTROL_DEFAULT,
+    PATH_ACCOUNT_SUG_SEARCH, PATH_ACCOUNT_WEB_SEARCH, PATH_GET_WXA_USAGE_RECORD, PATH_H5_AUTH,
+    PATH_H5_EXT_TRANSFER, PATH_MM_PC_WEB_SEARCH, PATH_SEARCH_SUGGESTION,
+    PATH_UPDATE_WXA_USAGE_RECORD, PATH_WEAPP_SUG_SEARCH, WXA_SEARCH_BUSINESS_TYPE,
+    WXA_SEARCH_CLI_VERSION, WXA_SEARCH_SCENE_GLOBAL, WXA_SEARCH_SCENE_WXAPP,
 };
 pub use wxapkg::{
     mime_type_for_path, normalize_asset_path, normalize_route, parse_app_config, AppConfig,

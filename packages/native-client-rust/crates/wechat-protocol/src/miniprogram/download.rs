@@ -16,6 +16,74 @@ pub const CGI_GET_WXA_CDN_DOWNLOAD_URL: u16 = 1139;
 /// Short-link path for `getwxacdndownloadurl`.
 pub const PATH_GET_WXA_CDN_DOWNLOAD_URL: &str = "/cgi-bin/mmbiz-bin/wxaapp/getwxacdndownloadurl";
 
+/// Mac WeChat 4.2.1.9 client version (`0xf2642109`).
+pub const WXA_MAC_CLIENT_VERSION: i32 = -228_318_967;
+/// Device type string used by Mac WeChat for Mini Program CGIs.
+pub const WXA_MAC_DEVICE_TYPE: &str = "UnifiedPCMac";
+/// iOS WeChat client version (`0x18003630`).
+pub const WXA_IOS_CLIENT_VERSION: i32 = 0x1800_3630;
+/// Android WeChat client version (`0x28003637`).
+pub const WXA_ANDROID_CLIENT_VERSION: i32 = 0x2800_3637;
+/// WeChatAppEx iMac plugin client version (`0x100066dd`).
+pub const WXA_IMAC_PLUGIN_CLIENT_VERSION: i32 = 0x1000_66dd;
+
+/// Source of `BaseRequest.SessionKey` when encoding profile-aware Mini Program requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SessionKeyMode {
+    /// Emit a single zero byte (`[0]`).
+    #[default]
+    Zero,
+    /// Emit the literal ASCII placeholder `b"sessionkey"`.
+    Literal,
+    /// Emit the account's real session key when non-empty (falling back to `[0]`).
+    Account,
+}
+
+/// Client identity and outer envelope options for profile-aware Mini Program CGIs.
+#[derive(Debug, Clone, Default)]
+pub struct DownloadRequestProfile {
+    /// Override for `BaseRequest.ClientVersion`.
+    pub client_version: Option<i32>,
+    /// Override for `BaseRequest.DeviceType`.
+    pub device_type: Option<String>,
+    /// Source of `BaseRequest.SessionKey`.
+    pub session_key_mode: SessionKeyMode,
+    /// Optional outer MMTLS header client version override.
+    pub outer_client_version: Option<u32>,
+    /// Optional outer `scene` field (field 3 on `BatchGetDownloadUrlRequest`).
+    pub outer_scene: Option<u32>,
+    /// Optional `CommRequestSource` scene (field 4 on `BatchGetDownloadUrlRequest`).
+    pub request_source_scene: Option<u32>,
+}
+
+/// Encode a `BaseRequest` using an explicit [`DownloadRequestProfile`].
+pub(crate) fn wxa_base_request(
+    account: &AccountState,
+    profile: &DownloadRequestProfile,
+) -> Result<Vec<u8>> {
+    let session_key: &[u8] = match profile.session_key_mode {
+        SessionKeyMode::Zero => &[0],
+        SessionKeyMode::Literal => b"sessionkey",
+        SessionKeyMode::Account if !account.session_key.is_empty() => &account.session_key,
+        SessionKeyMode::Account => &[0],
+    };
+    let client_version = profile
+        .client_version
+        .unwrap_or(account.device.client_version);
+    let device_type = profile
+        .device_type
+        .as_deref()
+        .unwrap_or(&account.device.device_type);
+    p::message(&[
+        p::bytes(1, session_key),
+        p::uint(2, u64::from(account.uin)),
+        p::bytes(3, &account.device.device_id),
+        p::int32(4, client_version),
+        p::bytes(5, device_type.as_bytes()),
+        p::uint(6, 0),
+    ])
+}
+
 /// One package download descriptor for `batchgetwxadownloadurl` (CGI 1713).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DownloadUrlReqSpec {
@@ -39,6 +107,8 @@ pub struct DownloadUrlReqSpec {
     pub need_zstd: bool,
     /// Whether to echo the account UIN in field 7.
     pub include_uin: bool,
+    /// Use the account's real session key in `BaseRequest` field 1.
+    pub use_real_session_key: bool,
 }
 
 /// Decoded item returned by `batchgetwxadownloadurl` (CGI 1713).
@@ -106,14 +176,14 @@ fn is_integrated_package_type(package_type: u32) -> bool {
     matches!(package_type, 0 | 12 | 22)
 }
 
-/// Encode `BatchGetDownloadUrlRequest` (CGI 1713) using the account's native profile.
-pub fn encode_batch_get_download_url_requests(
+/// Encode `BatchGetDownloadUrlRequest` (CGI 1713) with an explicit client profile.
+pub fn encode_batch_get_download_url_requests_with_profile(
     account: &AccountState,
     specs: &[DownloadUrlReqSpec],
-    scene: u32,
+    profile: &DownloadRequestProfile,
 ) -> Result<Vec<u8>> {
     ensure!(!specs.is_empty(), "At least one package spec is required");
-    let base = wire::base_request(&account.device, account.uin, 0)?;
+    let base = wxa_base_request(account, profile)?;
     let mut parts = vec![p::bytes(1, &base)];
     for spec in specs {
         let mut pkg = vec![p::bytes(1, spec.app_id.as_bytes())];
@@ -147,10 +217,31 @@ pub fn encode_batch_get_download_url_requests(
         }
         parts.push(p::bytes(2, &p::message(&item_parts)?));
     }
-    if scene != 0 {
-        parts.push(p::bytes(4, &encode_comm_request_source(scene)?));
+    if let Some(outer_scene) = profile.outer_scene {
+        parts.push(p::uint(3, u64::from(outer_scene)));
+    }
+    if let Some(req_scene) = profile.request_source_scene {
+        parts.push(p::bytes(4, &encode_comm_request_source(req_scene)?));
     }
     p::message(&parts)
+}
+
+/// Encode `BatchGetDownloadUrlRequest` (CGI 1713) using the account's native profile.
+pub fn encode_batch_get_download_url_requests(
+    account: &AccountState,
+    specs: &[DownloadUrlReqSpec],
+    scene: u32,
+) -> Result<Vec<u8>> {
+    let profile = DownloadRequestProfile {
+        session_key_mode: if specs.iter().any(|s| s.use_real_session_key) {
+            SessionKeyMode::Account
+        } else {
+            SessionKeyMode::Zero
+        },
+        request_source_scene: (scene != 0).then_some(scene),
+        ..Default::default()
+    };
+    encode_batch_get_download_url_requests_with_profile(account, specs, &profile)
 }
 
 /// Decode `BatchGetDownloadUrlResponse` (CGI 1713).

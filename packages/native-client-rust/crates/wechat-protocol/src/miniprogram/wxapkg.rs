@@ -301,6 +301,50 @@ impl AppConfig {
         }
         "pages/index/index".to_string()
     }
+
+    /// Return `true` when `raw_route` is declared in `app-config.json` (or when no routes are listed).
+    pub fn contains_route(&self, raw_route: &str) -> bool {
+        let norm = normalize_route(raw_route);
+        if norm.is_empty() {
+            return false;
+        }
+        if self.entry_page_path.is_none()
+            && self.pages.is_empty()
+            && self.page.is_empty()
+            && self.sub_packages.is_empty()
+        {
+            return true;
+        }
+        if self
+            .entry_page_path
+            .as_deref()
+            .map(normalize_route)
+            .as_deref()
+            == Some(norm.as_str())
+        {
+            return true;
+        }
+        if self.pages.iter().any(|p| normalize_route(p) == norm) {
+            return true;
+        }
+        if self.page.keys().any(|p| normalize_route(p) == norm) {
+            return true;
+        }
+        for sp in &self.sub_packages {
+            let root = sp.root.trim().trim_matches('/');
+            for p in &sp.pages {
+                let candidate = if root.is_empty() {
+                    normalize_route(p)
+                } else {
+                    normalize_route(&format!("{root}/{}", p.trim().trim_start_matches('/')))
+                };
+                if candidate == norm {
+                    return true;
+                }
+            }
+        }
+        false
+    }
 }
 
 /// Unpacked `.wxapkg` Mini Program package.
@@ -323,6 +367,16 @@ impl MiniProgramPackage {
 
     /// Unpack a plaintext `.wxapkg` buffer beginning with `0xBE`.
     pub fn from_plain_wxapkg(data: &[u8], app_id: &str) -> Result<Self> {
+        Self::parse_plain(data, app_id, false)
+    }
+
+    /// Decrypt and unpack a game plugin `.wxapkg` with strict entry path validation.
+    pub fn from_game_plugin(raw: &[u8], provider: &str) -> Result<Self> {
+        let plain = decrypt_wxapkg_if_needed(raw, provider)?;
+        Self::parse_plain(&plain, provider, true)
+    }
+
+    fn parse_plain(data: &[u8], app_id: &str, game_plugin: bool) -> Result<Self> {
         ensure!(
             data.len() <= MAX_PACKAGE_BYTES,
             ".wxapkg exceeds size limit"
@@ -350,6 +404,9 @@ impl MiniProgramPackage {
             file_count <= MAX_ENTRY_COUNT,
             ".wxapkg file count exceeds limit"
         );
+        if game_plugin {
+            ensure!(file_count <= 1024, "plugin file count exceeds limit");
+        }
 
         let mut cursor = 18usize;
         let mut files = BTreeMap::new();
@@ -404,10 +461,22 @@ impl MiniProgramPackage {
                 decoded <= MAX_UNPACKED_PACKAGE_BYTES,
                 ".wxapkg unpacked payload exceeds size limit"
             );
-            files.insert(
-                normalize_asset_path(name_raw),
-                data[offset..entry_end].to_vec(),
-            );
+            let normalized = normalize_asset_path(name_raw);
+            if game_plugin {
+                let path = name_raw.strip_prefix('/').unwrap_or(name_raw);
+                ensure!(
+                    path.len() <= 768
+                        && normalized.strip_prefix('/') == Some(path)
+                        && !path.contains(['\\', ':', '%', '?', '#'])
+                        && !path.chars().any(char::is_control)
+                        && path.split('/').all(|p| !matches!(p, "" | "." | ".."))
+                        && !files.contains_key(&normalized)
+                        && entry_end <= declared_end
+                        && decoded <= body_len,
+                    "invalid plugin package entry"
+                );
+            }
+            files.insert(normalized, data[offset..entry_end].to_vec());
         }
         let config = files
             .get("/app-config.json")
@@ -420,11 +489,88 @@ impl MiniProgramPackage {
         })
     }
 
+    /// Resolve a declared sub-package root directory by root path or alias name.
+    pub fn module_root(&self, name: &str) -> Option<&str> {
+        let name = name.trim().trim_matches('/');
+        self.config.sub_packages.iter().find_map(|sp| {
+            let root = sp.root.trim().trim_matches('/');
+            let alias = sp.name.as_deref().map(|s| s.trim().trim_matches('/'));
+            (!name.is_empty()
+                && !root.is_empty()
+                && !root.contains('\\')
+                && root.split('/').all(|part| !matches!(part, "" | "." | ".."))
+                && (root == name || alias == Some(name)))
+            .then_some(root)
+        })
+    }
+
+    /// Return `true` when the package contains non-empty `.js` or `.html` files under `root`.
+    pub fn contains_module_code(&self, root: &str) -> bool {
+        let prefix = format!("/{}/", root.trim_matches('/'));
+        self.files
+            .range(prefix.clone()..)
+            .take_while(|(key, _)| key.starts_with(&prefix))
+            .any(|(key, value)| {
+                !value.is_empty() && (key.ends_with(".js") || key.ends_with(".html"))
+            })
+    }
+
+    /// Merge files and page configs from a sub-package into this main package.
+    pub fn merge_subpackage(&mut self, sub: MiniProgramPackage) {
+        for (k, v) in sub.config.page {
+            self.config.page.entry(k).or_insert(v);
+        }
+        for (path, bytes) in sub.files {
+            if path == "/app-config.json" {
+                continue;
+            }
+            self.files.insert(path, bytes);
+        }
+    }
+
+    /// Merge a downloaded plugin `.wxapkg` (`__PLUGINCODE__`) under `/__plugins__/<provider>/`.
+    pub fn merge_plugin(&mut self, provider: &str, plugin: MiniProgramPackage) {
+        let provider = provider.trim().trim_matches('/');
+        if provider.is_empty()
+            || !provider
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        {
+            return;
+        }
+        for (path, bytes) in plugin.files {
+            let trimmed = path.trim_start_matches('/');
+            let relative = match trimmed
+                .strip_prefix("__plugins__/")
+                .or_else(|| trimmed.strip_prefix("__plugin__/"))
+                .or_else(|| trimmed.strip_prefix("__extended__/"))
+            {
+                Some(value) => match value.split_once('/') {
+                    Some((actual, rest)) if actual == provider => rest,
+                    _ => continue,
+                },
+                None => trimmed,
+            };
+            if relative.contains('\\') || relative.split('/').any(|s| matches!(s, "" | "." | ".."))
+            {
+                continue;
+            }
+            self.files
+                .insert(format!("/__plugins__/{provider}/{relative}"), bytes);
+        }
+    }
+
     /// Look up a file by asset path.
     pub fn get_file(&self, path: &str) -> Option<&[u8]> {
         self.files
             .get(&normalize_asset_path(path))
             .map(Vec::as_slice)
+    }
+
+    /// Look up a file by asset path and decode it as lossy UTF-8 text.
+    pub fn get_text(&self, path: &str) -> Option<String> {
+        self.get_file(path)
+            .map(|b| String::from_utf8_lossy(b).into_owned())
     }
 
     /// Build a plaintext `.wxapkg` container from `(path, bytes)` entries.

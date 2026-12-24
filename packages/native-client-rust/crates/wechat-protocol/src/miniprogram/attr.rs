@@ -1,5 +1,6 @@
 //! Mini Program metadata sync, launch, short-link resolution, and runtime session codecs.
 
+use super::download::{wxa_base_request, DownloadRequestProfile};
 use super::{check_base, opt_str, opt_u64};
 use crate::client::AccountState;
 use crate::protobuf as p;
@@ -88,6 +89,12 @@ pub struct WxaPluginInfo {
     /// Prefix path where plugin files mount.
     #[serde(default)]
     pub prefix_path: String,
+    /// Only set for an explicit, well-formed automatic assignment in a game widget.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resolve_latest: bool,
+    /// Optional numeric dotted version string reported for a game widget plugin.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub version_desc: String,
 }
 
 /// Synchronized Mini Program attribute metadata.
@@ -130,6 +137,12 @@ pub struct MiniProgramMetadata {
     /// Plugin entries.
     #[serde(default)]
     pub plugins: Vec<WxaPluginInfo>,
+    /// Game plugin assignments from version metadata (`None` means not yet synced).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_plugin_grants: Option<Vec<WxaPluginInfo>>,
+    /// Game widget separated plugin entries (`package_type == 22`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_widget_plugins: Option<Vec<WxaPluginInfo>>,
     /// Optional app service type code (`4` for mini game).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_service_type: Option<u32>,
@@ -255,6 +268,397 @@ fn json_truthy(v: &serde_json::Value) -> bool {
         .unwrap_or(false)
 }
 
+fn widget_list(v: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+    v.get("widget_list")
+        .or_else(|| v.get("widgetList"))
+        .or_else(|| v.get("WidgetList"))?
+        .as_array()
+}
+
+fn widget_type(widget: &serde_json::Value) -> Option<u32> {
+    let mut values = ["package_type", "packageType", "PackageType"]
+        .iter()
+        .filter_map(|key| widget.get(*key));
+    let kind = json_u32(values.next()?)?;
+    values.all(|v| json_u32(v) == Some(kind)).then_some(kind)
+}
+
+fn parse_widgets(v: &serde_json::Value) -> Vec<WxaWidgetInfo> {
+    let Some(list) = widget_list(v) else {
+        return Vec::new();
+    };
+    list.iter()
+        .map(|w| WxaWidgetInfo {
+            package_type: widget_type(w).unwrap_or(0),
+            md5: w
+                .get("wxapkg_md5")
+                .or_else(|| w.get("md5"))
+                .or_else(|| w.get("PackageMD5"))
+                .and_then(|x| x.as_str())
+                .unwrap_or_default()
+                .to_owned(),
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy)]
+enum PluginRows {
+    Page,
+    Game,
+    GameWidget,
+}
+
+fn parse_page_widget_plugins(v: &serde_json::Value) -> Vec<WxaPluginInfo> {
+    let mut out = Vec::new();
+    let Some(widgets) = widget_list(v) else {
+        return out;
+    };
+    for widget in widgets {
+        if widget_type(widget) == Some(22) {
+            continue;
+        }
+        for pl in parse_plugin_rows(widget, PluginRows::Page) {
+            if !out
+                .iter()
+                .any(|existing: &WxaPluginInfo| existing.provider == pl.provider)
+            {
+                out.push(pl);
+            }
+        }
+    }
+    out
+}
+
+fn game_widget_plugins(v: &serde_json::Value) -> Vec<WxaPluginInfo> {
+    let records: Vec<_> = widget_list(v)
+        .into_iter()
+        .flatten()
+        .filter(|widget| widget_type(widget) == Some(22))
+        .flat_map(|widget| parse_plugin_rows(widget, PluginRows::GameWidget))
+        .take(129)
+        .collect();
+    if records.len() <= 128 {
+        records
+    } else {
+        Vec::new()
+    }
+}
+
+fn parse_client_js_ext_plugins(v: &serde_json::Value) -> Vec<WxaPluginInfo> {
+    let Some(raw) = v
+        .get("client_js_ext_info")
+        .or_else(|| v.get("clientJsExtInfo"))
+        .or_else(|| v.get("ClientJsExtInfo"))
+    else {
+        return Vec::new();
+    };
+    let owned;
+    let ext_val = if let Some(s) = raw.as_str() {
+        let Ok(parsed) = serde_json::from_str::<serde_json::Value>(s) else {
+            return Vec::new();
+        };
+        owned = parsed;
+        &owned
+    } else {
+        raw
+    };
+    parse_plugin_rows(ext_val, PluginRows::Page)
+}
+
+fn merge_plugin_info(list: &mut Vec<WxaPluginInfo>, incoming: WxaPluginInfo) {
+    if let Some(existing) = list.iter_mut().find(|p| p.provider == incoming.provider) {
+        if existing.inner_version == 0 && incoming.inner_version > 0 {
+            existing.inner_version = incoming.inner_version;
+        }
+        if existing.md5.is_empty() && !incoming.md5.is_empty() {
+            existing.md5 = incoming.md5;
+        }
+        if existing.prefix_path.is_empty() && !incoming.prefix_path.is_empty() {
+            existing.prefix_path = incoming.prefix_path;
+        }
+    } else {
+        list.push(incoming);
+    }
+}
+
+fn parse_plugin_rows(val: &serde_json::Value, kind: PluginRows) -> Vec<WxaPluginInfo> {
+    let game = !matches!(kind, PluginRows::Page);
+    let widget = matches!(kind, PluginRows::GameWidget);
+    let mut out = Vec::new();
+    let fields: &[&str] = if widget {
+        &[
+            "separated_plugin_list",
+            "separatedPluginList",
+            "SeparatedPluginList",
+        ]
+    } else if game {
+        &[
+            "game_plugin_list",
+            "gamePluginList",
+            "GamePluginList",
+            "gamePlugins",
+        ]
+    } else {
+        &[
+            "separated_plugin_list",
+            "separatedPluginList",
+            "SeparatedPluginList",
+            "plugin_info_list",
+            "PluginInfoList",
+            "call_plugin_info",
+            "callPluginInfo",
+        ]
+    };
+    for &key in fields {
+        let items: Vec<_> = match val.get(key) {
+            Some(serde_json::Value::Array(values)) => values.iter().collect(),
+            Some(serde_json::Value::Object(values)) if game => values.values().collect(),
+            _ => continue,
+        };
+        if game && items.len() > 128 {
+            continue;
+        }
+        for item in items {
+            let provider = item
+                .get("provider")
+                .or_else(|| item.get("Provider"))
+                .or_else(|| item.get("plugin_id"))
+                .or_else(|| item.get("pluginId"))
+                .or_else(|| item.get("appid"))
+                .or_else(|| item.get("appId"))
+                .or_else(|| item.get("app_id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            if provider.is_empty() {
+                continue;
+            }
+            let inner_version = item
+                .get("inner_version")
+                .or_else(|| item.get("innerVersion"))
+                .or_else(|| item.get("InnerVersion"))
+                .or_else(|| item.get("version"))
+                .or_else(|| item.get("Version"))
+                .and_then(json_u32)
+                .unwrap_or(0);
+            let md5 = item
+                .get("md5")
+                .or_else(|| item.get("Md5"))
+                .or_else(|| item.get("MD5"))
+                .or_else(|| {
+                    game.then(|| item.get("PackageMD5").or_else(|| item.get("wxapkg_md5")))
+                        .flatten()
+                })
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let conflict = game
+                && ([
+                    "provider",
+                    "Provider",
+                    "plugin_id",
+                    "pluginId",
+                    "appid",
+                    "appId",
+                    "app_id",
+                ]
+                .iter()
+                .filter_map(|key| item.get(*key))
+                .any(|v| v.as_str() != Some(provider.as_str()))
+                    || ["md5", "Md5", "MD5", "PackageMD5", "wxapkg_md5"]
+                        .iter()
+                        .filter_map(|key| item.get(*key))
+                        .any(|v| !v.as_str().is_some_and(|d| d.eq_ignore_ascii_case(&md5)))
+                    || ["inner_version", "innerVersion", "InnerVersion"]
+                        .iter()
+                        .filter_map(|key| item.get(*key))
+                        .any(|v| json_u32(v) != Some(inner_version)));
+            let prefix_path = item
+                .get("prefix_path")
+                .or_else(|| item.get("prefixPath"))
+                .or_else(|| item.get("PrefixPath"))
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let conflict = conflict
+                || (widget
+                    && (!["inner_version", "innerVersion", "InnerVersion"]
+                        .iter()
+                        .any(|key| item.get(*key).and_then(json_u32).is_some())
+                        || ["prefix_path", "prefixPath", "PrefixPath"]
+                            .iter()
+                            .filter_map(|key| item.get(*key))
+                            .any(|v| v.as_str() != Some(prefix_path.as_str()))
+                        || item.get("contexts").is_some_and(|v| {
+                            !v.as_array().is_some_and(|list| {
+                                list.len() <= 16 && list.iter().all(|n| json_u32(n).is_some())
+                            })
+                        })));
+            let resolve_latest = widget
+                && !conflict
+                && md5.is_empty()
+                && item.get("plugin_id").and_then(|v| v.as_str()) == Some(provider.as_str())
+                && item.get("inner_version").and_then(json_u32) == Some(inner_version)
+                && item
+                    .get("auto_update")
+                    .is_some_and(|v| v.as_bool() == Some(true) || json_u32(v) == Some(1));
+            let version_desc = if widget {
+                item.get("version_desc")
+                    .and_then(|v| v.as_str())
+                    .filter(|v| v.len() <= 32 && v.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
+                    .unwrap_or_default()
+                    .to_owned()
+            } else {
+                String::new()
+            };
+            if game || !out.iter().any(|p: &WxaPluginInfo| p.provider == provider) {
+                out.push(WxaPluginInfo {
+                    provider,
+                    inner_version: if conflict { 0 } else { inner_version },
+                    md5,
+                    prefix_path,
+                    resolve_latest,
+                    version_desc,
+                });
+            }
+        }
+    }
+    out
+}
+
+fn apply_version_info_json(meta: &mut MiniProgramMetadata, json: &serde_json::Value) {
+    meta.modules.clear();
+    meta.widgets.clear();
+    meta.plugins.clear();
+    meta.game_widget_plugins = Some(game_widget_plugins(json));
+    if let Some(ver) = json
+        .get("AppVersion")
+        .or_else(|| json.get("Version"))
+        .and_then(json_u32)
+    {
+        meta.app_version = ver;
+    }
+    meta.version_md5 = json
+        .get("VersionMD5")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_owned();
+    meta.without_lib_md5 = json
+        .get("without_lib_md5")
+        .or_else(|| json.get("WithoutLibMd5"))
+        .or_else(|| json.get("withoutLibMd5"))
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_owned();
+    meta.has_separated_plugins = json
+        .get("separated_plugin_list")
+        .or_else(|| json.get("separatedPluginList"))
+        .or_else(|| json.get("SeparatedPluginList"))
+        .and_then(|v| v.as_array())
+        .is_some_and(|a| !a.is_empty());
+    if let Some(u) = json.get("UseModule") {
+        meta.use_module = json_truthy(u);
+    }
+    meta.widgets = parse_widgets(json);
+    meta.plugins = parse_plugin_rows(json, PluginRows::Page);
+    let is_mini_game = meta.app_service_type == Some(4);
+    let root_widget_plugins = if is_mini_game {
+        Vec::new()
+    } else {
+        parse_page_widget_plugins(json)
+    };
+    if !root_widget_plugins.is_empty() {
+        meta.has_separated_plugins = true;
+        for pl in root_widget_plugins {
+            merge_plugin_info(&mut meta.plugins, pl);
+        }
+    }
+    if !is_mini_game {
+        for pl in parse_client_js_ext_plugins(json) {
+            meta.has_separated_plugins = true;
+            merge_plugin_info(&mut meta.plugins, pl);
+        }
+    }
+    meta.game_plugin_grants = Some(parse_plugin_rows(json, PluginRows::Game));
+    let Some(items) = json
+        .get("module_list")
+        .or_else(|| json.get("NewPackageList"))
+        .or_else(|| json.get("ModuleList"))
+        .and_then(|v| v.as_array())
+    else {
+        return;
+    };
+    for item in items {
+        let name = item
+            .get("PackageName")
+            .or_else(|| item.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let md5 = item
+            .get("PackageMD5")
+            .or_else(|| item.get("md5"))
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let without_lib_md5 = item
+            .get("without_lib_md5")
+            .or_else(|| item.get("WithoutLibMd5"))
+            .or_else(|| item.get("withoutLibMd5"))
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let mod_widget_plugins = if is_mini_game {
+            Vec::new()
+        } else {
+            parse_page_widget_plugins(item)
+        };
+        let has_separated_plugins = item
+            .get("separated_plugin_list")
+            .or_else(|| item.get("separatedPluginList"))
+            .or_else(|| item.get("SeparatedPluginList"))
+            .and_then(|v| v.as_array())
+            .is_some_and(|a| !a.is_empty())
+            || !mod_widget_plugins.is_empty();
+        let independent = item
+            .get("Independent")
+            .or_else(|| item.get("independent"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let widgets = parse_widgets(item);
+        if name.is_empty() || name == "__APP__" {
+            if let Some(grants) = &mut meta.game_plugin_grants {
+                grants.extend(parse_plugin_rows(item, PluginRows::Game));
+            }
+            if let Some(grants) = &mut meta.game_widget_plugins {
+                grants.extend(game_widget_plugins(item));
+            }
+        }
+        for pl in parse_plugin_rows(item, PluginRows::Page)
+            .into_iter()
+            .chain(mod_widget_plugins)
+            .chain(if is_mini_game {
+                Vec::new()
+            } else {
+                parse_client_js_ext_plugins(item)
+            })
+        {
+            merge_plugin_info(&mut meta.plugins, pl);
+        }
+        if !md5.is_empty() || !without_lib_md5.is_empty() || !widgets.is_empty() {
+            meta.modules.push(WxaModuleInfo {
+                name,
+                md5,
+                without_lib_md5,
+                has_separated_plugins,
+                independent,
+                widgets,
+            });
+        }
+    }
+}
+
 fn apply_attr_kv(meta: &mut MiniProgramMetadata, key: &str, value: &str) {
     match key {
         "AppID" | "Appid" | "AppId" | "WxaAppID" if !value.is_empty() => {
@@ -270,104 +674,21 @@ fn apply_attr_kv(meta: &mut MiniProgramMetadata, key: &str, value: &str) {
         "Signature" => meta.signature = value.to_string(),
         "WxaAppVersionInfo" => {
             if let Ok(json) = serde_json::from_str::<serde_json::Value>(value) {
-                if let Some(ver) = json
-                    .get("AppVersion")
-                    .or_else(|| json.get("Version"))
-                    .and_then(json_u32)
-                {
-                    meta.app_version = ver;
-                }
-                meta.version_md5 = json
-                    .get("VersionMD5")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default()
-                    .to_owned();
-                meta.without_lib_md5 = json
-                    .get("without_lib_md5")
-                    .or_else(|| json.get("WithoutLibMd5"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default()
-                    .to_owned();
-                if let Some(u) = json.get("UseModule") {
-                    meta.use_module = json_truthy(u);
-                }
-                meta.modules.clear();
-                if let Some(items) = json
-                    .get("module_list")
-                    .or_else(|| json.get("NewPackageList"))
-                    .or_else(|| json.get("ModuleList"))
-                    .and_then(|v| v.as_array())
-                {
-                    for item in items {
-                        let name = item
-                            .get("PackageName")
-                            .or_else(|| item.get("name"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or_default()
-                            .to_owned();
-                        let md5 = item
-                            .get("PackageMD5")
-                            .or_else(|| item.get("md5"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or_default()
-                            .to_owned();
-                        let without_lib_md5 = item
-                            .get("without_lib_md5")
-                            .or_else(|| item.get("WithoutLibMd5"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or_default()
-                            .to_owned();
-                        if !md5.is_empty() || !without_lib_md5.is_empty() {
-                            meta.modules.push(WxaModuleInfo {
-                                name,
-                                md5,
-                                without_lib_md5,
-                                has_separated_plugins: item
-                                    .get("separated_plugin_list")
-                                    .and_then(|v| v.as_array())
-                                    .is_some_and(|a| !a.is_empty()),
-                                independent: item
-                                    .get("Independent")
-                                    .or_else(|| item.get("independent"))
-                                    .and_then(|v| v.as_bool())
-                                    .unwrap_or(false),
-                                widgets: Vec::new(),
-                            });
-                        }
-                    }
-                }
-                meta.widgets.clear();
-                if let Some(ws) = json
-                    .get("widget_list")
-                    .or_else(|| json.get("widgetList"))
-                    .and_then(|v| v.as_array())
-                {
-                    for w in ws {
-                        meta.widgets.push(WxaWidgetInfo {
-                            package_type: w
-                                .get("package_type")
-                                .or_else(|| w.get("packageType"))
-                                .and_then(json_u32)
-                                .unwrap_or(0),
-                            md5: w
-                                .get("wxapkg_md5")
-                                .or_else(|| w.get("md5"))
-                                .and_then(|v| v.as_str())
-                                .unwrap_or_default()
-                                .to_owned(),
-                        });
-                    }
-                }
+                apply_version_info_json(meta, &json);
             }
         }
         "WxaAppInfo" => {
             if let Ok(json) = serde_json::from_str::<serde_json::Value>(value) {
-                if let Some(st) = json
-                    .get("AppServiceType")
-                    .or_else(|| json.get("app_service_type"))
-                    .and_then(json_u32)
-                {
-                    meta.app_service_type = Some(st);
+                let mut services = ["AppServiceType", "app_service_type", "appServiceType"]
+                    .iter()
+                    .filter_map(|key| json.get(*key));
+                if let Some(service) = services.next() {
+                    let value = json_u32(service);
+                    meta.app_service_type = Some(
+                        value
+                            .filter(|_| services.all(|v| json_u32(v) == value))
+                            .unwrap_or(0),
+                    );
                 }
                 for (k, target) in [
                     ("RequestDomain", &mut meta.request_domains),
@@ -703,8 +1024,25 @@ pub fn decode_launch_business_wxaapp_response(raw: &[u8]) -> Result<LaunchBusine
 
 /// Encode `GetRuntimeSessionRequest` (CGI 3540).
 pub fn encode_get_runtime_session_request(account: &AccountState, app_id: &str) -> Result<Vec<u8>> {
+    encode_get_runtime_session_request_with_profile(
+        account,
+        app_id,
+        &DownloadRequestProfile::default(),
+    )
+}
+
+/// Encode `GetRuntimeSessionRequest` (CGI 3540) with an explicit [`DownloadRequestProfile`].
+pub fn encode_get_runtime_session_request_with_profile(
+    account: &AccountState,
+    app_id: &str,
+    profile: &DownloadRequestProfile,
+) -> Result<Vec<u8>> {
     ensure!(!app_id.trim().is_empty(), "Runtime AppID must not be empty");
-    let base = wire::base_request(&account.device, account.uin, 0)?;
+    let base = if profile.client_version.is_none() && profile.device_type.is_none() {
+        wire::base_request(&account.device, account.uin, 0)?
+    } else {
+        wxa_base_request(account, profile)?
+    };
     p::message(&[
         p::bytes(1, &base),
         p::bytes(2, app_id.trim().as_bytes()),

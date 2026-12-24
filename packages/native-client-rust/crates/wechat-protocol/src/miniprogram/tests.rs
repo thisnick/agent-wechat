@@ -226,6 +226,7 @@ fn download_url_codecs_roundtrip() {
         need_zstd: false,
         supported_encrypt_version: Some(1),
         include_uin: true,
+        use_real_session_key: false,
     }];
     let req = encode_batch_get_download_url_requests(&acc, &specs, 1001).unwrap();
     let rf = p::decode(&req).unwrap();
@@ -515,4 +516,400 @@ fn usage_h5_transfer_search_and_rejection_roundtrip() {
     let rej = ServiceRejected::find(&err).expect("expected ServiceRejected");
     assert_eq!(rej.service, Service::MiniProgram);
     assert_eq!(rej.code, -101);
+}
+
+#[test]
+fn attr_plugin_extended_lib_and_game_widget_parsing() {
+    let version_info = serde_json::json!({
+        "AppVersion": 42,
+        "VersionMD5": "rootmd5",
+        "separatedPluginList": [
+            {"provider": "wxplugcamel", "innerVersion": 3, "md5": "camelmd5", "prefixPath": "__plugin__/wxplugcamel"}
+        ],
+        "client_js_ext_info": serde_json::json!({
+            "call_plugin_info": [
+                {"plugin_id": "wxfa43a4a7041a84de", "inner_version": 9, "md5": "weuimd5"}
+            ]
+        }).to_string(),
+        "widget_list": [
+            {
+                "package_type": 6,
+                "wxapkg_md5": "w6md5",
+                "separated_plugin_list": [
+                    {"provider": "wxpagewidget", "inner_version": 5, "md5": "pwmd5"}
+                ]
+            },
+            {
+                "package_type": 22,
+                "wxapkg_md5": "w22md5",
+                "separated_plugin_list": [
+                    {
+                        "plugin_id": "wxgameplug",
+                        "inner_version": 11,
+                        "md5": "",
+                        "auto_update": true,
+                        "version_desc": "1.2.3"
+                    }
+                ]
+            }
+        ],
+        "game_plugin_list": [
+            {"provider": "wxgamegrant", "inner_version": 7, "md5": "ggmd5"}
+        ],
+        "module_list": [
+            {
+                "name": "__APP__",
+                "md5": "appmd5",
+                "separatedPluginList": [{"provider": "wxmodplug", "inner_version": 2}]
+            }
+        ]
+    });
+    let app_info = serde_json::json!({"AppServiceType": 0});
+    let kv_app = p::message(&[p::bytes(1, b"AppID"), p::bytes(2, b"wxpageapp")]).unwrap();
+    let kv_info = p::message(&[
+        p::bytes(1, b"WxaAppInfo"),
+        p::bytes(2, app_info.to_string().as_bytes()),
+    ])
+    .unwrap();
+    let kv_ver = p::message(&[
+        p::bytes(1, b"WxaAppVersionInfo"),
+        p::bytes(2, version_info.to_string().as_bytes()),
+    ])
+    .unwrap();
+    let reply = p::message(&[
+        p::bytes(1, &base_ok()),
+        p::bytes(3, &kv_app),
+        p::bytes(3, &kv_info),
+        p::bytes(3, &kv_ver),
+    ])
+    .unwrap();
+    let meta = decode_wxa_attr_sync_response(&reply).unwrap();
+    assert!(meta.has_separated_plugins);
+    assert!(meta
+        .plugins
+        .iter()
+        .any(|pl| pl.provider == "wxplugcamel" && pl.inner_version == 3));
+    assert!(meta
+        .plugins
+        .iter()
+        .any(|pl| pl.provider == "wxfa43a4a7041a84de" && pl.md5 == "weuimd5"));
+    assert!(meta
+        .plugins
+        .iter()
+        .any(|pl| pl.provider == "wxpagewidget" && pl.inner_version == 5));
+    assert!(meta.plugins.iter().any(|pl| pl.provider == "wxmodplug"));
+    assert!(meta.modules[0].has_separated_plugins);
+    assert_eq!(meta.game_plugin_grants.as_ref().unwrap().len(), 1);
+    assert_eq!(
+        meta.game_plugin_grants.as_ref().unwrap()[0].provider,
+        "wxgamegrant"
+    );
+    let gw = meta.game_widget_plugins.as_ref().unwrap();
+    assert_eq!(gw.len(), 1);
+    assert!(gw[0].resolve_latest);
+    assert_eq!(gw[0].version_desc, "1.2.3");
+
+    // For mini games (AppServiceType == 4), page widget and client_js_ext_info plugins are skipped.
+    let game_info = serde_json::json!({"AppServiceType": 4});
+    let kv_game_info = p::message(&[
+        p::bytes(1, b"WxaAppInfo"),
+        p::bytes(2, game_info.to_string().as_bytes()),
+    ])
+    .unwrap();
+    let game_reply = p::message(&[
+        p::bytes(1, &base_ok()),
+        p::bytes(3, &kv_app),
+        p::bytes(3, &kv_game_info),
+        p::bytes(3, &kv_ver),
+    ])
+    .unwrap();
+    let game_meta = decode_wxa_attr_sync_response(&game_reply).unwrap();
+    assert_eq!(game_meta.app_service_type, Some(4));
+    assert!(!game_meta
+        .plugins
+        .iter()
+        .any(|pl| pl.provider == "wxfa43a4a7041a84de"));
+    assert!(!game_meta
+        .plugins
+        .iter()
+        .any(|pl| pl.provider == "wxpagewidget"));
+    assert_eq!(game_meta.game_widget_plugins.as_ref().unwrap().len(), 1);
+}
+
+#[test]
+fn profile_encoders_override_base_request_and_inject_json() {
+    let acc = state();
+    let ios_profile = DownloadRequestProfile {
+        client_version: Some(WXA_IOS_CLIENT_VERSION),
+        device_type: Some("iPhone iOS18.0".into()),
+        session_key_mode: SessionKeyMode::Account,
+        outer_client_version: Some(WXA_IOS_CLIENT_VERSION as u32),
+        outer_scene: Some(1007),
+        request_source_scene: Some(1007),
+    };
+
+    let check_base_req = |msg: &[u8]| {
+        let fields = p::decode(msg).unwrap();
+        let base_raw = p::optional_data(&fields, 1).unwrap().unwrap();
+        let bf = p::decode(base_raw).unwrap();
+        assert_eq!(
+            p::optional_data(&bf, 1).unwrap(),
+            Some(acc.session_key.as_slice())
+        );
+        assert_eq!(
+            opt_u64(&bf, 4).unwrap(),
+            Some(WXA_IOS_CLIENT_VERSION as u64)
+        );
+        assert_eq!(
+            p::optional_data(&bf, 5).unwrap(),
+            Some(b"iPhone iOS18.0".as_slice())
+        );
+        fields
+    };
+
+    let dl_req = encode_batch_get_download_url_requests_with_profile(
+        &acc,
+        &[DownloadUrlReqSpec {
+            app_id: "wx123".into(),
+            ..Default::default()
+        }],
+        &ios_profile,
+    )
+    .unwrap();
+    let dl_fields = check_base_req(&dl_req);
+    assert_eq!(opt_u64(&dl_fields, 3).unwrap(), Some(1007));
+    assert!(p::optional_data(&dl_fields, 4).unwrap().is_some());
+
+    let rt_req =
+        encode_get_runtime_session_request_with_profile(&acc, WXA_RUNTIME_APP_ID, &ios_profile)
+            .unwrap();
+    check_base_req(&rt_req);
+
+    let ph_req =
+        encode_js_get_user_wx_phone_request_with_profile(&acc, "wx123", b"{}", &ios_profile)
+            .unwrap();
+    check_base_req(&ph_req);
+
+    let h5_req = encode_h5_auth_request_with_profile(&acc, &ios_profile).unwrap();
+    check_base_req(&h5_req);
+
+    let tr_req = encode_h5_ext_transfer_request_with_profile(
+        &acc,
+        "tok",
+        "search",
+        CGI_MM_PC_WEB_SEARCH.into(),
+        PATH_MM_PC_WEB_SEARCH,
+        r#"{"Keyword":"demo"}"#,
+        H5_SEARCH_URL,
+        &ios_profile,
+        true,
+        H5_TRANSFER_CONTROL_DEFAULT,
+    )
+    .unwrap();
+    let tr_fields = check_base_req(&tr_req);
+    let inner_raw = p::optional_data(&tr_fields, 2).unwrap().unwrap();
+    let inner = p::decode(inner_raw).unwrap();
+    let body_json: serde_json::Value =
+        serde_json::from_slice(p::optional_data(&inner, 2).unwrap().unwrap()).unwrap();
+    assert_eq!(body_json["BaseRequest"]["Uin"], acc.uin);
+    assert_eq!(
+        body_json["BaseRequest"]["ClientVersion"],
+        WXA_IOS_CLIENT_VERSION
+    );
+}
+
+#[test]
+fn search_json_builders_error_inspection_and_parser() {
+    let q_json: serde_json::Value = serde_json::from_str(&build_wxa_search_json(
+        "tea",
+        10,
+        WXA_SEARCH_SCENE_WXAPP,
+        "s1",
+        "sess",
+    ))
+    .unwrap();
+    assert_eq!(q_json["Keyword"], "tea");
+    assert_eq!(q_json["Offset"], 10);
+    assert_eq!(q_json["Scene"], WXA_SEARCH_SCENE_WXAPP);
+
+    let pc_json: serde_json::Value = serde_json::from_str(&build_wxa_pc_search_json(
+        "coffee",
+        0,
+        WXA_SEARCH_SCENE_GLOBAL,
+        "s2",
+        "sess2",
+    ))
+    .unwrap();
+    assert_eq!(pc_json["DisplayPattern"], 2);
+    assert_eq!(pc_json["Keyword"], "coffee");
+
+    assert_eq!(
+        strip_search_highlight_tags("<em>Hello</em> &amp; &lt;world&gt;"),
+        "Hello & <world>"
+    );
+
+    assert_eq!(
+        inspect_search_json_error(r#"{"BaseResponse":{"Ret":-1,"ErrMsg":{"String":"bad"}}}"#),
+        Some((-1, "bad".into()))
+    );
+    assert_eq!(
+        inspect_search_json_error(r#"{"Json":"{\"ret\":400,\"errmsg\":\"denied\"}"}"#),
+        Some((400, "denied".into()))
+    );
+    assert_eq!(inspect_search_json_error(r#"{"ret":0}"#), None);
+
+    let payload = serde_json::json!({
+        "searchID": "srch-1",
+        "offset": 2,
+        "continueFlag": 1,
+        "data": [{
+            "type": 262208,
+            "items": [
+                {
+                    "userName": "gh_demo",
+                    "appID": "wx1122334455667788",
+                    "nickName": "<em>Demo</em> Shop",
+                    "desc": "Fast &amp; fresh",
+                    "relativeURL": "pages/home?id=1"
+                },
+                {
+                    "userName": "gh_demo@app",
+                    "appID": "wx1122334455667788",
+                    "nickName": "Duplicate"
+                }
+            ]
+        }]
+    });
+    let page = parse_miniprogram_search_json(&payload.to_string(), 0);
+    assert_eq!(page.search_id, "srch-1");
+    assert_eq!(page.next_offset, 2);
+    assert!(page.has_more);
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].username, "gh_demo@app");
+    assert_eq!(page.items[0].nickname, "Demo Shop");
+    assert_eq!(page.items[0].description, "Fast & fresh");
+}
+
+#[test]
+fn wxapkg_merge_introspection_and_game_plugin_validation() {
+    let main_cfg = br#"{"pages":["pages/index/index"],"subPackages":[{"root":"pkgA","name":"aliasA","pages":["home"]}]}"#;
+    let main_raw = MiniProgramPackage::build_plain_wxapkg(&[
+        ("/app-config.json", main_cfg),
+        ("/pages/index/index.js", b"console.log(1);"),
+    ])
+    .unwrap();
+    let mut main = MiniProgramPackage::from_plain_wxapkg(&main_raw, "wxmain").unwrap();
+    assert!(main.config.contains_route("pages/index/index"));
+    assert!(main.config.contains_route("pkgA/home"));
+    assert!(!main.config.contains_route("pages/missing"));
+    assert_eq!(main.module_root("aliasA"), Some("pkgA"));
+    assert!(!main.contains_module_code("pkgA"));
+    assert_eq!(
+        main.get_text("/pages/index/index.js").as_deref(),
+        Some("console.log(1);")
+    );
+
+    let sub_raw = MiniProgramPackage::build_plain_wxapkg(&[
+        (
+            "/app-config.json",
+            br#"{"page":{"pkgA/home":{"usingComponents":{}}}}"#,
+        ),
+        ("/pkgA/app-service.js", b"sub();"),
+    ])
+    .unwrap();
+    let sub = MiniProgramPackage::from_plain_wxapkg(&sub_raw, "wxmain").unwrap();
+    main.merge_subpackage(sub);
+    assert!(main.contains_module_code("pkgA"));
+    assert!(main.config.page.contains_key("pkgA/home"));
+
+    let plugin_raw = MiniProgramPackage::build_plain_wxapkg(&[
+        ("/plugin.js", b"ok"),
+        ("/__plugins__/wxother/bad.js", b"skip"),
+        ("/a/../escape.js", b"skip"),
+    ])
+    .unwrap();
+    let plugin_pkg = MiniProgramPackage::from_plain_wxapkg(&plugin_raw, "wxplug").unwrap();
+    main.merge_plugin("wxplug", plugin_pkg);
+    assert_eq!(
+        main.get_file("/__plugins__/wxplug/plugin.js"),
+        Some(b"ok".as_slice())
+    );
+    assert!(main.get_file("/__plugins__/wxplug/bad.js").is_none());
+    assert!(main
+        .get_file("/__plugins__/wxplug/a/../escape.js")
+        .is_none());
+
+    let valid_gp = MiniProgramPackage::build_plain_wxapkg(&[("/plugin.js", b"gp")]).unwrap();
+    assert!(MiniProgramPackage::from_game_plugin(&valid_gp, "wxplug").is_ok());
+
+    let bad_gp = MiniProgramPackage::build_plain_wxapkg(&[("/../evil.js", b"nope")]).unwrap();
+    assert!(MiniProgramPackage::from_game_plugin(&bad_gp, "wxplug").is_err());
+}
+
+#[test]
+fn launch_context_parses_chat_moments_and_urls() {
+    let chat_xml = r#"<appmsg>
+        <title>Order Ready</title>
+        <des>Tap to view</des>
+        <sourcedisplayname>DemoApp</sourcedisplayname>
+        <weappinfo>
+            <username>gh_demo@app</username>
+            <appid>wxdemo123456</appid>
+            <pagepath>pages/order/detail.html?id=42&amp;from=chat</pagepath>
+            <version>7</version>
+            <pkginfo><type>2</type></pkginfo>
+            <shareId>ticket-xyz</shareId>
+        </weappinfo>
+    </appmsg>"#;
+    let chat_doc = roxmltree::Document::parse(chat_xml).unwrap();
+    let ctx = MiniProgramLaunchContext::from_chat_appmsg(
+        chat_doc.root_element(),
+        Some("12345@chatroom"),
+        true,
+        Some("wxid_me"),
+    )
+    .unwrap();
+    assert_eq!(ctx.scene, scene::GROUP_CARD_WITH_SHARE_TICKET);
+    assert_eq!(ctx.version_type, 0);
+    assert_eq!(ctx.query.get("id").map(String::as_str), Some("42"));
+    let cfg = parse_app_config(br#"{"pages":["pages/index/index","pages/order/detail"]}"#);
+    assert_eq!(
+        ctx.resolved_route_and_query_for_config(&cfg).0,
+        "pages/order/detail"
+    );
+
+    let missing_cfg = parse_app_config(br#"{"pages":["pages/index/index"]}"#);
+    let (fb_route, fb_query) = ctx.resolved_route_and_query_for_config(&missing_cfg);
+    assert_eq!(fb_route, "pages/index/index");
+    assert_eq!(fb_query.get("id").map(String::as_str), Some("42"));
+
+    let moments_xml = r#"<TimelineObject>
+        <ContentObject><title>Feed</title><description>Desc</description></ContentObject>
+        <appInfo><appName>MomentsApp</appName></appInfo>
+        <weappInfo><appUserName>gh_m@app</appUserName><appId>wxmoments</appId><pagePath>pages/m?k=v</pagePath><version>3</version></weappInfo>
+    </TimelineObject>"#;
+    let m_doc = roxmltree::Document::parse(moments_xml).unwrap();
+    let m_ctx =
+        MiniProgramLaunchContext::from_moments_timeline(m_doc.root_element(), Some("wxid_me"))
+            .unwrap();
+    assert_eq!(m_ctx.scene, scene::MOMENTS_CARD);
+    assert_eq!(m_ctx.query.get("k").map(String::as_str), Some("v"));
+
+    let short_ctx =
+        MiniProgramLaunchContext::from_url_or_short_link("#小程序://Demo/abc123", Some("wxid_me"))
+            .unwrap();
+    assert_eq!(
+        short_ctx.short_link.as_deref(),
+        Some("#小程序://Demo/abc123")
+    );
+
+    let url_ctx = MiniProgramLaunchContext::from_url_or_short_link(
+        "https://mp.weixin.qq.com/s?appid=wxurl&path=pages%2Fa%3Fx%3D1&scene=1011&versionType=2",
+        None,
+    )
+    .unwrap();
+    assert_eq!(url_ctx.app_id, "wxurl");
+    assert_eq!(url_ctx.scene, 1011);
+    assert_eq!(url_ctx.version_type, 2);
+    assert_eq!(url_ctx.query.get("x").map(String::as_str), Some("1"));
 }

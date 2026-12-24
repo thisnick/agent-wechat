@@ -1,5 +1,6 @@
 //! Mini Program JavaScript authorization, session, phone, and JSAPI pre-verification CGIs.
 
+use super::download::{wxa_base_request, DownloadRequestProfile};
 use super::{check_base, decode_jsapi_base_response, encode_wxa_external_info, opt_str, opt_u64};
 use crate::{protobuf as p, wire, AccountState, MAX_MESSAGE_BYTES};
 use anyhow::{ensure, Result};
@@ -229,6 +230,22 @@ pub fn encode_js_get_user_wx_phone_request(
     data: &[u8],
 ) -> Result<Vec<u8>> {
     let base = wire::base_request(&account.device, account.uin, 0)?;
+    p::message(&[
+        p::bytes(1, &base),
+        p::bytes(2, app_id.as_bytes()),
+        p::bytes(3, data),
+    ])
+}
+
+/// Encode `JSOperateWxDataRequest` for `js-getuserwxphone` (CGI 1141) using an explicit
+/// [`DownloadRequestProfile`].
+pub fn encode_js_get_user_wx_phone_request_with_profile(
+    account: &AccountState,
+    app_id: &str,
+    data: &[u8],
+    profile: &DownloadRequestProfile,
+) -> Result<Vec<u8>> {
+    let base = wxa_base_request(account, profile)?;
     p::message(&[
         p::bytes(1, &base),
         p::bytes(2, app_id.as_bytes()),
