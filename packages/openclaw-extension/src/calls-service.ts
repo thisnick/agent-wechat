@@ -155,7 +155,7 @@ export class NativeCallService {
   private callingStopped = false;
   private recovery?: ReturnType<typeof setTimeout>;
   private recoveryAttempts = 0;
-  private account: ResolvedWeChatAccount;
+  readonly account: ResolvedWeChatAccount;
   private cfg: unknown;
   private runtime: PluginRuntime;
   private dependencies: CallServiceDependencies;

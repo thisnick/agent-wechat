@@ -198,6 +198,7 @@ const CALLS = {
   mediaContent: (c) => c.mediaContent(A, "x"),
   createMediaTicket: (c) => c.createMediaTicket(A, { kind: "asset", assetId: "x" }),
   markRead: (c) => c.markRead(A, "t", "v1"),
+  markUnread: (c) => c.markUnread(A, "t"),
   events: (c) => c.events(A),
   ack: (c) => c.ack(A, "consumer", "5"),
   watch: (c) => c.watch(A).next(),

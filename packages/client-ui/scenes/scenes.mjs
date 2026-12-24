@@ -35,6 +35,7 @@ import { redPacketScenes } from "./red-packet-scenes.mjs";
 import { groupExtrasScenes } from "./group-extras-scenes.mjs";
 import { foldScenes } from "./fold-scenes.mjs";
 import { favoritesScenes } from "./favorites-scenes.mjs";
+import { markedUnreadScenes } from "./marked-unread-scenes.mjs";
 import { mediaGroupScenes } from "./media-group-scenes.mjs";
 import { mediaReplyScenes } from "./media-reply-scenes.mjs";
 import { locationScenes } from "./location-scenes.mjs";
@@ -749,6 +750,7 @@ export const scenes = [
   ...contactScenes,
   ...groupExtrasScenes,
   ...foldScenes,
+  ...markedUnreadScenes,
   {
     name: "contacts",
     route: "contacts",

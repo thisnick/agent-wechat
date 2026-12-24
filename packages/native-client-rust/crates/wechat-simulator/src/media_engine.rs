@@ -248,13 +248,7 @@ pub(super) fn parse_reply_to(
     reply_to: &str,
     created_at: u32,
 ) -> Result<wechat_protocol::media_send::MediaQuote> {
-    let server_id: u64 = reply_to
-        .parse()
-        .context(wechat_error::codes::INVALID_QUOTE_REFERENCE)?;
-    ensure!(
-        server_id > 0 && server_id.to_string() == reply_to,
-        wechat_error::codes::INVALID_QUOTE_REFERENCE
-    );
+    let server_id = inbound::validate_reply_to(reply_to)?;
     wechat_protocol::media_send::MediaQuote::new(server_id, created_at)
 }
 

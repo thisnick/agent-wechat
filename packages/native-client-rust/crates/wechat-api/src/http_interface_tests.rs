@@ -140,6 +140,7 @@ payloads! {
     "NativeUploadRelease" => crate::contracts::NativeUploadRelease,
     "NativeOperation" => crate::contracts::NativeOperation,
     "NativeReadRequest" => crate::contracts::NativeReadRequest,
+    "ThreadUnreadMark" => wechat_core::ThreadUnreadMark,
     "NativeMediaBatchRequest" => crate::contracts::NativeMediaBatchRequest,
     "NativeMediaAssets" => crate::contracts::NativeMediaAssets,
     "NativeMediaBatch" => crate::contracts::NativeMediaBatch,
