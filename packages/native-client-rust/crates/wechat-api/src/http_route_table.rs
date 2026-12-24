@@ -23,6 +23,7 @@ pub(crate) fn all_routes() -> impl Iterator<Item = &'static Route> {
         .chain(moments::ROUTES)
         .chain(crate::contact_labels::ROUTES)
         .chain(crate::own_profile::ROUTES)
+        .chain(crate::mini_programs::ROUTES)
 }
 pub(crate) const ROUTES: &[Route] = &[
     Route {method:"POST",path:"/v1/accounts/{a}/search/contacts",id:"searchContacts",tag:"contacts",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::Type("NativeContactSearchRequest"),query:Body::None,response:Body::Type("NativeContactSearch"),status:200,sdk:&[("response","NativeContactSearch")],summary:"Discover a person on WeChat and return an opaque send reference."},
@@ -802,6 +803,20 @@ pub(crate) const ROUTES: &[Route] = &[
         status: 200,
         sdk: &[],
         summary: "Mark a chat as read when its read-state version still matches the one in the body.",
+    },
+    Route {
+        method: "PUT",
+        path: "/v1/accounts/{a}/threads/{thread}/unread-mark",
+        id: "markThreadUnread",
+        tag: "threads",
+        scope: Scope::One("read-state"),
+        idempotency: Idempotency::No,
+        request: Body::None,
+        query: Body::None,
+        response: Body::Type("ThreadUnreadMark"),
+        status: 200,
+        sdk: &[("response", "ThreadUnreadMark")],
+        summary: "Mark a chat unread here and on the account's other devices. Marking it read removes the mark. Takes no idempotency key: repeating it leaves the same state.",
     },
     Route {
         method: "GET",

@@ -2,7 +2,7 @@
 mod article;
 pub use article::*;
 #[path = "contact_classification.rs"]
-mod contact_classification;
+pub(crate) mod contact_classification;
 #[path = "contact_privacy_state.rs"]
 mod contact_privacy_state;
 #[path = "contact_requests.rs"]
@@ -61,7 +61,7 @@ mod outgoing_recall;
 mod transfer_actions;
 pub use wechat_protocol::GroupMutation;
 #[path = "sync_projection.rs"]
-mod sync_projection;
+pub(crate) mod sync_projection;
 pub(crate) use metadata::MetadataAction;
 #[path = "actions.rs"]
 mod actions;

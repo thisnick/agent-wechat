@@ -61,6 +61,11 @@ pub use message_summary::{
     RedPacketScene, RedPacketStatus, SplitBillInvolvement, TransferStatus,
 };
 mod mention_send;
+mod mini_programs;
+pub use mini_programs::{
+    MiniProgram, MiniProgramDomains, MiniProgramPackage, MiniProgramRelease, MiniProgramSubpackage,
+    MINI_PROGRAM_WHOLE_PACKAGE,
+};
 mod moments;
 mod moments_album;
 mod moments_comments;
@@ -145,6 +150,8 @@ mod message_sessions;
 mod recall_evidence;
 mod recalls;
 mod thread_summaries;
+mod thread_unread;
+pub use thread_unread::{ThreadUnreadMark, ThreadUnreadSyncState};
 mod transfer_list;
 pub use transfer_list::TransferDirection;
 mod typing;

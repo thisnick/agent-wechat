@@ -66,6 +66,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (codes::AMBIGUOUS_APP_MESSAGE_TITLE, 500, "operation_failed"),
+    (codes::ARTICLE_BLOCKED, 502, "article_blocked"),
     (codes::ARTICLE_LINK_REQUIRED, 409, "article_link_required"),
     (codes::ARTICLE_UNAVAILABLE, 502, "article_unavailable"),
     (
@@ -550,6 +551,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::INVALID_METADATA_IDENTITY, 400, "invalid_request"),
     (
+        codes::INVALID_MINI_PROGRAM_APP,
+        400,
+        "invalid_mini_program_app",
+    ),
+    (
         codes::INVALID_MOMENT_COMMENT_TRANSITION,
         400,
         "invalid_request",
@@ -764,6 +770,32 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::METADATA_PAGE_LIMIT, 500, "operation_failed"),
     (codes::METADATA_RECEIPT_MISSING, 500, "operation_failed"),
     (codes::METADATA_TIME_BOUND, 500, "operation_failed"),
+    (
+        codes::MINI_PROGRAM_DOWNLOAD_FAILED,
+        502,
+        "mini_program_download_failed",
+    ),
+    (
+        codes::MINI_PROGRAM_PACKAGE_CHANGED,
+        409,
+        "mini_program_package_changed",
+    ),
+    (
+        codes::MINI_PROGRAM_PACKAGE_INVALID,
+        502,
+        "mini_program_package_invalid",
+    ),
+    (
+        codes::MINI_PROGRAM_PACKAGE_TOO_LARGE,
+        409,
+        "mini_program_package_too_large",
+    ),
+    (
+        codes::MINI_PROGRAM_PACKAGE_UNAVAILABLE,
+        404,
+        "mini_program_package_unavailable",
+    ),
+    (codes::MINI_PROGRAM_REJECTED, 502, "mini_program_rejected"),
     (codes::MISSING_APP_MESSAGE_METADATA, 500, "operation_failed"),
     (codes::MISSING_APP_MESSAGE_TYPE, 500, "operation_failed"),
     (

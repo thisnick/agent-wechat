@@ -286,6 +286,20 @@ impl Upstream for SimulatorUpstream {
         })?;
         Ok(())
     }
+    fn notify_session_mark(
+        &self,
+        state: &mut AccountState,
+        notification: &wechat_protocol::SessionMarkNotification,
+    ) -> Result<wechat_protocol::SessionReadReply> {
+        let _: serde_json::Value = self.rpc(&Request::SessionMark {
+            session: self.session(state)?,
+            notification: notification.clone(),
+        })?;
+        Ok(wechat_protocol::SessionReadReply {
+            accepted: true,
+            service_code: 0,
+        })
+    }
     fn notify_moment_notices_read(
         &self,
         state: &mut AccountState,
@@ -604,7 +618,26 @@ impl Upstream for SimulatorUpstream {
             }
         })
     }
-    /// Only the synthetic article pages are served: no request leaves the process.
+    fn mini_program_info(
+        &self,
+        state: &mut AccountState,
+        app_id: &str,
+    ) -> Result<wechat_protocol::miniprogram::MiniProgramInfo> {
+        self.validate_state(state)?;
+        crate::miniprogram_fixture::info(app_id)
+    }
+    fn mini_program_package_link(
+        &self,
+        state: &mut AccountState,
+        app_id: &str,
+        version: u32,
+        md5: &str,
+    ) -> Result<wechat_protocol::miniprogram::MiniProgramPackageLink> {
+        self.validate_state(state)?;
+        crate::miniprogram_fixture::package_link(app_id, version, md5)
+    }
+    /// Only the synthetic article pages and Mini Program package are served: no request
+    /// leaves the process.
     fn public_media_http(&self) -> Option<Arc<dyn wechat_protocol::transport::HttpTransport>> {
         Some(Arc::new(crate::article_fixture::Pages))
     }

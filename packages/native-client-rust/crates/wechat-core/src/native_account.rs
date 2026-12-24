@@ -544,6 +544,12 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(resolve_web_a8key(
         request: &wechat_protocol::webview_a8key::WebA8KeyRequest
     ) -> wechat_protocol::webview_a8key::WebA8KeyResponse => resolve_web_a8key);
+    forward!(mini_program_info(app_id: &str) -> wechat_protocol::miniprogram::MiniProgramInfo => mini_program_info);
+    forward!(mini_program_package_link(
+        app_id: &str,
+        version: u32,
+        md5: &str
+    ) -> wechat_protocol::miniprogram::MiniProgramPackageLink => mini_program_package_link);
     forward!(receive_red_packet(
         red_packet: &wechat_protocol::red_packets::RedPacketRef
     ) -> wechat_protocol::red_packets::RedPacketReceiveReply => receive_red_packet);
@@ -644,6 +650,7 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(download_app_attach(request: &wechat_protocol::AppAttachRequest) -> wechat_protocol::AppAttachChunk => download_app_attach_chunk);
     forward!(notify_read(request: &wechat_protocol::SessionReadNotification) -> wechat_protocol::SessionReadReply => notify_read_session);
     forward!(sync_typing_tickets(synckey: u64, scene: u32) -> wechat_protocol::typing::TypingTicketSyncReply => sync_typing_tickets);
+    forward!(notify_session_mark(request: &wechat_protocol::SessionMarkNotification) -> wechat_protocol::SessionReadReply => notify_session_mark);
     forward!(notify_moment_notices_read(request: &wechat_protocol::MomentNoticesReadNotification) -> wechat_protocol::SessionReadReply => notify_moment_notices_read);
     forward!(send_share(destination: &str, client_id: &str, created_at: u32, content: &str) -> wechat_protocol::media_send::MediaSendResult => send_share);
     forward!(send_quote(destination: &str, client_id: &str, created_at: u32, content: &str, source: Option<&str>) -> wechat_protocol::media_send::MediaSendResult => send_quote);

@@ -14,6 +14,7 @@ import type {
   NativeTransferPage,
   TransferDirection,
   TransferActionResult,
+  ThreadUnreadMark,
   TextMentions,
 } from "./native.generated.js";
 const utf8Encoder = new TextEncoder();
@@ -1102,6 +1103,11 @@ export class NativeWeChatClient extends NativeProfileMethods {
   markRead(accountId: string, threadId: string, expectedVersion: string): Promise<unknown> {
     if (typeof expectedVersion !== "string" || !expectedVersion || expectedVersion.length > 128) throw new Error("Read version is required");
     return this.request(`v1/accounts/${id(accountId)}/threads/${id(threadId)}/read-state`, { method: "POST", body: JSON.stringify({ expectedVersion }) });
+  }
+
+  /** Mark a chat unread here and on the account's other devices. Marking it read removes the mark. */
+  markUnread(accountId: string, threadId: string): Promise<ThreadUnreadMark> {
+    return this.request<ThreadUnreadMark>(`v1/accounts/${id(accountId)}/threads/${id(threadId)}/unread-mark`, { method: "PUT" });
   }
 
   events(accountId: string, after = "0", limit = 100): Promise<{ items: NativeEvent[]; nextCursor: string }> {

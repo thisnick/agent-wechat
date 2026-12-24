@@ -2597,6 +2597,17 @@ displayName: string | null,
  */
 unreadCount: number | null,
 /**
+ * True when the chat was marked unread by hand, here or on another device, and has not been
+ * read since. It doesn't change `unreadCount`. Null when the saved data does not say.
+ */
+markedUnread?: boolean | null,
+/**
+ * Number to show on the chat's unread badge, as the WeChat desktop client counts it:
+ * `unreadCount`, plus one when the chat is marked unread (or 1 when it was empty and has at
+ * most one unread message). Null when `unreadCount` is null.
+ */
+badgeCount?: number | null,
+/**
  * Saved notification preference: true when the chat is muted and false when it is not. Null
  * means the profile cannot establish it.
  */
@@ -4571,6 +4582,28 @@ export type NativeReadRequest = {
  * changed since.
  */
 expectedVersion: string, };
+export type ThreadUnreadSyncState = "accepted" | "rejected" | "failed";
+export type ThreadUnreadMark = {
+/**
+ * ID of the chat.
+ */
+threadId: string,
+/**
+ * True: the chat is marked unread in the profile.
+ */
+markedUnread: boolean,
+/**
+ * The chat's new read-state version, to send when marking it read.
+ */
+readStateVersion: string,
+/**
+ * Outcome of telling the account's other devices.
+ */
+remoteSync: ThreadUnreadSyncState,
+/**
+ * WeChat's service code for the notification, or null when there was no reply.
+ */
+serviceCode: number | null, };
 export type TypingMode = "typing" | "recording";
 export type TypingSendRequest = {
 /**
@@ -6173,6 +6206,94 @@ markdown: string,
  * embedded players and ID-only media references. Omitted when the article has none.
  */
 media?: Array<ArticleMedia>, };
+export type MiniProgramSubpackage = {
+/**
+ * Root path inside the package.
+ */
+root: string,
+/**
+ * MD5 of the part's own package. Omitted when WeChat doesn't give it.
+ */
+md5?: string,
+/**
+ * Size of the part's own package in bytes. Omitted when WeChat doesn't give it.
+ */
+sizeBytes?: number,
+/**
+ * Whether the part can run without the main part.
+ */
+independent: boolean, };
+export type MiniProgramRelease = {
+/**
+ * WeChat's version number.
+ */
+version: number,
+/**
+ * The developer's own version text. Omitted when there is none.
+ */
+label?: string,
+/**
+ * MD5 of the whole package, in lowercase hex.
+ */
+md5: string,
+/**
+ * Size of the whole package in bytes. Omitted when WeChat doesn't give it.
+ */
+sizeBytes?: number,
+/**
+ * Parts the program loads on demand. The whole package contains them too.
+ */
+subpackages: Array<MiniProgramSubpackage>, };
+export type MiniProgramDomains = {
+/**
+ * HTTPS requests.
+ */
+request: Array<string>,
+/**
+ * WebSocket connections.
+ */
+webSocket: Array<string>,
+/**
+ * Uploads.
+ */
+upload: Array<string>,
+/**
+ * Downloads.
+ */
+download: Array<string>,
+/**
+ * Pages the program may show in a web view.
+ */
+webView: Array<string>, };
+export type MiniProgram = {
+/**
+ * Public AppID.
+ */
+appId: string,
+/**
+ * WeChat username, `gh_…@app`.
+ */
+username: string,
+/**
+ * Display name.
+ */
+name: string,
+/**
+ * The developer's description. May be empty.
+ */
+description: string,
+/**
+ * Address of the icon. Omitted when the program has none.
+ */
+iconUrl?: string,
+/**
+ * The released version. Omitted when nothing is released.
+ */
+release?: MiniProgramRelease,
+/**
+ * Addresses the program may connect to.
+ */
+domains: MiniProgramDomains, };
 export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "moment_notice.read" | "moment_feed.updated" | "moment_feed.read" | "moment.published" | "account.push" | "projection.blocked" | "group.refresh_blocked";
 export type MessageDirection = "incoming" | "outgoing";
 export type MessageChange = "file_upload_completed" | "file_upload_removed" | "payment_status_changed" | "voice_note_finished" | "chat_history_expanded";
@@ -6355,6 +6476,11 @@ operationId?: string,
  * Omitted when `source` says it.
  */
 origin?: string,
+/**
+ * True when the chat was marked unread by hand, here or on another device. Omitted otherwise;
+ * a `thread.read-state` event reports that the chat was read, which removes the mark.
+ */
+markedUnread?: boolean,
 /**
  * The chat's new pin setting, when that changed. Omitted otherwise.
  */

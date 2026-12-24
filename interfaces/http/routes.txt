@@ -941,6 +941,29 @@ response MessageDownloadPreview.summary.includedItems | integer, required, min 0
 response MessageDownloadPreview.summary.skippedItems | integer, required, min 0, format uint32 | Number of items skipped because they are expired, unsupported, or uncached under `cachedOnly`.
 response MessageDownloadPreview.summary.totalItems | integer, required, min 0, format uint32 | Total selected messages inspected.
 response MessageDownloadPreview.summary.unknownSizeCount | integer, required, min 0, format uint32 | Number of included items whose size is unknown until retrieved.
+response MiniProgram | object | A Mini Program's public information.
+response MiniProgram.appId | string, required | Public AppID.
+response MiniProgram.description | string, required | The developer's description. May be empty.
+response MiniProgram.domains | object, required | Addresses the program may connect to.
+response MiniProgram.domains.download | array of string, required | Downloads.
+response MiniProgram.domains.request | array of string, required | HTTPS requests.
+response MiniProgram.domains.upload | array of string, required | Uploads.
+response MiniProgram.domains.webSocket | array of string, required | WebSocket connections.
+response MiniProgram.domains.webView | array of string, required | Pages the program may show in a web view.
+response MiniProgram.iconUrl | string, nullable | Address of the icon. Omitted when the program has none.
+response MiniProgram.name | string, required | Display name.
+response MiniProgram.release | object, nullable | The released version. Omitted when nothing is released.
+response MiniProgram.release.label | string, nullable | The developer's own version text. Omitted when there is none.
+response MiniProgram.release.md5 | string, required | MD5 of the whole package, in lowercase hex.
+response MiniProgram.release.sizeBytes | integer, nullable, min 0, format uint32 | Size of the whole package in bytes. Omitted when WeChat doesn't give it.
+response MiniProgram.release.subpackages | array of object, required | Parts the program loads on demand. The whole package contains them too.
+response MiniProgram.release.subpackages[] | object | One part of a Mini Program that is loaded on demand.
+response MiniProgram.release.subpackages[].independent | boolean, required | Whether the part can run without the main part.
+response MiniProgram.release.subpackages[].md5 | string, nullable | MD5 of the part's own package. Omitted when WeChat doesn't give it.
+response MiniProgram.release.subpackages[].root | string, required | Root path inside the package.
+response MiniProgram.release.subpackages[].sizeBytes | integer, nullable, min 0, format uint32 | Size of the part's own package in bytes. Omitted when WeChat doesn't give it.
+response MiniProgram.release.version | integer, required, min 0, format uint32 | WeChat's version number.
+response MiniProgram.username | string, required | WeChat username, `gh_…@app`.
 response Moment | object | A Moments post.
 response Moment.author | string, required | Author's WeChat ID.
 response Moment.authorName | string, required, nullable | Author's display name as stored with the post, when known.
@@ -2198,6 +2221,7 @@ response NativeThread.avatarMembers | array of object, required, nullable | Up t
 response NativeThread.avatarMembers[] | object | A group member shown in the group's picture.
 response NativeThread.avatarMembers[].displayName | string, required | Name to show for the member.
 response NativeThread.avatarMembers[].id | string, required | Member ID.
+response NativeThread.badgeCount | integer, required, nullable, format int64 | Number to show on the chat's unread badge, as the WeChat desktop client counts it: `unreadCount`, plus one when the chat is marked unread (or 1 when it was empty and has at most one unread message). Null when `unreadCount` is null.
 response NativeThread.classification | object, nullable | What kind of peer this is, worked out from the saved profile each time it is read. Missing details do not mean the peer is an ordinary person or that you are not subscribed to it.
 response NativeThread.classification.businessKind | string, required, nullable, values official_account|service_account|enterprise|enterprise_child|photo_account | Kind of business account, worked out from the numeric `businessType`.
 response NativeThread.classification.businessType | integer, required, nullable, format int32 | Numeric service type saved for a business account: 0 official account, 1 service account, 2 enterprise, 3 enterprise child, 5 photo account. Null for other peers and when the saved values conflict.
@@ -2301,6 +2325,7 @@ response NativeThread.lastMessage.summary[transfer].recipientId | string, nullab
 response NativeThread.lastMessage.summary[transfer].status | string, required, values pending|pending_delayed|accepted|accepted_delayed|rejected|expired|unknown, when kind transfer | Status recorded on this transfer message row.
 response NativeThread.lastMessage.text | string, required | Plain-text preview of up to 160 characters. Media messages use labels such as Photo and Sticker, and a recalled message shows its recall notice.
 response NativeThread.lastMessage.type | integer, required, format int32 | WeChat's numeric message type, with the same values as `type` on a message.
+response NativeThread.markedUnread | boolean, required, nullable | True when the chat was marked unread by hand, here or on another device, and has not been read since. It doesn't change `unreadCount`. Null when the saved data does not say.
 response NativeThread.muted | boolean, required, nullable | Saved notification preference: true when the chat is muted and false when it is not. Null means the profile cannot establish it.
 response NativeThread.peerId | string, required | ID of the person or group on the other side of the chat. It is the same as `id`.
 response NativeThread.pinned | boolean, required, nullable | Saved pin preference: true when the chat is pinned and false when it is not. Null means the profile cannot establish it.
@@ -2317,6 +2342,7 @@ response NativeThreadPage.items[]<NativeThread>.avatarMembers | array of object,
 response NativeThreadPage.items[]<NativeThread>.avatarMembers[] | object | A group member shown in the group's picture.
 response NativeThreadPage.items[]<NativeThread>.avatarMembers[].displayName | string, required | Name to show for the member.
 response NativeThreadPage.items[]<NativeThread>.avatarMembers[].id | string, required | Member ID.
+response NativeThreadPage.items[]<NativeThread>.badgeCount | integer, required, nullable, format int64 | Number to show on the chat's unread badge, as the WeChat desktop client counts it: `unreadCount`, plus one when the chat is marked unread (or 1 when it was empty and has at most one unread message). Null when `unreadCount` is null.
 response NativeThreadPage.items[]<NativeThread>.classification | object, nullable | What kind of peer this is, worked out from the saved profile each time it is read. Missing details do not mean the peer is an ordinary person or that you are not subscribed to it.
 response NativeThreadPage.items[]<NativeThread>.classification.businessKind | string, required, nullable, values official_account|service_account|enterprise|enterprise_child|photo_account | Kind of business account, worked out from the numeric `businessType`.
 response NativeThreadPage.items[]<NativeThread>.classification.businessType | integer, required, nullable, format int32 | Numeric service type saved for a business account: 0 official account, 1 service account, 2 enterprise, 3 enterprise child, 5 photo account. Null for other peers and when the saved values conflict.
@@ -2420,6 +2446,7 @@ response NativeThreadPage.items[]<NativeThread>.lastMessage.summary[transfer].re
 response NativeThreadPage.items[]<NativeThread>.lastMessage.summary[transfer].status | string, required, values pending|pending_delayed|accepted|accepted_delayed|rejected|expired|unknown, when kind transfer | Status recorded on this transfer message row.
 response NativeThreadPage.items[]<NativeThread>.lastMessage.text | string, required | Plain-text preview of up to 160 characters. Media messages use labels such as Photo and Sticker, and a recalled message shows its recall notice.
 response NativeThreadPage.items[]<NativeThread>.lastMessage.type | integer, required, format int32 | WeChat's numeric message type, with the same values as `type` on a message.
+response NativeThreadPage.items[]<NativeThread>.markedUnread | boolean, required, nullable | True when the chat was marked unread by hand, here or on another device, and has not been read since. It doesn't change `unreadCount`. Null when the saved data does not say.
 response NativeThreadPage.items[]<NativeThread>.muted | boolean, required, nullable | Saved notification preference: true when the chat is muted and false when it is not. Null means the profile cannot establish it.
 response NativeThreadPage.items[]<NativeThread>.peerId | string, required | ID of the person or group on the other side of the chat. It is the same as `id`.
 response NativeThreadPage.items[]<NativeThread>.pinned | boolean, required, nullable | Saved pin preference: true when the chat is pinned and false when it is not. Null means the profile cannot establish it.
@@ -3088,6 +3115,12 @@ response StorageUsage.tables[].bytes | integer, required, format int64 | Stored 
 response StorageUsage.tables[].name | string, required | Table name or runtime key family prefix.
 response StorageUsage.tables[].rows | integer, required, format int64 | Number of stored rows in this table or family.
 response StorageUsage.unresolved | object, required | Records retention keeps whole until they finish or expire.
+response ThreadUnreadMark | object | Result of marking a chat unread.
+response ThreadUnreadMark.markedUnread | boolean, required | True: the chat is marked unread in the profile.
+response ThreadUnreadMark.readStateVersion | string, required | The chat's new read-state version, to send when marking it read.
+response ThreadUnreadMark.remoteSync | string, required, values accepted|rejected|failed | Outcome of telling the account's other devices.
+response ThreadUnreadMark.serviceCode | integer, required, nullable, format int32 | WeChat's service code for the notification, or null when there was no reply.
+response ThreadUnreadMark.threadId | string, required | ID of the chat.
 response TransferActionResult | object | The result of accepting or refusing a received transfer.
 response TransferActionResult.errorMessage | string, nullable | WeChat's message for a refused action, in the account's language. Omitted when WeChat sent none.
 response TransferActionResult.messageId | string, required | The transfer message the action was for.
@@ -3168,6 +3201,8 @@ route GET /v1/accounts/{a}/messages/{id}/image | scope media, query MediaQuery, 
 route GET /v1/accounts/{a}/messages/{id}/items/{item}/media | scope media, response NativeMediaAssets, sdk response NativeMediaAssets | List the copies of one forwarded chat-history item's image, video or file, using an item ID from the message's `chatHistory`, and whether each file is available. Other items list nothing.
 route GET /v1/accounts/{a}/messages/{id}/media | scope media, response untyped, sdk response MediaAsset | List the copies of a message's attachment and whether each file is available. A forwarded chat history answers 409 `chat_history_item_required`: its attachments belong to its items.
 route GET /v1/accounts/{a}/messages/{id}/red-packet | scope read, query RedPacketQuery, response RedPacketView, sdk response RedPacketView | Inspect an ordinary red packet's cover status (`receivewxhb`) or receipt details (`qrydetailwxhb`) without opening it. Moves no money and updates the official profile's red-packet status.
+route GET /v1/accounts/{a}/mini-programs/{app} | scope read, response MiniProgram, sdk response MiniProgram | Look up a Mini Program by its public AppID: name, description, icon, released version and the addresses it may connect to. Asks WeChat each time and stores nothing. It does not open the program.
+route GET /v1/accounts/{a}/mini-programs/{app}/packages/{version}/{package} | scope media, response application/octet-stream | Download a Mini Program's package (.wxapkg, up to 32 MiB) as WeChat delivers it. `version` must be the released version and `package` must be `whole`. The daemon checks the file against WeChat's MD5 and never runs it.
 route GET /v1/accounts/{a}/moment-notices | scope read, query MomentNoticesQuery, response MomentNoticePage, sdk response MomentNoticePage | List the likes, comments, replies and mentions on this account's posts and comments that the Moments sync stored in the profile, newest first.
 route GET /v1/accounts/{a}/moments | scope read, query MomentsQuery, response MomentPage, sdk response MomentPage | List the feed, one person's album or the posts they pinned to it, newest first; the first page is read from WeChat and stored in the profile.
 route GET /v1/accounts/{a}/moments/status | scope read, response MomentsStatus, sdk response MomentsStatus | Read the local Moments feed indicator (latest observed friend post) and unread interaction notice count from sns.db without querying WeChat.
@@ -3281,3 +3316,4 @@ route PUT /v1/accounts/{a}/threads/{id}/fold | scope admin, request NativeThread
 route PUT /v1/accounts/{a}/threads/{id}/notifications | scope admin, request NativeThreadNotificationsRequest, response NativeOperation, status 202, sdk response NativeOperation | Mute or unmute notifications for a chat. Repeating it sets the same state, so no Idempotency-Key is needed. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.
 route PUT /v1/accounts/{a}/threads/{id}/pin | scope admin, request NativeThreadPinRequest, response NativeOperation, status 202, sdk response NativeOperation | Pin or unpin a chat. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.
 route PUT /v1/accounts/{a}/threads/{id}/typing | scope send, request TypingSendRequest, response TypingUpdate, sdk request TypingSendRequest, sdk response TypingUpdate | Send or clear a typing or voice-recording indicator in a 1:1 personal chat. Best-effort; unsupported chat types, missing tickets and offline push sessions return delivered=false. Repeating it sets the same transient state, so no Idempotency-Key is needed.
+route PUT /v1/accounts/{a}/threads/{thread}/unread-mark | scope read-state, response ThreadUnreadMark, sdk response ThreadUnreadMark | Mark a chat unread here and on the account's other devices. Marking it read removes the mark. Takes no idempotency key: repeating it leaves the same state.
