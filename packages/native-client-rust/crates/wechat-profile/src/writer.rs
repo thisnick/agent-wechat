@@ -491,8 +491,7 @@ pub fn apply_incoming_text(
         return Err(ProfileError::WritesUnsupported);
     }
     let packed = packed(sender, recipient)?;
-    let source = zstd::stream::encode_all(input.source_xml.as_bytes(), 3)
-        .map_err(|_| ProfileError::InvalidMetadata)?;
+    let source = crate::compression::compress(input.source_xml.as_bytes())?;
     let q = quote_identifier(&table);
     let tx = messages.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let existing=tx.query_row(&format!("SELECT local_id,local_type,sort_seq,real_sender_id,create_time,status,upload_status,download_status,server_seq,origin_source,source,message_content,compress_content,packed_info_data,WCDB_CT_message_content,WCDB_CT_source FROM {q} WHERE server_id=?1"),[signed],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?,r.get::<_,i64>(6)?,r.get::<_,i64>(7)?,r.get::<_,i64>(8)?,r.get::<_,i64>(9)?,r.get::<_,Vec<u8>>(10)?,r.get::<_,String>(11)?,r.get::<_,String>(12)?,r.get::<_,Vec<u8>>(13)?,r.get::<_,i64>(14)?,r.get::<_,i64>(15)?))).optional()?;
@@ -515,7 +514,7 @@ pub fn apply_incoming_text(
                     input.server_sequence,
                     2,
                 )
-            || r.10 != source
+            || crate::compression::decompress(&r.10).as_deref() != Some(input.source_xml.as_bytes())
             || r.11 != input.content
             || !r.12.is_empty()
             || r.13 != packed
