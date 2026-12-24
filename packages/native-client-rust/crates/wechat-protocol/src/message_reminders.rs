@@ -24,6 +24,7 @@ pub const MAX_REMINDER_TEXT_BYTES: usize = 4096;
 /// Longest reminder ID, in bytes, accepted by [`encode_remove_message_reminder`].
 pub const MAX_REMINDER_ID_BYTES: usize = 256;
 
+const UNREADABLE: &str = "The message reminder reply could not be read";
 const CREATE: u64 = 1;
 const REMOVE: u64 = 2;
 /// The client form in a `setmsgremind` request, as the Linux client sends it.
@@ -160,7 +161,7 @@ pub fn decode_get_message_reminders(raw: &[u8]) -> Result<Vec<PendingMessageRemi
         let p::Value::Bytes(item) = &field.value else {
             continue;
         };
-        reminders.extend(pending(&p::decode(item)?)?);
+        reminders.extend(pending(&p::decode(item).context(UNREADABLE)?)?);
     }
     Ok(reminders)
 }
@@ -173,7 +174,7 @@ fn pending(item: &[p::Field]) -> Result<Option<PendingMessageReminder>> {
     if small(4) != Some(CHAT_MESSAGE) {
         return Ok(None);
     }
-    let message = p::decode(message)?;
+    let message = p::decode(message).context(UNREADABLE)?;
     let (Some(id), Some(chat), Some(server_message_id), Some(remind_at)) = (
         text(item, 1),
         text(&message, 3),
@@ -198,8 +199,11 @@ fn reply(raw: &[u8]) -> Result<Vec<p::Field>> {
         raw.len() <= MAX_MESSAGE_BYTES,
         "The message reminder reply is too large"
     );
-    let fields = p::decode(raw)?;
-    ServiceRejected::check(Service::MessageReminders, p::base_code(&fields)?)?;
+    let fields = p::decode(raw).context(UNREADABLE)?;
+    ServiceRejected::check(
+        Service::MessageReminders,
+        p::base_code(&fields).context(UNREADABLE)?,
+    )?;
     Ok(fields)
 }
 

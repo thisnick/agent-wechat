@@ -678,15 +678,8 @@ impl Core {
     /// The favorite a profile message makes. Called within an add's step,
     /// which holds the account lock, or in a read view.
     fn favorite_draft(&self, account: &str, message_id: &str, own: &str) -> Result<AddDraft> {
-        let id = crate::source_message_id(message_id).context(codes::MESSAGE_NOT_FOUND)?;
-        let msg = match self.profile_reader_owned(account)?.message(&id, Some(own)) {
-            Ok(msg) => msg,
-            Err(
-                wechat_profile::ProfileError::NotCached
-                | wechat_profile::ProfileError::InvalidQuery,
-            ) => bail!(codes::MESSAGE_NOT_FOUND),
-            Err(error) => return Err(error.into()),
-        };
+        let reader = self.profile_reader_owned(account)?;
+        let msg = Self::saved_message(&reader, message_id, Some(own))?;
         let peer = msg
             .peer
             .clone()

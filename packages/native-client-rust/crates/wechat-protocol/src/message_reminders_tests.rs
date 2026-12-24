@@ -33,6 +33,8 @@ fn after_base(request: &[u8]) -> &[u8] {
         len |= usize::from(byte & 0x7f) << shift;
         (at, shift) = (at + 1, shift + 7);
         if byte & 0x80 == 0 {
+            // The base request ends with scene 0.
+            assert_eq!(request[at + len - 2..at + len], [0x30, 0x00]);
             return &request[at + len..];
         }
     }

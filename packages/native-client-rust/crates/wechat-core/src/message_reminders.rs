@@ -88,15 +88,12 @@ fn excluded_chat(chat: &str) -> bool {
             .any(|end| chat.ends_with(end))
 }
 
-/// The soonest second WeChat's client accepts is after the current minute plus five.
+/// The official client offers no time that is five minutes away or less.
 fn remind_time(at: &str, now: i64) -> Result<u32> {
     let at = chrono::DateTime::parse_from_rfc3339(at)
         .map_err(|_| codes::INVALID_REMINDER_TIME)?
         .timestamp();
-    ensure!(
-        at > now - now.rem_euclid(60) + 300,
-        codes::INVALID_REMINDER_TIME
-    );
+    ensure!(at > now + 300, codes::INVALID_REMINDER_TIME);
     u32::try_from(at).map_err(|_| codes::INVALID_REMINDER_TIME.into())
 }
 
@@ -104,10 +101,13 @@ fn remind_time(at: &str, now: i64) -> Result<u32> {
 fn remindable(message: &wechat_profile::Message) -> bool {
     match message.message_type {
         crate::app_subtypes::MESSAGE_TYPE => {
-            crate::quotes::message_app(message).is_some_and(|app| {
-                crate::app_subtypes::REMINDABLE.contains(&app.subtype)
-                    || (app.subtype == crate::app_subtypes::TRANSFER
-                        && message.outgoing == Some(false))
+            // A chat history can be too long for the general reader.
+            let subtype = crate::quotes::message_app(message)
+                .map(|app| app.subtype)
+                .or_else(|| crate::quotes::forwarded_message(message).map(|read| read.subtype));
+            subtype.is_some_and(|subtype| {
+                crate::app_subtypes::REMINDABLE.contains(&subtype)
+                    || (subtype == crate::app_subtypes::TRANSFER && message.outgoing == Some(false))
             })
         }
         kind => REMINDABLE_TYPES.contains(&kind),
@@ -148,6 +148,14 @@ fn refused(error: anyhow::Error) -> anyhow::Error {
     }
 }
 
+/// WeChat made the change whatever happens to the saved credentials; a session
+/// that changed meanwhile keeps its own.
+fn note_unsaved(saved: Result<()>) {
+    if let Err(error) = saved {
+        eprintln!("[wechat-reminders] credentials after a change not saved: {error:#}");
+    }
+}
+
 impl Core {
     /// Set a reminder for a saved message. Each call sets another one.
     pub async fn add_message_reminder(
@@ -158,7 +166,7 @@ impl Core {
         crate::source_message_id(&request.message_id)?;
         let remind_at = remind_time(&request.remind_at, chrono::Utc::now().timestamp())?;
         let message_id = request.message_id.clone();
-        let (input, id) = self
+        let (input, id, saved) = self
             .reminder_request(
                 account,
                 move |core, account, state| {
@@ -167,6 +175,7 @@ impl Core {
                 |upstream, state, input| upstream.create_message_reminder(state, input),
             )
             .await?;
+        note_unsaved(saved);
         Ok(MessageReminder {
             id,
             thread_id: input.chat,
@@ -180,13 +189,14 @@ impl Core {
 
     /// Ask WeChat for the reminders that haven't fired yet, soonest first.
     pub async fn message_reminders(self: &Arc<Self>, account: &str) -> Result<MessageReminderList> {
-        let ((), mut pending) = self
+        let ((), mut pending, saved) = self
             .reminder_request(
                 account,
                 |_, _, _| Ok(()),
                 |upstream, state, ()| upstream.message_reminders(state),
             )
             .await?;
+        saved?;
         pending.sort_by(|a, b| (a.remind_at, &a.id).cmp(&(b.remind_at, &b.id)));
         Ok(MessageReminderList {
             items: pending.into_iter().map(Into::into).collect(),
@@ -206,13 +216,14 @@ impl Core {
             codes::INVALID_REMINDER_ID
         );
         let id = id.to_owned();
-        let (id, ()) = self
+        let (id, (), saved) = self
             .reminder_request(
                 account,
                 move |_, _, _| Ok(id),
                 |upstream, state, id| upstream.remove_message_reminder(state, id),
             )
             .await?;
+        note_unsaved(saved);
         Ok(MessageReminderRemoval { id })
     }
 
@@ -224,11 +235,10 @@ impl Core {
         remind_at: u32,
         own_username: &str,
     ) -> Result<MessageReminderInput> {
-        let source = crate::source_message_id(message_id)?;
-        let message = self
-            .profile_reader(account)?
-            .message(&source, Some(own_username))?;
-        let shown = self.message(account, message_id)?;
+        let own = Some(own_username);
+        let reader = self.profile_reader_owned(account)?;
+        let message = Self::saved_message(&reader, message_id, own)?;
+        let shown = self.normalize_recalled(account, message.clone(), own, &reader)?;
         let server_message_id = message
             .server_message_id
             .as_deref()
@@ -250,7 +260,9 @@ impl Core {
     }
 
     /// Prepare one request from the profile, then send it once with the account
-    /// lock released. An error after sending leaves its outcome unknown.
+    /// lock released. An error after sending leaves its outcome unknown. The
+    /// last part of the result says whether the session the request was sent on
+    /// was still the account's when WeChat answered.
     async fn reminder_request<I, T>(
         self: &Arc<Self>,
         account: &str,
@@ -258,7 +270,7 @@ impl Core {
         send: impl FnOnce(&dyn crate::upstream::Upstream, &mut AccountState, &I) -> Result<T>
             + Send
             + 'static,
-    ) -> Result<(I, T)>
+    ) -> Result<(I, T, Result<()>)>
     where
         I: Send + 'static,
         T: Send + 'static,
@@ -292,15 +304,17 @@ impl Core {
                             &input,
                         )
                     })
-                    .map_err(refused);
-                let _ = core.save_network_state(
+                    .map_err(|error| {
+                        core.interrupted_request_error(&account, &fence, refused(error))
+                    });
+                let saved = core.save_network_state(
                     &account,
                     &state,
                     &expected,
                     &fence,
                     desired.as_deref(),
                 );
-                Ok((input, reply?))
+                Ok((input, reply?, saved))
             })
             .await
         })
