@@ -166,7 +166,7 @@ impl crate::upstream::Upstream for Arc<TranslateUpstream> {
         }
         let mut script = Script {
             text: "translated",
-            source: Some("en"),
+            source: Some("fr"),
             ..Default::default()
         };
         script.translate(&items[0], target)
