@@ -49,13 +49,20 @@ pub(crate) fn listed(reply: &RoomRoster) -> Vec<String> {
 }
 
 /// Whether a member is an administrator in such a reply, or `None` when the
-/// reply doesn't have the member.
+/// reply doesn't say: it has neither the list nor their row.
 pub(crate) fn is_administrator(reply: &RoomRoster, id: &str) -> Option<bool> {
-    let current = match &reply.full_member_ids {
-        Some(ids) => ids.iter().any(|member| member == id),
-        None => reply.members.iter().any(|member| member.username == id),
-    };
-    current.then(|| listed(reply).iter().any(|listed| listed == id))
+    let row = reply.members.iter().find(|member| member.username == id);
+    let listed = reply
+        .full_member_ids
+        .as_ref()
+        .map_or(row.is_some(), |ids| ids.iter().any(|member| member == id));
+    if !listed {
+        return None;
+    }
+    match &reply.administrator_ids {
+        Some(ids) => Some(ids.iter().any(|administrator| administrator == id)),
+        None => row.map(|member| member.flags & ADMINISTRATOR != 0),
+    }
 }
 
 fn lost_role(reply: &RoomRoster, id: &str) -> bool {

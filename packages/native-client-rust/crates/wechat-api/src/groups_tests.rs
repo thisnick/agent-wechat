@@ -442,6 +442,12 @@ async fn every_group_change_requires_admin_and_visible_ones_a_key() {
             setting,
         ),
         (
+            "DELETE",
+            "groups/room%40chatroom/administrators/peer",
+            json!({}),
+            setting,
+        ),
+        (
             "PUT",
             "groups/room%40chatroom/join-approval",
             json!({"required":true}),

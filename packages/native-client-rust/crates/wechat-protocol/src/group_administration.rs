@@ -5,6 +5,9 @@
 //! again after each change.
 use super::*;
 
+/// The code that leaves open whether WeChat made the change, as for the other
+/// group changes.
+const UNCERTAIN: i32 = -433;
 const JOIN_APPROVAL_OPCODE: u32 = 66;
 /// The access type (contact field 56) of a group that approves new members.
 const ACCESS_NEEDS_APPROVAL: u64 = 2;
@@ -56,7 +59,11 @@ pub fn group_join_approval_request(group_id: &str, required: bool) -> Result<Gro
 /// when only the change itself was refused inside a successful reply.
 pub fn decode_group_administration(request: &GroupRpc, raw: &[u8]) -> Result<()> {
     let code = match (request.cgi, request.opcode) {
-        (889 | 259, _) => p::base_code(&p::decode(raw)?)?,
+        (889 | 259, _) => {
+            let code = p::base_code(&p::decode(raw)?)?;
+            ensure!(code != UNCERTAIN, "group_administration_uncertain");
+            code
+        }
         (681, Some(JOIN_APPROVAL_OPCODE)) => {
             let reply = decode_group_mutation(request, raw, &[])?;
             ensure!(!reply.uncertain, "group_administration_uncertain");
@@ -100,6 +107,29 @@ mod tests {
         result
             .err()
             .map(|error| ServiceRejected::find(&error).expect("a refusal").code)
+    }
+
+    fn state() -> AccountState {
+        AccountState {
+            schema: 1,
+            device: DeviceProfile {
+                device_id: vec![1; 16],
+                device_type: "UnifiedPCLinux synthetic x86_64".into(),
+                client_version: -227271398,
+            },
+            uin: 123,
+            own_username: "self".into(),
+            cookie: vec![],
+            session_key: vec![6; 16],
+            request_key: vec![7; 24],
+            response_key: vec![8; 24],
+            auto_auth_key: vec![],
+            key_info: vec![],
+            database_password: vec![],
+            auth_snapshot: AuthSnapshot::default(),
+            long_host: "long.weixin.qq.com".into(),
+            short_host: "short.weixin.qq.com".into(),
+        }
     }
 
     #[test]
@@ -147,6 +177,24 @@ mod tests {
     }
 
     #[test]
+    fn administrator_requests_name_the_group_and_one_member() {
+        let state = state();
+        for (administrator, cgi, name) in [
+            (true, 889, "addchatroomadmin"),
+            (false, 259, "delchatroomadmin"),
+        ] {
+            let request =
+                group_administrator_request(&state, "a@chatroom", "peer", administrator).unwrap();
+            assert_eq!(request.cgi, cgi);
+            assert_eq!(request.path, format!("/cgi-bin/micromsg-bin/{name}"));
+            validate_group_rpc(&request).unwrap();
+            // After the base request: 2: group, 3: member.
+            assert!(request.body.ends_with(b"\x12\x0aa@chatroom\x1a\x04peer"));
+        }
+        assert!(group_administrator_request(&state, "peer", "peer", true).is_err());
+    }
+
+    #[test]
     fn administrator_replies_carry_only_the_base_response() {
         for administrator in [true, false] {
             let request = GroupRpc {
@@ -161,6 +209,10 @@ mod tests {
             // {1 {1: -1}}
             let refused = [0x0a, 11, 8, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1];
             assert_eq!(check(&refused), Some(-1));
+            // {1 {1: -433}} may have been carried out, so it isn't a refusal.
+            let uncertain = [0x0a, 11, 8, 207, 252, 255, 255, 255, 255, 255, 255, 255, 1];
+            let error = decode_group_administration(&request, &uncertain).unwrap_err();
+            assert!(ServiceRejected::find(&error).is_none());
         }
     }
 

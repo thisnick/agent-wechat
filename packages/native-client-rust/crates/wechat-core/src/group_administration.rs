@@ -108,8 +108,11 @@ impl LiveGroup {
     }
 
     /// Read from the group's record whether new members need approval, and
-    /// save the record in the profile.
+    /// save the record in the profile. Another change to the group may be saved
+    /// while the request is on the network; the record is then left out, since
+    /// it can be older than what is saved.
     fn join_approval(&mut self) -> Result<Option<bool>> {
+        let revision = self.core.group_revision(&self.account, &self.group)?;
         let requested = vec![self.group.clone()];
         let raw =
             self.request(|upstream, state, _| upstream.lookup_contacts_raw(state, &requested))?;
@@ -120,10 +123,12 @@ impl LiveGroup {
             .find(|contact| contact.username == self.group)
             .context(codes::GROUP_CONTACT_UNAVAILABLE)?;
         let approval = wechat_protocol::decode_group_join_approval(&record.raw)?;
-        let saved = self
-            .core
-            .save_live_contacts(&self.account, requested, raw, value);
-        self.log_unsaved(saved);
+        if self.core.group_revision(&self.account, &self.group)? == revision {
+            let saved = self
+                .core
+                .save_live_contacts(&self.account, requested, raw, value);
+            self.log_unsaved(saved);
+        }
         Ok(approval)
     }
 

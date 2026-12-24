@@ -16,6 +16,9 @@ enum Answer {
     Refused,
     /// The change is made, and its reply is lost.
     Lost,
+    /// The reply is lost, and the change isn't made.
+    LostUnmade,
+    NotSubmitted,
 }
 
 struct Server {
@@ -24,6 +27,8 @@ struct Server {
     access: Mutex<u64>,
     /// The CGI of each change.
     sent: Mutex<Vec<u16>>,
+    /// Runs while the next lookup of the group's record is on the network.
+    during_lookup: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl crate::upstream::Upstream for Server {
@@ -61,6 +66,9 @@ impl crate::upstream::Upstream for Server {
     }
     fn lookup_contacts_raw(&self, _: &mut AccountState, ids: &[String]) -> Result<Vec<u8>> {
         assert_eq!(ids, [ROOM]);
+        if let Some(then) = self.during_lookup.lock().unwrap().take() {
+            then();
+        }
         let contact = p::message(&[
             p::bytes(1, &p::bytes(1, ROOM.as_bytes())),
             p::bytes(2, &p::bytes(1, b"Synthetic group")),
@@ -78,8 +86,13 @@ impl crate::upstream::Upstream for Server {
         ])
     }
     fn group_mutation_raw(&self, _: &mut AccountState, request: &GroupRpc) -> Result<Vec<u8>> {
-        self.sent.lock().unwrap().push(request.cgi);
         let answer = *self.answer.lock().unwrap();
+        if answer == Answer::NotSubmitted {
+            return Err(
+                anyhow::anyhow!("stopped").context(wechat_protocol::NativeRequestNotSubmitted)
+            );
+        }
+        self.sent.lock().unwrap().push(request.cgi);
         if matches!(answer, Answer::Applied | Answer::Lost) {
             match request.cgi {
                 681 => {
@@ -89,7 +102,10 @@ impl crate::upstream::Upstream for Server {
                 cgi => *self.administrator.lock().unwrap() = cgi == 889,
             }
         }
-        ensure!(answer != Answer::Lost, "the reply was lost");
+        ensure!(
+            !matches!(answer, Answer::Lost | Answer::LostUnmade),
+            "the reply was lost"
+        );
         let status = if answer == Answer::Refused { -1 } else { 0 };
         if request.cgi == 681 {
             // The item is refused inside a reply that says 0.
@@ -129,6 +145,7 @@ fn joined(administrator: bool) -> (tempfile::TempDir, Arc<Core>, Arc<Server>) {
         administrator: Mutex::new(administrator),
         access: Mutex::new(0),
         sent: Mutex::default(),
+        during_lookup: Mutex::default(),
     });
     let shared = Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared).unwrap();
     shared.upstream = server.clone();
@@ -196,6 +213,7 @@ async fn only_a_change_the_group_shows_is_a_success() {
     for (answer, expected) in [
         (Answer::Refused, Some(codes::GROUP_CHANGE_REJECTED)),
         (Answer::Ignored, Some(codes::GROUP_CHANGE_UNCERTAIN)),
+        (Answer::LostUnmade, Some(codes::GROUP_CHANGE_UNCERTAIN)),
         (Answer::Lost, None),
     ] {
         *server.answer.lock().unwrap() = answer;
@@ -211,5 +229,30 @@ async fn only_a_change_the_group_shows_is_a_success() {
             }
         }
     }
-    assert_eq!(server.sent.lock().unwrap().len(), 6);
+    assert_eq!(server.sent.lock().unwrap().len(), 8);
+
+    *server.answer.lock().unwrap() = Answer::NotSubmitted;
+    let stopped = core.set_group_join_approval("one", ROOM, false).await;
+    let error = stopped.unwrap_err();
+    assert!(error.is::<wechat_protocol::NativeRequestNotSubmitted>());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_record_older_than_a_newly_saved_change_is_not_saved() {
+    let (_temp, core, server) = joined(false);
+    *server.access.lock().unwrap() = 2;
+    let writer = core.clone();
+    *server.during_lookup.lock().unwrap() = Some(Box::new(move || {
+        writer.mark_group_revision("one", ROOM, "newer").unwrap();
+    }));
+    let name = saved(&core, "name");
+    core.set_group_join_approval("one", ROOM, true)
+        .await
+        .unwrap();
+    assert_eq!(saved(&core, "name"), name);
+    assert_ne!(saved(&core, "joinApproval"), json!(true));
+    core.set_group_join_approval("one", ROOM, true)
+        .await
+        .unwrap();
+    assert_eq!(saved(&core, "joinApproval"), json!(true));
 }
