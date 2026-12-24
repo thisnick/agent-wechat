@@ -191,15 +191,25 @@ fn record_progress(
     Ok(())
 }
 
+struct CheckedMediaBatchSend {
+    request: MediaBatchSendRequest,
+    as_set: bool,
+    item_bytes: Vec<u64>,
+    hash: String,
+}
+
+enum PreparedMediaBatchSend {
+    Replay(MediaJob),
+    Ready(CheckedMediaBatchSend),
+}
+
 impl Core {
-    /// Queue a batch of images and videos. Every item and upload is checked first, so a batch
-    /// with an invalid item sends nothing.
-    pub fn send_media_batch(
-        self: &Arc<Self>,
+    fn prepare_media_batch_send(
+        &self,
         account: &str,
         key: &str,
         request: MediaBatchSendRequest,
-    ) -> Result<MediaJob> {
+    ) -> Result<PreparedMediaBatchSend> {
         let count = request.items.len();
         ensure!(
             ITEMS.contains(&count)
@@ -232,13 +242,31 @@ impl Core {
         let hash = digest(&serde_json::to_vec(&normalized)?);
         let job_key = format!("send:{key}");
         if let Some(row) = self.store.find_media_job(account, &job_key, &hash)? {
-            return Ok(public_job(account, &row));
+            return Ok(PreparedMediaBatchSend::Replay(public_job(account, &row)));
         }
-        let media_quote = request
-            .quote
-            .as_ref()
-            .map(|reference| self.resolve_media_quote(account, &request.thread_id, reference, true))
-            .transpose()?;
+        Ok(PreparedMediaBatchSend::Ready(CheckedMediaBatchSend {
+            request,
+            as_set,
+            item_bytes,
+            hash,
+        }))
+    }
+
+    fn commit_media_batch_send(
+        self: &Arc<Self>,
+        account: &str,
+        key: &str,
+        checked: CheckedMediaBatchSend,
+        media_quote: Option<MediaQuote>,
+    ) -> Result<MediaJob> {
+        let CheckedMediaBatchSend {
+            request,
+            as_set,
+            item_bytes,
+            hash,
+        } = checked;
+        let count = request.items.len();
+        let job_key = format!("send:{key}");
         let media_group = if as_set {
             Some(MediaGroup::new(uuid::Uuid::new_v4(), count as u32)?)
         } else {
@@ -300,6 +328,57 @@ impl Core {
             self.spawn_media_worker(account, &row.id);
         }
         Ok(public_job(account, &row))
+    }
+
+    /// Queue a batch of images and videos. Every item and upload is checked first, so a batch
+    /// with an invalid item sends nothing. An identical idempotency key replays before touching
+    /// the profile; new quoted batches resolve their reference on a read view.
+    pub async fn send_media_batch(
+        self: &Arc<Self>,
+        account: &str,
+        key: &str,
+        request: MediaBatchSendRequest,
+    ) -> Result<MediaJob> {
+        if request.quote.is_none() {
+            let (core, owned_account, owned_key) =
+                (self.clone(), account.to_owned(), key.to_owned());
+            return blocking(move || {
+                match core.prepare_media_batch_send(&owned_account, &owned_key, request)? {
+                    PreparedMediaBatchSend::Replay(job) => Ok(job),
+                    PreparedMediaBatchSend::Ready(checked) => {
+                        core.commit_media_batch_send(&owned_account, &owned_key, checked, None)
+                    }
+                }
+            })
+            .await;
+        }
+        let (core, owned_account, owned_key) = (self.clone(), account.to_owned(), key.to_owned());
+        let checked = match blocking(move || {
+            core.prepare_media_batch_send(&owned_account, &owned_key, request)
+        })
+        .await?
+        {
+            PreparedMediaBatchSend::Replay(job) => return Ok(job),
+            PreparedMediaBatchSend::Ready(checked) => checked,
+        };
+        let reference = checked
+            .request
+            .quote
+            .clone()
+            .context(codes::INVALID_QUOTE_REFERENCE)?;
+        let owned_account = account.to_owned();
+        let thread_id = checked.request.thread_id.clone();
+        let media_quote = self
+            .read(account, move |view| {
+                view.resolve_media_quote(&owned_account, &thread_id, &reference, true)
+            })
+            .await?;
+        let (core, owned_account, owned_key) = (self.clone(), account.to_owned(), key.to_owned());
+        blocking(move || {
+            core.admit_send_key(&owned_account, &owned_key)?;
+            core.commit_media_batch_send(&owned_account, &owned_key, checked, Some(media_quote))
+        })
+        .await
     }
 
     /// Whether the account is logged out or has logged out since this batch was queued.

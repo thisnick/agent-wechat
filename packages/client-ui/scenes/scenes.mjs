@@ -43,6 +43,7 @@ import { meScenes } from "./me-scenes.mjs";
 import { momentsScenes } from "./moments-scenes.mjs";
 import { FIXED_TIME, assertLightboxCentered, expectDirectHeaderLayout, row, standardWorld, viewports } from "./shared.mjs";
 import { patScenes } from "./pat-scenes.mjs";
+import { sendRetryScenes } from "./send-retry-scenes.mjs";
 import { stickerScenes } from "./sticker-scenes.mjs";
 
 export { FIXED_TIME, encodeWxcmJpeg, prepareCallScene, standardWorld, viewports };
@@ -1443,4 +1444,5 @@ export const scenes = [
   ...partialQuoteScenes,
   ...meScenes,
   ...accessKeysScenes,
+  ...sendRetryScenes,
 ];

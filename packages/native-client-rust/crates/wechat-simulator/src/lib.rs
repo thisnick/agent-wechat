@@ -8,6 +8,7 @@ pub mod engine;
 mod inbound_quote_tests;
 #[cfg(test)]
 mod media_reply_tests;
+mod miniprogram_fixture;
 pub mod service;
 #[cfg(test)]
 pub(crate) mod test_hub;

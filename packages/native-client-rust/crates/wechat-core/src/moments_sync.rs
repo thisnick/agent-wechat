@@ -380,7 +380,7 @@ impl Core {
         tokio::task::spawn_blocking(move || -> Result<()> {
             let _guard = guard;
             if core.store.pending_sync_count(&account)? == 0 {
-                core.publish_profile_checkpoint(&account)?;
+                core.save_profile_checkpoint(&account);
             }
             Ok(())
         })

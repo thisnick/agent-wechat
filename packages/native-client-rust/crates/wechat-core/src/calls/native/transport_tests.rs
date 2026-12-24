@@ -277,29 +277,13 @@ impl TestCallIo for Host {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unconfirmed_read_only_sync_retains_receipt_without_blocking_known_room_cleanup() {
+async fn unconfirmed_read_only_sync_leaves_journal_empty_without_blocking_known_room_cleanup() {
     let f = Fixture::new(Hold::AfterHandoff).await;
     f.host.fail_live_sync.store(true, Ordering::Release);
     f.host.release();
     let (_, result) = f.start(CallHostRoute::LiveSync, 1).await.unwrap();
     assert!(result.is_err());
-    let records = f.records();
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].outcome, "needs_review");
-    assert!(records[0].encrypted_request.is_some());
-    assert!(records[0].encrypted_reply.is_none());
-    assert!(!f
-        .core
-        .store
-        .begin_call_action(
-            "one",
-            &f.transport.call_id,
-            "1",
-            9262,
-            &records[0].request_digest,
-            records[0].encrypted_request.as_deref().unwrap()
-        )
-        .unwrap());
+    assert!(f.records().is_empty());
     // Only the journal admission is exercised here. Actual cleanup still
     // requires the existing account, room, owner and terminal-request fences.
     let sealed = f
@@ -820,6 +804,7 @@ fn spawn_synthetic_relay(
 }
 
 mod dial_outcome;
+mod poll_budget;
 
 struct DialHost {
     pending_roster: Mutex<Option<dial_outcome::PendingRoster>>,
@@ -1111,7 +1096,7 @@ async fn caller_ringing_relay_preconnect_completes_while_ringing_and_reuses_on_j
 
 #[tokio::test]
 async fn manual_cancel_while_ringing_sends_the_hang_up_reason() {
-    use CallHostRoute::{AppAuth, Cancel, Invite};
+    use CallHostRoute::{AppAuth, Cancel, Invite, LiveSync};
     // The ring timeout is far longer than the test, so only the owner's Cancel ends it.
     let f = DialFixture::with_relay(2, false, None, None, Duration::from_secs(600));
     let mut owner = f.service.connect("one", "dial-owner", true).await.unwrap();
@@ -1162,7 +1147,10 @@ async fn manual_cancel_while_ringing_sends_the_hang_up_reason() {
     })
     .await
     .expect("cancel deadline");
-    assert_eq!(*f.host.submitted.lock().unwrap(), [AppAuth, Invite, Cancel]);
+    // The ringing call may poll before the Cancel reaches it.
+    let mut routes = f.host.submitted.lock().unwrap().clone();
+    routes.retain(|route| *route != LiveSync);
+    assert_eq!(routes, [AppAuth, Invite, Cancel]);
     assert_eq!(*f.host.cancel_reasons.lock().unwrap(), [1]);
 }
 
@@ -1282,9 +1270,9 @@ async fn writer_is_free_for_staged_control_and_newer_cookie_feeds_next_rpc() {
     assert_eq!(*f.host.cookies.lock().unwrap(), [vec![], vec![77]]);
     assert_eq!(f.host.submitted.load(Ordering::Acquire), 2);
     let records = f.records();
-    assert_eq!(records.len(), 2);
+    assert_eq!(records.len(), 1);
     assert_eq!(records[0].action_id, "1");
-    assert_eq!(records[1].action_id, "2");
+    assert_eq!(records[0].route, CallHostRoute::AppAuth.command());
     assert!(records.iter().all(|record| record.outcome == "received"
         && record.encrypted_request.is_some()
         && record.encrypted_reply.is_some()));

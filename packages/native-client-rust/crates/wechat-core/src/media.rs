@@ -62,6 +62,8 @@ mod offline_trim;
 mod reply_send_tests;
 #[path = "media_send.rs"]
 mod send;
+#[path = "media_send_admit.rs"]
+mod send_admit;
 #[path = "media_send_projection.rs"]
 mod send_projection;
 #[cfg(test)]
@@ -1277,88 +1279,6 @@ impl Core {
             self.spawn_media_worker(account, &row.id);
         }
         Ok((public_job(account, &row), created))
-    }
-    pub fn send_media(
-        self: &Arc<Self>,
-        account: &str,
-        key: &str,
-        request: MediaSendRequest,
-    ) -> Result<MediaJob> {
-        self.send_media_in_group(account, key, request, None, None)
-    }
-    /// Queue one send. An item of a batch sent as a set carries its `media_group`; the first item
-    /// of a replying batch carries its pre-resolved `pre_resolved_quote`.
-    fn send_media_in_group(
-        self: &Arc<Self>,
-        account: &str,
-        key: &str,
-        request: MediaSendRequest,
-        media_group: Option<wechat_protocol::media_send::MediaGroup>,
-        pre_resolved_quote: Option<wechat_protocol::media_send::MediaQuote>,
-    ) -> Result<MediaJob> {
-        ensure!(
-            request.kind == MediaKind::Video || request.video_quality.is_none(),
-            codes::INVALID_VIDEO_QUALITY
-        );
-        self.admit_send_key(account, key)?;
-        let CheckedMediaSend {
-            request,
-            primary_bytes,
-            hash,
-        } = self.check_media_send(account, request)?;
-        let job_key = format!("send:{key}");
-        if let Some(row) = self.store.find_media_job(account, &job_key, &hash)? {
-            return Ok(public_job(account, &row));
-        }
-        let media_quote = match (pre_resolved_quote, request.quote.as_ref()) {
-            (Some(quote), _) => Some(quote),
-            (None, Some(reference)) => Some(self.resolve_media_quote(
-                account,
-                &request.thread_id,
-                reference,
-                request.kind != MediaKind::Voice,
-            )?),
-            (None, None) => None,
-        };
-        let id = format!("job_{}", uuid::Uuid::new_v4());
-        let mut plan = SendPlan {
-            request: request.sealed(),
-            client_id: format!("aw_{}", uuid::Uuid::new_v4().simple()),
-            created_at: wechat_protocol::wire::unix_time()?,
-            material: None,
-            reservation: None,
-            file_upload_progress_id: None,
-            uploaded_file: None,
-            uploaded_image: None,
-            image_variant_sizing: ImageVariantSizing::default(),
-            uploaded_video: None,
-            prepared_video_thumbnail_source_id: None,
-            prepared_video_source_id: None,
-            original_video_material: None,
-            voice: vec![],
-            reuse_completed_upload: None,
-            media_group,
-            media_quote,
-        };
-        initialize_file_upload_ids(&mut plan, primary_bytes as usize)?;
-        let payload = self.vault.seal(
-            account,
-            &format!("media-job:{id}"),
-            &serde_json::to_vec(&plan)?,
-        )?;
-        let (row, new) = self.store.create_media_job(
-            account,
-            &id,
-            &job_key,
-            &hash,
-            "send",
-            &json!({"threadId":request.thread_id,"sourceId":request.source_id,"completedBytes":0}),
-            &payload,
-        )?;
-        if new {
-            self.spawn_media_worker(account, &row.id);
-        }
-        Ok(public_job(account, &row))
     }
     pub(crate) fn cache_asset(
         &self,

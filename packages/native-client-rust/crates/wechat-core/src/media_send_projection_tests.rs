@@ -108,6 +108,7 @@ async fn cancelled_batch_with_child(core: &Arc<Core>, key: &str) -> (MediaJob, M
         .collect();
     let job = core
         .send_media_batch("one", key, batch_request(items.clone(), true))
+        .await
         .unwrap();
     tokio::time::timeout(
         TEST_WAIT,
@@ -167,6 +168,7 @@ async fn cancelled_single_send(core: &Arc<Core>, key: &str) -> MediaJob {
         .unwrap();
     let job = core
         .send_media("one", key, image_send_request(core, &format!("{key}.png")))
+        .await
         .unwrap();
     tokio::time::timeout(
         TEST_WAIT,
@@ -762,6 +764,7 @@ async fn repair_media_writeback_skips_retried_send_job() {
             "repair-queued-send",
             image_send_request(&core, "repair.png"),
         )
+        .await
         .unwrap();
     tokio::time::timeout(
         TEST_WAIT,
