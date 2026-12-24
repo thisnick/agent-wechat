@@ -1,3 +1,12 @@
 # Lint thresholds for the native workspace. See "Code health" in AGENTS.md.
 # A function over this many lines of code needs #[expect(clippy::too_many_lines)].
 too-many-lines-threshold = 150
+
+# WCDB can't read a compressed profile field without its content size, which a
+# streaming encoder leaves out. Use `wechat_profile::compressed_profile_field`.
+disallowed-methods = [
+    { path = "zstd::stream::encode_all", reason = "leaves the content size out; use wechat_profile::compressed_profile_field", allow-invalid = true },
+    { path = "zstd::stream::copy_encode", reason = "leaves the content size out; use wechat_profile::compressed_profile_field", allow-invalid = true },
+    { path = "zstd::stream::read::Encoder::new", reason = "leaves the content size out; use wechat_profile::compressed_profile_field", allow-invalid = true },
+    { path = "zstd::stream::write::Encoder::new", reason = "leaves the content size out; use wechat_profile::compressed_profile_field", allow-invalid = true },
+]

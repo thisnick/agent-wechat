@@ -77,6 +77,10 @@ fn same_content(left: &SqlValue, right: &SqlValue) -> bool {
 }
 
 #[cfg(test)]
+#[path = "compression_writers_tests.rs"]
+mod writers_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -86,7 +90,8 @@ mod tests {
         "<tmp_node><publisher-id></publisher-id></tmp_node></msgsource>"
     );
     /// `SOURCE` and `synthetic message ` × 20, each compressed by a separate
-    /// libzstd's one-shot `ZSTD_compress` at level 3, called from C bindings.
+    /// libzstd's one-shot `ZSTD_compress` at level 3, called from C bindings. Our
+    /// own frames may differ from these after the header with another version.
     const SOURCE_FRAME: &str = concat!(
         "28b52ffd2093fd0200f2c4111880b53a2036db924c5b71acc57e7528e52215809430306384",
         "99d7a3045e40ab65c4571e83cf0706bb1e33822da42803a1cb119a9654e795519e28a3eb1e",
@@ -106,6 +111,7 @@ mod tests {
     }
 
     /// The frame older versions wrote: complete, but without its content size.
+    #[expect(clippy::disallowed_methods)]
     fn frame_without_size(content: &[u8]) -> Vec<u8> {
         let frame = zstd::stream::encode_all(content, 3).unwrap();
         assert_eq!(stated_size(&frame), None);
@@ -117,11 +123,17 @@ mod tests {
     }
 
     #[test]
-    fn a_compressed_field_is_the_frame_a_one_shot_encoder_writes() {
+    fn a_compressed_field_has_the_header_a_one_shot_encoder_writes() {
         let repeated = "synthetic message ".repeat(20);
-        for (content, expected) in [(SOURCE, SOURCE_FRAME), (&repeated, REPEATED_FRAME)] {
+        // Magic number, descriptor and content size: one byte for a size below
+        // 256, two above.
+        for (content, expected, header) in
+            [(SOURCE, SOURCE_FRAME, 6), (&repeated, REPEATED_FRAME, 7)]
+        {
+            let expected = hex::decode(expected).unwrap();
+            assert_eq!(decompress(&expected).unwrap(), content.as_bytes());
             let frame = compress(content.as_bytes()).unwrap();
-            assert_eq!(hex::encode(&frame), expected);
+            assert_eq!(frame[..header], expected[..header]);
             assert_eq!(stated_size(&frame), Some(content.len() as u64));
             assert_eq!(decompress(&frame).unwrap(), content.as_bytes());
         }

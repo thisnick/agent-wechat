@@ -772,12 +772,12 @@ fn new_contacts_group_roster_messages_and_sessions_roundtrip_and_replay() {
             .unwrap()
     );
     let incoming = message("peer", "peer", "18446744073709551615", 100);
-    // Older versions saved this frame, without its content size.
+    // Older versions saved frames without their size.
     let mut older = incoming.clone();
+    #[expect(clippy::disallowed_methods)]
     let frame = zstd::stream::encode_all(b"<source/>".as_slice(), 3).unwrap();
-    older
-        .fields
-        .insert("source".into(), SqlValue::Blob(STANDARD.encode(frame)));
+    let source = SqlValue::Blob(STANDARD.encode(frame));
+    older.fields.insert("source".into(), source);
     let a = apply_message_projection(&loc, &keys, &older, &o).unwrap();
     assert!(a.inserted);
     let b = apply_message_projection(&loc, &keys, &incoming, &o).unwrap();
