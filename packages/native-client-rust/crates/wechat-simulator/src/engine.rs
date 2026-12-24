@@ -105,27 +105,7 @@ impl Engine {
         favorites::create(&db)?;
         red_packets::init(&db)?;
         group_pins::create(&db)?;
-        // Member and detail versions advance when another member changes a group.
-        let versioned: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('groups') WHERE name='version')",
-            [],
-            |r| r.get(0),
-        )?;
-        if !versioned {
-            db.execute_batch("ALTER TABLE groups ADD COLUMN version INTEGER NOT NULL DEFAULT 1")?;
-        }
-        // This account's private remark and save-to-contacts setting per group.
-        let remarked: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('groups') WHERE name='remark')",
-            [],
-            |r| r.get(0),
-        )?;
-        if !remarked {
-            db.execute_batch(
-                "ALTER TABLE groups ADD COLUMN remark TEXT NOT NULL DEFAULT '';
-                ALTER TABLE groups ADD COLUMN saved INTEGER NOT NULL DEFAULT 0;",
-            )?;
-        }
+        groups::upgrade(&db)?;
         // Upgrade only synthetic fixture snapshots from the earlier UI preview.
         // Existing messages, group identities and membership stay intact.
         if db
