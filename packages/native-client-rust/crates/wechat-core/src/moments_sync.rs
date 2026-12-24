@@ -379,6 +379,7 @@ impl Core {
         let account = account.to_owned();
         tokio::task::spawn_blocking(move || -> Result<()> {
             let _guard = guard;
+            core.refuse_signed_out(&account)?;
             if core.store.pending_sync_count(&account)? == 0 {
                 core.publish_profile_checkpoint(&account)?;
             }
@@ -547,6 +548,15 @@ impl Core {
         }
     }
 
+    /// Applying a reply takes the account lock once per step, so a sign-out can
+    /// come between two of them. What is left then stays staged.
+    fn refuse_signed_out(&self, account: &str) -> Result<()> {
+        if self.store.runtime(account, "logged-out")?.is_some() {
+            anyhow::bail!(codes::AUTH_REQUIRED);
+        }
+        Ok(())
+    }
+
     /// Write the feed's top-item red-dot row under the account lock and
     /// announce `moment_feed.updated` once if it committed as an unread post.
     #[allow(clippy::too_many_arguments)]
@@ -565,6 +575,7 @@ impl Core {
         let account_owned = account.to_owned();
         let written = tokio::task::spawn_blocking(move || -> Result<bool> {
             let _guard = guard;
+            core.refuse_signed_out(&account_owned)?;
             let (location, keys) = core.profile_location_keys(&account_owned)?;
             let options = core.write_options(&account_owned, INTENT)?;
             match wechat_profile::apply_moments_sync(&location, &keys, &[write], &options) {
@@ -617,6 +628,7 @@ impl Core {
         let account = account.to_owned();
         tokio::task::spawn_blocking(move || -> Result<bool> {
             let _guard = guard;
+            core.refuse_signed_out(&account)?;
             let (location, keys) = core.profile_location_keys(&account)?;
             let options = core.write_options(&account, INTENT)?;
             match wechat_profile::apply_moments_sync(&location, &keys, &writes, &options) {

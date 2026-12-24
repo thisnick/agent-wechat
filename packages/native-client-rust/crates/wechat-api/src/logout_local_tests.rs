@@ -1,7 +1,7 @@
 //! `POST /auth/logout-local` answers once the account's running work is over.
 use super::*;
 use axum::{body::Body, http::Request};
-use std::{future::Future, task::Poll};
+use std::time::Duration;
 use tower::ServiceExt;
 
 const OWNER: &str = "0123456789abcdef0123456789abcdef";
@@ -21,14 +21,13 @@ async fn a_local_sign_out_answers_after_a_running_profile_save() {
         .header("authorization", format!("Bearer {OWNER}"))
         .body(Body::empty())
         .unwrap();
-    let mut answer = Box::pin(app.oneshot(request));
-    // New work is refused at once, but the answer has to wait.
-    for _ in 0..100 {
-        let early = std::future::poll_fn(|cx| Poll::Ready(answer.as_mut().poll(cx))).await;
-        assert!(early.is_pending(), "signed out while a save was running");
-        tokio::task::yield_now().await;
+    let mut answer = tokio::spawn(app.oneshot(request));
+    // The sign-out takes effect at once, but the answer has to wait.
+    while core.store.runtime("one", "logged-out").unwrap().is_none() {
+        tokio::time::sleep(Duration::from_millis(2)).await;
     }
-    assert!(core.store.runtime("one", "logged-out").unwrap().is_some());
+    let early = tokio::time::timeout(Duration::from_millis(300), &mut answer).await;
+    assert!(early.is_err(), "signed out while a save was running");
     drop(saving);
-    assert_eq!(answer.await.unwrap().status(), 200);
+    assert_eq!(answer.await.unwrap().unwrap().status(), 200);
 }

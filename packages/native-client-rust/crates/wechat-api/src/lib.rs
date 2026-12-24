@@ -563,10 +563,11 @@ async fn local_logout(
     Path(a): Path<String>,
 ) -> ApiResult<Json<Value>> {
     c.require(Some(&a), "login")?;
-    app.core.logout_local(&a)?;
+    // Shorter than the clients' request limits, of which the SDK's 30 s is the
+    // shortest.
+    let wait = std::time::Duration::from_secs(20);
+    app.core.logout_local_and_wait(&a, wait).await?;
     app.media_tickets.clear_account(&a);
-    // Work that began before the sign-out can still be saving to the profile.
-    drop(app.core.lock_account(&a).await?);
     Ok(Json(
         json!({"state":"logged_out","serverRevocation":"not_requested"}),
     ))

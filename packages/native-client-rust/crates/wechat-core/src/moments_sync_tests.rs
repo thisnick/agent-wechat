@@ -331,6 +331,15 @@ async fn a_reply_staged_before_a_crash_is_applied_after_it_and_holds_the_checkpo
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_staged_reply_is_not_written_to_the_profile_after_a_sign_out() {
+    let (_temporary, core) = fixture(Arc::new(MomentsLab::default()));
+    let write = MomentSyncWrite::DeletePost { tid: BIG + 1 };
+    core.logout_local("one").unwrap();
+    let error = core.write_moments("one", vec![write]).await.unwrap_err();
+    assert!(codes::AUTH_REQUIRED.is(&error), "{error:#}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reply_is_applied_as_the_official_client_applies_it() {
     let lab = Arc::new(MomentsLab::default());
     let (_temporary, core) = fixture(lab.clone());
