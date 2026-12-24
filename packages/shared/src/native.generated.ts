@@ -2743,7 +2743,7 @@ privacyVersion?: string,
 privacyPending?: boolean,
 /**
  * True while the contact is being fetched from WeChat: after this account
- * changed the remark, or after an update the daemon couldn't read. Edits are
+ * changed the remark, the private description or the remark image, or after an update the daemon couldn't read. Edits are
  * still accepted meanwhile.
  */
 remarkPending?: boolean,
@@ -2782,6 +2782,15 @@ signature: string | null,
  * How the contact was added. Null when WeChat sent none.
  */
 source: ContactSource | null,
+/**
+ * This account's private description of the contact. Null when not set.
+ */
+description: string | null,
+/**
+ * Changes when the contact's private remark image does. Null when the
+ * contact has none. `GET /contacts/{id}/remark-image` returns the image.
+ */
+remarkImageRevision: string | null,
 /**
  * When the contact was added, in RFC 3339. Null when WeChat sent no time.
  */
@@ -3007,8 +3016,8 @@ hideTheirPosts: boolean, };
 export type NativeContactUpdate = {
 /**
  * Desired relationship settings; unrelated contact flags are preserved.
- * Send one of `privacy`, `remark`, `labelIds`, `starred` and `blocked` in
- * one request.
+ * Send one of `privacy`, `remark`, `description`, `labelIds`, `starred`
+ * and `blocked` in one request.
  */
 privacy?: NativeContactPrivacySettings,
 /**
@@ -3017,6 +3026,13 @@ privacy?: NativeContactPrivacySettings,
  * contact, the operation finishes when contact sync brings the remark.
  */
 remark?: string | null,
+/**
+ * New private description, which only this account sees: a string sets it,
+ * `null` clears it, and omitting it keeps the current one. Outer
+ * whitespace is removed, line breaks are kept, and the text can take 4,096
+ * bytes. Only for ordinary contacts.
+ */
+description?: string | null,
 /**
  * The contact's complete new set of labels, as IDs from
  * `GET /contact-labels`; `[]` removes all of them. The contact's `labels`
@@ -6192,6 +6208,94 @@ markdown: string,
  * embedded players and ID-only media references. Omitted when the article has none.
  */
 media?: Array<ArticleMedia>, };
+export type MiniProgramSubpackage = {
+/**
+ * Root path inside the package.
+ */
+root: string,
+/**
+ * MD5 of the part's own package. Omitted when WeChat doesn't give it.
+ */
+md5?: string,
+/**
+ * Size of the part's own package in bytes. Omitted when WeChat doesn't give it.
+ */
+sizeBytes?: number,
+/**
+ * Whether the part can run without the main part.
+ */
+independent: boolean, };
+export type MiniProgramRelease = {
+/**
+ * WeChat's version number.
+ */
+version: number,
+/**
+ * The developer's own version text. Omitted when there is none.
+ */
+label?: string,
+/**
+ * MD5 of the whole package, in lowercase hex.
+ */
+md5: string,
+/**
+ * Size of the whole package in bytes. Omitted when WeChat doesn't give it.
+ */
+sizeBytes?: number,
+/**
+ * Parts the program loads on demand. The whole package contains them too.
+ */
+subpackages: Array<MiniProgramSubpackage>, };
+export type MiniProgramDomains = {
+/**
+ * HTTPS requests.
+ */
+request: Array<string>,
+/**
+ * WebSocket connections.
+ */
+webSocket: Array<string>,
+/**
+ * Uploads.
+ */
+upload: Array<string>,
+/**
+ * Downloads.
+ */
+download: Array<string>,
+/**
+ * Pages the program may show in a web view.
+ */
+webView: Array<string>, };
+export type MiniProgram = {
+/**
+ * Public AppID.
+ */
+appId: string,
+/**
+ * WeChat username, `gh_…@app`.
+ */
+username: string,
+/**
+ * Display name.
+ */
+name: string,
+/**
+ * The developer's description. May be empty.
+ */
+description: string,
+/**
+ * Address of the icon. Omitted when the program has none.
+ */
+iconUrl?: string,
+/**
+ * The released version. Omitted when nothing is released.
+ */
+release?: MiniProgramRelease,
+/**
+ * Addresses the program may connect to.
+ */
+domains: MiniProgramDomains, };
 export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "moment_notice.read" | "moment_feed.updated" | "moment_feed.read" | "moment.published" | "account.push" | "projection.blocked" | "group.refresh_blocked";
 export type MessageDirection = "incoming" | "outgoing";
 export type MessageChange = "file_upload_completed" | "file_upload_removed" | "payment_status_changed" | "voice_note_finished" | "chat_history_expanded";

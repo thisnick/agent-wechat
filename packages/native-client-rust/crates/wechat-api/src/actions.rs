@@ -280,11 +280,14 @@ async fn send_by_key(
             "invalid_idempotency_key",
         ));
     }
-    let result = match app.core.store.send_by_key(&a, &q.key) {
-        Ok(send) => serde_json::to_value(send),
-        Err(_) => serde_json::to_value(app.core.media(&a).job_by_key(&q.key)?),
-    };
-    Ok(Json(result.map_err(anyhow::Error::from)?))
+    let core = app.core.clone();
+    let key = q.key;
+    let value = super::work(move || match core.store.find_send_by_key(&a, &key)? {
+        Some(send) => Ok(serde_json::to_value(send)?),
+        None => Ok(serde_json::to_value(core.media(&a).job_by_key(&key)?)?),
+    })
+    .await?;
+    Ok(Json(value))
 }
 async fn cancel_send(
     State(app): State<App>,
@@ -451,5 +454,140 @@ mod tests {
             serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
                 .unwrap();
         assert_eq!(body, json!({"error":{"code":"service_stopping"}}));
+    }
+
+    async fn get_send_by_key(
+        app: axum::Router,
+        token: &str,
+        account: &str,
+        key: &str,
+    ) -> (StatusCode, Value) {
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/v1/accounts/{account}/sends/by-idempotency-key?key={key}"
+                    ))
+                    .header("authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body: Value =
+            serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        (status, body)
+    }
+
+    fn settle_retention(store: &Store, account: &str, now: i64) {
+        loop {
+            let step = store.retention_step(account, now, 0).unwrap();
+            if !step.more {
+                break;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn send_by_key_preserves_expired_text_key_and_falls_through_only_when_absent() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
+        store.create_account("one").unwrap();
+        let core = Core::new(store.clone(), None).unwrap();
+
+        let (retired_text, _) = store
+            .create_send("one", "retired-text", "filehelper", "h1", b"sealed", "c1")
+            .unwrap();
+        store.cancel_send("one", &retired_text.id).unwrap();
+
+        let (retired_media, _) = store
+            .create_media_job(
+                "one",
+                "job_retired",
+                "send:retired-media",
+                &"1".repeat(64),
+                "send",
+                &json!({}),
+                b"plan",
+            )
+            .unwrap();
+        store.cancel_media_job("one", &retired_media.id).unwrap();
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        settle_retention(&store, "one", now + 91 * 86_400);
+
+        let (live_text, _) = store
+            .create_send("one", "live-text", "filehelper", "h2", b"sealed", "c2")
+            .unwrap();
+        let (live_media, _) = store
+            .create_media_job(
+                "one",
+                "job_live",
+                "send:live-media",
+                &"2".repeat(64),
+                "send",
+                &json!({}),
+                b"plan",
+            )
+            .unwrap();
+
+        let token = "0123456789abcdef0123456789abcdef";
+        let app = crate::router(core, token);
+
+        let (status, body) = get_send_by_key(app.clone(), token, "one", "retired-text").await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["error"]["code"], "idempotency_key_expired");
+
+        let (status, body) = get_send_by_key(app.clone(), token, "one", "retired-media").await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["error"]["code"], "idempotency_key_expired");
+
+        let (status, body) = get_send_by_key(app.clone(), token, "one", "live-text").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["id"], live_text.id);
+
+        let (status, body) = get_send_by_key(app.clone(), token, "one", "live-media").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["id"], live_media.id);
+
+        let (status, body) = get_send_by_key(app.clone(), token, "one", "never-sent").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["error"]["code"], "not_found");
+
+        let (status, body) = get_send_by_key(app, token, "missing", "never-sent").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["error"]["code"], "account_not_found");
+    }
+
+    #[tokio::test]
+    async fn send_by_key_returns_other_store_errors_as_they_are() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        let store = Arc::new(Store::open(&data_dir).unwrap());
+        store.create_account("one").unwrap();
+        let core = Core::new(store.clone(), None).unwrap();
+        drop(core);
+        drop(store);
+
+        let control_db = data_dir
+            .join("accounts")
+            .join("one")
+            .join("agent")
+            .join("control.sqlite");
+        assert!(control_db.exists());
+
+        let store = Arc::new(Store::open(&data_dir).unwrap());
+        let core = Core::new(store, None).unwrap();
+        std::fs::write(&control_db, b"corrupted sqlite bytes").unwrap();
+        let token = "0123456789abcdef0123456789abcdef";
+        let (status, body) =
+            get_send_by_key(crate::router(core, token), token, "one", "any-key").await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+        assert_ne!(body["error"]["code"], "not_found");
     }
 }
