@@ -247,7 +247,10 @@ async fn a_location_send_needs_send_scope_and_a_valid_pin() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     let mut extra = pin(1.0, "Pier");
     extra["poiId"] = json!("p");
+    let mut nowhere = pin(1.0, "Pier");
+    nowhere["threadId"] = json!("");
     for (body, code) in [
+        (nowhere, "invalid_location_request"),
         (pin(91.0, "Pier"), "invalid_location_request"),
         (pin(1.0, " "), "invalid_location_request"),
         (

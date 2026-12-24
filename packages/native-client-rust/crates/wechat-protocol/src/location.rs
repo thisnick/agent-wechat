@@ -24,6 +24,8 @@ pub struct StaticLocation {
 
 /// Map scale written into a pin, the zoom level a recipient's map opens at.
 const SENT_SCALE: &str = "16";
+/// Longest name or address sent, the reader's limit.
+const MAX_SENT_TEXT_BYTES: usize = 4096;
 
 /// Build the type-48 message XML of a static pin for
 /// [`crate::forward::location_send_request`]. Coordinates are written with six
@@ -37,6 +39,22 @@ pub fn static_location_xml(
 ) -> anyhow::Result<String> {
     let name = name.trim();
     let address = address.map(str::trim).filter(|s| !s.is_empty());
+    let label = address.unwrap_or(name);
+    // The writer drops characters XML can't hold and rounds the coordinates, so check them first.
+    let line = |text: &str| {
+        !text.is_empty()
+            && text.len() <= MAX_SENT_TEXT_BYTES
+            && !text
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
+    };
+    anyhow::ensure!(
+        (-90.0..=90.0).contains(&latitude)
+            && (-180.0..=180.0).contains(&longitude)
+            && line(name)
+            && line(label),
+        "Invalid static location"
+    );
     let mut writer = crate::xml::XmlWriter::with_capacity(256);
     let (x, y) = (format!("{latitude:.6}"), format!("{longitude:.6}"));
     writer.element("msg", &[], |writer| {
@@ -46,17 +64,18 @@ pub fn static_location_xml(
                 ("x", &x),
                 ("y", &y),
                 ("scale", SENT_SCALE),
-                ("label", address.unwrap_or(name)),
+                ("label", label),
                 ("poiname", name),
                 ("maptype", "0"),
             ],
         );
     });
     let xml = writer.into_string();
-    // The reader's rules bound the coordinates, the text and its characters.
     let read = parse_static_location(&xml);
     anyhow::ensure!(
-        read.is_some_and(|pin| pin.name.as_deref() == Some(name)),
+        read.is_some_and(|pin| {
+            pin.name.as_deref() == Some(name) && pin.address.as_deref() == Some(label)
+        }),
         "Invalid static location"
     );
     Ok(xml)
@@ -154,13 +173,20 @@ mod tests {
             (0.0, -180.1, "Park"),
             (f64::NAN, 0.0, "Park"),
             (0.0, f64::INFINITY, "Park"),
+            (90.000_000_4, 0.0, "Park"),
+            (0.0, -180.000_000_4, "Park"),
             (0.0, 0.0, "  "),
             (0.0, 0.0, "a\nb"),
             (0.0, 0.0, "a\u{1}b"),
         ] {
             assert!(static_location_xml(latitude, longitude, name, None).is_err());
         }
-        assert!(static_location_xml(0.0, 0.0, &"a".repeat(4097), None).is_err());
+        let long = "a".repeat(4097);
+        assert!(static_location_xml(0.0, 0.0, &long, None).is_err());
+        let dropped = format!("{}\u{1}", "a".repeat(4096));
+        for address in ["1\u{1}Main", "\u{1}", "a\nb", "a\u{ffff}", &long, &dropped] {
+            assert!(static_location_xml(0.0, 0.0, "Park", Some(address)).is_err());
+        }
     }
 
     #[test]

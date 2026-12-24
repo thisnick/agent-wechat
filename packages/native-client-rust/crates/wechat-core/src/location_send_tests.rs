@@ -155,11 +155,29 @@ async fn a_refused_pin_fails_and_a_bad_one_is_never_queued() {
     let refused = settled(&store, &refused.id).await;
     assert_eq!(refused.state, "failed");
     assert!(refused.local_message_id.is_none());
+    let to = |chat: &str| {
+        let LocationSendRequest::Location {
+            latitude,
+            longitude,
+            name,
+            address,
+            ..
+        } = pin(1.0, "Pier");
+        LocationSendRequest::Location {
+            thread_id: chat.into(),
+            latitude,
+            longitude,
+            name,
+            address,
+        }
+    };
     for bad in [
         pin(90.5, "Pier"),
         pin(f64::NAN, "Pier"),
         pin(1.0, " "),
         pin(1.0, "a\nb"),
+        to(""),
+        to("two words"),
     ] {
         let error = core.send_location("one", "bad", bad).await.unwrap_err();
         assert!(codes::INVALID_LOCATION_REQUEST.is(&error), "{error:#}");

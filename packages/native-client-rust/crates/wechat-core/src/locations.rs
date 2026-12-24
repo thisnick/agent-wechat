@@ -97,8 +97,16 @@ impl LocationSendRequest {
             longitude,
             name,
             address,
-            ..
+            thread_id,
         } = self;
+        if thread_id.is_empty()
+            || thread_id.len() > 256
+            || thread_id
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace())
+        {
+            anyhow::bail!(codes::INVALID_LOCATION_REQUEST);
+        }
         let xml = wechat_protocol::location::static_location_xml(
             *latitude,
             *longitude,

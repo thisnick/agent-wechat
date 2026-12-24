@@ -882,7 +882,7 @@ enum MessageCommand {
         /// Message ID from wx messages list (the id field).
         id: String,
     },
-    /// Send text, a URL share, a music card, a contact card, an image, a file, a video, a voice note, a Group Note entry or a pat.
+    /// Send text, a URL share, a music card, a contact card, a location pin, an image, a file, a video, a voice note, a Group Note entry or a pat.
     Send(Box<MessageSendArgs>),
     /// Forward one or more stored messages to a chat, individually or combined into a chat-history record.
     Forward {

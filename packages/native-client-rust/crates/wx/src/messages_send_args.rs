@@ -42,11 +42,11 @@ pub(crate) struct MessageSendArgs {
     pub(crate) group_note_join: Option<String>,
     /// Stored message ID to reply to (with --text, --image, --video or --voice); give this,
     /// --quote-server-id, or both to cross-check.
-    #[arg(long, requires = "quotable", conflicts_with_all = ["share", "music", "contact_card", "file", "pat"])]
+    #[arg(long, requires = "quotable", conflicts_with_all = ["share", "music", "contact_card", "location", "file", "pat"])]
     pub(crate) quote_message_id: Option<String>,
     /// Exact server ID of the message to reply to (with --text, --image, --video or --voice);
     /// give this, --quote-message-id, or both to cross-check.
-    #[arg(long, requires = "quotable", conflicts_with_all = ["share", "music", "contact_card", "file", "pat"])]
+    #[arg(long, requires = "quotable", conflicts_with_all = ["share", "music", "contact_card", "location", "file", "pat"])]
     pub(crate) quote_server_id: Option<String>,
     /// Exact substring of the quoted message to quote partially (with --text, --image or
     /// --video; not supported with --voice).
