@@ -161,7 +161,13 @@ impl Core {
     pub(super) fn sync_outcome(&self, failed: crate::SyncWork, result: Result<()>) -> Result<()> {
         match result {
             Ok(()) => Ok(()),
-            Err(error) if auth_rejected(&error) || authentication_required(&error) => Err(error),
+            Err(error)
+                if auth_rejected(&error)
+                    || authentication_required(&error)
+                    || codes::PUSH_SESSION_SUPERSEDED.is_in(&error) =>
+            {
+                Err(error)
+            }
             Err(_) => {
                 self.count_sync(failed);
                 Ok(())
@@ -386,6 +392,10 @@ impl Core {
         else {
             return Ok(false);
         };
+        let is_recovery = !matches!(guard, contact_sync::ContactCheckpointGuard::Push(_));
+        if is_recovery && self.position_recovered(account, "openim", &received)? {
+            return Ok(false);
+        }
         // Both streams save to `rs_config`, and a journal binds the file as
         // it was. Never start a publication while the contact drain's journal
         // waits: that would make it stale. Its next pass finishes it first.

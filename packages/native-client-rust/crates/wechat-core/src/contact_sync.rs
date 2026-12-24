@@ -327,7 +327,8 @@ impl Core {
         // A WeCom save that was started holds back contact saves, and an export
         // of the profile, until it is finished.
         let started = self.store.runtime(account, "openim-cursor-publication");
-        if matches!(started, Ok(Some(_))) {
+        let started = matches!(started, Ok(Some(_)));
+        if started {
             log(self.publish_openim_checkpoint(account, guard));
         }
         if self
@@ -337,6 +338,26 @@ impl Core {
         {
             log(self.publish_contact_checkpoint_inner(account, guard));
         }
+        if !started {
+            log(self.publish_openim_checkpoint(account, guard));
+        }
+    }
+
+    /// Whether recovery has nothing to save for a stream (`contact` or
+    /// `openim`): its `received` position is already in the profile and no save
+    /// waits, or the account has no profile of its own.
+    pub(super) fn position_recovered(
+        &self,
+        account: &str,
+        stream: &str,
+        received: &[u8],
+    ) -> Result<bool> {
+        let runtime = |key: &str| self.store.runtime(account, &format!("{stream}-{key}"));
+        let generation = format!("{:x}", Sha256::digest(received));
+        let saved = runtime("cursor-publication")?.is_none()
+            && runtime("projected-cursor")?.is_some_and(|bytes| !bytes.is_empty())
+            && runtime("projected-received-generation")?.as_deref() == Some(generation.as_bytes());
+        Ok(saved || self.identity_binding(account)?.is_none())
     }
 
     /// Save the received contact position. A save that stopped earlier is
@@ -365,24 +386,7 @@ impl Core {
             return Ok(false);
         };
         let is_recovery = !matches!(guard, ContactCheckpointGuard::Push(_));
-        if is_recovery
-            && self
-                .store
-                .runtime(account, "contact-cursor-publication")?
-                .is_none()
-            && self
-                .store
-                .runtime(account, "contact-projected-cursor")?
-                .is_some_and(|bytes| !bytes.is_empty())
-            && self
-                .store
-                .runtime(account, "contact-projected-received-generation")?
-                .as_deref()
-                == Some(format!("{:x}", Sha256::digest(&received)).as_bytes())
-        {
-            return Ok(false);
-        }
-        if is_recovery && self.identity_binding(account)?.is_none() {
+        if is_recovery && self.position_recovered(account, "contact", &received)? {
             return Ok(false);
         }
         // Both streams save to `rs_config`, and a journal binds the file as

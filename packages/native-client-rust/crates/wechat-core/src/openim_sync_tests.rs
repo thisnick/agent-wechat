@@ -553,13 +553,17 @@ async fn a_failed_notified_contact_drain_is_recorded_and_the_push_session_goes_o
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_contact_sync_at_sign_in_goes_on_when_its_position_cannot_be_saved() {
-    // The save fails before or after it was journaled.
-    for journaled in [false, true] {
-        contact_sync_with_a_failing_save(journaled).await;
+    // The save fails before or after it was journaled, here or by a version
+    // that didn't record the received position. The next sync or recovery then
+    // saves both positions.
+    for journal in [None, Some("current"), Some("older version")] {
+        for recover in [false, true] {
+            contact_sync_with_a_failing_save(journal, recover).await;
+        }
     }
 }
 
-async fn contact_sync_with_a_failing_save(journaled: bool) {
+async fn contact_sync_with_a_failing_save(journal: Option<&str>, recover: bool) {
     let position = |value: u64| {
         let entry = p::message(&[p::uint(1, 11), p::uint(2, value)]).unwrap();
         p::bytes(1, &entry)
@@ -587,18 +591,22 @@ async fn contact_sync_with_a_failing_save(journaled: bool) {
     let (_, identity, store_path) = core.contact_store("one").unwrap();
     let path = store_path.with_extension("crc");
     let healthy = std::fs::read(&path).unwrap();
-    if journaled {
+    if let Some(version) = journal {
         let put = |key: &str, plain: &[u8]| {
             let sealed = core.vault.seal("one", key, plain).unwrap();
             store.put_runtime("one", key, &sealed).unwrap();
             sealed
         };
+        let received = put("contact-received-cursor", &position(9));
         let journal = contact_sync::Publication {
             username: identity.username.clone(),
             data: std::fs::read(&store_path).unwrap(),
             metadata: healthy.clone(),
             cursor: position(9),
-            received: put("contact-received-cursor", &position(9)),
+            received: match version {
+                "current" => received,
+                _ => Vec::new(),
+            },
             rewrite: false,
         };
         let plain = serde_json::to_vec(&journal).unwrap();
@@ -619,10 +627,14 @@ async fn contact_sync_with_a_failing_save(journaled: bool) {
     // Nothing is lost: once the store can be written, both newest positions
     // are saved.
     std::fs::write(&path, &healthy).unwrap();
-    let guard = contact_sync::ContactCheckpointGuard::Push(&fence);
-    core.publish_contact_checkpoint("one", &fence).unwrap();
+    if recover {
+        core.recover_projection("one").unwrap();
+    } else {
+        let guard = contact_sync::ContactCheckpointGuard::Push(&fence);
+        core.publish_contact_checkpoint("one", &fence).unwrap();
+        core.publish_openim_checkpoint("one", guard).unwrap();
+    }
     assert_eq!(core.profile_contact_cursor("one").unwrap(), position(2));
-    core.publish_openim_checkpoint("one", guard).unwrap();
     assert_eq!(core.profile_openim_buffer("one").unwrap(), b"b2");
     assert!(!store.pending_cursor_projection("one").unwrap());
     login().await.unwrap();
@@ -635,5 +647,20 @@ async fn a_contact_sync_stops_when_its_session_ended_during_a_failed_save() {
     let (_dir, _store, core, fence) = fixture(WeCom::answer(vec![]));
     let failed = Err(anyhow::anyhow!("synthetic"));
     core.logout_local("one").unwrap();
-    assert!(core.contact_position_saved("one", &fence, failed).is_err());
+    let ended = core
+        .contact_position_saved("one", &fence, failed)
+        .unwrap_err();
+    // The WeCom drain, whose other failures don't end the push session, stops
+    // it too.
+    assert!(core.openim_outcome("one", Err(ended)).is_err());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_contact_sync_stops_when_the_profile_belongs_to_another_account() {
+    let (_dir, _store, core, fence) = fixture(WeCom::answer(vec![]));
+    let saved = |error: anyhow::Error| core.contact_position_saved("one", &fence, Err(error));
+    let mismatch = codes::CONTACT_PUBLICATION_IDENTITY_OR_GENERATION_MISMATCH;
+    assert!(saved(anyhow::anyhow!(mismatch)).is_err());
+    assert!(saved(wechat_profile::ProfileError::AccountMismatch.into()).is_err());
+    assert!(saved(anyhow::anyhow!("synthetic")).is_ok());
 }
