@@ -34,6 +34,7 @@ mod format;
 mod forward_handle;
 pub use forward_handle::ForwardAccount;
 mod forwarded;
+mod group_administrators;
 mod group_handle;
 mod group_note_send;
 pub use group_note_send::GroupNoteSendRequest;
