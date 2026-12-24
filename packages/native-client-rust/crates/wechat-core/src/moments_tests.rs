@@ -1197,6 +1197,7 @@ async fn the_stored_place_id_decides_whether_a_position_is_converted() {
         before: Some(BIG + 3),
         limit: 10,
         refresh: false,
+        pinned: false,
     };
     let page = core.moments_page("one", query).await.unwrap();
     assert_eq!(page.items.len(), 2);
