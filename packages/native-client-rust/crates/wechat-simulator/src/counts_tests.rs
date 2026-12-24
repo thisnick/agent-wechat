@@ -196,6 +196,10 @@ fn the_report_keeps_the_field_names_the_soak_reads() {
         label: "syncBatch".into(),
         count: 1,
     }];
+    report.position_saves.saves = vec![Count {
+        label: "login_configv2 from crates/a.rs:1:2".into(),
+        count: 3,
+    }];
     let report = serde_json::to_value(report).unwrap();
     let entry = json!([{"label": "registry.sqlite outside a store call", "count": 1}]);
     let transaction = json!([{
@@ -227,6 +231,10 @@ fn the_report_keeps_the_field_names_the_soak_reads() {
     let expected = json!({
         "loopsBefore": before, "store": store, "accountLocks": lock,
         "sync": [{"label": "syncBatch", "count": 1}], "loops": loops,
+        "positionSaves": {
+            "saves": [{"label": "login_configv2 from crates/a.rs:1:2", "count": 3}],
+            "writtenBytes": [], "fileBytes": [], "journalBytes": [],
+        },
     });
     assert_eq!(report, expected);
 }
