@@ -240,6 +240,17 @@ jobs:
           if ($dependencies -match '(?i)(VCRUNTIME|MSVCP|libcrypto-|libssl-|libgcc|libstdc\+\+)') {
             throw 'Release executable must not require compiler or separately installed crypto DLLs'
           }
+      - name: Test Windows detached-spawn handle cleanup
+        if: runner.os == 'Windows' && steps.native-executable.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $output = & cargo test --release --locked --manifest-path packages/native-client-rust/Cargo.toml -p wx-native --bin wx --target ${{ matrix.target }} daemon::detached::
+          $status = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($status -ne 0) { exit $status }
+          if (($output | Out-String) -notmatch 'test result: ok\. [1-9]\d* passed') {
+            throw 'Expected at least one daemon::detached:: test to run on Windows'
+          }
       - if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'
         run: node scripts/release/portable-build.mjs
       - if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'

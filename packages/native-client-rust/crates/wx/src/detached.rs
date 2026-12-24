@@ -32,13 +32,17 @@ pub(crate) fn spawn(command: &mut Command) -> io::Result<Child> {
     }
     #[cfg(windows)]
     {
-        windows_spawn(command)
+        windows_impl::spawn(command)
     }
 }
 
 #[cfg(windows)]
-fn windows_spawn(command: &mut Command) -> io::Result<Child> {
-    use std::sync::Mutex;
+mod windows_impl {
+    use std::{
+        io,
+        process::{Child, Command},
+        sync::Mutex,
+    };
     use windows_sys::Win32::{
         Foundation::{
             GetHandleInformation, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT,
@@ -52,15 +56,14 @@ fn windows_spawn(command: &mut Command) -> io::Result<Child> {
     // another call's `CreateProcessW` completes.
     static STDIO_INHERIT_LOCK: Mutex<()> = Mutex::new(());
 
-    struct StdHandleInheritGuard {
+    pub(super) struct HandleInheritGuard {
         saved: Vec<(HANDLE, u32)>,
     }
 
-    impl StdHandleInheritGuard {
-        fn clear() -> Self {
-            let mut saved = Vec::with_capacity(3);
-            for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
-                let handle = unsafe { GetStdHandle(id) };
+    impl HandleInheritGuard {
+        pub(super) fn clear_handles(handles: &[HANDLE]) -> Self {
+            let mut saved = Vec::with_capacity(handles.len());
+            for &handle in handles {
                 if handle.is_null()
                     || handle == INVALID_HANDLE_VALUE
                     || saved.iter().any(|(existing, _)| *existing == handle)
@@ -81,7 +84,7 @@ fn windows_spawn(command: &mut Command) -> io::Result<Child> {
         }
     }
 
-    impl Drop for StdHandleInheritGuard {
+    impl Drop for HandleInheritGuard {
         fn drop(&mut self) {
             for &(handle, original_inherit) in &self.saved {
                 let _ =
@@ -90,9 +93,21 @@ fn windows_spawn(command: &mut Command) -> io::Result<Child> {
         }
     }
 
-    let _lock = STDIO_INHERIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let _guard = StdHandleInheritGuard::clear();
-    command.spawn()
+    pub(super) fn spawn(command: &mut Command) -> io::Result<Child> {
+        spawn_clearing(command, || {
+            [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+                .map(|id| unsafe { GetStdHandle(id) })
+        })
+    }
+
+    pub(super) fn spawn_clearing<const N: usize>(
+        command: &mut Command,
+        handles: impl FnOnce() -> [HANDLE; N],
+    ) -> io::Result<Child> {
+        let _lock = STDIO_INHERIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = HandleInheritGuard::clear_handles(&handles());
+        command.spawn()
+    }
 }
 
 #[cfg(test)]
@@ -145,5 +160,101 @@ mod tests {
             });
             assert_eq!(before, after);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_spawn_clears_and_restores_real_inheritable_handle() {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::{
+            GetHandleInformation, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT,
+            INVALID_HANDLE_VALUE,
+        };
+
+        fn handle_flags(handle: HANDLE) -> u32 {
+            let mut flags = 0u32;
+            assert_ne!(
+                unsafe { GetHandleInformation(handle, &mut flags) },
+                0,
+                "GetHandleInformation should succeed on open temporary file handle"
+            );
+            flags
+        }
+
+        let inheritable_file = tempfile::tempfile().expect("create inheritable temp file");
+        let non_inheritable_file = tempfile::tempfile().expect("create non-inheritable temp file");
+        let inheritable: HANDLE = inheritable_file.as_raw_handle();
+        let non_inheritable: HANDLE = non_inheritable_file.as_raw_handle();
+
+        assert_ne!(
+            unsafe { SetHandleInformation(inheritable, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) },
+            0,
+            "mark test handle inheritable"
+        );
+        assert_ne!(
+            unsafe { SetHandleInformation(non_inheritable, HANDLE_FLAG_INHERIT, 0) },
+            0,
+            "clear inherit flag on control handle"
+        );
+        assert_eq!(
+            handle_flags(inheritable) & HANDLE_FLAG_INHERIT,
+            HANDLE_FLAG_INHERIT
+        );
+        assert_eq!(handle_flags(non_inheritable) & HANDLE_FLAG_INHERIT, 0);
+
+        // Guard clears HANDLE_FLAG_INHERIT while held (ignoring null, invalid, and
+        // duplicate handles such as redirected 2>&1 stdio) and restores it on drop.
+        {
+            let _guard = windows_impl::HandleInheritGuard::clear_handles(&[
+                std::ptr::null_mut(),
+                INVALID_HANDLE_VALUE,
+                inheritable,
+                inheritable,
+                non_inheritable,
+            ]);
+            assert_eq!(
+                handle_flags(inheritable) & HANDLE_FLAG_INHERIT,
+                0,
+                "guard must clear HANDLE_FLAG_INHERIT while held"
+            );
+            assert_eq!(
+                handle_flags(non_inheritable) & HANDLE_FLAG_INHERIT,
+                0,
+                "control handle must stay non-inheritable while guard is held"
+            );
+        }
+        assert_eq!(
+            handle_flags(inheritable) & HANDLE_FLAG_INHERIT,
+            HANDLE_FLAG_INHERIT,
+            "dropping guard must restore HANDLE_FLAG_INHERIT"
+        );
+        assert_eq!(
+            handle_flags(non_inheritable) & HANDLE_FLAG_INHERIT,
+            0,
+            "dropping guard must keep control handle non-inheritable"
+        );
+
+        // Spawn error path must still restore HANDLE_FLAG_INHERIT on the real handle.
+        let mut missing = Command::new("agent-wechat-nonexistent-executable-for-test");
+        missing
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        assert!(windows_impl::spawn_clearing(&mut missing, || [
+            inheritable,
+            inheritable,
+            non_inheritable,
+        ])
+        .is_err());
+        assert_eq!(
+            handle_flags(inheritable) & HANDLE_FLAG_INHERIT,
+            HANDLE_FLAG_INHERIT,
+            "failed spawn must restore HANDLE_FLAG_INHERIT"
+        );
+        assert_eq!(
+            handle_flags(non_inheritable) & HANDLE_FLAG_INHERIT,
+            0,
+            "failed spawn must not mark control handle inheritable"
+        );
     }
 }
