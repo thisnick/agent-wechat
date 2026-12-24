@@ -1,7 +1,7 @@
 import type { ChannelAgentTool } from "openclaw/plugin-sdk/channel-contract";
 import type { OpenClawPluginApi, OpenClawPluginToolContext, PluginRuntime } from "openclaw/plugin-sdk/core";
 import { ensureNativeHost } from "./native-host.ts";
-import { resolveWeChatAccount } from "./types.ts";
+import { resolveWeChatToolAccount } from "./account-routing.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
 const names = ["wechat_contacts", "wechat_contact_request"];
 type SessionReader = Pick<PluginRuntime["agent"]["session"], "resolveStorePath"> &
@@ -66,7 +66,7 @@ export function createNativeContactTools(
     !!context.sessionKey &&
     !!context.sessionId &&
     !!context.requesterSenderId;
-  const selected = resolveWeChatAccount(currentConfig() as Record<string, unknown>);
+  const selected = resolveWeChatToolAccount(currentConfig(), context);
   if (!selected?.enabled || !selected.native) return [];
   const sessionQuery = () => {
     const agentId = context.agentId!;
@@ -240,7 +240,7 @@ export function createNativeContactTools(
         if (!privateOwner()) throw Error("A private OpenClaw owner session is required");
         context.assertInvocationCurrent!();
         context.assertMemoryAudienceCurrent?.();
-        const current = resolveWeChatAccount(currentConfig() as Record<string, unknown>);
+        const current = resolveWeChatToolAccount(currentConfig(), context);
         if (
           !current?.enabled ||
           !current.native ||

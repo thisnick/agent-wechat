@@ -7,7 +7,7 @@ import { t } from "./i18n.ts";
 import { Spinner } from "./primitives/spinner.tsx";
 import { FoldFeedback } from "./thread-folding.tsx";
 import { PinFeedback } from "./thread-pinning.tsx";
-import { threadPreview } from "./thread-preview.ts";
+import { threadBadgeCount, threadPreview } from "./thread-preview.ts";
 import { Icon } from "./ui.tsx";
 import { useDismissableLayer } from "./use-dismissable-layer.ts";
 
@@ -68,6 +68,7 @@ export function ConversationRow({
     card.current.style.top = `${Math.max(8, Math.min(row.top, innerHeight - height - 8))}px`;
   }, [info, thread]);
   const menuId = useId();
+  const unread = threadBadgeCount(thread);
   const focused = frame.current?.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
   useLayoutEffect(() => {
     if (focused?.isConnected && document.activeElement === document.body) focused.focus({ preventScroll: true });
@@ -189,7 +190,7 @@ export function ConversationRow({
             </div>
             <div className="preview-row">
               <span className="preview">{threadPreview(thread)}</span>
-              {!!thread.unreadCount && <span className="count">{thread.unreadCount}</span>}
+              {unread > 0 && <span className="count">{unread}</span>}
             </div>
           </div>
         </button>

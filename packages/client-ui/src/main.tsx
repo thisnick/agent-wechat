@@ -30,7 +30,7 @@ import { canQuoteMediaCapability, canQuotePartialTextCapability, canQuoteTextCap
 import { useComposerSend } from "./composer-send.ts";
 import { ShareContactCardDialog } from "./contact-cards.tsx";
 import type { ShareCardAttempt, ShareCardTarget } from "./contact-card-helpers.ts";
-import { conversationName, orderThreads } from "./thread-preview.ts";
+import { conversationName, orderThreads, threadBadgeCount } from "./thread-preview.ts";
 import { AccountChooser, type ChooserSettingsTarget } from "./account-chooser.tsx";
 import { SettingsDialog, type SettingsSection } from "./settings-dialog.tsx";
 import { AccountMenu } from "./account-menu.tsx";
@@ -999,7 +999,7 @@ function Chats({
     return name(thread.id).toLowerCase().includes(search) || (thread.id.endsWith("@chatroom") && thread.id.toLowerCase().includes(search));
   });
   const callPeerName = callTargetThreadId ? name(callTargetThreadId) : t("calls.activeCallFallback");
-  const callChatUnread = Boolean(callTargetThreadId && (state.threads.find((item) => item.id === callTargetThreadId)?.unreadCount ?? 0) > 0);
+  const callChatUnread = state.threads.some((item) => item.id === callTargetThreadId && threadBadgeCount(item) > 0);
   const effectiveCallSplitWidth = clampSplitChatWidth(callSplitWidth, typeof window !== "undefined" ? window.innerWidth : 1280);
   const toggleCallSplitChat = () => {
     if (!callSplitActive && callTargetThreadId) {

@@ -1,9 +1,12 @@
 //! `POST /threads/{thread}/read-state` tells a chat the profile doesn't have,
 //! which other thread routes report as `404 not_found`, from a known chat
 //! that has no saved message with a server ID to mark read through.
+//! `PUT /threads/{thread}/unread-mark` checks the token, sign-in and chat in
+//! the same order.
 use super::*;
 use axum::{body::Body, http::Request};
 use http_body_util::BodyExt;
+use sha2::Digest;
 use tower::ServiceExt;
 
 const OWNER: &str = "0123456789abcdef0123456789abcdef";
@@ -17,7 +20,8 @@ fn setup() -> (tempfile::TempDir, Arc<Core>, Router) {
     (temp, core, app)
 }
 
-/// Give account `one` a profile with a session row for `peer` and no messages.
+/// Give account `one` a profile with session rows for `peer` and an official
+/// account, and no messages.
 fn known_chat_without_messages(core: &Core) {
     let (location, keys) = crate::test_accounts::profile(core);
     let options = wechat_profile::ReadOptions {
@@ -47,7 +51,10 @@ fn known_chat_without_messages(core: &Core) {
         allow_plaintext: false,
         durable_intent_id: "http-read-state-fixture".into(),
     };
-    wechat_profile::apply_session_projection(&location, &keys, "peer", &session, &options).unwrap();
+    for chat in ["peer", "gh_synthetic"] {
+        wechat_profile::apply_session_projection(&location, &keys, chat, &session, &options)
+            .unwrap();
+    }
 }
 
 /// Send one owner request; return the status and the error code, if any.
@@ -108,4 +115,44 @@ async fn the_sign_in_check_still_comes_before_the_chat_lookup() {
         mark_read(&app, "nobody").await,
         (409, "auth_required".to_owned())
     );
+}
+
+async fn mark_unread(app: &Router, thread: &str) -> (u16, String) {
+    let uri = format!("/v1/accounts/one/threads/{thread}/unread-mark");
+    send(app, "PUT", &uri, None).await
+}
+
+#[tokio::test]
+async fn an_unread_mark_needs_sign_in_and_an_ordinary_known_chat() {
+    let (_temp, core, app) = setup();
+    known_chat_without_messages(&core);
+    let signed_out = (409, "auth_required".to_owned());
+    assert_eq!(mark_unread(&app, "nobody").await, signed_out);
+    crate::test_accounts::sign_in(&core);
+    let unknown = (404, "not_found".to_owned());
+    assert_eq!(mark_unread(&app, "nobody").await, unknown);
+    let unsupported = (409, "ordinary_thread_required".to_owned());
+    assert_eq!(mark_unread(&app, "gh_synthetic").await, unsupported);
+    // Only a PUT sets the mark; marking the chat read removes it.
+    let uri = "/v1/accounts/one/threads/peer/unread-mark";
+    assert_eq!(send(&app, "DELETE", uri, None).await.0, 405);
+}
+
+#[tokio::test]
+async fn an_unread_mark_needs_the_read_state_scope() {
+    let (_temp, core, app) = setup();
+    let reader = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let digest = format!("{:x}", sha2::Sha256::digest(reader.as_bytes()));
+    let accounts = ["one".to_owned()];
+    core.store
+        .issue_token("reader", &digest, &accounts, &["read".into()], None)
+        .unwrap();
+    let request = Request::builder()
+        .method("PUT")
+        .uri("/v1/accounts/one/threads/peer/unread-mark")
+        .header("authorization", format!("Bearer {reader}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status().as_u16(), 403);
 }

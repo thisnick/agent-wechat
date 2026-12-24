@@ -19,7 +19,7 @@ import type { BrowserCache } from "./browser-cache.ts";
 import { HISTORY_TTL_MS, HistoryCache } from "./history-cache.ts";
 import { MEDIA_QUOTE_REFUSAL_CODES } from "./admission-errors.ts";
 import { t } from "./i18n.ts";
-import { messageSummary } from "./thread-preview.ts";
+import { messageSummary, threadBadgeCount } from "./thread-preview.ts";
 import { canReply } from "./reply.ts";
 import { isMediaReply, pendingQuotePreview, quoteTargetMatches } from "./quote-preview.ts";
 import { buildQuoteSendReference, partialQuoteErrorMessages, unwrapReplyDraft, type ReplyDraft } from "./selection-quote.ts";
@@ -742,7 +742,7 @@ export class HubSession {
           this.fresh(cached) &&
           readBoundary.lastMessage !== undefined &&
           (readBoundary.lastMessage?.id ?? null) === (cached.messages.at(-1)?.id ?? null) &&
-          readBoundary.unreadCount === 0
+          threadBadgeCount(readBoundary) === 0
         ) {
           this.historyLoaded = true;
           this.restored.delete(restoredKey);
@@ -781,7 +781,7 @@ export class HubSession {
           loading: false,
         });
         this.remember();
-        if ((readBoundary.unreadCount ?? 0) <= 0) return;
+        if (threadBadgeCount(readBoundary) <= 0) return;
         try {
           await this.client.markRead(account, threadId, readBoundary.readStateVersion);
           if (this.current(account, generation)) await this.refreshThread(account, threadId, generation);
@@ -937,7 +937,7 @@ export class HubSession {
   async readOnInteraction(account: string, threadId: string): Promise<void> {
     if (this.stopped || account !== this.value.account || threadId !== this.value.selected || !this.historyLoaded || this.value.opening) return;
     const thread = this.value.threads.find((item) => item.id === threadId);
-    if (!thread?.readStateVersion || (thread.unreadCount ?? 0) <= 0) return;
+    if (!thread?.readStateVersion || threadBadgeCount(thread) <= 0) return;
     const generation = this.generation;
     const version = thread.readStateVersion;
     const key = JSON.stringify([account, threadId, version]);
