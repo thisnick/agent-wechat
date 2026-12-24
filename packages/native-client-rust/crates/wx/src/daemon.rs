@@ -7,6 +7,9 @@ use std::{
     time::Instant,
 };
 
+#[path = "detached.rs"]
+pub(crate) mod detached;
+
 #[derive(Subcommand)]
 pub enum DaemonCommand {
     /// Start the local daemon in the background and wait until ready.
@@ -316,8 +319,7 @@ async fn start_locked(
             .arg("--tls-key-file")
             .arg(config.tls_key_file.as_ref().unwrap());
     }
-    wechat_platform::detach(&mut command);
-    let mut child = command.spawn().context("cannot launch native daemon")?;
+    let mut child = detached::spawn(&mut command).context("cannot launch native daemon")?;
     let deadline = Instant::now() + Duration::from_secs(20);
     let readiness = async {
         loop {
