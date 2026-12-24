@@ -157,3 +157,45 @@ fn a_new_trigger_keeps_a_retry_delay_already_running() {
     assert_eq!((kept.id, kept.attempts), (waiting.id, 1));
     assert_eq!(kept.not_before, waiting.not_before);
 }
+
+/// Signs the account out while the label request is open.
+struct SignsOut(Arc<wechat_store::Store>);
+impl crate::upstream::Upstream for SignsOut {
+    fn kind(&self) -> crate::upstream::UpstreamKind {
+        crate::upstream::UpstreamKind::Native
+    }
+    fn contact_rpc_raw(
+        &self,
+        state: &mut AccountState,
+        request: &wechat_protocol::ContactRpc,
+    ) -> Result<Vec<u8>> {
+        self.0.put_runtime("one", "logout-epoch", b"later")?;
+        LabelList.contact_rpc_raw(state, request)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_out_during_the_label_request_ends_the_tick() {
+    let (_temp, mut core) = super::super::groups::tests::fixture();
+    let store = core.store.clone();
+    Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared)
+        .unwrap()
+        .upstream = Arc::new(SignsOut(store));
+    let fence = core.session_fence("one").unwrap();
+    let guard = core.lock_account("one").await.unwrap();
+    let ended = tokio::task::spawn_blocking(move || {
+        let mut permit = crate::account_network::AccountNetworkPermit {
+            guard: Some(guard),
+            runtime: tokio::runtime::Handle::current(),
+        };
+        // Nothing is due yet: the session goes on.
+        core.refresh_labels_in_session("one", &mut permit, &fence)
+            .unwrap();
+        core.queue_contact_label_refresh("one");
+        core.refresh_labels_in_session("one", &mut permit, &fence)
+            .unwrap_err()
+    })
+    .await
+    .unwrap();
+    assert!(codes::SESSION_SUPERSEDED.is(&ended), "{ended:#}");
+}

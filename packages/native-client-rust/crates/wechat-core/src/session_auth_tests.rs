@@ -531,11 +531,17 @@ async fn a_local_sign_out_waits_only_so_long_for_running_work() {
     let core = Core::new(store, None).unwrap();
     let running = core.lock_account("one").await.unwrap();
     let short = Duration::from_millis(1);
-    let finished = core.logout_local_and_wait("one", short).await.unwrap();
+    let finished = core
+        .logout_local_and_wait("one", short, || ())
+        .await
+        .unwrap();
     assert!(!finished, "the running work was not reported");
     assert!(core.store.runtime("one", "logged-out").unwrap().is_some());
     drop(running);
     // Nothing it leaves behind holds the lock.
     drop(core.lock_account("one").await.unwrap());
-    assert!(core.logout_local_and_wait("one", short).await.unwrap());
+    assert!(core
+        .logout_local_and_wait("one", short, || ())
+        .await
+        .unwrap());
 }

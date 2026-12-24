@@ -316,10 +316,14 @@ impl Core {
     /// sign-out has taken effect when this returns `Ok`. `Ok(false)` means that
     /// the wait was too short and such work can still be running; a request
     /// already sent to WeChat can hold it up.
+    ///
+    /// `signed_out` runs as soon as the sign-out has taken effect, also when
+    /// the caller stops waiting.
     pub async fn logout_local_and_wait(
         self: &Arc<Self>,
         account: &str,
         wait: Duration,
+        signed_out: impl FnOnce() + Send + 'static,
     ) -> Result<bool> {
         let core = self.clone();
         let account = account.to_owned();
@@ -333,7 +337,7 @@ impl Core {
         // follows the sign-out can't take the lock ahead of this wait.
         let mut lock = std::pin::pin!(gate.lock());
         let taken = std::future::poll_fn(|cx| Poll::Ready(lock.as_mut().poll(cx))).await;
-        crate::blocking(move || core.logout_local(&account)).await?;
+        crate::blocking(move || core.logout_local(&account).map(|()| signed_out())).await?;
         Ok(match taken {
             Poll::Ready(_unlocks_here) => true,
             Poll::Pending => tokio::time::timeout(wait, lock).await.is_ok(),
