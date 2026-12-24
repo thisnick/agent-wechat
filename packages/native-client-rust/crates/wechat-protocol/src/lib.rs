@@ -118,6 +118,7 @@ pub mod silk;
 pub mod transport;
 pub mod typing;
 pub mod webview_a8key;
+pub mod werun;
 pub mod wire;
 pub(crate) mod xml;
 pub(crate) mod xml_read;

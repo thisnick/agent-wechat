@@ -204,6 +204,29 @@ const wechat_protocol::webview_a8key::REASON_OPEN | u32 | Reason for a first loa
 const wechat_protocol::webview_a8key::SCENE_CHAT | u32 | Scene of a link opened from a chat message.
 const wechat_protocol::webview_a8key::SCENE_FAVORITES | u32 | Scene of a link opened from Favorites.
 const wechat_protocol::webview_a8key::SCENE_MOMENTS | u32 | Scene of a link opened from Moments.
+const wechat_protocol::werun::WERUN_ADD_FOLLOW_CGI | u16 | CGI number for `hardware/addfollow` (1777).
+const wechat_protocol::werun::WERUN_ADD_FOLLOW_PATH | &str | Short-link path for `hardware/addfollow`.
+const wechat_protocol::werun::WERUN_ADD_LIKE_CGI | u16 | CGI number for `rank/addlike` (1041).
+const wechat_protocol::werun::WERUN_ADD_LIKE_PATH | &str | Short-link path for `rank/addlike`.
+const wechat_protocol::werun::WERUN_APP_USERNAME | &str | Official WeRun app username passed in rank requests.
+const wechat_protocol::werun::WERUN_DEL_FOLLOW_CGI | u16 | CGI number for `hardware/delfollow` (1792).
+const wechat_protocol::werun::WERUN_DEL_FOLLOW_PATH | &str | Short-link path for `hardware/delfollow`.
+const wechat_protocol::werun::WERUN_FOLLOWERS_CGI | u16 | CGI number for `hardware/getwerunfollowerlist` (1758).
+const wechat_protocol::werun::WERUN_FOLLOWERS_PATH | &str | Short-link path for `hardware/getwerunfollowerlist`.
+const wechat_protocol::werun::WERUN_HISTORY_CGI | u16 | CGI number for `rank/getsportrecordhistory` (4835).
+const wechat_protocol::werun::WERUN_HISTORY_PATH | &str | Short-link path for `rank/getsportrecordhistory`.
+const wechat_protocol::werun::WERUN_RANK_DETAIL_CGI | u16 | CGI number for `rank/getuserrankdetail` (1043).
+const wechat_protocol::werun::WERUN_RANK_DETAIL_PATH | &str | Short-link path for `rank/getuserrankdetail`.
+const wechat_protocol::werun::WERUN_RANK_LIKE_CGI | u16 | CGI number for `rank/getuserranklike` (1042).
+const wechat_protocol::werun::WERUN_RANK_LIKE_PATH | &str | Short-link path for `rank/getuserranklike`.
+const wechat_protocol::werun::WERUN_RANK_SETTING_CGI | u16 | CGI number for `rank/updateranksetting` (1044).
+const wechat_protocol::werun::WERUN_RANK_SETTING_PATH | &str | Short-link path for `rank/updateranksetting`.
+const wechat_protocol::werun::WERUN_STEP_LIST_CGI | u16 | CGI number for `hardware/getsteplist` (1734).
+const wechat_protocol::werun::WERUN_STEP_LIST_PATH | &str | Short-link path for `hardware/getsteplist`.
+const wechat_protocol::werun::WERUN_UPDATE_COVER_CGI | u16 | CGI number for `rank/updatecover` (1040).
+const wechat_protocol::werun::WERUN_UPDATE_COVER_PATH | &str | Short-link path for `rank/updatecover`.
+const wechat_protocol::werun::WERUN_UPLOAD_STEP_CGI | u16 | CGI number for `hardware/uploaddevicestep` (1261).
+const wechat_protocol::werun::WERUN_UPLOAD_STEP_PATH | &str | Short-link path for `hardware/uploaddevicestep`.
 enum wechat_protocol::AccountInterrupted | #[non_exhaustive] enum | Why the account owner ended a request or a notification wait. This says nothing about whether bytes were sent; check [`NativeRequestNotSubmitted`](crate::NativeRequestNotSubmitted) for that.
 enum wechat_protocol::AccountLifecycle | enum | MISSING DOC
 enum wechat_protocol::ContactMark | enum | A contact setting kept as one `contact.flag` bit.
@@ -2165,6 +2188,48 @@ field wechat_protocol::webview_a8key::WebA8KeyResponse::route | wechat_protocol:
 field wechat_protocol::webview_a8key::WebA8KeyResponse::share_url | core::option::Option<alloc::string::String> | The address to share in place of the loaded one, when the reply names one.
 field wechat_protocol::webview_a8key::WebHttpHeader::name | alloc::string::String | Header name.
 field wechat_protocol::webview_a8key::WebHttpHeader::value | alloc::string::String | Header value.
+field wechat_protocol::werun::WeRunActionButton::icon_url | core::option::Option<alloc::string::String> | Optional icon URL.
+field wechat_protocol::werun::WeRunActionButton::title | alloc::string::String | Button title.
+field wechat_protocol::werun::WeRunActionButton::url | alloc::string::String | Target URL.
+field wechat_protocol::werun::WeRunHistoryDay::is_like | bool | Whether liked by the caller.
+field wechat_protocol::werun::WeRunHistoryDay::like_count | u32 | Like count received.
+field wechat_protocol::werun::WeRunHistoryDay::like_list | alloc::vec::Vec<wechat_protocol::werun::WeRunLikeUser> | Detailed likers.
+field wechat_protocol::werun::WeRunHistoryDay::rank_desc | alloc::string::String | Rank description text.
+field wechat_protocol::werun::WeRunHistoryDay::sport_goal | u32 | Daily step goal.
+field wechat_protocol::werun::WeRunHistoryDay::steps | u32 | Step count for the day.
+field wechat_protocol::werun::WeRunHistoryDay::timestamp | u32 | Day timestamp in Unix seconds.
+field wechat_protocol::werun::WeRunLikeUser::timestamp | u32 | Like timestamp in Unix seconds.
+field wechat_protocol::werun::WeRunLikeUser::username | alloc::string::String | Liking user's username.
+field wechat_protocol::werun::WeRunRankEntry::like_count | u32 | Received like count.
+field wechat_protocol::werun::WeRunRankEntry::liked_by_me | bool | Whether the current user has liked this entry.
+field wechat_protocol::werun::WeRunRankEntry::nickname | alloc::string::String | Display name (falls back to username).
+field wechat_protocol::werun::WeRunRankEntry::rank | u32 | One-based rank position.
+field wechat_protocol::werun::WeRunRankEntry::steps | u32 | Step count.
+field wechat_protocol::werun::WeRunRankEntry::username | alloc::string::String | Friend username.
+field wechat_protocol::werun::WeRunRankReply::champion_cover_url | core::option::Option<alloc::string::String> | Champion banner cover URL.
+field wechat_protocol::werun::WeRunRankReply::champion_motto | core::option::Option<alloc::string::String> | Champion motto text.
+field wechat_protocol::werun::WeRunRankReply::donation_url | core::option::Option<alloc::string::String> | Optional charity donation URL.
+field wechat_protocol::werun::WeRunRankReply::entries | alloc::vec::Vec<wechat_protocol::werun::WeRunRankEntry> | Ranked entries sorted by rank then steps descending.
+field wechat_protocol::werun::WeRunRankReply::my_cover_url | core::option::Option<alloc::string::String> | Current account's cover URL.
+field wechat_protocol::werun::WeRunRankReply::rank_id | core::option::Option<alloc::string::String> | Leaderboard identifier.
+field wechat_protocol::werun::WeRunStepDay::steps | u32 | Recorded step count.
+field wechat_protocol::werun::WeRunStepDay::timestamp | u32 | Day timestamp in Unix seconds.
+field wechat_protocol::werun::WeRunStepItem::step | u32 | Step count at `timestamp`.
+field wechat_protocol::werun::WeRunStepItem::timestamp | u32 | Sample timestamp in Unix seconds.
+field wechat_protocol::werun::WeRunUserProfile::buttons | alloc::vec::Vec<wechat_protocol::werun::WeRunActionButton> | Action buttons.
+field wechat_protocol::werun::WeRunUserProfile::cover_url | core::option::Option<alloc::string::String> | Cover image URL.
+field wechat_protocol::werun::WeRunUserProfile::donation_url | core::option::Option<alloc::string::String> | Optional donation link.
+field wechat_protocol::werun::WeRunUserProfile::follows | alloc::vec::Vec<alloc::string::String> | Followed usernames.
+field wechat_protocol::werun::WeRunUserProfile::is_follower | bool | Whether the target follows the caller.
+field wechat_protocol::werun::WeRunUserProfile::is_liked | bool | Whether liked by the caller.
+field wechat_protocol::werun::WeRunUserProfile::is_liked_cover | bool | Whether cover is liked by the caller.
+field wechat_protocol::werun::WeRunUserProfile::like_count | u32 | Like count received.
+field wechat_protocol::werun::WeRunUserProfile::like_list | alloc::vec::Vec<wechat_protocol::werun::WeRunLikeUser> | Users who liked today's record.
+field wechat_protocol::werun::WeRunUserProfile::motto | core::option::Option<alloc::string::String> | Profile motto.
+field wechat_protocol::werun::WeRunUserProfile::rank | u32 | Today's rank.
+field wechat_protocol::werun::WeRunUserProfile::recent_steps | alloc::vec::Vec<wechat_protocol::werun::WeRunStepDay> | Recent daily step samples.
+field wechat_protocol::werun::WeRunUserProfile::today_steps | u32 | Today's step count.
+field wechat_protocol::werun::WeRunUserProfile::username | alloc::string::String | Target username.
 field wechat_protocol::wire::AddMessage::content | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::wire::AddMessage::content_text | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_protocol::wire::AddMessage::created_at | u32 | MISSING DOC
@@ -2421,6 +2486,11 @@ fn wechat_protocol::NativeClient::favorites_info | async fn(&self) -> anyhow::Re
 fn wechat_protocol::NativeClient::favorites_rename_tags | async fn(&self, renames: &[wechat_protocol::favorites::writes::FavoriteTagRename]) -> anyhow::Result<wechat_protocol::favorites::writes::FavoriteChangeReply> | Rename tags, distinct and non-zero ids. The reply has one result per tag in request order, and the renamed tags in [`fav::FavoriteChangeReply::tags`].
 fn wechat_protocol::NativeClient::favorites_sync_page | async fn(&self, selector: wechat_protocol::favorites::FavoriteSyncSelector, key: &[u8], scene: wechat_protocol::favorites::FavoriteSyncScene) -> anyhow::Result<wechat_protocol::favorites::FavoriteSyncPage> | Read one page of the `selector` stream, starting from `key` (empty on the first sync). Store the page's changes and, when [`fav::FavoriteSyncPage::stores_key`] is true, its next key together, and read on while [`fav::FavoriteSyncPage::continues`] is true. Skipped commands come back with their raw bytes; the page still applies.
 fn wechat_protocol::NativeClient::favorites_touch | async fn(&self, id: u32, update_time: u32) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteTouchReply> | Move one Favorites item's time to `update_time` (Unix seconds), as the official client does when a message already in Favorites is added again. A non-zero result comes back in [`fav::FavoriteTouchReply::ret`].
+fn wechat_protocol::NativeClient::fetch_werun_followers | async fn(&self) -> anyhow::Result<alloc::vec::Vec<alloc::string::String>> | Fetch WeRun follower usernames (`getwerunfollowerlist`, CGI 1758).
+fn wechat_protocol::NativeClient::fetch_werun_history | async fn(&self, username: &str) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::werun::WeRunHistoryDay>> | Fetch daily WeRun sport record history (`getsportrecordhistory`, CGI 4835).
+fn wechat_protocol::NativeClient::fetch_werun_rank | async fn(&self, rank_id: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::werun::WeRunRankReply> | Fetch the WeRun friend leaderboard (`getuserranklike`, CGI 1042).
+fn wechat_protocol::NativeClient::fetch_werun_step_list | async fn(&self, begin_time: u32, end_time: u32) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::werun::WeRunStepItem>> | Fetch raw step counts in `[begin_time, end_time]` (`getsteplist`, CGI 1734).
+fn wechat_protocol::NativeClient::fetch_werun_user_profile | async fn(&self, username: &str) -> anyhow::Result<wechat_protocol::werun::WeRunUserProfile> | Fetch a user's WeRun profile (`getuserrankdetail`, CGI 1043).
 fn wechat_protocol::NativeClient::from_account_with_transport | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Bind an accepted account to a client backed by a pluggable [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::from_account_with_transport_and_persistence | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport, persistence: alloc::sync::Arc<dyn wechat_protocol::client::account::AccountPersistence>) -> anyhow::Result<Self> | Bind an accepted account with both a pluggable [`crate::transport::ProtocolTransport`] and a data-only persistence callback. Construction performs no network operation or initial write.
 fn wechat_protocol::NativeClient::group_detail_raw | async fn(&self, group_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2431,6 +2501,7 @@ fn wechat_protocol::NativeClient::heartbeat | async fn(&self, cursor: &[u8]) -> 
 fn wechat_protocol::NativeClient::init_contacts | async fn(&self, contact_sequence: u32, room_sequence: u32) -> anyhow::Result<wechat_protocol::wire::InitContactPage> | MISSING DOC
 fn wechat_protocol::NativeClient::init_contacts_receipt | async fn(&self, contact_sequence: u32, room_sequence: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::InitContactPage>> | MISSING DOC
 fn wechat_protocol::NativeClient::large_cdn_config | async fn(&self, route: wechat_protocol::media::large_cdn_config::LargeCdnRoute) -> anyhow::Result<wechat_protocol::media::CdnConfig> | MISSING DOC
+fn wechat_protocol::NativeClient::like_werun_friend | async fn(&self, username: &str, rank_id: &str, like: bool) -> anyhow::Result<()> | Like or unlike a friend's WeRun step record (`addlike`, CGI 1041).
 fn wechat_protocol::NativeClient::logout | async fn(&self) -> anyhow::Result<wechat_protocol::client::logout::LogoutReply> | Fence admission, drain prior requests, then submit logout at most once. The owner stays stopped after rejection, cancellation or uncertainty; this operation does not revoke remembered-device trust or delete profiles.
 fn wechat_protocol::NativeClient::lookup_contacts | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<wechat_protocol::wire::ContactLookup> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_contacts_raw | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2501,6 +2572,7 @@ fn wechat_protocol::NativeClient::send_video_with_options | async fn(&self, dest
 fn wechat_protocol::NativeClient::send_voice | async fn(&self, destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8]) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Upload and submit one encoded voice note.
 fn wechat_protocol::NativeClient::send_voice_with_quote | async fn(&self, destination: &str, client_id: &str, created_at: u32, duration_ms: u32, encoded: &[u8], quote: core::option::Option<wechat_protocol::media_send::quote::MediaQuote>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Upload and submit one encoded voice note, optionally carrying a compact reply reference (`<extcommoninfo><refermsg>`) in CGI 127 field 24 on every upload piece.
 fn wechat_protocol::NativeClient::set_sticker_pack_membership_raw | async fn(&self, id: &str, added: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit a single journaled eligible-free membership intent and retain the raw acknowledgement before interpreting acceptance. No automatic retry.
+fn wechat_protocol::NativeClient::set_werun_follow | async fn(&self, username: &str, follow: bool) -> anyhow::Result<()> | Follow or unfollow a WeRun user (`addfollow` 1777 / `delfollow` 1792).
 fn wechat_protocol::NativeClient::shutdown | async fn(&self) -> anyhow::Result<()> | Stop account-bound admission and wait for admitted network workers to finish. Cancelling this future does not reopen admission.
 fn wechat_protocol::NativeClient::start_profile_qr_login_async | async fn(&self, device: wechat_protocol::client::DeviceProfile, computer_name: &str, key_info: &[u8]) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously request one QR challenge for an existing installation while retaining its selected key-info.
 fn wechat_protocol::NativeClient::start_profile_saved_device_login_async | async fn(&self, device: &wechat_protocol::client::DeviceProfile, username: &str, auto_auth_key: &[u8], cookie: &[u8], key_info: &[u8], computer_name: &str) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously initiate phone approval from remembered official-profile trust without inventing active session keys.
@@ -2518,9 +2590,12 @@ fn wechat_protocol::NativeClient::sync | async fn(&self, cursor: &[u8]) -> anyho
 fn wechat_protocol::NativeClient::sync_scene | async fn(&self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | MISSING DOC
 fn wechat_protocol::NativeClient::sync_typing_tickets | async fn(&self, synckey: u64, scene: u32) -> anyhow::Result<wechat_protocol::typing::TypingTicketSyncReply> | Sync per-contact typing tickets (CGI 17849, `bypinfosynctypingcontactticket`).
 fn wechat_protocol::NativeClient::update_own_profile_oplogs | async fn(&self, ops: &[wechat_protocol::own_profile::OwnProfileOplog]) -> anyhow::Result<wechat_protocol::own_profile::OwnProfileOplogReply> | Submit one or more personal-profile oplog operations via CGI 681 (`oplog`) and decode the per-operation server results.
+fn wechat_protocol::NativeClient::update_werun_cover | async fn(&self, cover_url: core::option::Option<&str>, motto: core::option::Option<&str>) -> anyhow::Result<()> | Update the WeRun cover image URL or motto (`updatecover`, CGI 1040).
+fn wechat_protocol::NativeClient::update_werun_rank_setting | async fn(&self, flag: u32) -> anyhow::Result<()> | Update WeRun ranking privacy setting (`updateranksetting`, CGI 1044).
 fn wechat_protocol::NativeClient::upload_own_avatar | async fn(&self, jpeg_bytes: &[u8]) -> anyhow::Result<wechat_protocol::own_profile::UploadedAvatar> | Upload a prepared JPEG or PNG avatar via CGI 157 (`uploadhdheadimg`, direct chunked `UploadMode = 0`) and return the final server-assigned URLs.
 fn wechat_protocol::NativeClient::upload_sticker_chunk | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<wechat_protocol::sticker_upload::StickerUploadAcknowledgement> | Upload one direct custom-sticker chunk. Journal before submission and retain the receipt; failure does not authorize an automatic resend.
 fn wechat_protocol::NativeClient::upload_sticker_chunk_raw | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one direct custom-sticker upload chunk and return its raw acknowledgement for retention before validation. Journal each attempted offset; an error after submission has an uncertain outcome.
+fn wechat_protocol::NativeClient::upload_werun_step | async fn(&self, steps: u32, from_time: u32, to_time: u32) -> anyhow::Result<()> | Upload a device step sample (`uploaddevicestep`, CGI 1261).
 fn wechat_protocol::NativeClient::with_request_options | fn(&self, options: wechat_protocol::client::NativeOptions) -> anyhow::Result<Self> | Change transport deadlines/budgets for a handle while retaining the same account owner, configured transport, and admission rules. This never imports credential state.
 fn wechat_protocol::NativeClient::with_transport | fn(options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Validate transport options and bind a pluggable [`crate::transport::ProtocolTransport`] for asynchronous login bootstrap. Construction itself makes no network request.
 fn wechat_protocol::PendingLogout::submit | async fn(self) -> anyhow::Result<wechat_protocol::client::logout::LogoutReply> | Wait for requests admitted before the reservation, then submit the logout once on the configured transport.
@@ -3353,6 +3428,22 @@ fn wechat_protocol::webview_a8key::encode_fields | fn(base_request: &[u8], reque
 fn wechat_protocol::webview_a8key::encode_get_a8key_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::webview_a8key::WebA8KeyRequest) -> anyhow::Result<(wechat_protocol::webview_a8key::A8KeyRoute, alloc::vec::Vec<u8>)> | Encode the request body for an account.
 fn wechat_protocol::webview_a8key::select_route | fn(raw_url: &str, reason: u32) -> anyhow::Result<wechat_protocol::webview_a8key::A8KeyRoute> | Pick the CGI for an http or https address, in the Linux client's order: the minor reason first, then the three Official Account hosts by exact name, then a `wechat_pay` fragment, then the WeChat-owned domains and their subdomains.
 fn wechat_protocol::webview_a8key::webview_user_agent | fn(client_version: u32) -> alloc::string::String | The browser identification string the Linux client's web view sends, for an account's protocol client version.
+fn wechat_protocol::werun::decode_werun_followers_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<alloc::string::String>> | Decode `GetWeRunFollowerListResponse` (CGI 1758).
+fn wechat_protocol::werun::decode_werun_history_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::werun::WeRunHistoryDay>> | Decode `GetUserHistoryPageResponse` (CGI 4835).
+fn wechat_protocol::werun::decode_werun_ok_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode a status-only WeRun response.
+fn wechat_protocol::werun::decode_werun_rank_like_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::werun::WeRunRankReply> | Decode `GetUserRankLikeCountResponse` (CGI 1042).
+fn wechat_protocol::werun::decode_werun_step_list_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::werun::WeRunStepItem>> | Decode `GetStepListResponse` (CGI 1734).
+fn wechat_protocol::werun::decode_werun_user_profile_response | fn(raw: &[u8], username: &str) -> anyhow::Result<wechat_protocol::werun::WeRunUserProfile> | Decode `GetUserRankDetailResponse` (CGI 1043).
+fn wechat_protocol::werun::encode_werun_add_like_request | fn(account: &wechat_protocol::client::AccountState, username: &str, rank_id: &str, like: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `AddLikeRequest` (CGI 1041).
+fn wechat_protocol::werun::encode_werun_follow_request | fn(account: &wechat_protocol::client::AccountState, username: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `AddFollowRequest` (CGI 1777) or `DelFollowRequest` (CGI 1792).
+fn wechat_protocol::werun::encode_werun_followers_request | fn(account: &wechat_protocol::client::AccountState) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetWeRunFollowerListRequest` (CGI 1758).
+fn wechat_protocol::werun::encode_werun_history_request | fn(account: &wechat_protocol::client::AccountState, username: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetUserHistoryPageRequest` (CGI 4835).
+fn wechat_protocol::werun::encode_werun_rank_like_request | fn(account: &wechat_protocol::client::AccountState, rank_id: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetUserRankLikeCountRequest` (CGI 1042).
+fn wechat_protocol::werun::encode_werun_rank_setting_request | fn(account: &wechat_protocol::client::AccountState, flag: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `UpdateRankSettingRequest` (CGI 1044).
+fn wechat_protocol::werun::encode_werun_step_list_request | fn(account: &wechat_protocol::client::AccountState, begin_time: u32, end_time: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetStepListRequest` (CGI 1734).
+fn wechat_protocol::werun::encode_werun_update_cover_request | fn(account: &wechat_protocol::client::AccountState, cover_url: core::option::Option<&str>, motto: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `UpdateCoverRequest` (CGI 1040).
+fn wechat_protocol::werun::encode_werun_upload_step_request | fn(account: &wechat_protocol::client::AccountState, steps: u32, from_time: u32, to_time: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `UploadDeviceStepRequest` (CGI 1261).
+fn wechat_protocol::werun::encode_werun_user_profile_request | fn(account: &wechat_protocol::client::AccountState, username: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `GetUserRankDetailRequest` (CGI 1043).
 fn wechat_protocol::wire::Heartbeat::requests_message_sync | fn(&self) -> bool | Whether this heartbeat's selector asks for message work: bit 1, 2 or 4.
 fn wechat_protocol::wire::Heartbeat::requests_moments_sync | fn(&self) -> bool | Whether this heartbeat's selector has the Moments sync bit, [`SYNC_SELECTOR`], as the official client's periodic check reads it.
 fn wechat_protocol::wire::SyncBatch::requests_moments_sync | fn(&self) -> bool | Whether this NewSync reply's continue flag (`flags`, its field 3, every bit as received) asks for a Moments sync, as the official client reads it after every NewSync reply.
@@ -3764,6 +3855,14 @@ impl core::clone::Clone for wechat_protocol::webview_a8key::WebA8KeyRequest | im
 impl core::clone::Clone for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
 impl core::clone::Clone for wechat_protocol::webview_a8key::WebHttpHeader | impl | -
 impl core::clone::Clone for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
+impl core::clone::Clone for wechat_protocol::werun::WeRunActionButton | impl | -
+impl core::clone::Clone for wechat_protocol::werun::WeRunHistoryDay | impl | -
+impl core::clone::Clone for wechat_protocol::werun::WeRunLikeUser | impl | -
+impl core::clone::Clone for wechat_protocol::werun::WeRunRankEntry | impl | -
+impl core::clone::Clone for wechat_protocol::werun::WeRunRankReply | impl | -
+impl core::clone::Clone for wechat_protocol::werun::WeRunStepDay | impl | -
+impl core::clone::Clone for wechat_protocol::werun::WeRunStepItem | impl | -
+impl core::clone::Clone for wechat_protocol::werun::WeRunUserProfile | impl | -
 impl core::clone::Clone for wechat_protocol::wire::AddMessage | impl | -
 impl core::clone::Clone for wechat_protocol::wire::AppAttachChunk | impl | -
 impl core::clone::Clone for wechat_protocol::wire::AppAttachRequest | impl | -
@@ -4050,6 +4149,14 @@ impl core::cmp::Eq for wechat_protocol::webview_a8key::WebA8KeyRequest | impl | 
 impl core::cmp::Eq for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
 impl core::cmp::Eq for wechat_protocol::webview_a8key::WebHttpHeader | impl | -
 impl core::cmp::Eq for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
+impl core::cmp::Eq for wechat_protocol::werun::WeRunActionButton | impl | -
+impl core::cmp::Eq for wechat_protocol::werun::WeRunHistoryDay | impl | -
+impl core::cmp::Eq for wechat_protocol::werun::WeRunLikeUser | impl | -
+impl core::cmp::Eq for wechat_protocol::werun::WeRunRankEntry | impl | -
+impl core::cmp::Eq for wechat_protocol::werun::WeRunRankReply | impl | -
+impl core::cmp::Eq for wechat_protocol::werun::WeRunStepDay | impl | -
+impl core::cmp::Eq for wechat_protocol::werun::WeRunStepItem | impl | -
+impl core::cmp::Eq for wechat_protocol::werun::WeRunUserProfile | impl | -
 impl core::cmp::Eq for wechat_protocol::wire::AppAttachChunk | impl | -
 impl core::cmp::Eq for wechat_protocol::wire::AppAttachRequest | impl | -
 impl core::cmp::Ord for wechat_protocol::StickerId | impl | -
@@ -4331,6 +4438,14 @@ impl core::cmp::PartialEq for wechat_protocol::webview_a8key::WebA8KeyRequest | 
 impl core::cmp::PartialEq for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
 impl core::cmp::PartialEq for wechat_protocol::webview_a8key::WebHttpHeader | impl | -
 impl core::cmp::PartialEq for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
+impl core::cmp::PartialEq for wechat_protocol::werun::WeRunActionButton | impl | -
+impl core::cmp::PartialEq for wechat_protocol::werun::WeRunHistoryDay | impl | -
+impl core::cmp::PartialEq for wechat_protocol::werun::WeRunLikeUser | impl | -
+impl core::cmp::PartialEq for wechat_protocol::werun::WeRunRankEntry | impl | -
+impl core::cmp::PartialEq for wechat_protocol::werun::WeRunRankReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::werun::WeRunStepDay | impl | -
+impl core::cmp::PartialEq for wechat_protocol::werun::WeRunStepItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::werun::WeRunUserProfile | impl | -
 impl core::cmp::PartialEq for wechat_protocol::wire::AppAttachChunk | impl | -
 impl core::cmp::PartialEq for wechat_protocol::wire::AppAttachRequest | impl | -
 impl core::cmp::PartialOrd for wechat_protocol::StickerId | impl | -
@@ -4420,6 +4535,11 @@ impl core::default::Default for wechat_protocol::red_packets::RedPacketReceiveRe
 impl core::default::Default for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::default::Default for wechat_protocol::transport::SystemClock | impl | -
 impl core::default::Default for wechat_protocol::transport::TokioStreamTransport | impl | -
+impl core::default::Default for wechat_protocol::werun::WeRunActionButton | impl | -
+impl core::default::Default for wechat_protocol::werun::WeRunLikeUser | impl | -
+impl core::default::Default for wechat_protocol::werun::WeRunRankReply | impl | -
+impl core::default::Default for wechat_protocol::werun::WeRunStepDay | impl | -
+impl core::default::Default for wechat_protocol::werun::WeRunUserProfile | impl | -
 impl core::error::Error for wechat_protocol::AccountInterrupted | impl | -
 impl core::error::Error for wechat_protocol::AccountPersistenceFailed | impl | -
 impl core::error::Error for wechat_protocol::CdnHttpStatus | impl | -
@@ -4744,6 +4864,14 @@ impl core::fmt::Debug for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
 impl core::fmt::Debug for wechat_protocol::webview_a8key::WebA8KeyRequest | impl | -
 impl core::fmt::Debug for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
 impl core::fmt::Debug for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
+impl core::fmt::Debug for wechat_protocol::werun::WeRunActionButton | impl | -
+impl core::fmt::Debug for wechat_protocol::werun::WeRunHistoryDay | impl | -
+impl core::fmt::Debug for wechat_protocol::werun::WeRunLikeUser | impl | -
+impl core::fmt::Debug for wechat_protocol::werun::WeRunRankEntry | impl | -
+impl core::fmt::Debug for wechat_protocol::werun::WeRunRankReply | impl | -
+impl core::fmt::Debug for wechat_protocol::werun::WeRunStepDay | impl | -
+impl core::fmt::Debug for wechat_protocol::werun::WeRunStepItem | impl | -
+impl core::fmt::Debug for wechat_protocol::werun::WeRunUserProfile | impl | -
 impl core::fmt::Debug for wechat_protocol::wire::AppAttachChunk | impl | -
 impl core::fmt::Debug for wechat_protocol::wire::AppAttachRequest | impl | -
 impl core::fmt::Debug for wechat_protocol::wire::Heartbeat | impl | -
@@ -5166,6 +5294,14 @@ impl core::marker::StructuralPartialEq for wechat_protocol::webview_a8key::WebA8
 impl core::marker::StructuralPartialEq for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::webview_a8key::WebHttpHeader | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::werun::WeRunActionButton | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::werun::WeRunHistoryDay | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::werun::WeRunLikeUser | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::werun::WeRunRankEntry | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::werun::WeRunRankReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::werun::WeRunStepDay | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::werun::WeRunStepItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::werun::WeRunUserProfile | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::wire::AppAttachChunk | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::wire::AppAttachRequest | impl | -
 impl core::ops::deref::Deref for wechat_protocol::StickerId | impl | -
@@ -5368,6 +5504,14 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::typing::TypingStatus 
 impl serde_core::de::Deserialize<'de> for wechat_protocol::typing::TypingStatusPush | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::typing::TypingTicketItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::typing::TypingTicketSyncReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::werun::WeRunActionButton | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::werun::WeRunHistoryDay | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::werun::WeRunLikeUser | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::werun::WeRunRankEntry | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::werun::WeRunRankReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::werun::WeRunStepDay | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::werun::WeRunStepItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::werun::WeRunUserProfile | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::wire::AddMessage | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::wire::AppAttachChunk | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::wire::AppAttachRequest | impl<'de> | -
@@ -5559,6 +5703,14 @@ impl serde_core::ser::Serialize for wechat_protocol::typing::TypingStatus | impl
 impl serde_core::ser::Serialize for wechat_protocol::typing::TypingStatusPush | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::typing::TypingTicketItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::typing::TypingTicketSyncReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::werun::WeRunActionButton | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::werun::WeRunHistoryDay | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::werun::WeRunLikeUser | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::werun::WeRunRankEntry | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::werun::WeRunRankReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::werun::WeRunStepDay | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::werun::WeRunStepItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::werun::WeRunUserProfile | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::wire::AddMessage | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::wire::AppAttachChunk | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::wire::AppAttachRequest | impl | -
@@ -5635,6 +5787,7 @@ mod wechat_protocol::sticker_upload | - | Direct custom-sticker upload chunks. T
 mod wechat_protocol::transport | - | Pluggable async stream, HTTP, and clock abstractions for native and WebAssembly (`wasm32-unknown-unknown`) hosts.
 mod wechat_protocol::typing | - | Wire codecs for WeChat's native typing and voice-recording indicators.
 mod wechat_protocol::webview_a8key | - | Web page authorization (`geta8key` family).
+mod wechat_protocol::werun | - | WeRun (`mmbiz-bin/rank/*` and `mmoc-bin/hardware/*`) step, ranking, history, like, and follow codecs.
 mod wechat_protocol::wire | - | Typed numbered business messages for the supported native profile.
 struct wechat_protocol::AcceptContactRequest | struct { public fields } | Acceptance input, bound to the latest received request.
 struct wechat_protocol::AccountIdentity | struct { public fields } | MISSING DOC
@@ -5997,6 +6150,14 @@ struct wechat_protocol::webview_a8key::WebA8KeyRequest | struct { public fields 
 struct wechat_protocol::webview_a8key::WebA8KeyResponse | struct { public fields } | The authorization reply.
 struct wechat_protocol::webview_a8key::WebHttpHeader | struct { public fields } | One request header the reply asks the page load to carry.
 struct wechat_protocol::webview_a8key::WebReplyInvalid | struct unit | A `geta8key` reply this client could not read: not the expected message, or an address or header it will not use.
+struct wechat_protocol::werun::WeRunActionButton | struct { public fields } | Action button shown on a WeRun profile card.
+struct wechat_protocol::werun::WeRunHistoryDay | struct { public fields } | One daily history record from `getsportrecordhistory` (CGI 4835).
+struct wechat_protocol::werun::WeRunLikeUser | struct { public fields } | One user who liked a WeRun record.
+struct wechat_protocol::werun::WeRunRankEntry | struct { public fields } | One entry in a WeRun leaderboard.
+struct wechat_protocol::werun::WeRunRankReply | struct { public fields } | Decoded leaderboard reply from `getuserranklike` (CGI 1042).
+struct wechat_protocol::werun::WeRunStepDay | struct { public fields } | One day of step counts.
+struct wechat_protocol::werun::WeRunStepItem | struct { public fields } | Step-list sample from `hardware/getsteplist` (CGI 1734).
+struct wechat_protocol::werun::WeRunUserProfile | struct { public fields } | Detailed WeRun user profile from `getuserrankdetail` (CGI 1043).
 struct wechat_protocol::wire::AddMessage | struct { public fields } | MISSING DOC
 struct wechat_protocol::wire::AppAttachChunk | struct { public fields } | One verified chunk returned by `/cgi-bin/micromsg-bin/downloadappattach`.
 struct wechat_protocol::wire::AppAttachRequest | struct { public fields } | Parameters for one `/cgi-bin/micromsg-bin/downloadappattach` chunk request.
@@ -6092,6 +6253,7 @@ variant wechat_protocol::Service::Sync | - | Message sync.
 variant wechat_protocol::Service::TypingTicketSync | - | Per-contact typing ticket sync (`bypinfosynctypingcontactticket`).
 variant wechat_protocol::Service::UploadAvatar | - | Logged-in account's avatar upload (`uploadhdheadimg`).
 variant wechat_protocol::Service::Voice | - | Voice chunk download.
+variant wechat_protocol::Service::WeRun | - | WeRun step ranking, history, likes, and hardware follow service.
 variant wechat_protocol::Service::WebView | - | Web page authorization (`geta8key` family).
 variant wechat_protocol::SessionMark::Read | - | The conversation was read, without naming a last message (opcode 1). The official client sends this form for a conversation that has no message with a server ID; use [`SessionReadNotification`] otherwise.
 variant wechat_protocol::SessionMark::Unread | - | The conversation was marked unread by hand (opcode 13).
