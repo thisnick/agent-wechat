@@ -42,7 +42,7 @@ const MAX_CONF: usize = 1024;
 const WINDOW: u32 = 64;
 const VIDEO_WINDOW: u32 = 256;
 const MAX_NONCE_VARIANTS: usize = 8;
-// Leave 60,000 sequences for the current 20-minute limit at 50 audio packets/sec.
+// Leave 60,000 sequences for fail-closed sessions (~20 minutes at 50 audio packets/sec).
 const MAX_LEGACY_AUDIO_START: u16 = u16::MAX - 59_999;
 /// Peer-used `0x50` sequence numbers skipped before an RUDP send is abandoned.
 const MAX_RUDP_SEQUENCE_SKIP: usize = 64;

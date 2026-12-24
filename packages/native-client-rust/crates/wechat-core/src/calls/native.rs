@@ -88,6 +88,9 @@ use transport_state::CallNetworkState;
 type BackendFuture<T> =
     Pin<Box<dyn Future<Output = std::result::Result<T, CallServiceError>> + Send + 'static>>;
 
+/// Default call duration cap for direct and conference calls (24 hours).
+pub(super) const DEFAULT_MAX_CALL_DURATION: Duration = Duration::from_secs(24 * 60 * 60);
+
 #[derive(Clone)]
 struct NativeCallConfig {
     conference_join_profile: bool,
@@ -113,8 +116,7 @@ impl Default for NativeCallConfig {
             prefer_live98: std::env::var("WX_CALL_LIVE98").as_deref() == Ok("1"),
             ring_timeout: Duration::from_secs(60),
             peer_idle_timeout: Duration::from_secs(60),
-            // The supported media counter must not roll over without rekeying.
-            max_duration: Duration::from_secs(1200),
+            max_duration: DEFAULT_MAX_CALL_DURATION,
             // Direct video calls join/invite with the video status bit set so the
             // relay forwards initial keyframe requests and peers establish video;
             // when the user chose camera-off, SwitchAV clears the camera bit once
@@ -1691,6 +1693,7 @@ fn run_control(
                 admitted,
                 probe: inner.config.conference_probe_mode,
                 prefer_live98: inner.config.prefer_live98,
+                max_duration: inner.config.max_duration,
                 audio,
                 video,
                 keyframe_rx,
