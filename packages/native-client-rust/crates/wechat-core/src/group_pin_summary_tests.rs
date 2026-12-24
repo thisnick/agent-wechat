@@ -30,7 +30,7 @@ fn stored(kind: i64, text: &str) -> Message {
 }
 
 fn summary(kind: i64, text: &str) -> Option<String> {
-    pin_summary(&stored(kind, text), Some("own"), |id| id == "gh_service")
+    pin_summary(&stored(kind, text), Some("own"))
 }
 
 fn app(subtype: i32, rest: &str) -> Option<String> {
@@ -43,67 +43,64 @@ fn app(subtype: i32, rest: &str) -> Option<String> {
 fn text_and_media_pins_have_their_label_and_text() {
     for (kind, text, expected) in [
         (1, "hello\nall", "hello\nall"),
-        (3, "<msg><img/></msg>", "[图片]"),
-        (43, "<msg><videomsg/></msg>", "[视频]"),
-        (47, "<msg><emoji/></msg>", "[动画表情]"),
-        (34, "<msg><voicemsg voicelength='2500'/></msg>", "[语音]3\""),
-        (34, "<msg><voicemsg voicelength='90'/></msg>", "[语音]1\""),
+        (3, "<msg><img/></msg>", "📷"),
+        (43, "<msg><videomsg/></msg>", "🎬"),
+        (47, "<msg><emoji/></msg>", "😀"),
+        (34, "<msg><voicemsg voicelength='2500'/></msg>", "🎤 3\""),
+        (34, "<msg><voicemsg voicelength='90'/></msg>", "🎤 1\""),
         (
             48,
             "<msg><location x='1' y='2' label='Street 1' poiname='Park'/></msg>",
-            "[位置]Park",
+            "📍 Park",
         ),
         (
             50,
             "<voipmsg type='VoIPBubbleMsg'><VoIPBubbleMsg><room_type>1</room_type></VoIPBubbleMsg></voipmsg>",
-            "[语音通话]",
+            "📞",
+        ),
+        (
+            50,
+            "<voipmsg type='VoIPBubbleMsg'><VoIPBubbleMsg><room_type>0</room_type></VoIPBubbleMsg></voipmsg>",
+            "📹",
         ),
         (
             42,
             "<msg username='gh_news' nickname='News' certflag='24'/>",
-            "[公众号名片] News",
+            "📇 News",
         ),
-        (
-            42,
-            "<msg username='gh_service' nickname='Bank' certflag='24'/>",
-            "[服务号名片] Bank",
-        ),
-        (66, "<msg username='x@openim' nickname='Chen'/>", "[企业微信名片]Chen"),
+        (66, "<msg username='x@openim' nickname='Chen'/>", "📇 Chen"),
     ] {
         assert_eq!(summary(kind, text).as_deref(), Some(expected), "{text}");
     }
     let mut own = stored(1, "");
     own.outgoing = Some(true);
     own.content.text = Some("mine".into());
-    assert_eq!(
-        pin_summary(&own, Some("own"), |_| false).as_deref(),
-        Some("mine")
-    );
+    assert_eq!(pin_summary(&own, Some("own")).as_deref(), Some("mine"));
 }
 
 #[test]
 fn application_message_pins_have_their_label_and_title() {
     for (subtype, rest, expected) in [
         (1, "", "Trip plan"),
-        (3, "", "[音乐]Trip plan"),
-        (4, "", "[视频]Trip plan"),
-        (5, "", "[链接]Trip plan"),
-        (6, "", "[文件]Trip plan"),
-        (8, "", "[动画表情]"),
-        (19, "", "[聊天记录]"),
-        (24, "<des>Bring water</des>", "[笔记]Bring water"),
-        (33, "", "[小程序]Trip plan"),
+        (3, "", "🎵 Trip plan"),
+        (4, "", "🎬 Trip plan"),
+        (5, "", "🔗 Trip plan"),
+        (6, "", "📎 Trip plan"),
+        (8, "", "😀"),
+        (19, "", "💬"),
+        (24, "<des>Bring water</des>", "📝 Bring water"),
+        (33, "", "📱 Trip plan"),
         (57, "", "Trip plan"),
-        (130, "", "[文件]Trip plan"),
+        (130, "", "📎 Trip plan"),
         (
             51,
             "<finderFeed><nickname>Ada</nickname></finderFeed>",
-            "[视频号]Ada的动态",
+            "📺 Ada",
         ),
         (
             63,
             "<finderLive><nickname>Ada</nickname></finderLive>",
-            "[视频号]Ada的直播",
+            "🔴 Ada",
         ),
         (
             87,
@@ -119,7 +116,7 @@ fn application_message_pins_have_their_label_and_title() {
 fn a_long_note_is_not_shortened() {
     let text = "long ".repeat(400) + "end";
     let note = app(24, &format!("<des>{text}</des>"));
-    assert_eq!(note, Some(format!("[笔记]{text}")));
+    assert_eq!(note, Some(format!("📝 {text}")));
 }
 
 #[test]
@@ -135,4 +132,12 @@ fn messages_the_official_client_never_pins_have_no_summary() {
     let personal = "<msg username='wxid_card' nickname='Ada'/>";
     assert_eq!(summary(42, personal), None);
     assert_eq!(summary(10000, "a notice"), None);
+}
+
+#[test]
+fn a_type_without_a_text_of_its_own_shows_only_its_emoji() {
+    let place = "<msg><location x='1' y='2' label='Street 1'/></msg>";
+    assert_eq!(summary(48, place).as_deref(), Some("📍"));
+    let untitled = "<msg><appmsg><title></title><type>5</type></appmsg></msg>";
+    assert_eq!(summary(MSG_TYPE_APP, untitled).as_deref(), Some("🔗"));
 }

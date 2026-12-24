@@ -8,7 +8,6 @@
 //! therefore safe, also after a lost reply.
 use super::live::LiveGroup;
 use super::*;
-use crate::peer_classification::PeerBusinessKind;
 use crate::{GroupPin, GroupPinLimit, GroupPinList, GroupPinRequest};
 use wechat_protocol::{GroupPinChange, ServiceRejected};
 
@@ -204,12 +203,8 @@ impl LiveGroup {
             _ => message.sender.as_deref().filter(|id| !id.is_empty()),
         }
         .context(codes::GROUP_PIN_UNSUPPORTED_MESSAGE)?;
-        let summary = crate::group_pin_summary::pin_summary(&message, Some(&own), |id| {
-            let metadata = reader.peer_metadata(&[id.to_owned()]).unwrap_or_default();
-            crate::peer_classification::peer_classification(id, metadata.get(id)).business_kind
-                == Some(PeerBusinessKind::ServiceAccount)
-        })
-        .context(codes::GROUP_PIN_UNSUPPORTED_MESSAGE)?;
+        let summary = crate::group_pin_summary::pin_summary(&message, Some(&own))
+            .context(codes::GROUP_PIN_UNSUPPORTED_MESSAGE)?;
         Ok(GroupPinChange::Pin {
             server_id,
             message_type: u32::try_from(message.message_type)?,
