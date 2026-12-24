@@ -8,10 +8,11 @@ impl Core {
         let _ = self.repair_group_mutations(account);
         let _ = self.repair_contact_mutations(account);
         let _ = self.repair_message_forwards(account);
+        let _ = self.repair_sticker_sends(account, None);
     }
     /// Prepare the profile of an account that just signed in, then finish in
     /// the background the local saves that an earlier sign-out refused.
-    pub(super) async fn profile_after_sign_in(
+    pub(crate) async fn profile_after_sign_in(
         self: &Arc<Self>,
         account: &str,
         state: &AccountState,

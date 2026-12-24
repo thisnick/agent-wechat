@@ -301,6 +301,32 @@ impl Store {
         })
     }
 
+    /// Sticker sends WeChat accepted that aren't in the profile yet, oldest
+    /// first. A job a worker still holds or will pick up isn't listed, and one
+    /// that is `available` is already saved. With
+    /// `expiring_at`, only those whose record cleanup at that time would drop.
+    pub fn unsaved_sticker_sends(
+        &self,
+        account: &str,
+        expiring_at: Option<i64>,
+    ) -> Result<Vec<String>> {
+        let before = expiring_at.map(|now| crate::retention::cutoff(now, crate::REVIEW_DAYS));
+        self.control(account, |db| {
+            let mut query = db.prepare(
+                "SELECT id FROM media_jobs \
+                 WHERE kind='sticker_send' \
+                   AND state IN ('needs_review','failed','cancelled','expired','unsupported') \
+                   AND length(payload)>0 \
+                   AND json_extract(data_json,'$.serverAcceptance')='accepted' \
+                   AND coalesce(json_extract(data_json,'$.profileWriteback'),'')!='complete' \
+                   AND (?1 IS NULL OR updated_at<=?1) \
+                 ORDER BY created_at,id LIMIT 100",
+            )?;
+            let rows = query.query_map([before], |r| r.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
     pub fn recover_media_jobs(&self, account: &str) -> Result<usize> {
         self.control(account, |db| {
             let tx = db.transaction()?;
@@ -535,6 +561,7 @@ mod tests {
                 },
             )
             .unwrap());
+        assert!(store.unsaved_sticker_sends("a", None).unwrap().is_empty());
         let retried = store.retry_media_job("a", "j1").unwrap();
         assert_eq!(retried.state, "queued");
         assert!(retried.data["result"].get("profileProjection").is_none());
