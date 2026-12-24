@@ -499,16 +499,21 @@ fn stop_rewrite(
         cursor: value.to_vec(),
         rewrite: true,
     };
-    for (key, plain) in [
-        (format!("{stream}received-cursor"), value.to_vec()),
-        (
-            format!("{stream}cursor-publication"),
-            serde_json::to_vec(&journal).unwrap(),
-        ),
-    ] {
-        let sealed = core.vault.seal("one", &key, &plain).unwrap();
+    let put = |key: String, plain: &[u8]| {
+        let sealed = core.vault.seal("one", &key, plain).unwrap();
         core.store.put_runtime("one", &key, &sealed).unwrap();
+        sealed
+    };
+    let received = put(format!("{stream}received-cursor"), value);
+    let mut plain = serde_json::to_value(&journal).unwrap();
+    if position == wechat_profile::AccountPosition::Messages {
+        plain["received"] = json!(received);
+        // The fields are those of a real message journal.
+        let real: CursorPublication = serde_json::from_value(plain.clone()).unwrap();
+        assert_eq!(plain, serde_json::to_value(&real).unwrap());
     }
+    let plain = serde_json::to_vec(&plain).unwrap();
+    put(format!("{stream}cursor-publication"), &plain);
     let staged = journal.save(position).stage(true).unwrap();
     let options = core.write_options("one", "synthetic").unwrap();
     let mut left = 2;
@@ -532,6 +537,89 @@ fn recovery_without_a_connection_finishes_a_stopped_save_of_the_wecom_position()
     assert_eq!(std::fs::read(path.with_extension("crc")).unwrap(), metadata);
     let left = core.store.runtime("one", "openim-cursor-publication");
     assert!(left.unwrap().is_none());
+}
+
+/// A location (type 48) that can't be applied: its position isn't a number.
+const UNREADABLE: &[u8] = b"<msg><location x='NaN' y='1'/></msg>";
+
+/// Receive one message, with sync position 3, that is still to be applied.
+fn stage_message(core: &Core, kind: u32, body: &[u8]) {
+    use super::super::sync_projection::encrypted_roundtrip::add;
+    let batch = wechat_protocol::wire::SyncBatch {
+        code: 0,
+        flags: 0,
+        cursor: small_position(3),
+        continuation: false,
+        commands: vec![add(kind, "peer", "synthetic_self", body, 47, 105)],
+    };
+    let plain = serde_json::to_vec(&batch).unwrap();
+    let payload = core.vault.seal("one", "apply:staged", &plain).unwrap();
+    let cursor = core.vault.seal("one", "received-cursor", &batch.cursor);
+    core.store
+        .stage_sync("one", "staged", &payload, &cursor.unwrap())
+        .unwrap();
+}
+
+#[test]
+fn a_finished_rewrite_makes_way_for_a_newer_position() {
+    let (_directory, core) = connected();
+    receive_small(&core, 1);
+    core.publish_profile_checkpoint("one").unwrap();
+    let messages = wechat_profile::AccountPosition::Messages;
+    stop_rewrite(&core, messages, "", &small_position(2));
+    stage_message(&core, 1, b"synthetic");
+    let recovered = core.recover_projection("one").unwrap();
+    assert_eq!(recovered["projectedCommands"], 1, "{recovered}");
+    assert_eq!(recovered["finishedRewrites"], json!([messages.store()]));
+    assert_eq!(recovered["failedPositionSaves"], json!([]));
+    assert_eq!(saved(&core), small_position(3));
+    assert!(!core.store.pending_cursor_projection("one").unwrap());
+}
+
+#[test]
+fn a_position_file_that_fails_holds_back_neither_the_other_nor_pending_updates() {
+    use wechat_profile::AccountPosition;
+    for signed_in in [true, false] {
+        let (_directory, core) = connected();
+        receive_small(&core, 1);
+        core.publish_profile_checkpoint("one").unwrap();
+        let (messages, contacts) = (AccountPosition::Messages, AccountPosition::Contacts);
+        let (damaged, _) = stop_rewrite(&core, messages, "", &small_position(2));
+        let (path, metadata) = stop_rewrite(&core, contacts, "contact-", &contact_position(2));
+        std::fs::remove_file(damaged.with_extension("crc")).unwrap();
+        stage_message(&core, 1, b"synthetic");
+        if !signed_in {
+            core.logout_local("one").unwrap();
+        }
+        let recovered = core.recover_projection("one").unwrap();
+        assert_eq!(recovered["projectedCommands"], u32::from(signed_in));
+        assert_eq!(recovered["pendingBatches"], u32::from(!signed_in));
+        assert_eq!(recovered["signedOut"] == true, !signed_in);
+        assert_eq!(recovered["finishedRewrites"], json!([contacts.store()]));
+        let failed = recovered["failedPositionSaves"].as_array().unwrap();
+        assert_eq!(failed.len(), 1, "{recovered}");
+        assert_eq!(failed[0]["file"], messages.store());
+        assert!(!failed[0]["error"].as_str().unwrap().is_empty());
+        let current = std::fs::read(path.with_extension("crc")).unwrap();
+        assert_eq!(current, metadata);
+    }
+}
+
+#[test]
+fn recovery_while_signed_out_leaves_held_batches_as_they_are() {
+    let (_directory, core) = connected();
+    receive_small(&core, 1);
+    core.publish_profile_checkpoint("one").unwrap();
+    stage_message(&core, 48, UNREADABLE);
+    core.recover_projection("one").unwrap();
+    assert_eq!(core.store.blocked_sync_count("one").unwrap(), 1);
+    let contacts = wechat_profile::AccountPosition::Contacts;
+    stop_rewrite(&core, contacts, "contact-", &contact_position(2));
+    core.logout_local("one").unwrap();
+    let recovered = core.recover_projection("one").unwrap();
+    assert_eq!(recovered["signedOut"], true);
+    assert_eq!(recovered["pendingBatches"], 1);
+    assert_eq!(core.store.blocked_sync_count("one").unwrap(), 1);
 }
 
 #[test]
@@ -567,27 +655,12 @@ fn a_rewrite_that_sign_out_stopped_is_finished_without_signing_in() {
 
 #[test]
 fn a_stopped_rewrite_is_finished_while_a_later_batch_is_held() {
-    use super::super::sync_projection::encrypted_roundtrip::add;
     let (_directory, core) = connected();
     receive_small(&core, 1);
     core.publish_profile_checkpoint("one").unwrap();
     let messages = wechat_profile::AccountPosition::Messages;
     let (path, metadata) = stop_rewrite(&core, messages, "", &small_position(2));
-    // A command that can't be applied: the location isn't a number.
-    let location = b"<msg><location x='NaN' y='1'/></msg>";
-    let batch = wechat_protocol::wire::SyncBatch {
-        code: 0,
-        flags: 0,
-        cursor: small_position(3),
-        continuation: false,
-        commands: vec![add(48, "peer", "synthetic_self", location, 47, 105)],
-    };
-    let plain = serde_json::to_vec(&batch).unwrap();
-    let payload = core.vault.seal("one", "apply:held", &plain).unwrap();
-    let cursor = core.vault.seal("one", "received-cursor", &batch.cursor);
-    core.store
-        .stage_sync("one", "held", &payload, &cursor.unwrap())
-        .unwrap();
+    stage_message(&core, 48, UNREADABLE);
     let recovered = core.recover_projection("one").unwrap();
     assert_eq!(recovered["pendingBatches"], 1, "{recovered}");
     let current = std::fs::read(path.with_extension("crc")).unwrap();

@@ -118,60 +118,91 @@ impl Core {
     /// connection. For a signed-out account that is only a rewrite of a
     /// position store that stopped halfway.
     pub fn recover_projection(&self, account: &str) -> Result<Value> {
-        let finished = self.finish_stopped_rewrites(account)?;
-        let guard = contact_sync::ContactCheckpointGuard::Offline;
-        match self.finish_projection_recovery(account, guard, None) {
-            Err(error) if finished && codes::AUTH_REQUIRED.is(&error) => Ok(json!({
-                "projectedCommands": 0,
-                "projectedSends": 0,
-                "pendingCommands": 0,
-                "pendingBatches": self.store.pending_sync_count(account)?,
-                "heldBatches": [],
-            })),
-            recovered => recovered,
-        }
+        let (finished, failed) = self.finish_stopped_rewrites(account);
+        let mut recovered = match self.account_state(account) {
+            Ok(_) => {
+                let guard = contact_sync::ContactCheckpointGuard::Offline;
+                self.finish_projection_recovery(account, guard, None)?
+            }
+            Err(error) if codes::AUTH_REQUIRED.is(&error) && finished.len() + failed.len() > 0 => {
+                json!({
+                    "signedOut": true,
+                    "projectedCommands": 0,
+                    "projectedSends": 0,
+                    "pendingCommands": 0,
+                    "pendingBatches": self.store.pending_sync_count(account)?,
+                    "heldBatches": [],
+                })
+            }
+            Err(error) => return Err(error),
+        };
+        recovered["finishedRewrites"] = json!(finished);
+        recovered["failedPositionSaves"] = json!(failed);
+        Ok(recovered)
     }
 
     /// Finish the files of each rewrite that stopped between its data file and
-    /// its final metadata. Everything before a journaled position was applied
-    /// when the save started, so this needs neither a session nor an empty
-    /// queue. The journal stays for the next regular save, which retires it.
-    fn finish_stopped_rewrites(&self, account: &str) -> Result<bool> {
-        let mut finished = false;
+    /// its final metadata. Returns the stores that were finished, and those
+    /// that couldn't be: a store that fails doesn't hold back the others.
+    fn finish_stopped_rewrites(&self, account: &str) -> (Vec<&'static str>, Vec<Value>) {
+        let (mut finished, mut failed) = (Vec::new(), Vec::new());
         for (purpose, position) in [
             ("cursor-publication", AccountPosition::Messages),
             ("contact-cursor-publication", AccountPosition::Contacts),
             ("openim-cursor-publication", AccountPosition::WeCom),
         ] {
-            let Some(sealed) = self.store.runtime(account, purpose)? else {
-                continue;
-            };
-            let identity = self.profile_identity(account)?;
-            let (location, _) = self.profile_location_keys(account)?;
-            let path = match position {
-                AccountPosition::Messages => wechat_profile::account_sync_store_path,
-                _ => wechat_profile::account_contact_sync_store_path,
-            }(&location, &identity)?;
-            let read = |path: &std::path::Path, max| {
-                checkpoint::read_cursor_file(path, location.root(), max)
-            };
-            let data = read(&path, 4 * 1024 * 1024)?;
-            let metadata = read(&path.with_extension("crc"), 4096)?;
-            if !wechat_profile::mmkv_rewrite_unfinished(&data, &metadata) {
-                continue;
+            let file = position.store();
+            match self.finish_stopped_rewrite(account, purpose, position) {
+                Ok(false) => {}
+                Ok(true) => finished.push(file),
+                Err(error) => {
+                    self.log_failure(account, UNSAVED, &error);
+                    failed.push(json!({"file": file, "error": format!("{error:#}")}));
+                }
             }
-            // The message journal has the same fields and one more.
-            let journal: contact_sync::Publication =
-                serde_json::from_slice(&self.vault.open_record(account, purpose, &sealed)?)?;
-            if journal.username != identity.username {
-                bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
-            }
-            let staged = journal.save(position).stage(journal.rewrite)?;
-            let options = self.write_options(account, purpose)?;
-            wechat_profile::publish_mmkv_append(&path, &staged, &options)?;
-            finished = true;
         }
-        Ok(finished)
+        (finished, failed)
+    }
+
+    /// Finish one stopped rewrite from its journal, if there is one.
+    /// Everything before a journaled position was applied when the save
+    /// started, so this needs neither a session nor an empty queue. The
+    /// journal stays for the next regular save, which retires it.
+    fn finish_stopped_rewrite(
+        &self,
+        account: &str,
+        purpose: &str,
+        position: AccountPosition,
+    ) -> Result<bool> {
+        let Some(sealed) = self.store.runtime(account, purpose)? else {
+            return Ok(false);
+        };
+        if self.identity_binding(account)?.is_none() {
+            return Ok(false);
+        }
+        let identity = self.profile_identity(account)?;
+        let (location, _) = self.profile_location_keys(account)?;
+        let path = match position {
+            AccountPosition::Messages => wechat_profile::account_sync_store_path,
+            _ => wechat_profile::account_contact_sync_store_path,
+        }(&location, &identity)?;
+        let read =
+            |path: &std::path::Path, max| checkpoint::read_cursor_file(path, location.root(), max);
+        let data = read(&path, 4 * 1024 * 1024)?;
+        let metadata = read(&path.with_extension("crc"), 4096)?;
+        if !wechat_profile::mmkv_rewrite_unfinished(&data, &metadata) {
+            return Ok(false);
+        }
+        // The message journal has the same fields and one more.
+        let journal: contact_sync::Publication =
+            serde_json::from_slice(&self.vault.open_record(account, purpose, &sealed)?)?;
+        if journal.username != identity.username {
+            bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
+        }
+        let staged = journal.save(position).stage(journal.rewrite)?;
+        let options = self.write_options(account, purpose)?;
+        wechat_profile::publish_mmkv_append(&path, &staged, &options)?;
+        Ok(true)
     }
 
     /// Save the received message position to the official profile, as part of a
