@@ -1,7 +1,7 @@
 //! Recommend panel emoji (`mmrecommendpanelemoji` 3793) and keyboard sticker suggestion (`keyboardsug` 4591) codecs.
 
 use crate::protobuf as p;
-use crate::{wire, AccountState, Service, ServiceRejected, MAX_MESSAGE_BYTES};
+use crate::{Service, ServiceRejected, MAX_MESSAGE_BYTES};
 use anyhow::{ensure, Result};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
@@ -163,11 +163,9 @@ pub fn decode_recommend_panel_emoji_response(raw: &[u8]) -> Result<RecommendPane
 }
 
 /// Encode `KeyboardSugRequest` (CGI 4591).
-pub fn encode_keyboard_sug_request(account: &AccountState, query: &str) -> Result<Vec<u8>> {
+pub fn encode_keyboard_sug_request(query: &str) -> Result<Vec<u8>> {
     let q = query.trim();
     ensure!(!q.is_empty(), "Query must not be empty");
-    let _ = account;
-    let _ = wire::base_request(&account.device, account.uin, 0)?;
     p::message(&[p::bytes(1, q.as_bytes()), p::uint(3, 1)])
 }
 

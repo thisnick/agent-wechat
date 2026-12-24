@@ -42,11 +42,11 @@ impl NativeClient {
     pub async fn keyboard_sug(&self, query: &str) -> Result<Vec<String>> {
         let q = query.to_owned();
         self.account_single_rpc(
-            move |state| {
+            move |_| {
                 Ok((
                     em::KEYBOARD_SUG_CGI,
                     Cow::Borrowed(em::KEYBOARD_SUG_PATH),
-                    em::encode_keyboard_sug_request(state, &q)?,
+                    em::encode_keyboard_sug_request(&q)?,
                 ))
             },
             |_, raw| em::decode_keyboard_sug_response(&raw),
