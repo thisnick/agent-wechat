@@ -62,20 +62,26 @@ test("recall uses one admission key, keeps exact IDs and double clicks submit on
   assert.deepEqual(calls[0].slice(0, 3), ["a", "opaque", message.serverId]);
   assert.equal(model.snapshot().operation.state, "succeeded");
 });
-test("a message past its recall time says it can't be recalled and is not uncertain", async (t) => {
-  const model = new MessageRecall(
-    {
-      recallMessage: async () => {
-        throw new NativeApiError(409, "recall_window_expired", false);
+test("a message past its recall time says how long the limit is and is not uncertain", async (t) => {
+  for (const [reason, text] of [
+    ["within_2_minutes", /within 2 minutes/],
+    ["within_3_hours", /within 3 hours/],
+    [undefined, /can’t be recalled/],
+  ]) {
+    const model = new MessageRecall(
+      {
+        recallMessage: async () => {
+          throw new NativeApiError(409, "recall_window_expired", false, reason);
+        },
       },
-    },
-    message,
-    storage(),
-  );
-  t.after(() => model.close());
-  await model.recall();
-  assert.equal(model.snapshot().uncertain, false);
-  assert.match(model.snapshot().error, /can’t be recalled/);
+      message,
+      storage(),
+    );
+    t.after(() => model.close());
+    await model.recall();
+    assert.equal(model.snapshot().uncertain, false);
+    assert.match(model.snapshot().error, text);
+  }
 });
 test("lost recall admission reuses its key on deliberate recovery", async (t) => {
   const calls = [],

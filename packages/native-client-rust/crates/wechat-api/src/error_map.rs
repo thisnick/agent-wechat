@@ -68,6 +68,13 @@ impl From<anyhow::Error> for ApiError {
             return Self::article_unavailable(*unavailable);
         }
         let (status, code) = classify(&error);
+        if code == wechat_error::codes::RECALL_WINDOW_EXPIRED.as_str() {
+            return Self {
+                reason: wechat_core::RecallExpired::find(&error)
+                    .map(|expired| expired.limit().as_str()),
+                ..Self::new(status, code)
+            };
+        }
         if code == wechat_error::codes::ARTICLE_UNAVAILABLE.as_str() {
             if let Some(unavailable) = wechat_core::ArticleUnavailable::find(&error) {
                 return Self::article_unavailable(unavailable);
@@ -749,6 +756,17 @@ mod tests {
                 "{code}"
             );
         }
+    }
+
+    #[test]
+    fn a_late_recall_names_its_limit() {
+        use wechat_core::{RecallExpired, RecallLimit};
+        let error = ApiError::from(anyhow::Error::new(RecallExpired::new(
+            RecallLimit::ThreeHours,
+        )));
+        assert_eq!(error.status, StatusCode::CONFLICT);
+        assert_eq!(error.code, "recall_window_expired");
+        assert_eq!(error.reason, Some("within_3_hours"));
     }
 
     #[tokio::test]
