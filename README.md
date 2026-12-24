@@ -10,6 +10,14 @@ Use WeChat as a native desktop app, from the terminal or HTTP API, or through an
 
 [Get started](#get-started) · [Why Agent WeChat](#why-agent-wechat) · [Features](#whats-supported) · [OpenClaw](#openclaw) · [Documentation](https://thisnick.github.io/agent-wechat/) · [Downloads](https://github.com/thisnick/agent-wechat/releases)
 
+> [!WARNING]
+> **Disclaimer & Risk Notice**
+>
+> - **Not affiliated with Tencent or WeChat:** Agent WeChat is an independent open-source project and is not affiliated with, endorsed by, or authorized by Tencent or WeChat.
+> - **Account & Terms of Service risk:** Connecting to WeChat through an unofficial protocol implementation may violate WeChat's Terms of Service and carries the risk of security challenges, feature restrictions, or permanent account suspension. Use at your own risk and avoid using primary or critical accounts if you cannot accept this risk.
+> - **Intended use & anti-abuse boundary:** This project is provided strictly for personal use, interoperability, and technical learning or research. It must **not** be used for bulk spam, fraud, impersonation, unauthorized data scraping, automated account farming, commercialized unauthorized automation or cloud-control services, or any other gray/black-market or unlawful activities.
+> - **Sole user responsibility:** The authors and contributors assume no liability for any account restriction, data loss, damages, or legal consequences arising from the use, modification, or misuse of this software. Users and downstream integrators are solely responsible for complying with applicable laws and platform rules.
+
 ## See it in action
 
 https://github.com/user-attachments/assets/62a60a63-18c3-40c0-a450-31c80e4d6070
