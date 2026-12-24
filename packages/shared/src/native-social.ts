@@ -229,7 +229,8 @@ export class NativeSocialMethods extends NativeImageMethods {
    * that language is returned without asking WeChat. `provider` says who made it: accept values you
    * don't know. A text already in that language fails with `translation_not_needed`, a voice note
    * without a transcript with `voice_transcript_required`, a message without text to translate with
-   * `translation_text_required`, and one WeChat didn't translate with `translation_failed`.
+   * `translation_text_required`, one over 16 KiB with `translation_text_too_long`, and one WeChat
+   * didn't translate with `translation_failed`.
    */
   async translateMessage(accountId: string, messageId: string, to: string, signal?: AbortSignal): Promise<MessageTranslation> {
     // The daemon may ask WeChat twice, so this can outlast an ordinary request.

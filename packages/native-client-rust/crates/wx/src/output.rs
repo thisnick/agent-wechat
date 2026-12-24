@@ -255,10 +255,7 @@ fn message_row(message: &Value) -> [String; 4] {
         None => body,
     };
     let body = match message["translation"]["text"].as_str() {
-        Some(text) if !text.is_empty() => {
-            let provider = provider_name(&message["translation"]["provider"]);
-            format!("{body} [translated by {provider}] {text}")
-        }
+        Some(text) if !text.is_empty() => translated_cell(&body, text),
         _ => body,
     };
     let id = message["id"]
@@ -274,10 +271,30 @@ fn message_row(message: &Value) -> [String; 4] {
     };
     [
         shortened(sender, 18),
-        shortened(&body.split_whitespace().collect::<Vec<_>>().join(" "), 42),
+        shortened(&words(&body), MESSAGE_WIDTH),
         one_line(timestamp.as_deref().unwrap_or("—")),
         id,
     ]
+}
+
+/// Columns of a message row's text.
+const MESSAGE_WIDTH: usize = 42;
+
+/// `text` on one line, with single spaces.
+fn words(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A message's text and its translation. Each gets half the column, and what
+/// the other leaves free. Who translated it is left to `--json`.
+fn translated_cell(body: &str, translation: &str) -> String {
+    const ARROW: &str = " → ";
+    let (body, translation) = (words(body), words(translation));
+    let width = MESSAGE_WIDTH - ARROW.width();
+    let for_body = (width - width / 2).max(width.saturating_sub(translation.width()));
+    let body = shortened(&body, for_body);
+    let rest = shortened(&translation, width - body.width());
+    format!("{body}{ARROW}{rest}")
 }
 
 /// The name of the service that made a transcript or translation, for people to read.
@@ -725,12 +742,26 @@ mod tests {
     }
 
     #[test]
-    fn a_translation_prints_after_the_text_with_its_provider() {
-        let mut message = serde_json::json!({"type":1,"body":"Hi",
-            "translation":{"provider":"wechat","text":"你好","to":"zh_CN"}});
-        assert_eq!(message_row(&message)[1], "Hi [translated by WeChat] 你好");
-        message["translation"]["provider"] = "other".into();
-        assert_eq!(message_row(&message)[1], "Hi [translated by other] 你好");
+    fn a_translation_prints_after_the_text_and_both_stay_visible() {
+        let cell = |body: &str, text: &str| {
+            message_row(&serde_json::json!({"type":1,"body":body,
+                "translation":{"provider":"wechat","text":text,"to":"zh_CN"}}))[1]
+                .clone()
+        };
+        assert_eq!(cell("Hi", "你好"), "Hi → 你好");
+        let long = "Could you send me the minutes of yesterday's meeting?";
+        assert_eq!(
+            cell(long, "能把昨天的会议记录发给我吗？"),
+            "Could you send me t… → 能把昨天的会议记录…"
+        );
+        assert_eq!(
+            cell(long, "会议"),
+            "Could you send me the minutes of y… → 会议"
+        );
+        assert_eq!(
+            cell("会议", long),
+            "会议 → Could you send me the minutes of y…"
+        );
     }
 
     #[test]
