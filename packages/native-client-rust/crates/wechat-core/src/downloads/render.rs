@@ -61,7 +61,10 @@ pub(crate) fn render_text_message(view: &NormalizedMessageView) -> String {
         if let Some(addr) = loc.address.as_deref().filter(|a| !a.trim().is_empty()) {
             lines.push(format!("Address: {}", addr.trim()));
         }
-        lines.push(format!("Coordinates: {}, {}", loc.latitude, loc.longitude));
+        lines.push(format!(
+            "Coordinates (WGS-84): {}, {}",
+            loc.latitude, loc.longitude
+        ));
         return lines.join("\n");
     }
     if let Some(MessageSummary::ContactCard {

@@ -254,6 +254,18 @@ fn a_video_item_takes_the_cdn_video_and_its_thumbnail() {
 }
 
 #[test]
+fn a_location_item_keeps_the_numbers_wechat_stored() {
+    let xml = "<msg><location x=\"39.913345\" y=\"116.384047\" poiname=\"Palace\"/></msg>";
+    let mut item = RecordDataItem::default();
+    location_item(&mut item, xml).unwrap();
+    let pin = item.location.expect("locitem");
+    assert_eq!(
+        (pin.lat.as_str(), pin.lng.as_str()),
+        ("39.913345", "116.384047")
+    );
+}
+
+#[test]
 fn a_location_item_keeps_the_pin() {
     let xml = "<msg><location x=\"37.7749\" y=\"-122.4194\" scale=\"15\" label=\"Market St\" \
                poiname=\"Ferry Building\" poiid=\"poi-1\"/></msg>";

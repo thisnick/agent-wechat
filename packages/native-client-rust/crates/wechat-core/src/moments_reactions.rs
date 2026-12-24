@@ -266,12 +266,14 @@ impl Core {
             let reader = core.profile_reader_owned(&a)?;
             let cards = moments_view::cards(&reader, [(id, &post)])?;
             let channels = moments_view::channels_posts(&reader, [(id, &post)])?;
+            let places = moments_view::place_ids(&reader, [(id, &post)])?;
             let files = moments_view::media_files(&reader, [(id, &post)])?;
             let mut moment = moments_view::moment(
                 &post,
                 cards.get(&id),
                 channels.get(&id),
                 files.get(&id),
+                places.get(&id).map(String::as_str),
                 own.as_deref(),
             );
             moment.pinned = moments_view::pinned(&reader, own.as_deref(), &[id])?.contains(&id);

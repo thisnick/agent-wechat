@@ -637,10 +637,12 @@ impl CallService {
             return;
         }
         let authority = entry.note.lease.authority().clone();
+        // Once ACK has succeeded, keep publishing even if readiness briefly
+        // dropped while the ACK reply was in flight; the actor's bounded
+        // UNREADY_GRACE then holds the offer or ends it locally.
         let current = !entry.cancelled
             && entry.note.lease.current()
             && Instant::now() < entry.expires
-            && Self::ready_for(&s, id, &entry.note)
             && self.backend.authority(&authority.account_id).as_ref() == Some(&authority);
         if outcome == IncomingPreparation::Ended {
             let _ = self.terminal_locked(&mut s, &authority, identity);
@@ -740,7 +742,9 @@ impl CallService {
                 peer.control && !peer.events.is_closed() && peer.authority == *authority
             })
         } else {
-            Instant::now() < entry.expires && Self::ready_for(&s, identity.call_id(), &entry.note)
+            // ACK was already submitted while a ready listener existed; a
+            // brief disconnect during the ACK RTT is bounded by UNREADY_GRACE.
+            Instant::now() < entry.expires
         };
         if !admitted {
             return Err(error(CallErrorCode::Stale));

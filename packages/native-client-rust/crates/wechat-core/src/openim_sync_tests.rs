@@ -50,16 +50,22 @@ fn ok() -> Vec<u8> {
 struct WeCom {
     replies: StdMutex<VecDeque<(u16, Vec<u8>)>>,
     sent: StdMutex<Vec<(u16, Vec<u8>)>>,
+    /// Sign this account out while the next request is on its way.
+    sign_out: StdMutex<Option<Arc<Core>>>,
 }
 impl WeCom {
     fn answer(replies: Vec<(u16, Vec<u8>)>) -> Arc<Self> {
         Arc::new(Self {
             replies: StdMutex::new(replies.into()),
             sent: StdMutex::default(),
+            sign_out: StdMutex::default(),
         })
     }
     fn next(&self, cgi: u16, body: Vec<u8>) -> Result<Vec<u8>> {
         self.sent.lock().unwrap().push((cgi, body));
+        if let Some(core) = self.sign_out.lock().unwrap().take() {
+            core.logout_local("one")?;
+        }
         let (expected, reply) = self
             .replies
             .lock()
@@ -677,4 +683,30 @@ async fn a_contact_sync_stops_when_the_profile_belongs_to_another_account() {
     assert!(saved(anyhow::anyhow!(mismatch)).is_err());
     assert!(saved(wechat_profile::ProfileError::AccountMismatch.into()).is_err());
     assert!(saved(anyhow::anyhow!("synthetic")).is_ok());
+}
+
+#[test]
+fn a_group_lookup_answered_after_a_sign_out_saves_nothing() {
+    for signs_out in [false, true] {
+        // Written by hand: {1: {1: 0}, 2: {1: "g@im.chatroom", 9: 2}}.
+        let reply = unhex("0a02080012110a0d6740696d2e63686174726f6f6d4802");
+        let upstream = WeCom::answer(vec![(407, reply)]);
+        let (_dir, _store, core, _fence) = fixture(upstream.clone());
+        let refresh = SyncCommand {
+            id: 404,
+            payload: p::bytes(1, b"g@im.chatroom"),
+        };
+        core.apply_openim_command("one", &refresh, "openim-g:0", "live")
+            .unwrap();
+        if signs_out {
+            *upstream.sign_out.lock().unwrap() = Some(core.clone());
+        }
+        let ran = core.refresh_contact_remarks("one", true, None);
+        assert_eq!(upstream.sent.lock().unwrap().len(), 1, "it was asked");
+        let saved = core
+            .profile_reader_owned("one")
+            .unwrap()
+            .contact("g@im.chatroom");
+        assert_eq!(saved.is_ok(), !signs_out, "{ran:?}");
+    }
 }

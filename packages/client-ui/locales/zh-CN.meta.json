@@ -1114,8 +1114,6 @@
   "localCacheSettings.clearing": {"source":"9a81378b00d7"},
   "localCacheSettings.mbChatsMessages": {"source":"9014f3ea22cd","machine":"668b3ca349bd"},
   "localCacheSettings.temporaryDataClearedDraftsPending": {"source":"44bc9c060d45"},
-  "locationMessage.coordinateSystemSuppliedWechatUnspecified": {"source":"231521f26494"},
-  "locationMessage.coordinatesShared": {"source":"a2c049cafa50"},
   "locationMessage.copied": {"source":"8d525e5f158b"},
   "locationMessage.copyCoordinates": {"source":"9e53ebffdd82"},
   "locationMessage.couldnTCopy": {"source":"dbb854f7d5b9"},

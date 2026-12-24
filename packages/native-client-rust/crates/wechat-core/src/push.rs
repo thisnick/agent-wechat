@@ -26,12 +26,17 @@ impl Core {
                 .as_deref()
                 == Some(self.ownership_generation.as_bytes()))
     }
-    pub(super) fn push_state(&self, account: &str, fence: &SessionFence) -> Result<AccountState> {
+    /// Refuse once the account was signed out or disconnected after `fence`.
+    fn check_not_signed_out(&self, account: &str, fence: &SessionFence) -> Result<()> {
         if !self.push_allowed(account)?
             || self.store.runtime(account, "logout-epoch")? != fence.logout_epoch
         {
             bail!(codes::PUSH_SESSION_SUPERSEDED);
         }
+        Ok(())
+    }
+    pub(super) fn push_state(&self, account: &str, fence: &SessionFence) -> Result<AccountState> {
+        self.check_not_signed_out(account, fence)?;
         let state = self.account_state(account)?;
         if authorization(&state)? != fence.authorization {
             bail!(codes::PUSH_SESSION_SUPERSEDED);
@@ -166,6 +171,8 @@ impl Core {
             )
             .await;
         self.openim_outcome(account, login)?;
+        // A sign-out during the drains must not be announced as connected.
+        self.check_not_signed_out(account, &fence)?;
         ready.store(true, Ordering::Release);
         // The push request itself returns only when the connection ends.
         self.session_accepted(account, &fence, "push");
