@@ -49,6 +49,7 @@ mod profile_cli;
 mod profile_export;
 mod recall_cli;
 mod red_packet_commands;
+mod reminders_cli;
 mod remote;
 mod renamed_routes;
 mod run_account;
@@ -888,6 +889,9 @@ enum MessageCommand {
     },
     /// Print the Official Account article a message links to, as Markdown. The daemon fetches the page with the account's web session; only mp.weixin.qq.com links are read.
     Article(article_cli::MessageArticleArgs),
+    /// Set, list or remove WeChat reminders about messages. Only this account sees them.
+    #[command(subcommand)]
+    Reminders(reminders_cli::ReminderCommand),
     /// Translate a message with WeChat's own translation, or remove its translation.
     Translate(translate_cli::TranslateArgs),
     /// Turn a voice note into text with WeChat's own transcription.

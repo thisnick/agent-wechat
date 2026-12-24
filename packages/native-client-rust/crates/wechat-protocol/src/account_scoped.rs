@@ -494,6 +494,15 @@ impl AsyncAccountRequest {
             request: &crate::red_packets::RedPacketDetailRequest
         ) -> crate::red_packets::RedPacketDetailReply);
     scoped!(
+        /// Create a reminder for one chat message and return its ID.
+        create_message_reminder(input: &crate::message_reminders::MessageReminderInput) -> String);
+    scoped!(
+        /// Remove one message reminder by its ID.
+        remove_message_reminder(id: &str) -> ());
+    scoped!(
+        /// List the message reminders that haven't fired yet.
+        message_reminders() -> Vec<crate::message_reminders::PendingMessageReminder>);
+    scoped!(
         /// Translate texts to another language.
         translate_texts(items: &[crate::msg_translate::TranslateTextInput], target_lang: &str) -> crate::msg_translate::TranslateReply);
     scoped!(

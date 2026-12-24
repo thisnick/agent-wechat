@@ -520,6 +520,7 @@ async fn messages(
             transcribe_cli::run(r, args, output).await?;
             return Ok(None);
         }
+        MessageCommand::Reminders(command) => reminders_cli::run(r, command).await?,
         MessageCommand::Send(args) => {
             let (value, replayed) = send(r, settings, *args).await?;
             *count_send = !replayed;

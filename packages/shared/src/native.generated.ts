@@ -4707,6 +4707,54 @@ retcode?: number,
  * WeChat's refusal message, in the account's language, when present.
  */
 errorMessage?: string, };
+export type MessageReminder = {
+/**
+ * ID WeChat gave the reminder.
+ */
+id: string,
+/**
+ * ID of the chat the message is in.
+ */
+threadId: string,
+/**
+ * Name of the chat, or null when WeChat didn't send one.
+ */
+threadName: string | null,
+/**
+ * The message's `serverId`.
+ */
+serverId: string,
+/**
+ * The line of text the reminder shows for the message.
+ */
+text: string,
+/**
+ * When it reminds, as an RFC 3339 time.
+ */
+remindAt: string,
+/**
+ * When it was set, as an RFC 3339 time. Null for one that was just added.
+ */
+createdAt: string | null, };
+export type MessageReminderList = {
+/**
+ * Reminders set on this account from any device.
+ */
+items: Array<MessageReminder>, };
+export type MessageReminderRemoval = {
+/**
+ * ID of the reminder that was removed.
+ */
+id: string, };
+export type MessageReminderRequest = {
+/**
+ * ID of the message to be reminded of.
+ */
+messageId: string,
+/**
+ * When to remind, as an RFC 3339 time more than five minutes ahead.
+ */
+remindAt: string, };
 export type MessageTranslationRequest = {
 /**
  * Language to translate to: `zh_CN`, `zh_TW`, `zh_HK`, `en`, `id`, `ms`, `es`, `ko`, `it`,

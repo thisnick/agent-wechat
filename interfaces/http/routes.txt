@@ -161,6 +161,9 @@ request MessageForwardRequest.mode | string, required, values separate|combine |
 request MessageForwardRequest.note | string, nullable | Optional trailing comment message sent after the forwarded message(s).
 request MessageForwardRequest.sourceThreadId | string, nullable | Optional source chat ID guard. When provided, every referenced message must belong to this thread.
 request MessageForwardRequest.title | string, nullable | Optional chat-history title override for `combine` mode. Rejected when `mode` is `separate`.
+request MessageReminderRequest | object, rejects unknown fields | A reminder to set for a message.
+request MessageReminderRequest.messageId | string, required | ID of the message to be reminded of.
+request MessageReminderRequest.remindAt | string, required | When to remind, as an RFC 3339 time more than five minutes ahead.
 request MessageTranslationRequest | object, rejects unknown fields | The language to translate a message to.
 request MessageTranslationRequest.to | string, required | Language to translate to: `zh_CN`, `zh_TW`, `zh_HK`, `en`, `id`, `ms`, `es`, `ko`, `it`, `ja`, `pt`, `ru`, `th`, `vi`, `ar`, `tr`, `de` or `fr`. Any other is refused.
 request MomentCommentBody | object, rejects unknown fields | A comment to post on a Moments post.
@@ -988,6 +991,26 @@ response MessageDownloadPreview.summary.includedItems | integer, required, min 0
 response MessageDownloadPreview.summary.skippedItems | integer, required, min 0, format uint32 | Number of items skipped because they are expired, unsupported, or uncached under `cachedOnly`.
 response MessageDownloadPreview.summary.totalItems | integer, required, min 0, format uint32 | Total selected messages inspected.
 response MessageDownloadPreview.summary.unknownSizeCount | integer, required, min 0, format uint32 | Number of included items whose size is unknown until retrieved.
+response MessageReminder | object | A reminder about a chat message that hasn't fired yet.
+response MessageReminder.createdAt | string, required, nullable | When it was set, as an RFC 3339 time. Null for one that was just added.
+response MessageReminder.id | string, required | ID WeChat gave the reminder.
+response MessageReminder.remindAt | string, required | When it reminds, as an RFC 3339 time.
+response MessageReminder.serverId | string, required | The message's `serverId`.
+response MessageReminder.text | string, required | The line of text the reminder shows for the message.
+response MessageReminder.threadId | string, required | ID of the chat the message is in.
+response MessageReminder.threadName | string, required, nullable | Name of the chat, or null when WeChat didn't send one.
+response MessageReminderList | object | The reminders that haven't fired yet, soonest first.
+response MessageReminderList.items | array of object, required | Reminders set on this account from any device.
+response MessageReminderList.items[] | object | A reminder about a chat message that hasn't fired yet.
+response MessageReminderList.items[].createdAt | string, required, nullable | When it was set, as an RFC 3339 time. Null for one that was just added.
+response MessageReminderList.items[].id | string, required | ID WeChat gave the reminder.
+response MessageReminderList.items[].remindAt | string, required | When it reminds, as an RFC 3339 time.
+response MessageReminderList.items[].serverId | string, required | The message's `serverId`.
+response MessageReminderList.items[].text | string, required | The line of text the reminder shows for the message.
+response MessageReminderList.items[].threadId | string, required | ID of the chat the message is in.
+response MessageReminderList.items[].threadName | string, required, nullable | Name of the chat, or null when WeChat didn't send one.
+response MessageReminderRemoval | object | A removed reminder.
+response MessageReminderRemoval.id | string, required | ID of the reminder that was removed.
 response MessageTranscript | object | The text of a voice note, saved with its message.
 response MessageTranscript.provider | string, required | Who made the transcript: `wechat` for WeChat's own transcription. Accept values you don't know, because others may be added.
 response MessageTranscript.status | string, required, values done|failed | `done` when `text` is what the note says. `failed` when there is no text: no speech was heard, or the last attempt failed. It can be asked for again.
@@ -3257,6 +3280,7 @@ route DELETE /v1/accounts/{a}/groups/{id}/administrators/{username} | scope admi
 route DELETE /v1/accounts/{a}/groups/{id}/announcement | scope admin, response NativeOperation, status 202, sdk response NativeOperation | Clear the announcement of a group. Clearing twice leaves it cleared, so no Idempotency-Key is needed.
 route DELETE /v1/accounts/{a}/groups/{id}/pins/{pin} | scope admin, response GroupPin, sdk response GroupPin | Remove a pin from a joined group for every member, and return the removed pin. A pin that is already gone is `group_pin_not_found`, so no Idempotency-Key is needed.
 route DELETE /v1/accounts/{a}/groups/{room}/members | scope admin, idempotency key required, request NativeGroupMembersRequest, response NativeOperation, status 202, sdk response NativeOperation | Remove members from a group.
+route DELETE /v1/accounts/{a}/message-reminders/{id} | scope admin, response MessageReminderRemoval, sdk response MessageReminderRemoval | Remove one message reminder by its ID.
 route DELETE /v1/accounts/{a}/messages/{id}/translation | scope read, response MessageTranslationRemoval, sdk response MessageTranslationRemoval | Remove the translation saved with a message. Removing none is no error.
 route DELETE /v1/accounts/{a}/moments/{id} | scope send, response MomentDeletion, sdk response MomentDeletion | Delete this account's own post; deleting it again leaves it deleted.
 route DELETE /v1/accounts/{a}/moments/{id}/comments/{comment} | scope send, response Moment, sdk response Moment | Delete one of this account's comments and return the post. Takes no idempotency key: repeating it leaves the same state.
@@ -3306,6 +3330,7 @@ route GET /v1/accounts/{a}/jobs/{id} | deprecated alias, scope varies, response 
 route GET /v1/accounts/{a}/media-jobs/{id} | scope varies, response MediaJob, sdk response MediaJob | Show the state of a media job: a send with an attachment, an attachment download or sticker work. Scope: Needs media or send, then the job kind decides: send, sticker_saved and sticker_pack jobs need send; other jobs need media.
 route GET /v1/accounts/{a}/media/{id} | scope media, response untyped, sdk response MediaAsset | Show one media asset and whether its bytes are available.
 route GET /v1/accounts/{a}/media/{id}/content | scope media, query ContentQuery, response bytes of the asset's media type | Read cached media asset bytes or stream an uncached video (Channels or regular) on demand with Range, If-Range, and If-None-Match support, optional ?download=1 attachment headers, and a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets. Never persists partial bytes; falls back to a complete verified download only if a carrier rejects byte ranges.
+route GET /v1/accounts/{a}/message-reminders | scope read, response MessageReminderList, sdk response MessageReminderList | Ask WeChat for the message reminders that haven't fired yet, set from any device, soonest first. Nothing is stored.
 route GET /v1/accounts/{a}/messages | scope read, query PageQuery, response NativeMessagePage, sdk response NativePage<NativeMessage> | Search the saved messages of every chat in the account.
 route GET /v1/accounts/{a}/messages/{id} | scope read, response NativeMessage, sdk response NativeMessage | Show one saved message.
 route GET /v1/accounts/{a}/messages/{id}/article | scope read, response MessageArticle, sdk response MessageArticle | Read the Official Account article a saved message links to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.
@@ -3395,6 +3420,7 @@ route POST /v1/accounts/{a}/media-jobs/{id}/retry-completed-upload | scope send,
 route POST /v1/accounts/{a}/media-tickets | scope media, request NativeMediaTicketRequest, response NativeMediaTicket, sdk request NativeMediaTicketRequest, sdk response NativeMediaTicket | Issue a short-lived, multi-use stream ticket bound to one media asset or Moments media item on this account for GET/HEAD playback or download without placing persistent bearer tokens in URLs.
 route POST /v1/accounts/{a}/media-writeback/repair | scope media, request NativeMediaWritebackRequest, response untyped, status 202, sdk response NativeOperation | Start repairing saved media records from bytes the daemon already holds. It never resends or downloads.
 route POST /v1/accounts/{a}/media/lookup | scope media, request NativeMediaBatchRequest, response untyped, sdk response NativeMediaBatch | List the media of up to 40 messages in one request, without downloading anything.
+route POST /v1/accounts/{a}/message-reminders | scope admin, request MessageReminderRequest, response MessageReminder, sdk request MessageReminderRequest, sdk response MessageReminder | Set a reminder for a saved message, more than five minutes ahead. Only this account sees it. Each request sets another reminder, so after an unclear error, list the reminders before trying again.
 route POST /v1/accounts/{a}/messages/recall | scope send, idempotency key required, request NativeRecallBatchRequest, response NativeRecallBatch, status 202, sdk request NativeRecallBatchRequest, sdk response NativeRecallBatch | Recall up to 100 messages you sent in one chat. Returns one operation per message; poll each.
 route POST /v1/accounts/{a}/messages/{id}/items/{item}/media-transfers | scope media, request MediaTransferRequest, response MediaJob, status 202, sdk request MediaTransferRequest, sdk response MediaJob | Start downloading one copy of a forwarded chat-history item's image, video or file. Poll the returned job.
 route POST /v1/accounts/{a}/messages/{id}/media-transfers | scope media, request MediaTransferRequest, response untyped, status 202, sdk request MediaTransferRequest, sdk response MediaJob | Start downloading one media file of a message. Poll the returned job.

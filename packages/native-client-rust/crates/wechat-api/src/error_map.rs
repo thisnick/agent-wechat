@@ -56,6 +56,14 @@ impl ApiError {
     }
 }
 
+/// Server errors (5xx) that say so in `retryable`, because a client takes any
+/// other 5xx as safe to send again: a refused change, and one that may have
+/// been made and would then be made twice.
+const NOT_RETRYABLE: [wechat_error::ErrorCode; 2] = [
+    wechat_error::codes::REMINDER_REFUSED,
+    wechat_error::codes::REMINDER_UNCERTAIN,
+];
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let mut body = Map::new();
@@ -65,6 +73,9 @@ impl IntoResponse for ApiError {
         }
         if let Some(upstream_status) = self.upstream_status {
             body.insert("upstreamStatus".into(), json!(upstream_status));
+        }
+        if NOT_RETRYABLE.iter().any(|code| code.as_str() == self.code) {
+            body.insert("retryable".into(), json!(false));
         }
         if let Some(pin) = self.pin {
             body.insert("pin".into(), json!(pin));
@@ -414,6 +425,11 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // detail query, or a message that isn't an eligible ordinary red packet.
     ("red_packet_status_unavailable", StatusCode::BAD_GATEWAY),
     ("red_packet_target_unavailable", StatusCode::CONFLICT),
+    ("invalid_reminder_id", StatusCode::BAD_REQUEST),
+    ("invalid_reminder_time", StatusCode::BAD_REQUEST),
+    ("reminder_message_unsupported", StatusCode::CONFLICT),
+    ("reminder_refused", StatusCode::BAD_GATEWAY),
+    ("reminder_uncertain", StatusCode::BAD_GATEWAY),
     // Message translation: a bad language name, a message without text to
     // translate or with too much, a voice note without a saved transcript, a
     // text that already is in the wanted language, or WeChat didn't translate it.
@@ -927,6 +943,29 @@ mod tests {
         let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
         let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(body, json!({ "error": { "code": "article_unavailable" } }));
+    }
+    #[tokio::test]
+    async fn a_reminder_that_failed_after_sending_says_it_is_not_retryable() {
+        use wechat_error::codes;
+        for (code, retryable) in [
+            (codes::REMINDER_UNCERTAIN, Some(false)),
+            (codes::REMINDER_REFUSED, Some(false)),
+            (codes::ARTICLE_UNAVAILABLE, None),
+        ] {
+            let error = anyhow!("synthetic connection reset").context(code);
+            let response = ApiError::from(error).into_response();
+            assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+            let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let expected = retryable.map(|retryable| json!(retryable));
+            assert_eq!(
+                body["error"].get("retryable"),
+                expected.as_ref(),
+                "{code:?}"
+            );
+        }
     }
 
     #[tokio::test]

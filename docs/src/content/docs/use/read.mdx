@@ -174,6 +174,37 @@ curl -H "Authorization: Bearer $TOKEN" -o demo.wxapkg \
 - **Nothing is saved in the daemon.** Each request asks WeChat again.
 </Aside>
 
+## Set a reminder about a message
+
+WeChat can remind you of a message later. Only you see the reminder.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages reminders add MESSAGE_ID --at 2026-12-24T09:00:00+08:00
+wx messages reminders list
+wx messages reminders remove REMINDER_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"messageId":"MESSAGE_ID","remindAt":"2026-12-24T09:00:00+08:00"}' \
+  "$WX/accounts/$ACCOUNT/message-reminders"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/message-reminders"
+curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/message-reminders/REMINDER_ID"
+```
+
+Listing needs `read` scope; adding and removing need `admin`.
+
+</TabItem>
+</Tabs>
+
+The time must be more than five minutes ahead. WeChat keeps the reminders, so the list also has those you set on your phone, and it shows only those that haven't fired yet. Each `add` sets another reminder: after `reminder_uncertain`, which means WeChat's answer was lost, look at the list before you try again. Messages WeChat offers no reminder for, such as calls, red packets and system notices, answer `reminder_message_unsupported`.
+
 ## Translate a message
 
 WeChat can translate a text message, the reply text of a quote, or a voice note that was [turned into text](/use/media/#turn-a-voice-note-into-text).

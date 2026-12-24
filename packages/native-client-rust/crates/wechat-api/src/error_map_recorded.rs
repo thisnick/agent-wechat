@@ -666,6 +666,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         400,
         "invalid_recipient_reference",
     ),
+    (codes::INVALID_REMINDER_ID, 400, "invalid_reminder_id"),
+    (codes::INVALID_REMINDER_TIME, 400, "invalid_reminder_time"),
     (codes::INVALID_REQUEST, 400, "invalid_request"),
     (codes::INVALID_RUNTIME_QUERY, 400, "invalid_request"),
     (codes::INVALID_SEND_DESTINATION, 400, "invalid_request"),

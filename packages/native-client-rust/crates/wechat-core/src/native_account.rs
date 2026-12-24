@@ -563,6 +563,12 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(query_red_packet_detail(
         request: &wechat_protocol::red_packets::RedPacketDetailRequest
     ) -> wechat_protocol::red_packets::RedPacketDetailReply => query_red_packet_detail);
+    forward!(create_message_reminder(
+        input: &wechat_protocol::message_reminders::MessageReminderInput
+    ) -> String => create_message_reminder);
+    forward!(remove_message_reminder(id: &str) -> () => remove_message_reminder);
+    forward!(message_reminders(
+    ) -> Vec<wechat_protocol::message_reminders::PendingMessageReminder> => message_reminders);
     forward!(translate_texts(
         items: &[wechat_protocol::msg_translate::TranslateTextInput],
         target_lang: &str

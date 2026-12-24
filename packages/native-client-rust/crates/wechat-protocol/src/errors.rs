@@ -77,6 +77,8 @@ pub enum Service {
     UploadAvatar,
     /// Logged-in account's personal QR code (`getqrcode`).
     OwnQrCode,
+    /// Message reminders (`setmsgremind`, `getremind`).
+    MessageReminders,
     /// Message translation and language detection (`gettranstext`, `textlangdetect`).
     Translation,
     /// Voice-to-text transcription (`checkvoicetrans`, `uploadvoicefortrans`, `getvoicetransres`).
@@ -126,6 +128,7 @@ impl Service {
             Self::OwnProfile => "Own profile service",
             Self::UploadAvatar => "Avatar upload service",
             Self::OwnQrCode => "Own QR code",
+            Self::MessageReminders => "Message reminder service",
             Self::Translation => "Translation service",
             Self::VoiceTranscription => "Voice transcription service",
             Self::MiniProgram => "Mini Program service",
@@ -198,6 +201,7 @@ impl ServiceRejected {
                     | Service::OwnProfile
                     | Service::UploadAvatar
                     | Service::OwnQrCode
+                    | Service::MessageReminders
                     | Service::Translation
                     | Service::VoiceTranscription
                     | Service::GroupPins
@@ -322,6 +326,7 @@ mod tests {
             Service::OwnProfile,
             Service::UploadAvatar,
             Service::OwnQrCode,
+            Service::MessageReminders,
             Service::Translation,
             Service::VoiceTranscription,
             Service::GroupPins,

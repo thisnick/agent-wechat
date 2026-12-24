@@ -330,8 +330,8 @@ pub fn daemon_failure_exit(status: u16, code: &str) -> i32 {
         | "not_authenticated"
         | "saved_device_unavailable"
         | "upstream_unavailable" => 5,
-        "favorite_change_uncertain" => 8,
-        "favorite_change_rejected" | "article_blocked" => 9,
+        "favorite_change_uncertain" | "reminder_uncertain" => 8,
+        "favorite_change_rejected" | "reminder_refused" | "article_blocked" => 9,
         _ if (400..500).contains(&status) => 9,
         _ => 3,
     }
@@ -412,6 +412,8 @@ mod tests {
         for (code, exit) in [
             ("favorite_change_uncertain", 8),
             ("favorite_change_rejected", 9),
+            ("reminder_uncertain", 8),
+            ("reminder_refused", 9),
             ("article_blocked", 9),
         ] {
             assert_eq!(daemon_failure_exit(502, code), exit);

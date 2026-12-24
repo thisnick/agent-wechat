@@ -49,6 +49,8 @@ mod held_batches;
 mod incoming_groups;
 #[path = "logout.rs"]
 mod logout;
+#[path = "message_reminders.rs"]
+mod message_reminders;
 #[path = "message_results.rs"]
 pub(crate) mod message_results;
 pub use message_results::{MessageResultProvider, MessageTranscript, TranscriptStatus};
@@ -68,6 +70,9 @@ pub use message_translations::*;
 pub use outgoing_recall::{ExpiredRecall, RecallTarget, RecallsExpired};
 #[path = "transfer_actions.rs"]
 mod transfer_actions;
+pub use message_reminders::{
+    MessageReminder, MessageReminderList, MessageReminderRemoval, MessageReminderRequest,
+};
 #[path = "voice_transcripts.rs"]
 mod voice_transcripts;
 pub use wechat_protocol::GroupMutation;

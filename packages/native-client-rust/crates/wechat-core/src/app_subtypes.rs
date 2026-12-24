@@ -39,7 +39,38 @@ pub const GROUP_ANNOUNCEMENT: i32 = 87;
 pub const FILE_VARIANT: i32 = 130;
 /// The other upload-notice form (49/131). No sample of it has been seen on this platform.
 pub const FILE_UPLOAD_NOTICE_VARIANT: i32 = 131;
+/// A Channels contact card (49/50).
+pub(crate) const CHANNELS_CARD: i32 = crate::contact_cards::CHANNELS_CARD_SUBTYPE;
+/// A Group Note (49/53).
+pub(crate) const GROUP_NOTE: i32 = crate::group_notes::SUBTYPE;
+/// Text with Markdown formatting (49/139).
+pub(crate) const MARKDOWN_TEXT: i32 = 139;
 /// A money transfer (49/2000).
 pub const TRANSFER: i32 = 2000;
 /// A red packet (49/2001).
 pub const RED_PACKET: i32 = 2001;
+
+/// The application messages the official Linux client offers a reminder for. A
+/// transfer ([`TRANSFER`]) is offered one too, but only when it was received.
+pub(crate) const REMINDABLE: [i32; 17] = [
+    TEXT,
+    MUSIC,
+    LINK,
+    FILE,
+    STICKER,
+    CHAT_HISTORY,
+    NOTE,
+    MINI_PROGRAM,
+    MINI_PROGRAM_ALTERNATE,
+    CHANNELS_CARD,
+    CHANNELS_VIDEO,
+    GROUP_NOTE,
+    QUOTE,
+    CHANNELS_LIVE,
+    GROUP_ANNOUNCEMENT,
+    FILE_VARIANT,
+    MARKDOWN_TEXT,
+];
+/// Subtypes the official client also offers a reminder for, but whose kind of
+/// message is not known here, so they have no name.
+pub(crate) const REMINDABLE_UNNAMED: [i32; 7] = [68, 88, 92, 93, 101, 104, 105];
