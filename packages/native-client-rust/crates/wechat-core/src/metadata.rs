@@ -1141,8 +1141,11 @@ impl Core {
                 },
             )?)
         };
+        // Opening a reader copies the profile, so the one for the member list
+        // also reads the saved administrators.
+        let mut roster_reader = None;
         let members = if let Some(ids) = &value.full_member_ids {
-            let reader = open_reader()?;
+            let reader = roster_reader.insert(open_reader()?);
             let mut old = std::collections::BTreeSet::new();
             let mut cursor = None;
             loop {
@@ -1223,7 +1226,9 @@ impl Core {
             username: value.room_id.clone(),
             members,
             complete_roster: value.full_member_ids.is_some(),
-            administrator_ids: crate::group_administrators::to_save(value, open_reader)?,
+            administrator_ids: crate::group_administrators::to_save(value, || {
+                roster_reader.map_or_else(open_reader, Ok)
+            })?,
         };
         wechat_profile::apply_native_roster_patch(location, keys, &patch, options)?;
         if let Some(owner) = &value.owner {
