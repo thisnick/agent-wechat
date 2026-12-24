@@ -250,6 +250,7 @@ impl Core {
                     self.apply_sync_command(account, command, &receipt, "contact_sync")
                 };
                 if let Err(error) = result {
+                    let error = held_batches::unless_signed_out(error)?;
                     blocked_count += 1;
                     if blockers.len() < 50 {
                         blockers.push(held_batches::held_command(command.id, &error));
@@ -576,6 +577,24 @@ mod tests {
         let mut blocked = events.iter().filter(|e| e.kind == "projection.blocked");
         assert_eq!(blocked.next().unwrap().data["commands"], expected);
         assert!(blocked.next().is_none());
+    }
+    #[test]
+    fn a_batch_met_by_a_sign_out_stays_pending_and_is_saved_after_sign_in() {
+        let (_dir, store, core, _fence) = fixture();
+        core.logout_local("one").unwrap();
+        let error = core
+            .commit_contact_batch("one", batch(1, true, false))
+            .unwrap_err();
+        assert!(codes::AUTH_REQUIRED.is_in(&error), "{error:#}");
+        assert_eq!(muted(&core), Some(false));
+        assert_eq!(store.pending_contact_sync_count("one").unwrap(), 1);
+        let events = store.events("one", 0, 100).unwrap();
+        assert!(events.iter().all(|e| e.kind != "projection.blocked"));
+        // A sign-in clears the marker.
+        store.clear_runtime("one", "logged-out").unwrap();
+        assert!(core.project_contact_pending("one").unwrap().is_empty());
+        assert_eq!(muted(&core), Some(true));
+        assert_eq!(store.pending_contact_sync_count("one").unwrap(), 0);
     }
     #[test]
     fn independent_stream_updates_mute_skips_unknown_and_does_not_replay_stale_fields() {
