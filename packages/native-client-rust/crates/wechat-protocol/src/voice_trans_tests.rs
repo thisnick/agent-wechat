@@ -201,3 +201,21 @@ fn a_reply_that_cannot_be_read_is_an_error_and_not_an_empty_text() {
     negative.extend(b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01");
     assert!(decode_check_voice_trans(&negative).is_err());
 }
+
+#[test]
+fn audio_without_speech_has_an_empty_final_text() {
+    // The parts of WeChat's own replies for a silent note: base response code
+    // -104 with the message it shows, then an empty result.
+    let base = b"\x0a\x5e\x08\x98\xff\xff\xff\xff\xff\xff\xff\xff\x01\x12\x51\x0a\x4f\
+        <e><Content><![CDATA[\xe6\x9c\xaa\xe8\xaf\x86\xe5\x88\xab\xe5\x88\xb0\xe6\x96\x87\
+        \xe5\xad\x97]]></Content><ShowType>10</ShowType></e>";
+    let polled = [base.as_slice(), b"\x12\x02\x08\x00\x1a\x02\x08\x02"].concat();
+    let polled = decode_get_voice_trans_res(&polled).unwrap().result;
+    assert_eq!((polled.text.as_str(), polled.finished), ("", true));
+    let checked = [base.as_slice(), b"\x10\x03"].concat();
+    let checked = decode_check_voice_trans(&checked).unwrap();
+    assert_eq!(checked.result, polled);
+    assert_eq!(checked.upload, None);
+    // An upload has no such answer.
+    assert!(decode_upload_voice_for_trans(base).is_err());
+}
