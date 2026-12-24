@@ -4,6 +4,10 @@ use crate::{ProfileError, Result};
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
+#[path = "mmkv_rewrite.rs"]
+mod rewrite;
+pub use rewrite::*;
+
 pub struct ProfileIdentity {
     pub username: String,
     pub uin: u32,
@@ -303,6 +307,9 @@ pub fn decode_mmkv_records(data: &[u8], metadata: &[u8], key: &[u8]) -> Result<M
 pub struct StagedMmkv {
     data: Zeroizing<Vec<u8>>,
     metadata: Vec<u8>,
+    /// Metadata a rewrite publishes before the data file, readable with both
+    /// the old and the new data. None for an append or a new store.
+    prepared_metadata: Option<Vec<u8>>,
     pub changed_keys: Vec<String>,
     expected_data_sha256: Option<[u8; 32]>,
     expected_meta_sha256: Option<[u8; 32]>,
@@ -313,6 +320,11 @@ impl StagedMmkv {
     }
     pub fn metadata(&self) -> &[u8] {
         &self.metadata
+    }
+    /// Whether this rewrites the store with its live records only, rather
+    /// than appending to it. Publishing it replaces the metadata twice.
+    pub fn is_rewrite(&self) -> bool {
+        self.prepared_metadata.is_some()
     }
 }
 /// Append while preserving IV/sequence/flags and the complete old ciphertext
@@ -390,6 +402,7 @@ pub fn stage_mmkv_values(
     Ok(StagedMmkv {
         data: output,
         metadata: meta,
+        prepared_metadata: None,
         changed_keys: changed,
         expected_data_sha256: Some(mmkv_hash(data)),
         expected_meta_sha256: Some(mmkv_hash(metadata)),
@@ -423,6 +436,7 @@ pub fn create_mmkv_v4(key: &[u8], iv: [u8; 16], capacity: usize) -> Result<Stage
     Ok(StagedMmkv {
         data,
         metadata: meta,
+        prepared_metadata: None,
         changed_keys: vec![],
         expected_data_sha256: None,
         expected_meta_sha256: None,
@@ -478,22 +492,33 @@ fn safe_pair_path(path: &std::path::Path) -> Result<std::path::PathBuf> {
     }
     Ok(target)
 }
-fn replace_mmkv_file(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+/// Replace `path` with `bytes`. `ready` is asked once the new file is on disk,
+/// right before it takes the old one's place.
+fn replace_mmkv_file(
+    path: &std::path::Path,
+    bytes: &[u8],
+    ready: impl FnOnce() -> Result<bool>,
+) -> Result<()> {
     use std::io::Write;
     let parent = path.parent().ok_or(ProfileError::InvalidQuery)?;
     let mut staged = wechat_platform::private_tempfile_in(parent, ".wx-mmkv-")?;
     staged.write_all(bytes)?;
     staged.as_file().sync_all()?;
+    if !ready()? {
+        return Err(ProfileError::SourceChanged);
+    }
     staged
         .persist(path)
         .map_err(|e| ProfileError::Io(e.error))?;
     wechat_platform::sync_dir(parent)?;
     Ok(())
 }
-/// Publish a previously staged append while the caller holds exclusive profile
+/// Publish a previously staged append or rewrite while the caller holds exclusive profile
 /// ownership and its durable intent. Data is replaced first: the old metadata
 /// still validates the unchanged ciphertext prefix. Metadata publication exposes
 /// the new span. Replay accepts the intermediate new-data/old-metadata state.
+/// A rewrite first replaces the metadata with one that names both the old and
+/// the new ciphertext, so each of its steps leaves a readable store too.
 /// This is not atomic with database, credential or sidecar cursor transactions.
 pub fn publish_mmkv_append(
     path: impl AsRef<std::path::Path>,
@@ -502,9 +527,11 @@ pub fn publish_mmkv_append(
 ) -> Result<MmkvPublication> {
     publish_mmkv_append_guarded(path, staged, options, || true)
 }
-/// Recheck an external authorization fence before each independent data/metadata
-/// commit. If the fence closes between commits, the caller retains its sealed
-/// intent and the ordinary append replay rules accept the data-first state.
+/// Recheck an external authorization fence, and that both files are still as the
+/// last step left them, before each independent commit: data then metadata for
+/// an append, and one more metadata commit before those for a rewrite. If the
+/// fence closes between commits, the caller retains its sealed intent, and
+/// publishing the same staged pair again finishes it from any of those states.
 pub fn publish_mmkv_append_guarded(
     path: impl AsRef<std::path::Path>,
     staged: &StagedMmkv,
@@ -541,25 +568,26 @@ pub fn publish_mmkv_append_guarded(
             already_applied: true,
         });
     }
-    if current_meta != old_meta || (current_data != old_data && current_data != new_data) {
-        return Err(ProfileError::SourceChanged);
-    }
-    let replace_data = current_data != new_data;
-    if replace_data {
-        if !allowed() {
-            return Err(ProfileError::SourceChanged);
-        }
-        replace_mmkv_file(&path, staged.data())?;
-    }
-    if mmkv_hash(&std::fs::read(&meta)?) != old_meta
-        || mmkv_hash(&std::fs::read(&path)?) != new_data
+    let prepared = staged.prepared_metadata.as_deref();
+    let ready_meta = prepared.map_or(old_meta, mmkv_hash);
+    if (current_meta != old_meta && current_meta != ready_meta)
+        || (current_data != old_data && current_data != new_data)
     {
         return Err(ProfileError::SourceChanged);
     }
-    if !allowed() {
-        return Err(ProfileError::SourceChanged);
+    let mut ready = |expected_meta: [u8; 32], expected_data: [u8; 32]| -> Result<bool> {
+        Ok(mmkv_hash(&std::fs::read(&meta)?) == expected_meta
+            && mmkv_hash(&std::fs::read(&path)?) == expected_data
+            && allowed())
+    };
+    if let Some(prepared) = prepared.filter(|_| current_meta != ready_meta) {
+        replace_mmkv_file(&meta, prepared, || ready(current_meta, current_data))?;
     }
-    replace_mmkv_file(&meta, staged.metadata())?;
+    let replace_data = current_data != new_data;
+    if replace_data {
+        replace_mmkv_file(&path, staged.data(), || ready(ready_meta, current_data))?;
+    }
+    replace_mmkv_file(&meta, staged.metadata(), || ready(ready_meta, new_data))?;
     Ok(MmkvPublication {
         data_replaced: replace_data,
         metadata_replaced: true,
@@ -602,16 +630,7 @@ pub fn stage_account_contact_sync_key(
     username: &str,
     cursor: &[u8],
 ) -> Result<StagedMmkv> {
-    if cursor.len() > 65536 {
-        return Err(ProfileError::ResourceLimit);
-    }
-    let key = account_mmkv_key(username)?;
-    stage_mmkv_values(
-        data,
-        metadata,
-        &key,
-        &[("sync_11".into(), Some(mmkv_string_value(cursor)?.to_vec()))],
-    )
+    stage_account_position(data, metadata, username, AccountPosition::Contacts, cursor)
 }
 /// Stage the WeCom reliable-sync buffer (`sync_12`, CGI 15031). Linux keeps it
 /// in the same `config/rs_config` store as the contact drain's `sync_11`.
@@ -621,16 +640,7 @@ pub fn stage_account_openim_sync_buffer(
     username: &str,
     buffer: &[u8],
 ) -> Result<StagedMmkv> {
-    if buffer.len() > 65536 {
-        return Err(ProfileError::ResourceLimit);
-    }
-    let key = account_mmkv_key(username)?;
-    stage_mmkv_values(
-        data,
-        metadata,
-        &key,
-        &[("sync_12".into(), Some(mmkv_string_value(buffer)?.to_vec()))],
-    )
+    stage_account_position(data, metadata, username, AccountPosition::WeCom, buffer)
 }
 /// Read the desktop cursor from a caller-confirmed stopped/coherent account.
 /// The binary cursor is independent of saved-login and business-session keys.
@@ -653,11 +663,12 @@ pub fn read_account_sync_key(
         std::path::Path::new("config/login_configv2.crc"),
         4096,
     )?;
-    let key = account_mmkv_key(&identity.username)?;
-    let records = decode_mmkv_records(&data, &metadata, &key)?;
-    Ok(records
-        .string_value("mmkv_key_sync_key")?
-        .unwrap_or_default())
+    read_account_position(
+        &data,
+        &metadata,
+        &identity.username,
+        AccountPosition::Messages,
+    )
 }
 /// Stage the native account store's cursor. A coordinator must first durably apply
 /// every relevant command and journal this sealed generation before publication.
@@ -667,8 +678,7 @@ pub fn stage_account_sync_key(
     username: &str,
     cursor: &[u8],
 ) -> Result<StagedMmkv> {
-    let key = account_mmkv_key(username)?;
-    stage_mmkv_sync_key(data, metadata, &key, cursor)
+    stage_account_position(data, metadata, username, AccountPosition::Messages, cursor)
 }
 
 /// Publish a journaled newly created pair without replacing any existing bytes.

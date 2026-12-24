@@ -133,7 +133,7 @@ impl Profile {
         ] {
             fields.insert(column.into(), SqlValue::Integer(value.to_string()));
         }
-        let source = zstd::stream::encode_all(b"<source/>".as_slice(), 3).unwrap();
+        let source = zstd::bulk::compress(b"<source/>", 3).unwrap();
         fields.insert("source".into(), SqlValue::Blob(STANDARD.encode(source)));
         fields.insert("message_content".into(), SqlValue::Text("Synthetic".into()));
         fields.insert("compress_content".into(), SqlValue::Text("".into()));

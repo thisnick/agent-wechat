@@ -345,6 +345,20 @@ impl Upstream for SimulatorUpstream {
             username: username.into(),
         })
     }
+    fn download_contact_remark_image(
+        &self,
+        state: &mut AccountState,
+        address: &str,
+    ) -> Result<Vec<u8>> {
+        let username = address
+            .strip_prefix(crate::contract::REMARK_IMAGE_ADDRESS)
+            .and_then(|rest| rest.split('?').next())
+            .context("unsupported_simulator_operation")?;
+        self.rpc(&Request::ContactRemarkImage {
+            session: self.session(state)?,
+            username: username.into(),
+        })
+    }
     fn media_transport_route(
         &self,
         state: &mut AccountState,
@@ -590,7 +604,26 @@ impl Upstream for SimulatorUpstream {
             }
         })
     }
-    /// Only the synthetic article pages are served: no request leaves the process.
+    fn mini_program_info(
+        &self,
+        state: &mut AccountState,
+        app_id: &str,
+    ) -> Result<wechat_protocol::miniprogram::MiniProgramInfo> {
+        self.validate_state(state)?;
+        crate::miniprogram_fixture::info(app_id)
+    }
+    fn mini_program_package_link(
+        &self,
+        state: &mut AccountState,
+        app_id: &str,
+        version: u32,
+        md5: &str,
+    ) -> Result<wechat_protocol::miniprogram::MiniProgramPackageLink> {
+        self.validate_state(state)?;
+        crate::miniprogram_fixture::package_link(app_id, version, md5)
+    }
+    /// Only the synthetic article pages and Mini Program package are served: no request
+    /// leaves the process.
     fn public_media_http(&self) -> Option<Arc<dyn wechat_protocol::transport::HttpTransport>> {
         Some(Arc::new(crate::article_fixture::Pages))
     }

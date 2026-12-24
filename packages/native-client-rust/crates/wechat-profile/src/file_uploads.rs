@@ -4,12 +4,12 @@
 //! ID in `overwrite_newmsgid`, and the official client then overwrites the
 //! notice's row with the file instead of adding a second row.
 use crate::{
+    compression::compress,
     projection::{check_known_table, identity, ownership},
     schema::quote_identifier,
     writer::{find_database, open_write},
     *,
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
 use md5::{Digest, Md5};
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -54,15 +54,6 @@ fn is_notice(row: &StoredRow) -> bool {
 fn server_id(value: &str) -> Result<i64> {
     match value.parse::<u64>() {
         Ok(id) if id != 0 && id.to_string() == value => Ok(id as i64),
-        _ => Err(ProfileError::InvalidMetadata),
-    }
-}
-
-fn compressed(bytes: &[u8]) -> Result<Vec<u8>> {
-    match compressed_profile_field(bytes)? {
-        SqlValue::Blob(encoded) => STANDARD
-            .decode(encoded)
-            .map_err(|_| ProfileError::InvalidMetadata),
         _ => Err(ProfileError::InvalidMetadata),
     }
 }
@@ -142,9 +133,8 @@ fn holds_file(
     )?;
     let content = stored
         .as_deref()
-        .map(zstd::stream::decode_all)
-        .transpose()
-        .map_err(|_| ProfileError::InvalidMetadata)?;
+        .map(|frame| crate::compression::decompress(frame).ok_or(ProfileError::InvalidMetadata))
+        .transpose()?;
     Ok(content.as_deref() == Some(input.content.as_bytes()))
 }
 
@@ -278,8 +268,8 @@ pub fn apply_file_upload_completion(
                     notice,
                     file,
                     local_type(i64::from(input.file_subtype)),
-                    compressed(input.content.as_bytes())?,
-                    compressed(input.source.as_bytes())?,
+                    compress(input.content.as_bytes())?,
+                    compress(input.source.as_bytes())?,
                 ],
             )?;
             tx.commit()?;

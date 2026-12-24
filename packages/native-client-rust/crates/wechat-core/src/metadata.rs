@@ -763,9 +763,14 @@ impl Core {
                 self.metadata_contact_lookup(account, std::slice::from_ref(&group_id))?;
                 let mut state = self.account_state(account)?;
                 let profile_revision = self.group_revision(account, &group_id)?;
-                let reply = self
-                    .account_upstream(account)?
-                    .lookup_room_receipt(&mut state, &group_id, version)?;
+                let upstream = self.account_upstream(account)?;
+                let reply = match upstream.lookup_room_receipt(&mut state, &group_id, version) {
+                    Err(error) if auth_rejected(&error) => {
+                        state = upstream.renew_session(&state, &self.computer_name())?;
+                        upstream.lookup_room_receipt(&mut state, &group_id, version)
+                    }
+                    reply => reply,
+                }?;
                 self.save_state(account, &state)?;
                 let complete = reply.value.full_member_ids.is_some();
                 let id = self.stage_metadata_body(
@@ -1130,8 +1135,8 @@ impl Core {
         // values (omitted wire fields clear saved values). A separate,
         // count-checked f6/f7 list establishes the whole roster while
         // preserving saved entries for members omitted from f4.
-        let members = if let Some(ids) = &value.full_member_ids {
-            let reader = wechat_profile::ProfileReader::open(
+        let open_reader = || {
+            Ok::<_, anyhow::Error>(wechat_profile::ProfileReader::open(
                 location.clone(),
                 keys.clone(),
                 wechat_profile::ReadOptions {
@@ -1139,7 +1144,13 @@ impl Core {
                     allow_plaintext: options.allow_plaintext,
                     ..Default::default()
                 },
-            )?;
+            )?)
+        };
+        // Opening a reader copies the profile, so the one for the member list
+        // also reads the saved administrators.
+        let mut roster_reader = None;
+        let members = if let Some(ids) = &value.full_member_ids {
+            let reader = roster_reader.insert(open_reader()?);
             let mut old = std::collections::BTreeSet::new();
             let mut cursor = None;
             loop {
@@ -1220,7 +1231,9 @@ impl Core {
             username: value.room_id.clone(),
             members,
             complete_roster: value.full_member_ids.is_some(),
-            administrator_ids: value.administrator_ids.clone(),
+            administrator_ids: crate::group_administrators::to_save(value, || {
+                roster_reader.map_or_else(open_reader, Ok)
+            })?,
         };
         wechat_profile::apply_native_roster_patch(location, keys, &patch, options)?;
         if let Some(owner) = &value.owner {
