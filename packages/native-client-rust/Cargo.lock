@@ -3653,6 +3653,7 @@ dependencies = [
  "wechat-calls",
  "wechat-error",
  "wechat-media",
+ "wechat-miniprogram",
  "wechat-platform",
  "wechat-profile",
  "wechat-protocol",
@@ -3703,6 +3704,17 @@ dependencies = [
  "tempfile",
  "wechat-platform",
  "zip",
+]
+
+[[package]]
+name = "wechat-miniprogram"
+version = "4.14.0"
+dependencies = [
+ "aes",
+ "anyhow",
+ "cbc",
+ "pbkdf2",
+ "sha1",
 ]
 
 [[package]]
@@ -4121,6 +4133,7 @@ dependencies = [
  "wechat-core",
  "wechat-hub",
  "wechat-media",
+ "wechat-miniprogram",
  "wechat-platform",
  "wechat-profile",
  "wechat-store",

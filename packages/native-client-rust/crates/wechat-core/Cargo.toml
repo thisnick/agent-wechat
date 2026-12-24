@@ -27,6 +27,7 @@ wechat-store = { path = "../wechat-store" }
 wechat-profile = { path = "../wechat-profile" }
 wechat-protocol = { path = "../wechat-protocol", default-features = false, features = ["voice-silk", "pure-rust-crypto"] }
 wechat-media = { path = "../wechat-media" }
+wechat-miniprogram = { path = "../wechat-miniprogram" }
 uuid.workspace = true
 chrono.workspace = true
 pinyin.workspace = true

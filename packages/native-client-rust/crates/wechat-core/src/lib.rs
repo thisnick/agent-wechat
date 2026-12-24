@@ -61,6 +61,11 @@ pub use message_summary::{
     RedPacketScene, RedPacketStatus, SplitBillInvolvement, TransferStatus,
 };
 mod mention_send;
+mod mini_programs;
+pub use mini_programs::{
+    MiniProgram, MiniProgramDomains, MiniProgramPackage, MiniProgramRelease, MiniProgramSubpackage,
+    MINI_PROGRAM_WHOLE_PACKAGE,
+};
 mod moments;
 mod moments_album;
 mod moments_comments;
