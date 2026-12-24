@@ -248,7 +248,9 @@ impl Core {
     ) -> Result<bool> {
         let mut state = self.push_state(account, fence)?;
         self.project_contact_pending(account)?;
-        self.publish_openim_checkpoint(account, contact_sync::ContactCheckpointGuard::Push(fence))?;
+        let guard = contact_sync::ContactCheckpointGuard::Push(fence);
+        let saved = self.publish_openim_checkpoint(account, guard);
+        self.contact_position_saved(account, fence, saved)?;
         let expected = self
             .store
             .runtime(account, "account-state")?
@@ -270,7 +272,9 @@ impl Core {
         };
         let more = reply.has_more();
         self.commit_openim_page(account, reply, raw, &buffer)?;
-        self.publish_openim_checkpoint(account, contact_sync::ContactCheckpointGuard::Push(fence))?;
+        let guard = contact_sync::ContactCheckpointGuard::Push(fence);
+        let saved = self.publish_openim_checkpoint(account, guard);
+        self.contact_position_saved(account, fence, saved)?;
         Ok(more)
     }
 

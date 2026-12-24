@@ -114,6 +114,24 @@ impl Core {
         )?)
     }
 
+    /// The end of a contact or WeCom position save within a contact sync. A
+    /// failed save stays pending for the next sync. It doesn't stop this one,
+    /// which at sign-in would keep push from becoming ready, unless the session
+    /// ended.
+    pub(super) fn contact_position_saved(
+        &self,
+        account: &str,
+        fence: &SessionFence,
+        saved: Result<()>,
+    ) -> Result<()> {
+        if let Err(error) = saved {
+            self.push_state(account, fence)?;
+            self.count_sync(crate::SyncWork::ProfileCheckpointFailed);
+            self.log_failure(account, UNSAVED, &error);
+        }
+        Ok(())
+    }
+
     /// Finish the local profile updates that are still pending, without a
     /// connection. For a signed-out account that is only a rewrite of a
     /// position store that stopped halfway.

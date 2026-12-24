@@ -550,3 +550,58 @@ async fn a_failed_notified_contact_drain_is_recorded_and_the_push_session_goes_o
         .iter()
         .any(|e| e.kind == "contacts.sync"));
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_contact_sync_at_sign_in_goes_on_when_its_position_cannot_be_saved() {
+    let contacts = |value: u64| {
+        let entry = p::message(&[p::uint(1, 11), p::uint(2, value)]).unwrap();
+        p::message(&[ok(), p::uint(2, 0), p::bytes(3, &p::bytes(1, &entry))]).unwrap()
+    };
+    let wecom = |buffer: &[u8]| p::message(&[ok(), p::uint(2, 0), p::bytes(3, buffer)]).unwrap();
+    let upstream = WeCom::answer(vec![
+        (8674, contacts(1)),
+        (15031, wecom(b"b1")),
+        (8674, contacts(2)),
+        (15031, wecom(b"b2")),
+        (8674, contacts(3)),
+    ]);
+    let (_dir, store, core, fence) = fixture(upstream.clone());
+    set_sync_key(&core, &key(&[(1, 5)]));
+    let login = || core.drain_contact_sync("one", &fence, ContactSyncScene::Login, 0);
+    let wecom_login = || {
+        let trigger = OpenImTrigger::Login;
+        core.drain_openim_contact_sync("one", &fence, ContactSyncScene::Login, 0, trigger)
+    };
+    login().await.unwrap();
+    wecom_login().await.unwrap();
+    let first = core.profile_contact_cursor("one").unwrap();
+    assert!(!first.is_empty());
+    // Damage the store both positions are kept in: every save is refused.
+    let (_, _, path) = core.contact_store("one").unwrap();
+    let path = path.with_extension("crc");
+    let healthy = std::fs::read(&path).unwrap();
+    let mut damaged = healthy.clone();
+    damaged[0] ^= 1;
+    std::fs::write(&path, &damaged).unwrap();
+    store.clear_runtime("one", "contact-sync-ready").unwrap();
+    login().await.unwrap();
+    let ready = store.runtime("one", "contact-sync-ready").unwrap();
+    assert!(ready.is_some(), "the contact sync didn't finish");
+    wecom_login().await.unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), damaged);
+    let failed = crate::SyncWork::ProfileCheckpointFailed;
+    assert!(core.sync_counts()[&failed] >= 2);
+    // Nothing is lost: the next sync saves the position it has by then.
+    std::fs::write(&path, &healthy).unwrap();
+    login().await.unwrap();
+    assert_ne!(core.profile_contact_cursor("one").unwrap(), first);
+    assert!(upstream.replies.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_contact_sync_stops_when_its_session_ended_during_a_failed_save() {
+    let (_dir, _store, core, fence) = fixture(WeCom::answer(vec![]));
+    let failed = Err(anyhow::anyhow!("synthetic"));
+    core.logout_local("one").unwrap();
+    assert!(core.contact_position_saved("one", &fence, failed).is_err());
+}

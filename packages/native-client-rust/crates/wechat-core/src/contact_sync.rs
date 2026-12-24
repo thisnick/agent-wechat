@@ -139,7 +139,8 @@ impl Core {
                 };
                 let mut state = core.push_state(&owned, &active)?;
                 core.project_contact_pending(&owned)?;
-                core.publish_contact_checkpoint(&owned, &active)?;
+                let saved = core.publish_contact_checkpoint(&owned, &active);
+                core.contact_position_saved(&owned, &active, saved)?;
                 let expected = core
                     .store
                     .runtime(&owned, "account-state")?
@@ -156,7 +157,8 @@ impl Core {
                 let more = batch.continuation.iter().any(|value| *value != 0);
                 let stalled = more && batch.cursor == cursor;
                 core.commit_contact_batch(&owned, batch)?;
-                core.publish_contact_checkpoint(&owned, &active)?;
+                let saved = core.publish_contact_checkpoint(&owned, &active);
+                core.contact_position_saved(&owned, &active, saved)?;
                 if stalled {
                     bail!(codes::CONTACT_SYNC_CURSOR_DID_NOT_PROGRESS);
                 }
