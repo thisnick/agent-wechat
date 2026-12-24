@@ -316,6 +316,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Capture the base
+        id: capture-base
         if: env.CAPTURE_BASE == 'true'
         # The base's own scenes, in a worktree. CI is unset so that a base from before this
         # workflow doesn't try to upload anywhere; --retries=1 keeps CI's retry.
@@ -331,6 +332,17 @@ jobs:
         env:
           WX_DEV_BINARY: ${{ runner.temp }}/simulator/base/wx-dev
           SCENES_COLLECT_INVARIANTS: "1"
+      - name: Keep the base Playwright report
+        if: ${{ !cancelled() && steps.capture-base.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-scenes-base-report-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/ui-base/packages/client-ui/.scenes/report
+            ${{ runner.temp }}/ui-base/packages/client-ui/.scenes/results
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         with:
           name: ui-shots-${{ matrix.shard }}
