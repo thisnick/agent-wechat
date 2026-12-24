@@ -11,15 +11,15 @@ impl ForwardStepPayload {
     /// receipt of an older version, the planned one stays.
     pub(super) fn sent_at(&self, time: Option<u32>) -> Self {
         let mut step = self.clone();
-        match (&mut step, time) {
-            (
-                Self::Text { created_at, .. }
-                | Self::ContactCard { created_at, .. }
-                | Self::Location { created_at, .. }
-                | Self::AppMsg { created_at, .. },
-                Some(time),
-            ) => *created_at = time,
-            _ => {}
+        if let (
+            Self::Text { created_at, .. }
+            | Self::ContactCard { created_at, .. }
+            | Self::Location { created_at, .. }
+            | Self::AppMsg { created_at, .. },
+            Some(time),
+        ) = (&mut step, time)
+        {
+            *created_at = time;
         }
         step
     }
