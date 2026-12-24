@@ -773,5 +773,8 @@ fn action_input(group: &SnsActionGroup) -> MomentActionGroupInput {
 }
 
 #[cfg(test)]
+#[path = "moments_sync_catch_up_tests.rs"]
+mod catch_up_tests;
+#[cfg(test)]
 #[path = "moments_sync_tests.rs"]
 pub(crate) mod tests;
