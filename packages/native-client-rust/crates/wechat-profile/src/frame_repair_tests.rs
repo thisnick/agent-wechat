@@ -39,8 +39,7 @@ impl Profile {
         }
         let mut messages = profile.open();
         let tx = messages.transaction().unwrap();
-        let mut table = next_table(&tx, "").unwrap();
-        while let Some(name) = table {
+        for name in message_tables(&tx, "", usize::MAX).unwrap() {
             // The first row stays as today's writer saved it.
             for id in 2..=rows {
                 let content = format!("<msg>message {id} in {name}</msg>");
@@ -60,7 +59,6 @@ impl Profile {
                 )
                 .unwrap();
             }
-            table = next_table(&tx, &name).unwrap();
         }
         tx.commit().unwrap();
         profile
@@ -71,7 +69,7 @@ impl Profile {
     }
 
     fn pass(&self, from: Option<&CompressedFieldPosition>) -> CompressedFieldRepair {
-        repair_compressed_fields(&self.location, &self.keys, from, &options()).unwrap()
+        apply_compressed_field_sizes(&self.location, &self.keys, from, &options()).unwrap()
     }
 
     /// Run passes until the end. Returns their total and count.
@@ -82,6 +80,7 @@ impl Profile {
             total.repaired += pass.repaired;
             total.unreadable += pass.unreadable;
             total.unknown_tables += pass.unknown_tables;
+            total.skipped_databases += pass.skipped_databases;
             total.next = pass.next;
             if total.next.is_none() {
                 return (total, passes);
@@ -94,8 +93,7 @@ impl Profile {
     fn rows(&self) -> (Rows, usize) {
         let messages = self.open();
         let (mut found, mut without_size) = (Vec::new(), 0);
-        let mut table = next_table(&messages, "").unwrap();
-        while let Some(name) = table {
+        for name in message_tables(&messages, "", usize::MAX).unwrap() {
             let sql = format!(
                 "SELECT {} FROM {name} ORDER BY local_id",
                 MESSAGE_COLUMNS.join(",")
@@ -116,10 +114,13 @@ impl Profile {
                 }
                 found.push((name.clone(), values));
             }
-            table = next_table(&messages, &name).unwrap();
         }
         (found, without_size)
     }
+}
+
+fn first_table(messages: &Connection) -> String {
+    message_tables(messages, "", 1).unwrap().remove(0)
 }
 
 fn message(peer: &str, server: &str) -> MessageProjection {
@@ -199,7 +200,7 @@ fn an_interrupted_repair_starts_again_and_skips_what_is_done() {
 fn fields_that_cannot_be_read_and_unmarked_ones_stay_as_they_are() {
     let profile = Profile::new(1, 5);
     let messages = profile.open();
-    let table = next_table(&messages, "").unwrap().unwrap();
+    let table = first_table(&messages);
     let mut cut = frame_without_size(&b"synthetic message ".repeat(20));
     cut.pop();
     let plain = frame_without_size(b"not marked as compressed");
@@ -228,7 +229,7 @@ fn fields_that_cannot_be_read_and_unmarked_ones_stay_as_they_are() {
 fn a_field_changed_meanwhile_keeps_its_new_value() {
     let profile = Profile::new(1, 2);
     let mut messages = profile.open();
-    let table = next_table(&messages, "").unwrap().unwrap();
+    let table = first_table(&messages);
     let old = frame_without_size(b"<msgsource/>");
     let repair = |old: Vec<u8>| Repair {
         local_id: 2,
@@ -249,9 +250,61 @@ fn a_field_changed_meanwhile_keeps_its_new_value() {
 fn a_table_with_an_unknown_layout_is_left_alone() {
     let profile = Profile::new(2, 3);
     let messages = profile.open();
-    let table = next_table(&messages, "").unwrap().unwrap();
+    let table = first_table(&messages);
     let extra = format!("ALTER TABLE {table} ADD COLUMN later INTEGER");
     messages.execute_batch(&extra).unwrap();
     let (total, _) = profile.repair();
     assert_eq!((total.repaired, total.unknown_tables), (4, 1));
+}
+
+#[test]
+fn a_pass_reads_a_bounded_number_of_chats() {
+    let profile = Profile::new(1, 1);
+    let messages = profile.open();
+    let layout: String = messages
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE name=?1",
+            [first_table(&messages)],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let first = first_table(&messages);
+    let chats = 2 * ROWS_READ / ROWS_PER_TABLE;
+    let empty: String = (0..chats)
+        .map(|chat| layout.replace(&first, &format!("Msg_{chat:032x}")) + ";")
+        .collect();
+    messages.execute_batch(&empty).unwrap();
+    let (total, passes) = profile.repair();
+    assert_eq!((total.repaired, total.unknown_tables), (0, 0));
+    assert_eq!(passes, 3);
+}
+
+#[test]
+fn every_message_database_is_repaired_and_one_without_a_key_is_skipped() {
+    let mut profile = Profile::new(1, 3);
+    let second = "message/message_1.db";
+    let folder = profile.location.root().join("db_storage/message");
+    profile
+        .open()
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .unwrap();
+    fs::copy(folder.join("message_0.db"), folder.join("message_1.db")).unwrap();
+    fs::copy(folder.join("message_0.db"), folder.join("biz_message_0.db")).unwrap();
+    let databases = &mut profile.keys.databases;
+    let key = databases[DATABASE].clone();
+    databases.insert(second.into(), key);
+    let (total, _) = profile.repair();
+    // Two fields of two rows in each of the two databases that open.
+    assert_eq!((total.repaired, total.skipped_databases), (8, 1));
+}
+
+#[test]
+fn a_table_with_a_trigger_is_left_alone() {
+    let profile = Profile::new(1, 3);
+    let messages = profile.open();
+    let table = first_table(&messages);
+    let trigger = format!("CREATE TRIGGER later AFTER UPDATE ON {table} BEGIN SELECT 1; END");
+    messages.execute_batch(&trigger).unwrap();
+    let (total, _) = profile.repair();
+    assert_eq!((total.repaired, total.unknown_tables), (0, 1));
 }

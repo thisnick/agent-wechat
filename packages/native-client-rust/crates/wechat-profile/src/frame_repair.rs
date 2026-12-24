@@ -5,23 +5,25 @@ use crate::{
     compression::{compress, decompress, lacks_size, COMPRESSIBLE},
     projection::ownership,
     reader::shard,
-    schema::{message_table, quote_identifier},
-    writer::{exact_columns, open_write, MESSAGE_COLUMNS},
+    schema::{message_table, quote_identifier, table_columns},
+    writer::{expected_columns, open_write, MESSAGE_COLUMNS},
     *,
 };
 use rusqlite::{params, types::ValueRef, Connection, TransactionBehavior};
-use std::fs;
+use std::{collections::BTreeSet, fs};
 
-/// What one pass reads and saves at most, so it holds the profile briefly. A
-/// table counts as one row, because opening it costs about as much.
+/// What one pass reads and saves at most, so it holds the profile briefly.
 const ROWS_READ: usize = 5_000;
+/// What a table counts for, beside its rows: checking it and starting to read
+/// it cost about as much.
+const ROWS_PER_TABLE: usize = 20;
 const FIELDS_SAVED: usize = 500;
 const BYTES_SAVED: usize = 8 * 1024 * 1024;
 
 /// Local IDs start at 1.
 const BEFORE_FIRST: i64 = 0;
 
-/// Where the next pass of [`repair_compressed_fields`] continues.
+/// Where the next pass of [`apply_compressed_field_sizes`] continues.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompressedFieldPosition {
     database: String,
@@ -31,7 +33,7 @@ pub struct CompressedFieldPosition {
     local_id: i64,
 }
 
-/// What one pass of [`repair_compressed_fields`] did.
+/// What one pass of [`apply_compressed_field_sizes`] did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CompressedFieldRepair {
     /// Fields saved again with their content size.
@@ -41,6 +43,8 @@ pub struct CompressedFieldRepair {
     pub unreadable: usize,
     /// Message tables left alone, because their layout isn't known.
     pub unknown_tables: usize,
+    /// Databases left out, because their key is missing or doesn't open them.
+    pub skipped_databases: usize,
     /// Where to continue, or `None` when every message table was read.
     pub next: Option<CompressedFieldPosition>,
 }
@@ -62,7 +66,7 @@ struct Repair {
 /// the old content first, and saved only if the row still holds the old value.
 /// Each pass saves in one transaction. Start with `None`; an interrupted repair
 /// can start again and skips what is done.
-pub fn repair_compressed_fields(
+pub fn apply_compressed_field_sizes(
     location: &ProfileLocation,
     keys: &KeyFile,
     from: Option<&CompressedFieldPosition>,
@@ -77,9 +81,17 @@ pub fn repair_compressed_fields(
     let Some(database) = databases.first() else {
         return Ok(pass);
     };
-    let mut messages = open_write(location, database, keys, options.allow_plaintext)?;
     let from = from.filter(|position| position.database == *database);
-    pass.next = repair_database(&mut messages, database, from, &mut pass)?.or_else(|| {
+    let rest = match open_write(location, database, keys, options.allow_plaintext) {
+        Ok(mut messages) => repair_database(&mut messages, database, from, &mut pass)?,
+        // The other databases can still be repaired.
+        Err(ProfileError::KeyUnavailable(_) | ProfileError::KeyMismatch(_)) => {
+            pass.skipped_databases += 1;
+            None
+        }
+        Err(error) => return Err(error),
+    };
+    pass.next = rest.or_else(|| {
         let database = databases.get(1)?.clone();
         Some(CompressedFieldPosition {
             database,
@@ -132,59 +144,68 @@ fn repair_database(
         fields: FIELDS_SAVED,
         bytes: BYTES_SAVED,
     };
-    let mut found = Vec::new();
-    let mut after = from.map_or(BEFORE_FIRST, |position| position.local_id);
-    let mut table = match from {
-        Some(position) if !position.table.is_empty() => Some(position.table.clone()),
-        _ => next_table(messages, "")?,
+    let (mut table, mut after) = match from {
+        Some(position) => (position.table.clone(), position.local_id),
+        None => (String::new(), BEFORE_FIRST),
     };
-    while let Some(name) = table.take() {
+    let with_triggers = tables_with_triggers(messages)?;
+    let mut found = Vec::new();
+    let mut next = None;
+    // One more than the budget allows, to know where the next pass continues.
+    for name in message_tables(messages, &table, ROWS_READ / ROWS_PER_TABLE + 1)? {
+        if name != table {
+            (table, after) = (name, BEFORE_FIRST);
+        }
         if budget.spent() {
-            table = Some(name);
+            next = Some(after);
             break;
         }
-        budget.rows -= 1;
-        let end = match exact_columns(messages, database, &name, MESSAGE_COLUMNS) {
-            Ok(_) => {
-                let mut repairs = Vec::new();
-                let end = read_table(messages, &name, after, &mut budget, &mut repairs, pass)?;
-                found.push((name.clone(), repairs));
-                end
-            }
-            Err(ProfileError::UnsupportedSchema(_)) => {
-                pass.unknown_tables += 1;
-                None
-            }
-            Err(error) => return Err(error),
-        };
-        after = end.unwrap_or(BEFORE_FIRST);
-        table = match end {
-            Some(_) => Some(name),
-            None => next_table(messages, &name)?,
-        };
+        budget.rows = budget.rows.saturating_sub(ROWS_PER_TABLE);
+        if with_triggers.contains(&table)
+            || !expected_columns(&table, &table_columns(messages, &table)?, MESSAGE_COLUMNS)
+        {
+            pass.unknown_tables += 1;
+            continue;
+        }
+        let mut repairs = Vec::new();
+        next = read_table(messages, &table, after, &mut budget, &mut repairs, pass)?;
+        found.push((table.clone(), repairs));
+        if next.is_some() {
+            break;
+        }
     }
     save(messages, &found, pass)?;
-    Ok(table.map(|table| CompressedFieldPosition {
+    Ok(next.map(|local_id| CompressedFieldPosition {
         database: database.into(),
         table,
-        local_id: after,
+        local_id,
     }))
 }
 
-/// The first message table after `table`, by name.
-fn next_table(messages: &Connection, table: &str) -> Result<Option<String>> {
+/// Up to `limit` message tables from `first` on, by name. One query for the
+/// whole pass, because each one reads the entire schema.
+fn message_tables(messages: &Connection, first: &str, limit: usize) -> Result<Vec<String>> {
     let mut statement = messages.prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name>?1 AND name LIKE 'Msg_%' \
+        "SELECT name FROM sqlite_master WHERE type='table' AND name>=?1 AND name LIKE 'Msg_%' \
          ORDER BY name",
     )?;
-    let mut names = statement.query([table])?;
-    while let Some(row) = names.next()? {
+    let mut names = statement.query([first])?;
+    let mut found = Vec::new();
+    while found.len() < limit {
+        let Some(row) = names.next()? else { break };
         let name: String = row.get(0)?;
         if message_table(&name) {
-            return Ok(Some(name));
+            found.push(name);
         }
     }
-    Ok(None)
+    Ok(found)
+}
+
+fn tables_with_triggers(messages: &Connection) -> Result<BTreeSet<String>> {
+    let mut statement =
+        messages.prepare("SELECT tbl_name FROM sqlite_master WHERE type='trigger'")?;
+    let names = statement.query_map([], |row| row.get(0))?;
+    Ok(names.collect::<std::result::Result<_, _>>()?)
 }
 
 /// Collect the repairs of `table`'s rows after `after`. Returns the last row

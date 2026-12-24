@@ -1,5 +1,5 @@
 //! A one-time repair of compressed message fields that older versions saved
-//! without their content size (see `wechat_profile::repair_compressed_fields`).
+//! without their content size (see `wechat_profile::apply_compressed_field_sizes`).
 //!
 //! It runs once per profile in the background, after the account has connected
 //! and caught up. Each pass holds the account's writer lock for a bounded
@@ -7,16 +7,16 @@
 //! A marker then records the profile as done. The position isn't kept: after a
 //! restart or a disconnect the repair starts again and skips what is done.
 use super::*;
-use sha2::{Digest, Sha256};
 use wechat_profile::{CompressedFieldPosition, CompressedFieldRepair};
 
-/// Runtime key set once the profile is done, to a digest of its path. Another
-/// profile attached to the account later is repaired too.
+/// Runtime key set once the profile is done.
 pub(super) const DONE_KEY: &str = "compressed-field-repair:done";
 const PURPOSE: &str = "compressed-field-repair";
 const UNREPAIRED: &str = "older messages not repaired";
-/// Between two passes, for other work that waits for the writer lock.
-const PAUSE: Duration = Duration::from_millis(200);
+/// Between two passes, for other work that waits for the writer lock. A pass
+/// that saved something also changes the profile's generation, so a client that
+/// marks a chat read needs time to read the new version and use it.
+const PAUSE: Duration = Duration::from_millis(500);
 /// After a pass that failed, for example because a database was busy.
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 const MAX_FAILURES: u32 = 5;
@@ -70,8 +70,7 @@ impl Core {
         });
     }
 
-    /// A profile can be attached or replaced while the account is
-    /// disconnected, so look again after the next connection.
+    /// A repair that gave up is tried again after the next connection.
     pub(super) fn recheck_compressed_fields(&self, account: &str) {
         let mut states = self.compressed_field_states();
         if states.get(account) == Some(&RepairState::Settled) {
@@ -95,9 +94,10 @@ impl Core {
                     total.repaired += pass.repaired;
                     total.unreadable += pass.unreadable;
                     total.unknown_tables += pass.unknown_tables;
+                    total.skipped_databases += pass.skipped_databases;
                     position = pass.next;
                     if position.is_none() {
-                        report(&total);
+                        self.finish_compressed_field_repair(account, &total);
                         return true;
                     }
                 }
@@ -145,33 +145,30 @@ impl Core {
         if !connected || self.stopping.load(Ordering::SeqCst) {
             return Ok(Pass::Paused);
         }
-        let (location, keys) = self.profile_location_keys(account)?;
-        let profile = format!(
-            "{:x}",
-            Sha256::digest(location.root().as_os_str().as_encoded_bytes())
-        );
-        if self.store.runtime(account, DONE_KEY)?.as_deref() == Some(profile.as_bytes()) {
+        if self.store.runtime(account, DONE_KEY)?.is_some() {
             return Ok(Pass::AlreadyDone);
         }
+        let (location, keys) = self.profile_location_keys(account)?;
         let options = self.write_options(account, PURPOSE)?;
-        let pass = wechat_profile::repair_compressed_fields(&location, &keys, from, &options)?;
-        if pass.next.is_none() {
-            self.store
-                .put_runtime(account, DONE_KEY, profile.as_bytes())?;
-        }
+        let pass = wechat_profile::apply_compressed_field_sizes(&location, &keys, from, &options)?;
         Ok(Pass::Saved(pass))
     }
-}
 
-fn report(total: &CompressedFieldRepair) {
-    if *total == CompressedFieldRepair::default() {
-        return;
+    /// Report the repair, and mark the profile as done unless a database was
+    /// left out. That one is tried again after the next start.
+    fn finish_compressed_field_repair(&self, account: &str, total: &CompressedFieldRepair) {
+        eprintln!(
+            "[wechat-worker] older messages checked for the official client: {} fields saved \
+             again, {} unreadable, {} chats with an unknown layout, {} databases not opened",
+            total.repaired, total.unreadable, total.unknown_tables, total.skipped_databases
+        );
+        if total.skipped_databases > 0 {
+            return;
+        }
+        if let Err(error) = self.store.put_runtime(account, DONE_KEY, b"1") {
+            self.log_failure(account, UNREPAIRED, &error);
+        }
     }
-    eprintln!(
-        "[wechat-worker] older messages repaired for the official client: {} fields saved again, \
-         {} unreadable, {} chats with an unknown layout",
-        total.repaired, total.unreadable, total.unknown_tables
-    );
 }
 
 #[cfg(test)]

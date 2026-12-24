@@ -71,7 +71,7 @@ fn assert_all_repaired(core: &Core) {
     let mut from = None;
     loop {
         let pass =
-            wechat_profile::repair_compressed_fields(&location, &keys, from.as_ref(), &options)
+            wechat_profile::apply_compressed_field_sizes(&location, &keys, from.as_ref(), &options)
                 .unwrap();
         assert_eq!((pass.repaired, pass.unreadable), (0, 0));
         from = pass.next;
@@ -135,20 +135,15 @@ async fn a_repair_runs_once_per_profile_and_only_while_connected() {
     }
     assert_all_repaired(&core);
 
-    // The same profile is not read again, another one is.
+    // The same profile is not read again.
     core.recheck_compressed_fields("one");
     assert_eq!(state(&core), None);
     let again = core.repair_some_compressed_fields("one", None).unwrap();
     assert!(matches!(again, Pass::AlreadyDone));
-    core.store
-        .put_runtime("one", DONE_KEY, b"another profile")
-        .unwrap();
-    let other = core.repair_some_compressed_fields("one", None).unwrap();
-    assert!(matches!(other, Pass::Saved(_)));
 }
 
 #[tokio::test]
-async fn a_failing_repair_gives_up_and_leaves_the_profile_unmarked() {
+async fn a_profile_with_a_database_that_does_not_open_stays_unmarked() {
     let (_temp, core) = fixture(1);
     let (location, _) = core.profile_location_keys("one").unwrap();
     let database = location.root().join("db_storage/message/message_0.db");
@@ -157,4 +152,27 @@ async fn a_failing_repair_gives_up_and_leaves_the_profile_unmarked() {
     std::fs::write(&database, bytes).unwrap();
     assert!(core.repair_compressed_fields("one", Duration::ZERO).await);
     assert!(!done(&core));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_worker_starts_a_repair_and_looks_again_after_a_disconnect() {
+    let (_temp, core) = fixture(1);
+    let set = |key: &str, value: &[u8]| core.store.put_runtime("one", key, value).unwrap();
+    let state = || core.compressed_field_states().get("one").copied();
+    set("history-caught-up", b"1");
+    core.push_health
+        .lock()
+        .unwrap()
+        .insert("one".into(), Arc::new(AtomicBool::new(true)));
+    let mut schedule = super::super::worker_loop::WorkerSchedule::new(&core, "one");
+    assert!(core.worker_pass("one", &mut schedule, &Instant::now).await);
+    assert!(state().is_some());
+    while state() != Some(RepairState::Settled) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_all_repaired(&core);
+
+    set("desired", b"disconnected");
+    assert!(core.worker_pass("one", &mut schedule, &Instant::now).await);
+    assert_eq!(state(), None);
 }

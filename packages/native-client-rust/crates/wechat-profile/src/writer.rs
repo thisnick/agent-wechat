@@ -164,17 +164,26 @@ pub(crate) fn exact_columns(
         inspect(c, db)?.tables.into_iter().find(|t| t.name == table)
     }
     .ok_or_else(|| ProfileError::UnsupportedSchema(db.into()))?;
-    let names = t
-        .columns
-        .iter()
-        .map(|v| v.name.as_str())
-        .collect::<Vec<_>>();
-    let named_columns =
-        names.len() == expected.len() && names.iter().all(|name| expected.contains(name));
-    if !named_columns || !t.triggers.is_empty() {
+    if !t.triggers.is_empty() || !expected_columns(table, &t.columns, expected) {
         return Err(ProfileError::UnsupportedSchema(db.into()));
     }
-    for col in &t.columns {
+    Ok(t)
+}
+/// Whether `table` has the `expected` columns, declared as the official client
+/// declares them.
+pub(crate) fn expected_columns(
+    table: &str,
+    columns: &[crate::ColumnSchema],
+    expected: &[&str],
+) -> bool {
+    if columns.len() != expected.len()
+        || !columns
+            .iter()
+            .all(|col| expected.contains(&col.name.as_str()))
+    {
+        return false;
+    }
+    for col in columns {
         let ty = if [
             "username",
             "user_name",
@@ -221,10 +230,10 @@ pub(crate) fn exact_columns(
                 .as_deref()
                 != default
         {
-            return Err(ProfileError::UnsupportedSchema(db.into()));
+            return false;
         }
     }
-    Ok(t)
+    true
 }
 fn var(mut n: u64, out: &mut Vec<u8>) {
     while n >= 128 {
