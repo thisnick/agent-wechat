@@ -458,15 +458,6 @@ pub(crate) fn stored_patinfo(content: &str) -> Option<PatInfo> {
     parse_patinfo(crate::quotes::child(app, "patinfo")?)
 }
 
-/// How long the official client offers Recall on the account's own pat.
-pub(crate) const PAT_RECALL_SECONDS: i64 = 120;
-
-/// Whether a pat line is too old to recall at `now` (Unix seconds). Other
-/// messages keep the server's own limit.
-pub(crate) fn recall_window_closed(msg: &wechat_profile::Message, now: i64) -> bool {
-    is_pat(msg) && now.saturating_sub(msg.create_time) > PAT_RECALL_SECONDS
-}
-
 /// Whether a stored message is a pat line.
 pub(crate) fn is_pat(msg: &wechat_profile::Message) -> bool {
     msg.local_type.parse::<u64>().ok() == Some(PAT_LOCAL_TYPE)

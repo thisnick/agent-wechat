@@ -4,8 +4,10 @@
 //! post's photos and videos from the Moments CDN; the Moments sync (CGI 214
 //! `mmsnssync`) and the notices it carries; liking and commenting (CGI 213
 //! `mmsnscomment`), unliking, deleting a comment and deleting this account's
-//! own post (CGI 218 `mmsnsobjectop`); uploading a post's photos and video
-//! and posting (CGI 209 `mmsnspost`).
+//! own post (CGI 218 `mmsnsobjectop`); pinning one of its posts (CGI 11969
+//! `mmsnsstickyontop`) and reading a person's pinned posts (CGI 7678
+//! `mmsnstoplist`); uploading a post's photos and video and posting
+//! (CGI 209 `mmsnspost`).
 //!
 //! Field numbers and request values follow the official Linux 4.1.13.26
 //! client. A post's text, media and share card are in its XML
@@ -14,7 +16,8 @@
 //!
 //! The account methods are on [`NativeClient`](crate::NativeClient):
 //! `moments_timeline`, `moments_user_page`, `moments_object_detail`,
-//! `moments_sync`, `moments_comment`, `moments_post` and `moments_object_op`.
+//! `moments_sync`, `moments_comment`, `moments_post`, `moments_object_op`,
+//! `moments_pin` and `moments_pinned`.
 #[path = "moments_actions.rs"]
 mod actions;
 #[path = "moments_media.rs"]
@@ -23,6 +26,11 @@ mod media;
 mod object;
 #[path = "moments_pages.rs"]
 mod pages;
+#[path = "moments_pins.rs"]
+mod pins;
+#[cfg(test)]
+#[path = "moments_pins_tests.rs"]
+mod pins_tests;
 #[path = "moments_post.rs"]
 mod post;
 #[cfg(test)]
@@ -45,5 +53,6 @@ pub use object::{
     MAX_INTERACTIONS, MAX_OBJECT_DESC_BYTES,
 };
 pub use pages::*;
+pub use pins::*;
 pub use post::*;
 pub use sync::*;

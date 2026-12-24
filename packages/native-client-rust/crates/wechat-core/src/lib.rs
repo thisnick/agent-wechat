@@ -125,7 +125,9 @@ pub use wechat_media::PreparedMomentsCover;
 pub use wechat_media::MAX_PROFILE_IMAGE_INPUT_BYTES;
 pub use wechat_protocol::validate_contact_description;
 mod pats;
+mod recall_window;
 pub use pats::PatSendRequest;
+pub use recall_window::{RecallExpired, RecallLimit};
 mod payments;
 mod peer_classification;
 #[cfg(test)]

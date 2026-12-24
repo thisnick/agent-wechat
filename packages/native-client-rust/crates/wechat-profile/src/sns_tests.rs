@@ -204,7 +204,7 @@ fn a_server_object_is_stored_with_the_official_rules() {
     assert!(stage_moment(&broken, true).is_err());
 }
 
-fn profile() -> (
+pub(super) fn profile() -> (
     tempfile::TempDir,
     crate::ProfileLocation,
     crate::KeyFile,
@@ -222,7 +222,7 @@ fn profile() -> (
     (temp, location, keys, options)
 }
 
-fn reader(location: &crate::ProfileLocation, keys: &crate::KeyFile) -> ProfileReader {
+pub(super) fn reader(location: &crate::ProfileLocation, keys: &crate::KeyFile) -> ProfileReader {
     ProfileReader::open(
         location.clone(),
         keys.clone(),
@@ -234,7 +234,7 @@ fn reader(location: &crate::ProfileLocation, keys: &crate::KeyFile) -> ProfileRe
     .unwrap()
 }
 
-fn post(tid: u64, author: &str) -> StagedMoment {
+pub(super) fn post(tid: u64, author: &str) -> StagedMoment {
     let xml = format!("<TimelineObject><username>{author}</username><contentDesc>post {tid}</contentDesc></TimelineObject>");
     stage_moment(
         &MomentObject {

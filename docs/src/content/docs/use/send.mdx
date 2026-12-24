@@ -289,7 +289,7 @@ The token needs `send` scope.
 </TabItem>
 </Tabs>
 
-WeChat ties a pat to one of the member's messages, as if you clicked that message's avatar. Without `--pat-message` (`referenceMessageId`), their latest message in the chat is used; a member with no saved message there can't be patted. You can recall your own pat for two minutes, like any message.
+WeChat ties a pat to one of the member's messages, as if you clicked that message's avatar. Without `--pat-message` (`referenceMessageId`), their latest message in the chat is used; a member with no saved message there can't be patted. You can recall your own pat for two minutes, like most messages.
 
 ## Forward messages
 
@@ -439,6 +439,10 @@ The token needs `send` scope. The request returns `202` with an operation to pol
 </TabItem>
 </Tabs>
 
+Most messages can be recalled within 2 minutes of sending, and files within 3 hours. Later requests are refused with `recall_window_expired`, and nothing changes on either side. The time is measured with this computer's clock, so keep it accurate.
+
+You can't recall call records, transfers or red packets, or messages to official accounts and built-in chats such as File Transfer.
+
 <Aside title="Good to know">
 - **A lost response doesn't mean a lost send.** Before sending, `wx` saves a receipt with the idempotency key. If the network drops, look the send up with `wx messages sends lookup --idempotency-key KEY` instead of sending again. Over HTTP, use `GET /sends/by-idempotency-key?key=`. See [Sends and recovery](/how-it-works/sends/).
 - **Quoted replies are experimental.** Server acceptance and how the phone shows them haven't been fully verified. Text is limited to 16 KiB, mention names included. Quoting a media message doesn't guarantee it can be downloaded later.
@@ -472,6 +476,8 @@ wx moments post --video clip.mp4 --hidden-from WXID --mention FRIEND_WXID
 wx moments post --link https://example.com/post --title "A good read" --cover cover.jpg
 wx moments post --article ARTICLE_URL --title "Weekly notes" --account-name "Example"
 wx moments post --card channels.json --text "Watch this"
+wx moments pin POST_ID
+wx moments unpin POST_ID
 wx moments delete POST_ID
 ```
 
@@ -492,6 +498,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
   -d '{"content": {"kind": "link", "title": "A good read", "url": "https://example.com/post",
                    "cover": {"url": "https://example.com/cover.jpg"}}}' \
   "$WX/accounts/$ACCOUNT/moments"
+curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"pinned": true}' "$WX/accounts/$ACCOUNT/moments/POST_ID"
 curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments/POST_ID"
 ```
 
@@ -500,7 +508,7 @@ The token needs `send` scope. Posting returns `202` with a `moment_post` job to 
 </TabItem>
 </Tabs>
 
-Visibility is `everyone` (the default), `only_me`, `visible_to` or `hidden_from`, the last two with WeChat IDs and contact label IDs. A post can mention up to 10 people, but not when only you can see it. You can only delete your own posts.
+Visibility is `everyone` (the default), `only_me`, `visible_to` or `hidden_from`, the last two with WeChat IDs and contact label IDs. A post can mention up to 10 people, but not when only you can see it. You can only pin or delete your own posts. A pinned post stays at the top of your album until you unpin it (`{"pinned": false}` over HTTP).
 
 <Aside title="Good to know">
 - **A post is never sent twice.** If its result is lost or an upload's reply never arrives, the job ends as `needs_review`; check your album before posting again. To find a post job after a lost response, read it with `GET /account-operations/{id}`, or send the same request again with the same `Idempotency-Key`; `wx moments post` keeps a receipt and returns the same job when run again with the same `--idempotency-key`. Deleting a post again is harmless.

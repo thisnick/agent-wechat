@@ -4,7 +4,7 @@ use crate::transport::{HttpRequest, HttpResponse, HttpTransport, TransportFuture
 use crate::{AccountState, AuthSnapshot, DeviceProfile};
 use std::sync::Mutex;
 
-fn state() -> AccountState {
+pub(super) fn state() -> AccountState {
     AccountState {
         schema: 1,
         device: DeviceProfile {
@@ -32,7 +32,7 @@ const ID: u64 = 9_305_357_566_071_262_703; // Above 2^63.
 // One `SnsObject` written out field by field from the Linux 4.1.13.26
 // `micromsg.SnsObject` and `micromsg.SnsCommentInfo` tables, with synthetic
 // values. It was produced by hand from those tables, not by this crate.
-const OBJECT: &str = concat!(
+pub(super) const OBJECT: &str = concat!(
     "08ef9bafcdf8acd1918101",     // 1 Id = ID (varint, top bit set)
     "120b777869645f617574686f72", // 2 Username "wxid_author"
     "1a06417574686f72",           // 3 Nickname "Author"
@@ -82,7 +82,7 @@ const OBJECT: &str = concat!(
     "a00301",                           // 52 isTop 1
 );
 
-fn hex(value: &str) -> Vec<u8> {
+pub(super) fn hex(value: &str) -> Vec<u8> {
     hex::decode(value).unwrap()
 }
 

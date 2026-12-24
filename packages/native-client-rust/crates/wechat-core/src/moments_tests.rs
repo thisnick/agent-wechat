@@ -524,7 +524,7 @@ impl crate::upstream::Upstream for MomentsServer {
                 return Ok(MomentsReply::Timeline(page))
             }
             (MomentsRequest::UserPage(_), _, Some(page), _) => {
-                return Ok(MomentsReply::UserPage(page))
+                return Ok(MomentsReply::UserPage(page, Default::default()))
             }
             (MomentsRequest::ObjectDetail(_), _, _, Some(object)) => {
                 return Ok(MomentsReply::ObjectDetail(Some(Box::new(object))))

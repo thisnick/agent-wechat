@@ -283,6 +283,15 @@ pub(crate) fn cards<'a>(
     Ok(reader.moment_cards(&tids)?.into_iter().collect())
 }
 
+/// Which of these stored posts their authors pinned.
+pub(crate) fn pinned(
+    reader: &ProfileReader,
+    own: Option<&str>,
+    posts: &[u64],
+) -> wechat_profile::Result<std::collections::HashSet<u64>> {
+    Ok(reader.pinned_moments(own, posts)?.into_iter().collect())
+}
+
 /// Whether a post's `ContentObject` type is a shared Channels post (28 or 36).
 pub(crate) fn is_channels_content_type(content_type: u32) -> bool {
     matches!(
@@ -464,6 +473,8 @@ pub(crate) fn moment(
         share,
         location,
         liked_by_me: own.is_some_and(|own| extra.likes.iter().any(|l| l.username == own)),
+        // Set by the readers that return a whole post, from the stored row.
+        pinned: false,
         deleted: false,
         likes,
         comments,

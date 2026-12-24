@@ -133,6 +133,14 @@ impl AccountTypingCache {
         }
     }
 
+    /// Whether to ask for tickets at `now` when a contact has none.
+    fn needs_sync(&self, now: Instant) -> bool {
+        !self.synced_once
+            || self
+                .last_sync_at
+                .is_none_or(|at| now.duration_since(at) >= TICKET_MISS_REFRESH_COOLDOWN)
+    }
+
     fn apply_page(&mut self, reply: TypingTicketSyncReply) {
         if reply.reset {
             self.tickets.clear();
@@ -348,10 +356,7 @@ impl Core {
             if let Some(ticket) = cache.tickets.get(thread_id) {
                 (Some(ticket.clone()), false)
             } else {
-                let cooled_down = cache
-                    .last_sync_at
-                    .is_none_or(|at| at.elapsed() >= TICKET_MISS_REFRESH_COOLDOWN);
-                (None, !cache.synced_once || cooled_down)
+                (None, cache.needs_sync(Instant::now()))
             }
         };
         if cached.is_some() || !needs_sync {
@@ -558,6 +563,22 @@ mod tests {
         assert_eq!(cache.synckey, 0);
         assert!(!cache.synced_once);
         assert!(cache.tickets.is_empty());
+    }
+
+    #[test]
+    fn a_contact_without_a_ticket_is_asked_about_again_after_the_cooldown() {
+        let mut cache = AccountTypingCache::default();
+        assert!(cache.needs_sync(Instant::now()));
+        cache.apply_page(TypingTicketSyncReply {
+            continue_flag: 0,
+            synckey: 1,
+            reset: false,
+            items: Vec::new(),
+        });
+        let synced = cache.last_sync_at.unwrap();
+        let almost = TICKET_MISS_REFRESH_COOLDOWN - Duration::from_millis(1);
+        assert!(!cache.needs_sync(synced + almost));
+        assert!(cache.needs_sync(synced + TICKET_MISS_REFRESH_COOLDOWN));
     }
 
     #[tokio::test]
