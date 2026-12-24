@@ -35,14 +35,14 @@ If you delete an attachment's file, fetching that attachment returns `media_not_
 
 ## How `control.sqlite` stays small
 
-`control.sqlite` holds work in progress, not history: queued sends, sync batches waiting to be written to the profile, and receipts that stop a request from running twice. The daemon cleans it up when it starts and then every hour. Cleanup only removes bytes the daemon already owns. It never sends, downloads or changes the profile.
+`control.sqlite` holds work in progress, not history: queued sends, sync batches waiting to be written to the profile, and receipts that stop a request from running twice. The daemon cleans it up when it starts and then every hour. Cleanup only removes bytes the daemon already owns. It never sends, downloads or changes the profile, with one exception: before it drops the record of a sent sticker that WeChat accepted, it tries once more to add that sticker to the chat.
 
 | Record | Kept in full while | Then |
 | --- | --- | --- |
 | Received message batches | waiting, or among the newest 256 | only the batch ID is kept, for 7 days |
 | Blocked message batches | among the newest 256 | only the commands not yet written, plus contact records |
 | Text and media sends | unfinished, or not yet in the profile, plus a day | a short receipt, for 90 days |
-| Sticker jobs (packs, Saved stickers, sends, pack downloads) | unfinished, or not yet in the profile, plus a day | a short receipt; the newest five downloads of each pack keep what adding the pack again needs to reuse the file |
+| Sticker jobs (packs, Saved stickers, sends, pack downloads) | unfinished, plus a day; if WeChat accepted it but it isn't in the profile, up to 7 days | a short receipt; the newest five downloads of each pack keep what adding the pack again needs to reuse the file |
 | Voice note audio | until the profile holds the same audio | read from the profile |
 | Group and contact changes, recalls | unfinished, or not yet in the profile, plus a day | a short receipt, for 365 days |
 | Moments comments | unfinished, plus a day | the record and its key, until 7 days after the comment was made, whatever its state; a comment still queued or sending then is ended first. Then removed: the operation reads as expired and reusing its `Idempotency-Key` posts a new comment |
@@ -54,7 +54,7 @@ If you delete an attachment's file, fetching that attachment returns `media_not_
 | Cached attachments the profile doesn't store (received stickers, link thumbnails, quoted images) | up to 1,000 items, 128 MiB, and 30 days, oldest-accessed first | row and encrypted file removed; listing the message's media shows them as `pending` again |
 | Sticker store previews (pack icons, covers and sticker thumbnails) | a day, or while a download is queued or running | removed; browsing the store again lists new ones |
 
-A request with an unknown outcome (`needs_review`) keeps its full record for 7 days, or until 100 newer ones pile up. After that, sends and media jobs stay `needs_review`, and group and contact changes and recalls become `expired` with the code `review_expired`. Either way it can no longer be repaired automatically. See [Sends and recovery](/how-it-works/sends/#how-long-a-key-works).
+A request with an unknown outcome (`needs_review`) keeps its full record for 7 days, or until 100 newer ones pile up; a sent sticker that WeChat accepted always keeps its record for the 7 days. After that, sends and media jobs stay `needs_review`, and group and contact changes and recalls become `expired` with the code `review_expired`. Either way it can no longer be repaired automatically. See [Sends and recovery](/how-it-works/sends/#how-long-a-key-works).
 
 Freed space goes back to the disk. To see what is using space or shrink a `control.sqlite` file that already grew large, stop the daemon and run:
 

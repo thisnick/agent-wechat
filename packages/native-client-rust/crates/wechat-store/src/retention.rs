@@ -16,7 +16,7 @@
 //! | Moments comments (`moment_comments`) | unfinished; for a day | operation record, client ID and key | 7 days after creation whatever their state, unlike the other jobs (owner decision 2026-12-08); a stuck queued or submitting job is ended first; ID retired, key not, so a reused key starts a new comment |
 //! | Moments posts (`moment_posts`) | unfinished; for a day | operation record, client ID and key | 90 days; key retired |
 //! | Downloads (`media_jobs`, `kind='download'`) | unfinished; for [`IDLE_ASSET_DAYS`] (7 days) when finished, or [`RECEIPT_DAYS`] (30 days) when retryable | - | after 7 days (30 days if retryable), without retiring the key or ID so the attachment can be fetched again |
-//! | Sticker jobs (pack, saved, send, acquisition) | unfinished or retryable; accepted but not yet written to the profile; for a day; a finished acquisition among the newest [`REUSED_ACQUISITIONS`] of its pack | public job record | kept |
+//! | Sticker jobs (pack, saved, send, acquisition) | unfinished or retryable; accepted but not yet written to the profile, for [`REVIEW_DAYS`]; for a day; a finished acquisition among the newest [`REUSED_ACQUISITIONS`] of its pack | public job record | kept |
 //! | Group and contact changes, recalls | unfinished, awaiting a profile write or contact sync; for a day | operation record and key | 365 days; key retired |
 //! | Sync, metadata and media writeback operations | unfinished | - | 7 days after finishing; ID retired |
 //! | Calls | active | session and action IDs | kept: calls are rare and IDs guard against reuse |
@@ -33,7 +33,8 @@
 //! | Sticker catalog previews (`sticker_preview_*`) | until their one-day preparation window ends, while a queued or running download names them, or while they hold bytes | - | removed without retiring the ID: the catalog lists a new ID each day and never an earlier one, so a retired ID would only grow `retired_keys` |
 //!
 //! Uncertain (`needs_review`) records expire after [`REVIEW_DAYS`] or once
-//! more than [`REVIEW_LIMIT`] newer ones exist in the same family. Expiry keeps
+//! more than [`REVIEW_LIMIT`] newer ones exist in the same family; the limit
+//! never ends a sticker send WeChat accepted before its days are up. Expiry keeps
 //! the record and its unknown outcome but drops its sealed request and reply,
 //! so local repair can no longer resolve it and it stops blocking other work.
 //!
@@ -234,7 +235,7 @@ fn at(now: i64, days: i64) -> chrono::DateTime<chrono::Utc> {
         .unwrap_or_default()
 }
 /// RFC 3339 time `days` before `now`, comparable with stored timestamps.
-fn cutoff(now: i64, days: i64) -> String {
+pub(crate) fn cutoff(now: i64, days: i64) -> String {
     at(now, days).to_rfc3339()
 }
 fn day_key(now: i64, days: i64) -> String {
@@ -726,6 +727,9 @@ impl Store {
 #[cfg(test)]
 #[path = "retention_comment_tests.rs"]
 mod comment_tests;
+#[cfg(test)]
+#[path = "retention_sticker_tests.rs"]
+mod sticker_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1638,7 +1642,7 @@ mod tests {
     }
 
     /// A sticker job in a given state, last updated `days` ago.
-    fn sticker_job(
+    pub(super) fn sticker_job(
         store: &Store,
         id: &str,
         kind: &str,
@@ -1665,7 +1669,7 @@ mod tests {
             Ok(())
         });
     }
-    fn has_plan(store: &Store, id: &str) -> bool {
+    pub(super) fn has_plan(store: &Store, id: &str) -> bool {
         !store.media_job("a", id).unwrap().payload.is_empty()
     }
 
@@ -1725,7 +1729,7 @@ mod tests {
             "sticker_acquire",
             acquired("not_applicable"),
             "failed",
-            30,
+            REVIEW_DAYS - 1,
         );
         store
             .put_media_asset(
@@ -1755,7 +1759,7 @@ mod tests {
             "sticker_pack",
             json!({"serverAcceptance":"accepted","profileWriteback":"pending"}),
             "failed",
-            30,
+            REVIEW_DAYS - 1,
         );
         // Never accepted, or finished and written.
         sticker_job(
@@ -1937,49 +1941,6 @@ mod tests {
             .is_retired_key("a", MEDIA_KEY, "sticker:pack-done")
             .unwrap());
         assert!(has_plan(&store, "acquired-6"));
-    }
-
-    #[test]
-    fn an_emptied_acquisition_releases_its_archive() {
-        let (_temp, store) = fixture();
-        let now = unix_seconds();
-        for (id, packs) in [("kept", "first"), ("emptied", "second")] {
-            sticker_job(
-                &store,
-                id,
-                "sticker_acquire",
-                json!({"packId":packs,"preparationId":id,"serverAcceptance":"accepted","profileWriteback":"not_applicable"}),
-                "available",
-                30,
-            );
-            store
-                .put_media_asset(
-                    "a",
-                    &MediaAssetRecord {
-                        id: format!("{id}_archive"),
-                        message_id: None,
-                        variant: "original".into(),
-                        kind: "file".into(),
-                        metadata: json!({"state":"available","jobId":id,"preparationExpiresAt":now - DAY}),
-                        plan: b"sealed".to_vec(),
-                        payload: Some(b"archive".to_vec()),
-                    },
-                )
-                .unwrap();
-        }
-        sql(&store, |db| {
-            db.execute("UPDATE media_jobs SET payload=x'' WHERE id='emptied'", [])?;
-            Ok(())
-        });
-        assert_eq!(
-            store
-                .expire_sticker_preparation_assets("a", now, 10)
-                .unwrap(),
-            1
-        );
-        let state = |id: &str| store.media_asset("a", id).unwrap().metadata["state"].clone();
-        assert_eq!(state("kept_archive"), "available");
-        assert_eq!(state("emptied_archive"), "expired");
     }
 
     #[test]

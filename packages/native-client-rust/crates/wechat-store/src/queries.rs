@@ -84,7 +84,8 @@ pub(crate) const STICKER_PREP_SOURCES_FOR_RELEASE: &str =
             ((state IN ('failed','cancelled','unsupported','expired') \
               OR (state='available' AND (kind='sticker_prepare' OR json_extract(data_json,'$.profileWriteback')='complete'))) \
              AND (coalesce(json_extract(data_json,'$.serverAcceptance'),'')!='accepted' \
-                  OR coalesce(json_extract(data_json,'$.profileWriteback'),'')='complete')) \
+                  OR coalesce(json_extract(data_json,'$.profileWriteback'),'')='complete' \
+                  OR length(payload)=0)) \
             OR (state='needs_review' AND coalesce(error_code,'')='review_expired')\
         )) \
      FROM media_jobs \
