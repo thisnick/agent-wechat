@@ -330,6 +330,7 @@ async fn send(
         thumbnail_url,
         music,
         contact_card,
+        location,
         text,
         group_note_title,
         group_note_format,
@@ -383,6 +384,12 @@ async fn send(
         request.validate()?;
         let body = serde_json::to_value(&request)?;
         let send = request_send_cli::JsonSend::new("music", thread, body, idempotency_key);
+        return send.run(r, settings, detach, wait).await;
+    }
+    if let Some(request) = location.request(&thread, title.clone()) {
+        request.validate()?;
+        let body = serde_json::to_value(&request)?;
+        let send = request_send_cli::JsonSend::new("location", thread, body, idempotency_key);
         return send.run(r, settings, detach, wait).await;
     }
     if as_set || media.items.len() > 1 {

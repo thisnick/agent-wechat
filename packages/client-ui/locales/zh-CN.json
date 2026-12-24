@@ -1459,8 +1459,6 @@
     "temporaryDataClearedDraftsPending": "临时数据已清除，草稿与待发送项已保留。"
   },
   "locationMessage": {
-    "coordinateSystemSuppliedWechatUnspecified": "微信提供的坐标系未指定。",
-    "coordinatesShared": "原始分享坐标",
     "copied": "已复制",
     "copyCoordinates": "复制坐标",
     "couldnTCopy": "无法复制",

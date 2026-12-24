@@ -22,6 +22,65 @@ pub struct StaticLocation {
     pub poi_id: Option<String>,
 }
 
+/// Map scale written into a pin, the zoom level a recipient's map opens at.
+const SENT_SCALE: &str = "16";
+/// Longest name or address sent, the reader's limit.
+const MAX_SENT_TEXT_BYTES: usize = 4096;
+
+/// Build the type-48 message XML of a static pin for
+/// [`crate::forward::location_send_request`]. Coordinates are written with six
+/// decimals, in the coordinate system the caller gives them in. Without an
+/// address the place name is used as the address line too.
+pub fn static_location_xml(
+    latitude: f64,
+    longitude: f64,
+    name: &str,
+    address: Option<&str>,
+) -> anyhow::Result<String> {
+    let name = name.trim();
+    let address = address.map(str::trim).filter(|s| !s.is_empty());
+    let label = address.unwrap_or(name);
+    // The writer drops characters XML can't hold and rounds the coordinates, so check them first.
+    let line = |text: &str| {
+        !text.is_empty()
+            && text.len() <= MAX_SENT_TEXT_BYTES
+            && !text
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
+    };
+    anyhow::ensure!(
+        (-90.0..=90.0).contains(&latitude)
+            && (-180.0..=180.0).contains(&longitude)
+            && line(name)
+            && line(label),
+        "Invalid static location"
+    );
+    let mut writer = crate::xml::XmlWriter::with_capacity(256);
+    let (x, y) = (format!("{latitude:.6}"), format!("{longitude:.6}"));
+    writer.element("msg", &[], |writer| {
+        writer.empty_element(
+            "location",
+            &[
+                ("x", &x),
+                ("y", &y),
+                ("scale", SENT_SCALE),
+                ("label", label),
+                ("poiname", name),
+                ("maptype", "0"),
+            ],
+        );
+    });
+    let xml = writer.into_string();
+    let read = parse_static_location(&xml);
+    anyhow::ensure!(
+        read.is_some_and(|pin| {
+            pin.name.as_deref() == Some(name) && pin.address.as_deref() == Some(label)
+        }),
+        "Invalid static location"
+    );
+    Ok(xml)
+}
+
 /// Read one static pin from a type-48 message body, after any group sender
 /// prefix has been removed. None for live-location messages, ambiguous XML,
 /// invalid coordinates or oversized input.
@@ -91,6 +150,44 @@ pub fn parse_static_location(content: &str) -> Option<StaticLocation> {
 mod tests {
     use super::*;
     const PIN: &str = "<msg><location x=\"12.5\" y=\"-45.25\" scale=\"-2\" label=\"Example &amp; address\" poiname=\"Example park\" maptype=\"supplied-map\" poiid=\"example-poi\"/></msg>";
+
+    #[test]
+    fn builds_the_pin_xml_a_recipient_reads() {
+        // Written by hand from the attribute set of pins phones send, not from our writer.
+        let expected = "<msg><location x=\"37.774900\" y=\"-122.419400\" scale=\"16\" \
+            label=\"1 &lt;Main&gt; St &amp; 2nd\" poiname=\"Caf\u{e9} &quot;A&quot;\" maptype=\"0\"/></msg>";
+        let xml = static_location_xml(
+            37.7749,
+            -122.4194,
+            " Caf\u{e9} \"A\" ",
+            Some("1 <Main> St & 2nd"),
+        )
+        .unwrap();
+        assert_eq!(xml, expected);
+        let unnamed_address = static_location_xml(0.0, 180.0, "Park", Some("  ")).unwrap();
+        let pin = parse_static_location(&unnamed_address).unwrap();
+        assert_eq!(pin.address.as_deref(), Some("Park"));
+        assert_eq!((pin.latitude, pin.longitude), (0.0, 180.0));
+        for (latitude, longitude, name) in [
+            (90.1, 0.0, "Park"),
+            (0.0, -180.1, "Park"),
+            (f64::NAN, 0.0, "Park"),
+            (0.0, f64::INFINITY, "Park"),
+            (90.000_000_4, 0.0, "Park"),
+            (0.0, -180.000_000_4, "Park"),
+            (0.0, 0.0, "  "),
+            (0.0, 0.0, "a\nb"),
+            (0.0, 0.0, "a\u{1}b"),
+        ] {
+            assert!(static_location_xml(latitude, longitude, name, None).is_err());
+        }
+        let long = "a".repeat(4097);
+        assert!(static_location_xml(0.0, 0.0, &long, None).is_err());
+        let dropped = format!("{}\u{1}", "a".repeat(4096));
+        for address in ["1\u{1}Main", "\u{1}", "a\nb", "a\u{ffff}", &long, &dropped] {
+            assert!(static_location_xml(0.0, 0.0, "Park", Some(address)).is_err());
+        }
+    }
 
     #[test]
     fn rejects_ambiguous_xml_and_invalid_coordinates() {
