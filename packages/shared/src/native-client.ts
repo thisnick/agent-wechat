@@ -441,18 +441,20 @@ export class NativeWeChatClient extends NativeProfileMethods {
       signal,
     );
   }
-  /** Save privacy, the remark, the labels, a star or a block against the inspected version. It sets values, so after an uncertain result, send it again. */
+  /** Save privacy, the remark, the private description, the labels, a star or a block against the inspected version. It sets values, so after an uncertain result, send it again. */
   updateContact(accountId: string, username: string, input: NativeContactUpdate, signal?: AbortSignal): Promise<NativeOperation> {
     const action =
       input.labelIds !== undefined
         ? "set_labels"
         : input.remark !== undefined
           ? "update_remark"
-          : input.starred !== undefined
-            ? "star"
-            : input.blocked !== undefined
-              ? "block"
-              : "update_privacy";
+          : input.description !== undefined
+            ? "update_description"
+            : input.starred !== undefined
+              ? "star"
+              : input.blocked !== undefined
+                ? "block"
+                : "update_privacy";
     return this.contactMutation(accountId, `contacts/${id(username)}`, "PATCH", input, null, action, signal);
   }
   /** Delete this account's local request history; no server rejection or cancellation. Repeating it is harmless. */

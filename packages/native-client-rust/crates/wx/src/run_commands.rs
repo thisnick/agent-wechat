@@ -80,16 +80,21 @@ async fn contacts(
             marks,
             privacy,
             remark,
+            notes,
             labels,
             options,
         } => {
             let change = contact_requests_cli::ContactChange {
                 privacy,
                 remark,
+                notes,
                 labels,
                 marks,
             };
             contact_requests_cli::set_contact(r, id, change, options).await
+        }
+        ContactCommand::RemarkImage { id, output } => {
+            contact_requests_cli::download_remark_image(r, &id, output).await
         }
         ContactCommand::Remove { id, options } => {
             client_actions::setting(
@@ -651,6 +656,7 @@ pub(crate) async fn dispatch(
         }
         Command::Stickers { command } => stickers_cli::run(r, command).await?,
         Command::Me { command } => me_cli::run(r, command).await?,
+        Command::MiniProgram { command } => miniprogram_cli::run(r, command).await?,
         Command::Moments {
             command: moments_cli::MomentsCommand::Article { id },
         } => {

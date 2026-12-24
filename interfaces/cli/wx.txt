@@ -421,6 +421,9 @@ wx contacts refresh | - | Refresh one entry from WeChat
 wx contacts refresh --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx contacts refresh --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts refresh <ID> | position 1, required | ID of the contact or group, from the matching list command
+wx contacts remark-image | - | Save your private image for a contact, set with `wx contacts set --remark-image`, to a new file
+wx contacts remark-image --output | required, takes <OUTPUT>, short -o | Save the image to this new file
+wx contacts remark-image <ID> | position 1, required | Exact existing contact ID
 wx contacts remove | - | Remove this account's contact relationship while preserving chat history
 wx contacts remove --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx contacts remove --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
@@ -460,16 +463,20 @@ wx contacts requests send <RECIPIENT_REF> | position 1, required | Exact recipie
 wx contacts search | - | Discover a person on WeChat by WeChat ID. Phone lookup is unverified
 wx contacts search --group | takes <GROUP> | Group (`@chatroom`) the WeCom person is a member of, to find them there
 wx contacts search <QUERY> | position 1, required | Discovery query, distinct from local contacts find. A WeCom person's ID ends in `@openim`
-wx contacts set | - | Change a contact's privacy settings, remark, labels, star or block; keep omitted settings
+wx contacts set | - | Change a contact's privacy settings, remark, private description or image, labels, star or block; keep omitted settings
 wx contacts set --blocked | takes <BLOCKED>, values true|false | Block (true) or unblock (false) this contact; it stays in `wx contacts list`. Change other settings in a separate command
 wx contacts set --chats-only | takes <CHATS_ONLY>, values true|false | Whether to restrict this relationship to chats (true or false)
+wx contacts set --clear-description | switch | Clear your private description of this contact
 wx contacts set --clear-labels | switch | Remove all labels from this contact
 wx contacts set --clear-remark | switch | Clear your private name for this contact
+wx contacts set --clear-remark-image | switch | Remove your private image for this contact
+wx contacts set --description | takes <DESCRIPTION> | Set your private description of this contact, up to 4,096 bytes; outer spaces are removed. Change other settings in a separate command
 wx contacts set --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx contacts set --hide-my-posts | takes <HIDE_MY_POSTS>, values true|false | Whether to hide your posts from this contact (true or false)
 wx contacts set --hide-their-posts | takes <HIDE_THEIR_POSTS>, values true|false | Whether to hide this contact's posts (true or false)
 wx contacts set --labels | takes <LABELS>, repeatable | Replace this contact's labels with these label IDs, comma-separated (from `wx contacts labels list`). Change privacy or the remark in a separate command
 wx contacts set --remark | takes <REMARK> | Set your private name for this contact; outer spaces are removed. Change privacy or labels in a separate command
+wx contacts set --remark-image | takes <PATH> | Set or replace your private image for this contact from this JPEG, PNG, WebP or GIF file (up to 10 MiB; `-` reads standard input). Change other settings in a separate command. This returns when WeChat has the image; `--wait` and `--detach` don't change that
 wx contacts set --starred | takes <STARRED>, values true|false | Star (true) or unstar (false) this contact. Change other settings in a separate command
 wx contacts set --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts set <ID> | position 1, required | Exact existing contact ID
@@ -846,6 +853,13 @@ wx messages voice status | hidden alias | Alias of wx messages voice get
 wx messages watch | - | Stream message events, optionally saving a resume cursor
 wx messages watch --after | takes <AFTER> | Start after this event cursor, such as the last one you processed. Without it, the watch resumes from --cursor-file or starts from the newest event
 wx messages watch --cursor-file | takes <CURSOR_FILE> | Save the last event cursor to this private file and resume from it next time
+wx miniprogram | - | Look up a Mini Program and download its package
+wx miniprogram fetch | - | Download the released package, checked against WeChat's MD5. The code is never run
+wx miniprogram fetch --output | takes <FILE>, short -o | Save the package (.wxapkg) to this new file
+wx miniprogram fetch --unpack | takes <DIR> | Unpack the package's files into this new directory
+wx miniprogram fetch <APP_ID> | position 1, required | Public AppID: wx and 16 lowercase hex digits
+wx miniprogram info | - | Show a Mini Program's name, description, icon, released version and the addresses it may connect to
+wx miniprogram info <APP_ID> | position 1, required | Public AppID: wx and 16 lowercase hex digits
 wx moments | - | Read the Moments feed, albums, posts and notices, save their photos and videos, like or comment on posts, and post and delete your own posts
 wx moments article | - | Print the Official Account article a Moments post links to, as Markdown. The daemon fetches the page with the account's web session; only mp.weixin.qq.com links are read
 wx moments article <POST_ID> | position 1, required | Post ID from wx moments list

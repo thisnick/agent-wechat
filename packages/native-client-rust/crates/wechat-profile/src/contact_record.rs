@@ -557,6 +557,10 @@ pub struct ContactProfile {
     pub city: Option<String>,
     /// Field 8 (ModContact field 27), how the contact was added. 0 when unknown.
     pub source: u32,
+    /// Field 35 (ModContact field 60), the address of the private image this
+    /// account added to the contact's remark. `None` when there is none.
+    /// Whoever has it can fetch the image, so don't return it to API clients.
+    pub remark_image_url: Option<String>,
     /// Field 41 (ModContact field 87), when the contact was added, in Unix
     /// seconds. 0 when unknown.
     pub added_at: u32,
@@ -590,6 +594,7 @@ pub fn contact_profile(contact: &Contact) -> Result<ContactProfile> {
             (6, 2) => profile.province = text(chunk.value),
             (7, 2) => profile.city = text(chunk.value),
             (8, 0) => profile.source = varint(chunk.value)? as u32,
+            (35, 2) => profile.remark_image_url = text(chunk.value),
             (RAW_MASK_FIELD, _) => profile.rebuilt = true,
             (41, 0) => profile.added_at = varint(chunk.value)? as u32,
             _ => {}
