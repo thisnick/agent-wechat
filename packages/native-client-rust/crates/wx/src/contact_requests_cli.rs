@@ -22,6 +22,7 @@ pub(crate) struct ContactNoteOptions {
     pub(crate) clear_description: bool,
     /// Set or replace your private image for this contact from this JPEG, PNG, WebP or GIF file
     /// (up to 10 MiB; `-` reads standard input). Change other settings in a separate command.
+    /// This returns when WeChat has the image; `--wait` and `--detach` don't change that.
     #[arg(long, value_name = "PATH", conflicts_with = "clear_remark_image")]
     pub(crate) remark_image: Option<PathBuf>,
     /// Remove your private image for this contact.
@@ -180,7 +181,7 @@ fn description_input(options: &ContactNoteOptions) -> Option<Value> {
         return Some(json!({"description":null}));
     }
     options.description.as_deref().map(|text| {
-        let text = text.trim();
+        let text = text.trim().replace("\r\n", "\n");
         json!({"description":if text.is_empty() { Value::Null } else { json!(text) }})
     })
 }
@@ -673,8 +674,8 @@ mod tests {
         // The mock's version moves to v2 after its first PATCH.
         for (args, description, version) in [
             (
-                &["--description", " Met in Lisbon "][..],
-                json!("Met in Lisbon"),
+                &["--description", " Met in\r\nLisbon "][..],
+                json!("Met in\nLisbon"),
                 "v1",
             ),
             (&["--clear-description"][..], Value::Null, "v2"),

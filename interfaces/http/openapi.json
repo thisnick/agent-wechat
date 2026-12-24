@@ -16112,7 +16112,7 @@
             ]
           }
         ],
-        "summary": "Remove a contact's private remark image and return the contact. `remarkImageRevision` becomes null once `remarkPending` clears.",
+        "summary": "Remove a contact's private remark image and return the contact. `remarkPending` is true until the contact is looked up again, which clears `remarkImageRevision`.",
         "tags": [
           "contacts"
         ],
@@ -16233,7 +16233,7 @@
             ]
           }
         ],
-        "summary": "Set or replace a contact's private remark image (JPEG, PNG, WebP or GIF, up to 10 MiB; sent as a metadata-free JPEG up to 1440px) and return the contact. `remarkImageRevision` changes once `remarkPending` clears.",
+        "summary": "Set or replace a contact's private remark image (JPEG, PNG, WebP or GIF, up to 10 MiB; sent as a metadata-free JPEG up to 1440px) and return the contact. `remarkPending` is true until the contact is looked up again, which saves the new `remarkImageRevision`.",
         "tags": [
           "contacts"
         ],

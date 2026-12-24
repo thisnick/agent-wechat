@@ -38,12 +38,14 @@ fn note_contact(username: &str) -> Result<()> {
 }
 
 /// Check a contact description: at most [`MAX_CONTACT_DESCRIPTION_BYTES`], no
-/// outer whitespace, and no control characters except line breaks (`\n`).
+/// outer whitespace, and no control characters except line breaks (`\n`) and tabs.
 pub fn validate_contact_description(description: &str) -> Result<()> {
     ensure!(
         description.len() <= MAX_CONTACT_DESCRIPTION_BYTES
             && description.trim() == description
-            && !description.chars().any(|c| c.is_control() && c != '\n'),
+            && !description
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\t')),
         "invalid_contact_input"
     );
     Ok(())

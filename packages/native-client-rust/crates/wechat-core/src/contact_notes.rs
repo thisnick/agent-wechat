@@ -5,7 +5,8 @@
 //! the official Linux client does: the description in the `description` column
 //! and the image's address in `extra_buffer` field 35. A change here is sent to
 //! WeChat, and an exact lookup of the contact then saves WeChat's copy, as for
-//! a remark. The sidecar holds no second copy of either.
+//! a remark. The sidecar holds no second copy to read them from: the record of a
+//! description change only keeps the text it sent, as for a remark.
 //!
 //! The image is uploaded in pieces within one request, so nothing about it is
 //! kept for later: when a piece fails, the caller sends the image again, which
@@ -66,21 +67,40 @@ impl Core {
         self.queue_remark_refresh(account, username, id)
     }
 
+    /// The address of the contact's remark image in its saved record. Anyone who
+    /// has it can open the image, so it stays inside the daemon.
+    async fn remark_image_address(
+        self: &Arc<Self>,
+        account: &str,
+        username: &str,
+    ) -> Result<String> {
+        let (id, owner) = (username.to_owned(), account.to_owned());
+        self.read(account, move |core| {
+            let contact = core.profile_reader_owned(&owner)?.contact(&id)?;
+            wechat_profile::contact_profile(&contact)?
+                .remark_image_url
+                .context(codes::CONTACT_REMARK_IMAGE_NOT_SET)
+        })
+        .await
+    }
+
+    /// The contact's `remarkImageRevision`, without downloading the image.
+    pub(crate) async fn contact_remark_image_revision(
+        self: &Arc<Self>,
+        account: &str,
+        username: &str,
+    ) -> Result<String> {
+        let address = self.remark_image_address(account, username).await?;
+        Ok(short_bytes_hash(address.as_bytes()))
+    }
+
     /// Download the remark image whose address the contact's saved record has.
     pub(crate) async fn contact_remark_image(
         self: &Arc<Self>,
         account: &str,
         username: &str,
     ) -> Result<ContactRemarkImage> {
-        let (id, owner) = (username.to_owned(), account.to_owned());
-        let address = self
-            .read(account, move |core| {
-                let contact = core.profile_reader_owned(&owner)?.contact(&id)?;
-                wechat_profile::contact_profile(&contact)?
-                    .remark_image_url
-                    .context(codes::CONTACT_REMARK_IMAGE_NOT_SET)
-            })
-            .await?;
+        let address = self.remark_image_address(account, username).await?;
         self.session_request(account, "contact_remark_image", |fence| async move {
             let core = self.clone();
             let account = account.to_owned();
@@ -163,11 +183,13 @@ impl Core {
                 // Checks that this is a saved ordinary contact.
                 core.current_contact_privacy(&account, &username, None)?;
                 core.authorized_contact_admission(&account)?;
-                let sent = core.send_remark_image(&account, &username, &fence, change, &mut permit);
-                // Whatever came of it, WeChat's copy may have changed: a reply
-                // can be lost after WeChat took the last piece.
-                core.session_state(&account, &fence)?;
+                // Whatever comes of it, WeChat's copy may change: a reply can be
+                // lost, the session renewed or the daemon stopped after WeChat
+                // took the last piece. So the lookup is queued before sending,
+                // and again after, since the first may run during the upload.
                 let source = format!("remark-image:{}", uuid::Uuid::new_v4());
+                core.queue_remark_refresh(&account, &username, &source)?;
+                let sent = core.send_remark_image(&account, &username, &fence, change, &mut permit);
                 core.queue_remark_refresh(&account, &username, &source)?;
                 sent.map_err(|error| {
                     wrap_if_unclassified(error, codes::CONTACT_REMARK_IMAGE_UPDATE_FAILED)

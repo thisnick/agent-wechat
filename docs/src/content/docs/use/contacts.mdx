@@ -207,7 +207,7 @@ Keep a private description and one private image for a contact. Only you see the
 wx contacts set CONTACT_ID --description "Met in Lisbon, likes tea"
 wx contacts set CONTACT_ID --clear-description
 wx contacts set CONTACT_ID --remark-image card.jpg
-wx contacts remark-image CONTACT_ID --output card.jpg
+wx contacts remark-image CONTACT_ID --output saved.jpg
 wx contacts set CONTACT_ID --clear-remark-image
 ```
 
@@ -225,7 +225,7 @@ Send `null` as the description to clear it. `GET`, `PUT` and `DELETE /v1/account
 </TabItem>
 </Tabs>
 
-A description can take 4,096 bytes. An image can be a JPEG, PNG, WebP or GIF up to 10 MiB, and is sent as a JPEG of at most 1,440 pixels. The contact shows the text as `description`. `remarkImageRevision` changes when the image does, and is null without one. As with a remark, a change can take a few seconds to appear, and `remarkPending` is true until then.
+A description can take 4,096 bytes. An image can be a JPEG, PNG, WebP or GIF up to 10 MiB, and is sent as a JPEG of at most 1,440 pixels. The contact shows the text as `description`. `remarkImageRevision` identifies the image, and is null without one. As with a remark, a change can take a few seconds to appear, and `remarkPending` is true until the contact has been looked up again. Download a new image after that.
 
 ## Star or block
 

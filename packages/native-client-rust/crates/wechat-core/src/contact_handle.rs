@@ -152,7 +152,10 @@ impl ContactAccount {
             text.map(|text| text.trim().to_owned())
                 .filter(|text| !text.is_empty())
         };
-        let description = update.description.map(trimmed);
+        // Text from Windows ends its lines with CRLF.
+        let description = update
+            .description
+            .map(|text| trimmed(text.map(|text| text.replace("\r\n", "\n"))));
         if let Some(Some(text)) = &description {
             wechat_protocol::validate_contact_description(text)?;
         }
@@ -297,6 +300,12 @@ impl ContactAccount {
     pub async fn remark_image(&self, username: &str) -> Result<ContactRemarkImage> {
         self.core
             .contact_remark_image(&self.account, username)
+            .await
+    }
+    /// The contact's `remarkImageRevision`, without downloading the image.
+    pub async fn remark_image_revision(&self, username: &str) -> Result<String> {
+        self.core
+            .contact_remark_image_revision(&self.account, username)
             .await
     }
     /// Set or replace a contact's private remark image and return the contact.

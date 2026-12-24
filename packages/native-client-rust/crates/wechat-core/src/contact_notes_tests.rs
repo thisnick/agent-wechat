@@ -14,6 +14,8 @@ struct NotesServer {
     received: Mutex<Vec<u8>>,
     /// Offset and size of each piece.
     pieces: Mutex<Vec<(u64, usize)>>,
+    /// Runs once WeChat has the whole image, before its reply arrives.
+    when_saved: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Refuse the piece that starts at this offset.
     refuse_at: Option<u64>,
 }
@@ -52,6 +54,9 @@ impl crate::upstream::Upstream for NotesServer {
                 if received.len() as u64 == p::scalar(&fields, 3)? {
                     *self.image.lock().unwrap() = Some(std::mem::take(&mut received));
                     reply.push(p::bytes(5, ADDRESS.as_bytes()));
+                    if let Some(then) = self.when_saved.lock().unwrap().take() {
+                        then();
+                    }
                 }
                 p::message(&reply)
             }
@@ -144,7 +149,7 @@ fn noise() -> Vec<u8> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_description_is_saved_from_wechats_copy_and_cleared() {
     let (_temp, core, server) = serve(NotesServer::default());
-    let done = describe(&core, Some("  Met in Lisbon\nlikes tea "))
+    let done = describe(&core, Some("  Met in Lisbon\r\nlikes tea "))
         .await
         .unwrap();
     assert_eq!(done.state, "succeeded");
@@ -238,4 +243,50 @@ async fn a_refused_piece_stops_the_upload_and_checks_wechats_copy() {
         .await
         .unwrap_err();
     assert!(codes::INVALID_CONTACT_REMARK_IMAGE.is(&error), "{error:#}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_image_saved_while_the_session_is_replaced_is_still_looked_up() {
+    let (_temp, core, server) = serve(NotesServer::default());
+    let owner = core.clone();
+    *server.when_saved.lock().unwrap() = Some(Box::new(move || {
+        let mut state = owner.account_state("one").unwrap();
+        state.session_key = vec![9; state.session_key.len()];
+        let plain = serde_json::to_vec(&state).unwrap();
+        let sealed = owner.vault.seal("one", "account-state", &plain).unwrap();
+        owner
+            .store
+            .put_runtime("one", "account-state", &sealed)
+            .unwrap();
+    }));
+    let contacts = core.contact_account("one");
+    let error = contacts
+        .set_remark_image("peer", noise())
+        .await
+        .unwrap_err();
+    assert!(codes::SESSION_SUPERSEDED.is_in(&error), "{error:#}");
+    let contact = contacts.get("peer").await.unwrap();
+    assert_eq!(contact["remarkPending"], true);
+    assert!(refreshed(&core).await["remarkImageRevision"].is_string());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wecom_contact_is_refused_before_anything_is_sent() {
+    // The server fails on any request that isn't for "peer".
+    let (_temp, core, server) = serve(NotesServer::default());
+    let contacts = core.contact_account("one");
+    let id = "member@openim";
+    let update = ContactUpdate {
+        description: Some(Some("text".into())),
+        expected_version: "v".into(),
+        ..Default::default()
+    };
+    for error in [
+        contacts.set_remark_image(id, noise()).await.unwrap_err(),
+        contacts.remove_remark_image(id).await.unwrap_err(),
+        contacts.update("key", id, update).await.unwrap_err(),
+    ] {
+        assert!(codes::ORDINARY_CONTACT_REQUIRED.is(&error), "{error:#}");
+    }
+    assert!(server.pieces.lock().unwrap().is_empty());
 }

@@ -3306,7 +3306,7 @@ fn wechat_protocol::typing::decode_typing_push | fn(state: &wechat_protocol::cli
 fn wechat_protocol::typing::derive_typing_key | fn(uin: u32, session_key: &[u8]) -> anyhow::Result<zeroize::Zeroizing<[u8; 32]>> | Derive the 32-byte AES-256-GCM key used for typing indicator envelopes.
 fn wechat_protocol::typing::encode_ticket_sync_request | fn(state: &wechat_protocol::client::AccountState, synckey: u64, scene: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode the protobuf request body for CGI `17849` (`bypinfosynctypingcontactticket`).
 fn wechat_protocol::typing::encode_typing_send | fn(state: &wechat_protocol::client::AccountState, seq: u32, status: wechat_protocol::typing::TypingStatus, receiver: &str, ticket: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an outbound typing frame payload for long-link command [`SEND_COMMAND`].
-fn wechat_protocol::validate_contact_description | fn(description: &str) -> anyhow::Result<()> | Check a contact description: at most [`MAX_CONTACT_DESCRIPTION_BYTES`], no outer whitespace, and no control characters except line breaks (`\n`).
+fn wechat_protocol::validate_contact_description | fn(description: &str) -> anyhow::Result<()> | Check a contact description: at most [`MAX_CONTACT_DESCRIPTION_BYTES`], no outer whitespace, and no control characters except line breaks (`\n`) and tabs.
 fn wechat_protocol::webview_a8key::A8KeyRoute::cgi_id | fn(self) -> u16 | Numeric CGI ID of this route.
 fn wechat_protocol::webview_a8key::A8KeyRoute::path | fn(self) -> &'static str | CGI path of this route.
 fn wechat_protocol::webview_a8key::WebA8KeyRequest::from_chat | fn(url: impl core::convert::Into<alloc::string::String>) -> Self | A request to open `url` from a chat message.

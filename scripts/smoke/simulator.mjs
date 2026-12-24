@@ -290,8 +290,6 @@ async function pinJourney(streams) {
   await assert.rejects(a.sendByKey("personal", "all-after-leave"), (error) => error.status === 404);
 }
 
-// This journey owns a separate synthetic account so send counts and lost-ACK
-// faults cannot affect the existing personal/work account acceptance checks.
 /** Describe a contact and set, read and remove its private image, over the SDK and `wx`. */
 async function contactNotesJourney() {
   const settled = (label, matches) =>
@@ -308,6 +306,10 @@ async function contactNotesJourney() {
   const { remarkImageRevision } = await settled("remark image", (contact) => contact.remarkImageRevision);
   const image = await a.contactRemarkImage("personal", "sim_mei");
   assert.deepEqual([image.contentType, image.etag], ["image/jpeg", `"${remarkImageRevision}"`]);
+  const held = await fetch(`${hub.ready.endpoint}/v1/accounts/personal/contacts/sim_mei/remark-image`, {
+    headers: { Authorization: `Bearer ${(await readFile(hub.ready.tokenFile, "utf8")).trim()}`, "If-None-Match": image.etag },
+  });
+  assert.deepEqual([held.status, held.headers.get("etag"), (await held.arrayBuffer()).byteLength], [304, image.etag, 0]);
   const saved = join(temporary, "remark-image.jpg");
   await cli("contacts", "remark-image", "sim_mei", "--output", saved);
   assert.deepEqual(new Uint8Array(await readFile(saved)), image.bytes);
@@ -315,6 +317,8 @@ async function contactNotesJourney() {
   await cli("contacts", "set", "sim_mei", "--clear-description");
   await settled("cleared contact notes", (contact) => contact.description === null && contact.remarkImageRevision === null);
 }
+// This journey owns a separate synthetic account so send counts and lost-ACK
+// faults cannot affect the existing personal/work account acceptance checks.
 async function quoteMentionJourney() {
   const account = "quote_mentions";
   await login(account);

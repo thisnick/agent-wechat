@@ -49,7 +49,7 @@ pub(crate) const ROUTES: &[Route] = &[
         response: Body::Type("NativeContact"),
         status: 200,
         sdk: &[("response", "NativeContact")],
-        summary: "Set or replace a contact's private remark image (JPEG, PNG, WebP or GIF, up to 10 MiB; sent as a metadata-free JPEG up to 1440px) and return the contact. `remarkImageRevision` changes once `remarkPending` clears.",
+        summary: "Set or replace a contact's private remark image (JPEG, PNG, WebP or GIF, up to 10 MiB; sent as a metadata-free JPEG up to 1440px) and return the contact. `remarkPending` is true until the contact is looked up again, which saves the new `remarkImageRevision`.",
     },
     Route {
         method: "DELETE",
@@ -63,7 +63,7 @@ pub(crate) const ROUTES: &[Route] = &[
         response: Body::Type("NativeContact"),
         status: 200,
         sdk: &[("response", "NativeContact")],
-        summary: "Remove a contact's private remark image and return the contact. `remarkImageRevision` becomes null once `remarkPending` clears.",
+        summary: "Remove a contact's private remark image and return the contact. `remarkPending` is true until the contact is looked up again, which clears `remarkImageRevision`.",
     },
 ];
 
@@ -74,21 +74,27 @@ async fn read(
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     c.require(Some(&a), "media")?;
-    let image = app.core.contact_account(&a).remark_image(&id).await?;
-    let etag = format!("\"{}\"", image.revision);
-    let caching = [
-        (header::CACHE_CONTROL, "private, no-cache".to_owned()),
-        (header::ETAG, etag.clone()),
-    ];
-    let unchanged = headers
+    let contacts = app.core.contact_account(&a);
+    let caching = |revision: &str| {
+        [
+            (header::CACHE_CONTROL, "private, no-cache".to_owned()),
+            (header::ETAG, format!("\"{revision}\"")),
+        ]
+    };
+    // The revision comes from the saved contact, so an unchanged image isn't
+    // downloaded again.
+    if let Some(held) = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| wechat_core::etag_matches(value, &etag));
-    if unchanged {
-        return Ok((StatusCode::NOT_MODIFIED, caching).into_response());
+    {
+        let current = caching(&contacts.remark_image_revision(&id).await?);
+        if wechat_core::etag_matches(held, &current[1].1) {
+            return Ok((StatusCode::NOT_MODIFIED, current).into_response());
+        }
     }
+    let image = contacts.remark_image(&id).await?;
     Ok((
-        caching,
+        caching(&image.revision),
         [(header::CONTENT_TYPE, image.media_type)],
         image.bytes,
     )

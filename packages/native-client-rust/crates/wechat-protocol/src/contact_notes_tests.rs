@@ -59,7 +59,7 @@ fn a_description_is_command_54_with_the_username_and_the_whole_text() {
 
 #[test]
 fn descriptions_and_contacts_that_do_not_fit_are_refused() {
-    for text in [" a", "a\n", "a\tb", "a\r\nb", "a\0"] {
+    for text in [" a", "a\n", "a\r\nb", "a\0"] {
         assert!(
             contact_description_request("peer", text).is_err(),
             "{text:?}"
