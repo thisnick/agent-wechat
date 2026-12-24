@@ -13,6 +13,10 @@ pub(super) struct Publication {
     pub(super) data: Vec<u8>,
     pub(super) metadata: Vec<u8>,
     pub(super) cursor: Vec<u8>,
+    /// The sealed received position this saves. Journals written before this
+    /// was recorded have none.
+    #[serde(default)]
+    pub(super) received: Vec<u8>,
     /// Whether the save rewrites the store instead of appending to it.
     #[serde(default)]
     pub(super) rewrite: bool,
@@ -44,6 +48,26 @@ impl Publication {
         self.rewrite = self.save(position).needs_rewrite()?;
         let plain = zeroize::Zeroizing::new(serde_json::to_vec(self)?);
         core.vault.seal(account, purpose, &plain)
+    }
+
+    /// The received generation this saves, given the `current` one of the same
+    /// stream. A later sync can have replaced it since the save was journaled.
+    pub(super) fn generation(
+        &self,
+        core: &Core,
+        account: &str,
+        purpose: &str,
+        current: &[u8],
+    ) -> Result<Vec<u8>> {
+        if !self.received.is_empty() {
+            return Ok(self.received.clone());
+        }
+        let position = core.vault.open_record(account, purpose, current)?;
+        Ok(if position.as_slice() == self.cursor {
+            current.to_vec()
+        } else {
+            b"legacy-unbound-generation".to_vec()
+        })
     }
 }
 
@@ -315,16 +339,30 @@ impl Core {
         }
     }
 
+    /// Save the received contact position. A save that stopped earlier is
+    /// finished first, also when a newer position has been received since.
     pub(super) fn publish_contact_checkpoint_inner(
         &self,
         account: &str,
         guard: ContactCheckpointGuard<'_>,
     ) -> Result<()> {
+        if self.publish_contact_save(account, guard)? {
+            self.publish_contact_save(account, guard)?;
+        }
+        Ok(())
+    }
+
+    /// Make one save, and return whether a newer position is still to be saved.
+    fn publish_contact_save(
+        &self,
+        account: &str,
+        guard: ContactCheckpointGuard<'_>,
+    ) -> Result<bool> {
         if self.store.pending_contact_sync_count(account)? != 0 {
-            return Ok(());
+            return Ok(false);
         }
         let Some(received) = self.store.runtime(account, "contact-received-cursor")? else {
-            return Ok(());
+            return Ok(false);
         };
         let is_recovery = !matches!(guard, ContactCheckpointGuard::Push(_));
         if is_recovery
@@ -342,10 +380,10 @@ impl Core {
                 .as_deref()
                 == Some(format!("{:x}", Sha256::digest(&received)).as_bytes())
         {
-            return Ok(());
+            return Ok(false);
         }
         if is_recovery && self.identity_binding(account)?.is_none() {
-            return Ok(());
+            return Ok(false);
         }
         // Both streams save to `rs_config`, and a journal binds the file as
         // it was. Never start a publication while the WeCom stream's journal
@@ -359,7 +397,7 @@ impl Core {
                 .runtime(account, "openim-cursor-publication")?
                 .is_some()
         {
-            return Ok(());
+            return Ok(false);
         }
         let (location, identity, path) = self.contact_store(account)?;
         let purpose = "contact-cursor-publication";
@@ -388,9 +426,10 @@ impl Core {
                         bail!(codes::CONTACT_PROFILE_GENERATION_CHANGED);
                     }
                     if prior.as_slice() == cursor {
-                        return self
-                            .store
-                            .finish_contact_cursor_projection(account, &received, &projected);
+                        self.store.finish_contact_cursor_projection(
+                            account, &received, &projected, None,
+                        )?;
+                        return Ok(false);
                     }
                 }
                 let mut journal = Publication {
@@ -398,6 +437,7 @@ impl Core {
                     data,
                     metadata,
                     cursor,
+                    received: received.clone(),
                     rewrite: false,
                 };
                 let sealed = journal.seal(self, account, purpose, position)?;
@@ -406,26 +446,23 @@ impl Core {
             }
         };
         anyhow::ensure!(
-            journal.username == identity.username
-                && journal.cursor.as_slice()
-                    == self
-                        .vault
-                        .open_record(account, "contact-received-cursor", &received)?
-                        .as_slice(),
+            journal.username == identity.username,
             codes::CONTACT_PUBLICATION_IDENTITY_OR_GENERATION_MISMATCH
         );
         contact_sync::validate_cursor(&journal.cursor)?;
         let staged = journal.save(position).stage(journal.rewrite)?;
         let published = self.publish_contact_position(account, &path, &staged, purpose, guard)?;
         self.count_position_save(position, &staged, &published, sealed.len());
+        let saved = journal.generation(self, account, "contact-received-cursor", &received)?;
         self.store.finish_contact_cursor_projection(
             account,
-            &received,
+            &saved,
             &self
                 .vault
                 .seal(account, "contact-projected-cursor", &journal.cursor)?,
+            Some(&sealed),
         )?;
-        Ok(())
+        Ok(saved != received)
     }
 }
 
@@ -665,6 +702,7 @@ mod tests {
             data: std::fs::read(&path).unwrap(),
             metadata: std::fs::read(path.with_extension("crc")).unwrap(),
             cursor: cursor(1),
+            received: Vec::new(),
             rewrite: false,
         };
         store

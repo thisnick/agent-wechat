@@ -364,15 +364,27 @@ impl Core {
         account: &str,
         guard: contact_sync::ContactCheckpointGuard<'_>,
     ) -> Result<()> {
+        if self.publish_openim_save(account, guard)? {
+            self.publish_openim_save(account, guard)?;
+        }
+        Ok(())
+    }
+
+    /// Make one save, and return whether a newer position is still to be saved.
+    fn publish_openim_save(
+        &self,
+        account: &str,
+        guard: contact_sync::ContactCheckpointGuard<'_>,
+    ) -> Result<bool> {
         if self.store.pending_openim_sync_count(account)? != 0 {
-            return Ok(());
+            return Ok(false);
         }
         let Some(received) = self
             .store
             .runtime(account, "openim-received-cursor")?
             .filter(|value| !value.is_empty())
         else {
-            return Ok(());
+            return Ok(false);
         };
         // Both streams save to `rs_config`, and a journal binds the file as
         // it was. Never start a publication while the contact drain's journal
@@ -386,7 +398,7 @@ impl Core {
                 .runtime(account, "contact-cursor-publication")?
                 .is_some()
         {
-            return Ok(());
+            return Ok(false);
         }
         let (location, identity, path) = self.contact_store(account)?;
         let purpose = "openim-cursor-publication";
@@ -412,9 +424,10 @@ impl Core {
                         bail!(codes::CONTACT_PROFILE_GENERATION_CHANGED);
                     }
                     if prior.as_slice() == buffer {
-                        return self
-                            .store
-                            .finish_openim_cursor_projection(account, &received, &projected);
+                        self.store.finish_openim_cursor_projection(
+                            account, &received, &projected, None,
+                        )?;
+                        return Ok(false);
                     }
                 }
                 let mut journal = contact_sync::Publication {
@@ -425,7 +438,8 @@ impl Core {
                         location.root(),
                         4096,
                     )?,
-                    cursor: buffer.clone(),
+                    cursor: buffer,
+                    received: received.clone(),
                     rewrite: false,
                 };
                 let sealed = journal.seal(self, account, purpose, position)?;
@@ -434,19 +448,22 @@ impl Core {
             }
         };
         anyhow::ensure!(
-            journal.username == identity.username && journal.cursor == buffer,
+            journal.username == identity.username,
             codes::CONTACT_PUBLICATION_IDENTITY_OR_GENERATION_MISMATCH
         );
         let staged = journal.save(position).stage(journal.rewrite)?;
         let published = self.publish_contact_position(account, &path, &staged, purpose, guard)?;
         self.count_position_save(position, &staged, &published, sealed.len());
+        let saved = journal.generation(self, account, "openim-received-cursor", &received)?;
         self.store.finish_openim_cursor_projection(
             account,
-            &received,
+            &saved,
             &self
                 .vault
                 .seal(account, "openim-projected-cursor", &journal.cursor)?,
-        )
+            Some(&sealed),
+        )?;
+        Ok(saved != received)
     }
 }
 

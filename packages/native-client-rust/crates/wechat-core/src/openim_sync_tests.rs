@@ -553,10 +553,19 @@ async fn a_failed_notified_contact_drain_is_recorded_and_the_push_session_goes_o
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_contact_sync_at_sign_in_goes_on_when_its_position_cannot_be_saved() {
-    let contacts = |value: u64| {
+    // The save fails before or after it was journaled.
+    for journaled in [false, true] {
+        contact_sync_with_a_failing_save(journaled).await;
+    }
+}
+
+async fn contact_sync_with_a_failing_save(journaled: bool) {
+    let position = |value: u64| {
         let entry = p::message(&[p::uint(1, 11), p::uint(2, value)]).unwrap();
-        p::message(&[ok(), p::uint(2, 0), p::bytes(3, &p::bytes(1, &entry))]).unwrap()
+        p::bytes(1, &entry)
     };
+    let contacts =
+        |value| p::message(&[ok(), p::uint(2, 0), p::bytes(3, &position(value))]).unwrap();
     let wecom = |buffer: &[u8]| p::message(&[ok(), p::uint(2, 0), p::bytes(3, buffer)]).unwrap();
     let upstream = WeCom::answer(vec![
         (8674, contacts(1)),
@@ -574,12 +583,28 @@ async fn a_contact_sync_at_sign_in_goes_on_when_its_position_cannot_be_saved() {
     };
     login().await.unwrap();
     wecom_login().await.unwrap();
-    let first = core.profile_contact_cursor("one").unwrap();
-    assert!(!first.is_empty());
-    // Damage the store both positions are kept in: every save is refused.
-    let (_, _, path) = core.contact_store("one").unwrap();
-    let path = path.with_extension("crc");
+    assert_eq!(core.profile_contact_cursor("one").unwrap(), position(1));
+    let (_, identity, store_path) = core.contact_store("one").unwrap();
+    let path = store_path.with_extension("crc");
     let healthy = std::fs::read(&path).unwrap();
+    if journaled {
+        let put = |key: &str, plain: &[u8]| {
+            let sealed = core.vault.seal("one", key, plain).unwrap();
+            store.put_runtime("one", key, &sealed).unwrap();
+            sealed
+        };
+        let journal = contact_sync::Publication {
+            username: identity.username.clone(),
+            data: std::fs::read(&store_path).unwrap(),
+            metadata: healthy.clone(),
+            cursor: position(9),
+            received: put("contact-received-cursor", &position(9)),
+            rewrite: false,
+        };
+        let plain = serde_json::to_vec(&journal).unwrap();
+        put("contact-cursor-publication", &plain);
+    }
+    // Damage the store both positions are kept in: every save is refused.
     let mut damaged = healthy.clone();
     damaged[0] ^= 1;
     std::fs::write(&path, &damaged).unwrap();
@@ -591,10 +616,17 @@ async fn a_contact_sync_at_sign_in_goes_on_when_its_position_cannot_be_saved() {
     assert_eq!(std::fs::read(&path).unwrap(), damaged);
     let failed = crate::SyncWork::ProfileCheckpointFailed;
     assert!(core.sync_counts()[&failed] >= 2);
-    // Nothing is lost: the next sync saves the position it has by then.
+    // Nothing is lost: once the store can be written, both newest positions
+    // are saved.
     std::fs::write(&path, &healthy).unwrap();
+    let guard = contact_sync::ContactCheckpointGuard::Push(&fence);
+    core.publish_contact_checkpoint("one", &fence).unwrap();
+    assert_eq!(core.profile_contact_cursor("one").unwrap(), position(2));
+    core.publish_openim_checkpoint("one", guard).unwrap();
+    assert_eq!(core.profile_openim_buffer("one").unwrap(), b"b2");
+    assert!(!store.pending_cursor_projection("one").unwrap());
     login().await.unwrap();
-    assert_ne!(core.profile_contact_cursor("one").unwrap(), first);
+    assert_eq!(core.profile_contact_cursor("one").unwrap(), position(3));
     assert!(upstream.replies.lock().unwrap().is_empty());
 }
 

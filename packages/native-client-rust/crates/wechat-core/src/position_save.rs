@@ -211,7 +211,7 @@ impl Core {
         if !wechat_profile::mmkv_rewrite_unfinished(&data, &metadata) {
             return Ok(false);
         }
-        // The message journal has the same fields and one more.
+        // The message journal has the same fields.
         let journal: contact_sync::Publication =
             serde_json::from_slice(&self.vault.open_record(account, purpose, &sealed)?)?;
         if journal.username != identity.username {
