@@ -62,9 +62,7 @@ mod openim_projection;
 pub(crate) mod openim_sync;
 #[path = "outgoing_recall.rs"]
 mod outgoing_recall;
-pub use message_translations::{
-    MessageTranslation, MessageTranslationRemoval, MessageTranslationRequest,
-};
+pub use message_translations::*;
 #[path = "transfer_actions.rs"]
 mod transfer_actions;
 #[path = "voice_transcripts.rs"]
