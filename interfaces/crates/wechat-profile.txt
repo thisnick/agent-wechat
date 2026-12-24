@@ -129,6 +129,10 @@ field wechat_profile::ColumnSchema::hidden | i64 | MISSING DOC
 field wechat_profile::ColumnSchema::name | alloc::string::String | MISSING DOC
 field wechat_profile::ColumnSchema::not_null | bool | MISSING DOC
 field wechat_profile::ColumnSchema::primary_key_position | i64 | MISSING DOC
+field wechat_profile::CompressedFieldRepair::next | core::option::Option<wechat_profile::frame_repair::CompressedFieldPosition> | Where to continue, or `None` when every message table was read.
+field wechat_profile::CompressedFieldRepair::repaired | usize | Fields saved again with their content size.
+field wechat_profile::CompressedFieldRepair::unknown_tables | usize | Message tables left alone, because their layout isn't known.
+field wechat_profile::CompressedFieldRepair::unreadable | usize | Fields without a size that were left alone, because their content can't be read or is over the size limit.
 field wechat_profile::Contact::alias | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_profile::Contact::is_group | bool | MISSING DOC
 field wechat_profile::Contact::label | alloc::string::String | MISSING DOC
@@ -1271,6 +1275,7 @@ fn wechat_profile::read_profile_saved_login | fn(home: impl core::convert::AsRef
 fn wechat_profile::read_saved_sticker_cache | fn(location: &wechat_profile::snapshot::ProfileLocation, uin: u32, username: &str, id: &str, external_md5: core::option::Option<&str>) -> wechat_profile::Result<alloc::vec::Vec<u8>> | Read and verify a Saved original from its official encrypted cache. WXGF alternatives must match the separately supplied external representation MD5. This never downloads media or writes to the profile.
 fn wechat_profile::read_sticker_pack_cache | fn(location: &wechat_profile::snapshot::ProfileLocation, uin: u32, username: &str, pack: &str, kind: wechat_profile::sticker_cache::StickerPackCacheKind) -> wechat_profile::Result<alloc::vec::Vec<u8>> | Read and decrypt a bounded official pack aggregate/icon. This does not prove individual item integrity: callers must check each SQL slice against its MD5 and inspect image bytes before describing them as available.
 fn wechat_profile::remove_recalled_search | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, peer: &str, server: &str, source: &wechat_profile::model::SourceMessageId, created: i64, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Remove only the supported ordinary index entries for this exact owned source. The caller retains its recall intent and retries local work after interruption.
+fn wechat_profile::repair_compressed_fields | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, from: core::option::Option<&wechat_profile::frame_repair::CompressedFieldPosition>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::frame_repair::CompressedFieldRepair> | Save compressed message fields that lack their content size again with it, for a bounded number of rows from `from` on.
 fn wechat_profile::replace_contact_labels | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, labels: &[(u32, alloc::string::String)], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Replace the whole `contact_label` table with `labels` (ID, name) in the given order, as the official client does after a list reply. Unlike the official client's two commits (empty, then insert), this is one transaction, so a reader never sees an empty table in between. Returns whether anything changed.
 fn wechat_profile::save_openim_resource | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, rows: &wechat_profile::openim::OpenImResourceRows, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Save one company-label reply (CGI 453) into `openim_wording`, `openim_appid` and `openim_acct_type` in one `contact.db` transaction. Each row is inserted or replaced by its primary key; rows the reply does not name stay. `openim_wording.ext_buffer` is always empty, as in Linux. Replaying the same reply leaves the same rows.
 fn wechat_profile::saved_contact_field_controls | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, username: &str, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::contact_record::ContactFieldControl>> | The field controls saved for `username` (`extra_buffer` field 43), in order. Empty when the profile has no row or the row has none.
@@ -1307,6 +1312,8 @@ impl core::clone::Clone for wechat_profile::BusinessContactProjection | impl | -
 impl core::clone::Clone for wechat_profile::CachedBytes | impl | -
 impl core::clone::Clone for wechat_profile::CachedImage | impl | -
 impl core::clone::Clone for wechat_profile::ColumnSchema | impl | -
+impl core::clone::Clone for wechat_profile::CompressedFieldPosition | impl | -
+impl core::clone::Clone for wechat_profile::CompressedFieldRepair | impl | -
 impl core::clone::Clone for wechat_profile::Contact | impl | -
 impl core::clone::Clone for wechat_profile::ContactControlPlan | impl | -
 impl core::clone::Clone for wechat_profile::ContactExtField | impl | -
@@ -1474,6 +1481,8 @@ impl core::clone::Clone for wechat_profile::WriteOptions | impl | -
 impl core::cmp::Eq for wechat_profile::AccountPosition | impl | -
 impl core::cmp::Eq for wechat_profile::AppMessageExpansion | impl | -
 impl core::cmp::Eq for wechat_profile::ColumnSchema | impl | -
+impl core::cmp::Eq for wechat_profile::CompressedFieldPosition | impl | -
+impl core::cmp::Eq for wechat_profile::CompressedFieldRepair | impl | -
 impl core::cmp::Eq for wechat_profile::ContactControlPlan | impl | -
 impl core::cmp::Eq for wechat_profile::ContactExtField | impl | -
 impl core::cmp::Eq for wechat_profile::ContactExtValue | impl | -
@@ -1571,6 +1580,8 @@ impl core::cmp::Ord for wechat_profile::SourceMessageId | impl | -
 impl core::cmp::PartialEq for wechat_profile::AccountPosition | impl | -
 impl core::cmp::PartialEq for wechat_profile::AppMessageExpansion | impl | -
 impl core::cmp::PartialEq for wechat_profile::ColumnSchema | impl | -
+impl core::cmp::PartialEq for wechat_profile::CompressedFieldPosition | impl | -
+impl core::cmp::PartialEq for wechat_profile::CompressedFieldRepair | impl | -
 impl core::cmp::PartialEq for wechat_profile::ContactControlPlan | impl | -
 impl core::cmp::PartialEq for wechat_profile::ContactExtField | impl | -
 impl core::cmp::PartialEq for wechat_profile::ContactExtValue | impl | -
@@ -1673,6 +1684,7 @@ impl core::convert::From<rusqlite::error::Error> for wechat_profile::ProfileErro
 impl core::convert::From<std::io::error::Error> for wechat_profile::ProfileError | impl | -
 impl core::convert::From<wechat_profile::wal_conversion::WalConversionReport> for wechat_profile::WalConversionReport | impl | -
 impl core::default::Default for wechat_profile::BusinessContactProjection | impl | -
+impl core::default::Default for wechat_profile::CompressedFieldRepair | impl | -
 impl core::default::Default for wechat_profile::ContactControlPlan | impl | -
 impl core::default::Default for wechat_profile::ContactPinyin | impl | -
 impl core::default::Default for wechat_profile::ContactProfile | impl | -
@@ -1738,6 +1750,8 @@ impl core::fmt::Debug for wechat_profile::BusinessContactProjection | impl | -
 impl core::fmt::Debug for wechat_profile::CachedBytes | impl | -
 impl core::fmt::Debug for wechat_profile::CachedImage | impl | -
 impl core::fmt::Debug for wechat_profile::ColumnSchema | impl | -
+impl core::fmt::Debug for wechat_profile::CompressedFieldPosition | impl | -
+impl core::fmt::Debug for wechat_profile::CompressedFieldRepair | impl | -
 impl core::fmt::Debug for wechat_profile::Contact | impl | -
 impl core::fmt::Debug for wechat_profile::ContactControlPlan | impl | -
 impl core::fmt::Debug for wechat_profile::ContactExtField | impl | -
@@ -1908,6 +1922,8 @@ impl core::marker::Copy for wechat_profile::VideoQuality | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::AccountPosition | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::AppMessageExpansion | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ColumnSchema | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::CompressedFieldPosition | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::CompressedFieldRepair | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ContactControlPlan | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ContactExtField | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ContactExtValue | impl | -
@@ -2142,6 +2158,8 @@ struct wechat_profile::BusinessContactProjection | struct { public fields } | MI
 struct wechat_profile::CachedBytes | struct { public fields } | MISSING DOC
 struct wechat_profile::CachedImage | struct { public fields } | MISSING DOC
 struct wechat_profile::ColumnSchema | struct { public fields } | MISSING DOC
+struct wechat_profile::CompressedFieldPosition | struct { private fields } | Where the next pass of [`repair_compressed_fields`] continues.
+struct wechat_profile::CompressedFieldRepair | struct { public fields } | What one pass of [`repair_compressed_fields`] did.
 struct wechat_profile::Contact | struct { public fields } | MISSING DOC
 struct wechat_profile::ContactControlPlan | struct { private fields } | What a record's field controls do against the saved ones. Made by [`plan_contact_field_controls`].
 struct wechat_profile::ContactExtField | #[non_exhaustive] struct { public fields } | One `ContactExtData` field a record sets.

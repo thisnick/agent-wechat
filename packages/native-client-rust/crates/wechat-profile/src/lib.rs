@@ -53,6 +53,8 @@ mod favorites;
 pub use favorites::*;
 mod file_uploads;
 pub use file_uploads::*;
+mod frame_repair;
+pub use frame_repair::*;
 mod images;
 mod initialize;
 mod keys;
