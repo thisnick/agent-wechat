@@ -414,3 +414,6 @@ async fn a_comment_that_cannot_be_sent_is_refused_before_a_job_exists() {
         .is_none());
     assert!(sent(&lab).is_empty());
 }
+
+#[path = "moments_reactions_sign_out_tests.rs"]
+mod sign_out;
