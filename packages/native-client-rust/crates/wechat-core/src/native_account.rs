@@ -544,6 +544,12 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(resolve_web_a8key(
         request: &wechat_protocol::webview_a8key::WebA8KeyRequest
     ) -> wechat_protocol::webview_a8key::WebA8KeyResponse => resolve_web_a8key);
+    forward!(mini_program_info(app_id: &str) -> wechat_protocol::miniprogram::MiniProgramInfo => mini_program_info);
+    forward!(mini_program_package_link(
+        app_id: &str,
+        version: u32,
+        md5: &str
+    ) -> wechat_protocol::miniprogram::MiniProgramPackageLink => mini_program_package_link);
     forward!(receive_red_packet(
         red_packet: &wechat_protocol::red_packets::RedPacketRef
     ) -> wechat_protocol::red_packets::RedPacketReceiveReply => receive_red_packet);

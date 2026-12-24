@@ -5822,12 +5822,189 @@
         "description": "The language to translate a message to.",
         "properties": {
           "to": {
-            "description": "Language to translate to, as WeChat names it, such as `en`, `zh_CN` or `ja`.",
+            "description": "Language to translate to: `zh_CN`, `zh_TW`, `zh_HK`, `en`, `id`, `ms`, `es`, `ko`, `it`,\n`ja`, `pt`, `ru`, `th`, `vi`, `ar`, `tr`, `de` or `fr`. Any other is refused.",
             "type": "string"
           }
         },
         "required": [
           "to"
+        ],
+        "type": "object"
+      },
+      "MiniProgram": {
+        "description": "A Mini Program's public information.",
+        "properties": {
+          "appId": {
+            "description": "Public AppID.",
+            "type": "string"
+          },
+          "description": {
+            "description": "The developer's description. May be empty.",
+            "type": "string"
+          },
+          "domains": {
+            "$ref": "#/components/schemas/MiniProgramDomains",
+            "description": "Addresses the program may connect to."
+          },
+          "iconUrl": {
+            "description": "Address of the icon. Omitted when the program has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Display name.",
+            "type": "string"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MiniProgramRelease"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The released version. Omitted when nothing is released."
+          },
+          "username": {
+            "description": "WeChat username, `gh_…@app`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "username",
+          "name",
+          "description",
+          "domains"
+        ],
+        "type": "object"
+      },
+      "MiniProgramDomains": {
+        "description": "Addresses a Mini Program may connect to, by use.",
+        "properties": {
+          "download": {
+            "description": "Downloads.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "request": {
+            "description": "HTTPS requests.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "upload": {
+            "description": "Uploads.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "webSocket": {
+            "description": "WebSocket connections.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "webView": {
+            "description": "Pages the program may show in a web view.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "request",
+          "webSocket",
+          "upload",
+          "download",
+          "webView"
+        ],
+        "type": "object"
+      },
+      "MiniProgramRelease": {
+        "description": "A Mini Program's released version.",
+        "properties": {
+          "label": {
+            "description": "The developer's own version text. Omitted when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "md5": {
+            "description": "MD5 of the whole package, in lowercase hex.",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "description": "Size of the whole package in bytes. Omitted when WeChat doesn't give it.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "subpackages": {
+            "description": "Parts the program loads on demand. The whole package contains them too.",
+            "items": {
+              "$ref": "#/components/schemas/MiniProgramSubpackage"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "WeChat's version number.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "md5",
+          "subpackages"
+        ],
+        "type": "object"
+      },
+      "MiniProgramSubpackage": {
+        "description": "One part of a Mini Program that is loaded on demand.",
+        "properties": {
+          "independent": {
+            "description": "Whether the part can run without the main part.",
+            "type": "boolean"
+          },
+          "md5": {
+            "description": "MD5 of the part's own package. Omitted when WeChat doesn't give it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "root": {
+            "description": "Root path inside the package.",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "description": "Size of the part's own package in bytes. Omitted when WeChat doesn't give it.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "root",
+          "independent"
         ],
         "type": "object"
       },
@@ -21204,6 +21381,138 @@
         ]
       }
     },
+    "/v1/accounts/{a}/mini-programs/{app}": {
+      "get": {
+        "operationId": "getMiniProgram",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Mini Program's public AppID: `wx` and 16 lowercase hex digits.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MiniProgram"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Look up a Mini Program by its public AppID: name, description, icon, released version and the addresses it may connect to. Asks WeChat each time and stores nothing. It does not open the program.",
+        "tags": [
+          "mini-programs"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MiniProgram"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/mini-programs/{app}/packages/{version}/{package}": {
+      "get": {
+        "operationId": "getMiniProgramPackage",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Mini Program's public AppID: `wx` and 16 lowercase hex digits.",
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The released version, from `release.version`.",
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Which package: `whole`, which has the main part and every subpackage.",
+            "in": "path",
+            "name": "package",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "media"
+            ]
+          }
+        ],
+        "summary": "Download a Mini Program's package (.wxapkg, up to 32 MiB) as WeChat delivers it. `version` must be the released version and `package` must be `whole`. The daemon checks the file against WeChat's MD5 and never runs it.",
+        "tags": [
+          "mini-programs"
+        ]
+      }
+    },
     "/v1/accounts/{a}/moment-notices": {
       "get": {
         "operationId": "listMomentNotices",
@@ -25219,6 +25528,10 @@
     {
       "description": "Saved messages, sending and recall.",
       "name": "messages"
+    },
+    {
+      "description": "A Mini Program's public information and its package.",
+      "name": "mini-programs"
     },
     {
       "description": "Moments: the feed, albums, posts, their photos and videos, notices, likes and comments.",

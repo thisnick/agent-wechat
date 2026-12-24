@@ -1,6 +1,6 @@
 ---
 title: Read and follow chats
-description: List and search chats and messages, read shared articles, pin and fold chats, follow new messages as they arrive, mark chats read or unread, read and organize your Favorites, and read Moments and their notices.
+description: List and search chats and messages, read shared articles, look up Mini Programs, pin and fold chats, follow new messages as they arrive, mark chats read or unread, read and organize your Favorites, and read Moments and their notices.
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -137,6 +137,41 @@ The daemon opens the page the way WeChat does, signed in as your account, and re
 - **A page with no article answers `article_unavailable` (HTTP 502)** with a factual `reason` (such as `timeout`, `destination_not_allowed`, `redirect_not_allowed`, `too_many_redirects`, `http_status` with integer `upstreamStatus`, `body_missing` or `body_empty`). `article_upstream_rejected` means WeChat refused to open the page for this account. `article_blocked` means WeChat sent the read to its blocked-page notice instead of the article; this case hasn't been confirmed with a real article yet.
 - **Each read asks WeChat once per page**, the same request the app makes when you tap the link.
 - **In the app, pictures load directly over HTTPS from WeChat's image hosts (`mmbiz.qpic.cn`, `mmbiz.qlogo.cn`)**, without sending a referrer. Pictures on other hosts in the desktop app, or any picture that doesn't load, are shown as links to open in your browser.
+</Aside>
+
+## Look up a Mini Program
+
+With a Mini Program's AppID (`wx` and 16 digits or letters `a` to `f`), you can see its public details and download the package WeChat would run. This doesn't open the program or run its code.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx miniprogram info APP_ID
+wx miniprogram fetch APP_ID --output demo.wxapkg
+wx miniprogram fetch APP_ID --unpack ./demo
+```
+
+`info` shows the name, description, icon, released version and the addresses the program may connect to. `fetch` saves the package as one file, or unpacks its files into a new directory. Give both options to get both.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/mini-programs/APP_ID"
+curl -H "Authorization: Bearer $TOKEN" -o demo.wxapkg \
+  "$WX/accounts/$ACCOUNT/mini-programs/APP_ID/packages/VERSION/whole"
+```
+
+`VERSION` is `release.version` from the first response. The first request needs `read` scope, and the package needs `media`.
+
+</TabItem>
+</Tabs>
+
+<Aside title="Good to know">
+- **Only the released version can be downloaded**, up to 32 MiB. If a new version comes out between the two requests, the second one answers `mini_program_package_changed` (HTTP 409).
+- **The package is someone else's code.** The daemon checks it against WeChat's MD5, which shows it arrived intact, not that it is safe to run.
+- **Nothing is saved in the daemon.** Each request asks WeChat again.
 </Aside>
 
 ## Translate a message
