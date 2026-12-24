@@ -16,7 +16,7 @@ export function canRecall(message: NativeMessage): boolean {
   );
 }
 type Receipt = { key: string; serverId: string; operationId?: string };
-type Storage = { read: () => unknown; write: (receipt: Receipt) => void };
+type Storage = { read: () => unknown; write: (receipt: Receipt | null) => void };
 type State = {
   busy: boolean;
   operation: NativeOperation | null;
@@ -29,8 +29,10 @@ const ended = (operation: NativeOperation) => ["succeeded", "failed", "cancelled
 function expired(reason: unknown): string {
   if (reason === "within_2_minutes") return t("messageRecall.recallWithinTwoMinutes");
   if (reason === "within_3_hours") return t("messageRecall.recallFileWithinThreeHours");
+  if (reason === "within_5_days") return t("messageRecall.recallStoppedUploadWithinFiveDays");
   return t("messageRecall.messageCanTRecalled");
 }
+/** The text for a recall the daemon refused without storing it, or `null` for any other error. */
 function refusal(error: unknown): string | null {
   if (!(error instanceof NativeApiError)) return null;
   if (error.code === "recall_window_expired") return expired(error.reason);
@@ -114,8 +116,13 @@ export class MessageRecall {
       this.storage.write(this.receipt);
       await this.watch(operation);
     } catch (error) {
+      const refused = refusal(error);
+      if (refused) {
+        this.receipt = null;
+        this.storage.write(null);
+      }
       this.publish({
-        error: refusal(error) ?? readableError(error),
+        error: refused ?? readableError(error),
         uncertain: !(error instanceof NativeApiError && error.status < 500),
       });
     } finally {

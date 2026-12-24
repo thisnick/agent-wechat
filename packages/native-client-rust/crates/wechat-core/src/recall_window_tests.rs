@@ -69,6 +69,27 @@ fn files_have_three_hours_and_stopped_uploads_five_days() {
 }
 
 #[test]
+fn a_row_without_a_stored_subtype_uses_the_one_in_its_xml() {
+    let row = |subtype: i64, prefix: &str| {
+        let mut message = message(MESSAGE_TYPE, 0, 2);
+        message.peer = Some("1@chatroom".into());
+        message.content.text = Some(format!(
+            "{prefix}<msg><appmsg appid=\"\"><title>report.pdf</title>\
+             <type>{subtype}</type></appmsg></msg>"
+        ));
+        message
+    };
+    for prefix in ["", "own:\n"] {
+        for subtype in [6, 130] {
+            assert_eq!(limit(&row(subtype, prefix)), RecallLimit::ThreeHours);
+        }
+        for payment in [2000, 2001] {
+            assert!(!recallable_kind(&row(payment, prefix)));
+        }
+    }
+}
+
+#[test]
 fn a_message_from_the_future_is_expired_beyond_a_small_clock_difference() {
     let text = message(1, 0, 2);
     assert_eq!(check(&text, SENT - 10), Ok(()));

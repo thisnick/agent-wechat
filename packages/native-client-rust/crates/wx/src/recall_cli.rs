@@ -165,6 +165,24 @@ async fn one(
     Ok(result)
 }
 
+/// Explain a recall request that returned no operation. A refusal is final. A
+/// message past its recall time left nothing in the daemon, so its receipt goes
+/// too and the key can be used again. Anything else may have been submitted.
+fn recall_refused(error: anyhow::Error, receipt: &std::path::Path) -> anyhow::Error {
+    let described = outcome::describe(&error);
+    if described.code == outcome::RECALL_WINDOW_EXPIRED {
+        let _ = std::fs::remove_file(receipt);
+        return error;
+    }
+    if matches!(described.exit, 4 | 9) {
+        return error;
+    }
+    error.context(format!(
+        "recall response unavailable; keep the same target and key from receipt {} and inspect the daemon before another action",
+        receipt.display()
+    ))
+}
+
 /// Mark the receipt as submitting before the request leaves.
 async fn submit(
     r: &Remote,
@@ -178,12 +196,7 @@ async fn submit(
     write_replace(path, saved)?;
     r.request(reqwest::Method::POST, route, Some(body), Some(key))
         .await
-        .with_context(|| {
-            format!(
-                "recall response unavailable; keep the same target and key from receipt {} and inspect the daemon before another action",
-                path.display()
-            )
-        })
+        .map_err(|error| recall_refused(error, path))
 }
 
 async fn several(

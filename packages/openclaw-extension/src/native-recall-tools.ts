@@ -205,7 +205,9 @@ export function createNativeRecallTools(
                 ? String(receipt.status)
                 : "needs_review";
         const boundedState = (value: unknown) => (typeof value === "string" && /^[a-z0-9_]{1,80}$/.test(value) ? value : undefined);
+        const expired = status === "not_eligible" && receipt.code === "recall_window_expired";
         return result(status, {
+          ...(expired ? { reason: receipt.code, limit: boundedState(receipt.reason) } : {}),
           remoteOutcome: boundedState(receipt.remoteOutcome),
           profileProjection: boundedState(receipt.profileProjection),
           note:
