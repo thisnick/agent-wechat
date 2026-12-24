@@ -11,21 +11,17 @@ async function seedPartialQuotes(sim) {
   const target = initial.find((m) => m.body?.includes("Tuesday at 5pm"));
   if (!target) throw new Error("Failed to locate seeded partial-quote target message");
   await sim.advance(20);
-  await sim.client.sendText(ACCOUNT.id, world.mei, "5pm works much better — see you then!", "scenes-partial-quote-1", {
-    quote: {
-      messageId: target.id,
-      serverId: target.serverId,
-      partial: { text: "Tuesday at 5pm", occurrence: 0 },
-    },
+  await sim.inbound(world.mei, "5pm works much better — see you then!", {
+    self: true,
+    replyTo: target.serverId,
+    partial: { text: "Tuesday at 5pm", occurrence: 0 },
   });
   await sim.settled(world.mei, initial.length + 1);
   await sim.advance(20);
-  await sim.client.sendText(ACCOUNT.id, world.mei, "Station entrance?", "scenes-partial-quote-2", {
-    quote: {
-      messageId: target.id,
-      serverId: target.serverId,
-      partial: { text: "Let's meet Tuesday" },
-    },
+  await sim.inbound(world.mei, "Station entrance?", {
+    self: true,
+    replyTo: target.serverId,
+    partial: { text: "Let's meet Tuesday" },
   });
   await sim.settled(world.mei, initial.length + 2);
   const messages = await sim.messages(world.mei);

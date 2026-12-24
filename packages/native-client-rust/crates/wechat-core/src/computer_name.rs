@@ -51,6 +51,12 @@ mod tests {
     use std::time::{Duration, Instant};
     use wechat_error::ErrorCode;
     use wechat_protocol::{AccountState, DeviceProfile, Heartbeat, LoginStatus, NativeOptions};
+    use wechat_store::Operation;
+
+    const STALE_SESSION_KEY: u8 = 2;
+    const RENEWED_SESSION_KEY: u8 = 77;
+    // A guard against a hang, not a timing check.
+    const WAIT_DEADLINE: Duration = Duration::from_secs(20);
 
     #[derive(Default)]
     struct RecordedNames {
@@ -58,6 +64,7 @@ mod tests {
         saved_logins: Mutex<Vec<String>>,
         renewals: Mutex<Vec<String>>,
         reject_heartbeat: std::sync::atomic::AtomicBool,
+        reached_upstream: tokio::sync::Notify,
     }
 
     struct StubChallenge;
@@ -100,6 +107,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(computer_name.to_owned());
+            self.reached_upstream.notify_one();
             Ok(Box::new(StubChallenge))
         }
         fn start_saved_device_login(
@@ -112,12 +120,18 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(computer_name.to_owned());
+            self.reached_upstream.notify_one();
             Ok(Box::new(StubChallenge))
         }
-        fn heartbeat(&self, _state: &mut AccountState, _cursor: &[u8]) -> Result<Heartbeat> {
+        fn heartbeat(&self, state: &mut AccountState, _cursor: &[u8]) -> Result<Heartbeat> {
+            let stale = state.session_key.as_slice() == [STALE_SESSION_KEY; 16];
+            if stale {
+                self.reached_upstream.notify_one();
+            }
             if self
                 .reject_heartbeat
                 .load(std::sync::atomic::Ordering::SeqCst)
+                && stale
             {
                 return Err(wechat_protocol::ServiceRejected::new(
                     wechat_protocol::Service::Heartbeat,
@@ -131,9 +145,12 @@ mod tests {
             })
         }
         fn renew_session(&self, state: &AccountState, computer_name: &str) -> Result<AccountState> {
-            self.renewals.lock().unwrap().push(computer_name.to_owned());
+            let mut renewals = self.renewals.lock().unwrap();
+            let call = u8::try_from(renewals.len()).unwrap();
+            renewals.push(computer_name.to_owned());
             let mut next = state.clone();
-            next.session_key.fill(77);
+            next.session_key
+                .fill(RENEWED_SESSION_KEY.wrapping_add(call));
             Ok(next)
         }
     }
@@ -145,7 +162,7 @@ mod tests {
             uin: 42,
             own_username: "wxid_computer_name_test".into(),
             cookie: vec![1; 15],
-            session_key: vec![2; 16],
+            session_key: vec![STALE_SESSION_KEY; 16],
             request_key: vec![3; 24],
             response_key: vec![4; 24],
             auto_auth_key: wechat_protocol::protobuf::message(&[
@@ -161,19 +178,44 @@ mod tests {
         }
     }
 
-    async fn wait_terminal(core: &Core, account: &str, id: &str) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            let op = core.store.operation(account, id).unwrap();
-            if matches!(
+    async fn wait_terminal(
+        core: &Core,
+        upstream: &RecordedNames,
+        account: &str,
+        id: &str,
+    ) -> Operation {
+        // Wait until the spawned login task enters its upstream call (while
+        // holding the account gate), then take the gate so the task has
+        // persisted its terminal state and released its active registration.
+        tokio::time::timeout(WAIT_DEADLINE, upstream.reached_upstream.notified())
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "login operation did not reach upstream: {:?}",
+                    core.store.operation(account, id)
+                )
+            });
+        let gate = core.gate(account).unwrap();
+        let guard = tokio::time::timeout(WAIT_DEADLINE, gate.lock())
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "login operation did not release account gate: {:?}",
+                    core.store.operation(account, id)
+                )
+            });
+        drop(guard);
+        let op = core.store.operation(account, id).unwrap();
+        assert!(
+            matches!(
                 op.state.as_str(),
                 "succeeded" | "failed" | "cancelled" | "expired" | "rejected" | "needs_login"
-            ) {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("login operation did not finish in time");
+            ),
+            "expected terminal login operation, got {} ({})",
+            op.state,
+            op.result
+        );
+        op
     }
 
     #[test]
@@ -234,7 +276,8 @@ mod tests {
             )
             .await
             .unwrap();
-        wait_terminal(&core, "one", &op.id).await;
+        let done = wait_terminal(&core, &upstream, "one", &op.id).await;
+        assert_eq!(done.state, "rejected");
         assert_eq!(
             upstream.qr_logins.lock().unwrap().as_slice(),
             ["Office Linux Box"]
@@ -254,7 +297,8 @@ mod tests {
             )
             .await
             .unwrap();
-        wait_terminal(&core, "one", &op.id).await;
+        let done = wait_terminal(&core, &upstream, "one", &op.id).await;
+        assert_eq!(done.state, "rejected");
         assert_eq!(
             upstream.saved_logins.lock().unwrap().as_slice(),
             ["Office Linux Box"]
@@ -275,10 +319,26 @@ mod tests {
             )
             .await
             .unwrap();
-        wait_terminal(&core, "one", &op.id).await;
+        let done = wait_terminal(&core, &upstream, "one", &op.id).await;
+        assert_eq!(done.state, "succeeded");
+        assert_eq!(done.result["method"], "active_or_renewed");
+        assert_eq!(core.account_status("one").unwrap()["authenticated"], true);
+        assert_eq!(
+            core.account_state("one").unwrap().session_key,
+            [RENEWED_SESSION_KEY; 16]
+        );
         assert_eq!(
             upstream.renewals.lock().unwrap().as_slice(),
             ["Office Linux Box"]
+        );
+
+        core.shutdown();
+        core.wake_account("one");
+        drop(
+            tokio::time::timeout(WAIT_DEADLINE, core.lock_account("one"))
+                .await
+                .expect("account lock did not drain on shutdown")
+                .unwrap(),
         );
     }
 }
