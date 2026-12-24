@@ -619,6 +619,7 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(favorites_bind_tags(bindings: &[wechat_protocol::favorites::FavoriteTagBinding]) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_bind_tags);
     forward!(favorites_rename_tags(renames: &[wechat_protocol::favorites::FavoriteTagRename]) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_rename_tags);
     forward!(favorites_delete_tags(ids: &[u32]) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_delete_tags);
+    forward!(favorites_star(id: u32, starred: bool) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_star);
     forward!(favorites_add(request: &wechat_protocol::favorites::FavoriteAddRequest) -> wechat_protocol::favorites::FavoriteAddReply => favorites_add);
     forward!(favorites_touch(id: u32, update_time: u32) -> wechat_protocol::favorites::FavoriteTouchReply => favorites_touch);
     forward!(favorites_edit(id: u32, xml: &str) -> wechat_protocol::favorites::FavoriteEditReply => favorites_edit);

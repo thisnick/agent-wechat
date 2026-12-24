@@ -235,6 +235,28 @@ fn add_touch_tag_lifecycle_and_delete_roundtrip() {
         .xml
         .contains(&format!("<tagidlist><tagid>{tag_id}</tagid></tagidlist>")));
 
+    for starred in [true, false] {
+        let reply: FavoriteChangeReply = rpc(
+            &engine,
+            &session,
+            FavoritesRpc::Star {
+                id: added.id,
+                starred,
+            },
+        );
+        assert_eq!(reply.results[0].ret, Some(0));
+        let after: FavoriteBatch = rpc(
+            &engine,
+            &session,
+            FavoritesRpc::BatchGet {
+                ids: vec![added.id],
+            },
+        );
+        let expected = format!("<startype>{}</startype>", u8::from(starred));
+        assert!(after.objects[0].xml.contains(&expected));
+        assert!(after.objects[0].update_seq > batch.objects[0].update_seq);
+    }
+
     let deleted_tag: FavoriteChangeReply = rpc(
         &engine,
         &session,

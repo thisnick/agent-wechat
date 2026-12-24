@@ -80,6 +80,7 @@ payloads! {
     "MomentsStatus" => wechat_core::MomentsStatus,
     "MomentFeedReadRequest" => crate::moments::MomentFeedReadRequest,
     "MomentFeedRead" => wechat_core::MomentFeedRead,
+    "MomentUpdate" => crate::moments::MomentUpdate,
     "MomentCommentBody" => crate::moments::MomentCommentBody,
     "MomentCommentOperation" => crate::moments::MomentCommentOperation,
     "MomentPostRequest" => wechat_core::MomentPostRequest,

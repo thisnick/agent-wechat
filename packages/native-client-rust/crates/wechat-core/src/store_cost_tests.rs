@@ -194,6 +194,12 @@ fn connect_push(core: &Core) {
 /// work. Only the schedule's clock is virtual: work that checks the wall
 /// clock, such as a retry delay, sees almost no time pass.
 async fn worker_passes(core: &Arc<Core>, seconds: u64) -> Vec<StoreCounts> {
+    // The first pass would otherwise start the one-time repair of older
+    // messages, whose reads aren't an idle account's work.
+    core.compressed_field_repairs.lock().unwrap().insert(
+        "one".into(),
+        super::super::compressed_field_repair::RepairState::Settled,
+    );
     let start = Instant::now();
     let elapsed = std::sync::atomic::AtomicU64::new(0);
     let now = || start + Duration::from_secs(elapsed.load(Ordering::Relaxed));

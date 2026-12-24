@@ -386,6 +386,10 @@ export class NativeWeChatClient extends NativeProfileMethods {
       Math.max(this.timeoutMs, this.mediaTimeoutMs),
     );
   }
+  /** Star a favorite on WeChat, or take its star away. The favorite itself shows it with the sync that follows. */
+  setFavoriteStarred(accountId: string, favoriteId: number, starred: boolean): Promise<import("./native.generated.js").FavoriteTagsChange> {
+    return this.favoriteChange(`favorites/${id(String(favoriteId))}`, accountId, "PATCH", { starred });
+  }
   /** Rename a Favorites tag on WeChat. */
   renameFavoriteTag(accountId: string, tagId: number, name: string): Promise<import("./native.generated.js").FavoriteChange> {
     return this.favoriteChange(`favorite-tags/${id(String(tagId))}`, accountId, "PATCH", { name });

@@ -55,6 +55,8 @@ mod file_uploads;
 pub use file_uploads::*;
 mod group_detail_record;
 pub use group_detail_record::*;
+mod frame_repair;
+pub use frame_repair::*;
 mod images;
 mod initialize;
 mod keys;

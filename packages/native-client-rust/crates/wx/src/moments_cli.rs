@@ -1,7 +1,7 @@
 //! `wx moments`: list the feed or one person's album, read one post, save or
 //! download a post's photos or videos, list and mark notices read, like,
-//! unlike, comment on and delete a comment of a post, and publish a post and
-//! delete your own post.
+//! unlike, comment on and delete a comment of a post, publish a post, and pin
+//! or delete your own post.
 use super::*;
 use moments_share_cli::ShareArgs;
 use sha2::{Digest, Sha256};
@@ -26,6 +26,9 @@ pub enum MomentsCommand {
         /// List this WeChat ID's album (your own included) instead of the feed.
         #[arg(long)]
         author: Option<String>,
+        /// List only the posts this person pinned to the top of their album.
+        #[arg(long, requires = "author")]
+        pinned: bool,
         /// Continue below this post ID: the previous page's `next`.
         #[arg(long)]
         before: Option<String>,
@@ -124,6 +127,16 @@ pub enum MomentsCommand {
         id: String,
         /// Comment ID, from the post's comments.
         comment: String,
+    },
+    /// Pin one of your own posts to the top of your album.
+    Pin {
+        /// Post ID from wx moments list.
+        id: String,
+    },
+    /// Take the pin of one of your own posts away.
+    Unpin {
+        /// Post ID from wx moments list.
+        id: String,
     },
     /// Publish a post. It is sent once: when its outcome is unknown it is
     /// not sent again; check your album before posting again.
@@ -374,6 +387,7 @@ pub(super) async fn run(
         }
         MomentsCommand::List {
             author,
+            pinned,
             before,
             limit,
             refresh,
@@ -382,6 +396,7 @@ pub(super) async fn run(
                 r.path("moments")?,
                 &[
                     ("author", author),
+                    ("pinned", pinned.then(|| "true".to_owned())),
                     ("before", before),
                     ("limit", limit.map(|n| n.to_string())),
                     ("refresh", refresh.then(|| "true".to_owned())),
@@ -427,6 +442,8 @@ pub(super) async fn run(
             let path = r.path(&format!("moments/{}/like", encode(&id)))?;
             r.request(reqwest::Method::DELETE, &path, None, None).await
         }
+        MomentsCommand::Pin { id } => set_pinned(r, &id, true).await,
+        MomentsCommand::Unpin { id } => set_pinned(r, &id, false).await,
         MomentsCommand::Comment {
             id,
             text,
@@ -442,6 +459,13 @@ pub(super) async fn run(
             r.request(reqwest::Method::DELETE, &path, None, None).await
         }
     }
+}
+
+async fn set_pinned(r: &Remote, id: &str, pinned: bool) -> Result<Value> {
+    let path = r.path(&format!("moments/{}", encode(id)))?;
+    let body = json!({"pinned": pinned});
+    r.request(reqwest::Method::PATCH, &path, Some(body), None)
+        .await
 }
 
 pub(crate) async fn save_media(
@@ -729,6 +753,10 @@ impl ReceiptState {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "moments_pins_cli_tests.rs"]
+mod pins_tests;
 
 #[cfg(test)]
 mod tests {

@@ -66,7 +66,7 @@ request FavoriteQuery.tag | integer, nullable, min 0, format uint32 | Only favor
 request FavoriteQuery.type | string, nullable, values text|image|voice|video|link|location|music|file|chat_history|sight|note|mini_program|channels|other | Only favorites of this type, such as `link` or `chat_history`. `other` is refused.
 request FavoriteTagUpdate | object, rejects unknown fields | A tag's new name.
 request FavoriteTagUpdate.name | string, required | The new name, 1 to 28 characters.
-request FavoriteTagsUpdate | object, rejects unknown fields | Tags to add to a favorite and to remove from it, sent to WeChat together.
+request FavoriteTagsUpdate | object, rejects unknown fields | A change to a favorite: tags to add and to remove, sent to WeChat together, or its star. Give tags or `starred`, not both.
 request FavoriteTagsUpdate.addTags | array of integer, default [] | Tags to add: a stored tag's ID, or a name. A name no stored tag has creates the tag; it may have at most 28 characters.
 request FavoriteTagsUpdate.addTags[] | integer | A tag named in a change: a stored tag's ID, or a tag name.
 request FavoriteTagsUpdate.addTags[]<variant1> | integer, min 0, format uint32 | The ID of a stored tag, from `GET /favorite-tags`.
@@ -75,6 +75,7 @@ request FavoriteTagsUpdate.removeTags | array of integer, default [] | Tags to r
 request FavoriteTagsUpdate.removeTags[] | integer | A tag named in a change: a stored tag's ID, or a tag name.
 request FavoriteTagsUpdate.removeTags[]<variant1> | integer, min 0, format uint32 | The ID of a stored tag, from `GET /favorite-tags`.
 request FavoriteTagsUpdate.removeTags[]<variant2> | string | A tag name, matched exactly. Adding a name no stored tag has creates a tag; it may have at most 28 characters.
+request FavoriteTagsUpdate.starred | boolean, nullable, default null | True to star the favorite, false to take its star away.
 request ForwardKeyQuery | object, rejects unknown fields | Query parameters for looking up a message-forward operation by its idempotency key.
 request ForwardKeyQuery.key | string, required | The `Idempotency-Key` originally supplied when creating the forward operation, up to 200 characters.
 request GroupNoteSendRequest | object | Start a Group Note (接龙) or add your entry to one.
@@ -266,10 +267,13 @@ request MomentPostRequest.visibility.labelIds | array of integer, default [], wh
 request MomentPostRequest.visibility.users | array of string, default [], when kind visible_to|hidden_from | WeChat IDs.
 request MomentQuery | object, rejects unknown fields | How to read one post.
 request MomentQuery.refresh | boolean, nullable | Read the post from WeChat again even when it is stored.
+request MomentUpdate | object, rejects unknown fields | A change to one of this account's own posts.
+request MomentUpdate.pinned | boolean, required | True to pin the post to the top of this account's album, false to take its pin away.
 request MomentsQuery | object, rejects unknown fields | Which page of Moments to list.
 request MomentsQuery.author | string, nullable | List this WeChat ID's album (the account's own included) instead of the feed.
 request MomentsQuery.before | string, nullable | Continue below this post ID: the previous page's `next`.
 request MomentsQuery.limit | integer, nullable, min 0, format uint | Return at most this many posts, 1 to 100 (default 20).
+request MomentsQuery.pinned | boolean, nullable | List only the posts `author` pinned to the top of their album, newest first. The first page is read from WeChat. Needs `author`.
 request MomentsQuery.refresh | boolean, nullable | Read this page from WeChat again even when its posts are stored. The first page is always read from WeChat.
 request MoveCustomStickerRequest | object, rejects unknown fields | Move one Saved sticker using a collection revision precondition.
 request MoveCustomStickerRequest.position | object, required, rejects unknown fields | Requested relative placement.
@@ -675,6 +679,7 @@ response Favorite.source | object, required | Where the favorite was saved from.
 response Favorite.source.chat | string, required, nullable | ID of the group it was saved from. Null when it was not saved from a group.
 response Favorite.source.from | string, required, nullable | ID of the account whose message or post was saved. Null when unknown.
 response Favorite.source.sourceId | string, required, nullable | WeChat's own identifier for the saved message or source. Null when none.
+response Favorite.starred | boolean, required, nullable | Whether the favorite has a star. Null when that isn't known: the favorite is still pending, or the official Linux client saved it, which leaves the star out. Null doesn't mean it has no star.
 response Favorite.status | string, required, values pending|complete | Whether the favorite's details are stored yet.
 response Favorite.tags | array of object, required | The favorite's tags, in the order WeChat lists them.
 response Favorite.tags[] | object | A tag on a favorite.
@@ -730,6 +735,7 @@ response FavoriteAdd.favorite.source | object, required | Where the favorite was
 response FavoriteAdd.favorite.source.chat | string, required, nullable | ID of the group it was saved from. Null when it was not saved from a group.
 response FavoriteAdd.favorite.source.from | string, required, nullable | ID of the account whose message or post was saved. Null when unknown.
 response FavoriteAdd.favorite.source.sourceId | string, required, nullable | WeChat's own identifier for the saved message or source. Null when none.
+response FavoriteAdd.favorite.starred | boolean, required, nullable | Whether the favorite has a star. Null when that isn't known: the favorite is still pending, or the official Linux client saved it, which leaves the star out. Null doesn't mean it has no star.
 response FavoriteAdd.favorite.status | string, required, values pending|complete | Whether the favorite's details are stored yet.
 response FavoriteAdd.favorite.tags | array of object, required | The favorite's tags, in the order WeChat lists them.
 response FavoriteAdd.favorite.tags[] | object | A tag on a favorite.
@@ -758,6 +764,7 @@ response FavoriteList.items[].source | object, required | Where the favorite was
 response FavoriteList.items[].source.chat | string, required, nullable | ID of the group it was saved from. Null when it was not saved from a group.
 response FavoriteList.items[].source.from | string, required, nullable | ID of the account whose message or post was saved. Null when unknown.
 response FavoriteList.items[].source.sourceId | string, required, nullable | WeChat's own identifier for the saved message or source. Null when none.
+response FavoriteList.items[].starred | boolean, required, nullable | Whether the favorite has a star. Null when that isn't known: the favorite is still pending, or the official Linux client saved it, which leaves the star out. Null doesn't mean it has no star.
 response FavoriteList.items[].status | string, required, values pending|complete | Whether the favorite's details are stored yet.
 response FavoriteList.items[].tags | array of object, required | The favorite's tags, in the order WeChat lists them.
 response FavoriteList.items[].tags[] | object | A tag on a favorite.
@@ -783,10 +790,11 @@ response FavoriteTags.tags[] | object | A Favorites tag.
 response FavoriteTags.tags[].id | integer, required, min 0, format uint32 | Tag ID. Pass it as `tag` to list the tag's favorites.
 response FavoriteTags.tags[].itemCount | integer, required, min 0, format uint64 | How many favorites carry the tag.
 response FavoriteTags.tags[].name | string, required | Tag name.
-response FavoriteTagsChange | object | The outcome of adding and removing a favorite's tags.
+response FavoriteTagsChange | object | The outcome of adding and removing a favorite's tags, or of starring it.
 response FavoriteTagsChange.id | integer, required, min 0, format uint32 | Favorite ID.
 response FavoriteTagsChange.profileError | string, required, nullable | Why the tags WeChat created could not be stored in the profile; null when they were. The next sync stores them.
-response FavoriteTagsChange.tags | array of object, required | Each tag added or removed, adds first, in request order.
+response FavoriteTagsChange.starred | boolean, nullable | Whether the favorite now has a star, when the request set it and WeChat accepted it; left out when the request changed tags. The favorite itself shows it with the sync that follows.
+response FavoriteTagsChange.tags | array of object, required | Each tag added or removed, adds first, in request order. Empty when the request set the star.
 response FavoriteTagsChange.tags[] | object | One tag added to or removed from a favorite.
 response FavoriteTagsChange.tags[].action | string, required, values add|remove | Added or removed.
 response FavoriteTagsChange.tags[].id | integer, required, nullable, min 0, format uint32 | Tag ID; null for a new tag WeChat did not report back.
@@ -1021,6 +1029,7 @@ response Moment.media[].height | integer, required, nullable, min 0, format uint
 response Moment.media[].index | integer, required, min 0, format uint32 | Position in the post, used in the content route.
 response Moment.media[].kind | string, required, values image|video | Photo or video.
 response Moment.media[].width | integer, required, nullable, min 0, format uint32 | Width in pixels, when advertised.
+response Moment.pinned | boolean, required | Whether the author pinned the post to the top of their album, as WeChat last said: with the post for one of this account's own, or with its author's album or pinned posts for anyone else's.
 response Moment.share | object, required, nullable | What the post shares, for a post that shares something: a link, an article, a Channels post or live stream, a song, a Ting item, a Mini Program, a LiteApp or a note.
 response Moment.share.album | string, nullable | A song's album.
 response Moment.share.appId | string, nullable | The app: a song's app ID, a Mini Program's user name or a LiteApp's ID.
@@ -1137,6 +1146,7 @@ response MomentPage.items[].media[].height | integer, required, nullable, min 0,
 response MomentPage.items[].media[].index | integer, required, min 0, format uint32 | Position in the post, used in the content route.
 response MomentPage.items[].media[].kind | string, required, values image|video | Photo or video.
 response MomentPage.items[].media[].width | integer, required, nullable, min 0, format uint32 | Width in pixels, when advertised.
+response MomentPage.items[].pinned | boolean, required | Whether the author pinned the post to the top of their album, as WeChat last said: with the post for one of this account's own, or with its author's album or pinned posts for anyone else's.
 response MomentPage.items[].share | object, required, nullable | What the post shares, for a post that shares something: a link, an article, a Channels post or live stream, a song, a Ting item, a Mini Program, a LiteApp or a note.
 response MomentPage.items[].share.album | string, nullable | A song's album.
 response MomentPage.items[].share.appId | string, nullable | The app: a song's app ID, a Mini Program's user name or a LiteApp's ID.
@@ -3224,7 +3234,7 @@ route GET /v1/accounts/{a}/messages/{id}/red-packet | scope read, query RedPacke
 route GET /v1/accounts/{a}/mini-programs/{app} | scope read, response MiniProgram, sdk response MiniProgram | Look up a Mini Program by its public AppID: name, description, icon, released version and the addresses it may connect to. Asks WeChat each time and stores nothing. It does not open the program.
 route GET /v1/accounts/{a}/mini-programs/{app}/packages/{version}/{package} | scope media, response application/octet-stream | Download a Mini Program's package (.wxapkg, up to 32 MiB) as WeChat delivers it. `version` must be the released version and `package` must be `whole`. The daemon checks the file against WeChat's MD5 and never runs it.
 route GET /v1/accounts/{a}/moment-notices | scope read, query MomentNoticesQuery, response MomentNoticePage, sdk response MomentNoticePage | List the likes, comments, replies and mentions on this account's posts and comments that the Moments sync stored in the profile, newest first.
-route GET /v1/accounts/{a}/moments | scope read, query MomentsQuery, response MomentPage, sdk response MomentPage | List the feed, or one person's album, newest first; the first page is read from WeChat and stored in the profile.
+route GET /v1/accounts/{a}/moments | scope read, query MomentsQuery, response MomentPage, sdk response MomentPage | List the feed, one person's album or the posts they pinned to it, newest first; the first page is read from WeChat and stored in the profile.
 route GET /v1/accounts/{a}/moments/status | scope read, response MomentsStatus, sdk response MomentsStatus | Read the local Moments feed indicator (latest observed friend post) and unread interaction notice count from sns.db without querying WeChat.
 route GET /v1/accounts/{a}/moments/{id} | scope read, query MomentQuery, response Moment, sdk response Moment | Read one post from the profile, or from WeChat when it is not stored or refresh is set.
 route GET /v1/accounts/{a}/moments/{id}/article | scope read, response MessageArticle, sdk response MessageArticle | Read the Official Account article a stored Moments post links to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.
@@ -3257,8 +3267,9 @@ route PATCH /v1/accounts/{a}/contact-labels/{id} | scope admin, request NativeCo
 route PATCH /v1/accounts/{a}/contacts/{id} | scope admin, request NativeContactUpdate, response NativeOperation, status 202, sdk response NativeOperation | Change relationship privacy, the remark, the private description or the labels against the inspected version. A WeCom contact takes no description, labels or privacy. It sets values against `expectedVersion`, so it takes no Idempotency-Key.
 route PATCH /v1/accounts/{a}/custom-stickers/{id} | scope send, idempotency key required, request MoveCustomStickerRequest, response MediaJob, status 202, sdk request MoveCustomStickerRequest, sdk response MediaJob | Change Saved placement using If-Match and a relative anchor.
 route PATCH /v1/accounts/{a}/favorite-tags/{id} | scope admin, request FavoriteTagUpdate, response FavoriteChange, sdk response FavoriteChange | Rename a Favorites tag on WeChat.
-route PATCH /v1/accounts/{a}/favorites/{id} | scope admin, request FavoriteTagsUpdate, response FavoriteTagsChange, sdk response FavoriteTagsChange | Add tags to a favorite and remove tags from it on WeChat, in one request. Names no tag has create tags.
+route PATCH /v1/accounts/{a}/favorites/{id} | scope admin, request FavoriteTagsUpdate, response FavoriteTagsChange, sdk response FavoriteTagsChange | Add tags to a favorite and remove tags from it on WeChat, in one request, or star it. Names no tag has create tags.
 route PATCH /v1/accounts/{a}/groups/{id} | scope admin, idempotency key optional, request NativeGroupUpdate, response NativeOperation, status 202, sdk response NativeOperation | Change one group setting: rename it, set your private remark for it, or save it to or remove it from Contacts. Renaming needs an Idempotency-Key, since each rename posts a notice in the chat; a remark or save-to-contacts change ignores it.
+route PATCH /v1/accounts/{a}/moments/{id} | scope send, request MomentUpdate, response Moment, sdk request MomentUpdate, sdk response Moment | Pin this account's own post to the top of its album, or take its pin away. Takes no idempotency key: repeating it leaves the same state.
 route PATCH /v1/accounts/{a}/profile | scope admin, request OwnProfilePatchInput, response OwnProfileView, sdk request OwnProfilePatchInput, sdk response OwnProfileView | Update one or more personal profile fields (nickname, gender, region, signature, pat suffix) on WeChat and project the refreshed result. Takes no idempotency key; repeating sets the same values.
 route PATCH /v1/accounts/{a}/settings | scope media, request AccountSettings, response AccountSettings, sdk request AccountSettings, sdk response AccountSettings | Replace the account settings, such as the largest file to download automatically.
 route POST /v1/accounts | scope admin, request CreateAccountRequest, response untyped, status 201 | Register a new account, optionally with an ID and alias. The token must cover every account.

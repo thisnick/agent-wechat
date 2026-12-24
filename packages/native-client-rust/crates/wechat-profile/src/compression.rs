@@ -7,7 +7,7 @@ use std::io::Read;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const FRAME_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
 /// Each compressible message column with the column that marks it compressed.
-const COMPRESSIBLE: [(&str, &str); 2] = [
+pub(crate) const COMPRESSIBLE: [(&str, &str); 2] = [
     ("message_content", "WCDB_CT_message_content"),
     ("source", "WCDB_CT_source"),
 ];
@@ -27,6 +27,11 @@ pub(crate) fn compress(bytes: &[u8]) -> Result<Vec<u8>> {
 /// independent of media type; raw protocol bytes stay in the durable sidecar.
 pub fn compressed_profile_field(bytes: &[u8]) -> Result<SqlValue> {
     Ok(SqlValue::Blob(STANDARD.encode(compress(bytes)?)))
+}
+
+/// Whether the bytes are a frame whose header leaves the content size out.
+pub(crate) fn lacks_size(frame: &[u8]) -> bool {
+    matches!(zstd::zstd_safe::get_frame_content_size(frame), Ok(None))
 }
 
 /// The content of a frame, with or without a stated size. `None` when the
@@ -81,7 +86,7 @@ fn same_content(left: &SqlValue, right: &SqlValue) -> bool {
 mod writers_tests;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const SOURCE: &str = concat!(
@@ -112,7 +117,7 @@ mod tests {
 
     /// The frame older versions wrote: complete, but without its content size.
     #[expect(clippy::disallowed_methods)]
-    fn frame_without_size(content: &[u8]) -> Vec<u8> {
+    pub(crate) fn frame_without_size(content: &[u8]) -> Vec<u8> {
         let frame = zstd::stream::encode_all(content, 3).unwrap();
         assert_eq!(stated_size(&frame), None);
         frame

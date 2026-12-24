@@ -1,7 +1,7 @@
 //! Moments: the feed or one person's album, one post, a post's photo or
 //! video content, the notices the Moments sync stored, liking, commenting,
-//! unliking and deleting a comment, and publishing a post and deleting this
-//! account's own post. `lib.rs` registers these routes.
+//! unliking and deleting a comment, and publishing a post and pinning or
+//! deleting this account's own post. `lib.rs` registers these routes.
 use super::*;
 use axum::routing::{delete, put};
 
@@ -10,7 +10,10 @@ pub(super) fn routes() -> Router<App> {
         .api_route("/v1/accounts/{a}/moments", get(list).post(create))
         .api_route("/v1/accounts/{a}/moments/status", get(status))
         .api_route("/v1/accounts/{a}/moments/read", post(read_feed))
-        .api_route("/v1/accounts/{a}/moments/{id}", get(moment).delete(remove))
+        .api_route(
+            "/v1/accounts/{a}/moments/{id}",
+            get(moment).patch(update).delete(remove),
+        )
         .api_route(
             "/v1/accounts/{a}/moments/{id}/media/{index}/content",
             get(content),
@@ -30,7 +33,7 @@ pub(super) fn routes() -> Router<App> {
 
 /// TypeScript declarations of the Moments payloads, which `contracts::typescript`
 /// appends after its own.
-pub(crate) fn declarations() -> [String; 42] {
+pub(crate) fn declarations() -> [String; 43] {
     use ts_rs::TS;
     [
         wechat_core::MomentPostRequest::decl(),
@@ -74,6 +77,7 @@ pub(crate) fn declarations() -> [String; 42] {
         MomentNoticesQuery::decl(),
         MomentFeedReadRequest::decl(),
         MomentCommentBody::decl(),
+        MomentUpdate::decl(),
         MomentCommentOperation::decl(),
     ]
 }
@@ -109,6 +113,10 @@ pub(crate) struct MomentsQuery {
     /// first page is always read from WeChat.
     #[ts(optional)]
     refresh: Option<bool>,
+    /// List only the posts `author` pinned to the top of their album, newest
+    /// first. The first page is read from WeChat. Needs `author`.
+    #[ts(optional)]
+    pinned: Option<bool>,
 }
 
 /// How to read one post.
@@ -118,6 +126,15 @@ pub(crate) struct MomentQuery {
     /// Read the post from WeChat again even when it is stored.
     #[ts(optional)]
     refresh: Option<bool>,
+}
+
+/// A change to one of this account's own posts.
+#[derive(Deserialize, ts_rs::TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct MomentUpdate {
+    /// True to pin the post to the top of this account's album, false to take
+    /// its pin away.
+    pinned: bool,
 }
 
 /// Which file of a post's photo or video, or a Channels favorite's cover or video.
@@ -165,7 +182,8 @@ async fn list(
 ) -> ApiResult<Json<wechat_core::MomentPage>> {
     c.require(Some(&a), "read")?;
     let query = wechat_core::MomentQuery::new(q.author.as_deref(), q.before.as_deref(), q.limit)?
-        .with_refresh(q.refresh.unwrap_or(false));
+        .with_refresh(q.refresh.unwrap_or(false))
+        .with_pinned(q.pinned.unwrap_or(false))?;
     Ok(Json(
         app.core
             .moments_page(&a, query)
@@ -213,6 +231,21 @@ async fn create(
         checked::<wechat_store::MomentPostJob>(
             serde_json::to_value(job).map_err(anyhow::Error::from)?,
         )?,
+    ))
+}
+
+async fn update(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+    Json(body): Json<MomentUpdate>,
+) -> ApiResult<Json<wechat_core::Moment>> {
+    c.require(Some(&a), "send")?;
+    Ok(Json(
+        app.core
+            .pin_moment(&a, &id, body.pinned)
+            .await
+            .map_err(logged("pin"))?,
     ))
 }
 
