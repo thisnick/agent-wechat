@@ -309,16 +309,18 @@ impl NativePersonalSession {
             return None;
         }
         let room = self.active.as_ref()?;
-        if !room.av_for_joined_peer {
-            return None;
-        }
         let member = room.members.get(&room.peer)?;
         if member.status != 1 {
             return None;
         }
         // WeChat's replacement AV snapshot omits members whose mic (and camera,
-        // for video calls) are off, so an absent joined peer has av_status == 0.
-        let status = room.av.get(&member.member).map_or(0, |(status, _)| *status);
+        // for video calls) are off; treat an absent joined peer as status 0
+        // only once an AV snapshot has arrived for the joined peer.
+        let status = match room.av.get(&member.member) {
+            Some(&(status, _)) => status,
+            None if room.av_for_joined_peer => 0,
+            None => return None,
+        };
         if room.video_mode {
             (status <= 3).then_some(status & 1 == 0)
         } else {
@@ -336,14 +338,18 @@ impl NativePersonalSession {
             return None;
         }
         let room = self.active.as_ref()?;
-        if !room.video_mode || !room.av_for_joined_peer {
+        if !room.video_mode {
             return None;
         }
         let member = room.members.get(&room.peer)?;
         if member.status != 1 {
             return None;
         }
-        let status = room.av.get(&member.member).map_or(0, |(status, _)| *status);
+        let status = match room.av.get(&member.member) {
+            Some(&(status, _)) => status,
+            None if room.av_for_joined_peer => 0,
+            None => return None,
+        };
         (status <= 3).then_some(status & 2 != 0)
     }
 
@@ -855,7 +861,8 @@ impl NativePersonalSession {
                             "Post-start call capability reconfiguration unsupported"
                         );
                         next.cap_sequence = sequence;
-                        next.awaiting_cap = false;
+                        next.awaiting_cap =
+                            !next.media_taken && profile_shape(&engine, &channel)?[0] == 0;
                         next.engine = engine;
                         next.channel = channel;
                     }

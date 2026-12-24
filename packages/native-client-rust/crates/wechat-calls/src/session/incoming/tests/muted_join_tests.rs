@@ -570,18 +570,22 @@ fn outgoing_ringing_invite_reply(init_av: &[u8]) -> Vec<u8> {
     )
 }
 
+fn item(kind: u64, body: &[u8]) -> Vec<u8> {
+    p::message(&[p::uint(1, kind), p::bytes(2, body)]).unwrap()
+}
+
+fn sync(entries: Vec<Vec<u8>>, cursor: &[u8]) -> Vec<u8> {
+    let mut notify_fields = vec![p::uint(3, 7), p::uint(4, 9)];
+    for e in entries {
+        notify_fields.push(p::bytes(5, &e));
+    }
+    let notify = p::message(&notify_fields).unwrap();
+    let msg = p::message(&[p::uint(1, 10002), p::bytes(2, &notify)]).unwrap();
+    host_reply(&p::message(&[p::bytes(1, &item(1, &msg)), p::bytes(2, cursor)]).unwrap())
+}
+
 #[test]
 fn outgoing_split_polls_wait_for_cap_and_do_not_fabricate_mute_before_joined_av() {
-    let item = |kind, body: &[u8]| p::message(&[p::uint(1, kind), p::bytes(2, body)]).unwrap();
-    let sync = |entries: Vec<Vec<u8>>, cursor: &[u8]| {
-        let mut notify_fields = vec![p::uint(3, 7), p::uint(4, 9)];
-        for e in entries {
-            notify_fields.push(p::bytes(5, &e));
-        }
-        let notify = p::message(&notify_fields).unwrap();
-        let msg = p::message(&[p::uint(1, 10002), p::bytes(2, &notify)]).unwrap();
-        host_reply(&p::message(&[p::bytes(1, &item(1, &msg)), p::bytes(2, cursor)]).unwrap())
-    };
     let members = p::message(&[
         p::uint(1, 7),
         p::uint(2, 9),
@@ -681,4 +685,137 @@ fn outgoing_split_polls_wait_for_cap_and_do_not_fabricate_mute_before_joined_av(
     );
     assert_eq!(s.peer_microphone_muted(), Some(true));
     assert_eq!(s.peer_camera_enabled(), Some(false));
+}
+
+#[test]
+fn outgoing_av_before_roster_preserves_explicit_peer_state_and_codec0_cap_stays_waiting() {
+    let members = p::message(&[
+        p::uint(1, 7),
+        p::uint(2, 9),
+        p::uint(3, 2),
+        p::bytes(4, &member("own", 0, 1)),
+        p::bytes(4, &member("peer", 1, 1)),
+    ])
+    .unwrap();
+    let (unselected_engine, unselected_channel) = capabilities_for_codec(0);
+    let unselected_cap = p::message(&[
+        p::uint(1, 2),
+        p::bytes(
+            2,
+            &p::message(&[
+                p::bytes(1, &unselected_engine),
+                p::bytes(2, &unselected_channel),
+            ])
+            .unwrap(),
+        ),
+    ])
+    .unwrap();
+    let (engine, channel) = capabilities_for_codec(17);
+    let selected_cap = p::message(&[
+        p::uint(1, 3),
+        p::bytes(
+            2,
+            &p::message(&[p::bytes(1, &engine), p::bytes(2, &channel)]).unwrap(),
+        ),
+    ])
+    .unwrap();
+
+    // 1. Outgoing video: Poll 1 delivers explicit peer AV (mic muted, camera off: status=0)
+    //    BEFORE joined roster; Poll 2 delivers codec-0 cap update (must stay awaiting_cap);
+    //    Poll 3 delivers joined roster (must stay Waiting, not UnsupportedCallMedia);
+    //    Poll 4 delivers selected cap -> MediaReady with explicit peer mute/camera state visible.
+    let wire = video_transport(vec![
+        (CallHostRoute::AppAuth, auth_reply()),
+        (
+            CallHostRoute::Invite,
+            outgoing_ringing_invite_reply(&av_bytes_for(1, &[(0, 3, None)])),
+        ),
+        (
+            CallHostRoute::LiveSync,
+            sync(
+                vec![item(12, &av_bytes_for(2, &[(0, 3, None), (1, 0, None)]))],
+                b"c1",
+            ),
+        ),
+        (
+            CallHostRoute::LiveSync,
+            sync(vec![item(11, &unselected_cap)], b"c2"),
+        ),
+        (
+            CallHostRoute::LiveSync,
+            sync(vec![item(10, &members)], b"c3"),
+        ),
+        (
+            CallHostRoute::LiveSync,
+            sync(vec![item(11, &selected_cap)], b"c4"),
+        ),
+    ]);
+    let mut st = state();
+    let mut s =
+        NativePersonalSession::authenticate(&wire, &mut st, authority(), 1, [9; 32], parameters())
+            .unwrap();
+    s.invite_with_mode(
+        &wire,
+        &mut st,
+        authority(),
+        "peer",
+        personal::CallMediaMode::Video {
+            camera_enabled: true,
+        },
+        123,
+        tasks(1),
+    )
+    .unwrap();
+    assert_eq!(
+        s.poll(&wire, &mut st, authority(), tasks(2)).unwrap(),
+        SyncProgress::Waiting
+    );
+    assert_eq!(
+        s.poll(&wire, &mut st, authority(), tasks(3)).unwrap(),
+        SyncProgress::Waiting
+    );
+    assert_eq!(
+        s.poll(&wire, &mut st, authority(), tasks(4)).unwrap(),
+        SyncProgress::Waiting
+    );
+    assert_eq!(s.peer_microphone_muted(), Some(true));
+    assert_eq!(s.peer_camera_enabled(), Some(false));
+    assert_eq!(
+        s.poll(&wire, &mut st, authority(), tasks(5)).unwrap(),
+        SyncProgress::MediaReady
+    );
+    assert_eq!(s.peer_microphone_muted(), Some(true));
+    assert_eq!(s.peer_camera_enabled(), Some(false));
+
+    // 2. Outgoing voice: Poll 1 delivers explicit muted peer AV BEFORE Poll 2 roster + cap.
+    let wire = transport(vec![
+        (CallHostRoute::AppAuth, auth_reply()),
+        (
+            CallHostRoute::Invite,
+            outgoing_ringing_invite_reply(&av_bytes_for(1, &[(0, 1, None)])),
+        ),
+        (
+            CallHostRoute::LiveSync,
+            sync(vec![item(12, WIRE_AV_OWN_0_PEER_1_MUTED_SEQ3)], b"c1"),
+        ),
+        (
+            CallHostRoute::LiveSync,
+            sync(vec![item(10, &members), item(11, &selected_cap)], b"c2"),
+        ),
+    ]);
+    let mut st = state();
+    let mut s =
+        NativePersonalSession::authenticate(&wire, &mut st, authority(), 1, [9; 32], parameters())
+            .unwrap();
+    s.invite(&wire, &mut st, authority(), "peer", 123, tasks(1))
+        .unwrap();
+    assert_eq!(
+        s.poll(&wire, &mut st, authority(), tasks(2)).unwrap(),
+        SyncProgress::Waiting
+    );
+    assert_eq!(
+        s.poll(&wire, &mut st, authority(), tasks(3)).unwrap(),
+        SyncProgress::MediaReady
+    );
+    assert_eq!(s.peer_microphone_muted(), Some(true));
 }
