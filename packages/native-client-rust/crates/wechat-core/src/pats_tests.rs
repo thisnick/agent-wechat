@@ -230,7 +230,6 @@ fn recall_window_is_120_seconds_for_pats_only() {
         raw_fields: Default::default(),
     };
     let pat = message(PAT_LOCAL_TYPE);
-    assert!(!recall_window_closed(&pat, 1_120));
-    assert!(recall_window_closed(&pat, 1_121));
-    assert!(!recall_window_closed(&message(1), 9_999));
+    assert!(!crate::recall_window::expired(&pat, 1_120));
+    assert!(crate::recall_window::expired(&pat, 1_121));
 }

@@ -243,6 +243,18 @@ test("uncertain submission and pending/rejected outcomes never trigger automatic
     assert.equal(next.calls.filter((call) => call[0] === "recall").length, 1);
   }
 });
+test("a message past its recall time is reported as not eligible, without an operation", async () => {
+  const value = fixture();
+  value.client.recallMessage = async () => {
+    value.calls.push(["recall"]);
+    throw new NativeApiError(409, "recall_window_expired", false);
+  };
+  const result: any = await value.run();
+  assert.equal(result.details.status, "not_eligible");
+  assert.equal(result.details.reason, "recall_window_expired");
+  assert.equal(result.details.operationId, undefined);
+  assert.equal(value.calls.filter((call) => call[0] === "recall").length, 1);
+});
 test("a success without an exact target receipt cannot be reported as confirmed", async () => {
   const value = fixture();
   value.setOperation({ ...value.operation(), result: { status: "recalled" } });

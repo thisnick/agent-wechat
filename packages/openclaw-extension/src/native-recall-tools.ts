@@ -181,6 +181,8 @@ export function createNativeRecallTools(
           guard();
         } catch (error) {
           const reason = error instanceof NativeApiError ? error.code : "recall_result_unavailable";
+          // Refused before the daemon stored or sent anything.
+          if (reason === "recall_window_expired") return result("not_eligible", { reason });
           return result("needs_review", {
             reason,
             note: "Inspect the existing operation or repeat only this same message with the same idempotency key. No automatic second submission was made.",

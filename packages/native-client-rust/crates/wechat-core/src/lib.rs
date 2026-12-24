@@ -114,6 +114,7 @@ pub use wechat_media::PreparedMomentsCover;
 /// Maximum raw image upload size accepted for own avatar and Moments cover updates (10 MiB).
 pub use wechat_media::MAX_PROFILE_IMAGE_INPUT_BYTES;
 mod pats;
+mod recall_window;
 pub use pats::PatSendRequest;
 mod payments;
 mod peer_classification;

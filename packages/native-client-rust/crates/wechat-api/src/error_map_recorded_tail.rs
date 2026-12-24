@@ -361,6 +361,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "recall_target_unavailable",
     ),
+    (codes::RECALL_WINDOW_EXPIRED, 409, "recall_window_expired"),
     (
         codes::RED_PACKET_STATUS_UNAVAILABLE,
         502,
