@@ -2,7 +2,7 @@
 
 use super::{
     clean_search_html, encode_comm_kv_str, encode_comm_kv_uint, encode_search_child_mode,
-    json_str_any, json_u32_any, json_u64_any, non_empty_http_url, opt_bytes, opt_str, opt_u32,
+    json_i64_any, json_str_any, json_u64_any, non_empty_http_url, opt_bytes, opt_str, opt_u32,
     repeated_bytes, WEB_SEARCH_CLI_VERSION,
 };
 use crate::errors::{Service, ServiceRejected};
@@ -666,12 +666,10 @@ pub fn decode_web_search_response(raw: &[u8], category: &str) -> Result<WebSearc
                 if trimmed.starts_with('{') || trimmed.starts_with('[') {
                     if let Ok(val) = serde_json::from_str::<JsonValue>(trimmed) {
                         if let Some(obj) = val.as_object() {
-                            if let Some(code) = json_u32_any(obj, &["ret", "retCode", "errCode"])
+                            if let Some(code) = json_i64_any(obj, &["ret", "retCode", "errCode"])
                                 .filter(|&c| c != 0)
                             {
-                                return Err(
-                                    ServiceRejected::new(Service::WebSearch, code as i32).into()
-                                );
+                                ServiceRejected::check_wide(Service::WebSearch, code)?;
                             }
                             if obj
                                 .get("continueFlag")

@@ -1,5 +1,6 @@
 use super::*;
 use crate::protobuf as p;
+use crate::{Service, ServiceRejected};
 
 fn ok_base() -> Vec<u8> {
     p::message(&[p::uint(1, 0), p::bytes(2, b"")]).unwrap()
@@ -166,4 +167,14 @@ fn topstory_feeds_comments_and_blocklist_roundtrip() {
             .as_deref(),
         Some("cid_1")
     );
+}
+
+#[test]
+fn web_search_surfaces_negative_json_error_code() {
+    let payload = serde_json::json!({ "ret": -10002, "msg": "rejected" }).to_string();
+    let resp = p::message(&[p::bytes(1, &ok_base()), p::bytes(4, payload.as_bytes())]).unwrap();
+    let err = decode_web_search_response(&resp, "articles").unwrap_err();
+    let rejected = ServiceRejected::find(&err).expect("expected ServiceRejected");
+    assert_eq!(rejected.service, Service::WebSearch);
+    assert_eq!(rejected.code, -10002);
 }

@@ -111,6 +111,22 @@ pub(crate) fn json_u32_any(
     json_u64_any(obj, keys).and_then(|n| u32::try_from(n).ok())
 }
 
+pub(crate) fn json_i64_any(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    keys: &[&str],
+) -> Option<i64> {
+    keys.iter().find_map(|k| {
+        obj.get(*k).and_then(|v| {
+            v.as_i64()
+                .or_else(|| v.as_u64().and_then(|n| i64::try_from(n).ok()))
+                .or_else(|| {
+                    v.as_str()
+                        .and_then(|s| s.trim().replace(',', "").parse::<i64>().ok())
+                })
+        })
+    })
+}
+
 pub(crate) fn json_u64_any(
     obj: &serde_json::Map<String, serde_json::Value>,
     keys: &[&str],
