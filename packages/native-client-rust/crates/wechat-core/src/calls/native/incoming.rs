@@ -439,14 +439,7 @@ impl Actor {
             "Incoming preparation receiver closed"
         );
         self.start_preconnect();
-        // Give the offered client a chance to answer before a blocking poll
-        // starts. The actor still serializes Join, cancellation and LiveSync.
-        let wait = FIRST_ANSWER_WINDOW.min(
-            self.request
-                .expires
-                .saturating_duration_since(Instant::now()),
-        );
-        if self.wait_for_commands(wait)? {
+        if self.wait_first_answer_window()? {
             return Ok(());
         }
         let mut first_poll = true;
@@ -533,11 +526,16 @@ impl Actor {
             } else {
                 self.poll()
             };
-            first_poll = false;
             match poll {
-                Ok(true) => return self.finish_remote(),
-                Ok(false) => {}
-                Err(error) if error.is::<CallLiveSyncInterrupted>() => continue,
+                Ok(PollOutcome::Terminal) => return self.finish_remote(),
+                Ok(PollOutcome::Submitted) => {
+                    first_poll = false;
+                }
+                Ok(PollOutcome::Unsent) => continue,
+                Err(error) if error.is::<CallLiveSyncInterrupted>() => {
+                    first_poll = false;
+                    continue;
+                }
                 Err(error) if error.is::<CallRpcNotSubmitted>() => {
                     if self.drain_commands()? {
                         return Ok(());
@@ -596,7 +594,8 @@ impl Actor {
             )?;
         Ok(())
     }
-    fn poll(&mut self) -> Result<bool> {
+    fn poll(&mut self) -> Result<PollOutcome> {
+        let was_acknowledged = self.phase() == IncomingPhase::Acknowledged;
         let ignored = self.ignored_cancellations;
         let result = self
             .session
@@ -613,10 +612,13 @@ impl Actor {
             .is_err_and(|error| error.is::<CallRpcNotSubmitted>())
         {
             if self.drain_commands()? {
-                return Ok(true);
+                return Ok(PollOutcome::Terminal);
+            }
+            if was_acknowledged && self.phase() == IncomingPhase::Joined {
+                return Ok(PollOutcome::Unsent);
             }
             if self.awaiting_reject() {
-                return Ok(false);
+                return Ok(PollOutcome::Unsent);
             }
             if self.ignored_cancellations != ignored
                 && self.worker.authorized()
@@ -625,10 +627,14 @@ impl Actor {
                 // A queued Cancel briefly fenced this unsent poll, then the
                 // source phase proved it inapplicable (for example after Join).
                 // Its task remains spent; the next normal poll gets a new task.
-                return Ok(false);
+                return Ok(PollOutcome::Unsent);
             }
             if let Some(terminal) = self.unanswered_after_unsent_poll()? {
-                return Ok(terminal);
+                return Ok(if terminal {
+                    PollOutcome::Terminal
+                } else {
+                    PollOutcome::Unsent
+                });
             }
         }
         let progress = result?;
@@ -659,7 +665,11 @@ impl Actor {
                 let _ = self.transport.runtime.block_on(sink.peer_camera(camera));
             }
         }
-        Ok(matches!(progress, SyncProgress::Terminal(_)))
+        Ok(if matches!(progress, SyncProgress::Terminal(_)) {
+            PollOutcome::Terminal
+        } else {
+            PollOutcome::Submitted
+        })
     }
     fn drain_commands(&mut self) -> Result<bool> {
         self.wait_for_commands(Duration::ZERO)
@@ -960,10 +970,12 @@ impl Actor {
                 return;
             }
         };
-        let guard = self.request.guard.clone();
+        let core = Arc::downgrade(&self.core);
+        let worker = self.worker.clone();
+        let mailbox = self.mailbox.clone();
         self.preconnect =
             PreconnectHandle::start(&self.worker, target, "incoming", move |answering| {
-                answering || guard.is_current()
+                answering || unanswered::preconnect_admitted(&core, &worker, &mailbox)
             });
     }
 
@@ -1189,6 +1201,12 @@ pub(super) enum Command {
         result: oneshot::Sender<std::result::Result<IncomingCancellation, CallServiceError>>,
     },
 }
+
+enum PollOutcome {
+    Submitted,
+    Unsent,
+    Terminal,
+}
 pub(super) struct Mailbox {
     send: SyncSender<Command>,
     answer_queued: Notify,
@@ -1197,6 +1215,7 @@ pub(super) struct Mailbox {
     room_key: u64,
     member: AtomicU32,
     delivery: Mutex<()>,
+    pub(in crate::calls::native) unready_grace: unanswered::UnreadyGrace,
 }
 impl Mailbox {
     pub(super) fn new(room: u64, room_key: u64, member: u32) -> (Arc<Self>, Receiver<Command>) {
@@ -1210,6 +1229,7 @@ impl Mailbox {
                 room_key,
                 member: AtomicU32::new(member),
                 delivery: Mutex::new(()),
+                unready_grace: unanswered::UnreadyGrace::default(),
             }),
             receive,
         )
