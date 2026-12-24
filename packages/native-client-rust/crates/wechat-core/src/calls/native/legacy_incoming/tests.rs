@@ -12,6 +12,7 @@ use crate::{
 };
 use openssl::hash::{hash, MessageDigest};
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::sync::Condvar;
 use wechat_calls::audio::AudioFormat;
 use wechat_protocol::{
     calls::{
@@ -49,6 +50,8 @@ enum LegacyCase {
     OwnDeviceStatusWhileRinging(u32),
     JoinedPeerShutDown,
     JoinedHeartbeatClosed214,
+    HoldSyncBeforeHandoff,
+    HoldSyncAfterHandoff,
     LoopbackMedia {
         endpoint: SocketAddr,
         strategy: u32,
@@ -56,10 +59,40 @@ enum LegacyCase {
     },
 }
 
+#[derive(Default)]
+struct LegacyGate {
+    released: Mutex<bool>,
+    changed: Condvar,
+    entered: Notify,
+}
+
+impl LegacyGate {
+    fn release(&self) {
+        *self.released.lock().unwrap() = true;
+        self.changed.notify_all();
+    }
+
+    fn wait(&self) -> Result<()> {
+        self.entered.notify_one();
+        let (released, _) = self
+            .changed
+            .wait_timeout_while(
+                self.released.lock().unwrap(),
+                Duration::from_secs(10),
+                |released| !*released,
+            )
+            .unwrap();
+        ensure!(*released, "Synthetic legacy gate timed out");
+        Ok(())
+    }
+}
+
 struct LegacyHost {
     case: LegacyCase,
     routes: Mutex<Vec<LegacyCallRoute>>,
     sync_polls: AtomicU32,
+    sync_held: AtomicBool,
+    sync_gate: LegacyGate,
     answered: AtomicBool,
 }
 
@@ -69,6 +102,8 @@ impl LegacyHost {
             case,
             routes: Mutex::new(Vec::new()),
             sync_polls: AtomicU32::new(0),
+            sync_held: AtomicBool::new(false),
+            sync_gate: LegacyGate::default(),
             answered: AtomicBool::new(false),
         })
     }
@@ -128,8 +163,20 @@ impl TestCallIo for LegacyHost {
         request: &[u8],
         handoff: &mut dyn FnMut() -> Result<()>,
     ) -> Result<Vec<u8>> {
+        if route == LegacyCallRoute::VoipSync
+            && matches!(self.case, LegacyCase::HoldSyncBeforeHandoff)
+            && !self.sync_held.swap(true, Ordering::AcqRel)
+        {
+            self.sync_gate.wait()?;
+        }
         handoff()?;
         self.routes.lock().unwrap().push(route);
+        if route == LegacyCallRoute::VoipSync
+            && matches!(self.case, LegacyCase::HoldSyncAfterHandoff)
+            && !self.sync_held.swap(true, Ordering::AcqRel)
+        {
+            self.sync_gate.wait()?;
+        }
         match route {
             LegacyCallRoute::VoipAck => p::message(&[
                 p::bytes(1, &base_resp(0)),
@@ -347,18 +394,16 @@ impl LegacyFixture {
     async fn wait_ended(&self) -> BackendOutcome {
         tokio::time::timeout(Duration::from_secs(3), async {
             loop {
-                let done = self
-                    .backend
-                    .inner
-                    .active
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .and_then(|worker| *worker.done.lock().unwrap());
-                let snap = self.snapshot().await;
-                if let Some(outcome) = done {
-                    if !snap.availability.busy && snap.current_offer.is_none() {
-                        return outcome;
+                let active = self.backend.inner.active.lock().unwrap().clone();
+                if let Some(worker) = active {
+                    let done = *worker.done.lock().unwrap();
+                    if let Some(outcome) = done {
+                        let snap = self.snapshot().await;
+                        let closed = matches!(outcome, BackendOutcome::Ended)
+                            || worker.locally_closed.load(Ordering::Acquire);
+                        if !snap.availability.busy && snap.current_offer.is_none() && closed {
+                            return outcome;
+                        }
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -366,6 +411,64 @@ impl LegacyFixture {
         })
         .await
         .expect("legacy call end deadline")
+    }
+
+    fn mailbox(&self) -> Arc<Mailbox> {
+        self.backend
+            .inner
+            .active
+            .lock()
+            .unwrap()
+            .as_ref()
+            .expect("active legacy worker")
+            .incoming
+            .clone()
+            .expect("legacy incoming mailbox")
+    }
+
+    async fn wait_grace(&self, expected: bool) {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if self.mailbox().unready_grace.active() == expected {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for legacy grace == {expected}"));
+    }
+
+    async fn set_ready(&self, client: &mut ControlConnection, ready: bool, req_id: &str) {
+        self.core
+            .call_service("one")
+            .unwrap()
+            .command(
+                &client.client_id,
+                CallCommand::Ready {
+                    request_id: req_id.into(),
+                    ready,
+                    format: CallAudioFormat::default(),
+                    video: None,
+                    scope: ready.then_some(CallReadyScope::All),
+                },
+            )
+            .await
+            .unwrap();
+        wait_command_result(client, req_id).await;
+    }
+}
+
+impl Drop for LegacyFixture {
+    fn drop(&mut self) {
+        self.host.sync_gate.release();
+        if let Some(worker) = self.backend.inner.active.lock().unwrap().clone() {
+            worker.stop.store(true, Ordering::Release);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while worker.done.lock().unwrap().is_none() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
     }
 }
 
@@ -542,13 +645,210 @@ async fn legacy_voice_unready_listener_does_not_shutdown_remote_ring() {
     let fixture = LegacyFixture::new(LegacyCase::AnswerThenCalleeHangup);
     let client = fixture.client().await;
     fixture.stage_legacy_invite(1);
-    let _offer = fixture.wait_offer().await;
+    let offer = fixture.wait_offer().await;
 
-    // Dropping the sole ready listener makes IncomingRing::Unready; actor must
-    // end locally without sending VoipShutDown to hang up the caller.
+    // Dropping the sole ready listener enters the bounded unready grace while
+    // keeping the offer alive; once grace expires, the actor ends locally
+    // without sending VoipShutDown and frees the call slot.
+    fixture
+        .core
+        .call_service("one")
+        .unwrap()
+        .disconnect(&client.client_id)
+        .await;
     drop(client);
-    tokio::time::sleep(Duration::from_millis(120)).await;
+    fixture.wait_grace(true).await;
+    assert_eq!(
+        fixture.snapshot().await.current_offer.map(|o| o.call_id),
+        Some(offer.call_id)
+    );
+    assert!(fixture.mailbox().unready_grace.expire());
+    assert!(matches!(
+        fixture.wait_ended().await,
+        BackendOutcome::Uncertain
+    ));
     assert!(!fixture.host.seen().contains(&LegacyCallRoute::VoipShutDown));
+}
+
+#[tokio::test]
+async fn legacy_voice_short_unready_gap_between_polls_and_at_handoff_keeps_offer() {
+    for (case, expected_polls_during_gap) in [
+        (LegacyCase::HoldSyncAfterHandoff, 1u32),
+        (LegacyCase::HoldSyncBeforeHandoff, 0u32),
+    ] {
+        let fixture = LegacyFixture::new(case);
+        let mut client = fixture.client().await;
+        fixture.stage_legacy_invite(1);
+        let offer = fixture.wait_offer().await;
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            fixture.host.sync_gate.entered.notified(),
+        )
+        .await
+        .expect("legacy VoipSync gate");
+
+        fixture.set_ready(&mut client, false, "unready").await;
+        fixture.host.sync_gate.release();
+        fixture.wait_grace(true).await;
+        assert_eq!(
+            fixture.host.sync_polls.load(Ordering::Acquire),
+            expected_polls_during_gap
+        );
+        assert_eq!(
+            fixture.snapshot().await.current_offer.map(|o| o.call_id),
+            Some(offer.call_id.clone())
+        );
+
+        fixture.set_ready(&mut client, true, "ready-again").await;
+        fixture.wait_grace(false).await;
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while fixture.host.sync_polls.load(Ordering::Acquire) <= expected_polls_during_gap {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("legacy VoipSync resumed after reconnect");
+
+        let service = fixture.core.call_service("one").unwrap();
+        service
+            .command(
+                &client.client_id,
+                CallCommand::Answer {
+                    request_id: "ans".into(),
+                    call_id: offer.call_id.clone(),
+                    expected_revision: offer.revision,
+                    muted: Some(false),
+                    camera_enabled: None,
+                },
+            )
+            .await
+            .unwrap();
+        wait_command_result(&mut client, "ans").await;
+        let admitted =
+            wait_owned_state(&mut client, CallState::Connecting, offer.revision + 2).await;
+        service
+            .command(
+                &client.client_id,
+                CallCommand::Hangup {
+                    request_id: "bye".into(),
+                    call_id: admitted.call_id,
+                    expected_revision: admitted.revision,
+                },
+            )
+            .await
+            .unwrap();
+        assert!(matches!(fixture.wait_ended().await, BackendOutcome::Ended));
+        assert!(fixture.host.seen().contains(&LegacyCallRoute::VoipAnswer));
+    }
+}
+
+#[tokio::test]
+async fn legacy_voice_cancel_and_ring_expiry_win_during_unready_grace() {
+    // Cancel arriving during unready grace ends immediately without VoipShutDown.
+    let cancel_fixture = LegacyFixture::new(LegacyCase::AnswerThenCalleeHangup);
+    let client = cancel_fixture.client().await;
+    cancel_fixture.stage_legacy_invite(1);
+    let _offer = cancel_fixture.wait_offer().await;
+    cancel_fixture
+        .core
+        .call_service("one")
+        .unwrap()
+        .disconnect(&client.client_id)
+        .await;
+    drop(client);
+    cancel_fixture.wait_grace(true).await;
+    let cancel_xml = format!(
+        "<voipinvitemsg><roomid>{ROOM}</roomid><key>{ROOM_KEY}</key><status>2</status><invite_type>1</invite_type></voipinvitemsg>"
+    );
+    cancel_fixture.stage_legacy_xml(&cancel_xml, 9, 599);
+    assert!(matches!(
+        cancel_fixture.wait_ended().await,
+        BackendOutcome::Ended
+    ));
+    assert!(!cancel_fixture
+        .host
+        .seen()
+        .contains(&LegacyCallRoute::VoipShutDown));
+
+    // Ring limit expiring during unready grace wins immediately and sends VoipShutDown.
+    let expire_fixture = LegacyFixture::new(LegacyCase::AnswerThenCalleeHangup);
+    let client = expire_fixture.client().await;
+    expire_fixture.stage_legacy_invite(1);
+    let offer = expire_fixture.wait_offer().await;
+    expire_fixture
+        .core
+        .call_service("one")
+        .unwrap()
+        .disconnect(&client.client_id)
+        .await;
+    drop(client);
+    expire_fixture.wait_grace(true).await;
+    assert!(expire_fixture
+        .core
+        .call_service("one")
+        .unwrap()
+        .expire_incoming(&offer.call_id));
+    assert!(matches!(
+        expire_fixture.wait_ended().await,
+        BackendOutcome::Ended
+    ));
+    assert!(expire_fixture
+        .host
+        .seen()
+        .contains(&LegacyCallRoute::VoipShutDown));
+}
+
+#[tokio::test]
+async fn legacy_voice_stop_core_stopping_and_revoked_authority_win_during_unready_grace() {
+    #[derive(Clone, Copy)]
+    enum Interruption {
+        WorkerStop,
+        CoreStopping,
+        RevokedAuthority,
+    }
+    for interruption in [
+        Interruption::WorkerStop,
+        Interruption::CoreStopping,
+        Interruption::RevokedAuthority,
+    ] {
+        let fixture = LegacyFixture::new(LegacyCase::AnswerThenCalleeHangup);
+        let client = fixture.client().await;
+        fixture.stage_legacy_invite(1);
+        let _offer = fixture.wait_offer().await;
+        fixture
+            .core
+            .call_service("one")
+            .unwrap()
+            .disconnect(&client.client_id)
+            .await;
+        drop(client);
+        fixture.wait_grace(true).await;
+
+        match interruption {
+            Interruption::WorkerStop => {
+                let worker = fixture
+                    .backend
+                    .inner
+                    .active
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .unwrap();
+                worker.stop.store(true, Ordering::Release);
+            }
+            Interruption::CoreStopping => {
+                fixture.core.stopping.store(true, Ordering::Release);
+            }
+            Interruption::RevokedAuthority => {
+                fixture.core.fence_call_authority("one");
+            }
+        }
+        assert!(matches!(
+            fixture.wait_ended().await,
+            BackendOutcome::Uncertain
+        ));
+        assert!(!fixture.host.seen().contains(&LegacyCallRoute::VoipShutDown));
+    }
 }
 
 #[tokio::test]

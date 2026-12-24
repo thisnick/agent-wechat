@@ -236,6 +236,9 @@ impl LegacyActor {
         Ok(())
     }
 
+    /// Advance an acknowledged legacy offer. If no listener is ready, hold the
+    /// offer for up to `UNREADY_GRACE` without starting a new `VoipSync` poll;
+    /// if no listener returns in time, end locally without sending `VoipShutDown`.
     fn step_ringing(&mut self, last_sync: &mut Instant) -> Result<bool> {
         let ring = self
             .core
@@ -243,8 +246,11 @@ impl LegacyActor {
             .map_or(IncomingRing::Revoked, |service| {
                 service.incoming_ring(self.worker.lease.authority(), &self.worker.identity)
             });
+        let stopping =
+            self.worker.stop.load(Ordering::Acquire) || self.core.stopping.load(Ordering::Acquire);
         match ring {
-            IncomingRing::Ringing if !self.worker.stop.load(Ordering::Acquire) => {
+            IncomingRing::Ringing if !stopping => {
+                self.mailbox.unready_grace.clear();
                 if last_sync.elapsed() >= RING_SYNC_INTERVAL {
                     *last_sync = Instant::now();
                     if self.poll_voip_sync()? {
@@ -253,7 +259,16 @@ impl LegacyActor {
                 }
                 Ok(false)
             }
-            IncomingRing::Claimed if !self.worker.stop.load(Ordering::Acquire) => Ok(false),
+            IncomingRing::Unready if !stopping => {
+                if self.mailbox.unready_grace.observe_unready().is_none() {
+                    bail!("Unowned legacy incoming admission expired");
+                }
+                Ok(false)
+            }
+            IncomingRing::Claimed if !stopping => {
+                self.mailbox.unready_grace.clear();
+                Ok(false)
+            }
             IncomingRing::Expired => {
                 if self.drain_commands(Duration::ZERO)? {
                     return Ok(true);
