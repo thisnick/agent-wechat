@@ -23,6 +23,22 @@ const EXACT_SHORT_ROUTES: &[&str] = &[
     "/cgi-bin/mmpay-bin/receivewxhb",
     "/cgi-bin/mmpay-bin/openwxhb",
     "/cgi-bin/mmpay-bin/qrydetailwxhb",
+    crate::websearch::SEARCH_GUIDE_PATH,
+    crate::websearch::PARDUS_SEARCH_PATH,
+    crate::websearch::TOPSTORY_WEB_RECOMMEND_PATH,
+    crate::websearch::WEB_SEARCH_CONFIG_PATH,
+    crate::websearch::TOPSTORY_COLIKE_POST_PATH,
+    crate::websearch::TOPSTORY_GET_COLIKE_BLOCK_LIST_PATH,
+    crate::websearch::TOPSTORY_SET_COMMENT_PATH,
+    crate::websearch::TOPSTORY_COLIKE_BLOCK_PATH,
+    crate::websearch::TOPSTORY_POST_COMMENT_PATH,
+    crate::websearch::SEARCH_WEB_QUERY_PATH,
+    crate::websearch::TOPSTORY_CLOSE_RECOMMEND_PATH,
+    crate::websearch::TOPSTORY_RECOMMEND_FLOW_PATH,
+    crate::websearch::WEB_FINDER_SEARCH_PATH,
+    crate::websearch::SEARCH_GET_TTS_INFO_PATH,
+    crate::websearch::SEARCH_BAIKE_TTS_INFO_PATH,
+    crate::websearch::SEARCH_BAIKE_TTS_PLAY_PATH,
 ];
 pub(crate) fn validate_short_route(path: &str) -> Result<()> {
     let ordinary = path.starts_with("/cgi-bin/micromsg-bin/")
@@ -108,5 +124,31 @@ mod tests {
                 .unwrap_err()
                 .is::<UnsupportedNativeRoute>());
         }
+    }
+    #[test]
+    fn websearch_and_topstory_routes_are_allowed_only_exactly() {
+        for path in [
+            "/cgi-bin/mmsearch-bin/searchguide",
+            "/cgi-bin/mmsearch-bin/pardussearch",
+            "/cgi-bin/mmsearch-bin/mmwebrecommend",
+            "/cgi-bin/mmsearch-bin/websearchconfig",
+            "/cgi-bin/mmsearch-bin/colikepost",
+            "/cgi-bin/mmsearch-bin/getcolikeblocklist",
+            "/cgi-bin/mmsearch-bin/topstorypluginsetcomment",
+            "/cgi-bin/mmsearch-bin/colikeblock",
+            "/cgi-bin/mmsearch-bin/topstorypluginpostcomment",
+            "/cgi-bin/mmsearch-bin/searchwebquery",
+            "/cgi-bin/mmsearch-bin/usercloserecommend",
+            "/cgi-bin/mmsearch-bin/searchrecommendflow",
+            "/cgi-bin/mmsearch-bin/mmwebfindersearch",
+            "/cgi-bin/mmsearch-bin/getttsinfo",
+            "/cgi-bin/mmsearch-bin/searchbaike/baike_tts_info",
+            "/cgi-bin/mmsearch-bin/searchbaike/baike_tts_play",
+        ] {
+            assert!(validate_short_route(path).is_ok(), "expected ok: {path}");
+            assert!(validate_short_route(&format!("{path}?x=1")).is_err());
+        }
+        assert!(validate_short_route("/cgi-bin/mmsearch-bin/other").is_err());
+        assert!(validate_short_route("/cgi-bin/mmsearch-bin/../x").is_err());
     }
 }

@@ -76,6 +76,10 @@ pub enum Service {
     MiniProgram,
     /// The result for one package, carried in an accepted `getwxacdndownloadurl` reply.
     MiniProgramPackage,
+    /// Global WebSearch, Pardus, guide, config, and TTS service.
+    WebSearch,
+    /// TopStory recommendation feed, comment, Wow, and block-list service.
+    TopStory,
 }
 
 impl Service {
@@ -117,6 +121,8 @@ impl Service {
             Self::OwnQrCode => "Own QR code",
             Self::MiniProgram => "Mini Program service",
             Self::MiniProgramPackage => "Mini Program package",
+            Self::WebSearch => "WebSearch service",
+            Self::TopStory => "TopStory service",
         }
     }
 }
@@ -317,6 +323,8 @@ mod tests {
             Service::Voice,
             Service::LoginPoll,
             Service::MiniProgramPackage,
+            Service::WebSearch,
+            Service::TopStory,
         ] {
             assert!(!is_session_rejected(
                 &ServiceRejected::new(service, -13).into()

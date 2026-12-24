@@ -976,6 +976,9 @@ mod voice_operations;
 #[path = "account_webview.rs"]
 mod webview_operations;
 
+#[path = "account_websearch.rs"]
+mod websearch_operations;
+
 async fn wait_for_poll<R, C, S>(reply: R, cancellation: C, stopped: S) -> Result<Vec<u8>>
 where
     R: Future<Output = Result<Vec<u8>>>,

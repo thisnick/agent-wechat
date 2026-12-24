@@ -199,6 +199,43 @@ const wechat_protocol::typing::TICKET_SYNC_CGI | u16 | Short-link CGI number for
 const wechat_protocol::typing::TICKET_SYNC_PATH | &str | Short-link CGI path for syncing per-contact typing tickets.
 const wechat_protocol::typing::TICKET_SYNC_SCENE_DEFAULT | u32 | Default scene used when initially syncing typing tickets.
 const wechat_protocol::typing::TICKET_SYNC_SCENE_NOTIFIED | u32 | Scene used when refreshing typing tickets after a ReliableNotify hint.
+const wechat_protocol::websearch::MM_WEB_SEARCH_CGI | u16 | CGI ID for `mmwebsearch`.
+const wechat_protocol::websearch::MM_WEB_SEARCH_PATH | &str | Short-link route for `mmwebsearch`.
+const wechat_protocol::websearch::PARDUS_SEARCH_CGI | u16 | CGI ID for `pardussearch`.
+const wechat_protocol::websearch::PARDUS_SEARCH_PATH | &str | Short-link route for `pardussearch`.
+const wechat_protocol::websearch::SEARCH_BAIKE_TTS_INFO_CGI | u16 | CGI ID for `searchbaike/baike_tts_info`.
+const wechat_protocol::websearch::SEARCH_BAIKE_TTS_INFO_PATH | &str | Short-link route for `searchbaike/baike_tts_info`.
+const wechat_protocol::websearch::SEARCH_BAIKE_TTS_PLAY_CGI | u16 | CGI ID for `searchbaike/baike_tts_play`.
+const wechat_protocol::websearch::SEARCH_BAIKE_TTS_PLAY_PATH | &str | Short-link route for `searchbaike/baike_tts_play`.
+const wechat_protocol::websearch::SEARCH_GET_TTS_INFO_CGI | u16 | CGI ID for `getttsinfo`.
+const wechat_protocol::websearch::SEARCH_GET_TTS_INFO_PATH | &str | Short-link route for `getttsinfo`.
+const wechat_protocol::websearch::SEARCH_GUIDE_CGI | u16 | CGI ID for `searchguide`.
+const wechat_protocol::websearch::SEARCH_GUIDE_PATH | &str | Short-link route for `searchguide`.
+const wechat_protocol::websearch::SEARCH_WEB_QUERY_CGI | u16 | CGI ID for `searchwebquery`.
+const wechat_protocol::websearch::SEARCH_WEB_QUERY_PATH | &str | Short-link route for `searchwebquery`.
+const wechat_protocol::websearch::TOPSTORY_CLOSE_RECOMMEND_CGI | u16 | CGI ID for `usercloserecommend`.
+const wechat_protocol::websearch::TOPSTORY_CLOSE_RECOMMEND_PATH | &str | Short-link route for `usercloserecommend`.
+const wechat_protocol::websearch::TOPSTORY_COLIKE_BLOCK_CGI | u16 | CGI ID for `colikeblock`.
+const wechat_protocol::websearch::TOPSTORY_COLIKE_BLOCK_PATH | &str | Short-link route for `colikeblock`.
+const wechat_protocol::websearch::TOPSTORY_COLIKE_POST_CGI | u16 | CGI ID for `colikepost`.
+const wechat_protocol::websearch::TOPSTORY_COLIKE_POST_PATH | &str | Short-link route for `colikepost`.
+const wechat_protocol::websearch::TOPSTORY_FINDER_FLOW_CGI | u16 | CGI ID for `findertopstoryflow`.
+const wechat_protocol::websearch::TOPSTORY_FINDER_FLOW_PATH | &str | Short-link route for `findertopstoryflow`.
+const wechat_protocol::websearch::TOPSTORY_GET_COLIKE_BLOCK_LIST_CGI | u16 | CGI ID for `getcolikeblocklist`.
+const wechat_protocol::websearch::TOPSTORY_GET_COLIKE_BLOCK_LIST_PATH | &str | Short-link route for `getcolikeblocklist`.
+const wechat_protocol::websearch::TOPSTORY_POST_COMMENT_CGI | u16 | CGI ID for `topstorypluginpostcomment`.
+const wechat_protocol::websearch::TOPSTORY_POST_COMMENT_PATH | &str | Short-link route for `topstorypluginpostcomment`.
+const wechat_protocol::websearch::TOPSTORY_RECOMMEND_FLOW_CGI | u16 | CGI ID for `searchrecommendflow`.
+const wechat_protocol::websearch::TOPSTORY_RECOMMEND_FLOW_PATH | &str | Short-link route for `searchrecommendflow`.
+const wechat_protocol::websearch::TOPSTORY_SET_COMMENT_CGI | u16 | CGI ID for `topstorypluginsetcomment`.
+const wechat_protocol::websearch::TOPSTORY_SET_COMMENT_PATH | &str | Short-link route for `topstorypluginsetcomment`.
+const wechat_protocol::websearch::TOPSTORY_WEB_RECOMMEND_CGI | u16 | CGI ID for `mmwebrecommend`.
+const wechat_protocol::websearch::TOPSTORY_WEB_RECOMMEND_PATH | &str | Short-link route for `mmwebrecommend`.
+const wechat_protocol::websearch::WEB_FINDER_SEARCH_CGI | u16 | CGI ID for `mmwebfindersearch`.
+const wechat_protocol::websearch::WEB_FINDER_SEARCH_PATH | &str | Short-link route for `mmwebfindersearch`.
+const wechat_protocol::websearch::WEB_SEARCH_CLI_VERSION | u32 | WeChat 8.0.81 H5/client search bundle version reported in WebSearch and TopStory requests.
+const wechat_protocol::websearch::WEB_SEARCH_CONFIG_CGI | u16 | CGI ID for `websearchconfig`.
+const wechat_protocol::websearch::WEB_SEARCH_CONFIG_PATH | &str | Short-link route for `websearchconfig`.
 const wechat_protocol::webview_a8key::REASON_MINOR | u32 | Reason that selects the minor-mode CGI.
 const wechat_protocol::webview_a8key::REASON_OPEN | u32 | Reason for a first load of a page.
 const wechat_protocol::webview_a8key::SCENE_CHAT | u32 | Scene of a link opened from a chat message.
@@ -2154,6 +2191,62 @@ field wechat_protocol::typing::TypingTicketSyncReply::continue_flag | u32 | Non-
 field wechat_protocol::typing::TypingTicketSyncReply::items | alloc::vec::Vec<wechat_protocol::typing::TypingTicketItem> | Per-contact ticket entries in this page.
 field wechat_protocol::typing::TypingTicketSyncReply::reset | bool | True when the server instructs the client to discard cached tickets before applying `items`.
 field wechat_protocol::typing::TypingTicketSyncReply::synckey | u64 | Updated incremental sync key to send on the next ticket sync.
+field wechat_protocol::websearch::GlobalSearchResultItem::biz_username | core::option::Option<alloc::string::String> | Official / service account username (`gh_*`), when present.
+field wechat_protocol::websearch::GlobalSearchResultItem::category | alloc::string::String | Requested vertical category name.
+field wechat_protocol::websearch::GlobalSearchResultItem::finder_nonce_id | core::option::Option<alloc::string::String> | Finder nonce ID paired with `finder_object_id`.
+field wechat_protocol::websearch::GlobalSearchResultItem::finder_object_id | core::option::Option<alloc::string::String> | Finder object ID for video search items.
+field wechat_protocol::websearch::GlobalSearchResultItem::finder_username | core::option::Option<alloc::string::String> | Finder creator username.
+field wechat_protocol::websearch::GlobalSearchResultItem::icon_url | core::option::Option<alloc::string::String> | Optional thumbnail or icon HTTP(S) URL.
+field wechat_protocol::websearch::GlobalSearchResultItem::index_day_rate | core::option::Option<alloc::string::String> | Daily change rate string for WeChat Index queries.
+field wechat_protocol::websearch::GlobalSearchResultItem::index_series | alloc::vec::Vec<u64> | Historical series values for WeChat Index charts.
+field wechat_protocol::websearch::GlobalSearchResultItem::index_value | core::option::Option<u64> | Latest WeChat Index value for index queries.
+field wechat_protocol::websearch::GlobalSearchResultItem::is_service_account | core::option::Option<bool> | Whether the result represents a WeChat service account.
+field wechat_protocol::websearch::GlobalSearchResultItem::item_type | core::option::Option<alloc::string::String> | Inferred item kind (`biz`, `serviceAccount`, `weapp`, `article`, `channel`, etc.).
+field wechat_protocol::websearch::GlobalSearchResultItem::publish_time | core::option::Option<alloc::string::String> | Display publish date or timestamp string.
+field wechat_protocol::websearch::GlobalSearchResultItem::source | alloc::string::String | Display source label (account name, author, or category fallback).
+field wechat_protocol::websearch::GlobalSearchResultItem::summary | alloc::string::String | Snippet, digest, or summary text.
+field wechat_protocol::websearch::GlobalSearchResultItem::title | alloc::string::String | Primary title text with HTML tags stripped.
+field wechat_protocol::websearch::GlobalSearchResultItem::url | alloc::string::String | Destination article or page URL, if any.
+field wechat_protocol::websearch::GlobalSearchResultItem::weapp_app_id | core::option::Option<alloc::string::String> | Mini Program AppID (`wx*`), when present.
+field wechat_protocol::websearch::GlobalSearchResultItem::weapp_path | core::option::Option<alloc::string::String> | Mini Program target path, when present.
+field wechat_protocol::websearch::GlobalSearchResultItem::weapp_username | core::option::Option<alloc::string::String> | Mini Program username (`*@app`), when present.
+field wechat_protocol::websearch::SearchTtsInfo::play_url | core::option::Option<alloc::string::String> | Synthesized audio playback URL, if returned.
+field wechat_protocol::websearch::SearchTtsInfo::tts_text | core::option::Option<alloc::string::String> | Spoken text / abstract returned alongside the audio URL.
+field wechat_protocol::websearch::TopStoryCommentItem::avatar_url | core::option::Option<alloc::string::String> | Commenter avatar HTTP(S) URL.
+field wechat_protocol::websearch::TopStoryCommentItem::comment_id | alloc::string::String | Server comment identifier.
+field wechat_protocol::websearch::TopStoryCommentItem::content | alloc::string::String | Comment body text.
+field wechat_protocol::websearch::TopStoryCommentItem::create_time | u32 | Unix creation timestamp in seconds.
+field wechat_protocol::websearch::TopStoryCommentItem::is_liked | bool | Whether the current account liked the comment.
+field wechat_protocol::websearch::TopStoryCommentItem::like_count | u32 | Like count on the comment.
+field wechat_protocol::websearch::TopStoryCommentItem::nickname | alloc::string::String | Display nickname of the commenter.
+field wechat_protocol::websearch::TopStoryCommentItem::reply_to | core::option::Option<alloc::string::String> | Nickname being replied to, when nested.
+field wechat_protocol::websearch::TopStoryItem::comment_count | u32 | Comment count.
+field wechat_protocol::websearch::TopStoryItem::comments | alloc::vec::Vec<wechat_protocol::websearch::topstory::TopStoryCommentItem> | Parsed comments embedded in the card, when available.
+field wechat_protocol::websearch::TopStoryItem::doc_id | alloc::string::String | Document or object ID.
+field wechat_protocol::websearch::TopStoryItem::is_wow | bool | Whether the current account marked this item as Wow.
+field wechat_protocol::websearch::TopStoryItem::item_type | alloc::string::String | Item kind (`article` or `video`).
+field wechat_protocol::websearch::TopStoryItem::object_buffer | core::option::Option<alloc::string::String> | Opaque server buffer passed back to `colikepost`.
+field wechat_protocol::websearch::TopStoryItem::source | alloc::string::String | Source account or creator nickname.
+field wechat_protocol::websearch::TopStoryItem::source_avatar | core::option::Option<alloc::string::String> | Optional source avatar HTTP(S) URL.
+field wechat_protocol::websearch::TopStoryItem::summary | alloc::string::String | Digest, snippet, or summary line.
+field wechat_protocol::websearch::TopStoryItem::tag_label | core::option::Option<alloc::string::String> | Optional display label or recommendation reason.
+field wechat_protocol::websearch::TopStoryItem::thumb_urls | alloc::vec::Vec<alloc::string::String> | Cover or thumbnail HTTP(S) URLs.
+field wechat_protocol::websearch::TopStoryItem::title | alloc::string::String | Title or video caption.
+field wechat_protocol::websearch::TopStoryItem::url | alloc::string::String | Destination article or media URL.
+field wechat_protocol::websearch::TopStoryItem::wow_count | u32 | Wow ("在看") or like count.
+field wechat_protocol::websearch::TopStoryReply::block_usernames | alloc::vec::Vec<alloc::string::String> | Block-listed usernames from `getcolikeblocklist`.
+field wechat_protocol::websearch::TopStoryReply::block_version | u64 | Server version token from `getcolikeblocklist`.
+field wechat_protocol::websearch::TopStoryReply::has_more | bool | Whether another page can be fetched.
+field wechat_protocol::websearch::TopStoryReply::items | alloc::vec::Vec<wechat_protocol::websearch::topstory::TopStoryItem> | Feed cards returned by this call.
+field wechat_protocol::websearch::TopStoryReply::last_buffer_base64 | core::option::Option<alloc::string::String> | Base64-encoded continuation cursor for buffer-paged feeds.
+field wechat_protocol::websearch::TopStoryReply::message | core::option::Option<alloc::string::String> | Optional status message or newly created comment ID.
+field wechat_protocol::websearch::TopStoryReply::next_offset | u32 | Next numeric offset for offset-paged feeds.
+field wechat_protocol::websearch::WebSearchReply::has_more | bool | Whether more pages appear available.
+field wechat_protocol::websearch::WebSearchReply::items | alloc::vec::Vec<wechat_protocol::websearch::search::GlobalSearchResultItem> | Parsed result items in server order.
+field wechat_protocol::websearch::WebSearchReply::next_offset | u32 | Next pagination offset returned by the server.
+field wechat_protocol::websearch::WebSearchReply::raw_json | core::option::Option<alloc::string::String> | Raw JSON config or query payload returned by `websearchconfig` / `searchguide`.
+field wechat_protocol::websearch::WebSearchReply::related_queries | alloc::vec::Vec<alloc::string::String> | Related follow-up queries.
+field wechat_protocol::websearch::WebSearchReply::suggestions | alloc::vec::Vec<alloc::string::String> | Autocomplete or guide suggestion words.
 field wechat_protocol::webview_a8key::WebA8KeyRequest::language | alloc::string::String | Client language tag, such as `zh_CN`.
 field wechat_protocol::webview_a8key::WebA8KeyRequest::reason | u32 | Why the page is loading: [`REASON_OPEN`] for a first load, or [`REASON_MINOR`] for minor mode.
 field wechat_protocol::webview_a8key::WebA8KeyRequest::scene | u32 | Where the link was opened from: [`SCENE_CHAT`], [`SCENE_MOMENTS`], or [`SCENE_FAVORITES`].
@@ -2421,6 +2514,12 @@ fn wechat_protocol::NativeClient::favorites_info | async fn(&self) -> anyhow::Re
 fn wechat_protocol::NativeClient::favorites_rename_tags | async fn(&self, renames: &[wechat_protocol::favorites::writes::FavoriteTagRename]) -> anyhow::Result<wechat_protocol::favorites::writes::FavoriteChangeReply> | Rename tags, distinct and non-zero ids. The reply has one result per tag in request order, and the renamed tags in [`fav::FavoriteChangeReply::tags`].
 fn wechat_protocol::NativeClient::favorites_sync_page | async fn(&self, selector: wechat_protocol::favorites::FavoriteSyncSelector, key: &[u8], scene: wechat_protocol::favorites::FavoriteSyncScene) -> anyhow::Result<wechat_protocol::favorites::FavoriteSyncPage> | Read one page of the `selector` stream, starting from `key` (empty on the first sync). Store the page's changes and, when [`fav::FavoriteSyncPage::stores_key`] is true, its next key together, and read on while [`fav::FavoriteSyncPage::continues`] is true. Skipped commands come back with their raw bytes; the page still applies.
 fn wechat_protocol::NativeClient::favorites_touch | async fn(&self, id: u32, update_time: u32) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteTouchReply> | Move one Favorites item's time to `update_time` (Unix seconds), as the official client does when a message already in Favorites is added again. A non-zero result comes back in [`fav::FavoriteTouchReply::ret`].
+fn wechat_protocol::NativeClient::fetch_colike_block_list | async fn(&self, block_type: u32, offset: u32, version: u64) -> anyhow::Result<wechat_protocol::websearch::topstory::TopStoryReply> | Fetch TopStory privacy block list (`getcolikeblocklist`, CGI 2748).
+fn wechat_protocol::NativeClient::fetch_finder_topstory_flow | async fn(&self, last_buffer: core::option::Option<&[u8]>, pull_type: u32, tab_type: u32) -> anyhow::Result<wechat_protocol::websearch::topstory::TopStoryReply> | Fetch TopStory Finder video flow (`findertopstoryflow`, CGI 7017).
+fn wechat_protocol::NativeClient::fetch_search_guide | async fn(&self, business_type: u64, scene: u32, req_type: u32, session_id: &str, request_id: &str) -> anyhow::Result<wechat_protocol::websearch::search::WebSearchReply> | Fetch search guide suggestions (`searchguide`, CGI 1048).
+fn wechat_protocol::NativeClient::fetch_topstory_flow | async fn(&self, scene: u32, last_buffer: core::option::Option<&[u8]>, direction: u32) -> anyhow::Result<wechat_protocol::websearch::topstory::TopStoryReply> | Fetch TopStory mixed recommendation flow (`searchrecommendflow`, CGI 8325).
+fn wechat_protocol::NativeClient::fetch_topstory_recommend | async fn(&self, offset: u32, channel_id: u32, scene: u32, count: u32, search_id: &str, session_id: &str) -> anyhow::Result<wechat_protocol::websearch::topstory::TopStoryReply> | Fetch TopStory recommendation feed (`mmwebrecommend`, CGI 1943).
+fn wechat_protocol::NativeClient::fetch_web_search_config | async fn(&self, scene: u32, business_type: u64) -> anyhow::Result<wechat_protocol::websearch::search::WebSearchReply> | Fetch WebSearch configuration (`websearchconfig`, CGI 1948).
 fn wechat_protocol::NativeClient::from_account_with_transport | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Bind an accepted account to a client backed by a pluggable [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::from_account_with_transport_and_persistence | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport, persistence: alloc::sync::Arc<dyn wechat_protocol::client::account::AccountPersistence>) -> anyhow::Result<Self> | Bind an accepted account with both a pluggable [`crate::transport::ProtocolTransport`] and a data-only persistence callback. Construction performs no network operation or initial write.
 fn wechat_protocol::NativeClient::group_detail_raw | async fn(&self, group_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2461,6 +2560,7 @@ fn wechat_protocol::NativeClient::own_profile_oplog_raw | async fn(&self, ops: &
 fn wechat_protocol::NativeClient::own_profile_raw | async fn(&self) -> anyhow::Result<alloc::vec::Vec<u8>> | Fetch the logged-in account's raw `getprofile` (CGI 302) protobuf bytes.
 fn wechat_protocol::NativeClient::own_qr_code | async fn(&self, style: wechat_protocol::own_profile::OwnQrCodeStyle, reset: bool, current_url: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::own_profile::OwnQrCode> | Fetch or reset (`reset = true`) and decode the logged-in account's own QR code via CGI 168 (`getqrcode`).
 fn wechat_protocol::NativeClient::own_qr_code_raw | async fn(&self, style: wechat_protocol::own_profile::OwnQrCodeStyle, reset: bool, current_url: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Fetch or reset (`reset = true`) the logged-in account's own QR code via CGI 168 (`getqrcode`), returning the raw protobuf reply bytes.
+fn wechat_protocol::NativeClient::pardus_search | async fn(&self, query: &str, category: &str, scene: u32, session_id: &str, request_id: &str) -> anyhow::Result<wechat_protocol::websearch::search::WebSearchReply> | Query Pardus blended search (`pardussearch`, CGI 1076).
 fn wechat_protocol::NativeClient::poll_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::LoginStatus> | Asynchronously poll an issued login challenge using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::poll_login_guarded_async | #[cfg(not(target_arch = \"wasm32\"))] async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt, deadline: std::time::Instant, cancelled: impl core::ops::function::Fn() -> bool + core::marker::Send + core::marker::Sync + 'static) -> anyhow::Result<wechat_protocol::client::LoginStatus> | As [`Self::poll_login_async`], with a bound on any LAN risk-challenge listener: it closes at `deadline` (or the attempt's 15-minute limit, whichever is first) or as soon as `cancelled` returns true. The guard is polled while the listener runs; it must not block.
 fn wechat_protocol::NativeClient::prepare_logout | fn(&self) -> anyhow::Result<wechat_protocol::client::account::PendingLogout> | Reserve one terminal operation before the embedding application commits its own local inhibition. No network work is started by reservation.
@@ -2476,6 +2576,7 @@ fn wechat_protocol::NativeClient::request | async fn<T, F>(&self, operation: F) 
 fn wechat_protocol::NativeClient::reserve_file_upload | async fn(&self, destination: &str, progress_client_id: &str, file_name: &str, plaintext_bytes: usize, md5: &str) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | MISSING DOC
 fn wechat_protocol::NativeClient::resolve_web_a8key | async fn(&self, request: &wechat_protocol::webview_a8key::WebA8KeyRequest) -> anyhow::Result<wechat_protocol::webview_a8key::WebA8KeyResponse> | Ask WeChat to authorize an http or https address for the signed-in account. The reply is credential material for the account's web session.
 fn wechat_protocol::NativeClient::search_contact | async fn(&self, query: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactSearchResult> | Discover a contact without saving or requesting friendship.
+fn wechat_protocol::NativeClient::search_web_query | async fn(&self, comm_req_json: &str, request_id: &str, category: &str) -> anyhow::Result<wechat_protocol::websearch::search::WebSearchReply> | Execute a generic `searchwebquery` RPC (CGI 2975).
 fn wechat_protocol::NativeClient::send_app_msg | async fn(&self, params: &wechat_protocol::forward::AppMsgSendParams) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit one type-`49` application message (such as a forwarded link, Channels card, or combine-and-forward `49/19` record) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`). No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_app_msg_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(&self, params: &wechat_protocol::forward::AppMsgSendParams, before_submit: F) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Submit one type-`49` application message over CGI `222` with a final pre-submission guard invoked right before transport handoff. No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_app_msg_with_source | async fn(&self, params: &wechat_protocol::forward::AppMsgSendParams, msg_source: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::forward::AppMsgSendReply> | Submit one type-`49` application message over CGI `222` with AppMsg field `12` (msgsource), as the official client sends a Group Note, and read the server create time from the reply. No automatic renewal or retry is performed; a lost reply is an uncertain outcome.
@@ -2517,10 +2618,13 @@ fn wechat_protocol::NativeClient::stopped | async fn(&self) -> anyhow::Result<()
 fn wechat_protocol::NativeClient::sync | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one sync page using the owned account. The application still owns command retention, projection and committing the returned cursor.
 fn wechat_protocol::NativeClient::sync_scene | async fn(&self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | MISSING DOC
 fn wechat_protocol::NativeClient::sync_typing_tickets | async fn(&self, synckey: u64, scene: u32) -> anyhow::Result<wechat_protocol::typing::TypingTicketSyncReply> | Sync per-contact typing tickets (CGI 17849, `bypinfosynctypingcontactticket`).
+fn wechat_protocol::NativeClient::update_colike_block | async fn(&self, action: u32, usernames: &[alloc::string::String]) -> anyhow::Result<()> | Update TopStory privacy block list (`colikeblock`, CGI 2859).
 fn wechat_protocol::NativeClient::update_own_profile_oplogs | async fn(&self, ops: &[wechat_protocol::own_profile::OwnProfileOplog]) -> anyhow::Result<wechat_protocol::own_profile::OwnProfileOplogReply> | Submit one or more personal-profile oplog operations via CGI 681 (`oplog`) and decode the per-operation server results.
 fn wechat_protocol::NativeClient::upload_own_avatar | async fn(&self, jpeg_bytes: &[u8]) -> anyhow::Result<wechat_protocol::own_profile::UploadedAvatar> | Upload a prepared JPEG or PNG avatar via CGI 157 (`uploadhdheadimg`, direct chunked `UploadMode = 0`) and return the final server-assigned URLs.
 fn wechat_protocol::NativeClient::upload_sticker_chunk | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<wechat_protocol::sticker_upload::StickerUploadAcknowledgement> | Upload one direct custom-sticker chunk. Journal before submission and retain the receipt; failure does not authorize an automatic resend.
 fn wechat_protocol::NativeClient::upload_sticker_chunk_raw | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one direct custom-sticker upload chunk and return its raw acknowledgement for retention before validation. Journal each attempted offset; an error after submission has an uncertain outcome.
+fn wechat_protocol::NativeClient::web_finder_search | async fn(&self, keyword: &str, offset: u32, search_id: &str, session_id: &str) -> anyhow::Result<wechat_protocol::websearch::search::WebSearchReply> | Query Finder web search (`mmwebfindersearch`, CGI 11451).
+fn wechat_protocol::NativeClient::web_search | async fn(&self, keyword: &str, category: &str, scene: u32, offset: u32, search_id: &str, session_id: &str) -> anyhow::Result<wechat_protocol::websearch::search::WebSearchReply> | Query global WebSearch (`mmwebsearch`, CGI 719).
 fn wechat_protocol::NativeClient::with_request_options | fn(&self, options: wechat_protocol::client::NativeOptions) -> anyhow::Result<Self> | Change transport deadlines/budgets for a handle while retaining the same account owner, configured transport, and admission rules. This never imports credential state.
 fn wechat_protocol::NativeClient::with_transport | fn(options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Validate transport options and bind a pluggable [`crate::transport::ProtocolTransport`] for asynchronous login bootstrap. Construction itself makes no network request.
 fn wechat_protocol::PendingLogout::submit | async fn(self) -> anyhow::Result<wechat_protocol::client::logout::LogoutReply> | Wait for requests admitted before the reservation, then submit the logout once on the configured transport.
@@ -3343,6 +3447,31 @@ fn wechat_protocol::typing::derive_typing_key | fn(uin: u32, session_key: &[u8])
 fn wechat_protocol::typing::encode_ticket_sync_request | fn(state: &wechat_protocol::client::AccountState, synckey: u64, scene: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode the protobuf request body for CGI `17849` (`bypinfosynctypingcontactticket`).
 fn wechat_protocol::typing::encode_typing_send | fn(state: &wechat_protocol::client::AccountState, seq: u32, status: wechat_protocol::typing::TypingStatus, receiver: &str, ticket: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an outbound typing frame payload for long-link command [`SEND_COMMAND`].
 fn wechat_protocol::validate_contact_description | fn(description: &str) -> anyhow::Result<()> | Check a contact description: at most [`MAX_CONTACT_DESCRIPTION_BYTES`], no outer whitespace, and no control characters except line breaks (`\n`) and tabs.
+fn wechat_protocol::websearch::decode_finder_topstory_flow_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::websearch::topstory::TopStoryReply> | Decode a `findertopstoryflow` (7017) response payload.
+fn wechat_protocol::websearch::decode_get_colike_block_list_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::websearch::topstory::TopStoryReply> | Decode a `getcolikeblocklist` (2748) response payload.
+fn wechat_protocol::websearch::decode_pardus_search_response | fn(raw: &[u8], category: &str) -> anyhow::Result<wechat_protocol::websearch::search::WebSearchReply> | Decode a `pardussearch` (1076) response payload.
+fn wechat_protocol::websearch::decode_search_recommend_flow_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::websearch::topstory::TopStoryReply> | Decode a `searchrecommendflow` (8325) response payload.
+fn wechat_protocol::websearch::decode_search_tts_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::websearch::search::SearchTtsInfo> | Decode a Baike or WebSearch TTS response (`getttsinfo`, `baike_tts_info`, `baike_tts_play`).
+fn wechat_protocol::websearch::decode_topstory_ok_response | fn(raw: &[u8]) -> anyhow::Result<()> | Validate BaseResponse for simple TopStory mutation RPCs (`colikepost`, `topstorypluginsetcomment`, `colikeblock`, `usercloserecommend`).
+fn wechat_protocol::websearch::decode_topstory_post_comment_response | fn(raw: &[u8]) -> anyhow::Result<core::option::Option<alloc::string::String>> | Decode a `topstorypluginpostcomment` (2906) response, returning the created comment ID when present.
+fn wechat_protocol::websearch::decode_web_recommend_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::websearch::topstory::TopStoryReply> | Decode a `mmwebrecommend` (1943) response payload.
+fn wechat_protocol::websearch::decode_web_search_response | fn(raw: &[u8], category: &str) -> anyhow::Result<wechat_protocol::websearch::search::WebSearchReply> | Decode a JSON-or-protobuf response from `mmwebsearch` (719), `mmwebfindersearch` (11451), `searchguide` (1048), `websearchconfig` (1948), or `searchwebquery` (2975).
+fn wechat_protocol::websearch::encode_close_recommend_request | fn(state: &wechat_protocol::client::AccountState, doc_id: &str, scene: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `usercloserecommend` (4393) dislike/close request.
+fn wechat_protocol::websearch::encode_colike_block_request | fn(action: u32, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `ColikeBlockRequest` for `colikeblock` (2859).
+fn wechat_protocol::websearch::encode_colike_post_request | fn(timestamp: u32, object_buffer: &str, comment: &str, request_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `colikepost` (2534) request to mark an item as Wow ("在看").
+fn wechat_protocol::websearch::encode_finder_topstory_flow_request | fn(state: &wechat_protocol::client::AccountState, last_buffer: core::option::Option<&[u8]>, pull_type: u32, tab_type: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `FinderTopStoryFlowReq` for `findertopstoryflow` (7017).
+fn wechat_protocol::websearch::encode_get_colike_block_list_request | fn(block_type: u32, offset: u32, version: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `GetColikeBlockListRequest` for `getcolikeblocklist` (2748).
+fn wechat_protocol::websearch::encode_pardus_search_request | fn(query: &str, business_type: u64, scene: u32, session_id: &str, request_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `PardusSearchRequest` body for `pardussearch` (1076).
+fn wechat_protocol::websearch::encode_search_guide_request | fn(business_type: u64, scene: u32, req_type: u32, session_id: &str, request_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `SearchGuideRequest` body for `searchguide` (1048).
+fn wechat_protocol::websearch::encode_search_recommend_flow_request | fn(state: &wechat_protocol::client::AccountState, scene: u32, last_buffer: core::option::Option<&[u8]>, direction: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `SearchRecommendFlowReq` for `searchrecommendflow` (8325).
+fn wechat_protocol::websearch::encode_search_tts_request | fn(state: &wechat_protocol::client::AccountState, query: &str, web_url: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a Baike or WebSearch TTS request (`getttsinfo` 24997, `baike_tts_info` 27451, `baike_tts_play` 29764).
+fn wechat_protocol::websearch::encode_search_web_query_request | fn(comm_req_json: &str, request_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `SearchWebQueryRequest` body for `searchwebquery` (2975).
+fn wechat_protocol::websearch::encode_topstory_post_comment_request | fn(request_id: &str, doc_id: &str, content: &str, doc_url: &str, title: &str, search_id: &str, scene: u32, reply_id: core::option::Option<&str>, sub_reply_id: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `topstorypluginpostcomment` (2906) request.
+fn wechat_protocol::websearch::encode_topstory_set_comment_request | fn(doc_id: &str, comment_id: &str, op_type: u32, request_id: &str, search_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `topstorypluginsetcomment` (2802) request (like/delete comment).
+fn wechat_protocol::websearch::encode_web_recommend_request | fn(offset: u32, channel_id: u32, scene: u32, count: u32, search_id: &str, session_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `WebRecommendRequest` for `mmwebrecommend` (1943).
+fn wechat_protocol::websearch::encode_web_search_config_request | fn(scene: u32, business_type: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `WebSearchConfigRequest` body for `websearchconfig` (1948).
+fn wechat_protocol::websearch::encode_web_search_request | fn(keyword: &str, business_type: u64, scene: u32, offset: u32, search_id: &str, session_id: &str, extra_kv: &[(&str, &str)]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `WebSearchRequest` body for `mmwebsearch` (719) or `mmwebfindersearch` (11451).
+fn wechat_protocol::websearch::search_business_type_for_category | fn(category: &str) -> u64 | Map vertical category names to WeChat 8.0.81 `businessType` constants.
 fn wechat_protocol::webview_a8key::A8KeyRoute::cgi_id | fn(self) -> u16 | Numeric CGI ID of this route.
 fn wechat_protocol::webview_a8key::A8KeyRoute::path | fn(self) -> &'static str | CGI path of this route.
 fn wechat_protocol::webview_a8key::WebA8KeyRequest::from_chat | fn(url: impl core::convert::Into<alloc::string::String>) -> Self | A request to open `url` from a chat message.
@@ -3759,6 +3888,12 @@ impl core::clone::Clone for wechat_protocol::typing::TypingStatus | impl | -
 impl core::clone::Clone for wechat_protocol::typing::TypingStatusPush | impl | -
 impl core::clone::Clone for wechat_protocol::typing::TypingTicketItem | impl | -
 impl core::clone::Clone for wechat_protocol::typing::TypingTicketSyncReply | impl | -
+impl core::clone::Clone for wechat_protocol::websearch::GlobalSearchResultItem | impl | -
+impl core::clone::Clone for wechat_protocol::websearch::SearchTtsInfo | impl | -
+impl core::clone::Clone for wechat_protocol::websearch::TopStoryCommentItem | impl | -
+impl core::clone::Clone for wechat_protocol::websearch::TopStoryItem | impl | -
+impl core::clone::Clone for wechat_protocol::websearch::TopStoryReply | impl | -
+impl core::clone::Clone for wechat_protocol::websearch::WebSearchReply | impl | -
 impl core::clone::Clone for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
 impl core::clone::Clone for wechat_protocol::webview_a8key::WebA8KeyRequest | impl | -
 impl core::clone::Clone for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
@@ -4045,6 +4180,12 @@ impl core::cmp::Eq for wechat_protocol::typing::TypingStatus | impl | -
 impl core::cmp::Eq for wechat_protocol::typing::TypingStatusPush | impl | -
 impl core::cmp::Eq for wechat_protocol::typing::TypingTicketItem | impl | -
 impl core::cmp::Eq for wechat_protocol::typing::TypingTicketSyncReply | impl | -
+impl core::cmp::Eq for wechat_protocol::websearch::GlobalSearchResultItem | impl | -
+impl core::cmp::Eq for wechat_protocol::websearch::SearchTtsInfo | impl | -
+impl core::cmp::Eq for wechat_protocol::websearch::TopStoryCommentItem | impl | -
+impl core::cmp::Eq for wechat_protocol::websearch::TopStoryItem | impl | -
+impl core::cmp::Eq for wechat_protocol::websearch::TopStoryReply | impl | -
+impl core::cmp::Eq for wechat_protocol::websearch::WebSearchReply | impl | -
 impl core::cmp::Eq for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
 impl core::cmp::Eq for wechat_protocol::webview_a8key::WebA8KeyRequest | impl | -
 impl core::cmp::Eq for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
@@ -4326,6 +4467,12 @@ impl core::cmp::PartialEq for wechat_protocol::typing::TypingStatus | impl | -
 impl core::cmp::PartialEq for wechat_protocol::typing::TypingStatusPush | impl | -
 impl core::cmp::PartialEq for wechat_protocol::typing::TypingTicketItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::typing::TypingTicketSyncReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::websearch::GlobalSearchResultItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::websearch::SearchTtsInfo | impl | -
+impl core::cmp::PartialEq for wechat_protocol::websearch::TopStoryCommentItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::websearch::TopStoryItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::websearch::TopStoryReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::websearch::WebSearchReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
 impl core::cmp::PartialEq for wechat_protocol::webview_a8key::WebA8KeyRequest | impl | -
 impl core::cmp::PartialEq for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
@@ -4420,6 +4567,12 @@ impl core::default::Default for wechat_protocol::red_packets::RedPacketReceiveRe
 impl core::default::Default for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::default::Default for wechat_protocol::transport::SystemClock | impl | -
 impl core::default::Default for wechat_protocol::transport::TokioStreamTransport | impl | -
+impl core::default::Default for wechat_protocol::websearch::GlobalSearchResultItem | impl | -
+impl core::default::Default for wechat_protocol::websearch::SearchTtsInfo | impl | -
+impl core::default::Default for wechat_protocol::websearch::TopStoryCommentItem | impl | -
+impl core::default::Default for wechat_protocol::websearch::TopStoryItem | impl | -
+impl core::default::Default for wechat_protocol::websearch::TopStoryReply | impl | -
+impl core::default::Default for wechat_protocol::websearch::WebSearchReply | impl | -
 impl core::error::Error for wechat_protocol::AccountInterrupted | impl | -
 impl core::error::Error for wechat_protocol::AccountPersistenceFailed | impl | -
 impl core::error::Error for wechat_protocol::CdnHttpStatus | impl | -
@@ -4740,6 +4893,12 @@ impl core::fmt::Debug for wechat_protocol::typing::TypingStatus | impl | -
 impl core::fmt::Debug for wechat_protocol::typing::TypingStatusPush | impl | -
 impl core::fmt::Debug for wechat_protocol::typing::TypingTicketItem | impl | -
 impl core::fmt::Debug for wechat_protocol::typing::TypingTicketSyncReply | impl | -
+impl core::fmt::Debug for wechat_protocol::websearch::GlobalSearchResultItem | impl | -
+impl core::fmt::Debug for wechat_protocol::websearch::SearchTtsInfo | impl | -
+impl core::fmt::Debug for wechat_protocol::websearch::TopStoryCommentItem | impl | -
+impl core::fmt::Debug for wechat_protocol::websearch::TopStoryItem | impl | -
+impl core::fmt::Debug for wechat_protocol::websearch::TopStoryReply | impl | -
+impl core::fmt::Debug for wechat_protocol::websearch::WebSearchReply | impl | -
 impl core::fmt::Debug for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
 impl core::fmt::Debug for wechat_protocol::webview_a8key::WebA8KeyRequest | impl | -
 impl core::fmt::Debug for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
@@ -5161,6 +5320,12 @@ impl core::marker::StructuralPartialEq for wechat_protocol::typing::TypingStatus
 impl core::marker::StructuralPartialEq for wechat_protocol::typing::TypingStatusPush | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::typing::TypingTicketItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::typing::TypingTicketSyncReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::websearch::GlobalSearchResultItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::websearch::SearchTtsInfo | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::websearch::TopStoryCommentItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::websearch::TopStoryItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::websearch::TopStoryReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::websearch::WebSearchReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::webview_a8key::WebA8KeyRequest | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
@@ -5368,6 +5533,12 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::typing::TypingStatus 
 impl serde_core::de::Deserialize<'de> for wechat_protocol::typing::TypingStatusPush | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::typing::TypingTicketItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::typing::TypingTicketSyncReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::websearch::GlobalSearchResultItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::websearch::SearchTtsInfo | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::websearch::TopStoryCommentItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::websearch::TopStoryItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::websearch::TopStoryReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::websearch::WebSearchReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::wire::AddMessage | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::wire::AppAttachChunk | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::wire::AppAttachRequest | impl<'de> | -
@@ -5559,6 +5730,12 @@ impl serde_core::ser::Serialize for wechat_protocol::typing::TypingStatus | impl
 impl serde_core::ser::Serialize for wechat_protocol::typing::TypingStatusPush | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::typing::TypingTicketItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::typing::TypingTicketSyncReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::websearch::GlobalSearchResultItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::websearch::SearchTtsInfo | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::websearch::TopStoryCommentItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::websearch::TopStoryItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::websearch::TopStoryReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::websearch::WebSearchReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::wire::AddMessage | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::wire::AppAttachChunk | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::wire::AppAttachRequest | impl | -
@@ -5634,6 +5811,7 @@ mod wechat_protocol::sticker_send | - | Single-intent sticker sends with a probe
 mod wechat_protocol::sticker_upload | - | Direct custom-sticker upload chunks. This operation does not send a chat message.
 mod wechat_protocol::transport | - | Pluggable async stream, HTTP, and clock abstractions for native and WebAssembly (`wasm32-unknown-unknown`) hosts.
 mod wechat_protocol::typing | - | Wire codecs for WeChat's native typing and voice-recording indicators.
+mod wechat_protocol::websearch | - | Global WebSearch (`mmsearch-bin` / `mmwebsearch`) and TopStory (看一看) protobuf codecs.
 mod wechat_protocol::webview_a8key | - | Web page authorization (`geta8key` family).
 mod wechat_protocol::wire | - | Typed numbered business messages for the supported native profile.
 struct wechat_protocol::AcceptContactRequest | struct { public fields } | Acceptance input, bound to the latest received request.
@@ -5993,6 +6171,12 @@ struct wechat_protocol::transport::TokioStreamTransport | struct { private field
 struct wechat_protocol::typing::TypingStatusPush | struct { public fields } | Decoded inbound typing status push (`cmdId = 1000000637`).
 struct wechat_protocol::typing::TypingTicketItem | struct { public fields } | One per-contact typing ticket entry returned by CGI `17849`.
 struct wechat_protocol::typing::TypingTicketSyncReply | struct { public fields } | Decoded response from CGI `17849` (`bypinfosynctypingcontactticket`).
+struct wechat_protocol::websearch::GlobalSearchResultItem | struct { public fields } | One parsed item returned by global WebSearch, Pardus, or Finder web search.
+struct wechat_protocol::websearch::SearchTtsInfo | struct { public fields } | Decoded Baike / WebSearch TTS synthesis metadata.
+struct wechat_protocol::websearch::TopStoryCommentItem | struct { public fields } | One comment on a TopStory article or video item.
+struct wechat_protocol::websearch::TopStoryItem | struct { public fields } | One TopStory feed card (article or video).
+struct wechat_protocol::websearch::TopStoryReply | struct { public fields } | Decoded TopStory feed or block-list response.
+struct wechat_protocol::websearch::WebSearchReply | struct { public fields } | Decoded response from WebSearch, Pardus, search guide, config, or web query RPCs.
 struct wechat_protocol::webview_a8key::WebA8KeyRequest | struct { public fields } | One authorization request for a web address.
 struct wechat_protocol::webview_a8key::WebA8KeyResponse | struct { public fields } | The authorization reply.
 struct wechat_protocol::webview_a8key::WebHttpHeader | struct { public fields } | One request header the reply asks the page load to carry.
@@ -6089,9 +6273,11 @@ variant wechat_protocol::Service::QrLogin | - | QR challenge creation.
 variant wechat_protocol::Service::Room | - | Group member roster.
 variant wechat_protocol::Service::SavedDeviceLogin | - | Confirmation push for a saved device.
 variant wechat_protocol::Service::Sync | - | Message sync.
+variant wechat_protocol::Service::TopStory | - | TopStory recommendation feed, comment, Wow, and block-list service.
 variant wechat_protocol::Service::TypingTicketSync | - | Per-contact typing ticket sync (`bypinfosynctypingcontactticket`).
 variant wechat_protocol::Service::UploadAvatar | - | Logged-in account's avatar upload (`uploadhdheadimg`).
 variant wechat_protocol::Service::Voice | - | Voice chunk download.
+variant wechat_protocol::Service::WebSearch | - | Global WebSearch, Pardus, guide, config, and TTS service.
 variant wechat_protocol::Service::WebView | - | Web page authorization (`geta8key` family).
 variant wechat_protocol::SessionMark::Read | - | The conversation was read, without naming a last message (opcode 1). The official client sends this form for a conversation that has no message with a server ID; use [`SessionReadNotification`] otherwise.
 variant wechat_protocol::SessionMark::Unread | - | The conversation was marked unread by hand (opcode 13).
