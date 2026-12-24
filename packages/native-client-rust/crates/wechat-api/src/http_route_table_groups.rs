@@ -183,7 +183,7 @@ pub(crate) const ROUTES: &[Route] = &[
         response: Body::Untyped,
         status: 202,
         sdk: &[("response", "NativeOperation")],
-        summary: "Ask WeChat for the latest details of one group. Poll the returned operation.",
+        summary: "Ask WeChat for the latest details and member list of one group. Poll the returned operation; it also succeeds when only the members could not be read, and its result then has `membersRefreshed: false`.",
     },
     Route {
         method: "POST",

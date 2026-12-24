@@ -419,94 +419,6 @@ pub(crate) fn write_replace(path: &Path, value: &Value) -> Result<()> {
     wechat_platform::sync_dir(parent)?;
     Ok(())
 }
-/// Explain a recall request that returned no operation. A refusal is final. A
-/// message past its recall time left nothing in the daemon, so its receipt goes
-/// too and the key can be used again. Anything else may have been submitted.
-fn recall_refused(error: anyhow::Error, receipt: &Path) -> anyhow::Error {
-    let described = outcome::describe(&error);
-    if described.code == outcome::RECALL_WINDOW_EXPIRED {
-        let _ = std::fs::remove_file(receipt);
-        return error;
-    }
-    if matches!(described.exit, 4 | 9) {
-        return error;
-    }
-    error.context(format!(
-        "recall response unavailable; keep the same target and key from receipt {} and inspect the daemon before another action",
-        receipt.display()
-    ))
-}
-
-pub async fn recall(
-    r: &Remote,
-    config: &settings::File,
-    message: String,
-    server: String,
-    key: Option<String>,
-    detach: bool,
-    wait: u64,
-) -> Result<Value> {
-    if message.is_empty()
-        || message.len() > 8192
-        || server
-            .parse::<u64>()
-            .ok()
-            .filter(|value| *value > 0)
-            .is_none_or(|value| value.to_string() != server)
-    {
-        bail!("invalid recall message or exact server ID");
-    }
-    if wait > 900 {
-        bail!("wait must be at most900seconds");
-    }
-    let hash = format!("{:x}", Sha256::digest(server.as_bytes()));
-    let key = key.unwrap_or_else(|| {
-        format!(
-            "recall-{:x}",
-            Sha256::digest(format!("{message}\0{server}").as_bytes())
-        )
-    });
-    let (path, mut saved) = receipt(
-        config,
-        r,
-        &message,
-        "message_recall",
-        &hash,
-        &key,
-        Some(&server),
-    )?;
-    eprintln!("Recall receipt: {}", path.display());
-    let op = if let Some(id) = saved["operationId"].as_str() {
-        r.get(&r.path(&format!("account-operations/{}", encode(id)))?)
-            .await?
-    } else {
-        saved["state"] = json!("submitting");
-        write_replace(&path, &saved)?;
-        let op = r
-            .request(
-                reqwest::Method::POST,
-                &r.path(&format!("messages/{}/recall", encode(&message)))?,
-                Some(json!({"serverId":server})),
-                Some(&key),
-            )
-            .await
-            .map_err(|error| recall_refused(error, &path))?;
-        validate_recall_operation(r, &op, &message, &server, None)?;
-        saved["operationId"] = op["id"].clone();
-        saved["state"] = json!("accepted_by_daemon");
-        write_replace(&path, &saved)?;
-        op
-    };
-    let operation_id = saved["operationId"]
-        .as_str()
-        .context("invalid recall operation receipt")?;
-    let mut result = wait_operation_checked(r, op, if detach { 0 } else { wait }, |value| {
-        validate_recall_operation(r, value, &message, &server, Some(operation_id))
-    })
-    .await?;
-    result["receiptPath"] = json!(path);
-    Ok(result)
-}
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn forward(
     r: &Remote,
@@ -625,25 +537,6 @@ fn validate_forward_operation(
     }
     Ok(())
 }
-fn validate_recall_operation(
-    r: &Remote,
-    operation: &Value,
-    message: &str,
-    server: &str,
-    expected_id: Option<&str>,
-) -> Result<()> {
-    if operation["accountId"].as_str() != Some(r.account()?)
-        || operation["kind"] != "message_recall"
-        || operation["id"].as_str().is_none_or(str::is_empty)
-        || expected_id.is_some_and(|id| operation["id"].as_str() != Some(id))
-        || operation["result"]["messageId"].as_str() != Some(message)
-        || operation["result"]["serverId"].as_str() != Some(server)
-    {
-        return Err(failure(8, "recall_result_unverified", "Recall operation identity could not be verified; inspect the retained receipt before another action"));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)] // Mirrors one command's mutually exclusive payload flags.
 pub async fn send(

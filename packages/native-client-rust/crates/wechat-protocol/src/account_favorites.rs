@@ -1,8 +1,9 @@
 //! Account-owned Favorites requests: the reads (CGI 438 `getfavinfo`, 400
 //! `favsync` and 402 `batchgetfavitem`) and the changes (CGI 403
 //! `batchdelfavitem`, 6983 `batchbindtags`, 6926 `batchrenametags`, 6919
-//! `batchdeltags`, 401 `addfavitem` and 426 `modfavitem`). A change is sent once; when its reply is lost the outcome
-//! is unknown, so never repeat it on that account's behalf: sync instead.
+//! `batchdeltags`, 14387 `starfav`, 401 `addfavitem` and 426 `modfavitem`). A
+//! change is sent once; when its reply is lost the outcome is unknown, so never
+//! repeat it on that account's behalf: sync instead.
 use super::*;
 use crate::favorites as fav;
 
@@ -141,6 +142,25 @@ impl NativeClient {
                 ))
             },
             move |_, raw| fav::decode_delete_tags(&raw, &requested),
+        )
+        .await
+    }
+
+    /// Star one item, or take its star away. The reply has one zero result
+    /// when WeChat made the change; a refused request is a
+    /// [`crate::ServiceRejected`] with [`crate::Service::Favorites`]. The
+    /// item's XML then has `<startype>` 1, or 0 without a star, and the item
+    /// stream announces the change.
+    pub async fn favorites_star(&self, id: u32, starred: bool) -> Result<fav::FavoriteChangeReply> {
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    fav::STAR_CGI,
+                    Cow::Borrowed(fav::STAR_PATH),
+                    fav::star_request(state, id, starred)?,
+                ))
+            },
+            move |_, raw| fav::decode_star(&raw, id),
         )
         .await
     }

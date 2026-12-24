@@ -322,6 +322,9 @@ impl AsyncAccountRequest {
         /// Read one page of one person's Moments album.
         moments_user_page(request: &crate::moments::UserPageRequest) -> crate::moments::UserPage);
     scoped!(
+        /// Read one page of one person's Moments album with the pinned posts it carries.
+        moments_user_page_with_pinned(request: &crate::moments::UserPageRequest) -> (crate::moments::UserPage, crate::moments::PinnedPage));
+    scoped!(
         /// Read one Moments post; `None` when the server returns no post.
         moments_object_detail(id: u64) -> Option<crate::moments::SnsObject>);
     scoped!(
@@ -337,6 +340,12 @@ impl AsyncAccountRequest {
         /// Unlike a Moments post, delete one of its comments or delete this
         /// account's own post, once.
         moments_object_op(id: u64, op: crate::moments::ObjectOp) -> ());
+    scoped!(
+        /// Pin this account's own Moments post, or take its pin away.
+        moments_pin(id: u64, pinned: bool) -> ());
+    scoped!(
+        /// Read one page of the posts a person pinned.
+        moments_pinned(username: &str, cursor: u64) -> crate::moments::PinnedPage);
     scoped!(
         /// Read the Moments upload routes of `getcdndns`.
         moments_cdn_routes() -> crate::moments::SnsCdnRoutes);
@@ -450,6 +459,11 @@ impl AsyncAccountRequest {
         /// Recall one sent message.
         recall_message(request: &crate::MessageRecall) -> crate::MessageRecallReply);
     scoped!(
+        /// Recall several sent messages of one chat. `None` marks an unknown outcome.
+        recall_messages(
+            request: &crate::BatchMessageRecall
+        ) -> Vec<Option<crate::MessageRecallReply>>);
+    scoped!(
         /// Send one pat. A lost reply is an uncertain outcome; never retry it.
         send_pat(chat: &str, patted: &str, client_id: &str) -> crate::pat::SendPatResponse);
     scoped!(
@@ -509,6 +523,9 @@ impl AsyncAccountRequest {
     scoped!(
         /// Delete Favorites tags. Sent once.
         favorites_delete_tags(ids: &[u32]) -> crate::favorites::FavoriteChangeReply);
+    scoped!(
+        /// Star one Favorites item, or take its star away. Sent once.
+        favorites_star(id: u32, starred: bool) -> crate::favorites::FavoriteChangeReply);
     scoped!(
         /// Add a Favorites item. Sent once; repeat a lost add with the same client ID.
         favorites_add(request: &crate::favorites::FavoriteAddRequest) -> crate::favorites::FavoriteAddReply);

@@ -457,6 +457,15 @@ pub trait Upstream: Send + Sync {
     ) -> Result<wechat_protocol::favorites::FavoriteChangeReply> {
         bail!(unavailable(self.kind()))
     }
+    /// Star a Favorites item, or take its star away (CGI 14387). Sent once.
+    fn favorites_star(
+        &self,
+        _state: &mut AccountState,
+        _id: u32,
+        _starred: bool,
+    ) -> Result<wechat_protocol::favorites::FavoriteChangeReply> {
+        bail!(unavailable(self.kind()))
+    }
     /// Add a Favorites item (CGI 401). Sent once; a lost reply is an unknown
     /// outcome, and a repeat carries the same client ID.
     fn favorites_add(

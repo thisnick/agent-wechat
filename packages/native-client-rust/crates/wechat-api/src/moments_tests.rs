@@ -100,6 +100,7 @@ async fn input_is_checked_before_the_account() {
         "nobody/moments?before=abc",
         "nobody/moments?before=0",
         "nobody/moments?author=bad%20id",
+        "nobody/moments?pinned=true",
         "nobody/moments/abc",
         "nobody/moments/12/media/x/content",
     ] {
@@ -246,6 +247,39 @@ async fn reaction_and_notice_input_is_checked_before_the_account() {
     )
     .await;
     assert_eq!(status, 422);
+}
+
+#[tokio::test]
+async fn a_pin_checks_its_input_and_needs_the_send_scope() {
+    let (_temp, core, app) = setup();
+    let pin = || Some(json!({"pinned": true}));
+    for (path, body, expected) in [
+        ("nobody/moments/abc", pin(), 400),
+        ("nobody/moments/12", pin(), 404),
+        ("nobody/moments/12", Some(json!({})), 422),
+        (
+            "nobody/moments/12",
+            Some(json!({"pinned": true, "other": 1})),
+            422,
+        ),
+    ] {
+        let (status, _) = send(&app, "PATCH", path, None, body).await;
+        assert_eq!(status, expected, "{path}");
+    }
+    let token = "moments-pin-read-scope-token-0123456789ab";
+    let hash = format!("{:x}", Sha256::digest(token.as_bytes()));
+    core.store
+        .issue_token("t-pin", &hash, &["one".into()], &["read".into()], None)
+        .unwrap();
+    let request = Request::builder()
+        .method("PATCH")
+        .uri("/v1/accounts/one/moments/12")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"pinned":true}"#))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status().as_u16(), 403);
 }
 
 #[tokio::test]

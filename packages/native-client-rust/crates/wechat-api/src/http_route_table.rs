@@ -84,7 +84,7 @@ pub(crate) const ROUTES: &[Route] = &[
         sdk: &[],
         summary: "Read or stream a Channels favorite's cover image or video with Range and If-None-Match support. Accepts an Authorization: Bearer header or a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets.",
     },
-    Route {method:"PATCH",path:"/v1/accounts/{a}/favorites/{id}",id:"updateFavoriteTags",tag:"favorites",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::Type("FavoriteTagsUpdate"),query:Body::None,response:Body::Type("FavoriteTagsChange"),status:200,sdk:&[("response","FavoriteTagsChange")],summary:"Add tags to a favorite and remove tags from it on WeChat, in one request. Names no tag has create tags."},
+    Route {method:"PATCH",path:"/v1/accounts/{a}/favorites/{id}",id:"updateFavoriteTags",tag:"favorites",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::Type("FavoriteTagsUpdate"),query:Body::None,response:Body::Type("FavoriteTagsChange"),status:200,sdk:&[("response","FavoriteTagsChange")],summary:"Add tags to a favorite and remove tags from it on WeChat, in one request, or star it. Names no tag has create tags."},
     Route {
         method: "PUT",
         path: "/v1/accounts/{a}/favorites/{id}/note",
@@ -1153,6 +1153,23 @@ pub(crate) const ROUTES: &[Route] = &[
         status: 202,
         sdk: &[("response", "NativeOperation")],
         summary: "Recall a message you sent, identified by its exact server ID. Poll the returned operation.",
+    },
+    Route {
+        method: "POST",
+        path: "/v1/accounts/{a}/messages/recall",
+        id: "recallMessages",
+        tag: "messages",
+        scope: Scope::One("send"),
+        idempotency: Idempotency::Required,
+        request: Body::Type("NativeRecallBatchRequest"),
+        query: Body::None,
+        response: Body::Type("NativeRecallBatch"),
+        status: 202,
+        sdk: &[
+            ("request", "NativeRecallBatchRequest"),
+            ("response", "NativeRecallBatch"),
+        ],
+        summary: "Recall up to 100 messages you sent in one chat. Returns one operation per message; poll each.",
     },
     Route {
         method: "GET",

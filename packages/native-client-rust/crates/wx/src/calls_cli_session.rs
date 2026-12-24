@@ -795,9 +795,8 @@ async fn start_detached(
     cmd.stdin(Stdio::null())
         .stdout(Stdio::from(log_file.try_clone()?))
         .stderr(Stdio::from(log_file));
-    wechat_platform::detach(&mut cmd);
-
-    let mut child = cmd.spawn().context("cannot launch call session process")?;
+    let mut child =
+        crate::daemon::detached::spawn(&mut cmd).context("cannot launch call session process")?;
     let deadline = Instant::now() + Duration::from_secs(15);
     let wait_for_ready = options.ready;
     let startup = local_commands::wait_for_session_startup(

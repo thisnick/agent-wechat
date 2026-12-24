@@ -73,6 +73,7 @@ fn rejected_change_requests_are_typed() {
         decode_bind_tags(&rejected).unwrap_err(),
         decode_rename_tags(&rejected, &[1]).unwrap_err(),
         decode_delete_tags(&rejected, &[1]).unwrap_err(),
+        decode_star(&rejected, 1).unwrap_err(),
     ];
     for error in errors {
         let rejected = ServiceRejected::find(&error).unwrap();
@@ -208,6 +209,32 @@ fn delete_tags_reply_reads_unpacked_results_too() {
     let reply = decode_delete_tags(&raw, &[5, 6]).unwrap();
     assert_eq!(reply.results, [result(5, Some(0)), result(6, Some(1))]);
     assert!(reply.tags.is_empty());
+}
+
+#[test]
+fn star_request_sends_one_to_star_and_two_to_unstar() {
+    assert_eq!(
+        star_body(BASE.to_vec(), 5, true).unwrap(),
+        hex("0a02 102a 1005 1801")
+    );
+    assert_eq!(
+        star_body(BASE.to_vec(), 0x8000_0001, false).unwrap(),
+        hex("0a02 102a 108180808008 1802")
+    );
+    assert!(star_body(vec![], 0, true).is_err());
+}
+
+/// A star reply in the shape WeChat sent in a lab run (an empty error message
+/// in the `BaseResponse`, then the item's XML), with a synthetic item.
+#[test]
+fn star_reply_accepts_the_change() {
+    let xml = b"<favitem type=\"1\"><startype>1</startype></favitem>";
+    let raw = [&hex("0a06 0800 1202 0a00 12 32")[..], xml].concat();
+    let reply = decode_star(&raw, 5).unwrap();
+    assert_eq!(reply.results, [result(5, Some(0))]);
+    assert!(reply.tags.is_empty());
+    assert_eq!(reply.raw, raw);
+    assert!(decode_star(&[], 5).is_err());
 }
 
 #[test]

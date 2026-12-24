@@ -139,8 +139,49 @@ async fn answered_offer_is_not_ended_when_its_ring_limit_passes() {
         CallCommandStatus::Accepted
     );
     f.joined().await;
+    let admitted = owned_state(&mut client, CallState::Connecting, offer.revision + 2).await;
     f.expire(&offer);
-    // The fixture's two-second call limit, not the ring limit, ends this call.
+    // Passing the ring limit must not end the joined call; wait for an active
+    // LiveSync poll after expiry, then end the call explicitly with Hangup.
+    let polls_at_expiry = f
+        .host
+        .seen()
+        .iter()
+        .filter(|(route, _)| *route == CallHostRoute::LiveSync)
+        .count();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while f
+            .host
+            .seen()
+            .iter()
+            .filter(|(route, _)| *route == CallHostRoute::LiveSync)
+            .count()
+            <= polls_at_expiry
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("joined LiveSync after ring expiry");
+    assert!(f.snapshot().await.current_call.is_some());
+    assert_eq!(f.transfers(), [Some(3361)]);
+    f.core
+        .call_service("one")
+        .unwrap()
+        .command(
+            &client.client_id,
+            CallCommand::Hangup {
+                request_id: "hangup".into(),
+                call_id: admitted.call_id,
+                expected_revision: admitted.revision,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        result(&mut client, "hangup").await,
+        CallCommandStatus::Accepted
+    );
     assert!(matches!(f.ended().await, BackendOutcome::Ended));
     assert_eq!(f.transfers(), [Some(3361), Some(3380)]);
     assert_eq!(f.host.exits.lock().unwrap().as_slice(), [[3, 1, 1]]);
