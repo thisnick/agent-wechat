@@ -13906,6 +13906,24 @@
             "type": "string"
           }
         ]
+      },
+      "VoiceTranscript": {
+        "description": "The text of a voice note.",
+        "properties": {
+          "messageId": {
+            "description": "ID of the voice message.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The recognised text. Empty when WeChat heard no speech.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "messageId",
+          "text"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -20763,6 +20781,65 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/RedPacketOpenResult"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/messages/{id}/transcribe": {
+      "post": {
+        "operationId": "transcribeMessage",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Message ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceTranscript"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Turn a voice note into text with WeChat's own transcription. The daemon downloads the note if needed, sends its audio to WeChat and waits up to a minute for the text, which it doesn't store.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/VoiceTranscript"
           }
         ]
       }

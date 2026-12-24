@@ -340,11 +340,20 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("red_packet_status_unavailable", StatusCode::BAD_GATEWAY),
     ("red_packet_target_unavailable", StatusCode::CONFLICT),
     // Message translation: a bad language name, a message without text to
-    // translate or with too much, or WeChat didn't translate it.
+    // translate or with too much, a voice note without a saved transcript, a
+    // text that already is in the wanted language, or WeChat didn't translate it.
     ("invalid_translation_language", StatusCode::BAD_REQUEST),
     ("translation_text_required", StatusCode::BAD_REQUEST),
     ("translation_text_too_long", StatusCode::BAD_REQUEST),
+    ("voice_transcript_required", StatusCode::CONFLICT),
+    ("translation_not_needed", StatusCode::CONFLICT),
     ("translation_failed", StatusCode::BAD_GATEWAY),
+    // Voice-to-text: not a voice note, its audio can't be had, or WeChat
+    // refused it or didn't answer in time.
+    ("voice_message_required", StatusCode::BAD_REQUEST),
+    ("voice_audio_unavailable", StatusCode::CONFLICT),
+    ("voice_transcription_failed", StatusCode::BAD_GATEWAY),
+    ("voice_transcription_timeout", StatusCode::GATEWAY_TIMEOUT),
 ];
 
 /// Any cause in the chain is exactly this code. Remote message metadata

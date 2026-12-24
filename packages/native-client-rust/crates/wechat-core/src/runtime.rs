@@ -47,6 +47,8 @@ mod held_batches;
 mod incoming_groups;
 #[path = "logout.rs"]
 mod logout;
+#[path = "message_results.rs"]
+mod message_results;
 #[path = "message_translations.rs"]
 mod message_translations;
 #[path = "metadata.rs"]
@@ -62,6 +64,9 @@ mod outgoing_recall;
 pub use message_translations::{MessageTranslation, MessageTranslationRequest};
 #[path = "transfer_actions.rs"]
 mod transfer_actions;
+#[path = "voice_transcripts.rs"]
+mod voice_transcripts;
+pub use voice_transcripts::VoiceTranscript;
 pub use wechat_protocol::GroupMutation;
 #[path = "sync_projection.rs"]
 mod sync_projection;

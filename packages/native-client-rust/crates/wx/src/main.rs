@@ -54,6 +54,7 @@ mod run_startup;
 mod service;
 mod settings;
 mod stickers_cli;
+mod transcribe_cli;
 mod transfer_commands;
 mod translate_cli;
 mod wait;
@@ -882,6 +883,8 @@ enum MessageCommand {
     Article(article_cli::MessageArticleArgs),
     /// Translate a text message with WeChat's own translation.
     Translate(translate_cli::TranslateArgs),
+    /// Turn a voice note into text with WeChat's own transcription.
+    Transcribe(transcribe_cli::TranscribeArgs),
     /// Send text, a URL share, a music card, a contact card, an image, a file, a video, a voice note, a Group Note entry or a pat.
     Send(Box<MessageSendArgs>),
     /// Forward one or more stored messages to a chat, individually or combined into a chat-history record.

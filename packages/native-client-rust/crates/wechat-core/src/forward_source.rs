@@ -157,7 +157,7 @@ impl Core {
     /// return the stored copy, or `None` when it can't be had. The download job of a copy is
     /// reused, and one cancelled earlier (by a caller that has since gone) is run again, as a
     /// retry does. Errors only when this forward is cancelled or the daemon stops.
-    async fn download_source_asset(
+    pub(crate) async fn download_source_asset(
         self: &Arc<Self>,
         account: &str,
         source_message_id: &str,

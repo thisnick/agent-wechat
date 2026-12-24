@@ -668,6 +668,32 @@ pub trait Upstream: Send + Sync {
     ) -> Result<wechat_protocol::msg_translate::TextLangDetectReply> {
         bail!(unavailable(self.kind()))
     }
+    /// Ask whether WeChat has a voice note's text or wants its audio (CGI 546).
+    fn check_voice_trans(
+        &self,
+        _state: &mut AccountState,
+        _input: &wechat_protocol::voice_trans::VoiceTransInput,
+    ) -> Result<wechat_protocol::voice_trans::CheckVoiceReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Upload part of a voice note for transcription (CGI 547).
+    fn upload_voice_for_trans(
+        &self,
+        _state: &mut AccountState,
+        _input: &wechat_protocol::voice_trans::VoiceTransInput,
+        _start: u32,
+        _len: u32,
+    ) -> Result<wechat_protocol::voice_trans::UploadVoiceTransReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Read the text recognised so far for a voice note (CGI 548).
+    fn get_voice_trans_result(
+        &self,
+        _state: &mut AccountState,
+        _voice_id: &str,
+    ) -> Result<wechat_protocol::voice_trans::VoiceTransResult> {
+        bail!(unavailable(self.kind()))
+    }
     /// Query a red packet's receipt totals and claim records (`qrydetailwxhb`, CGI 1585).
     fn query_red_packet_detail(
         &self,

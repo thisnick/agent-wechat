@@ -74,6 +74,8 @@ pub enum Service {
     OwnQrCode,
     /// Message translation and language detection (`gettranstext`, `textlangdetect`).
     Translation,
+    /// Voice-to-text transcription (`checkvoicetrans`, `uploadvoicefortrans`, `getvoicetransres`).
+    VoiceTranscription,
 }
 
 impl Service {
@@ -114,6 +116,7 @@ impl Service {
             Self::UploadAvatar => "Avatar upload service",
             Self::OwnQrCode => "Own QR code",
             Self::Translation => "Translation service",
+            Self::VoiceTranscription => "Voice transcription service",
         }
     }
 }
@@ -182,6 +185,7 @@ impl ServiceRejected {
                     | Service::UploadAvatar
                     | Service::OwnQrCode
                     | Service::Translation
+                    | Service::VoiceTranscription
             )
     }
 }
@@ -301,6 +305,7 @@ mod tests {
             Service::UploadAvatar,
             Service::OwnQrCode,
             Service::Translation,
+            Service::VoiceTranscription,
         ] {
             assert!(is_session_rejected(
                 &ServiceRejected::new(service, -13).into()

@@ -42,62 +42,47 @@ impl Translator for Script {
     }
 }
 
-fn run(script: &mut Script) -> Result<MessageTranslation> {
+fn run(script: &mut Script) -> Result<String> {
     let input = TranslateTextInput {
         client_msg_id: 1,
         text: "Hello".into(),
         chat_room_id: None,
     };
-    translate("m", &input, "zh_CN", script)
+    translate(&input, "zh_CN", script)
 }
 
 #[test]
-fn a_translation_names_its_languages_and_its_credit() {
-    let mut script = Script {
-        text: "你好",
-        source: Some("en"),
-        ..Default::default()
-    };
-    let translation = run(&mut script).unwrap();
-    assert_eq!(
-        translation,
-        MessageTranslation {
-            message_id: "m".into(),
-            text: "你好".into(),
-            source_language: Some("en".into()),
-            target_language: "zh_CN".into(),
-            credit: Some("Translated by Weixin".into()),
-        }
-    );
-    // WeChat named the source language, so detection isn't asked.
-    assert_eq!(script.detections, 0);
-}
-
-#[test]
-fn detection_fills_in_a_missing_source_language() {
-    for detected in [Some("fr"), None] {
+fn a_translated_text_needs_no_detection() {
+    for source in [Some("en"), None] {
         let mut script = Script {
             text: "你好",
-            detected,
+            source,
             ..Default::default()
         };
-        let translation = run(&mut script).unwrap();
-        assert_eq!(translation.source_language.as_deref(), detected);
-        assert_eq!(translation.text, "你好");
-        assert_eq!(script.detections, 1);
+        assert_eq!(run(&mut script).unwrap(), "你好");
+        assert_eq!(script.detections, 0);
     }
 }
 
 #[test]
-fn an_untranslated_text_is_returned_only_when_it_is_in_the_wanted_language() {
-    let mut same = Script {
-        ret: -1,
-        detected: Some("zh_CN"),
-        ..Default::default()
-    };
-    let translation = run(&mut same).unwrap();
-    assert_eq!(translation.text, "Hello");
-    assert_eq!(translation.credit, None);
+fn a_text_in_the_wanted_language_is_told_from_a_failure() {
+    // However WeChat writes the language, and whichever request names it.
+    for language in ["zh_CN", "zh-CN", "ZH_cn"] {
+        for (source, detected, text) in [
+            (Some(language), None, ""),
+            (Some(language), None, "Hello"),
+            (None, Some(language), ""),
+        ] {
+            let mut same = Script {
+                text,
+                source,
+                detected,
+                ..Default::default()
+            };
+            let error = run(&mut same).unwrap_err();
+            assert!(codes::TRANSLATION_NOT_NEEDED.is(&error), "{error:#}");
+        }
+    }
     for detected in [Some("en"), None] {
         let mut other = Script {
             ret: -1,
@@ -109,18 +94,6 @@ fn an_untranslated_text_is_returned_only_when_it_is_in_the_wanted_language() {
 }
 
 #[test]
-fn the_wanted_language_is_recognised_however_it_is_written() {
-    for detected in ["zh-CN", "ZH_cn"] {
-        let mut same = Script {
-            ret: -1,
-            detected: Some(detected),
-            ..Default::default()
-        };
-        assert_eq!(run(&mut same).unwrap().text, "Hello");
-    }
-}
-
-#[test]
 fn a_session_that_ends_during_detection_ends_the_translation() {
     for code in [
         codes::AUTH_REQUIRED,
@@ -128,7 +101,7 @@ fn a_session_that_ends_during_detection_ends_the_translation() {
         codes::SERVICE_STOPPING,
     ] {
         let mut ended = Script {
-            text: "你好",
+            ret: -1,
             failed: Some(code),
             ..Default::default()
         };
@@ -280,6 +253,78 @@ async fn what_cannot_be_translated_has_its_own_code() {
     assert_eq!(upstream.asked.lock().unwrap().len(), 1);
 }
 
+/// What the message's official row says about a translation, as (text, language).
+fn saved(core: &Core, id: &str) -> Option<(String, String)> {
+    let own = core.profile_username("one").unwrap().unwrap();
+    let message = core.unrecalled_message("one", id, &own).unwrap();
+    let saved = message.saved_translation()?;
+    Some((saved.text, saved.language))
+}
+
+fn pair(text: &str, language: &str) -> Option<(String, String)> {
+    Some((text.into(), language.into()))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_translation_is_saved_once_per_message_and_can_be_cleared() {
+    let (_dir, core, upstream) = fixture(false);
+    let id = receive(&core, 1, "peer", "Hello", 741);
+    let asked = |count| assert_eq!(upstream.asked.lock().unwrap().len(), count);
+    let first = core.translate_message("one", &id, &to("zh-cn")).await;
+    let first = first.unwrap();
+    assert_eq!(saved(&core, &id), pair("translated", "zh_CN"));
+    // The same language again needs no request, another one replaces it.
+    let again = core.translate_message("one", &id, &to("zh_CN")).await;
+    assert_eq!(again.unwrap(), first);
+    asked(1);
+    core.translate_message("one", &id, &to("ja")).await.unwrap();
+    assert_eq!(saved(&core, &id), pair("translated", "ja"));
+    asked(2);
+    // A failed attempt keeps the one there is.
+    upstream.during(|| Err(anyhow::anyhow!("synthetic connection reset")));
+    let failed = core.translate_message("one", &id, &to("en")).await;
+    assert!(codes::TRANSLATION_FAILED.is_in(&failed.unwrap_err()));
+    assert_eq!(saved(&core, &id), pair("translated", "ja"));
+    asked(3);
+    // A signed-out account still has what was saved, and can remove it.
+    core.logout_local("one").unwrap();
+    let offline = core.translate_message("one", &id, &to("ja")).await;
+    assert_eq!(offline.unwrap().target_language, "ja");
+    for _ in 0..2 {
+        core.clear_message_translation("one", &id).await.unwrap();
+        assert_eq!(saved(&core, &id), None);
+    }
+    let error = core.translate_message("one", &id, &to("ja")).await;
+    assert!(codes::AUTH_REQUIRED.is_in(&error.unwrap_err()));
+    asked(3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_voice_note_is_translated_from_its_saved_transcript() {
+    let (_dir, core, upstream) = fixture(false);
+    let xml = "<msg><voicemsg voiceformat='4' length='9' voicelength='500' endflag='1'/></msg>";
+    let id = receive(&core, 34, "peer", xml, 751);
+    for untranscribed in [None, Some(MessageResult::TranscriptFailed)] {
+        if let Some(result) = untranscribed {
+            assert!(core.save_message_result("one", &id, result).unwrap());
+        }
+        let error = core.translate_message("one", &id, &to("en")).await;
+        let error = error.unwrap_err();
+        assert!(codes::VOICE_TRANSCRIPT_REQUIRED.is(&error), "{error:#}");
+    }
+    let spoken = MessageResult::Transcript("spoken words");
+    assert!(core.save_message_result("one", &id, spoken).unwrap());
+    core.translate_message("one", &id, &to("en")).await.unwrap();
+    assert_eq!(upstream.asked.lock().unwrap()[0].text, "spoken words");
+    // Both are on the same row.
+    assert_eq!(saved(&core, &id), pair("translated", "en"));
+    let message = core.unrecalled_message("one", &id, "synthetic_self");
+    assert_eq!(
+        message.unwrap().saved_transcript(),
+        Some(SavedTranscript::Done("spoken words".into()))
+    );
+}
+
 fn recall(core: &Core, server: u64) -> Result<()> {
     let notice = format!(
         "<sysmsg type='revokemsg'><revokemsg><session>peer</session><msgid>1</msgid>\
@@ -317,6 +362,9 @@ async fn a_missing_or_recalled_message_is_not_translated() {
         let error = core.translate_message("one", id, &to("en")).await;
         let error = error.unwrap_err();
         assert!(code.is_in(&error), "{code:?}: {error:#}");
+        let error = core.clear_message_translation("one", id).await;
+        let error = error.unwrap_err();
+        assert!(code.is_in(&error), "clear {code:?}: {error:#}");
     }
     assert!(upstream.asked.lock().unwrap().is_empty());
     // A reply is its own text, whatever happened to what it quotes.

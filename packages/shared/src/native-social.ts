@@ -23,6 +23,7 @@ import type {
   RedPacketOpenResult,
   RedPacketQuery,
   RedPacketView,
+  VoiceTranscript,
 } from "./native.generated.js";
 import { NATIVE_MAX_SOURCE_BYTES } from "./native.generated.ts";
 import type { NativeBinaryContent } from "./native-images.ts";
@@ -34,6 +35,8 @@ const ARTICLE_TIMEOUT_MS = 180_000;
 const TRANSLATION_TIMEOUT_MS = 120_000;
 /** How long a red packet open may take across receive, open and detail/reconcile round trips. */
 const RED_PACKET_OPEN_TIMEOUT_MS = 400_000;
+/** How long a transcription may take: a download, then up to a minute of waiting for the text. */
+const TRANSCRIBE_TIMEOUT_MS = 180_000;
 
 /** Contact labels (tags), Moments and Official Account articles. */
 export class NativeSocialMethods extends NativeImageMethods {
@@ -225,6 +228,19 @@ export class NativeSocialMethods extends NativeImageMethods {
       Math.max(this.timeoutMs, TRANSLATION_TIMEOUT_MS),
     );
     return JSON.parse(new TextDecoder().decode(await this.readBounded(response))) as MessageTranslation;
+  }
+
+  /**
+   * Turn a voice note into text with WeChat's own transcription. The daemon downloads the note if
+   * needed and sends its audio to WeChat; the text is returned and not stored, so a second call
+   * transcribes it again. Another kind of message fails with `voice_message_required`, a refusal
+   * with `voice_transcription_failed`, and no text within a minute with
+   * `voice_transcription_timeout`.
+   */
+  async transcribeMessage(accountId: string, messageId: string, signal?: AbortSignal): Promise<VoiceTranscript> {
+    const path = `v1/accounts/${id(accountId)}/messages/${id(messageId)}/transcribe`;
+    const response = await this.response(path, { method: "POST", signal }, false, Math.max(this.timeoutMs, TRANSCRIBE_TIMEOUT_MS));
+    return JSON.parse(new TextDecoder().decode(await this.readBounded(response, 1024 * 1024))) as VoiceTranscript;
   }
   /**
    * Inspect an ordinary red packet's cover status (`receivewxhb`) or receipt details (`qrydetailwxhb`)

@@ -513,6 +513,10 @@ async fn messages(
             translate_cli::run(r, args, output).await?;
             return Ok(None);
         }
+        MessageCommand::Transcribe(args) => {
+            transcribe_cli::run(r, args, output).await?;
+            return Ok(None);
+        }
         MessageCommand::Send(args) => {
             let (value, replayed) = send(r, settings, *args).await?;
             *count_send = !replayed;

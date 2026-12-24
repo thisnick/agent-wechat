@@ -483,6 +483,15 @@ impl AsyncAccountRequest {
         /// Detect the language of a text.
         detect_text_language(text: &str) -> crate::msg_translate::TextLangDetectReply);
     scoped!(
+        /// Ask whether the service has the text of a voice note or wants its audio.
+        check_voice_trans(input: &crate::voice_trans::VoiceTransInput) -> crate::voice_trans::CheckVoiceReply);
+    scoped!(
+        /// Upload `len` bytes of a voice note from byte `start`.
+        upload_voice_for_trans(input: &crate::voice_trans::VoiceTransInput, start: u32, len: u32) -> crate::voice_trans::UploadVoiceTransReply);
+    scoped!(
+        /// Read the text recognised so far for a voice note.
+        get_voice_trans_result(voice_id: &str) -> crate::voice_trans::VoiceTransResult);
+    scoped!(
         /// Sync per-contact typing tickets (`bypinfosynctypingcontactticket`, CGI 17849).
         sync_typing_tickets(synckey: u64, scene: u32) -> crate::typing::TypingTicketSyncReply);
     scoped!(
