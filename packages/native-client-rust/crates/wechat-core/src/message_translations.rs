@@ -31,6 +31,7 @@ pub struct MessageTranslationRequest {
 pub struct MessageTranslation {
     /// Who made the translation: `wechat` for WeChat's own. Accept values you don't know, because
     /// others may be added.
+    #[schemars(with = "String")]
     #[ts(type = "\"wechat\" | (string & {})")]
     pub provider: MessageResultProvider,
     /// The translated text.
