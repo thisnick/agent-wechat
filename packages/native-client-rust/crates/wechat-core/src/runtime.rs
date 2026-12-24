@@ -207,6 +207,8 @@ pub struct CoreShared {
     /// each account of this Core (`test_profile_template.rs`).
     #[cfg(test)]
     pub(crate) template_proofs: Mutex<BTreeMap<String, String>>,
+    #[cfg(test)]
+    pub(crate) media_projection_hooks: crate::media::ProjectionTestHooks,
     pub(crate) profile_format_key: Mutex<Option<zeroize::Zeroizing<Vec<u8>>>>,
     pub(crate) bootstrap_leases: Mutex<std::collections::BTreeSet<String>>,
     /// Queued contact label list fetches, per account (`contact_labels.rs`).
@@ -514,6 +516,8 @@ impl Core {
                 projection_command_attempts: std::sync::atomic::AtomicUsize::new(0),
                 #[cfg(test)]
                 template_proofs: Mutex::new(BTreeMap::new()),
+                #[cfg(test)]
+                media_projection_hooks: crate::media::ProjectionTestHooks::default(),
                 profile_format_key: Mutex::new(Some(crate::format::global_mmkv_format_key())),
                 bootstrap_leases: Mutex::new(bootstrap_leases),
                 contact_label_refreshes: Mutex::new(BTreeMap::new()),
