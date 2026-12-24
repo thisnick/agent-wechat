@@ -1199,13 +1199,16 @@ enum Read {
 /// the session is renewed, later requests fail without a reply.
 struct EndsSession {
     ends_in: Mutex<Option<Read>>,
+    /// Requests of this kind always fail without a reply.
+    fails_in: Mutex<Option<Read>>,
     ended: AtomicBool,
     renewals: std::sync::atomic::AtomicUsize,
 }
 
 impl EndsSession {
     fn answer(&self, read: Read, reply: Vec<u8>) -> Result<Vec<u8>> {
-        ensure!(!self.ended.load(Ordering::SeqCst), "no reply");
+        let fails = *self.fails_in.lock().unwrap() == Some(read);
+        ensure!(!fails && !self.ended.load(Ordering::SeqCst), "no reply");
         if self
             .ends_in
             .lock()
@@ -1255,6 +1258,7 @@ fn session_ending(ends_in: Read) -> (tempfile::TempDir, Arc<Core>, Arc<EndsSessi
     super::super::groups::tests::make_group(&core);
     let server = Arc::new(EndsSession {
         ends_in: Mutex::new(Some(ends_in)),
+        fails_in: Mutex::new(None),
         ended: AtomicBool::new(false),
         renewals: Default::default(),
     });
@@ -1282,18 +1286,9 @@ fn a_reply_that_ended_the_session_is_fetched_again_after_the_renewal() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_member_refresh_renews_an_ended_session_once() {
-    let (_temp, core, server) = session_ending(Read::Roster);
-    let started = core
-        .start_metadata(
-            "one",
-            crate::MetadataAction::Members {
-                group_id: ROOM.into(),
-                version: 0,
-            },
-        )
-        .unwrap();
+/// Run one refresh to its end and return its result.
+async fn refreshed(core: &Arc<Core>, action: crate::MetadataAction) -> Value {
+    let started = core.start_metadata("one", action).unwrap();
     let finished = tokio::time::timeout(std::time::Duration::from_secs(30), async {
         loop {
             let operation = core.store.operation("one", &started.id).unwrap();
@@ -1306,5 +1301,43 @@ async fn a_member_refresh_renews_an_ended_session_once() {
     .await
     .unwrap();
     assert_eq!(finished.state, "succeeded", "{}", finished.result);
+    finished.result
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_refresh_renews_an_ended_session_once() {
+    let (_temp, core, server) = session_ending(Read::Roster);
+    let action = crate::MetadataAction::Members {
+        group_id: ROOM.into(),
+        version: 0,
+    };
+    refreshed(&core, action).await;
     assert_eq!(server.renewals.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_refresh_corrects_the_saved_administrators() {
+    let (_temp, core, server) = session_ending(Read::Roster);
+    server.ends_in.lock().unwrap().take();
+    let saved = administrators_after(&core, 6, Some(0x801), &["peer"]);
+    assert_eq!(saved, json!(["peer"]));
+    let refresh = || crate::MetadataAction::Group {
+        group_id: ROOM.into(),
+    };
+    // Without the member list, the rest is saved and the result says so.
+    *server.fails_in.lock().unwrap() = Some(Read::Roster);
+    let result = refreshed(&core, refresh()).await;
+    assert_eq!(result["membersRefreshed"], json!(false));
+    assert_eq!(result["failedItems"], json!(1));
+    let group = core.group_info("one", ROOM).unwrap();
+    assert_eq!(group["name"], "Fresh name");
+    assert_eq!(group["administratorIds"], json!(["peer"]));
+
+    // The reply names synthetic_self as the only administrator.
+    server.fails_in.lock().unwrap().take();
+    let result = refreshed(&core, refresh()).await;
+    assert_eq!(result["membersRefreshed"], json!(true));
+    assert_eq!(result["failedItems"], json!(0));
+    let group = core.group_info("one", ROOM).unwrap();
+    assert_eq!(group["administratorIds"], json!(["synthetic_self"]));
 }

@@ -114,11 +114,11 @@ export function GroupSettings({
 
   async function waitMetadata(value: NativeOperation) {
     const signal = lifetime.current?.signal;
-    if (!signal) return;
+    if (!signal) return undefined;
     const end = Date.now() + 125_000;
     while (!signal.aborted && Date.now() < end) {
       const item = await session.client.operation(account, value.id, signal);
-      if (item.state === "succeeded") return;
+      if (item.state === "succeeded") return item;
       if (["failed", "cancelled", "needs_review", "expired"].includes(item.state)) throw new Error(t("groupSettings.groupRefreshDidNotFinish"));
       await pause(700, signal);
     }
@@ -131,11 +131,14 @@ export function GroupSettings({
     setError("");
     setSaveContactsError("");
     try {
-      await waitMetadata(await session.client.refreshGroup(account, groupId));
+      // The daemon reads the members in the same operation. If only they
+      // can't be read, the rest is still new.
+      const done = await waitMetadata(await session.client.refreshGroup(account, groupId));
       if (lifetime.current?.signal.aborted) return;
-      await waitMetadata(await session.client.refreshGroupMembers(account, groupId));
       await load();
       await session.refresh();
+      const result = done?.result as { membersRefreshed?: boolean } | undefined;
+      if (result?.membersRefreshed === false) throw new Error(t("groupSettings.groupRefreshDidNotFinish"));
     } catch (cause) {
       if (!lifetime.current?.signal.aborted) setError(readableError(cause));
     } finally {

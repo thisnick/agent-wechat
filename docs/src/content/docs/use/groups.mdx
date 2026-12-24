@@ -27,6 +27,8 @@ wx groups refresh '123456@chatroom'
 wx groups members refresh '123456@chatroom'
 ```
 
+`wx groups refresh` reads the group's details and its members, including who the administrators are. If only the members can't be read, the details are still saved and the result has `membersRefreshed: false`. `wx groups members refresh` reads only the members.
+
 `--search` matches a member's ID, WeChat ID, nickname, your remark or their name in the group. A missing member does not prove they left; refresh the members first.
 
 </TabItem>
