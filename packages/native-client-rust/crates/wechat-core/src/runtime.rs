@@ -47,6 +47,8 @@ mod held_batches;
 mod incoming_groups;
 #[path = "logout.rs"]
 mod logout;
+#[path = "message_results.rs"]
+mod message_results;
 #[path = "metadata.rs"]
 pub(crate) mod metadata;
 #[path = "openim_contacts.rs"]

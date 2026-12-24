@@ -3,13 +3,15 @@
 //!
 //! The note's encoded audio is the copy in the official profile, downloaded
 //! first if it isn't there. WeChat is asked for the text, given the audio in
-//! pieces when it asks for it, and polled until the text is final. The text is
-//! returned and not stored: nothing here writes to the profile or a sidecar.
+//! pieces when it asks for it, and polled until the text is final. The
+//! outcome is saved with the message in the official profile, and a saved text
+//! is returned without asking WeChat again.
 use super::*;
 use crate::downloads::MSG_TYPE_VOICE;
 use anyhow::ensure;
 use std::future::Future;
 use wechat_error::ErrorCode;
+use wechat_profile::{MessageResult, SavedTranscript};
 use wechat_protocol::voice_trans::{VoiceTransInput, VoiceTransScene, MAX_VOICE_TRANS_CHUNK_BYTES};
 
 /// How long sending the audio may take, counting WeChat's replies.
@@ -176,8 +178,9 @@ fn voice_note(
 }
 
 impl Core {
-    /// The text of the voice note `message_id`, from WeChat's transcription.
-    /// Asking again transcribes the note again.
+    /// The text of the voice note `message_id`: the one saved with the message,
+    /// or else WeChat's transcription, which is then saved there. An attempt
+    /// that fails is saved too, and can be repeated.
     pub async fn transcribe_voice(
         self: &Arc<Self>,
         account: &str,
@@ -185,30 +188,29 @@ impl Core {
     ) -> Result<VoiceTranscript> {
         self.ensure_running()?;
         crate::source_message_id(message_id)?;
-        let (core, name) = (self.clone(), account.to_owned());
-        let status = blocking(move || core.account_status(&name)).await?;
-        ensure!(status["authenticated"] == true, codes::AUTH_REQUIRED);
-        // Refuse another kind of message before looking for its audio.
         let (owned, id) = (account.to_owned(), message_id.to_owned());
-        let format = self
+        // Refuse another kind of message before looking for its audio.
+        let (saved, format) = self
             .read(account, move |core| {
-                let own = core.account_state(&owned)?.own_username.clone();
+                let own = core.profile_username(&owned)?.unwrap_or_default();
                 let message = core.unrecalled_message(&owned, &id, &own)?;
                 voice_note(&message, &own, Arc::default())?;
                 let xml = message.content.text.as_deref().unwrap_or_default();
-                Ok(
-                    crate::media::voice::parse_voice_xml(xml, message.peer.as_deref())
-                        .and_then(|meta| meta.voice_format),
-                )
+                let format = crate::media::voice::parse_voice_xml(xml, message.peer.as_deref())
+                    .and_then(|meta| meta.voice_format);
+                Ok((message.saved_transcript(), format))
             })
             .await?;
-        let audio = self.voice_audio(account, message_id, format).await?;
-        let text = self
-            .session_request(account, "voice_transcription", |fence| async move {
-                self.request_transcript(account, message_id, audio, fence)
-                    .await
-            })
-            .await?;
+        if let Some(SavedTranscript::Done(text)) = saved {
+            return Ok(VoiceTranscript {
+                message_id: message_id.to_owned(),
+                text,
+            });
+        }
+        ensure!(self.signed_in(account).await?, codes::AUTH_REQUIRED);
+        let answer = self.new_transcript(account, message_id, format).await;
+        self.save_transcript(account, message_id, &answer).await;
+        let text = answer?;
         // It may have been recalled meanwhile.
         let (owned, id) = (account.to_owned(), message_id.to_owned());
         self.read(account, move |core| {
@@ -220,6 +222,62 @@ impl Core {
             message_id: message_id.to_owned(),
             text,
         })
+    }
+
+    async fn signed_in(self: &Arc<Self>, account: &str) -> Result<bool> {
+        let (core, name) = (self.clone(), account.to_owned());
+        blocking(move || Ok(core.account_status(&name)?["authenticated"] == true)).await
+    }
+
+    /// Get the note's audio and ask WeChat for its text.
+    async fn new_transcript(
+        self: &Arc<Self>,
+        account: &str,
+        message_id: &str,
+        format: Option<u32>,
+    ) -> Result<String> {
+        let audio = self.voice_audio(account, message_id, format).await?;
+        self.session_request(account, "voice_transcription", |fence| async move {
+            self.request_transcript(account, message_id, audio, fence)
+                .await
+        })
+        .await
+    }
+
+    /// Save the outcome of a transcription with the message, as the official
+    /// client does: the text, or that there was none. An attempt that this
+    /// daemon or the account's session ended has no outcome. The caller gets
+    /// its answer even if it can't be saved.
+    async fn save_transcript(
+        self: &Arc<Self>,
+        account: &str,
+        message_id: &str,
+        answer: &Result<String>,
+    ) {
+        let text = match answer {
+            Ok(text) => text.clone(),
+            Err(error) if attempt_failed(error) => String::new(),
+            Err(_) => return,
+        };
+        let saved = async {
+            let _guard = self.lock_account(account).await?;
+            if self.ensure_running().is_err() || !self.signed_in(account).await? {
+                return Ok(false);
+            }
+            let (core, account, id) = (self.clone(), account.to_owned(), message_id.to_owned());
+            blocking(move || {
+                let result = if text.is_empty() {
+                    MessageResult::TranscriptFailed
+                } else {
+                    MessageResult::Transcript(&text)
+                };
+                core.save_message_result(&account, &id, result)
+            })
+            .await
+        };
+        if let Err(error) = saved.await {
+            eprintln!("[wechat-voice] transcription outcome not saved: {error:#}");
+        }
     }
 
     /// The note's encoded audio in a form WeChat transcribes. `format` is the
@@ -337,11 +395,17 @@ impl Core {
                     }
                 })
             })
-            .map_err(|error| failed(self.interrupted_request_error(account, fence, error)));
-        let saved = self.save_network_state(account, &state, &expected, fence, desired.as_deref());
-        let reply = reply?;
+            .map_err(|error| {
+                failed(self.interrupted_request_error(
+                    account,
+                    fence,
+                    desired.as_deref(),
+                    true,
+                    error,
+                ))
+            })?;
         self.ensure_running()?;
-        saved?;
+        self.save_network_state(account, &state, &expected, fence, desired.as_deref())?;
         Ok(reply)
     }
 }
@@ -402,6 +466,22 @@ fn failed(error: anyhow::Error) -> anyhow::Error {
         return error;
     }
     error.context(codes::VOICE_TRANSCRIPTION_FAILED)
+}
+
+/// Whether an error is the outcome of a transcription: the audio, the
+/// connection or WeChat's answer was no good. Any other says nothing about the
+/// note.
+fn attempt_failed(error: &anyhow::Error) -> bool {
+    const FAILURES: [ErrorCode; 3] = [
+        codes::VOICE_AUDIO_UNAVAILABLE,
+        codes::VOICE_TRANSCRIPTION_FAILED,
+        codes::VOICE_TRANSCRIPTION_TIMEOUT,
+    ];
+    match ErrorCode::of(error) {
+        Some(code) => FAILURES.contains(&code),
+        // A download that failed has no code of its own.
+        None => true,
+    }
 }
 
 #[cfg(test)]

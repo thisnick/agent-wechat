@@ -332,8 +332,67 @@ async fn a_note_is_downloaded_once_and_its_audio_sent_unchanged() {
             (own.as_str(), "synthetic@chatroom")
         );
     }
-    core.transcribe_voice("one", &id).await.unwrap();
+    // It is saved with the message, so the second answer needs no request.
+    assert_eq!(
+        saved(&core, &id),
+        Some(SavedTranscript::Done("hello there".into()))
+    );
+    core.logout_local("one").unwrap();
+    let again = core.transcribe_voice("one", &id).await.unwrap();
+    assert_eq!(again, transcript);
     assert_eq!(upstream.downloads.load(Ordering::SeqCst), 1);
+    assert_eq!(upstream.seen.lock().unwrap().len(), 1);
+}
+
+/// What the message's official row says about a transcript.
+fn saved(core: &Core, id: &str) -> Option<SavedTranscript> {
+    let own = core.profile_username("one").unwrap().unwrap();
+    let message = core.unrecalled_message("one", id, &own).unwrap();
+    message.saved_transcript()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_attempt_is_saved_and_can_be_repeated() {
+    let (_dir, core, upstream, id) = fixture("peer", false);
+    assert_eq!(saved(&core, &id), None);
+    upstream.during(|| Err(anyhow::anyhow!("synthetic connection reset")));
+    let error = core.transcribe_voice("one", &id).await.unwrap_err();
+    assert!(codes::VOICE_TRANSCRIPTION_FAILED.is_in(&error), "{error:#}");
+    assert_eq!(saved(&core, &id), Some(SavedTranscript::Failed));
+    let transcript = core.transcribe_voice("one", &id).await.unwrap();
+    assert_eq!(transcript.text, "hello there");
+    assert_eq!(
+        saved(&core, &id),
+        Some(SavedTranscript::Done("hello there".into()))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_attempt_the_daemon_or_the_session_ended_is_not_saved() {
+    type End = fn(&Arc<Core>) -> Result<()>;
+    let ends: [End; 3] = [
+        |core| core.logout_local("one"),
+        |core| core.disconnect("one"),
+        |core| {
+            core.stopping.store(true, Ordering::Release);
+            Ok(())
+        },
+    ];
+    for (index, end) in ends.into_iter().enumerate() {
+        for cut_off in [true, false] {
+            let (_dir, core, upstream, id) = fixture("peer", false);
+            let ending = core.clone();
+            upstream.during(move || {
+                end(&ending)?;
+                if cut_off {
+                    bail!("synthetic connection reset");
+                }
+                Ok(())
+            });
+            core.transcribe_voice("one", &id).await.unwrap_err();
+            assert_eq!(saved(&core, &id), None, "{index} {cut_off}");
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
