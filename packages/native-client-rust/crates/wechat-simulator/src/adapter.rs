@@ -345,6 +345,20 @@ impl Upstream for SimulatorUpstream {
             username: username.into(),
         })
     }
+    fn download_contact_remark_image(
+        &self,
+        state: &mut AccountState,
+        address: &str,
+    ) -> Result<Vec<u8>> {
+        let username = address
+            .strip_prefix(crate::contract::REMARK_IMAGE_ADDRESS)
+            .and_then(|rest| rest.split('?').next())
+            .context("unsupported_simulator_operation")?;
+        self.rpc(&Request::ContactRemarkImage {
+            session: self.session(state)?,
+            username: username.into(),
+        })
+    }
     fn media_transport_route(
         &self,
         state: &mut AccountState,

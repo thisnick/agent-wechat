@@ -161,6 +161,7 @@ field wechat_profile::ContactProfile::city | core::option::Option<alloc::string:
 field wechat_profile::ContactProfile::country | core::option::Option<alloc::string::String> | Field 5 (ModContact field 38), a country code such as `US`.
 field wechat_profile::ContactProfile::province | core::option::Option<alloc::string::String> | Field 6 (ModContact field 19), a province name as WeChat sends it.
 field wechat_profile::ContactProfile::rebuilt | bool | Whether the row was rebuilt from a whole record (field 10 is present). Rows written by older builds of this daemon lack these details.
+field wechat_profile::ContactProfile::remark_image_url | core::option::Option<alloc::string::String> | Field 35 (ModContact field 60), the address of the private image this account added to the contact's remark. `None` when there is none. Whoever has it can fetch the image, so don't return it to API clients.
 field wechat_profile::ContactProfile::sex | i64 | Field 2 (ModContact field 5): 1 male, 2 female, 0 not shown.
 field wechat_profile::ContactProfile::signature | core::option::Option<alloc::string::String> | Field 4 (ModContact field 21), the "What's Up" text. `None` when empty.
 field wechat_profile::ContactProfile::source | u32 | Field 8 (ModContact field 27), how the contact was added. 0 when unknown.

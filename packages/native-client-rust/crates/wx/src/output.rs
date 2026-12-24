@@ -289,14 +289,13 @@ pub(crate) fn provider_name(provider: &Value) -> String {
     }
 }
 
-/// A voice note's label, with its transcript and who made it when it has one.
+/// A voice note's label, with its transcript when it has one. The column is
+/// narrow, so who made the transcript is left to `wx messages transcribe` and
+/// `--json`.
 fn transcript_label(message: &Value) -> String {
     let transcript = &message["transcript"];
     match transcript["text"].as_str().filter(|text| !text.is_empty()) {
-        Some(text) => format!(
-            "[Voice message, text by {}] {text}",
-            provider_name(&transcript["provider"])
-        ),
+        Some(text) => format!("[Voice] {text}"),
         None => "[Voice message]".into(),
     }
 }
@@ -712,18 +711,15 @@ mod tests {
     }
 
     #[test]
-    fn a_transcript_prints_with_its_provider() {
+    fn a_transcript_prints_after_a_short_label() {
         let body = |transcript: Value| {
             message_row(&serde_json::json!({"type":34,"body":null,"transcript":transcript}))[1]
                 .clone()
         };
         assert_eq!(body(Value::Null), "[Voice message]");
-        let said = |provider: &str| serde_json::json!({"provider":provider,"status":"done","text":"hello"});
-        assert_eq!(
-            body(said("wechat")),
-            "[Voice message, text by WeChat] hello"
-        );
-        assert_eq!(body(said("other")), "[Voice message, text by other] hello");
+        let said = "See you at the station at eight";
+        let done = serde_json::json!({"provider":"wechat","status":"done","text":said});
+        assert_eq!(body(done), format!("[Voice] {said}"));
         let failed = serde_json::json!({"provider":"wechat","status":"failed","text":""});
         assert_eq!(body(failed), "[Voice message]");
     }

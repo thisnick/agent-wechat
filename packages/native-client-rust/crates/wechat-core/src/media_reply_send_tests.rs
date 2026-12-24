@@ -562,6 +562,7 @@ async fn photo_and_video_replies_submit_media_quote_and_project_official_xml() {
             "photo-reply-1",
             quoted_request(MediaKind::Image, photo_src.id, target.clone()),
         )
+        .await
         .unwrap();
     let photo_done = wait_job_done(&core, &photo_job.id).await;
     assert_eq!(photo_done.state, "accepted", "{photo_done:?}");
@@ -586,7 +587,7 @@ async fn photo_and_video_replies_submit_media_quote_and_project_official_xml() {
     let thumb_src = core
         .upload_source("one", "thumb.jpg", "image/jpeg", &jpeg(32))
         .unwrap();
-    let guard = core.lock_account("one").await.unwrap();
+    let guard = core.lock_media_job("one").await.unwrap();
     let video_job = core
         .send_media(
             "one",
@@ -604,6 +605,7 @@ async fn photo_and_video_replies_submit_media_quote_and_project_official_xml() {
                 quote: Some(target),
             },
         )
+        .await
         .unwrap();
     assert_quote_only_in_plan(&core, &video_job.id);
     let mut plan = tests::saved_plan(&core, &video_job.id);
@@ -677,6 +679,7 @@ async fn media_batch_attaches_quote_only_to_first_item_and_combines_with_media_g
                 items: vec![make_item("a.png"), make_item("b.png")],
             },
         )
+        .await
         .unwrap();
     let plain_done = wait_job_done(&core, &plain_batch.id).await;
     assert_eq!(plain_done.state, "accepted", "{plain_done:?}");
@@ -701,6 +704,7 @@ async fn media_batch_attaches_quote_only_to_first_item_and_combines_with_media_g
                 items: vec![make_item("c.png"), make_item("d.png"), make_item("e.png")],
             },
         )
+        .await
         .unwrap();
     assert_quote_only_in_plan(&core, &set_batch.id);
     let set_done = wait_job_done(&core, &set_batch.id).await;
@@ -913,7 +917,9 @@ async fn media_reply_replays_after_original_recalled_and_detects_quote_conflicts
         QUOTED_SERVER_ID,
         "seed-replay-target",
     );
-    let _guard = core.lock_account("one").await.unwrap();
+    core.store
+        .put_runtime("one", "desired", b"disconnected")
+        .unwrap();
 
     // Queue photo, batch and sticker replies while original is still present.
     let img_a = core
@@ -925,6 +931,7 @@ async fn media_reply_replays_after_original_recalled_and_detects_quote_conflicts
     let photo_req = quoted_request(MediaKind::Image, img_a.id.clone(), target.clone());
     let photo_job = core
         .send_media("one", "replay-photo", photo_req.clone())
+        .await
         .unwrap();
 
     let batch_req = MediaBatchSendRequest {
@@ -955,6 +962,7 @@ async fn media_reply_replays_after_original_recalled_and_detects_quote_conflicts
     };
     let batch_job = core
         .send_media_batch("one", "replay-batch", batch_req.clone())
+        .await
         .unwrap();
 
     let (location, keys) = core.profile_location_keys("one").unwrap();
@@ -998,12 +1006,14 @@ async fn media_reply_replays_after_original_recalled_and_detects_quote_conflicts
     recall_message(&core, PEER, QUOTED_SERVER_ID);
     assert_eq!(
         core.send_media("one", "replay-photo", photo_req.clone())
+            .await
             .unwrap()
             .id,
         photo_job.id
     );
     assert_eq!(
         core.send_media_batch("one", "replay-batch", batch_req.clone())
+            .await
             .unwrap()
             .id,
         batch_job.id
@@ -1020,6 +1030,7 @@ async fn media_reply_replays_after_original_recalled_and_detects_quote_conflicts
     unquoted_photo.quote = None;
     let err = core
         .send_media("one", "replay-photo", unquoted_photo)
+        .await
         .unwrap_err();
     assert!(codes::IDEMPOTENCY_CONFLICT.is_in(&err), "{err:#}");
 
@@ -1027,6 +1038,7 @@ async fn media_reply_replays_after_original_recalled_and_detects_quote_conflicts
     unquoted_batch.quote = None;
     let err = core
         .send_media_batch("one", "replay-batch", unquoted_batch)
+        .await
         .unwrap_err();
     assert!(codes::IDEMPOTENCY_CONFLICT.is_in(&err), "{err:#}");
 
@@ -1093,68 +1105,54 @@ async fn media_reply_refuses_unsupported_kinds_and_invalid_or_recalled_targets()
             "refuse-kind-file",
             quoted_request(MediaKind::File, file_src.id.clone(), target.clone()),
         )
+        .await
         .unwrap_err();
     assert!(codes::UNSUPPORTED_QUOTE_SEND_KIND.is_in(&err), "{err:#}");
 
-    let send_photo_with = |key: &str, quote: QuoteSendReference| {
-        core.send_media(
-            "one",
-            key,
-            quoted_request(MediaKind::Image, photo_src.id.clone(), quote),
-        )
-        .unwrap_err()
-    };
-
-    // Invalid reference syntax.
-    let err = send_photo_with(
-        "refuse-zero-svrid",
-        QuoteSendReference {
-            message_id: target.message_id.clone(),
-            server_id: Some("0".into()),
-            partial: None,
-        },
-    );
-    assert!(codes::INVALID_QUOTE_REFERENCE.is_in(&err), "{err:#}");
-
-    // Mismatched server ID.
-    let err = send_photo_with(
-        "refuse-wrong-svrid",
-        QuoteSendReference {
-            message_id: target.message_id.clone(),
-            server_id: Some("9999999999999999999".into()),
-            partial: None,
-        },
-    );
-    assert!(codes::QUOTE_TARGET_MISMATCH.is_in(&err), "{err:#}");
-
-    // Wrong thread.
-    let err = send_photo_with("refuse-wrong-thread", other_thread_target);
-    assert!(codes::QUOTE_TARGET_MISMATCH.is_in(&err), "{err:#}");
-
-    // Missing saved message.
     let missing_id = crate::message_id(&wechat_profile::SourceMessageId {
         database: "message/message_0.db".into(),
         table: "Msg_00000000000000000000000000000000".into(),
         local_id: "99999".into(),
     })
     .unwrap();
-    let err = send_photo_with(
-        "refuse-missing",
-        QuoteSendReference {
-            message_id: Some(missing_id),
-            server_id: Some(QUOTED_SERVER_ID.into()),
-            partial: None,
-        },
-    );
-    assert!(codes::QUOTE_TARGET_UNAVAILABLE.is_in(&err), "{err:#}");
-
-    // Recalled target.
-    let err = send_photo_with("refuse-recalled", recalled_target);
-    assert!(codes::MESSAGE_RECALLED.is_in(&err), "{err:#}");
-
-    // System message target.
-    let err = send_photo_with("refuse-system", system_target);
-    assert!(codes::UNSUPPORTED_QUOTE_TYPE.is_in(&err), "{err:#}");
+    let qref = |message_id, server_id: &str| QuoteSendReference {
+        message_id,
+        server_id: Some(server_id.into()),
+        partial: None,
+    };
+    let cases = [
+        (
+            "refuse-zero-svrid",
+            qref(target.message_id.clone(), "0"),
+            codes::INVALID_QUOTE_REFERENCE,
+        ),
+        (
+            "refuse-wrong-svrid",
+            qref(target.message_id.clone(), "9999999999999999999"),
+            codes::QUOTE_TARGET_MISMATCH,
+        ),
+        (
+            "refuse-wrong-thread",
+            other_thread_target,
+            codes::QUOTE_TARGET_MISMATCH,
+        ),
+        (
+            "refuse-missing",
+            qref(Some(missing_id), QUOTED_SERVER_ID),
+            codes::QUOTE_TARGET_UNAVAILABLE,
+        ),
+        ("refuse-recalled", recalled_target, codes::MESSAGE_RECALLED),
+        (
+            "refuse-system",
+            system_target,
+            codes::UNSUPPORTED_QUOTE_TYPE,
+        ),
+    ];
+    for (key, quote, expected) in cases {
+        let req = quoted_request(MediaKind::Image, photo_src.id.clone(), quote);
+        let err = core.send_media("one", key, req).await.unwrap_err();
+        assert!(expected.is_in(&err), "{key}: {err:#}");
+    }
 }
 
 #[tokio::test]
@@ -1178,9 +1176,11 @@ async fn batch_reply_preserves_item_zero_quote_across_recall_and_retry() {
         .upload_source("one", "b.png", "image/png", &png(32))
         .unwrap();
 
-    // Hold the account lock so item 0 is not created yet when the original is recalled,
+    // Suspend media workers so item 0 is not created yet when the original is recalled,
     // and force item 0's first transport route lookup to fail retryably before upload.
-    let guard = core.lock_account("one").await.unwrap();
+    core.store
+        .put_runtime("one", "desired", b"disconnected")
+        .unwrap();
     let batch_job = core
         .send_media_batch(
             "one",
@@ -1212,10 +1212,14 @@ async fn batch_reply_preserves_item_zero_quote_across_recall_and_retry() {
                 ],
             },
         )
+        .await
         .unwrap();
     recall_message(&core, PEER, QUOTED_SERVER_ID);
     upstream.fail_next_route.store(true, Ordering::SeqCst);
-    drop(guard);
+    core.store
+        .put_runtime("one", "desired", b"connected")
+        .unwrap();
+    core.spawn_media_worker("one", &batch_job.id);
 
     let failed = wait_job_done(&core, &batch_job.id).await;
     assert_eq!(failed.state, "partial", "{failed:?}");
@@ -1462,27 +1466,33 @@ async fn media_reply_refuses_announcement_and_invalid_create_time() {
     let photo_src = core
         .upload_source("one", "photo.png", "image/png", &png(32))
         .unwrap();
-    let send_with = |key: &str, quote: QuoteSendReference| {
-        core.send_media(
-            "one",
-            key,
-            quoted_request(MediaKind::Image, photo_src.id.clone(), quote),
-        )
-        .unwrap_err()
-    };
-
-    let err = send_with("refuse-announcement", announcement);
-    assert!(codes::UNSUPPORTED_QUOTE_TYPE.is_in(&err), "{err:#}");
-
-    let err = send_with("refuse-zero-time", zero_time);
-    assert!(codes::QUOTE_CONTENT_UNAVAILABLE.is_in(&err), "{err:#}");
-
-    let err = send_with("refuse-overflow-time", overflow_time);
-    assert!(codes::QUOTE_CONTENT_UNAVAILABLE.is_in(&err), "{err:#}");
+    for (key, quote, expected) in [
+        (
+            "refuse-announcement",
+            announcement,
+            codes::UNSUPPORTED_QUOTE_TYPE,
+        ),
+        (
+            "refuse-zero-time",
+            zero_time,
+            codes::QUOTE_CONTENT_UNAVAILABLE,
+        ),
+        (
+            "refuse-overflow-time",
+            overflow_time,
+            codes::QUOTE_CONTENT_UNAVAILABLE,
+        ),
+    ] {
+        let req = quoted_request(MediaKind::Image, photo_src.id.clone(), quote);
+        let err = core.send_media("one", key, req).await.unwrap_err();
+        assert!(expected.is_in(&err), "{key}: {err:#}");
+    }
 }
 
 #[path = "media_partial_quote_tests.rs"]
 mod partial_quote_tests;
+#[path = "quote_read_view_tests.rs"]
+mod quote_read_view_tests;
 #[path = "quote_reference_tests.rs"]
 mod quote_reference_tests;
 #[path = "media_voice_reply_tests.rs"]

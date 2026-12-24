@@ -532,8 +532,27 @@ fn a_failed_download_keeps_a_reason_that_is_not_about_the_audio() {
         assert!(codes::VOICE_AUDIO_UNAVAILABLE.is(&error));
         assert!(attempt_failed(&error));
     }
-    // A failure of our own store says nothing about the note.
-    assert!(!attempt_failed(&anyhow::anyhow!("database is locked")));
+}
+
+/// It says nothing about the note, so no failure is saved in the profile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failure_of_our_own_store_is_not_blamed_on_the_audio() {
+    let (dir, core, upstream, id) = fixture("peer", false);
+    // Refuse every new download.
+    let store = dir.path().join("data/accounts/one/agent/control.sqlite");
+    rusqlite::Connection::open(store)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_job BEFORE INSERT ON media_jobs \
+             BEGIN SELECT RAISE(ABORT, 'synthetic store failure'); END;",
+        )
+        .unwrap();
+    let error = core.transcribe_voice("one", &id).await.unwrap_err();
+    assert!(format!("{error:#}").contains("synthetic store failure"));
+    assert_eq!(ErrorCode::of(&error), None);
+    assert!(!attempt_failed(&error));
+    assert_eq!(saved(&core, &id), None);
+    assert!(upstream.seen.lock().unwrap().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -643,7 +662,10 @@ fn audio_that_cannot_be_used_has_its_own_code() {
     }
     for code in [codes::SERVICE_STOPPING, codes::MEDIA_ENCODER_UNAVAILABLE] {
         assert!(code.is(&unusable_audio(code.into())));
+        assert!(code.is(&not_converted(code.into())));
     }
+    let broken = not_converted(anyhow::anyhow!("Invalid PCM"));
+    assert!(codes::VOICE_AUDIO_UNAVAILABLE.is(&broken));
     // A reply that can't be read is WeChat's failure, not a bad request.
     let unread = failed(anyhow::anyhow!("Invalid field tag"));
     assert!(codes::VOICE_TRANSCRIPTION_FAILED.is(&unread));
