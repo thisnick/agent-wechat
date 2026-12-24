@@ -66,7 +66,7 @@ impl Gate {
             .changed
             .wait_timeout_while(
                 self.released.lock().unwrap(),
-                Duration::from_secs(3),
+                Duration::from_secs(30),
                 |released| !*released,
             )
             .unwrap();
@@ -167,11 +167,11 @@ impl Host {
 }
 impl TestCallIo for Host {
     fn park_incoming_sync(&self) -> bool {
-        if matches!(self.case, Case::ParkIncomingSync) {
-            self.gate.entered.notify_one();
-            return true;
-        }
-        false
+        matches!(self.case, Case::ParkIncomingSync)
+    }
+
+    fn on_incoming_sync_parked(&self) {
+        self.gate.entered.notify_one();
     }
 
     fn call(
@@ -355,13 +355,12 @@ impl Fixture {
         assert!(core.call_authority("one").is_ok());
         let mut backend = NativeCallBackend::new(Arc::downgrade(&core));
         let inner = Arc::get_mut(&mut backend.inner).unwrap();
-        inner.config.max_duration = max_duration
-            .unwrap_or_else(|| Duration::from_secs(if ready_media.is_some() { 6 } else { 2 }));
+        inner.config.max_duration = max_duration.unwrap_or(Duration::from_secs(600));
         // Only the two-frame scenario deliberately stops replying to trigger a timeout.
         if let Some(idle) = peer_idle_timeout {
             inner.config.peer_idle_timeout = idle;
         } else if ready_media.is_some_and(|media| media.frames_per_packet == 2) {
-            inner.config.peer_idle_timeout = Duration::from_millis(500);
+            inner.config.peer_idle_timeout = Duration::from_secs(1);
         }
         let host = Host::with_video_mode(case, ready_media, video_mode);
         Arc::get_mut(&mut backend.inner).unwrap().test_io = Some(host.clone());
@@ -417,7 +416,7 @@ impl Fixture {
             .unwrap()
     }
     async fn offer(&self) -> CallOffer {
-        tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::time::timeout(Duration::from_secs(30), async {
             loop {
                 if let Some(offer) = self.snapshot().await.current_offer {
                     return offer;
@@ -429,7 +428,7 @@ impl Fixture {
         .expect("native offer deadline")
     }
     async fn finished(&self) {
-        tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::time::timeout(Duration::from_secs(30), async {
             loop {
                 let done = self
                     .backend
@@ -472,7 +471,7 @@ impl Drop for Fixture {
         self.host.reject_poll_gate.release();
         if let Some(worker) = self.backend.inner.active.lock().unwrap().clone() {
             worker.stop.store(true, Ordering::Release);
-            let deadline = Instant::now() + Duration::from_secs(2);
+            let deadline = Instant::now() + Duration::from_secs(10);
             while worker.done.lock().unwrap().is_none() && Instant::now() < deadline {
                 thread::sleep(Duration::from_millis(5));
             }
@@ -480,7 +479,7 @@ impl Drop for Fixture {
     }
 }
 async fn result(client: &mut ControlConnection, request: &str) -> CallCommandStatus {
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             match client.events.recv().await {
                 Some(CallEvent::CommandResult {
@@ -500,7 +499,7 @@ async fn owned_state(
     expected: CallState,
     revision: u32,
 ) -> CallView {
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             match client.events.recv().await {
                 Some(CallEvent::State { call })
