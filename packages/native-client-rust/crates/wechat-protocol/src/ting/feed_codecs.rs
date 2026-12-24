@@ -190,7 +190,7 @@ pub fn decode_ting_discover_response(raw: &[u8]) -> Result<TingFeedReply> {
     }
 
     let has_more = opt_u32(&f, 5)?.unwrap_or(0) != 0;
-    let session_buffer_base64 = b64_bytes(&f, 2).or_else(|| b64_bytes(&f, 4));
+    let session_buffer_base64 = b64_bytes(&f, 4);
     Ok(TingFeedReply {
         tracks,
         categories,
@@ -392,8 +392,9 @@ pub fn decode_ting_category_list_response(
     })
 }
 
-/// Decode a `listenfeed` (6493), `listencategoryfeed` (10345), `listenfeedidlist` (8657),
-/// or `listenfeedmixedlist` (10812) response payload.
+/// Decode a `listenfeed` (6493) response payload.
+/// `tag 2` is the continuation session buffer, `tag 3` holds `MMListenItem` records,
+/// `tag 4` holds `MMListenCard` wrappers (`tag 3` = items), and `tag 5` is `has_more`.
 pub fn decode_ting_feed_response(raw: &[u8]) -> Result<TingFeedReply> {
     let f = check_ting_response(raw)?;
     let mut tracks = Vec::new();
@@ -411,17 +412,162 @@ pub fn decode_ting_feed_response(raw: &[u8]) -> Result<TingFeedReply> {
             }
         }
     }
-    for rb in repeated_bytes(&f, 2) {
-        if let Some(track) = decode_ting_track_item(rb) {
-            push_unique_track(&mut tracks, track);
-        }
-    }
     Ok(TingFeedReply {
         tracks,
         categories: Vec::new(),
         sections: Vec::new(),
         has_more: opt_u32(&f, 5)?.unwrap_or(0) != 0,
         session_buffer_base64: b64_bytes(&f, 2),
+    })
+}
+
+/// Decode a `listencategoryfeed` (10345) response payload.
+/// `tag 2` holds repeated line messages (`tag 2` = items, `tag 3` = `has_more`, `tag 4` = cursor).
+pub fn decode_ting_category_feed_response(raw: &[u8]) -> Result<TingFeedReply> {
+    let f = check_ting_response(raw)?;
+    let mut tracks = Vec::new();
+    let mut categories = Vec::new();
+    let mut sections = Vec::new();
+    let mut has_more = false;
+    let mut session_buffer_base64 = None;
+    for (lidx, lb) in repeated_bytes(&f, 2).into_iter().enumerate() {
+        let Ok(lf) = p::decode(lb) else { continue };
+        if opt_u32(&lf, 3).ok().flatten().unwrap_or(0) != 0 {
+            has_more = true;
+        }
+        if session_buffer_base64.is_none() {
+            session_buffer_base64 = b64_bytes(&lf, 4);
+        }
+        let mut cards = Vec::new();
+        let mut line_tracks = Vec::new();
+        for (iidx, ib) in repeated_bytes(&lf, 2).into_iter().enumerate() {
+            if let Ok(it) = p::decode(ib) {
+                decode_discover_item_fields(
+                    &it,
+                    format!("catfeed_{lidx}_{iidx}"),
+                    &mut tracks,
+                    &mut categories,
+                    &mut line_tracks,
+                    &mut cards,
+                );
+            }
+        }
+        if !cards.is_empty() || !line_tracks.is_empty() {
+            sections.push(TingSectionItem {
+                section_id: format!("catfeed_line_{lidx}"),
+                title: String::new(),
+                sub_title: String::new(),
+                cards,
+                tracks: line_tracks,
+            });
+        }
+    }
+    Ok(TingFeedReply {
+        tracks,
+        categories,
+        sections,
+        has_more,
+        session_buffer_base64,
+    })
+}
+
+/// Decode a `listenfeedidlist` (8657) response payload.
+/// `tag 2` holds wrapper rows (`tag 6/7`, `tag 8 -> tag 3`, or `tag 20 -> tag 5` = `MMListenItem`),
+/// `tag 3` is `session_buffer`, and `tag 4` is `has_more`.
+pub fn decode_ting_feed_id_list_response(raw: &[u8]) -> Result<TingFeedReply> {
+    let f = check_ting_response(raw)?;
+    let mut tracks = Vec::new();
+    for rb in repeated_bytes(&f, 2) {
+        let Ok(rf) = p::decode(rb) else { continue };
+        let mut found = false;
+        for tag in [6u32, 7] {
+            if let Ok(Some(ib)) = opt_bytes(&rf, tag) {
+                if let Some(track) = decode_ting_track_item(ib) {
+                    push_unique_track(&mut tracks, track);
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if !found {
+            if let Ok(Some(rel_b)) = opt_bytes(&rf, 8) {
+                if let Ok(rel_f) = p::decode(rel_b) {
+                    if let Ok(Some(ib)) = opt_bytes(&rel_f, 3) {
+                        if let Some(track) = decode_ting_track_item(ib) {
+                            push_unique_track(&mut tracks, track);
+                            found = true;
+                        }
+                    }
+                }
+            }
+        }
+        if !found {
+            if let Ok(Some(eb)) = opt_bytes(&rf, 20) {
+                if let Ok(ef) = p::decode(eb) {
+                    if let Ok(Some(mb)) = opt_bytes(&ef, 5) {
+                        if let Some(track) = decode_ting_track_item(mb) {
+                            push_unique_track(&mut tracks, track);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(TingFeedReply {
+        tracks,
+        categories: Vec::new(),
+        sections: Vec::new(),
+        has_more: opt_u32(&f, 4)?.unwrap_or(0) != 0,
+        session_buffer_base64: b64_bytes(&f, 3),
+    })
+}
+
+/// Decode a `listenfeedmixedlist` (10812) response payload.
+/// `tag 2` holds `MMListenAudioMixFeedItem` rows (`tag 3/6/2` = item, `tag 4 -> tag 2` = items),
+/// `tag 3` is `session_buffer`, and `tag 4` is `has_more`.
+pub fn decode_ting_feed_mixed_list_response(raw: &[u8]) -> Result<TingFeedReply> {
+    let f = check_ting_response(raw)?;
+    let mut tracks = Vec::new();
+    for rb in repeated_bytes(&f, 2) {
+        let Ok(rf) = p::decode(rb) else { continue };
+        let mut found = false;
+        for tag in [3u32, 6, 2] {
+            if let Ok(Some(ib)) = opt_bytes(&rf, tag) {
+                if let Some(track) = decode_ting_track_item(ib) {
+                    if !track.listen_id.is_empty() {
+                        push_unique_track(&mut tracks, track);
+                        found = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if let Ok(Some(cb)) = opt_bytes(&rf, 4) {
+            if let Ok(cf) = p::decode(cb) {
+                for eb in repeated_bytes(&cf, 2) {
+                    if let Some(track) = decode_ting_track_item(eb) {
+                        if !track.listen_id.is_empty() {
+                            push_unique_track(&mut tracks, track);
+                            found = true;
+                        }
+                    }
+                }
+            }
+        }
+        if !found {
+            if let Some(track) = decode_ting_track_item(rb) {
+                if !track.listen_id.is_empty() {
+                    push_unique_track(&mut tracks, track);
+                }
+            }
+        }
+    }
+    Ok(TingFeedReply {
+        tracks,
+        categories: Vec::new(),
+        sections: Vec::new(),
+        has_more: opt_u32(&f, 4)?.unwrap_or(0) != 0,
+        session_buffer_base64: b64_bytes(&f, 3),
     })
 }
 

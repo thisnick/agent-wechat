@@ -190,7 +190,7 @@ impl NativeClient {
                 Ok((
                     ting::TING_FEED_CGI,
                     Cow::Borrowed(ting::TING_FEED_PATH),
-                    ting::encode_ting_category_feed_request(state, &cid, count, sb.as_deref())?,
+                    ting::encode_ting_feed_request(state, &cid, count, 1, sb.as_deref())?,
                 ))
             },
             |_, raw| ting::decode_ting_feed_response(&raw),
@@ -215,7 +215,7 @@ impl NativeClient {
                     ting::encode_ting_category_feed_request(state, &cid, count, sb.as_deref())?,
                 ))
             },
-            |_, raw| ting::decode_ting_feed_response(&raw),
+            |_, raw| ting::decode_ting_category_feed_response(&raw),
         )
         .await
     }
@@ -234,10 +234,10 @@ impl NativeClient {
                 Ok((
                     ting::TING_FEED_ID_LIST_CGI,
                     Cow::Borrowed(ting::TING_FEED_ID_LIST_PATH),
-                    ting::encode_ting_category_feed_request(state, &cid, count, sb.as_deref())?,
+                    ting::encode_ting_feed_id_list_request(state, &cid, count, sb.as_deref())?,
                 ))
             },
-            |_, raw| ting::decode_ting_feed_response(&raw),
+            |_, raw| ting::decode_ting_feed_id_list_response(&raw),
         )
         .await
     }
@@ -256,10 +256,10 @@ impl NativeClient {
                 Ok((
                     ting::TING_FEED_MIXED_LIST_CGI,
                     Cow::Borrowed(ting::TING_FEED_MIXED_LIST_PATH),
-                    ting::encode_ting_category_feed_request(state, &cid, count, sb.as_deref())?,
+                    ting::encode_ting_feed_mixed_list_request(state, &cid, count, sb.as_deref())?,
                 ))
             },
-            |_, raw| ting::decode_ting_feed_response(&raw),
+            |_, raw| ting::decode_ting_feed_mixed_list_response(&raw),
         )
         .await
     }

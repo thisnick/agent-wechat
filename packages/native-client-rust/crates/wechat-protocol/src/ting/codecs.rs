@@ -96,8 +96,7 @@ pub fn encode_ting_category_list_request(
     )
 }
 
-/// Encode a `listencategoryfeed` (10345), `listenfeed` (6493), `listenfeedidlist` (8657),
-/// or `listenfeedmixedlist` (10812) request.
+/// Encode a `listencategoryfeed` (10345) request.
 pub fn encode_ting_category_feed_request(
     state: &AccountState,
     category_id: &str,
@@ -108,6 +107,68 @@ pub fn encode_ting_category_feed_request(
         p::bytes(2, category_id.as_bytes()),
         p::uint(4, u64::from(count.clamp(1, 50))),
         p::uint(5, 1),
+    ];
+    if let Some(sb) = session_buffer.filter(|b| !b.is_empty()) {
+        body.push(p::bytes(3, sb));
+    }
+    with_base(state, body)
+}
+
+/// Encode a `listenfeed` (6493) request.
+pub fn encode_ting_feed_request(
+    state: &AccountState,
+    category_id: &str,
+    count: u32,
+    scene: u32,
+    session_buffer: Option<&[u8]>,
+) -> Result<Vec<u8>> {
+    let mut body = vec![
+        boolean(5, true),
+        p::uint(6, u64::from(count.clamp(1, 50))),
+        p::uint(8, 10),
+        p::uint(18, u64::from(scene)),
+    ];
+    if let Some(sb) = session_buffer.filter(|b| !b.is_empty()) {
+        body.push(p::bytes(3, sb));
+    }
+    if !category_id.is_empty() {
+        body.push(p::bytes(4, category_id.as_bytes()));
+    }
+    with_base(state, body)
+}
+
+/// Encode a `listenfeedidlist` (8657) request.
+pub fn encode_ting_feed_id_list_request(
+    state: &AccountState,
+    category_id: &str,
+    count: u32,
+    session_buffer: Option<&[u8]>,
+) -> Result<Vec<u8>> {
+    let mut body = vec![
+        p::bytes(2, category_id.as_bytes()),
+        p::uint(4, u64::from(count.clamp(1, 50))),
+        boolean(7, true),
+        boolean(10, true),
+        p::bytes(18, &encode_music_base()?),
+    ];
+    if let Some(sb) = session_buffer.filter(|b| !b.is_empty()) {
+        body.push(p::bytes(3, sb));
+    }
+    with_base(state, body)
+}
+
+/// Encode a `listenfeedmixedlist` (10812) request.
+pub fn encode_ting_feed_mixed_list_request(
+    state: &AccountState,
+    category_id: &str,
+    count: u32,
+    session_buffer: Option<&[u8]>,
+) -> Result<Vec<u8>> {
+    let audio_base = p::message(&[p::uint(1, 1)])?;
+    let mut body = vec![
+        p::bytes(2, category_id.as_bytes()),
+        p::bytes(9, &audio_base),
+        p::uint(10, u64::from(count.clamp(1, 50))),
     ];
     if let Some(sb) = session_buffer.filter(|b| !b.is_empty()) {
         body.push(p::bytes(3, sb));

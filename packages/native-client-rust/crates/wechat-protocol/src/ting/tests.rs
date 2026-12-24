@@ -167,10 +167,20 @@ fn ting_tts_and_feed_and_search_roundtrip() {
         p::bytes(4, &disc_item),
     ])
     .unwrap();
-    let disc_raw = p::message(&[p::bytes(1, &ok_base()), p::bytes(25, &line)]).unwrap();
+    let disc_raw = p::message(&[
+        p::bytes(1, &ok_base()),
+        p::bytes(2, b"ignored_tag2"),
+        p::bytes(4, b"real_cursor"),
+        p::bytes(25, &line),
+    ])
+    .unwrap();
     let disc = decode_ting_discover_response(&disc_raw).unwrap();
     assert_eq!(disc.tracks.len(), 1);
     assert_eq!(disc.sections[0].title, "Daily");
+    assert_eq!(
+        disc.session_buffer_base64.as_deref(),
+        Some("cmVhbF9jdXJzb3I=")
+    );
 
     let cat = p::message(&[p::bytes(1, b"cat_9"), p::bytes(2, b"Jazz")]).unwrap();
     let sec = p::message(&[p::bytes(1, b"My Lists"), p::bytes(2, &cat)]).unwrap();
@@ -197,6 +207,45 @@ fn ting_tts_and_feed_and_search_roundtrip() {
     let feed = decode_ting_feed_response(&feed_raw).unwrap();
     assert_eq!(feed.tracks.len(), 1);
     assert!(feed.has_more);
+    assert_eq!(feed.session_buffer_base64.as_deref(), Some("Y3Vy"));
+
+    let cat_feed_line = p::message(&[
+        p::bytes(2, &disc_item),
+        p::uint(3, 1),
+        p::bytes(4, b"cf_cur"),
+    ])
+    .unwrap();
+    let cat_feed_raw = p::message(&[p::bytes(1, &ok_base()), p::bytes(2, &cat_feed_line)]).unwrap();
+    let cat_feed = decode_ting_category_feed_response(&cat_feed_raw).unwrap();
+    assert_eq!(cat_feed.tracks.len(), 1);
+    assert!(cat_feed.has_more);
+    assert_eq!(cat_feed.session_buffer_base64.as_deref(), Some("Y2ZfY3Vy"));
+
+    let idlist_row = p::message(&[p::bytes(6, &track)]).unwrap();
+    let idlist_raw = p::message(&[
+        p::bytes(1, &ok_base()),
+        p::bytes(2, &idlist_row),
+        p::bytes(3, b"id_cur"),
+        p::uint(4, 1),
+    ])
+    .unwrap();
+    let idlist = decode_ting_feed_id_list_response(&idlist_raw).unwrap();
+    assert_eq!(idlist.tracks[0].listen_id, "lid_f");
+    assert!(idlist.has_more);
+    assert_eq!(idlist.session_buffer_base64.as_deref(), Some("aWRfY3Vy"));
+
+    let mixed_row = p::message(&[p::bytes(3, &track)]).unwrap();
+    let mixed_raw = p::message(&[
+        p::bytes(1, &ok_base()),
+        p::bytes(2, &mixed_row),
+        p::bytes(3, b"mx_cur"),
+        p::uint(4, 1),
+    ])
+    .unwrap();
+    let mixed = decode_ting_feed_mixed_list_response(&mixed_raw).unwrap();
+    assert_eq!(mixed.tracks[0].listen_id, "lid_f");
+    assert!(mixed.has_more);
+    assert_eq!(mixed.session_buffer_base64.as_deref(), Some("bXhfY3Vy"));
 
     let item_raw = p::message(&[p::bytes(1, &ok_base()), p::bytes(2, &track)]).unwrap();
     assert_eq!(
