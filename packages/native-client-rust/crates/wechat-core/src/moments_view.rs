@@ -321,6 +321,21 @@ fn positive(value: u32) -> Option<u32> {
     (value > 0).then_some(value)
 }
 
+/// Some saved posts have latitude and longitude exchanged. That shows only
+/// when the latitude is impossible and the pair is a valid position the other
+/// way round, so only then are they put back in order.
+fn in_order(saved: (Option<f64>, Option<f64>)) -> (Option<f64>, Option<f64>) {
+    let (Some(latitude), Some(longitude)) = saved else {
+        return saved;
+    };
+    let exchanged = latitude.abs() > 90.0 && latitude.abs() <= 180.0 && longitude.abs() <= 90.0;
+    if exchanged {
+        (saved.1, saved.0)
+    } else {
+        saved
+    }
+}
+
 /// Marks the ID of a place that a user added.
 const USER_PLACE: &str = "UgcPoiEx_";
 
@@ -329,7 +344,7 @@ const USER_PLACE: &str = "UgcPoiEx_";
 /// own position, which is WGS-84 already.
 fn moment_location(place: &wechat_profile::MomentLocation, id: Option<&str>) -> MomentLocation {
     let raw = |degrees: f32| (degrees != 0.0).then_some(f64::from(degrees));
-    let saved = (raw(place.latitude), raw(place.longitude));
+    let saved = in_order((raw(place.latitude), raw(place.longitude)));
     let from_device = id.map_or(place.poi_name.is_empty(), |id| id.contains(USER_PLACE));
     let (latitude, longitude) = match (saved.0.zip(saved.1), from_device) {
         (Some(point), false) => {
@@ -506,6 +521,37 @@ mod tests {
             (Some(37.5), Some(-122.25))
         );
         assert_eq!(place("qqmap_1", "Place", 0.0, 0.0).latitude, None);
+    }
+
+    #[test]
+    fn an_exchanged_position_is_put_in_order_only_when_its_latitude_is_impossible() {
+        let read = |id: &str, latitude: f32, longitude: f32| {
+            let place = wechat_profile::MomentLocation {
+                poi_name: "Place".into(),
+                latitude,
+                longitude,
+                ..Default::default()
+            };
+            let place = moment_location(&place, Some(id));
+            [
+                place.latitude,
+                place.longitude,
+                place.wechat_latitude,
+                place.wechat_longitude,
+            ]
+        };
+        // In order before the conversion, so both ways round read the same.
+        for id in ["qqmap_1", "UgcPoiEx_1"] {
+            let position = read(id, 39.913_345, 116.384_05);
+            assert_eq!(read(id, 116.384_05, 39.913_345), position, "{id}");
+        }
+        let west = [Some(37.5), Some(-122.25), Some(37.5), Some(-122.25)];
+        assert_eq!(read("foursquare_1", -122.25, 37.5), west);
+        // Possible as saved, or not a position either way round.
+        for (latitude, longitude) in [(2.25, 48.75), (90.0, 45.0), (116.5, 91.5), (200.5, 39.5)] {
+            let saved = [latitude, longitude, latitude, longitude].map(|n| Some(f64::from(n)));
+            assert_eq!(read("foursquare_1", latitude, longitude), saved);
+        }
     }
 
     #[test]

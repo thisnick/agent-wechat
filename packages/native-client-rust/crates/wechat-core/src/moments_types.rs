@@ -196,6 +196,7 @@ pub struct MomentLocation {
     /// WGS-84 longitude in degrees, when given.
     pub longitude: Option<f64>,
     /// Latitude as the post has it: for most places in mainland China it is GCJ-02.
+    /// Put back in order when the post has latitude and longitude exchanged and its latitude is impossible.
     pub wechat_latitude: Option<f64>,
     /// Longitude as the post has it, in the same system as `wechatLatitude`.
     pub wechat_longitude: Option<f64>,
