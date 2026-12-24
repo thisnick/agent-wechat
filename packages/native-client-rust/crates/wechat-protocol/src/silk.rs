@@ -45,10 +45,10 @@ unsafe extern "C" {
     fn aw_silk_dec_free(ctx: *mut std::ffi::c_void);
 }
 pub const SAMPLE_RATE: u32 = 16000;
-/// Target bit rate of the single bundled encoder profile (`silk_bridge.c`).
-/// SILK's wideband range tops out here; the previous 16 kbit/s profile was
-/// audibly destructive for anything richer than speech, and the rate control is
-/// soft, so the actual stream lands well under this ceiling.
+/// Highest bit rate of the bundled note encoder (`silk_bridge.c`), at the top of
+/// SILK's wideband range. 16 kbit/s was audibly destructive for anything richer
+/// than speech. Notes over 32 seconds get less, down to 21 kbit/s at 60 seconds,
+/// so that WeChat's voice-to-text still takes them.
 pub const BIT_RATE: u32 = 40000;
 /// Duration of one encoded SILK packet in the bundled profile.
 pub const FRAME_MS: u32 = 20;
@@ -64,9 +64,8 @@ const MAX_DECODE_SAMPLES: usize = (MAX_DECODE_MS / 1000 * SAMPLE_RATE) as usize;
 const MAX_DECODE_STREAM_BYTES: usize = 4 * 1024 * 1024;
 /// Encoded-size bound for one maximum-length note from the bundled profile:
 /// the 10-byte header plus, per 20 ms packet, a 2-byte length prefix and the
-/// 40 kbit/s payload budget (100 bytes) with 1.5x headroom. SILK rate control
-/// is soft, so single packets may exceed the budget; the observed 60-second
-/// worst case (full-scale white noise) averages about 2.2 KB/s, or 131 KB.
+/// payload budget at [`BIT_RATE`] (100 bytes) with 1.5x headroom. SILK rate
+/// control is soft, so single packets may exceed the budget.
 pub const MAX_NOTE_BYTES: usize = 10
     + (MAX_NOTE_MS / FRAME_MS) as usize * (2 + (BIT_RATE / 8 * FRAME_MS / 1000) as usize * 3 / 2);
 const _: () = assert!(MAX_NOTE_BYTES <= MAX_STREAM_BYTES);
