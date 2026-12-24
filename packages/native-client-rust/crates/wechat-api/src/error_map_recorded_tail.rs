@@ -377,6 +377,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "reminder_message_unsupported",
     ),
     (codes::REMINDER_REFUSED, 502, "reminder_refused"),
+    (codes::REMINDER_UNCERTAIN, 502, "reminder_uncertain"),
     (codes::RUNTIME_KEY_TOO_LONG, 500, "operation_failed"),
     (
         codes::SAVED_LOGIN_ACCEPTANCE_UNPROVEN,

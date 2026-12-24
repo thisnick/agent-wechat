@@ -26,33 +26,42 @@ pub const FILE_VARIANT: i32 = 130;
 /// The other upload-notice form (49/131). No sample of it has been seen on this platform.
 pub const FILE_UPLOAD_NOTICE_VARIANT: i32 = 131;
 
+/// Text sent as an application message (49/1).
+pub(crate) const TEXT: i32 = 1;
+/// A music card (49/3).
+pub(crate) const MUSIC: i32 = 3;
+/// A Channels contact card (49/50).
+pub(crate) const CHANNELS_CARD: i32 = crate::contact_cards::CHANNELS_CARD_SUBTYPE;
+/// A Group Note (49/53).
+pub(crate) const GROUP_NOTE: i32 = crate::group_notes::SUBTYPE;
+/// A reply that quotes a message (49/57).
+pub(crate) const QUOTE_REPLY: i32 = 57;
+/// A group announcement (49/87).
+pub(crate) const GROUP_ANNOUNCEMENT: i32 = 87;
+/// Text with Markdown formatting (49/139).
+pub(crate) const MARKDOWN_TEXT: i32 = 139;
+/// A WeChat Pay transfer (49/2000).
+pub(crate) const TRANSFER: i32 = 2000;
+
 /// The application messages the official Linux client offers a reminder for. A
 /// transfer ([`TRANSFER`]) is offered one too, but only when it was received.
-pub(crate) const REMINDABLE: [i32; 24] = [
-    1,
-    3,
+pub(crate) const REMINDABLE: [i32; 15] = [
+    TEXT,
+    MUSIC,
     LINK,
     FILE,
     STICKER,
     CHAT_HISTORY,
-    24,
     MINI_PROGRAM,
     MINI_PROGRAM_ALTERNATE,
-    50,
+    CHANNELS_CARD,
     CHANNELS_VIDEO,
-    53,
-    57,
-    63,
-    68,
-    87,
-    88,
-    92,
-    93,
-    101,
-    104,
-    105,
+    GROUP_NOTE,
+    QUOTE_REPLY,
+    GROUP_ANNOUNCEMENT,
     FILE_VARIANT,
-    139,
+    MARKDOWN_TEXT,
 ];
-/// A WeChat Pay transfer (49/2000).
-pub(crate) const TRANSFER: i32 = 2000;
+/// Subtypes the official client also offers a reminder for, but whose kind of
+/// message is not known here, so they have no name.
+pub(crate) const REMINDABLE_UNNAMED: [i32; 9] = [24, 63, 68, 88, 92, 93, 101, 104, 105];

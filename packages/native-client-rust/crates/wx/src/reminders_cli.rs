@@ -46,17 +46,59 @@ pub(crate) async fn run(r: &Remote, command: ReminderCommand) -> Result<Value> {
             (Method::DELETE, path, None)
         }
     };
-    let response = r
-        .response_with_timeout(method, &r.path(&path)?, body, None, REMINDER_TIMEOUT)
-        .await?;
-    Ok(serde_json::from_slice(
-        &bounded_bytes(response, 4 * 1024 * 1024).await?,
-    )?)
+    let adding = method == Method::POST;
+    let answer = async {
+        let response = r
+            .response_with_timeout(method, &r.path(&path)?, body, None, REMINDER_TIMEOUT)
+            .await?;
+        bounded_bytes(response, 4 * 1024 * 1024).await
+    };
+    let answer = answer.await.map_err(|error| match adding {
+        true => add_error(error),
+        false => error,
+    })?;
+    Ok(serde_json::from_slice(&answer)?)
+}
+
+/// `add` sets another reminder each time, so when the daemon was reached but
+/// its answer wasn't, the command must not call another try safe.
+fn add_error(error: anyhow::Error) -> anyhow::Error {
+    let unanswered = error
+        .chain()
+        .filter_map(|cause| cause.downcast_ref::<reqwest::Error>())
+        .any(|cause| !cause.is_connect() && !cause.is_builder());
+    if !unanswered {
+        return error;
+    }
+    crate::outcome::failure_with_next(
+        8,
+        "reminder_uncertain",
+        format!("the reminder may have been set: {error:#}"),
+        false,
+        vec!["wx messages reminders list".into()],
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_add_without_an_answer_is_not_called_retryable() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let post = || reqwest::Client::new().post(&url).body("{}").send();
+        // The connection is accepted and closed without an answer.
+        let (error, _) = tokio::join!(post(), async { drop(listener.accept().await) });
+        let described = crate::outcome::describe(&add_error(error.unwrap_err().into()));
+        assert_eq!((described.exit, described.retryable), (8, false));
+        assert_eq!(described.code, "reminder_uncertain");
+        assert_eq!(described.next, ["wx messages reminders list"]);
+        // Nothing listens, so nothing was sent.
+        drop(listener);
+        let refused = add_error(post().await.unwrap_err().into());
+        assert!(crate::outcome::describe(&refused).retryable);
+    }
 
     #[test]
     fn a_reminder_time_needs_its_time_zone() {

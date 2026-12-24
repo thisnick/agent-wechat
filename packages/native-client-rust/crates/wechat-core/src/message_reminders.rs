@@ -6,6 +6,7 @@
 //! for each time. When one is due, WeChat posts a message to the service
 //! notifications chat (`notifymessage`), which arrives through the normal sync.
 use super::*;
+use crate::downloads;
 use anyhow::ensure;
 use wechat_protocol::message_reminders::{
     MessageReminderInput, PendingMessageReminder, MAX_REMINDER_ID_BYTES,
@@ -56,9 +57,17 @@ pub struct MessageReminderRemoval {
 }
 
 /// The message types the official Linux client offers a reminder for, besides
-/// application messages: text, image, voice, contact card, video, sticker,
-/// location and WeCom contact card.
-const REMINDABLE_TYPES: [i64; 8] = [1, 3, 34, 42, 43, 47, 48, 66];
+/// application messages.
+const REMINDABLE_TYPES: [i64; 8] = [
+    downloads::MSG_TYPE_TEXT,
+    downloads::MSG_TYPE_IMAGE,
+    downloads::MSG_TYPE_VOICE,
+    downloads::MSG_TYPE_CONTACT_CARD,
+    downloads::MSG_TYPE_VIDEO,
+    downloads::MSG_TYPE_STICKER,
+    downloads::MSG_TYPE_LOCATION,
+    downloads::MSG_TYPE_WECOM_CONTACT_CARD,
+];
 
 /// Chats whose messages the official Linux client offers no reminder for.
 const EXCLUDED_CHATS: [&str; 15] = [
@@ -107,6 +116,7 @@ fn remindable(message: &wechat_profile::Message) -> bool {
                 .or_else(|| crate::quotes::forwarded_message(message).map(|read| read.subtype));
             subtype.is_some_and(|subtype| {
                 crate::app_subtypes::REMINDABLE.contains(&subtype)
+                    || crate::app_subtypes::REMINDABLE_UNNAMED.contains(&subtype)
                     || (subtype == crate::app_subtypes::TRANSFER && message.outgoing == Some(false))
             })
         }
@@ -145,6 +155,18 @@ fn refused(error: anyhow::Error) -> anyhow::Error {
             error.context(codes::REMINDER_REFUSED)
         }
         _ => error,
+    }
+}
+
+/// Setting a reminder twice makes two, so a failure after the request was sent
+/// says that its outcome is unknown. A refusal and a sign-in problem are answers.
+fn uncertain(error: anyhow::Error) -> anyhow::Error {
+    let answered = wechat_protocol::ServiceRejected::find(&error).is_some()
+        || wechat_protocol::is_session_rejected(&error);
+    if answered || super::favorites::not_sent(&error) {
+        error
+    } else {
+        error.context(codes::REMINDER_UNCERTAIN)
     }
 }
 
@@ -263,8 +285,9 @@ impl Core {
     }
 
     /// Prepare one request from the profile, then send it once with the account
-    /// lock released. An error after sending leaves its outcome unknown;
-    /// `repeatable` says that sending the request again does no harm. The last
+    /// lock released. An error after sending leaves its outcome unknown, which is
+    /// `reminder_uncertain` unless the request is `repeatable`: sending it again
+    /// does no harm. The last
     /// part of the result says whether the session the request was sent on
     /// was still the account's when WeChat answered.
     async fn reminder_request<I, T>(
@@ -312,13 +335,18 @@ impl Core {
                         send(upstream.as_ref(), &mut state, &input)
                     })
                     .map_err(|error| {
-                        core.interrupted_request_error(
+                        let error = core.interrupted_request_error(
                             &account,
                             &fence,
                             desired.as_deref(),
                             repeatable,
                             refused(error),
-                        )
+                        );
+                        if repeatable {
+                            error
+                        } else {
+                            uncertain(error)
+                        }
                     })?;
                 let saved = core.save_network_state(
                     &account,

@@ -432,6 +432,7 @@ codes! {
     RED_PACKET_TARGET_UNAVAILABLE = "red_packet_target_unavailable",
     REMINDER_MESSAGE_UNSUPPORTED = "reminder_message_unsupported",
     REMINDER_REFUSED = "reminder_refused",
+    REMINDER_UNCERTAIN = "reminder_uncertain",
     RUNTIME_KEY_TOO_LONG = "runtime_key_too_long",
     SAVED_LOGIN_ACCEPTANCE_UNPROVEN = "saved_login_acceptance_unproven",
     SAVED_LOGIN_GENERATION_CHANGED = "saved_login_generation_changed",

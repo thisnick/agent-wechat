@@ -189,7 +189,9 @@ async fn a_refusal_and_an_unsupported_message_have_their_own_codes() {
         (&notice, codes::REMINDER_MESSAGE_UNSUPPORTED),
     ] {
         let error = core.add_message_reminder("one", &request(id)).await;
-        assert!(code.is_in(&error.unwrap_err()), "{code:?}");
+        let error = error.unwrap_err();
+        assert!(code.is_in(&error), "{code:?}");
+        assert!(!codes::REMINDER_UNCERTAIN.is_in(&error), "{code:?}");
     }
     // Only the first was sent to WeChat, once.
     assert_eq!(upstream.created.lock().unwrap().len(), 1);
@@ -366,7 +368,13 @@ async fn a_new_reminder_with_an_unknown_outcome_is_not_called_repeatable() {
         let error = core.add_message_reminder("one", &request(&id)).await;
         let error = error.unwrap_err();
         assert_eq!(codes::SESSION_SUPERSEDED.is_in(&error), !sent, "{error:#}");
+        assert_eq!(codes::REMINDER_UNCERTAIN.is_in(&error), sent, "{error:#}");
     }
+    // Asking for the list or removing a reminder again does no harm.
+    let (_dir, core, upstream) = fixture(false);
+    upstream.during(|| Err(anyhow::anyhow!("synthetic connection reset")));
+    let error = core.remove_message_reminder("one", "7@nrid").await;
+    assert!(!codes::REMINDER_UNCERTAIN.is_in(&error.unwrap_err()));
 }
 
 /// A request that failed says nothing about the credentials, so they aren't saved again.

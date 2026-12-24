@@ -139,7 +139,7 @@ fn outcome(id: u32, result: Option<&FavoriteChangeResult>) -> FavoriteChange {
 }
 
 /// True when a failed request stopped before it was handed to transport.
-pub(super) fn not_sent(error: &anyhow::Error) -> bool {
+pub(in crate::runtime) fn not_sent(error: &anyhow::Error) -> bool {
     error.is::<wechat_protocol::NativeRequestNotSubmitted>()
         || codes::UNSUPPORTED_SIMULATOR_OPERATION.is(error)
         || codes::ACCOUNT_RUNTIME_REQUIRED.is(error)
