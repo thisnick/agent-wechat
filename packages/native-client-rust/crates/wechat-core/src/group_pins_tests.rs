@@ -532,3 +532,85 @@ fn a_pin_notice_is_stored_without_unread_and_refreshes_the_pins() {
     assert_eq!(core.refresh_incoming_groups("one", true).unwrap(), 1);
     assert!(saved_pins(&core).is_empty());
 }
+
+const NOTICE: &str = "<sysmsg type=\"mmchatroomtopmsg\"><mmchatroomtopmsg><op>1</op>\
+    <nickname>Peer</nickname><username>peer</username></mmchatroomtopmsg></sysmsg>";
+
+/// Content of the stored messages with this server ID.
+fn stored(core: &Core, server_id: &str) -> Vec<Option<String>> {
+    let rows = core
+        .profile_reader("one")
+        .unwrap()
+        .messages_by_server_id(ROOM, server_id, Some(OWN))
+        .unwrap();
+    rows.into_iter().map(|row| row.content.text).collect()
+}
+
+#[test]
+fn a_pin_notice_already_in_the_profile_keeps_its_row() {
+    let (_temp, core, _server) = joined();
+    // A row this command didn't write, with other text and another time, as
+    // the official client could have left it.
+    message(&core, 10000, ROOM, OWN, "saved earlier", 910);
+    let command = add(10002, ROOM, OWN, NOTICE.as_bytes(), 910, 301);
+    core.apply_sync_command("one", &command, "projected:batch:0", "live")
+        .unwrap();
+    assert_eq!(stored(&core, "910"), [Some("saved earlier".to_string())]);
+    let handled = core.store.runtime("one", "projected:batch:0").unwrap();
+    assert_eq!(handled.as_deref(), Some(b"1".as_slice()));
+    assert_eq!(queued_refreshes(&core), 1);
+}
+
+#[test]
+fn a_pin_notice_without_an_identity_is_skipped_and_still_refreshes_the_pins() {
+    // Field 13, the sequence, is the last field of the fixture.
+    let mut no_sequence = add(10002, ROOM, OWN, NOTICE.as_bytes(), 910, 300);
+    assert!(no_sequence.payload.ends_with(&[0x68, 9]));
+    no_sequence.payload.truncate(no_sequence.payload.len() - 2);
+    let no_server_id = add(10002, ROOM, OWN, NOTICE.as_bytes(), 0, 300);
+    for command in [no_sequence, no_server_id] {
+        let (_temp, core, _server) = joined();
+        core.apply_sync_command("one", &command, "projected:batch:0", "live")
+            .unwrap();
+        assert!(stored(&core, "910").is_empty());
+        let skipped = "skipped-control:projected:batch:0";
+        assert!(core.store.runtime("one", skipped).unwrap().is_some());
+        assert_eq!(queued_refreshes(&core), 1);
+    }
+}
+
+#[test]
+fn a_refresh_is_shared_only_while_it_can_still_fetch_the_new_pins() {
+    let (_temp, core, _server) = joined();
+    let queue = |source: &str| {
+        core.queue_group_detail_refresh("one", ROOM, source, "live")
+            .unwrap();
+        queued_refreshes(&core)
+    };
+    assert_eq!(queue("first"), 1);
+    assert_eq!(queue("second"), 1);
+
+    // Its details were already fetched, before this change.
+    let (key, sealed) = core
+        .store
+        .incoming_group_refreshes("one")
+        .unwrap()
+        .remove(0);
+    let raw = core.vault.open_record("one", &key, &sealed).unwrap();
+    let mut job: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    job["detail_raw"] = serde_json::json!([1]);
+    let sealed = core
+        .vault
+        .seal("one", &key, &serde_json::to_vec(&job).unwrap())
+        .unwrap();
+    core.store.put_runtime("one", &key, &sealed).unwrap();
+    assert_eq!(queue("third"), 2);
+    assert_eq!(queue("fourth"), 2);
+
+    // A refresh from before a logout is dropped, so it serves nothing new.
+    core.store
+        .put_runtime("one", "logout-epoch", b"new epoch")
+        .unwrap();
+    assert_eq!(queue("fifth"), 3);
+    assert_eq!(queue("sixth"), 3);
+}

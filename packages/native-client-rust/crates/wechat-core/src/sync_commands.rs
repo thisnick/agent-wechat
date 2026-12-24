@@ -215,13 +215,21 @@ impl Core {
             }
         }
         if let Some(notice) = crate::group_pin_notices::incoming(&message) {
-            // Saved below like a system notice, under the control's own message
-            // identity. WeChat doesn't say which pin changed, so the group's
-            // pins are fetched again.
+            // WeChat doesn't say which pin changed, so the group's pins are
+            // fetched again.
             self.retain_control_raw(account, command, receipt)?;
             self.queue_group_detail_refresh(account, &message.peer, receipt, origin)?;
-            message.message_type = crate::group_pin_notices::STORED_TYPE;
-            message.content = notice.into_bytes();
+            if self.pin_notice_already_saved(account, &message, receipt)? {
+                self.store.put_runtime(account, receipt, b"1")?;
+                return Ok(None);
+            }
+            // Saved below like a system notice, under the control's own message
+            // identity. One without an identity can't be saved, so it is
+            // skipped below like an unsupported control.
+            if message.server_message_id.is_some() && message.server_sequence.is_some() {
+                message.message_type = crate::group_pin_notices::STORED_TYPE;
+                message.content = notice.into_bytes();
+            }
         }
         if message.message_type == crate::call_records::CALL_RECORD_TYPE {
             self.apply_call_record_command(step, &message)?;

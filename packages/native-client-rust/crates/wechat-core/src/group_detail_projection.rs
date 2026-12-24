@@ -115,10 +115,12 @@ impl Core {
                 return Ok(());
             }
         }
+        let epoch = self.store.runtime(account, "logout-epoch")?;
         for (key, sealed) in self.store.incoming_group_refreshes(account)? {
             let job: Refresh =
                 serde_json::from_slice(&self.vault.open_record(account, &key, &sealed)?)?;
-            if job.group == group && job.detail && job.attempts == 0 {
+            let unstarted = job.attempts == 0 && job.detail_raw.is_none();
+            if job.group == group && job.detail && unstarted && job.epoch == epoch {
                 return Ok(());
             }
         }
@@ -130,7 +132,7 @@ impl Core {
             detail: true,
             member_version: 0,
             detail_version: 0,
-            epoch: self.store.runtime(account, "logout-epoch")?,
+            epoch,
             attempts: 0,
             contact_raw: None,
             roster_raw: None,
@@ -141,6 +143,34 @@ impl Core {
         self.save_incoming_group(account, &key, &job)?;
         self.wake_account(account);
         Ok(())
+    }
+
+    /// Whether the profile holds this pin notice from someone other than this
+    /// receipt, such as the official client before a takeover. Its row stays
+    /// as it is.
+    pub(crate) fn pin_notice_already_saved(
+        &self,
+        account: &str,
+        notice: &wechat_protocol::wire::AddMessage,
+        receipt: &str,
+    ) -> Result<bool> {
+        let Some(server_id) = notice.server_message_id.as_deref() else {
+            return Ok(false);
+        };
+        let started = format!("{receipt}:message-started");
+        if self.store.runtime(account, &started)?.is_some() {
+            return Ok(false);
+        }
+        let (location, keys) = self.profile_location_keys(account)?;
+        let options = self.write_options(account, receipt)?;
+        let row = wechat_profile::find_projected_message(
+            &location,
+            &keys,
+            &notice.peer,
+            server_id,
+            &options,
+        )?;
+        Ok(row.is_some())
     }
 
     /// Refresh a group's pins after one of its saved pinned messages is

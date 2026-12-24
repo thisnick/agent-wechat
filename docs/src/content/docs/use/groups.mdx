@@ -121,7 +121,13 @@ wx groups pins add '123456@chatroom' MESSAGE_ID
 wx groups pins remove '123456@chatroom' PIN_ID
 ```
 
-Get `MESSAGE_ID` from `wx messages list`, and `PIN_ID` from the `id` in the pin list. Pinning a message that is already pinned returns its pin, so after a lost response, run the same command again. You can pin most messages, including photos, voice messages, files and links. Red packets, transfers, split bills, personal contact cards, upload notices, recalled messages and messages that weren't sent can't be pinned, and are refused with `group_pin_unsupported_message` or `message_recalled`.
+Get `MESSAGE_ID` from `wx messages list`, and `PIN_ID` from the `id` in the pin list. Pinning a message that is already pinned returns its pin, so after a lost response, run the same command again. You can pin most messages, including photos, voice messages, files and links.
+
+These are refused with `group_pin_unsupported_message` or `message_recalled`:
+
+- Messages WeChat doesn't pin: red packets, transfers, split bills, personal contact cards and upload notices.
+- Recalled messages and messages that weren't sent.
+- Types whose pin text isn't known here, because every member would see a wrong one: customer support cards, red packet covers, shop items and orders, and any other kind of card this version doesn't recognize.
 
 A group holds five pins. A sixth is refused with `group_pin_limit_reached`, which names the earliest pin. To replace that one, add `--replace-earliest`.
 
