@@ -104,6 +104,11 @@ pub fn executable(resource: &Path, name: &str) -> Result<PathBuf> {
 /// How long a hub that is still running may take to start listening.
 const STARTUP_LIMIT: Duration = Duration::from_secs(10 * 60);
 
+/// How long to wait for a newly spawned hub to exit after writing its access
+/// key to stdin fails, so its startup diagnostic on stderr is reported instead
+/// of a raw pipe error.
+const KEY_WRITE_EXIT_WAIT: Duration = Duration::from_secs(2);
+
 // A cancelled startup drops the child before Desktop can record it as owned.
 // Clear only this child's shutdown PID before the child is dropped and can be
 // reaped, so a cancelled attempt never zeroes a newer hub's PID.
@@ -395,6 +400,65 @@ pub async fn other_native_hub_on_port(config: &Config) -> bool {
         .is_ok_and(|value| value["status"] == "ok" || value["ok"] == true)
 }
 
+async fn startup_exit_error(
+    status: std::process::ExitStatus,
+    mut stderr_tail: tokio::task::JoinHandle<String>,
+) -> anyhow::Error {
+    let tail = match tokio::time::timeout(Duration::from_millis(500), &mut stderr_tail).await {
+        Ok(Ok(tail)) => tail,
+        Ok(Err(_)) => String::new(),
+        Err(_) => {
+            stderr_tail.abort();
+            String::new()
+        }
+    };
+    if let Some(line) = sanitize_stderr_line(&tail) {
+        anyhow::anyhow!(
+            "The local hub stopped during startup ({status}); existing profiles were preserved. {line}"
+        )
+    } else {
+        anyhow::anyhow!("The local hub stopped during startup; existing profiles were preserved")
+    }
+}
+
+/// Writes the access key to the child's stdin pipe and closes it.
+///
+/// If writing or closing fails (for example, `BrokenPipe` on Unix or a
+/// pipe-closed error on Windows), waits up to `exit_wait` for the child to exit
+/// and reports its diagnostic through the startup-failure path. If the child is
+/// still alive after `exit_wait`, clears `starting_pid`, stops the child, and
+/// returns the write error without logging or including the key.
+async fn write_hub_key(
+    mut input: impl tokio::io::AsyncWrite + Unpin,
+    key: &str,
+    child: &mut Child,
+    starting_pid: &mut StartingPid<'_>,
+    stderr_tail: tokio::task::JoinHandle<String>,
+    exit_wait: Duration,
+) -> Result<tokio::task::JoinHandle<String>> {
+    let write_result = async {
+        input.write_all(key.as_bytes()).await?;
+        input.shutdown().await
+    }
+    .await;
+    drop(input);
+    let Err(write_error) = write_result else {
+        return Ok(stderr_tail);
+    };
+    match tokio::time::timeout(exit_wait, child.wait()).await {
+        Ok(Ok(status)) => {
+            starting_pid.clear_now();
+            Err(startup_exit_error(status, stderr_tail).await)
+        }
+        Ok(Err(_)) | Err(_) => {
+            starting_pid.clear_now();
+            let _ = tokio::time::timeout(Duration::from_secs(2), child.kill()).await;
+            stderr_tail.abort();
+            Err(write_error.into())
+        }
+    }
+}
+
 /// Starts this device's hub as a child of the app. `pid` holds the child's
 /// process ID from the moment it is spawned, so the app can stop it while it
 /// is still starting; the caller clears it once the child has stopped.
@@ -405,6 +469,21 @@ pub async fn start(
     key: Zeroizing<String>,
     pid: &AtomicU32,
 ) -> Result<OwnedHub> {
+    start_with_before_key_write(config, data, binaries, key, pid, || async {}).await
+}
+
+async fn start_with_before_key_write<F, Fut>(
+    config: &Config,
+    data: &Path,
+    binaries: &Path,
+    key: Zeroizing<String>,
+    pid: &AtomicU32,
+    before_key_write: F,
+) -> Result<OwnedHub>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
     config::token(&key)?;
     wechat_platform::private_dir(data)?;
     let data = std::fs::canonicalize(data)?;
@@ -471,13 +550,20 @@ pub async fn start(
     pid.store(child_pid, Ordering::Release);
     let mut starting_pid = StartingPid(Some((pid, child_pid)));
     let stderr_tail = spawn_stderr_collector(child.stderr.take());
-    let mut input = child
+    let input = child
         .stdin
         .take()
         .context("Cannot open the hub credential pipe")?;
-    input.write_all(key.as_bytes()).await?;
-    input.shutdown().await?;
-    drop(input);
+    before_key_write().await;
+    let stderr_tail = write_hub_key(
+        input,
+        &key,
+        &mut child,
+        &mut starting_pid,
+        stderr_tail,
+        KEY_WRITE_EXIT_WAIT,
+    )
+    .await?;
     // Before it listens, the hub checks its databases, and a first start after
     // an update can copy a large one. Stopping it part-way only makes the next
     // start repeat that work, so keep waiting while the process is alive.
@@ -485,18 +571,7 @@ pub async fn start(
     loop {
         if let Some(status) = child.try_wait()? {
             starting_pid.clear_now();
-            let tail = tokio::time::timeout(Duration::from_millis(500), stderr_tail)
-                .await
-                .ok()
-                .and_then(|res| res.ok())
-                .unwrap_or_default();
-            if let Some(line) = sanitize_stderr_line(&tail) {
-                bail!(
-                    "The local hub stopped during startup ({}); existing profiles were preserved. {line}",
-                    status
-                );
-            }
-            bail!("The local hub stopped during startup; existing profiles were preserved");
+            return Err(startup_exit_error(status, stderr_tail).await);
         }
         if let Ok(value) = identity(&connection, &key).await {
             if value["pid"].as_u64() != child.id().map(u64::from)
@@ -837,6 +912,269 @@ mod tests {
         );
         assert!(reason.contains("signal 9"));
         assert!(reason.contains("panic: out of memory"));
+    }
+
+    struct FailingWriter {
+        kind: std::io::ErrorKind,
+        on_shutdown: bool,
+    }
+
+    impl tokio::io::AsyncWrite for FailingWriter {
+        fn poll_write(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            if self.on_shutdown {
+                std::task::Poll::Ready(Ok(buf.len()))
+            } else {
+                std::task::Poll::Ready(Err(std::io::Error::new(
+                    self.kind,
+                    "synthetic pipe failure",
+                )))
+            }
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            if self.on_shutdown {
+                std::task::Poll::Ready(Err(std::io::Error::new(
+                    self.kind,
+                    "synthetic pipe shutdown failure",
+                )))
+            } else {
+                std::task::Poll::Ready(Ok(()))
+            }
+        }
+    }
+
+    fn spawn_test_shell(unix_script: &str, windows_script: &str) -> Child {
+        let mut command = {
+            #[cfg(unix)]
+            {
+                let _ = windows_script;
+                let mut cmd = Command::new("/bin/sh");
+                cmd.args(["-c", unix_script]);
+                cmd
+            }
+            #[cfg(windows)]
+            {
+                let _ = unix_script;
+                let mut cmd = Command::new("cmd");
+                cmd.args(["/D", "/C", windows_script]);
+                cmd
+            }
+        };
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn start_reports_stderr_when_child_exits_before_key_write() {
+        use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
+
+        let directory = tempfile::tempdir().unwrap();
+        let fifo = directory.path().join("child-exit.fifo");
+        let fifo_c = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
+
+        let binary = directory.path().join("wx");
+        std::fs::write(
+            &binary,
+            format!(
+                "#!/bin/sh\nexec <&-\nexec 3>'{}'\necho 'profile lock busy' >&2\nexit 1\n",
+                fifo.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let local_port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let config = Config {
+            local_port,
+            ..Config::default()
+        };
+        let data = directory.path().join("hub");
+        let key = fresh_key();
+        let pid = AtomicU32::new(0);
+        let fifo_for_hook = fifo.clone();
+
+        let err = tokio::time::timeout(
+            Duration::from_secs(5),
+            start_with_before_key_write(
+                &config,
+                &data,
+                directory.path(),
+                Zeroizing::new(key.to_string()),
+                &pid,
+                || async move {
+                    tokio::task::spawn_blocking(move || std::fs::read(&fifo_for_hook))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                },
+            ),
+        )
+        .await
+        .expect("startup timed out")
+        .err()
+        .expect("startup should fail");
+
+        let message = err.to_string();
+        assert!(
+            message.contains("The local hub stopped during startup"),
+            "{message}"
+        );
+        assert!(message.contains("profile lock busy"), "{message}");
+        assert!(!message.contains(key.as_str()));
+        assert_eq!(pid.load(Ordering::Acquire), 0);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn write_hub_key_stops_alive_child_and_clears_pid_on_pipe_error() {
+        let mut child = spawn_test_shell("exec <&-; printf closed; exec /bin/sleep 30", "");
+        let child_pid = child.id().unwrap();
+        let pid = AtomicU32::new(child_pid);
+        let mut starting_pid = StartingPid(Some((&pid, child_pid)));
+        let stderr_tail = spawn_stderr_collector(child.stderr.take());
+        let input = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let mut marker = [0u8; 6];
+        tokio::time::timeout(Duration::from_secs(5), stdout.read_exact(&mut marker))
+            .await
+            .expect("child did not close stdin in time")
+            .unwrap();
+        assert_eq!(&marker, b"closed");
+
+        let key = fresh_key();
+        // Exceed the OS pipe buffer so a concurrent test thread's brief
+        // fork-to-exec window inheriting the read end before O_CLOEXEC cannot
+        // absorb the write into kernel buffers instead of raising BrokenPipe.
+        let mut payload = String::with_capacity(key.len() + 512 * 1024);
+        payload.push_str(&key);
+        payload.extend(std::iter::repeat_n('a', 512 * 1024));
+        let err = write_hub_key(
+            input,
+            &payload,
+            &mut child,
+            &mut starting_pid,
+            stderr_tail,
+            Duration::from_millis(50),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            err.downcast_ref::<std::io::Error>()
+                .map(std::io::Error::kind),
+            Some(std::io::ErrorKind::BrokenPipe)
+        );
+        assert!(!err.to_string().contains(key.as_str()));
+        assert_eq!(pid.load(Ordering::Acquire), 0);
+        assert!(child.try_wait().unwrap().is_some());
+        assert!(wechat_platform::process_identity(child_pid).is_none());
+    }
+
+    #[tokio::test]
+    async fn write_hub_key_handles_non_broken_pipe_errors_for_exited_and_alive_children() {
+        let key = fresh_key();
+
+        // Exited child: a non-BrokenPipe write or shutdown error (such as on
+        // Windows) still reports the hub's stderr diagnostic once it exits.
+        for (kind, on_shutdown) in [
+            (std::io::ErrorKind::NotConnected, false),
+            (std::io::ErrorKind::ConnectionReset, true),
+        ] {
+            let mut exited = spawn_test_shell(
+                "echo 'profile lock busy' >&2; exit 1",
+                "echo profile lock busy>&2& exit /B 1",
+            );
+            let exited_pid = exited.id().unwrap();
+            let pid = AtomicU32::new(exited_pid);
+            let mut starting_pid = StartingPid(Some((&pid, exited_pid)));
+            let stderr_tail = spawn_stderr_collector(exited.stderr.take());
+            let mut stdout = exited.stdout.take().unwrap();
+            let mut drain = Vec::new();
+            tokio::time::timeout(Duration::from_secs(5), stdout.read_to_end(&mut drain))
+                .await
+                .expect("exited child did not close stdout in time")
+                .unwrap();
+
+            let err = write_hub_key(
+                FailingWriter { kind, on_shutdown },
+                &key,
+                &mut exited,
+                &mut starting_pid,
+                stderr_tail,
+                KEY_WRITE_EXIT_WAIT,
+            )
+            .await
+            .unwrap_err();
+            let message = err.to_string();
+            assert!(
+                message.contains("The local hub stopped during startup"),
+                "{message}"
+            );
+            assert!(message.contains("profile lock busy"), "{message}");
+            assert!(!message.contains(key.as_str()));
+            assert_eq!(pid.load(Ordering::Acquire), 0);
+        }
+
+        // Alive child: after the bounded wait expires, stop the child, clear
+        // the starting PID, and return the original write error.
+        let mut alive = spawn_test_shell("printf ready; read _", "echo ready& set /p _=");
+        let _keep_stdin = alive.stdin.take();
+        let alive_pid = alive.id().unwrap();
+        let pid = AtomicU32::new(alive_pid);
+        let mut starting_pid = StartingPid(Some((&pid, alive_pid)));
+        let stderr_tail = spawn_stderr_collector(alive.stderr.take());
+        let mut stdout = alive.stdout.take().unwrap();
+        let mut ready = [0u8; 5];
+        tokio::time::timeout(Duration::from_secs(5), stdout.read_exact(&mut ready))
+            .await
+            .expect("alive child did not signal readiness in time")
+            .unwrap();
+        assert_eq!(&ready, b"ready");
+
+        let err = write_hub_key(
+            FailingWriter {
+                kind: std::io::ErrorKind::NotConnected,
+                on_shutdown: false,
+            },
+            &key,
+            &mut alive,
+            &mut starting_pid,
+            stderr_tail,
+            Duration::from_millis(50),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<std::io::Error>()
+                .map(std::io::Error::kind),
+            Some(std::io::ErrorKind::NotConnected)
+        );
+        assert!(!err.to_string().contains(key.as_str()));
+        assert_eq!(pid.load(Ordering::Acquire), 0);
+        assert!(alive.try_wait().unwrap().is_some());
     }
 
     #[tokio::test]
