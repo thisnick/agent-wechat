@@ -437,6 +437,9 @@ impl AsyncAccountRequest {
         /// Fetch one joined group's invite QR code as raw reply bytes.
         group_qr_code_raw(group: &str) -> Vec<u8>);
     scoped!(
+        /// Pin one message in a joined group, or remove its pin, and return the raw reply bytes.
+        group_pin_change_raw(group: &str, change: &crate::GroupPinChange) -> Vec<u8>);
+    scoped!(
         /// Fetch the logged-in account's own profile (`getprofile`, CGI 302) as raw reply bytes.
         own_profile_raw() -> Vec<u8>);
     scoped!(

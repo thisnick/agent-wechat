@@ -321,6 +321,54 @@ extra?: string,
  * Your entry. One line.
  */
 text: string, };
+export type GroupPin = {
+/**
+ * Pin ID: the pin's number in this group. A later pin has a higher number. Use it to remove
+ * the pin.
+ */
+id: number,
+/**
+ * ID of the pinned message on this daemon. Null when the daemon has no copy it can
+ * read, for example because the message was sent before the account joined.
+ */
+messageId: string | null,
+/**
+ * The pinned message's WeChat server ID, an unsigned 64-bit number written in decimal.
+ */
+serverId: string,
+/**
+ * The pinned message's WeChat type; 1 is text and 49 is every application message, such as a
+ * link or a file.
+ */
+messageType: number,
+/**
+ * The text WeChat shows for the pin.
+ */
+summary: string,
+/**
+ * ID of the member who sent the message. Null when WeChat doesn't name them.
+ */
+senderId: string | null,
+/**
+ * ID of the member who pinned it.
+ */
+pinnedById: string, };
+export type GroupPinList = {
+/**
+ * One entry for each pinned message. Empty when nothing is pinned.
+ */
+items: Array<GroupPin>, };
+export type GroupPinRequest = {
+/**
+ * ID of a message in this group's saved history.
+ */
+messageId: string,
+/**
+ * A group holds at most five pins. When true, a message pinned in a full group replaces the
+ * earliest pin. When false or omitted, that is refused with `group_pin_limit_reached`, whose
+ * `pin` is the one that would be replaced.
+ */
+replaceEarliest?: boolean, };
 export type StickerSyncRequest = {
 /**
  * Collections to reconcile: `saved`, `added` or `all`.

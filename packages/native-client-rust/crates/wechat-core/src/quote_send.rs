@@ -447,7 +447,7 @@ fn source_content(message: &Message) -> Result<String> {
     Ok(raw_content.into())
 }
 /// The name of `chat`'s message table in its message shard.
-fn message_table(chat: &str) -> String {
+pub(crate) fn message_table(chat: &str) -> String {
     use md5::Digest;
     format!("Msg_{:x}", md5::Md5::digest(chat.as_bytes()))
 }

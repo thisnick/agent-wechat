@@ -39,7 +39,11 @@ mod group_handle;
 mod group_note_send;
 pub use group_note_send::GroupNoteSendRequest;
 mod group_notes;
+mod group_pin_notices;
+mod group_pin_summary;
+mod group_pin_types;
 pub use group_handle::{group_change_is_repeatable, GroupAccount};
+pub use group_pin_types::{GroupPin, GroupPinLimit, GroupPinList, GroupPinRequest};
 mod loop_counts;
 mod qr_image;
 pub use loop_counts::{
