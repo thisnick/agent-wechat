@@ -111,6 +111,8 @@ fn group_messages_name_their_sender_and_direct_messages_take_none() {
             self_sent: false,
             notify: true,
             sender: sender.map(Into::into),
+            reply_to: None,
+            partial: None,
         })
     };
     let media = |sender: Option<&str>| {
@@ -533,6 +535,8 @@ fn clock_expiry_revocation_and_lost_notifications_do_not_need_wall_clock_sleeps(
             self_sent: false,
             notify: false,
             sender: None,
+            reply_to: None,
+            partial: None,
         })
         .unwrap();
     assert_eq!(
