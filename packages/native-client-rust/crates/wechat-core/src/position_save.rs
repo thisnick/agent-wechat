@@ -1,0 +1,120 @@
+//! Saves of the account's sync positions to the official profile: how a
+//! journaled save is staged, what it is counted as, and what a failed one does
+//! to the pass it is part of.
+use super::*;
+use std::panic::Location;
+use wechat_profile::{AccountPosition, MmkvPublication, ProfileError, StagedMmkv};
+
+/// The store files a save starts from and the position it saves, as its
+/// journal keeps them.
+pub(super) struct PositionSave<'a> {
+    pub(super) position: AccountPosition,
+    pub(super) username: &'a str,
+    pub(super) data: &'a [u8],
+    pub(super) metadata: &'a [u8],
+    pub(super) value: &'a [u8],
+}
+
+impl PositionSave<'_> {
+    /// Whether a new save should rewrite the store. Its journal keeps the
+    /// answer, so that a repeated save stages the same files.
+    pub(super) fn needs_rewrite(&self) -> Result<bool> {
+        Ok(wechat_profile::account_position_needs_rewrite(
+            self.data,
+            self.metadata,
+            self.username,
+            self.position,
+            self.value,
+        )?)
+    }
+
+    /// Stage the save, from nothing but its journal. An append that no longer
+    /// fits becomes a rewrite: journals written before rewrites existed can
+    /// only ask for an append, and may be waiting on a full store.
+    pub(super) fn stage(&self, rewrite: bool) -> Result<StagedMmkv> {
+        let stage = |rewrite: bool| {
+            let stage = if rewrite {
+                wechat_profile::stage_account_position_rewrite
+            } else {
+                wechat_profile::stage_account_position
+            };
+            stage(
+                self.data,
+                self.metadata,
+                self.username,
+                self.position,
+                self.value,
+            )
+        };
+        Ok(match stage(rewrite) {
+            Err(ProfileError::ResourceLimit) if !rewrite => stage(true),
+            staged => staged,
+        }?)
+    }
+}
+
+/// What each account's background work last failed with, and when that was
+/// logged: a failure that repeats on every pass is logged once in a while.
+pub(super) type LoggedFailures = Mutex<BTreeMap<(String, &'static str), (String, Instant)>>;
+
+const LOG_AGAIN: Duration = Duration::from_secs(600);
+
+impl Core {
+    /// Count a finished save by its store and the code that made it.
+    #[track_caller]
+    pub(super) fn count_position_save(
+        &self,
+        position: AccountPosition,
+        staged: &StagedMmkv,
+        published: &MmkvPublication,
+        journal: usize,
+    ) {
+        let label = crate::PositionSaveLabel {
+            store: match position {
+                AccountPosition::Messages => "login_configv2",
+                AccountPosition::Contacts | AccountPosition::WeCom => "rs_config",
+            },
+            caller: Location::caller(),
+        };
+        let mut written = 0;
+        if published.data_replaced {
+            written += staged.data().len();
+        }
+        if published.metadata_replaced {
+            written += staged.metadata().len() * if staged.is_rewrite() { 2 } else { 1 };
+        }
+        let counts = &self.loop_counts.positions;
+        counts.saves.record(label);
+        counts.written_bytes.add(label, written as u64);
+        counts.file_bytes.add(label, staged.data().len() as u64);
+        counts.journal_bytes.add(label, journal as u64);
+    }
+
+    /// Save the received message position to the official profile, as part of a
+    /// pass with more work to do. A save that fails stays pending for the next
+    /// pass. It says nothing about the connection, so it doesn't end the pass.
+    pub(crate) fn save_profile_checkpoint(&self, account: &str) {
+        if let Err(error) = self.publish_profile_checkpoint(account) {
+            self.count_sync(crate::SyncWork::ProfileCheckpointFailed);
+            self.log_failure(account, "sync position not saved", &error);
+        }
+    }
+
+    /// Log that `what` failed for the account, unless the same failure was
+    /// logged a short while ago. The text starts with the error's code if it
+    /// has one.
+    pub(super) fn log_failure(&self, account: &str, what: &'static str, error: &anyhow::Error) {
+        let reason = format!("{error:#}");
+        let Ok(mut logged) = self.logged_failures.lock() else {
+            return;
+        };
+        let key = (account.to_owned(), what);
+        let repeated = logged
+            .get(&key)
+            .is_some_and(|(last, at)| *last == reason && at.elapsed() < LOG_AGAIN);
+        if !repeated {
+            eprintln!("[wechat-worker] {what}: {reason}");
+            logged.insert(key, (reason, Instant::now()));
+        }
+    }
+}

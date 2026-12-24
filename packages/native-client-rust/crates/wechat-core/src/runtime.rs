@@ -93,6 +93,8 @@ mod saved_login;
 mod session_auth;
 use crate::blocking;
 pub(crate) use session_auth::{authentication_required, SessionFence};
+#[path = "position_save.rs"]
+mod position_save;
 #[path = "status_control.rs"]
 mod status_control;
 #[path = "system_control.rs"]
@@ -225,6 +227,7 @@ pub struct CoreShared {
     pub(crate) cancels: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
     pub(crate) workers: Mutex<std::collections::BTreeSet<String>>,
     pub(crate) push_health: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
+    logged_failures: position_save::LoggedFailures,
     /// Wakes an account loop before its next scheduled tick (up to 30 seconds away).
     pub(crate) account_wakers: Mutex<BTreeMap<String, Arc<tokio::sync::Notify>>>,
     /// Sessions a renewal produced that no request has been accepted on yet.
@@ -527,6 +530,7 @@ impl Core {
                 cancels: Mutex::new(BTreeMap::new()),
                 workers: Mutex::new(std::collections::BTreeSet::new()),
                 push_health: Mutex::new(BTreeMap::new()),
+                logged_failures: Mutex::default(),
                 official_profiles: AsyncMutex::new(()),
                 stopping: AtomicBool::new(false),
                 read_pools: Mutex::new(BTreeMap::new()),
@@ -2667,11 +2671,7 @@ impl Core {
                 // later; it never stops the tick.
                 let _ = core.refresh_due_contact_labels(&owned, Some(&mut permit));
                 if core.store.pending_sync_count(&owned)? == 0 {
-                    if core.push_connected(&owned) {
-                        core.publish_profile_checkpoint(&owned)?;
-                    } else {
-                        let _ = core.publish_profile_checkpoint(&owned);
-                    }
+                    core.save_profile_checkpoint(&owned);
                 }
                 // BigXml expansion and heartbeat do not advance the replay journal; release the replay lock before I/O.
                 drop(replay);
@@ -2684,11 +2684,7 @@ impl Core {
                 )? > 0
                     && core.store.pending_sync_count(&owned)? == 0
                 {
-                    if core.push_connected(&owned) {
-                        core.publish_profile_checkpoint(&owned)?;
-                    } else {
-                        let _ = core.publish_profile_checkpoint(&owned);
-                    }
+                    core.save_profile_checkpoint(&owned);
                 }
                 let _ = core.settle_stale_streaming_voices(&owned, chrono::Utc::now().timestamp());
                 let retry_delay = match (

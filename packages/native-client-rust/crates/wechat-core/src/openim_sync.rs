@@ -327,16 +327,18 @@ impl Core {
     }
 
     /// The `sync_12` buffer saved in the official `config/rs_config`.
-    fn profile_openim_buffer(&self, account: &str) -> Result<Vec<u8>> {
+    pub(super) fn profile_openim_buffer(&self, account: &str) -> Result<Vec<u8>> {
         let (location, identity, path) = self.contact_store(account)?;
         let data = checkpoint::read_cursor_file(&path, location.root(), 4 * 1024 * 1024)?;
         let metadata =
             checkpoint::read_cursor_file(&path.with_extension("crc"), location.root(), 4096)?;
-        let key = wechat_profile::account_mmkv_key(&identity.username)?;
-        Ok(wechat_profile::decode_mmkv_records(&data, &metadata, &key)?
-            .string_value("sync_12")?
-            .unwrap_or_default()
-            .to_vec())
+        Ok(wechat_profile::read_account_position(
+            &data,
+            &metadata,
+            &identity.username,
+            wechat_profile::AccountPosition::WeCom,
+        )?
+        .to_vec())
     }
 
     /// The newest received `sync_12` buffer, else the profile's.
@@ -388,9 +390,14 @@ impl Core {
             .vault
             .open_record(account, "openim-received-cursor", &received)?
             .to_vec();
-        let journal: contact_sync::Publication = match self.store.runtime(account, purpose)? {
+        let position = wechat_profile::AccountPosition::WeCom;
+        let (journal, sealed) = match self.store.runtime(account, purpose)? {
             Some(sealed) => {
-                serde_json::from_slice(&self.vault.open_record(account, purpose, &sealed)?)?
+                let plain = self.vault.open_record(account, purpose, &sealed)?;
+                (
+                    serde_json::from_slice::<contact_sync::Publication>(&plain)?,
+                    sealed,
+                )
             }
             None => {
                 if let Some(projected) = self.store.runtime(account, "openim-projected-cursor")? {
@@ -406,7 +413,7 @@ impl Core {
                             .finish_openim_cursor_projection(account, &received, &projected);
                     }
                 }
-                let journal = contact_sync::Publication {
+                let mut journal = contact_sync::Publication {
                     username: identity.username.clone(),
                     data: checkpoint::read_cursor_file(&path, location.root(), 4 * 1024 * 1024)?,
                     metadata: checkpoint::read_cursor_file(
@@ -415,32 +422,25 @@ impl Core {
                         4096,
                     )?,
                     cursor: buffer.clone(),
+                    rewrite: false,
                 };
-                let plain = zeroize::Zeroizing::new(serde_json::to_vec(&journal)?);
-                self.store.put_runtime(
-                    account,
-                    purpose,
-                    &self.vault.seal(account, purpose, &plain)?,
-                )?;
-                journal
+                let sealed = journal.seal(self, account, purpose, position)?;
+                self.store.put_runtime(account, purpose, &sealed)?;
+                (journal, sealed)
             }
         };
         anyhow::ensure!(
             journal.username == identity.username && journal.cursor == buffer,
             codes::CONTACT_PUBLICATION_IDENTITY_OR_GENERATION_MISMATCH
         );
-        let staged = wechat_profile::stage_account_openim_sync_buffer(
-            &journal.data,
-            &journal.metadata,
-            &journal.username,
-            &journal.cursor,
-        )?;
-        wechat_profile::publish_mmkv_append_guarded(
+        let staged = journal.save(position).stage(journal.rewrite)?;
+        let published = wechat_profile::publish_mmkv_append_guarded(
             &path,
             &staged,
             &self.write_options(account, purpose)?,
             || self.push_state(account, fence).is_ok(),
         )?;
+        self.count_position_save(position, &staged, &published, sealed.len());
         self.store.finish_openim_cursor_projection(
             account,
             &received,
