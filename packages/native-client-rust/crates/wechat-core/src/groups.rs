@@ -964,6 +964,10 @@ impl Core {
     }
 }
 
+#[path = "group_live.rs"]
+mod live;
+#[path = "group_pins.rs"]
+mod pins;
 #[path = "group_qr.rs"]
 mod qr;
 #[path = "group_snapshots.rs"]

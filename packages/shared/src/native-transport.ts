@@ -1,3 +1,4 @@
+import type { GroupPin } from "./native.generated.js";
 import { olderPath } from "./renamed-routes.ts";
 
 export type NativeListOptions = { cursor?: string; limit?: number; query?: string; kind?: string };
@@ -31,9 +32,11 @@ export class NativeApiError extends Error {
   readonly retryable: boolean;
   readonly reason?: string;
   readonly upstreamStatus?: number;
+  /** For `group_pin_limit_reached`: the pin that another one would replace. */
+  readonly pin?: GroupPin;
   /** The messages that made a batch recall fail with `recall_window_expired`. */
   readonly expired?: ExpiredRecall[];
-  constructor(status: number, code: string, retryable = false, reason?: string, upstreamStatus?: number, expired?: ExpiredRecall[]) {
+  constructor(status: number, code: string, retryable = false, reason?: string, upstreamStatus?: number, expired?: ExpiredRecall[], pin?: GroupPin) {
     const parts = [String(status), code];
     if (reason !== undefined) parts.push(reason);
     if (upstreamStatus !== undefined) parts.push(`upstream ${upstreamStatus}`);
@@ -44,6 +47,7 @@ export class NativeApiError extends Error {
     this.retryable = retryable;
     if (reason !== undefined) this.reason = reason;
     if (upstreamStatus !== undefined) this.upstreamStatus = upstreamStatus;
+    if (pin !== undefined) this.pin = pin;
     if (expired !== undefined) this.expired = expired;
   }
 }
@@ -112,6 +116,7 @@ export class NativeTransport {
       let retryable = response.status >= 500;
       let reason: string | undefined;
       let upstreamStatus: number | undefined;
+      let pin: GroupPin | undefined;
       let expired: ExpiredRecall[] | undefined;
       let json = false;
       try {
@@ -129,6 +134,7 @@ export class NativeTransport {
         ) {
           upstreamStatus = body.error.upstreamStatus;
         }
+        if (code === "group_pin_limit_reached" && Number.isInteger(body.error.pin?.id)) pin = body.error.pin;
         expired = expiredRecalls(body.error?.expired);
       } catch {
         /* Do not expose response content or token-bearing URLs. */
@@ -139,7 +145,7 @@ export class NativeTransport {
         this.renamedRoutesSupported = false;
         return this.response(older, init, stream, Math.max(1, timeoutMs - (Date.now() - started)));
       }
-      throw new NativeApiError(response.status, code, retryable, reason, upstreamStatus, expired);
+      throw new NativeApiError(response.status, code, retryable, reason, upstreamStatus, expired, pin);
     }
     return response;
   }

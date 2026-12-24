@@ -157,6 +157,18 @@ impl Upstream for SimulatorUpstream {
             request: request.clone(),
         })
     }
+    fn group_pin_change_raw(
+        &self,
+        state: &mut AccountState,
+        room: &str,
+        change: &wechat_protocol::GroupPinChange,
+    ) -> Result<Vec<u8>> {
+        self.rpc(&Request::GroupPinChange {
+            session: self.session(state)?,
+            room: room.into(),
+            change: change.clone(),
+        })
+    }
     fn group_qr_code_raw(&self, state: &mut AccountState, room: &str) -> Result<Vec<u8>> {
         self.rpc(&Request::GroupQrCode {
             session: self.session(state)?,

@@ -20,6 +20,7 @@ pub(crate) fn all_routes() -> impl Iterator<Item = &'static Route> {
     ROUTES
         .iter()
         .chain(groups::ROUTES)
+        .chain(crate::groups::pins::ROUTES)
         .chain(moments::ROUTES)
         .chain(crate::contact_labels::ROUTES)
         .chain(crate::contact_remark_image::ROUTES)

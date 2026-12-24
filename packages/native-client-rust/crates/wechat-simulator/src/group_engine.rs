@@ -9,6 +9,31 @@ const GROUP_FOLDED: u64 = 0x1000_0000;
 /// Secondary flag bit (field 83) of a folded direct chat.
 const DIRECT_FOLDED: u64 = 0x80;
 
+/// Add the group columns that databases from earlier versions lack.
+pub(super) fn upgrade(db: &Connection) -> Result<()> {
+    // Member and detail versions advance when another member changes a group.
+    let versioned: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('groups') WHERE name='version')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !versioned {
+        db.execute_batch("ALTER TABLE groups ADD COLUMN version INTEGER NOT NULL DEFAULT 1")?;
+    }
+    // This account's private remark and save-to-contacts setting per group.
+    let remarked: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('groups') WHERE name='remark')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !remarked {
+        db.execute_batch(
+            "ALTER TABLE groups ADD COLUMN remark TEXT NOT NULL DEFAULT '';
+                ALTER TABLE groups ADD COLUMN saved INTEGER NOT NULL DEFAULT 0;",
+        )?;
+    }
+    Ok(())
+}
 fn text(fields: &[p::Field], field: u32) -> Result<String> {
     Ok(std::str::from_utf8(p::data(fields, field)?)?.into())
 }
@@ -573,5 +598,9 @@ pub(super) fn detail(db: &Connection, session: &Session, room: &str) -> Result<V
         p::uint(3, version.into()),
         p::bytes(4, own(&session.account).as_bytes()),
         p::uint(5, clock(db)?.into()),
+        p::bytes(
+            14,
+            &p::buffer(&group_pins::list(db, &session.account, room)?),
+        ),
     ])
 }

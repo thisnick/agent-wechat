@@ -701,69 +701,11 @@ impl Core {
         }
         Ok(())
     }
-    pub(super) fn project_group_detail(
-        &self,
-        account: &str,
-        group: &str,
-        raw: &[u8],
-        required_version: u32,
-        intent: &str,
-    ) -> Result<()> {
-        let (location, keys) = self.profile_location_keys(account)?;
-        let options = self.write_options(account, intent)?;
-
-        let detail = wechat_protocol::decode_group_detail(raw, group)?;
-        ensure!(
-            detail.version >= required_version,
-            codes::GROUP_DETAIL_REFRESH_INCOMPLETE
-        );
-        let version_key = format!(
-            "group-detail-version:{:x}",
-            Sha256::digest(group.as_bytes())
-        );
-        let old = self
-            .store
-            .runtime(account, &version_key)?
-            .and_then(|b| String::from_utf8(b).ok())
-            .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or_default();
-        if detail.version >= old {
-            let fields = [
-                ("username_", SqlValue::Text(group.to_owned())),
-                ("announcement_", SqlValue::Text(detail.announcement)),
-                ("announcement_editor_", SqlValue::Text(detail.editor)),
-                (
-                    "announcement_publish_time_",
-                    SqlValue::Integer(detail.published_at.to_string()),
-                ),
-                (
-                    "chat_room_status_",
-                    SqlValue::Integer(detail.status.to_string()),
-                ),
-                ("xml_announcement_", SqlValue::Text(detail.xml)),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.into(), v))
-            .collect();
-            wechat_profile::apply_group_patch(
-                &location,
-                &keys,
-                &GroupProjection {
-                    username: group.to_owned(),
-                    fields: RawFields::new(),
-                    detail_fields: Some(fields),
-                    members: vec![],
-                    complete_roster: false,
-                },
-                &options,
-            )?;
-            self.store
-                .put_runtime(account, &version_key, detail.version.to_string().as_bytes())?;
-        }
-
-        Ok(())
-    }
 }
+
+#[path = "group_detail_projection.rs"]
+mod detail_projection;
+
 /// Compact receipt view of [`Refresh`] serialized with base64 byte fields for
 /// investigation receipts (`incoming-group-receipt:` and
 /// `incoming-group-superseded:`). In-flight `incoming-group-pending:` jobs

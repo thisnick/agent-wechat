@@ -368,6 +368,7 @@ impl Core {
         ensure!(!marker.awaits_sync_command(), codes::RECALL_SYNC_PENDING);
         source?;
         self.project_recall_with_notice(account, &marker, receipt, replacement_text)?;
+        self.refresh_pins_after_recall(account, thread, server, receipt, origin)?;
         self.store
             .recall_marker(account, thread, server)?
             .context(codes::RECALL_MARKER_MISSING)

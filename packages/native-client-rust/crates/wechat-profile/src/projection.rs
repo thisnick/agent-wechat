@@ -973,7 +973,7 @@ pub(crate) fn proto_chunks(data: &[u8]) -> Result<Vec<ProtoChunk<'_>>> {
     }
     Ok(chunks)
 }
-fn proto_bytes(field: u64, value: &[u8], out: &mut Vec<u8>) {
+pub(crate) fn proto_bytes(field: u64, value: &[u8], out: &mut Vec<u8>) {
     var_out((field << 3) | 2, out);
     var_out(value.len() as u64, out);
     out.extend_from_slice(value)
