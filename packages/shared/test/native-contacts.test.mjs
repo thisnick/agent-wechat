@@ -55,3 +55,41 @@ test("starring and blocking send their field with no key and expect their own op
   });
   await assert.rejects(wrong.updateContact("a", "peer", { starred: true, expectedVersion: "v" }), /identity is invalid/);
 });
+
+test("a contact's private description is its own change", async () => {
+  const sent = [];
+  const client = new NativeWeChatClient({
+    ...options,
+    fetch: async (_url, init) => {
+      sent.push(JSON.parse(init.body));
+      return Response.json({ id: "op", accountId: "a", kind: "contact_mutation", state: "queued", result: { action: "update_description" } });
+    },
+  });
+  await client.updateContact("a", "peer", { description: "Met in Lisbon", expectedVersion: "v" });
+  await client.updateContact("a", "peer", { description: null, expectedVersion: "v" });
+  assert.deepEqual(sent, [
+    { description: "Met in Lisbon", expectedVersion: "v" },
+    { description: null, expectedVersion: "v" },
+  ]);
+});
+
+test("a contact's remark image is read, set and removed", async () => {
+  const calls = [];
+  const client = new NativeWeChatClient({
+    ...options,
+    fetch: async (url, init) => {
+      calls.push([init.method ?? "GET", new URL(url).pathname]);
+      return init.method ? Response.json({ id: "peer" }) : new Response(new Uint8Array([1, 2]), { headers: { "content-type": "image/jpeg", etag: '"r1"' } });
+    },
+  });
+  const image = await client.contactRemarkImage("a", "peer");
+  assert.deepEqual([[...image.bytes], image.contentType, image.etag], [[1, 2], "image/jpeg", '"r1"']);
+  assert.equal((await client.setContactRemarkImage("a", "peer", new Uint8Array([3]), "image/png")).id, "peer");
+  assert.equal((await client.removeContactRemarkImage("a", "peer")).id, "peer");
+  const path = "/v1/accounts/a/contacts/peer/remark-image";
+  assert.deepEqual(calls, [
+    ["GET", path],
+    ["PUT", path],
+    ["DELETE", path],
+  ]);
+});

@@ -352,6 +352,69 @@ async fn a_page_that_is_not_an_article_reports_its_factual_reason() {
     }
 }
 
+/// Both ways a read can leave the article host: the authorized address and a redirect.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_sent_to_the_blocked_page_notice_says_so() {
+    let read = async |full_url: Option<&str>, redirect: Option<&str>| {
+        let web = Web {
+            full_url: full_url.map(Into::into),
+            ..Web::default()
+        };
+        let (_temporary, core, web, id) = fixture(49, &link_message(LINK), web);
+        queue(&web, redirect.map(|to| page(302, Some(to), "")));
+        let error = core.message_article("one", &id).await.unwrap_err();
+        // The notice itself is never fetched.
+        assert_eq!(
+            web.fetched.lock().unwrap().len(),
+            usize::from(redirect.is_some())
+        );
+        error
+    };
+    for notice in [
+        "https://weixin110.qq.com/cgi-bin/notice?key=signed-secret",
+        "http://weixin110.qq.com/",
+        "https://WEIXIN110.QQ.COM/a",
+    ] {
+        for error in [
+            read(Some(notice), None).await,
+            read(None, Some(notice)).await,
+        ] {
+            assert!(codes::ARTICLE_BLOCKED.is(&error), "{notice}: {error:#}");
+            assert_eq!(format!("{error:#}"), "article_blocked");
+        }
+    }
+    // Only the host decides, and only that exact host.
+    for other in [
+        "https://weixin110.qq.com.other.invalid/",
+        "https://a.weixin110.qq.com/",
+        "https://weixin110.qq.com@other.invalid/",
+        "https://other.invalid/?to=https://weixin110.qq.com/",
+    ] {
+        for error in [read(Some(other), None).await, read(None, Some(other)).await] {
+            assert!(codes::ARTICLE_UNAVAILABLE.is(&error), "{other}: {error:#}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn favorites_and_moments_report_a_blocked_page_too() {
+    let (_temporary, core, web, _) = fixture(1, "hello", Web::default());
+    seed_favorite(&core, 10, 5, Some(&favorite_link_xml(LINK)));
+    let escaped = LINK.replace('&', "&amp;");
+    let post = format!(
+        "<TimelineObject><username>wxid_friend</username><ContentObject><type>3</type>\
+         <title>Post title</title><contentUrl>{escaped}</contentUrl>\
+         </ContentObject></TimelineObject>"
+    );
+    seed_moments(&core, &[(1001, &post)]);
+    let notice = || page(302, Some("https://weixin110.qq.com/a"), "");
+    queue(&web, [notice(), notice()]);
+    let favorite = core.favorite_article("one", 10).await.unwrap_err();
+    assert!(codes::ARTICLE_BLOCKED.is(&favorite), "{favorite:#}");
+    let moment = core.moment_article("one", "1001").await.unwrap_err();
+    assert!(codes::ARTICLE_BLOCKED.is(&moment), "{moment:#}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_without_an_article_link_asks_nothing() {
     let other = link_message("https://example.invalid/post");

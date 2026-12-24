@@ -171,7 +171,7 @@ impl Core {
         Ok(projected_bytes)
     }
 
-    pub(super) fn load_network_inputs(
+    pub(crate) fn load_network_inputs(
         &self,
         account: &str,
         fence: &crate::SessionFence,
@@ -598,7 +598,7 @@ pub(super) fn avatar_projection_jpeg_fallback(
     Some(jpeg)
 }
 
-pub(super) fn wrap_if_unclassified(
+pub(crate) fn wrap_if_unclassified(
     error: anyhow::Error,
     code: wechat_error::ErrorCode,
 ) -> anyhow::Error {

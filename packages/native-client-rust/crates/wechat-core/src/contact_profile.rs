@@ -2,6 +2,7 @@
 //! they were added), read from the contact's saved `extra_buffer`, where the
 //! official Linux 4.1.13.26 client keeps them. Values are returned as WeChat
 //! sent them; the official client's names for region codes are not shipped.
+use crate::own_profile_types::short_bytes_hash;
 use crate::ContactGender;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -77,8 +78,10 @@ pub struct ContactSource {
 /// daemon saved before it kept these details, a missing row and an
 /// `extra_buffer` this build can't read all give nulls: like labels, these
 /// details never fail the read that wants them. A WeCom row keeps another
-/// format in `extra_buffer`, so it gives nulls here too.
+/// format in `extra_buffer`, so it gives nulls here too. The remark image's
+/// address stays out of the contact: whoever has it can fetch the image.
 pub(crate) fn add_profile_fields(item: &mut Value, contact: Option<&wechat_profile::Contact>) {
+    let description = contact.and_then(saved_description);
     let profile = contact
         .filter(|contact| !crate::peer_classification::openim_peer(&contact.username))
         .and_then(|contact| wechat_profile::contact_profile(contact).ok())
@@ -105,7 +108,20 @@ pub(crate) fn add_profile_fields(item: &mut Value, contact: Option<&wechat_profi
     item["region"] = serde_json::to_value(region).unwrap_or(Value::Null);
     item["signature"] = serde_json::to_value(profile.signature).unwrap_or(Value::Null);
     item["source"] = serde_json::to_value(source).unwrap_or(Value::Null);
+    let image = profile
+        .remark_image_url
+        .map(|url| short_bytes_hash(url.as_bytes()));
+    item["description"] = serde_json::to_value(description).unwrap_or(Value::Null);
+    item["remarkImageRevision"] = serde_json::to_value(image).unwrap_or(Value::Null);
     item["addedAt"] = serde_json::to_value(added_at).unwrap_or(Value::Null);
+}
+
+/// The private description saved in the row's `description` column.
+pub(crate) fn saved_description(contact: &wechat_profile::Contact) -> Option<String> {
+    match contact.raw_fields.get("description") {
+        Some(wechat_profile::SqlValue::Text(text)) if !text.is_empty() => Some(text.clone()),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

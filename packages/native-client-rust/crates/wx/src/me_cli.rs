@@ -153,7 +153,7 @@ pub(crate) enum MeQrCommand {
     },
 }
 
-fn read_image_input(path: &Path) -> Result<(Vec<u8>, &'static str)> {
+pub(crate) fn read_image_input(path: &Path) -> Result<(Vec<u8>, &'static str)> {
     let mut bytes = Vec::new();
     let limit = (MAX_PROFILE_IMAGE_INPUT_BYTES + 1) as u64;
     if path == Path::new("-") {

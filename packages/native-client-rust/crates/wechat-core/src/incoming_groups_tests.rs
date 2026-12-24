@@ -1119,6 +1119,70 @@ fn sealed_group_receipt_uses_base64_while_pending_stays_4_4_0_compatible() {
     assert_eq!(from_legacy.contact_raw, job.contact_raw);
 }
 
+/// A versioned member reply for a group of the account and "peer". `row` is
+/// peer's changed row, with these flags, and `administrators` the list WeChat
+/// sends when it replaces the saved one.
+fn administrators_after(core: &Core, version: u64, row: Option<u64>, list: &[&str]) -> Value {
+    administrators_with(core, version, &["synthetic_self", "peer"], row, list)
+}
+
+fn administrators_with(
+    core: &Core,
+    version: u64,
+    members: &[&str],
+    row: Option<u64>,
+    list: &[&str],
+) -> Value {
+    let row = row.map(|flags| p::message(&[p::bytes(1, b"peer"), p::uint(6, flags)]).unwrap());
+    let rows: Vec<_> = std::iter::once(p::uint(1, u64::from(row.is_some())))
+        .chain(row.iter().map(|row| p::bytes(2, row)))
+        .collect();
+    let mut reply = vec![
+        p::bytes(1, &p::uint(1, 0)),
+        p::uint(3, version),
+        p::bytes(4, &p::message(&rows).unwrap()),
+        p::bytes(5, b"synthetic_self"),
+        p::uint(6, members.len() as u64),
+    ];
+    let ids = |field, ids: &[&str]| -> Vec<_> {
+        ids.iter()
+            .map(|id| p::bytes(field, &p::bytes(1, id.as_bytes())))
+            .collect()
+    };
+    reply.extend(ids(7, members));
+    if !list.is_empty() {
+        reply.push(p::uint(8, 1));
+        reply.extend(ids(9, list));
+    }
+    let raw = p::message(&reply).unwrap();
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "administrators").unwrap();
+    let value = wechat_protocol::wire::decode_room(&raw, ROOM).unwrap();
+    let reply = MetadataReply { value, raw };
+    core.project_metadata_roster(&location, &keys, &reply, &options, true)
+        .unwrap();
+    core.group_info("one", ROOM).unwrap()["administratorIds"].clone()
+}
+
+#[test]
+fn removing_the_last_administrator_clears_the_saved_list() {
+    let (_temp, core) = super::super::groups::tests::fixture();
+    super::super::groups::tests::make_group(&core);
+    let peer = json!(["peer"]);
+    assert_eq!(administrators_after(&core, 7, Some(0x801), &["peer"]), peer);
+    // Replies that say nothing about peer's role keep it.
+    assert_eq!(administrators_after(&core, 8, None, &[]), peer);
+    assert_eq!(administrators_after(&core, 9, Some(0x801), &[]), peer);
+    // WeChat sends no list for a group without administrators. Only the flag
+    // in the member's row is gone.
+    assert_eq!(administrators_after(&core, 10, Some(1), &[]), json!([]));
+    // The list itself still decides when WeChat sends it.
+    assert_eq!(administrators_after(&core, 11, Some(1), &["peer"]), peer);
+    // An administrator who left goes too.
+    let left = administrators_with(&core, 12, &["synthetic_self"], None, &[]);
+    assert_eq!(left, json!([]));
+}
+
 /// {1: {1: -13}}: WeChat ended the session.
 const SESSION_ENDED: [u8; 13] = [
     0x0a, 0x0b, 0x08, 0xf3, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01,

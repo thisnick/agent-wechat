@@ -452,14 +452,13 @@ fn message_table(chat: &str) -> String {
     format!("Msg_{:x}", md5::Md5::digest(chat.as_bytes()))
 }
 impl Core {
-    pub(crate) fn quote_target(
+    fn quote_target_with_reader(
         &self,
         account: &str,
         thread: &str,
         reference: &QuoteSendReference,
+        reader: &wechat_profile::ProfileReader,
     ) -> Result<Message> {
-        reference.validate()?;
-        let reader = self.profile_reader(account)?;
         let own = self.profile_username(account)?;
         let original = match (&reference.message_id, &reference.server_id) {
             (Some(message_id), expected_server_id) => {
@@ -511,10 +510,20 @@ impl Core {
             .filter(|id| parse_quote_server_id(id).is_ok())
             .context(codes::QUOTE_TARGET_UNAVAILABLE)?;
         ensure!(
-            !self.quote_is_recalled(account, thread, server_id, &reader, own.as_deref())?,
+            !self.quote_is_recalled(account, thread, server_id, reader, own.as_deref())?,
             codes::MESSAGE_RECALLED
         );
         Ok(original)
+    }
+    pub(crate) fn quote_target(
+        &self,
+        account: &str,
+        thread: &str,
+        reference: &QuoteSendReference,
+    ) -> Result<Message> {
+        reference.validate()?;
+        let reader = self.profile_reader_owned(account)?;
+        self.quote_target_with_reader(account, thread, reference, &reader)
     }
     pub(crate) fn resolve_quote(
         &self,
@@ -524,7 +533,9 @@ impl Core {
         target: &QuoteSendReference,
         own: &str,
     ) -> Result<ResolvedQuote> {
-        let original = self.quote_target(account, thread, target)?;
+        target.validate()?;
+        let reader = self.profile_reader_owned(account)?;
+        let original = self.quote_target_with_reader(account, thread, target, &reader)?;
         let server_id = original
             .server_message_id
             .as_deref()
@@ -543,7 +554,6 @@ impl Core {
             .as_deref()
             .context(codes::QUOTE_SENDER_UNAVAILABLE)?;
         ensure!(original.outgoing.is_some(), codes::QUOTE_SENDER_UNAVAILABLE);
-        let reader = self.profile_reader(account)?;
         let mut name = match reader.contact(sender) {
             Ok(contact) => contact.label,
             Err(wechat_profile::ProfileError::NotCached) => sender.into(),

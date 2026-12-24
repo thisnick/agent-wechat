@@ -6,13 +6,45 @@ use wechat_protocol::contact_sync::{self, ContactSyncBatch};
 use wechat_protocol::openim::ContactSyncScene;
 
 /// A sealed `rs_config` publication journal: the original MMKV files and the
-/// value to append. The WeCom stream (`sync_12`) uses the same shape.
+/// value to save. The WeCom stream (`sync_12`) uses the same shape.
 #[derive(Serialize, Deserialize)]
 pub(super) struct Publication {
     pub(super) username: String,
     pub(super) data: Vec<u8>,
     pub(super) metadata: Vec<u8>,
     pub(super) cursor: Vec<u8>,
+    /// Whether the save rewrites the store instead of appending to it.
+    #[serde(default)]
+    pub(super) rewrite: bool,
+}
+
+impl Publication {
+    /// The save this journals; `position` is the stream whose journal it is.
+    pub(super) fn save(
+        &self,
+        position: wechat_profile::AccountPosition,
+    ) -> position_save::PositionSave<'_> {
+        position_save::PositionSave {
+            position,
+            username: &self.username,
+            data: &self.data,
+            metadata: &self.metadata,
+            value: &self.cursor,
+        }
+    }
+
+    /// Seal the journal of a new save, deciding first how it saves.
+    pub(super) fn seal(
+        &mut self,
+        core: &Core,
+        account: &str,
+        purpose: &str,
+        position: wechat_profile::AccountPosition,
+    ) -> Result<Vec<u8>> {
+        self.rewrite = self.save(position).needs_rewrite()?;
+        let plain = zeroize::Zeroizing::new(serde_json::to_vec(self)?);
+        core.vault.seal(account, purpose, &plain)
+    }
 }
 
 impl Drop for Publication {
@@ -23,7 +55,7 @@ impl Drop for Publication {
         self.cursor.zeroize();
     }
 }
-/// Which session fence guards an `rs_config` (`sync_11`) append.
+/// Which session fence guards a save to `rs_config`.
 #[derive(Clone, Copy)]
 pub(super) enum ContactCheckpointGuard<'a> {
     /// Active push loop (`drain_contact_sync`): checks `push_state`.
@@ -58,11 +90,13 @@ impl Core {
         let data = checkpoint::read_cursor_file(&path, location.root(), 4 * 1024 * 1024)?;
         let metadata =
             checkpoint::read_cursor_file(&path.with_extension("crc"), location.root(), 4096)?;
-        let key = wechat_profile::account_mmkv_key(&identity.username)?;
-        Ok(wechat_profile::decode_mmkv_records(&data, &metadata, &key)?
-            .string_value("sync_11")?
-            .unwrap_or_default()
-            .to_vec())
+        Ok(wechat_profile::read_account_position(
+            &data,
+            &metadata,
+            &identity.username,
+            wechat_profile::AccountPosition::Contacts,
+        )?
+        .to_vec())
     }
     fn contact_cursor(&self, account: &str) -> Result<Vec<u8>> {
         let cursor = match self.store.runtime(account, "contact-received-cursor")? {
@@ -243,7 +277,7 @@ impl Core {
     }
 
     /// Run recovery, publishing the contact checkpoint before the message
-    /// checkpoint so both clear cleanly without duplicate MMKV appends.
+    /// checkpoint so both clear cleanly without duplicate saves.
     pub(super) fn finish_projection_recovery(
         &self,
         account: &str,
@@ -259,12 +293,23 @@ impl Core {
         account: &str,
         guard: ContactCheckpointGuard<'_>,
     ) {
+        let log = |saved: Result<()>| {
+            if let Err(error) = saved {
+                self.log_failure(account, position_save::UNSAVED, &error);
+            }
+        };
+        // A WeCom save that was started holds back contact saves, and an export
+        // of the profile, until it is finished.
+        let started = self.store.runtime(account, "openim-cursor-publication");
+        if matches!(started, Ok(Some(_))) {
+            log(self.publish_openim_checkpoint(account, guard));
+        }
         if self
             .store
             .pending_contact_sync_count(account)
             .is_ok_and(|pending| pending == 0)
         {
-            let _ = self.publish_contact_checkpoint_inner(account, guard);
+            log(self.publish_contact_checkpoint_inner(account, guard));
         }
     }
 
@@ -300,7 +345,7 @@ impl Core {
         if is_recovery && self.identity_binding(account)?.is_none() {
             return Ok(());
         }
-        // Both streams append to `rs_config`, and a journal binds the file as
+        // Both streams save to `rs_config`, and a journal binds the file as
         // it was. Never start a publication while the WeCom stream's journal
         // waits: that would make it stale. Its next pass finishes it first.
         if self
@@ -316,9 +361,11 @@ impl Core {
         }
         let (location, identity, path) = self.contact_store(account)?;
         let purpose = "contact-cursor-publication";
-        let journal: Publication = match self.store.runtime(account, purpose)? {
+        let position = wechat_profile::AccountPosition::Contacts;
+        let (journal, sealed) = match self.store.runtime(account, purpose)? {
             Some(sealed) => {
-                serde_json::from_slice(&self.vault.open_record(account, purpose, &sealed)?)?
+                let plain = self.vault.open_record(account, purpose, &sealed)?;
+                (serde_json::from_slice::<Publication>(&plain)?, sealed)
             }
             None => {
                 let cursor = self
@@ -344,19 +391,16 @@ impl Core {
                             .finish_contact_cursor_projection(account, &received, &projected);
                     }
                 }
-                let journal = Publication {
+                let mut journal = Publication {
                     username: identity.username.clone(),
                     data,
                     metadata,
                     cursor,
+                    rewrite: false,
                 };
-                let plain = zeroize::Zeroizing::new(serde_json::to_vec(&journal)?);
-                self.store.put_runtime(
-                    account,
-                    purpose,
-                    &self.vault.seal(account, purpose, &plain)?,
-                )?;
-                journal
+                let sealed = journal.seal(self, account, purpose, position)?;
+                self.store.put_runtime(account, purpose, &sealed)?;
+                (journal, sealed)
             }
         };
         anyhow::ensure!(
@@ -369,33 +413,9 @@ impl Core {
             codes::CONTACT_PUBLICATION_IDENTITY_OR_GENERATION_MISMATCH
         );
         contact_sync::validate_cursor(&journal.cursor)?;
-        let staged = wechat_profile::stage_account_contact_sync_key(
-            &journal.data,
-            &journal.metadata,
-            &journal.username,
-            &journal.cursor,
-        )?;
-        let options = self.write_options(account, purpose)?;
-        match guard {
-            ContactCheckpointGuard::Push(fence) => {
-                wechat_profile::publish_mmkv_append_guarded(&path, &staged, &options, || {
-                    self.push_state(account, fence).is_ok()
-                })?;
-            }
-            ContactCheckpointGuard::Session(fence) => {
-                wechat_profile::publish_mmkv_append_guarded(&path, &staged, &options, || {
-                    self.store
-                        .runtime(account, "logged-out")
-                        .ok()
-                        .flatten()
-                        .is_none()
-                        && self.session_state(account, fence).is_ok()
-                })?;
-            }
-            ContactCheckpointGuard::Offline => {
-                wechat_profile::publish_mmkv_append(&path, &staged, &options)?;
-            }
-        }
+        let staged = journal.save(position).stage(journal.rewrite)?;
+        let published = self.publish_contact_position(account, &path, &staged, purpose, guard)?;
+        self.count_position_save(position, &staged, &published, sealed.len());
         self.store.finish_contact_cursor_projection(
             account,
             &received,
@@ -643,6 +663,7 @@ mod tests {
             data: std::fs::read(&path).unwrap(),
             metadata: std::fs::read(path.with_extension("crc")).unwrap(),
             cursor: cursor(1),
+            rewrite: false,
         };
         store
             .put_runtime(
