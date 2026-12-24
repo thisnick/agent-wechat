@@ -5,6 +5,10 @@ pub const HOST: &str = "simulation.invalid.wechat.com";
 pub const MAX_BODY: usize = 1024 * 1024;
 pub const MAX_MEDIA_BODY: usize = 36 * 1024 * 1024;
 
+/// Prefix of the address of a synthetic contact's remark image, followed by
+/// its username.
+pub(crate) const REMARK_IMAGE_ADDRESS: &str = "agentwechat-simulator://remark-image/";
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Session {
@@ -137,6 +141,10 @@ pub enum Request {
         session: Session,
         username: String,
     },
+    ContactRemarkImage {
+        session: Session,
+        username: String,
+    },
     GroupMutation {
         session: Session,
         request: wechat_protocol::GroupRpc,
@@ -231,6 +239,7 @@ impl Request {
             Self::Contacts { .. } => "contacts",
             Self::OpenImContact { .. } => "openim_contact",
             Self::Avatar { .. } => "avatar",
+            Self::ContactRemarkImage { .. } => "contact_remark_image",
             Self::GroupMutation { .. } => "group_mutation",
             Self::ContactMutation { .. } => "contact_mutation",
             Self::GroupDetail { .. } => "group_detail",

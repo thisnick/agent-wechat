@@ -56,6 +56,15 @@ pub enum ContactMutation {
         /// Contact version returned with the contact.
         expected_version: String,
     },
+    /// Set or clear the inspected canonical contact's private description.
+    UpdateDescription {
+        /// Exact saved ordinary contact identity.
+        username: String,
+        /// New description; `None` clears it.
+        description: Option<String>,
+        /// Contact version returned with the contact.
+        expected_version: String,
+    },
     /// Create one contact label, or return the label that already has the name.
     CreateLabel {
         /// New label's name.
@@ -108,6 +117,7 @@ impl ContactMutation {
             Self::RemoveContact { .. } => "remove_contact",
             Self::UpdatePrivacy { .. } => "update_privacy",
             Self::UpdateRemark { .. } => "update_remark",
+            Self::UpdateDescription { .. } => "update_description",
             Self::CreateLabel { .. } => "create_label",
             Self::RenameLabel { .. } => "rename_label",
             Self::DeleteLabel { .. } => "delete_label",
@@ -126,7 +136,7 @@ impl ContactMutation {
 }
 
 /// Supported updates to an existing contact, checked against its canonical version.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ContactUpdate {
     /// Complete desired relationship privacy selections, when changing privacy.
@@ -135,10 +145,17 @@ pub struct ContactUpdate {
     /// New personal remark when present: a string sets it and `null` clears it.
     #[serde(
         default,
-        deserialize_with = "present_remark",
+        deserialize_with = "present_text",
         skip_serializing_if = "Option::is_none"
     )]
     pub remark: Option<Option<String>>,
+    /// New private description when present: a string sets it and `null` clears it.
+    #[serde(
+        default,
+        deserialize_with = "present_text",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub description: Option<Option<String>>,
     /// Complete new set of label IDs when present; empty removes all labels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label_ids: Option<Vec<u32>>,
@@ -151,8 +168,8 @@ pub struct ContactUpdate {
     /// Version returned with the contact.
     pub expected_version: String,
 }
-/// Distinguish an explicit `null` remark (clear) from an absent one (unchanged).
-fn present_remark<'de, D>(deserializer: D) -> std::result::Result<Option<Option<String>>, D::Error>
+/// Distinguish an explicit `null` text (clear) from an absent one (unchanged).
+fn present_text<'de, D>(deserializer: D) -> std::result::Result<Option<Option<String>>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -380,13 +397,11 @@ impl Core {
                     codes::STALE_CONTACT_REQUEST
                 );
                 if matches!(action, ContactMutation::AcceptRequest { .. }) {
-                    if matches!(
-                        action,
-                        ContactMutation::AcceptRequest {
-                            privacy: Some(_),
-                            ..
-                        }
-                    ) {
+                    let privacy = match action {
+                        ContactMutation::AcceptRequest { privacy, .. } => *privacy,
+                        _ => None,
+                    };
+                    if privacy.is_some() {
                         self.ensure_no_pending_contact_privacy(account, &row.username)?;
                         self.ensure_no_active_contact_privacy(account, &row.username, None)?;
                     }
@@ -398,10 +413,6 @@ impl Core {
                         username: row.username,
                         ticket: row.ticket,
                         scene: row.scene,
-                    };
-                    let privacy = match action {
-                        ContactMutation::AcceptRequest { privacy, .. } => *privacy,
-                        _ => None,
                     };
                     let rpc = if super::wecom::is_wecom(&t.username) {
                         super::wecom::wecom_accept_rpc(&t, privacy.as_ref())?
@@ -454,6 +465,16 @@ impl Core {
                 remark,
                 expected_version,
             } => self.remark_rpc(account, username, remark.as_deref(), expected_version)?,
+            ContactMutation::UpdateDescription {
+                username,
+                description,
+                expected_version,
+            } => Some(self.description_rpc(
+                account,
+                username,
+                description.as_deref(),
+                expected_version,
+            )?),
             ContactMutation::SetContactFlag {
                 username,
                 flag,
@@ -716,6 +737,7 @@ impl Core {
             });
             Some(reply.inspect_err(|_| {
                 self.queue_label_refresh_after_edit(account, &attempt.action);
+                self.queue_refresh_after_lost_reply(account, &attempt.action, id);
             })?)
         } else {
             None

@@ -1,8 +1,8 @@
 import type { OwnProfilePatchInput, OwnProfileView, OwnQrCodeStyle } from "./native.generated.js";
+import { imageBody } from "./native-images.ts";
 import { NativeSocialMethods } from "./native-social.ts";
 import { id } from "./native-transport.ts";
 
-const MAX_PROFILE_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_QR_IMAGE_BYTES = 4 * 1024 * 1024;
 
 /** Own QR code bytes returned by `ownQrCode` and `resetOwnQrCode`. */
@@ -19,19 +19,6 @@ export type NativeOwnImage = {
   contentType: string;
   etag: string | null;
 };
-
-function imageBody(bytes: Uint8Array | Blob, contentType: string): { body: Blob; contentType: string } {
-  const size = bytes instanceof Blob ? bytes.size : bytes.byteLength;
-  if (!size || size > MAX_PROFILE_IMAGE_BYTES) throw new Error("Profile image size must be between 1 byte and 10 MiB");
-  const mime = contentType || "application/octet-stream";
-  const body =
-    bytes instanceof Blob
-      ? bytes.slice(0, bytes.size, mime)
-      : new Blob([bytes.buffer instanceof ArrayBuffer ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes)], {
-          type: mime,
-        });
-  return { body, contentType: mime };
-}
 
 function qrQuery(style?: OwnQrCodeStyle): string {
   if (style === undefined) return "";

@@ -421,6 +421,9 @@ wx contacts refresh | - | Refresh one entry from WeChat
 wx contacts refresh --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx contacts refresh --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts refresh <ID> | position 1, required | ID of the contact or group, from the matching list command
+wx contacts remark-image | - | Save your private image for a contact, set with `wx contacts set --remark-image`, to a new file
+wx contacts remark-image --output | required, takes <OUTPUT>, short -o | Save the image to this new file
+wx contacts remark-image <ID> | position 1, required | Exact existing contact ID
 wx contacts remove | - | Remove this account's contact relationship while preserving chat history
 wx contacts remove --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx contacts remove --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
@@ -460,16 +463,20 @@ wx contacts requests send <RECIPIENT_REF> | position 1, required | Exact recipie
 wx contacts search | - | Discover a person on WeChat by WeChat ID. Phone lookup is unverified
 wx contacts search --group | takes <GROUP> | Group (`@chatroom`) the WeCom person is a member of, to find them there
 wx contacts search <QUERY> | position 1, required | Discovery query, distinct from local contacts find. A WeCom person's ID ends in `@openim`
-wx contacts set | - | Change a contact's privacy settings, remark, labels, star or block; keep omitted settings
+wx contacts set | - | Change a contact's privacy settings, remark, private description or image, labels, star or block; keep omitted settings
 wx contacts set --blocked | takes <BLOCKED>, values true|false | Block (true) or unblock (false) this contact; it stays in `wx contacts list`. Change other settings in a separate command
 wx contacts set --chats-only | takes <CHATS_ONLY>, values true|false | Whether to restrict this relationship to chats (true or false)
+wx contacts set --clear-description | switch | Clear your private description of this contact
 wx contacts set --clear-labels | switch | Remove all labels from this contact
 wx contacts set --clear-remark | switch | Clear your private name for this contact
+wx contacts set --clear-remark-image | switch | Remove your private image for this contact
+wx contacts set --description | takes <DESCRIPTION> | Set your private description of this contact, up to 4,096 bytes; outer spaces are removed. Change other settings in a separate command
 wx contacts set --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx contacts set --hide-my-posts | takes <HIDE_MY_POSTS>, values true|false | Whether to hide your posts from this contact (true or false)
 wx contacts set --hide-their-posts | takes <HIDE_THEIR_POSTS>, values true|false | Whether to hide this contact's posts (true or false)
 wx contacts set --labels | takes <LABELS>, repeatable | Replace this contact's labels with these label IDs, comma-separated (from `wx contacts labels list`). Change privacy or the remark in a separate command
 wx contacts set --remark | takes <REMARK> | Set your private name for this contact; outer spaces are removed. Change privacy or labels in a separate command
+wx contacts set --remark-image | takes <PATH> | Set or replace your private image for this contact from this JPEG, PNG, WebP or GIF file (up to 10 MiB; `-` reads standard input). Change other settings in a separate command. This returns when WeChat has the image; `--wait` and `--detach` don't change that
 wx contacts set --starred | takes <STARRED>, values true|false | Star (true) or unstar (false) this contact. Change other settings in a separate command
 wx contacts set --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts set <ID> | position 1, required | Exact existing contact ID
