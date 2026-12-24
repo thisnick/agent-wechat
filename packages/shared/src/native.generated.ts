@@ -2401,6 +2401,11 @@ summary?: MessageSummary,
  */
 chatHistory?: ChatHistory,
 /**
+ * The text of a voice note, once it was turned into text in WeChat or with
+ * `POST /v1/accounts/{account}/messages/{id}/transcript`. Omitted for other messages.
+ */
+transcript?: MessageTranscript,
+/**
  * Recall details. Present only when the message was recalled, in which case `body` is
  * `[Message recalled]`.
  */
@@ -4527,13 +4532,20 @@ retcode?: number,
  * WeChat's refusal message, in the account's language, when present.
  */
 errorMessage?: string, };
-export type VoiceTranscript = {
+export type TranscriptStatus = "done" | "failed";
+export type MessageTranscript = {
 /**
- * ID of the voice message.
+ * Who made the transcript: `wechat` for WeChat's own transcription. Accept values you don't
+ * know, because others may be added.
  */
-messageId: string,
+provider: "wechat" | (string & {}),
 /**
- * The recognised text. Empty when WeChat heard no speech.
+ * `done` when `text` is what the note says. `failed` when there is no text: no speech was
+ * heard, or the last attempt failed. It can be asked for again.
+ */
+status: TranscriptStatus,
+/**
+ * The recognised text. Empty when `status` is `failed`.
  */
 text: string, };
 export type NativeTransferQuery = {

@@ -5228,6 +5228,11 @@
         ],
         "type": "object"
       },
+      "MessageResultProvider": {
+        "const": "wechat",
+        "description": "Who made a text. Only WeChat's own results are saved in the official\nprofile, so a result read from there is WeChat's.",
+        "type": "string"
+      },
       "MessageSummary": {
         "description": "Structured read-only summary for a rich message type.",
         "oneOf": [
@@ -5757,6 +5762,29 @@
             "type": "object"
           }
         ]
+      },
+      "MessageTranscript": {
+        "description": "The text of a voice note, saved with its message.",
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/MessageResultProvider",
+            "description": "Who made the transcript: `wechat` for WeChat's own transcription. Accept values you don't\nknow, because others may be added."
+          },
+          "status": {
+            "$ref": "#/components/schemas/TranscriptStatus",
+            "description": "`done` when `text` is what the note says. `failed` when there is no text: no speech was\nheard, or the last attempt failed. It can be asked for again."
+          },
+          "text": {
+            "description": "The recognised text. Empty when `status` is `failed`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "status",
+          "text"
+        ],
+        "type": "object"
       },
       "Moment": {
         "description": "A Moments post.",
@@ -10054,6 +10082,17 @@
             "description": "ID of the chat the message is in.",
             "type": "string"
           },
+          "transcript": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageTranscript"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The text of a voice note, once it was turned into text in WeChat or with\n`POST /v1/accounts/{account}/messages/{id}/transcript`. Omitted for other messages."
+          },
           "type": {
             "description": "WeChat's numeric message type, such as 1 text, 3 image, 34 voice, 43 video, 47 sticker, 48\nlocation, 49 app message (links, files, quotes) and 10000 system notice.",
             "format": "int32",
@@ -13634,6 +13673,21 @@
           }
         ]
       },
+      "TranscriptStatus": {
+        "description": "How a transcription ended.",
+        "oneOf": [
+          {
+            "const": "done",
+            "description": "`text` is what the note says.",
+            "type": "string"
+          },
+          {
+            "const": "failed",
+            "description": "There is no text: no speech was heard, or the last attempt failed. It can be asked for\nagain.",
+            "type": "string"
+          }
+        ]
+      },
       "TransferActionOutcome": {
         "description": "How an accept or refuse ended.",
         "oneOf": [
@@ -13929,24 +13983,6 @@
             "type": "string"
           }
         ]
-      },
-      "VoiceTranscript": {
-        "description": "The text of a voice note.",
-        "properties": {
-          "messageId": {
-            "description": "ID of the voice message.",
-            "type": "string"
-          },
-          "text": {
-            "description": "The recognised text. Empty when WeChat heard no speech.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "messageId",
-          "text"
-        ],
-        "type": "object"
       }
     },
     "securitySchemes": {
@@ -20808,7 +20844,7 @@
         ]
       }
     },
-    "/v1/accounts/{a}/messages/{id}/transcribe": {
+    "/v1/accounts/{a}/messages/{id}/transcript": {
       "post": {
         "operationId": "transcribeMessage",
         "parameters": [
@@ -20836,7 +20872,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/VoiceTranscript"
+                  "$ref": "#/components/schemas/MessageTranscript"
                 }
               }
             },
@@ -20852,17 +20888,18 @@
         "security": [
           {
             "bearer": [
-              "read"
+              "read",
+              "media"
             ]
           }
         ],
-        "summary": "Turn a voice note into text with WeChat's own transcription. The daemon downloads the note if needed, sends its audio to WeChat and waits up to a minute for the text, which it doesn't store.",
+        "summary": "Turn a voice note into text with WeChat's own transcription. The daemon downloads the note if needed, sends its audio to WeChat, waits up to a minute for the text and saves it with the message. A text that is already saved is returned without asking WeChat. The status is `failed` when no speech was heard.",
         "tags": [
           "messages"
         ],
         "x-agent-wechat-sdk-response": [
           {
-            "$ref": "#/components/schemas/VoiceTranscript"
+            "$ref": "#/components/schemas/MessageTranscript"
           }
         ]
       }

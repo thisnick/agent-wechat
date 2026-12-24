@@ -293,7 +293,7 @@ enum wechat_protocol::transport::HttpMethod | enum | HTTP request method support
 enum wechat_protocol::transport::ReadOutcome | enum | Result of a bounded [`AsyncByteStream::read`] call.
 enum wechat_protocol::transport::TransportError | #[non_exhaustive] enum | Typed transport failure categories shared across native and custom transports for retryable login-poll, call-RPC, CDN failover, and media receive-budget classification.
 enum wechat_protocol::typing::TypingStatus | enum | Wire status code carried inside a typing indicator protobuf payload.
-enum wechat_protocol::voice_trans::VoiceTransScene | enum | The kind of chat a voice note was sent in.
+enum wechat_protocol::voice_trans::VoiceTransScene | #[non_exhaustive] enum | The kind of chat a voice note was sent in.
 enum wechat_protocol::webview_a8key::A8KeyRoute | enum | Which authorization CGI serves an address.
 field wechat_protocol::AcceptContactRequest::privacy | core::option::Option<wechat_protocol::client::contact_privacy::ContactPrivacySettings> | Optional privacy selections applied while accepting this request.
 field wechat_protocol::AcceptContactRequest::target | wechat_protocol::client::contact_requests::ContactRequestTarget | Exact resolved verification target and private ticket.
@@ -2138,8 +2138,9 @@ field wechat_protocol::typing::TypingTicketSyncReply::synckey | u64 | Updated in
 field wechat_protocol::voice_trans::CheckVoiceReply::poll_interval_secs | u32 | Suggested polling interval in seconds, clamped to `1..=5`.
 field wechat_protocol::voice_trans::CheckVoiceReply::result | wechat_protocol::voice_trans::VoiceTransText | Text the service already has for this voice identifier.
 field wechat_protocol::voice_trans::CheckVoiceReply::upload | core::option::Option<wechat_protocol::voice_trans::VoiceTransUpload> | Set when the service asks for the audio (`status` 1). Without it, poll for the text.
-field wechat_protocol::voice_trans::UploadVoiceTransReply::next_start_pos | core::option::Option<u32> | Offset the service expects next. It is 0 after the last piece, so an upload ends when every byte was sent, not when this reaches the length.
-field wechat_protocol::voice_trans::VoiceTransInput::audio | alloc::vec::Vec<u8> | The complete encoded note: WeChat SILK (`#!SILK_V3`) or AMR-NB (`#!AMR\n`).
+field wechat_protocol::voice_trans::UploadVoiceTransReply::next_len | core::option::Option<u32> | Length of the piece the service expects next. It is 0 when the service has every byte.
+field wechat_protocol::voice_trans::UploadVoiceTransReply::next_start_pos | core::option::Option<u32> | Offset the service expects next. It is 0 after the last piece, with a `next_len` of 0.
+field wechat_protocol::voice_trans::VoiceTransInput::audio | alloc::sync::Arc<[u8]> | The complete encoded note: WeChat SILK (`#!SILK_V3`) or AMR-NB (`#!AMR\n`). Shared, because every request for the note reads it.
 field wechat_protocol::voice_trans::VoiceTransInput::from_user | alloc::string::String | Sender username of the message.
 field wechat_protocol::voice_trans::VoiceTransInput::msg_id | u32 | Local message identifier (`MsgId`).
 field wechat_protocol::voice_trans::VoiceTransInput::new_msg_id | u64 | Server message identifier (`NewMsgId`).
