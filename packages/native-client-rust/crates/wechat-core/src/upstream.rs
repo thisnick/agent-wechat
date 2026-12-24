@@ -1001,10 +1001,23 @@ impl NativeUpstream {
         if let Ok(spawner) = wechat_protocol::transport::TokioSpawner::current() {
             transport = transport.with_spawner(std::sync::Arc::new(spawner));
         }
-        Ok(Self {
+        let upstream = Self {
             transport,
             public_http: Arc::new(NativeHttpTransport::new(DestinationPolicy::PublicOnly)?),
-        })
+        };
+        #[cfg(test)]
+        let upstream = upstream.refusing_connections();
+        Ok(upstream)
+    }
+
+    /// The same client without a network. See `test_network_guard`.
+    #[cfg(test)]
+    fn refusing_connections(mut self) -> Self {
+        let (streams, http) = crate::test_network_guard::refused();
+        self.transport.streams = streams;
+        self.transport.http = http.clone();
+        self.public_http = http;
+        self
     }
 }
 impl Upstream for NativeUpstream {

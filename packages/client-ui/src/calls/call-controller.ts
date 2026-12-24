@@ -51,8 +51,9 @@ import { readSavedCallDevices, readSkipVideoPreview, subscribeCallPreferences, w
 export { EMPTY_CAPABILITIES, canCallThread, formatCallDuration, hasAnyCallCapability, isCancellableCall } from "./call-helpers.ts";
 export { isSelfParticipant, isTerminalCallState, levelsMeaningfullyChanged, normalizeCapabilities, offerKey } from "./call-helpers.ts";
 
-/** Hard WeChat call cap is 20 minutes; warn at 18:30 (1110 seconds). */
-export const CALL_CAP_WARNING_SECONDS = 18 * 60 + 30;
+/** Native call duration cap is 24 hours; warn 5 minutes before (23:55, 86,100 seconds). */
+export const CALL_CAP_SECONDS = 24 * 60 * 60;
+export const CALL_CAP_WARNING_SECONDS = CALL_CAP_SECONDS - 5 * 60;
 
 export type CallOffer = NonNullable<CallSnapshot["currentOffer"]>;
 export type CallView = NonNullable<CallSnapshot["currentCall"]>;

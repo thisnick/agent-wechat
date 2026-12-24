@@ -34,6 +34,7 @@ mod format;
 mod forward_handle;
 pub use forward_handle::ForwardAccount;
 mod forwarded;
+mod group_administrators;
 mod group_handle;
 mod group_note_send;
 pub use group_note_send::GroupNoteSendRequest;
@@ -41,7 +42,10 @@ mod group_notes;
 pub use group_handle::{group_change_is_repeatable, GroupAccount};
 mod loop_counts;
 mod qr_image;
-pub use loop_counts::{ControlProjection, LoopGuard, LoopKind, LoopSnapshot, SyncWork};
+pub use loop_counts::{
+    ControlProjection, LoopGuard, LoopKind, LoopSnapshot, PositionSaveCounts, PositionSaveLabel,
+    SyncWork,
+};
 pub use qr_image::{qr_png, GroupQrImage};
 mod links;
 pub use links::{LinkCard, ShareSendRequest};
@@ -168,6 +172,8 @@ pub(crate) async fn blocking<T: Send + 'static>(
         .await
         .context("account worker stopped")?
 }
+#[cfg(test)]
+mod test_network_guard;
 mod upload_notices;
 pub use media_types::*;
 mod runtime;

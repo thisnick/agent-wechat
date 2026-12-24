@@ -20,7 +20,7 @@ import { FIXED_TIME, scenes, viewports } from "./scenes.mjs";
 import { uiBundle } from "./shared.mjs";
 import { startUiServer } from "./server.mjs";
 import { seeder, templateStore } from "./seed.mjs";
-import { activeVideosInView, freezeVideos, settle, trackRequests } from "./settle.mjs";
+import { activeVideosInView, freezeVideos, restoreImageSizes, roundImageSizes, settle, trackRequests } from "./settle.mjs";
 import { startStack } from "./stack.mjs";
 
 /**
@@ -195,7 +195,9 @@ for (const scene of scenes) {
             beforeScreenshot: async () => {
               await freezeVideos(page);
               await requests.idle();
+              await roundImageSizes(page);
             },
+            afterScreenshot: () => restoreImageSizes(page),
             mask: scene.mask?.(page, world) ?? [],
             maskColor: "#000000",
           });
