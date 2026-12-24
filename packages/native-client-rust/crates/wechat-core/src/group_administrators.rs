@@ -35,6 +35,29 @@ pub(crate) fn to_save(
     Ok((remaining.len() < saved.len()).then_some(remaining))
 }
 
+/// The administrators in a reply that has every member's row, as one asked
+/// for from version 0 does.
+pub(crate) fn listed(reply: &RoomRoster) -> Vec<String> {
+    if let Some(ids) = &reply.administrator_ids {
+        return ids.clone();
+    }
+    let flagged = reply
+        .members
+        .iter()
+        .filter(|member| member.flags & ADMINISTRATOR != 0);
+    flagged.map(|member| member.username.clone()).collect()
+}
+
+/// Whether a member is an administrator in such a reply, or `None` when the
+/// reply doesn't have the member.
+pub(crate) fn is_administrator(reply: &RoomRoster, id: &str) -> Option<bool> {
+    let current = match &reply.full_member_ids {
+        Some(ids) => ids.iter().any(|member| member == id),
+        None => reply.members.iter().any(|member| member.username == id),
+    };
+    current.then(|| listed(reply).iter().any(|listed| listed == id))
+}
+
 fn lost_role(reply: &RoomRoster, id: &str) -> bool {
     let left = reply
         .full_member_ids

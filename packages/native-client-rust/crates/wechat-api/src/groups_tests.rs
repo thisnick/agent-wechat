@@ -143,6 +143,7 @@ fn cases() -> Vec<Case> {
     let k = Some("k");
     let members = || Some(json!({"members":["peer"]}));
     let named = || Some(json!({"name":"New"}));
+    let approval = || Some(json!({"required":true}));
     let pinned = || Some(json!({"messageId":"m"}));
     let changed = [ACCOUNT, AUTH, AUTH];
     vec![
@@ -214,6 +215,16 @@ fn cases() -> Vec<Case> {
             [INVALID; 3],
         ),
         case("POST", &room("/leave"), None, k, changed),
+        case("PUT", &room("/administrators/peer"), None, None, changed),
+        case("DELETE", &room("/administrators/peer"), None, None, changed),
+        case("PUT", &room("/join-approval"), approval(), None, changed),
+        case(
+            "PUT",
+            "groups/peer/join-approval",
+            approval(),
+            None,
+            [ACCOUNT, GROUP_ID, GROUP_ID],
+        ),
         case("GET", &room("/pins"), None, None, changed),
         case("GET", "groups/peer/pins", None, None, [GROUP_ID; 3]),
         case("POST", &room("/pins"), pinned(), None, changed),
@@ -423,6 +434,18 @@ async fn every_group_change_requires_admin_and_visible_ones_a_key() {
             "groups/room%40chatroom/announcement",
             json!({"text":"Hike on Saturday"}),
             visible,
+        ),
+        (
+            "PUT",
+            "groups/room%40chatroom/administrators/peer",
+            json!({}),
+            setting,
+        ),
+        (
+            "PUT",
+            "groups/room%40chatroom/join-approval",
+            json!({"required":true}),
+            setting,
         ),
         (
             "POST",

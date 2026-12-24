@@ -321,6 +321,16 @@ extra?: string,
  * Your entry. One line.
  */
 text: string, };
+export type GroupAdministrators = {
+/**
+ * IDs of the group's administrators. The owner is not listed unless WeChat lists them too.
+ */
+administratorIds: Array<string>, };
+export type GroupJoinApproval = {
+/**
+ * True when new members need approval, false when they join directly.
+ */
+required: boolean, };
 export type GroupPin = {
 /**
  * Pin ID: the pin's number in this group. A later pin has a higher number. Use it to remove
@@ -2886,6 +2896,11 @@ ownerId: string | null,
  * the field is null when the saved data cannot say.
  */
 administratorIds?: Array<string> | null,
+/**
+ * Whether new members need approval from the owner or an administrator. Null when the saved
+ * data does not say, and older servers omit the field.
+ */
+joinApproval?: boolean | null,
 /**
  * Whether this account may mention everyone: true for the owner and administrators and false
  * for other members. Null means permission is not established, and older servers omit the

@@ -64,6 +64,9 @@ pub enum Service {
     GroupQrCode,
     /// A group's pinned messages: reading the list, pinning and unpinning.
     GroupPins,
+    /// A change only a group's managers can make: its administrators, and
+    /// whether new members need approval.
+    GroupAdministration,
     /// Web page authorization (`geta8key` family).
     WebView,
     /// Per-contact typing ticket sync (`bypinfosynctypingcontactticket`).
@@ -109,6 +112,7 @@ impl Service {
             Self::Favorites => "Favorites service",
             Self::GroupQrCode => "Group QR code",
             Self::GroupPins => "Group pins",
+            Self::GroupAdministration => "Group administration",
             Self::WebView => "Web page authorization",
             Self::TypingTicketSync => "Typing ticket sync service",
             Self::OwnProfile => "Own profile service",
@@ -182,6 +186,7 @@ impl ServiceRejected {
                     | Service::UploadAvatar
                     | Service::OwnQrCode
                     | Service::GroupPins
+                    | Service::GroupAdministration
             )
     }
 }
@@ -301,6 +306,7 @@ mod tests {
             Service::UploadAvatar,
             Service::OwnQrCode,
             Service::GroupPins,
+            Service::GroupAdministration,
         ] {
             assert!(is_session_rejected(
                 &ServiceRejected::new(service, -13).into()
