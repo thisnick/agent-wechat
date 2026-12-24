@@ -2406,6 +2406,11 @@ chatHistory?: ChatHistory,
  */
 transcript?: MessageTranscript,
 /**
+ * The message in another language, once it was translated in WeChat or with
+ * `POST /v1/accounts/{account}/messages/{id}/translation`. Omitted when there is none.
+ */
+translation?: MessageTranslation,
+/**
  * Recall details. Present only when the message was recalled, in which case `body` is
  * `[Message recalled]`.
  */
@@ -4532,6 +4537,31 @@ retcode?: number,
  * WeChat's refusal message, in the account's language, when present.
  */
 errorMessage?: string, };
+export type MessageTranslationRequest = {
+/**
+ * Language to translate to, as WeChat names it, such as `en`, `zh_CN` or `ja`.
+ */
+to: string, };
+export type MessageTranslation = {
+/**
+ * Who made the translation: `wechat` for WeChat's own. Accept values you don't know, because
+ * others may be added.
+ */
+provider: "wechat" | (string & {}),
+/**
+ * The translated text.
+ */
+text: string,
+/**
+ * Language of `text`, as WeChat names it, such as `en` or `zh_CN`. Empty when the saved
+ * message doesn't say.
+ */
+to: string, };
+export type MessageTranslationRemoval = {
+/**
+ * ID of the message.
+ */
+messageId: string, };
 export type TranscriptStatus = "done" | "failed";
 export type MessageTranscript = {
 /**
