@@ -10757,6 +10757,39 @@
         ],
         "type": "object"
       },
+      "NativeRecallBatch": {
+        "description": "The recalls of one batch request.",
+        "properties": {
+          "items": {
+            "description": "One operation per message, in the order of the request. Poll each one: messages of the same\nbatch can end differently.",
+            "items": {
+              "$ref": "#/components/schemas/NativeOperation"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "NativeRecallBatchRequest": {
+        "additionalProperties": false,
+        "description": "Request to recall several messages this account sent in one chat.",
+        "properties": {
+          "messages": {
+            "description": "The messages to recall, all in the same chat: 1 to 100, each named once. If any of them can't\nbe found or its `serverId` doesn't match, nothing is recalled.",
+            "items": {
+              "$ref": "#/components/schemas/RecallTarget"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "type": "object"
+      },
       "NativeRecallInfo": {
         "description": "Details of a recalled message.",
         "properties": {
@@ -12321,6 +12354,25 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "RecallTarget": {
+        "additionalProperties": false,
+        "description": "One message of a batch recall.",
+        "properties": {
+          "messageId": {
+            "description": "ID of the saved message.",
+            "type": "string"
+          },
+          "serverId": {
+            "description": "The message's `serverId`, copied as a string. The recall is refused if it does not match the\nsaved message.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "messageId",
+          "serverId"
+        ],
         "type": "object"
       },
       "RedPacketClaimRecord": {
@@ -20604,6 +20656,82 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/NativeMessagePage"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/messages/recall": {
+      "post": {
+        "operationId": "recallMessages",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeRecallBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeRecallBatch"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Recall up to 100 messages you sent in one chat. Returns one operation per message; poll each.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/NativeRecallBatchRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeRecallBatch"
           }
         ]
       }

@@ -63,6 +63,7 @@ const CALLS = {
   login: (c) => c.login(A),
   operation: (c) => c.operation(A, "op"),
   recallMessage: (c) => c.recallMessage(A, "m", "123", KEY),
+  recallMessages: (c) => c.recallMessages(A, [{ messageId: "m", serverId: "123" }], KEY),
   pendingTransfers: (c) => c.pendingTransfers(A),
   actOnTransfer: (c) => [c.actOnTransfer(A, "m", "accept"), c.actOnTransfer(A, "m", "refuse")],
   redPacket: (c) => [c.redPacket(A, "m"), c.redPacket(A, "m", { detail: true, offset: 11, beforeTimestamp: "1733550000", limit: 11 })],

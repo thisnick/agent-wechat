@@ -1155,6 +1155,23 @@ pub(crate) const ROUTES: &[Route] = &[
         summary: "Recall a message you sent, identified by its exact server ID. Poll the returned operation.",
     },
     Route {
+        method: "POST",
+        path: "/v1/accounts/{a}/messages/recall",
+        id: "recallMessages",
+        tag: "messages",
+        scope: Scope::One("send"),
+        idempotency: Idempotency::Required,
+        request: Body::Type("NativeRecallBatchRequest"),
+        query: Body::None,
+        response: Body::Type("NativeRecallBatch"),
+        status: 202,
+        sdk: &[
+            ("request", "NativeRecallBatchRequest"),
+            ("response", "NativeRecallBatch"),
+        ],
+        summary: "Recall up to 100 messages you sent in one chat. Returns one operation per message; poll each.",
+    },
+    Route {
         method: "GET",
         path: "/v1/accounts/{a}/transfers",
         id: "pendingTransfers",
