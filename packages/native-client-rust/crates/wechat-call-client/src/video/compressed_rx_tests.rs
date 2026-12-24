@@ -715,9 +715,14 @@ fn stalled_full_queue_resets_worker_instead_of_wedging() {
 #[cfg(unix)]
 fn wait_until_crash_is_visible(worker: &mut FfmpegDecodeWorker) {
     worker.child.as_mut().unwrap().wait().unwrap();
-    // Fails when the writer has already ended, which is what this waits for.
-    let _ = worker.input_tx.as_ref().unwrap().send(vec![0]);
-    worker.writer.take().unwrap().join().unwrap();
+    // Keep writing: a child that another test just forked can briefly hold the
+    // pipe open, so that one write succeeds.
+    let writer = worker.writer.take().unwrap();
+    while !writer.is_finished() {
+        let _ = worker.input_tx.as_ref().unwrap().try_send(vec![0]);
+        thread::sleep(Duration::from_millis(1));
+    }
+    writer.join().unwrap();
 }
 
 #[cfg(unix)]
