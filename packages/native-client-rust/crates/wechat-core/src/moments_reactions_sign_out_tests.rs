@@ -121,6 +121,14 @@ async fn a_comment_deletion_stores_nothing_after_a_sign_out() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_like_is_not_recorded_after_a_sign_out() {
+    // While the request is out.
+    let (_temporary, core, lab) = start().await;
+    *lab.comment.lock().unwrap() = Some(Err(-1));
+    sign_out_during_request(&core, &lab);
+    let error = change(&core, Change::Like).await.unwrap_err();
+    assert!(codes::SESSION_SUPERSEDED.is_in(&error), "{error:#}");
+    assert_eq!(failures(&core), 0);
+    // As soon as the request gives the account back.
     let (_temporary, core, lab) = start().await;
     *lab.comment.lock().unwrap() = Some(Err(-1));
     let error = change(&core, Change::Like).await.unwrap_err();
@@ -132,6 +140,12 @@ async fn a_refused_like_is_not_recorded_after_a_sign_out() {
     assert_eq!(failures(&core), at_sign_out.await.unwrap());
 }
 
+/// Wait until what a job writes after it settled, or after a sign-out, would be
+/// written.
+async fn written() {
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+}
+
 /// Comment, wait for the job to settle and for what may follow it, and return
 /// the phase and outcome it recorded.
 async fn comment(core: &Arc<Core>) -> (MomentCommentPhase, MomentCommentResult) {
@@ -141,8 +155,7 @@ async fn comment(core: &Arc<Core>) -> (MomentCommentPhase, MomentCommentResult) 
         .await
         .unwrap();
     settled(core, &op.id).await;
-    // What the job writes after it settled would be written by now.
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    written().await;
     let record = core.store.moment_comment("one", &op.id).unwrap();
     (record.phase, result(&record.operation))
 }
@@ -175,6 +188,7 @@ async fn an_accepted_comment_stays_accepted_and_stores_nothing_after_a_sign_out(
     assert_eq!(phase, MomentCommentPhase::Succeeded);
     assert_eq!(done.remote_outcome, MomentCommentOutcome::Accepted);
     let at_sign_out = at_sign_out.await.unwrap();
+    written().await;
     assert!(content(&core) == at_sign_out, "stored after a sign-out");
     assert_eq!(sent(&lab).len(), 1);
 }
@@ -201,6 +215,59 @@ async fn a_commented_post_read_again_is_not_stored_after_a_sign_out() {
     assert_eq!(phase, MomentCommentPhase::Succeeded);
     assert_eq!(done.remote_outcome, MomentCommentOutcome::Accepted);
     let at_sign_out = at_sign_out.await.unwrap();
+    written().await;
     assert!(content(&core) == at_sign_out, "stored after a sign-out");
     assert_eq!(sent(&lab).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_commented_post_read_again_during_a_sign_out_is_not_stored() {
+    let (_temporary, core, lab) = start().await;
+    let before = content(&core);
+    *lab.comment.lock().unwrap() = Some(Ok(None));
+    lab.posts.lock().unwrap().insert(ID, commented());
+    sign_out_during_request(&core, &lab);
+    *lab.before_read.lock().unwrap() = lab.before_answer.lock().unwrap().take();
+    let (phase, done) = comment(&core).await;
+    assert_eq!(phase, MomentCommentPhase::Succeeded);
+    assert_eq!(done.comment_id, None);
+    assert!(content(&core) == before, "stored after a sign-out");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_commented_post_is_not_read_again_after_a_sign_out() {
+    let (_temporary, core, lab) = start().await;
+    let before = content(&core);
+    *lab.comment.lock().unwrap() = Some(Ok(None));
+    lab.posts.lock().unwrap().insert(ID, commented());
+    sign_out_during_request(&core, &lab);
+    let (phase, done) = comment(&core).await;
+    assert_eq!(phase, MomentCommentPhase::Succeeded);
+    assert_eq!(done.remote_outcome, MomentCommentOutcome::Accepted);
+    assert!(content(&core) == before, "stored after a sign-out");
+    let read = |r: &MomentsRequest| matches!(r, MomentsRequest::ObjectDetail(_));
+    assert!(!lab.asked().iter().any(read), "read after a sign-out");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_refused_here_is_not_recorded_after_a_sign_out() {
+    let (_temporary, core, lab) = start().await;
+    let mut object = own_post();
+    let mut stranger = own_comment(7, "hi");
+    stranger.username = "wxid_stranger".into();
+    object.comments = vec![stranger];
+    store(&core, object).await;
+    core.store.put_runtime("one", "logged-out", b"1").unwrap();
+    let error = core
+        .comment_moment(
+            "one",
+            &ID.to_string(),
+            input("hello", Some("7")),
+            Some("key"),
+        )
+        .await
+        .unwrap_err();
+    assert!(codes::MOMENT_REPLY_NOT_ALLOWED.is(&error), "{error:#}");
+    assert_eq!(failures(&core), 0);
+    assert!(sent(&lab).is_empty());
 }

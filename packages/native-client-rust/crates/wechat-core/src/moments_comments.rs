@@ -364,7 +364,7 @@ impl Core {
             &record.encrypted_request,
         )?)?;
         let request = plan.request();
-        let has_post = self
+        let read_back = self
             .session_request(account, "moment_comment", |fence| async move {
                 let guard = self.lock_account(account).await?;
                 let core = self.clone();
@@ -390,7 +390,7 @@ impl Core {
                         .store
                         .begin_moment_comment(&account, &id, &expected, epoch, &owner)?
                     {
-                        return Ok(false);
+                        return Ok(true);
                     }
                     let sent = {
                         let mut reply = Err(anyhow::anyhow!(codes::SUBMISSION_OUTCOME_UNKNOWN));
@@ -418,9 +418,10 @@ impl Core {
                                 Some(object) if same_session => {
                                     let own = &state.own_username;
                                     core.store_moment_object(&account, own, object)?;
-                                    Ok(true)
+                                    Ok(false)
                                 }
-                                object => Ok(object.is_some()),
+                                // Another session's comment is not read back.
+                                object => Ok(same_session && object.is_none()),
                             })
                     };
                     if sent.is_err() {
@@ -435,7 +436,7 @@ impl Core {
                 .context("account worker stopped")?
             })
             .await?;
-        if !has_post {
+        if read_back {
             self.read_back_new_comment(account, id, &plan).await;
         }
         Ok(())

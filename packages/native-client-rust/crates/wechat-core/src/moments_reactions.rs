@@ -116,7 +116,8 @@ impl Core {
         Ok(())
     }
 
-    /// [`Self::record_moment_failure`] under the account lock.
+    /// [`Self::record_moment_failure`] under the account lock, unless the
+    /// account signed out.
     pub(crate) async fn record_moment_failure_locked(
         self: &Arc<Self>,
         account: &str,
@@ -132,7 +133,9 @@ impl Core {
         let account = account.to_owned();
         let _ = tokio::task::spawn_blocking(move || {
             let _guard = guard;
-            core.record_moment_failure(&account, id, error_type, reply, &text);
+            if core.account_state(&account).is_ok() {
+                core.record_moment_failure(&account, id, error_type, reply, &text);
+            }
         })
         .await;
     }
