@@ -466,6 +466,7 @@ impl NativeIncomingSession {
             channel: vec![],
             av_sequence: 0,
             av: BTreeMap::new(),
+            pending_unbound_av: None,
             video_mode: self.invite.video_mode,
             media_taken: false,
         });
@@ -649,6 +650,8 @@ impl NativeIncomingSession {
             channel,
             av_sequence,
             av,
+            // Authoritative Join tag 13/9 supersedes any pre-Join ringing AV staging.
+            pending_unbound_av: None,
             video_mode: self.invite.video_mode,
             media_taken: false,
         });

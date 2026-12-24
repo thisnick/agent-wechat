@@ -214,6 +214,23 @@ impl Core {
                 crate::payments::PaymentOutcome::Unsupported => {}
             }
         }
+        if let Some(notice) = crate::group_pin_notices::incoming(&message) {
+            // WeChat doesn't say which pin changed, so the group's pins are
+            // fetched again.
+            self.retain_control_raw(account, command, receipt)?;
+            self.queue_group_detail_refresh(account, &message.peer, receipt, origin)?;
+            if self.pin_notice_already_saved(account, &message, receipt)? {
+                self.store.put_runtime(account, receipt, b"1")?;
+                return Ok(None);
+            }
+            // Saved below like a system notice, under the control's own message
+            // identity. One without an identity can't be saved, so it is
+            // skipped below like an unsupported control.
+            if message.server_message_id.is_some() && message.server_sequence.is_some() {
+                message.message_type = crate::group_pin_notices::STORED_TYPE;
+                message.content = notice.into_bytes();
+            }
+        }
         if message.message_type == crate::call_records::CALL_RECORD_TYPE {
             self.apply_call_record_command(step, &message)?;
             return Ok(None);
@@ -1124,7 +1141,8 @@ impl Core {
                 peer: message.peer.clone(),
                 summary,
                 outgoing: message.outgoing,
-                unread: origin != "profile_import",
+                unread: origin != "profile_import"
+                    && !crate::group_pin_notices::is_stored_notice(message.message_type, body),
                 sender: Some(sender.to_owned()),
                 sender_display: None,
                 created_by_this_intent: created_by_intent,

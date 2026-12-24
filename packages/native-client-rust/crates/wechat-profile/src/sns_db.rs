@@ -24,6 +24,12 @@ pub enum MomentTimeline {
 }
 
 impl MomentTimeline {
+    /// The posts this person pinned to the top of their album. The official
+    /// client lists them as an album of its own, with `_user_top` after the
+    /// WeChat ID.
+    pub fn pinned(author: &str) -> Self {
+        Self::Album(super::pins::list_name(author))
+    }
     fn table(&self) -> &'static str {
         match self {
             Self::Feed => MAIN,
@@ -132,7 +138,7 @@ pub(super) fn open(
     Ok(db)
 }
 
-fn put_post(tx: &Transaction<'_>, row: &StagedMoment) -> Result<()> {
+pub(super) fn put_post(tx: &Transaction<'_>, row: &StagedMoment) -> Result<()> {
     if let Some(content) = &row.content {
         if content.len() > super::MAX_MOMENT_CONTENT_BYTES {
             return Err(ProfileError::ResourceLimit);
@@ -309,7 +315,7 @@ fn delete_range(tx: &Transaction<'_>, timeline: &MomentTimeline, anchor: u64) ->
 
 type KeptRow = (Value, Value, Value);
 
-fn write_page(
+pub(super) fn write_page(
     tx: &Transaction<'_>,
     timeline: &MomentTimeline,
     anchor: u64,

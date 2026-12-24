@@ -23,12 +23,15 @@ mod http_interface_tests;
 mod http_route_table;
 #[cfg(test)]
 mod http_route_types;
+#[cfg(test)]
+mod logout_local_tests;
 mod media;
 mod media_tickets;
 mod mini_programs;
 mod moments;
 mod own_profile;
 mod read_state;
+mod recalls;
 mod red_packets;
 mod routing;
 #[cfg(test)]
@@ -563,11 +566,20 @@ async fn local_logout(
     Path(a): Path<String>,
 ) -> ApiResult<Json<Value>> {
     c.require(Some(&a), "login")?;
-    app.core.logout_local(&a)?;
-    app.media_tickets.clear_account(&a);
-    Ok(Json(
-        json!({"state":"logged_out","serverRevocation":"not_requested"}),
-    ))
+    // Shorter than the clients' request limits, of which the SDK's 30 s is the
+    // shortest.
+    let wait = std::time::Duration::from_secs(20);
+    let tickets = app.media_tickets.clone();
+    let signed_out = {
+        let account = a.clone();
+        move || tickets.clear_account(&account)
+    };
+    let finished = app.core.logout_local_and_wait(&a, wait, signed_out).await?;
+    let mut reply = json!({"state":"logged_out","serverRevocation":"not_requested"});
+    if !finished {
+        reply["workStillRunning"] = json!(true);
+    }
+    Ok(Json(reply))
 }
 async fn sync(
     State(app): State<App>,
@@ -947,6 +959,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(stickers::routes())
         .merge(favorites::routes())
         .merge(actions::routes())
+        .merge(recalls::routes())
         .merge(transfers::routes())
         .merge(red_packets::routes())
         .merge(forwards::routes())

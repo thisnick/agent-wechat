@@ -621,7 +621,7 @@ impl Desktop {
                     }
                     bail!("Local hub startup was cancelled");
                 }
-                let port_busy = error.to_string().contains("local port is already in use");
+                let port_busy = hub::is_local_port_unavailable(&error);
                 let other_native_hub = port_busy && hub::other_native_hub_on_port(&config).await;
                 let leftover = check_leftover
                     && other_native_hub
@@ -1683,3 +1683,6 @@ fn main() {
 #[cfg(test)]
 #[path = "main_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod hub_port_conflict_tests;

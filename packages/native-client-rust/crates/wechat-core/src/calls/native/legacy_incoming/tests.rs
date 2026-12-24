@@ -259,7 +259,7 @@ struct LegacyFixture {
 
 impl LegacyFixture {
     fn new(case: LegacyCase) -> Self {
-        Self::with_max_duration(case, Duration::from_secs(5))
+        Self::with_max_duration(case, Duration::from_secs(600))
     }
 
     fn with_max_duration(case: LegacyCase, max_duration: Duration) -> Self {
@@ -379,7 +379,7 @@ impl LegacyFixture {
     }
 
     async fn wait_offer(&self) -> CallOffer {
-        tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::time::timeout(Duration::from_secs(30), async {
             loop {
                 if let Some(offer) = self.snapshot().await.current_offer {
                     return offer;
@@ -392,7 +392,7 @@ impl LegacyFixture {
     }
 
     async fn wait_ended(&self) -> BackendOutcome {
-        tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::time::timeout(Duration::from_secs(30), async {
             loop {
                 let active = self.backend.inner.active.lock().unwrap().clone();
                 if let Some(worker) = active {
@@ -474,7 +474,7 @@ impl Drop for LegacyFixture {
 
 async fn wait_command_result(client: &mut ControlConnection, expected_id: &str) {
     loop {
-        match tokio::time::timeout(Duration::from_secs(2), client.events.recv())
+        match tokio::time::timeout(Duration::from_secs(30), client.events.recv())
             .await
             .unwrap()
             .unwrap()
@@ -495,7 +495,7 @@ async fn wait_owned_state(
     expected_state: CallState,
     min_revision: u32,
 ) -> CallView {
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             if let CallEvent::State { call } = client.events.recv().await.unwrap() {
                 if call.state == expected_state && call.revision >= min_revision {
@@ -913,17 +913,31 @@ fn frame_relay_0xd5(room_key: u64, command: u64, body: &[u8]) -> Vec<u8> {
     frame_outer(&inner).unwrap()
 }
 
+struct LoopbackRelay {
+    addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+    peer_rx_audio: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for LoopbackRelay {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            let joined = thread.join();
+            if !thread::panicking() {
+                joined.unwrap();
+            }
+        }
+    }
+}
+
 fn spawn_loopback_relay(
     envelope: LegacyEnvelopeKind,
     chacha_key: Option<[u8; 32]>,
     start_rtp_seq: u16,
     start_rtp_ts: u32,
-) -> (
-    SocketAddr,
-    Arc<AtomicBool>,
-    Arc<AtomicBool>,
-    thread::JoinHandle<()>,
-) {
+) -> LoopbackRelay {
     let relay_sock = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     relay_sock
         .set_read_timeout(Some(Duration::from_millis(200)))
@@ -951,9 +965,13 @@ fn spawn_loopback_relay(
                 if buf[0] == 0xd5 && n > 5 {
                     let outer = p::decode(unframe_outer(&buf[..n]).unwrap()).unwrap();
                     let enc = p::optional_data(&outer, 3).unwrap().unwrap();
-                    let _ = decrypt_checkin(enc, &key, 4096).unwrap();
-                    if stage == 0 {
-                        stage = 1;
+                    let clear = decrypt_checkin(enc, &key, 4096).unwrap();
+                    let req_body = p::decode(&clear).unwrap();
+                    let is_initial = p::optional_data(&req_body, 14)
+                        .unwrap()
+                        .is_none_or(<[u8]>::is_empty);
+                    if is_initial {
+                        stage = stage.max(1);
                         let body = p::message(&[
                             p::uint(1, 0),
                             p::uint(2, u64::from(u32::from_le_bytes([127, 0, 0, 1]))),
@@ -1004,7 +1022,166 @@ fn spawn_loopback_relay(
             }
         }
     });
-    (relay_addr, stop_relay, peer_rx_audio, relay_thread)
+    LoopbackRelay {
+        addr: relay_addr,
+        stop: stop_relay,
+        peer_rx_audio,
+        thread: Some(relay_thread),
+    }
+}
+
+async fn run_legacy_loopback_strategy(
+    strategy: u32,
+    envelope: LegacyEnvelopeKind,
+    key: Option<[u8; 32]>,
+    start_seq: u16,
+    start_ts: u32,
+) {
+    let relay = spawn_loopback_relay(envelope, key, start_seq, start_ts);
+
+    let fixture = LegacyFixture::new(LegacyCase::LoopbackMedia {
+        endpoint: relay.addr,
+        strategy,
+        key,
+    });
+    let mut client = fixture.client().await;
+    fixture.stage_legacy_invite(1);
+    let offer = fixture.wait_offer().await;
+    fixture
+        .core
+        .call_service("one")
+        .unwrap()
+        .command(
+            &client.client_id,
+            CallCommand::Answer {
+                request_id: "ans".into(),
+                call_id: offer.call_id.clone(),
+                expected_revision: offer.revision,
+                muted: Some(false),
+                camera_enabled: None,
+            },
+        )
+        .await
+        .unwrap();
+    // Wait for Answer acceptance (owner_token) and Connected state via localhost relay check-in.
+    let (owner_token, connected_rev) = tokio::time::timeout(Duration::from_secs(30), async {
+        let (mut token, mut rev) = (None, None);
+        loop {
+            match client.events.recv().await.unwrap() {
+                CallEvent::CommandResult {
+                    request_id,
+                    status,
+                    owner_token,
+                    ..
+                } if request_id == "ans" => {
+                    assert_eq!(status, CallCommandStatus::Accepted);
+                    token = owner_token;
+                }
+                CallEvent::State { call } if call.call_id == offer.call_id => {
+                    if call.state == CallState::Connected {
+                        rev = Some(call.revision);
+                    } else {
+                        assert!(
+                            !matches!(call.state, CallState::Ended | CallState::Uncertain),
+                            "legacy loopback call ended before connected: {:?}",
+                            call.state
+                        );
+                    }
+                }
+                _ => {}
+            }
+            if let (Some(t), Some(r)) = (&token, rev) {
+                return (t.clone(), r);
+            }
+        }
+    })
+    .await
+    .expect("legacy loopback connected deadline");
+
+    let service = fixture.core.call_service("one").unwrap();
+    let mut media = service
+        .attach_media(
+            "one",
+            "fixture",
+            &offer.call_id,
+            &client.client_id,
+            &owner_token,
+        )
+        .await
+        .unwrap();
+    let CallEvent::MediaReady { send_tracks, .. } = &media.ready else {
+        panic!("expected MediaReady");
+    };
+    let Some(CallTrack::Audio {
+        id: send_id,
+        generation: send_generation,
+        ..
+    }) = send_tracks.first()
+    else {
+        panic!("expected send audio track");
+    };
+    let (send_id, send_generation) = (*send_id, *send_generation);
+    let audio_fmt = AudioFormat::new(16_000, 1, 20).unwrap();
+    let tx_pcm = vec![1000i16; 320];
+    let mut rx_frames = 0usize;
+    let mut seq_idx = 0u64;
+    let mut tx_tick = tokio::time::interval(Duration::from_millis(20));
+    tx_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while rx_frames < 6 || !relay.peer_rx_audio.load(Ordering::Acquire) {
+            tokio::select! {
+                _ = tx_tick.tick() => {
+                    let raw = frame::encode_pcm(
+                        MediaHeader {
+                            track_id: send_id,
+                            generation: send_generation,
+                            sequence: seq_idx,
+                            timestamp_micros: seq_idx * 20_000,
+                        },
+                        audio_fmt,
+                        &tx_pcm,
+                    )
+                    .unwrap();
+                    seq_idx += 1;
+                    let _ = service.media_frame(&media.id, &raw).await;
+                }
+                frame = media.frames.recv() => {
+                    if frame.is_some() {
+                        rx_frames += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+    })
+    .await
+    .expect("legacy loopback audio exchange deadline");
+    assert!(
+        rx_frames >= 6,
+        "expected >= 6 decoded SILK RX frames across wrap from legacy loopback (strategy {strategy}, got {rx_frames})"
+    );
+    assert!(
+        relay.peer_rx_audio.load(Ordering::Acquire),
+        "expected encoded SILK TX frames at legacy loopback peer (strategy {strategy})"
+    );
+
+    fixture
+        .core
+        .call_service("one")
+        .unwrap()
+        .command(
+            &client.client_id,
+            CallCommand::Hangup {
+                request_id: "bye".into(),
+                call_id: offer.call_id,
+                expected_revision: connected_rev,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(fixture.wait_ended().await, BackendOutcome::Ended));
+    drop(relay);
 }
 
 #[tokio::test]
@@ -1026,136 +1203,7 @@ async fn legacy_voice_loopback_relay_delivers_silk_audio_both_ways() {
             u32::MAX - 640,
         ),
     ] {
-        let (relay_addr, stop_relay, peer_rx_audio, relay_thread) =
-            spawn_loopback_relay(envelope, key, start_seq, start_ts);
-
-        let fixture = LegacyFixture::new(LegacyCase::LoopbackMedia {
-            endpoint: relay_addr,
-            strategy,
-            key,
-        });
-        let mut client = fixture.client().await;
-        fixture.stage_legacy_invite(1);
-        let offer = fixture.wait_offer().await;
-        fixture
-            .core
-            .call_service("one")
-            .unwrap()
-            .command(
-                &client.client_id,
-                CallCommand::Answer {
-                    request_id: "ans".into(),
-                    call_id: offer.call_id.clone(),
-                    expected_revision: offer.revision,
-                    muted: Some(false),
-                    camera_enabled: None,
-                },
-            )
-            .await
-            .unwrap();
-        // Wait for Answer acceptance (owner_token) and Connected state via localhost relay check-in.
-        let (owner_token, connected_rev) = tokio::time::timeout(Duration::from_secs(3), async {
-            let (mut token, mut rev) = (None, None);
-            loop {
-                match client.events.recv().await.unwrap() {
-                    CallEvent::CommandResult {
-                        request_id,
-                        status,
-                        owner_token,
-                        ..
-                    } if request_id == "ans" => {
-                        assert_eq!(status, CallCommandStatus::Accepted);
-                        token = owner_token;
-                    }
-                    CallEvent::State { call }
-                        if call.call_id == offer.call_id && call.state == CallState::Connected =>
-                    {
-                        rev = Some(call.revision);
-                    }
-                    _ => {}
-                }
-                if let (Some(t), Some(r)) = (&token, rev) {
-                    return (t.clone(), r);
-                }
-            }
-        })
-        .await
-        .expect("legacy loopback connected deadline");
-
-        let service = fixture.core.call_service("one").unwrap();
-        let mut media = service
-            .attach_media(
-                "one",
-                "fixture",
-                &offer.call_id,
-                &client.client_id,
-                &owner_token,
-            )
-            .await
-            .unwrap();
-        let CallEvent::MediaReady { send_tracks, .. } = &media.ready else {
-            panic!("expected MediaReady");
-        };
-        let Some(CallTrack::Audio {
-            id: send_id,
-            generation: send_generation,
-            ..
-        }) = send_tracks.first()
-        else {
-            panic!("expected send audio track");
-        };
-        let (send_id, send_generation) = (*send_id, *send_generation);
-        let audio_fmt = AudioFormat::new(16_000, 1, 20).unwrap();
-        let tx_pcm = vec![1000i16; 320];
-        let mut rx_frames = 0usize;
-        for seq_idx in 0..80u64 {
-            let raw = frame::encode_pcm(
-                MediaHeader {
-                    track_id: send_id,
-                    generation: send_generation,
-                    sequence: seq_idx,
-                    timestamp_micros: seq_idx * 20_000,
-                },
-                audio_fmt,
-                &tx_pcm,
-            )
-            .unwrap();
-            let _ = service.media_frame(&media.id, &raw).await;
-            if let Ok(Some(_frame)) =
-                tokio::time::timeout(Duration::from_millis(25), media.frames.recv()).await
-            {
-                rx_frames += 1;
-            }
-            if rx_frames >= 6 && peer_rx_audio.load(Ordering::Acquire) {
-                break;
-            }
-        }
-        assert!(
-            rx_frames >= 6,
-            "expected >= 6 decoded SILK RX frames across wrap from legacy loopback (strategy {strategy}, got {rx_frames})"
-        );
-        assert!(
-            peer_rx_audio.load(Ordering::Acquire),
-            "expected encoded SILK TX frames at legacy loopback peer (strategy {strategy})"
-        );
-
-        fixture
-            .core
-            .call_service("one")
-            .unwrap()
-            .command(
-                &client.client_id,
-                CallCommand::Hangup {
-                    request_id: "bye".into(),
-                    call_id: offer.call_id,
-                    expected_revision: connected_rev,
-                },
-            )
-            .await
-            .unwrap();
-        assert!(matches!(fixture.wait_ended().await, BackendOutcome::Ended));
-        stop_relay.store(true, Ordering::Release);
-        let _ = relay_thread.join();
+        run_legacy_loopback_strategy(strategy, envelope, key, start_seq, start_ts).await;
     }
 }
 

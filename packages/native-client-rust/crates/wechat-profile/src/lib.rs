@@ -40,6 +40,8 @@
 // API naming policy for future changes is recorded in this crate's AGENTS.md.
 mod big_xml;
 pub use big_xml::*;
+mod compression;
+pub use compression::compressed_profile_field;
 mod contact_labels;
 pub use contact_labels::*;
 mod contact_record;
@@ -51,6 +53,10 @@ mod favorites;
 pub use favorites::*;
 mod file_uploads;
 pub use file_uploads::*;
+mod group_detail_record;
+pub use group_detail_record::*;
+mod frame_repair;
+pub use frame_repair::*;
 mod images;
 mod initialize;
 mod keys;

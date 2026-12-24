@@ -986,10 +986,11 @@ async fn stop_inner(
 
 #[cfg(test)]
 trait TestCallIo: Send + Sync {
-    fn park_incoming_sync(&self) -> bool {
+    fn parks_incoming_sync(&self) -> bool {
         false
     }
-    fn on_incoming_sync_parked(&self) {}
+    /// The parked poll passed its final check, as one the server holds has.
+    fn incoming_sync_parked(&self) {}
     fn call(
         &self,
         state: &mut AccountState,
@@ -1251,12 +1252,11 @@ impl FencedTransport {
                 .as_ref()
                 .context("Missing synthetic call host")
                 .and_then(|io| match route {
-                    AnyCallRoute::ILink(r)
-                        if self.pre_answer_poll(route) && io.park_incoming_sync() =>
+                    AnyCallRoute::ILink(_)
+                        if self.pre_answer_poll(route) && io.parks_incoming_sync() =>
                     {
-                        let _ = r;
                         handoff()?;
-                        io.on_incoming_sync_parked();
+                        io.incoming_sync_parked();
                         self.wait_for_incoming_sync(std::future::pending())
                     }
                     AnyCallRoute::ILink(r) => io.call(&mut exchanged, r, request, &mut handoff),

@@ -108,11 +108,11 @@ impl GraceHost {
 }
 
 impl TestCallIo for GraceHost {
-    fn park_incoming_sync(&self) -> bool {
+    fn parks_incoming_sync(&self) -> bool {
         self.mode == GraceMode::ParkIncomingSync
     }
 
-    fn on_incoming_sync_parked(&self) {
+    fn incoming_sync_parked(&self) {
         self.parked_syncs.fetch_add(1, Ordering::AcqRel);
         self.gate.entered.notify_one();
     }

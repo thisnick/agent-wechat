@@ -1,7 +1,9 @@
 //! Writing an accepted outgoing send into the official profile, with its
 //! media written back where the profile has a place for it.
+use super::batch::JobState;
 use super::*;
 use wechat_error::codes;
+use wechat_store::JobKind;
 
 /// An image send's original, standard and thumbnail bytes.
 type ImageVariants = images::ImageCopies;
@@ -89,6 +91,171 @@ fn with_ext_common_info(
 }
 
 impl Core {
+    /// Project a `send` job only if it is still in a settled state when checked
+    /// under the account lock. Returns whether a projection update was saved.
+    pub(super) fn project_settled_media_send_receipts(
+        &self,
+        account: &str,
+        id: &str,
+    ) -> Result<bool> {
+        let row = self.store.media_job(account, id)?;
+        if JobKind::of(&row.kind) != Some(JobKind::Send) || row.payload.is_empty() {
+            return Ok(false);
+        }
+        let Some(state) = JobState::of(&row.state).filter(|s| s.is_settled()) else {
+            return Ok(false);
+        };
+        self.project_media_send_receipts_for_row(account, &row, state)
+    }
+
+    /// Project a `send` job's accepted receipts (settled jobs, plus running
+    /// voice sends as each voice note is accepted). Queued jobs are skipped.
+    pub(super) fn project_media_send_receipts(&self, account: &str, id: &str) -> Result<()> {
+        let row = self.store.media_job(account, id)?;
+        if JobKind::of(&row.kind) != Some(JobKind::Send) || row.payload.is_empty() {
+            return Ok(());
+        }
+        let Some(state) = JobState::of(&row.state) else {
+            return Ok(());
+        };
+        if !state.is_settled() && state != JobState::Running {
+            return Ok(());
+        }
+        let _ = self.project_media_send_receipts_for_row(account, &row, state)?;
+        Ok(())
+    }
+
+    fn project_media_send_receipts_for_row(
+        &self,
+        account: &str,
+        row: &MediaJobRecord,
+        state: JobState,
+    ) -> Result<bool> {
+        let id = &row.id;
+        let plan: SendPlan = serde_json::from_slice(&self.vault.open_record(
+            account,
+            &format!("media-job:{id}"),
+            &row.payload,
+        )?)?;
+        if state == JobState::Running && plan.request.kind != MediaKind::Voice {
+            return Ok(false);
+        }
+        let own = self
+            .profile_username(account)?
+            .context(codes::PROFILE_IDENTITY_UNAVAILABLE)?;
+        let mut message_ids = vec![];
+        let mut official_media_writeback = if plan.request.kind == MediaKind::Voice {
+            "complete"
+        } else {
+            "unsupported"
+        };
+        let mut unknown = state == JobState::NeedsReview;
+        if plan.request.kind == MediaKind::Voice {
+            self.project_voice_receipts(account, id, &plan, &mut unknown, &mut message_ids)?;
+        } else if state == JobState::Accepted {
+            self.project_accepted_non_voice_receipt(
+                account,
+                row,
+                &own,
+                &plan,
+                &mut official_media_writeback,
+                &mut message_ids,
+            )?;
+        }
+        let profile_projection = if unknown {
+            "unknown"
+        } else if message_ids.is_empty() {
+            "not_applicable"
+        } else {
+            "complete"
+        };
+        #[cfg(test)]
+        self.media_projection_hooks.before_save(id);
+        self.store.save_media_job_projection(
+            account,
+            row,
+            wechat_store::MediaJobProjection {
+                profile_projection,
+                message_ids: &message_ids,
+                official_media_writeback,
+            },
+        )
+    }
+
+    fn project_accepted_non_voice_receipt(
+        &self,
+        account: &str,
+        row: &MediaJobRecord,
+        own: &str,
+        plan: &SendPlan,
+        official_media_writeback: &mut &'static str,
+        message_ids: &mut Vec<String>,
+    ) -> Result<()> {
+        let id = &row.id;
+        let server = row.data["serverMessageId"]
+            .as_str()
+            .context(codes::ACCEPTED_MEDIA_IDENTITY_MISSING)?;
+        // Decrypted to a private file: a file or original video is written
+        // to the profile and the encrypted cache from it in steps.
+        let (source, source_file) = self.source_file(account, &plan.request.source_id)?;
+        let (kind, content, summary) = accepted_message_content(own, plan, &source)?;
+        let target = self.project_accepted_media(
+            account,
+            &plan.request.thread_id,
+            kind,
+            &content,
+            &summary,
+            plan.created_at as u64,
+            server,
+            &format!("media-projection:{id}"),
+        )?;
+        let message_id = crate::message_id(&target)?;
+        let image_bytes = self.regenerated_image_variants(account, plan, &source_file)?;
+        for asset in self.media_assets(account, &message_id)? {
+            // `None` stands for the source file itself.
+            let Some((raw, expected, mime)) =
+                self.expected_projection(account, plan, &source_file, &image_bytes, &asset)?
+            else {
+                continue;
+            };
+            let payload = match &raw {
+                Some(bytes) => Payload::Bytes(bytes),
+                None => Payload::File(&source_file),
+            };
+            ensure!(payload.sha256() == expected, codes::MEDIA_INTEGRITY_FAILED);
+            let status = match (plan.request.kind, payload.bytes()) {
+                (MediaKind::Image, Some(bytes)) => {
+                    self.project_received_image(account, id, &asset, bytes)
+                }
+                (MediaKind::File | MediaKind::Video, _) => {
+                    self.project_received_hardlink_payload(account, id, &asset, payload)
+                }
+                _ => "unsupported",
+            };
+            if status != "complete" || *official_media_writeback == "unsupported" {
+                *official_media_writeback = status;
+            }
+            let mut cached = self.cache_asset_payload(
+                account,
+                &asset.id,
+                payload,
+                mime,
+                Some(asset.variant),
+                None,
+            )?;
+            cached.official_writeback = status.into();
+            self.store.save_media_asset(
+                account,
+                &asset.id,
+                &serde_json::to_value(&cached)?,
+                None,
+            )?;
+            let _ = self.release_to_profile_payload(account, &cached, payload);
+        }
+        message_ids.push(message_id);
+        Ok(())
+    }
+
     /// Record each accepted voice note in the profile with its audio.
     pub(super) fn project_voice_receipts(
         &self,
@@ -309,6 +476,169 @@ fn image_content_type(bytes: &[u8]) -> &'static str {
         _ => "image/jpeg",
     }
 }
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct ProjectionTestHooks {
+    state: Arc<std::sync::Mutex<ProjectionHookState>>,
+}
+
+#[cfg(test)]
+pub(crate) struct WorkerHookGuard {
+    state: Arc<std::sync::Mutex<ProjectionHookState>>,
+    job_id: String,
+}
+
+#[cfg(test)]
+impl Drop for WorkerHookGuard {
+    fn drop(&mut self) {
+        let waiters = {
+            let mut state = self.state.lock().unwrap();
+            let remaining = state
+                .active_workers
+                .get_mut(&self.job_id)
+                .map(|count| {
+                    *count = count.saturating_sub(1);
+                    *count
+                })
+                .unwrap_or(0);
+            if remaining == 0 {
+                state.active_workers.remove(&self.job_id);
+                state.worker_idle.remove(&self.job_id).unwrap_or_default()
+            } else {
+                vec![]
+            }
+        };
+        for tx in waiters {
+            let _ = tx.send(());
+        }
+    }
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct ProjectionHookState {
+    before_save: std::collections::HashMap<
+        String,
+        (
+            tokio::sync::oneshot::Sender<()>,
+            std::sync::mpsc::Receiver<()>,
+        ),
+    >,
+    resume_done: std::collections::HashMap<String, tokio::sync::oneshot::Sender<()>>,
+    batch_item_started:
+        std::collections::HashMap<(String, usize), tokio::sync::oneshot::Sender<()>>,
+    active_workers: std::collections::HashMap<String, usize>,
+    worker_idle: std::collections::HashMap<String, Vec<tokio::sync::oneshot::Sender<()>>>,
+}
+
+#[cfg(test)]
+impl ProjectionTestHooks {
+    pub(crate) fn pause_before_save(
+        &self,
+        job_id: &str,
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+    ) {
+        let (reached_tx, reached_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        self.state
+            .lock()
+            .unwrap()
+            .before_save
+            .insert(job_id.to_owned(), (reached_tx, release_rx));
+        (reached_rx, release_tx)
+    }
+
+    pub(crate) fn before_save(&self, job_id: &str) {
+        let gate = self.state.lock().unwrap().before_save.remove(job_id);
+        if let Some((reached_tx, release_rx)) = gate {
+            let _ = reached_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(15));
+        }
+    }
+
+    pub(crate) fn watch_resume_projection_done(
+        &self,
+        job_id: &str,
+    ) -> tokio::sync::oneshot::Receiver<()> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.state
+            .lock()
+            .unwrap()
+            .resume_done
+            .insert(job_id.to_owned(), tx);
+        rx
+    }
+
+    pub(crate) fn mark_resume_done(&self, job_id: &str) {
+        if let Some(tx) = self.state.lock().unwrap().resume_done.remove(job_id) {
+            let _ = tx.send(());
+        }
+    }
+
+    pub(crate) fn watch_batch_item_started(
+        &self,
+        batch_id: &str,
+        index: usize,
+    ) -> tokio::sync::oneshot::Receiver<()> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.state
+            .lock()
+            .unwrap()
+            .batch_item_started
+            .insert((batch_id.to_owned(), index), tx);
+        rx
+    }
+
+    pub(crate) fn mark_batch_item_started(&self, batch_id: &str, index: usize) {
+        if let Some(tx) = self
+            .state
+            .lock()
+            .unwrap()
+            .batch_item_started
+            .remove(&(batch_id.to_owned(), index))
+        {
+            let _ = tx.send(());
+        }
+    }
+
+    pub(crate) fn begin_worker(&self, job_id: &str) -> WorkerHookGuard {
+        *self
+            .state
+            .lock()
+            .unwrap()
+            .active_workers
+            .entry(job_id.to_owned())
+            .or_insert(0) += 1;
+        WorkerHookGuard {
+            state: Arc::clone(&self.state),
+            job_id: job_id.to_owned(),
+        }
+    }
+
+    pub(crate) async fn wait_workers_idle(&self, job_id: &str) {
+        let rx = {
+            let mut state = self.state.lock().unwrap();
+            if state.active_workers.get(job_id).copied().unwrap_or(0) == 0 {
+                return;
+            }
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            state
+                .worker_idle
+                .entry(job_id.to_owned())
+                .or_default()
+                .push(tx);
+            rx
+        };
+        let _ = rx.await;
+    }
+}
+
+#[cfg(test)]
+#[path = "media_send_projection_tests.rs"]
+mod projection_tests;
 
 #[cfg(test)]
 mod tests {

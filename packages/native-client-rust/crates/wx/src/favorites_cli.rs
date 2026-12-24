@@ -1,229 +1,20 @@
 //! Read saved Favorites and their tags; add chat messages, text or notes
 //! (plain text or ordered blocks with pictures, videos and files), edit notes,
-//! remove favorites and change tags.
+//! star and remove favorites, and change tags.
 use super::*;
-use clap::{ArgMatches, Args, Command, Error as ClapError, FromArgMatches};
-use std::path::PathBuf;
 use wechat_core::{FavoriteNoteBlock, FavoriteNoteInput};
 
 #[path = "favorites_download_cli.rs"]
 pub(crate) mod download;
 #[path = "favorites_media_cli.rs"]
 pub(crate) mod media;
-
-/// One ordered block passed on the command line for a Favorites note.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum NoteBlockArg {
-    Text(String),
-    Image(PathBuf),
-    Video(PathBuf),
-    File(PathBuf),
-    Message(String),
-    Existing(String),
-}
-
-#[derive(Args)]
-struct RawAddNoteArgs {
-    /// Add text to the note: each line is a paragraph. Repeat with media flags in the order they appear in the note. Each add makes a new note.
-    #[arg(long, value_name = "NOTE", action = clap::ArgAction::Append)]
-    note: Vec<String>,
-    /// Upload this local picture and insert it into the note in argument order. Repeat for more.
-    #[arg(long, value_name = "PATH", action = clap::ArgAction::Append)]
-    image: Vec<PathBuf>,
-    /// Upload this local video and insert it into the note in argument order. Repeat for more.
-    #[arg(long, value_name = "PATH", action = clap::ArgAction::Append)]
-    video: Vec<PathBuf>,
-    /// Upload this local file and insert it into the note in argument order. Repeat for more.
-    #[arg(long, value_name = "PATH", action = clap::ArgAction::Append)]
-    file: Vec<PathBuf>,
-    /// Insert a picture, video or file from this chat message ID into the note in argument order. Repeat for more.
-    #[arg(long = "from-message", value_name = "MESSAGE_ID", action = clap::ArgAction::Append)]
-    from_message: Vec<String>,
-}
-
-/// Ordered note blocks parsed for `wx favorites add`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AddNoteArgs {
-    pub blocks: Vec<NoteBlockArg>,
-}
-
-impl Args for AddNoteArgs {
-    fn augment_args(cmd: Command) -> Command {
-        RawAddNoteArgs::augment_args(cmd)
-    }
-
-    fn augment_args_for_update(cmd: Command) -> Command {
-        RawAddNoteArgs::augment_args_for_update(cmd)
-    }
-}
-
-impl FromArgMatches for AddNoteArgs {
-    fn from_arg_matches(matches: &ArgMatches) -> std::result::Result<Self, ClapError> {
-        let raw = RawAddNoteArgs::from_arg_matches(matches)?;
-        Ok(Self {
-            blocks: collect_ordered_blocks(
-                matches,
-                raw.note,
-                raw.image,
-                raw.video,
-                raw.file,
-                raw.from_message,
-                vec![],
-            ),
-        })
-    }
-
-    fn update_from_arg_matches(
-        &mut self,
-        matches: &ArgMatches,
-    ) -> std::result::Result<(), ClapError> {
-        *self = Self::from_arg_matches(matches)?;
-        Ok(())
-    }
-}
-
-#[derive(Args)]
-struct RawSetNoteArgs {
-    /// Replace the note's text (when only --note flags are given, they are joined with newlines and stored pictures, videos and files are kept), or add a text block in argument order with --keep or media flags. Not together with tags. Exit 0 also covers outcome conflict_copy, where the note changed elsewhere and the edit was saved as a new note instead: check outcome.
-    #[arg(
-        long,
-        value_name = "NOTE",
-        action = clap::ArgAction::Append,
-        conflicts_with_all = ["add_tags", "remove_tags"]
-    )]
-    note: Vec<String>,
-    /// Upload this local picture and insert it into the note in argument order. Repeat for more. Not together with tags.
-    #[arg(
-        long,
-        value_name = "PATH",
-        action = clap::ArgAction::Append,
-        conflicts_with_all = ["add_tags", "remove_tags"]
-    )]
-    image: Vec<PathBuf>,
-    /// Upload this local video and insert it into the note in argument order. Repeat for more. Not together with tags.
-    #[arg(
-        long,
-        value_name = "PATH",
-        action = clap::ArgAction::Append,
-        conflicts_with_all = ["add_tags", "remove_tags"]
-    )]
-    video: Vec<PathBuf>,
-    /// Upload this local file and insert it into the note in argument order. Repeat for more. Not together with tags.
-    #[arg(
-        long,
-        value_name = "PATH",
-        action = clap::ArgAction::Append,
-        conflicts_with_all = ["add_tags", "remove_tags"]
-    )]
-    file: Vec<PathBuf>,
-    /// Insert a picture, video or file from this chat message ID into the note in argument order. Repeat for more. Not together with tags.
-    #[arg(
-        long = "from-message",
-        value_name = "MESSAGE_ID",
-        action = clap::ArgAction::Append,
-        conflicts_with_all = ["add_tags", "remove_tags"]
-    )]
-    from_message: Vec<String>,
-    /// Keep this existing attachment from the note in argument order, by its dataId from wx favorites get --json. Repeat for more. Not together with tags.
-    #[arg(
-        long,
-        value_name = "DATA_ID",
-        action = clap::ArgAction::Append,
-        conflicts_with_all = ["add_tags", "remove_tags"]
-    )]
-    keep: Vec<String>,
-}
-
-/// Ordered note blocks parsed for `wx favorites set`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SetNoteArgs {
-    pub blocks: Vec<NoteBlockArg>,
-}
-
-impl Args for SetNoteArgs {
-    fn augment_args(cmd: Command) -> Command {
-        RawSetNoteArgs::augment_args(cmd)
-    }
-
-    fn augment_args_for_update(cmd: Command) -> Command {
-        RawSetNoteArgs::augment_args_for_update(cmd)
-    }
-}
-
-impl FromArgMatches for SetNoteArgs {
-    fn from_arg_matches(matches: &ArgMatches) -> std::result::Result<Self, ClapError> {
-        let raw = RawSetNoteArgs::from_arg_matches(matches)?;
-        Ok(Self {
-            blocks: collect_ordered_blocks(
-                matches,
-                raw.note,
-                raw.image,
-                raw.video,
-                raw.file,
-                raw.from_message,
-                raw.keep,
-            ),
-        })
-    }
-
-    fn update_from_arg_matches(
-        &mut self,
-        matches: &ArgMatches,
-    ) -> std::result::Result<(), ClapError> {
-        *self = Self::from_arg_matches(matches)?;
-        Ok(())
-    }
-}
-
-fn collect_ordered_blocks(
-    matches: &ArgMatches,
-    notes: Vec<String>,
-    images: Vec<PathBuf>,
-    videos: Vec<PathBuf>,
-    files: Vec<PathBuf>,
-    messages: Vec<String>,
-    keeps: Vec<String>,
-) -> Vec<NoteBlockArg> {
-    let mut indexed: Vec<(usize, NoteBlockArg)> = Vec::new();
-    push_indexed(matches, "note", notes, NoteBlockArg::Text, &mut indexed);
-    push_indexed(matches, "image", images, NoteBlockArg::Image, &mut indexed);
-    push_indexed(matches, "video", videos, NoteBlockArg::Video, &mut indexed);
-    push_indexed(matches, "file", files, NoteBlockArg::File, &mut indexed);
-    push_indexed(
-        matches,
-        "from_message",
-        messages,
-        NoteBlockArg::Message,
-        &mut indexed,
-    );
-    push_indexed(matches, "keep", keeps, NoteBlockArg::Existing, &mut indexed);
-    indexed.sort_by_key(|(index, _)| *index);
-    indexed.into_iter().map(|(_, block)| block).collect()
-}
-
-fn push_indexed<T>(
-    matches: &ArgMatches,
-    id: &str,
-    values: Vec<T>,
-    wrap: fn(T) -> NoteBlockArg,
-    out: &mut Vec<(usize, NoteBlockArg)>,
-) {
-    if values.is_empty() {
-        return;
-    }
-    let indices: Vec<usize> = matches
-        .indices_of(id)
-        .map(|iter| iter.collect())
-        .unwrap_or_default();
-    for (idx, value) in values.into_iter().enumerate() {
-        let position = indices.get(idx).copied().unwrap_or(usize::MAX);
-        out.push((position, wrap(value)));
-    }
-}
+#[path = "favorites_note_args.rs"]
+mod note_args;
+use note_args::{AddNoteArgs, NoteBlockArg, SetNoteArgs};
 
 #[derive(Subcommand)]
 pub enum FavoriteCommand {
-    /// List favorites, newest change first, and start reading changes from WeChat in the background.
+    /// List favorites, newest change first, and start reading changes from WeChat in the background. Starred is unknown (null with --json) while a favorite is pending, or when its stored copy doesn't say.
     List {
         /// Only favorites of this type, such as text, image, link, file, location or chat_history.
         #[arg(long = "type", value_name = "TYPE")]
@@ -238,7 +29,7 @@ pub enum FavoriteCommand {
         #[arg(long)]
         cursor: Option<String>,
     },
-    /// Get one favorite with the fields of its type.
+    /// Get one favorite with the fields of its type. Starred is unknown (null with --json) while it is pending, or when its stored copy doesn't say.
     Get {
         /// Favorite ID from favorites list.
         id: u32,
@@ -272,7 +63,7 @@ pub enum FavoriteCommand {
         #[command(flatten)]
         note_args: AddNoteArgs,
     },
-    /// Add tags to a favorite and remove tags from it on WeChat, in one request, or edit a note with --note, --keep, --image, --video, --file or --from-message (files up to 200 MiB; large files can make the request take minutes).
+    /// Add tags to a favorite and remove tags from it on WeChat, in one request, or edit a note with --note, --keep, --image, --video, --file or --from-message (files up to 200 MiB; large files can make the request take minutes), or star it with --starred.
     Set {
         /// Favorite ID from favorites list.
         id: u32,
@@ -284,6 +75,15 @@ pub enum FavoriteCommand {
         /// Remove this tag, by name or ID; removing a tag from its last favorite deletes it. Repeat for more.
         #[arg(long = "remove-tag", value_name = "NAME_OR_ID")]
         remove_tags: Vec<String>,
+        /// Star the favorite (true) or take its star away (false). Not together with tags or note flags.
+        #[arg(
+            long,
+            action = clap::ArgAction::Set,
+            conflicts_with_all = [
+                "add_tags", "remove_tags", "note", "image", "video", "file", "from_message", "keep",
+            ]
+        )]
+        starred: Option<bool>,
     },
     /// Remove favorites on WeChat, one request each, stopping at the first that fails.
     Remove {
@@ -358,10 +158,11 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
             note_args,
             add_tags,
             remove_tags,
+            starred,
         } if !note_args.blocks.is_empty() => {
-            if !add_tags.is_empty() || !remove_tags.is_empty() {
+            if !add_tags.is_empty() || !remove_tags.is_empty() || starred.is_some() {
                 bail!(
-                    "invalid input: note flags cannot be combined with --add-tag or --remove-tag"
+                    "invalid input: note flags cannot be combined with --add-tag, --remove-tag or --starred"
                 );
             }
             run_set_note(remote, id, note_args.blocks).await
@@ -370,10 +171,28 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
             id,
             add_tags,
             remove_tags,
+            starred: Some(starred),
+            ..
+        } => {
+            if !add_tags.is_empty() || !remove_tags.is_empty() {
+                bail!("invalid input: --starred cannot be combined with --add-tag or --remove-tag");
+            }
+            change(
+                remote,
+                reqwest::Method::PATCH,
+                &format!("favorites/{id}"),
+                Some(json!({ "starred": starred })),
+            )
+            .await
+        }
+        FavoriteCommand::Set {
+            id,
+            add_tags,
+            remove_tags,
             ..
         } => {
             if add_tags.is_empty() && remove_tags.is_empty() {
-                bail!("invalid input: give --add-tag, --remove-tag or note flags");
+                bail!("invalid input: give --add-tag, --remove-tag, --starred or note flags");
             }
             let body = json!({
                 "addTags": tag_names(remote, &add_tags).await?,

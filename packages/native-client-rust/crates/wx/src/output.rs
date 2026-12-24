@@ -1,5 +1,5 @@
 use anyhow::Result;
-use serde_json::Value;
+use serde_json::{json, Value};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use wechat_api::contracts::NativeMediaGroup;
 
@@ -554,6 +554,9 @@ fn render(result: &mut String, value: &Value, depth: usize, prefix: &str, labels
                 let field = if labels { label(key) } else { one_line(key) };
                 // Saved servers and profiles are maps keyed by the user's name.
                 let child_labels = key != "items" || !value.is_object();
+                // A favorite's star that isn't known is not "no star".
+                let unknown = labels && key == "starred" && value.is_null();
+                let value = if unknown { &json!("unknown") } else { value };
                 render(
                     result,
                     value,
@@ -742,6 +745,20 @@ mod tests {
         // A kind this build does not know falls back to the generic printout.
         let newer = serde_json::json!({"truncated":false,"items":[{"id":"0","kind":"hologram"}]});
         assert!(chat_history_tree(&newer).is_none());
+    }
+
+    #[test]
+    fn a_star_that_is_not_known_prints_as_unknown() {
+        let list = json!({"items": [
+            {"id": 1, "starred": null, "title": null},
+            {"id": 2, "starred": false},
+            {"id": 3, "starred": true},
+        ]});
+        let text = details(&list);
+        assert_eq!(text.matches("Starred: unknown\n").count(), 1);
+        assert_eq!(text.matches("Starred: No\n").count(), 1);
+        assert_eq!(text.matches("Starred: Yes\n").count(), 1);
+        assert!(text.contains("Title: —\n"));
     }
 
     #[test]

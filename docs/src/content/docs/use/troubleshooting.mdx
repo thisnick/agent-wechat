@@ -44,7 +44,7 @@ Use `--data-dir PATH` or `--server-config FILE` to check a non-default folder, a
 ### Address already in use
 
 **Cause:** Another daemon is already running, perhaps under `wx daemon`, systemd, Docker or OpenClaw managed mode.
-**Fix:** Run `wx daemon doctor` to see which process holds the port. Stop that one, or connect to it instead ([Reach it from other machines](/start/remote/)). Don't kill a process you don't recognize just because it holds the port.
+**Fix:** Run `wx daemon doctor` to see which process holds the port. Stop that one, or connect to it instead ([Reach it from other machines](/start/remote/)). Don't kill a process you don't recognize just because it holds the port. On Windows, if no process holds the port, Windows itself may have reserved that port range—choose another port in desktop settings or with `--listen` or `--network-listen`.
 
 ### Old `serverUrl` or `backend` settings are rejected
 
