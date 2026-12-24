@@ -1,5 +1,5 @@
 use super::*;
-use std::future::Future;
+use std::{future::Future, task::Poll};
 use wechat_error::codes;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -331,7 +331,7 @@ impl Core {
 
     /// Sign the account out on this daemon only. The saved credentials, the
     /// profile and the history stay, and WeChat is not told.
-    pub fn logout_local(&self, account: &str) -> Result<()> {
+    pub(crate) fn logout_local(&self, account: &str) -> Result<()> {
         self.sticker_metadata.invalidate_account(account);
         self.disconnect(account)?;
         let stamp = now();
@@ -348,6 +348,39 @@ impl Core {
             .begin_logout(&op, uuid::Uuid::new_v4().as_bytes())?;
         op.state = "succeeded".into();
         self.store.finish_logout(&op)
+    }
+
+    /// Sign the account out on this daemon only, then wait up to `wait` for
+    /// work that began before it: that can still be saving to the profile. The
+    /// sign-out has taken effect when this returns `Ok`. `Ok(false)` means that
+    /// the wait was too short and such work can still be running; a request
+    /// already sent to WeChat can hold it up.
+    ///
+    /// `signed_out` runs as soon as the sign-out has taken effect, also when
+    /// the caller stops waiting.
+    pub async fn logout_local_and_wait(
+        self: &Arc<Self>,
+        account: &str,
+        wait: Duration,
+        signed_out: impl FnOnce() + Send + 'static,
+    ) -> Result<bool> {
+        let core = self.clone();
+        let account = account.to_owned();
+        // Looked up first: once signed out, the account can be removed.
+        let gate = crate::blocking({
+            let (core, account) = (core.clone(), account.clone());
+            move || core.gate(&account)
+        })
+        .await?;
+        // Join the lock's queue before signing out, so that a sign-in that
+        // follows the sign-out can't take the lock ahead of this wait.
+        let mut lock = std::pin::pin!(gate.lock());
+        let taken = std::future::poll_fn(|cx| Poll::Ready(lock.as_mut().poll(cx))).await;
+        crate::blocking(move || core.logout_local(&account).map(|()| signed_out())).await?;
+        Ok(match taken {
+            Poll::Ready(_unlocks_here) => true,
+            Poll::Pending => tokio::time::timeout(wait, lock).await.is_ok(),
+        })
     }
 
     async fn logout_rejected_session(

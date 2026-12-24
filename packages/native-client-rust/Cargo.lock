@@ -3684,6 +3684,7 @@ dependencies = [
  "tokio",
  "wechat-api",
  "wechat-core",
+ "wechat-platform",
  "wechat-store",
  "zeroize",
 ]

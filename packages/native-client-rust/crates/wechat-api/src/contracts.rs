@@ -386,6 +386,12 @@ pub struct NativeGroup {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub administrator_ids: Option<Vec<String>>,
+    /// Whether new members need approval from the owner or an administrator. Only reading a single
+    /// group returns it. Null in a list of groups or when the saved data does not say, and older
+    /// servers omit the field.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub join_approval: Option<bool>,
     /// Whether this account may mention everyone: true for the owner and administrators and false
     /// for other members. Null means permission is not established, and older servers omit the
     /// field.
@@ -862,6 +868,11 @@ pub fn typescript() -> String {
         wechat_core::StickerSendSource::decl(),
         wechat_core::StickerSendRequest::decl(),
         wechat_core::GroupNoteSendRequest::decl(),
+        wechat_core::GroupAdministrators::decl(),
+        wechat_core::GroupJoinApproval::decl(),
+        wechat_core::GroupPin::decl(),
+        wechat_core::GroupPinList::decl(),
+        wechat_core::GroupPinRequest::decl(),
         wechat_core::StickerSyncRequest::decl(),
         wechat_core::StickerSyncScope::decl(),
         wechat_core::FavoriteType::decl(),
@@ -1065,6 +1076,9 @@ pub fn typescript() -> String {
         wechat_core::MessageDownloadPreview::decl(),
         wechat_core::MessageDownload::decl(),
         NativeRecallRequest::decl(),
+        wechat_core::RecallTarget::decl(),
+        crate::recalls::NativeRecallBatchRequest::decl(),
+        crate::recalls::NativeRecallBatch::decl(),
         wechat_core::TransferActionOutcome::decl(),
         wechat_core::TransferActionResult::decl(),
         wechat_core::TransferRefusal::decl(),

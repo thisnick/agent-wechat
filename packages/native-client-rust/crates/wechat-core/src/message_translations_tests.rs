@@ -396,15 +396,17 @@ async fn requests_for_one_message_take_turns() {
     let (_dir, core, upstream) = fixture(false);
     let id = receive(&core, 1, "peer", "Hello", 761);
     let (english, japanese) = (to("en"), to("ja"));
-    let (first, second, other) = tokio::join!(
+    let (first, second) = tokio::join!(
         core.translate_message("one", &id, &english),
         core.translate_message("one", &id, &english),
-        core.translate_message("one", &id, &japanese),
     );
     assert_eq!(first.unwrap().to, "en");
     assert_eq!(second.unwrap().to, "en");
-    assert_eq!(other.unwrap().to, "ja");
     // The second one found what the first one saved.
+    assert_eq!(upstream.asked.lock().unwrap().len(), 1);
+    // Another language is asked for, and replaces it.
+    let other = core.translate_message("one", &id, &japanese).await;
+    assert_eq!(other.unwrap().to, "ja");
     assert_eq!(upstream.asked.lock().unwrap().len(), 2);
 }
 

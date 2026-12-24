@@ -368,6 +368,7 @@ impl Core {
         ensure!(!marker.awaits_sync_command(), codes::RECALL_SYNC_PENDING);
         source?;
         self.project_recall_with_notice(account, &marker, receipt, replacement_text)?;
+        self.refresh_pins_after_recall(account, thread, server, receipt, origin)?;
         self.store
             .recall_marker(account, thread, server)?
             .context(codes::RECALL_MARKER_MISSING)
@@ -414,7 +415,8 @@ impl Core {
         thread: &str,
         server: &str,
     ) -> Result<Option<(String, i64)>> {
-        Self::recall_source_in(&self.profile_reader(account)?, thread, server)
+        let reader = self.profile_reader_owned(account)?;
+        Self::recall_source_in(&reader, thread, server)
     }
 
     fn recall_source_in(
@@ -466,7 +468,8 @@ impl Core {
         account: &str,
         marker: &RecallMarker,
     ) -> Result<Option<String>> {
-        self.recall_projection_notice_in(account, marker, &self.profile_reader(account)?)
+        let reader = self.profile_reader_owned(account)?;
+        self.recall_projection_notice_in(account, marker, &reader)
     }
 
     fn recall_projection_notice_in(
@@ -559,7 +562,7 @@ impl Core {
         if let Some(source) = source {
             let id = message_id(&source)?;
             let created = self
-                .profile_reader(account)?
+                .profile_reader_owned(account)?
                 .message(&source, None)?
                 .create_time;
             self.store.record_recall(

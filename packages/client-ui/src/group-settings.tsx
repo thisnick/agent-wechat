@@ -6,6 +6,7 @@ import type { ContactCardTarget } from "./contact-requests.tsx";
 import { groupEnded, isThreadPreferenceAction, resolveGroupSettingsLaunch, type GroupAction } from "./group-creation.ts";
 import { groupSettingOutcomeError, waitGroupSettingOperation } from "./group-extras-helpers.ts";
 import { GroupQrDialog } from "./group-qr-dialog.tsx";
+import { refreshGroupAndMembers } from "./group-refresh.ts";
 import { GroupAnnouncementDialog, GroupEditDialog, GroupRemarkDialog, GroupResult } from "./group-settings-dialogs.tsx";
 import { t } from "./i18n.ts";
 import { Switch } from "./primitives/switch.tsx";
@@ -114,11 +115,11 @@ export function GroupSettings({
 
   async function waitMetadata(value: NativeOperation) {
     const signal = lifetime.current?.signal;
-    if (!signal) return;
+    if (!signal) return undefined;
     const end = Date.now() + 125_000;
     while (!signal.aborted && Date.now() < end) {
       const item = await session.client.operation(account, value.id, signal);
-      if (item.state === "succeeded") return;
+      if (item.state === "succeeded") return item;
       if (["failed", "cancelled", "needs_review", "expired"].includes(item.state)) throw new Error(t("groupSettings.groupRefreshDidNotFinish"));
       await pause(700, signal);
     }
@@ -131,11 +132,12 @@ export function GroupSettings({
     setError("");
     setSaveContactsError("");
     try {
-      await waitMetadata(await session.client.refreshGroup(account, groupId));
+      const members = await refreshGroupAndMembers(session.client, account, groupId, waitMetadata);
       if (lifetime.current?.signal.aborted) return;
-      await waitMetadata(await session.client.refreshGroupMembers(account, groupId));
+      // If only the members can't be read, the rest is still new.
       await load();
       await session.refresh();
+      if (!members) throw new Error(t("groupSettings.groupRefreshDidNotFinish"));
     } catch (cause) {
       if (!lifetime.current?.signal.aborted) setError(readableError(cause));
     } finally {

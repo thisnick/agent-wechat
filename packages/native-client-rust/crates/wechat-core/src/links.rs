@@ -448,7 +448,7 @@ mod tests {
             &format!("INSERT INTO {table} VALUES(2,2,?1,2,2,?2,'',4,0)"),
             rusqlite::params![
                 (5i64 << 32) | 49,
-                zstd::stream::encode_all(xml.as_bytes(), 3).unwrap()
+                zstd::bulk::compress(xml.as_bytes(), 3).unwrap()
             ],
         )
         .unwrap();

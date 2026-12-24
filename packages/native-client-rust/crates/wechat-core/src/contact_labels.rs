@@ -121,6 +121,28 @@ impl Core {
         }
     }
 
+    /// Refresh due labels, then check for a sign-out since `fence`: the account
+    /// lock is free during the request, so one can come then. Only that is an
+    /// error. A refresh that failed is retried later, and one that renewed the
+    /// session goes on.
+    pub(super) fn refresh_labels_in_session(
+        &self,
+        account: &str,
+        permit: &mut crate::account_network::AccountNetworkPermit,
+        fence: &super::session_auth::SessionFence,
+    ) -> Result<()> {
+        let now = chrono::Utc::now().timestamp();
+        let due = |job: LabelRefresh| job.not_before <= now;
+        if !self.contact_label_refresh(account).is_some_and(due) {
+            return Ok(());
+        }
+        let _ = self.refresh_due_contact_labels(account, Some(permit));
+        if self.store.runtime(account, "logout-epoch")? != fence.logout_epoch {
+            bail!(codes::SESSION_SUPERSEDED);
+        }
+        Ok(())
+    }
+
     /// Replace (or with `None`, remove) the account's job if it is still job `id`.
     fn update_contact_label_refresh(&self, account: &str, id: u64, job: Option<LabelRefresh>) {
         let mut jobs = self.label_refreshes();

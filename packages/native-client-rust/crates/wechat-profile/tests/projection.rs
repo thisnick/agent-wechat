@@ -715,16 +715,10 @@ fn message(peer: &str, sender: &str, sid: &str, time: i64) -> MessageProjection 
     ] {
         f.insert(k.into(), SqlValue::Integer(v.to_string()));
     }
-    f.insert(
-        "source".into(),
-        SqlValue::Blob(
-            STANDARD.encode(zstd::stream::encode_all(b"<source/>".as_slice(), 3).unwrap()),
-        ),
-    );
-    f.insert(
-        "message_content".into(),
-        SqlValue::Text("Synthetic only 🙂".into()),
-    );
+    let source = compressed_profile_field(b"<source/>").unwrap();
+    f.insert("source".into(), source);
+    let content = SqlValue::Text("Synthetic only 🙂".into());
+    f.insert("message_content".into(), content);
     f.insert("compress_content".into(), SqlValue::Text("".into()));
     MessageProjection {
         peer: peer.into(),
@@ -778,7 +772,13 @@ fn new_contacts_group_roster_messages_and_sessions_roundtrip_and_replay() {
             .unwrap()
     );
     let incoming = message("peer", "peer", "18446744073709551615", 100);
-    let a = apply_message_projection(&loc, &keys, &incoming, &o).unwrap();
+    // Older versions saved frames without their size.
+    let mut older = incoming.clone();
+    #[expect(clippy::disallowed_methods)]
+    let frame = zstd::stream::encode_all(b"<source/>".as_slice(), 3).unwrap();
+    let source = SqlValue::Blob(STANDARD.encode(frame));
+    older.fields.insert("source".into(), source);
+    let a = apply_message_projection(&loc, &keys, &older, &o).unwrap();
     assert!(a.inserted);
     let b = apply_message_projection(&loc, &keys, &incoming, &o).unwrap();
     assert!(!b.inserted);

@@ -27,6 +27,8 @@ wx groups refresh '123456@chatroom'
 wx groups members refresh '123456@chatroom'
 ```
 
+`wx groups refresh` reads the group's details and its members, including who the administrators are. If only the members can't be read, the details are still saved and the result has `membersRefreshed: false`. `wx groups members refresh` reads only the members.
+
 `--search` matches a member's ID, WeChat ID, nickname, your remark or their name in the group. A missing member does not prove they left; refresh the members first.
 
 </TabItem>
@@ -111,6 +113,48 @@ wx groups qr-code '123456@chatroom' --output group-qr.png
 
 Over HTTP, `GET /accounts/$ACCOUNT/groups/GROUP_ID/qr-code` returns the image, usually a PNG, with its type in `Content-Type`. When WeChat sends the code's text, the `X-QR-Code-Url` response header carries it.
 
+### Administrators and join approval
+
+Make a member an administrator, or take the role away. They stay in the group either way. You can also choose whether new members need approval before they join. WeChat normally lets only the group's owner change administrators.
+
+```bash
+wx groups admins add '123456@chatroom' MEMBER_ID
+wx groups admins remove '123456@chatroom' MEMBER_ID
+wx groups join-approval '123456@chatroom' on
+```
+
+`wx groups get` shows the current state in `administratorIds` and `joinApproval`.
+
+After each change, the daemon reads the group from WeChat again and reports success only if the change shows. If WeChat refuses, you get `group_change_rejected`. If the change doesn't show, or its result is unknown, you get `group_change_uncertain`: run the same command again, which sends nothing if the change was made after all.
+
+Over HTTP, use `PUT` and `DELETE /accounts/$ACCOUNT/groups/GROUP_ID/administrators/MEMBER_ID`, and `PUT /accounts/$ACCOUNT/groups/GROUP_ID/join-approval` with `{"required": true}` or `{"required": false}`.
+
+### Pinned messages
+
+Pin a message to keep it at the top of a group for every member. WeChat decides who can pin, normally the group's owner and admins. When it refuses, you get `group_pin_rejected`. The list is read live from WeChat each time.
+
+```bash
+wx groups pins list '123456@chatroom'
+wx groups pins add '123456@chatroom' MESSAGE_ID
+wx groups pins remove '123456@chatroom' PIN_ID
+```
+
+Get `MESSAGE_ID` from `wx messages list`, and `PIN_ID` from the `id` in the pin list. Pinning a message that is already pinned returns its pin, so after a lost response, run the same command again. You can pin most messages, including photos, voice messages, files and links.
+
+Each pin carries a short text: an emoji for the message's type, followed by its own text, such as `📎 trip.pdf` or `🎤 3"`. This is what the API and CLI show, and what is sent to WeChat for the group. A member's WeChat app can show its own label instead, such as `[文件] trip.pdf`. A text message, a quote, a Group Note entry and a group announcement have just their text. The emoji are 📷 photo, 🎬 video, 😀 sticker, 🎤 voice, 📍 location, 📞 voice call, 📹 video call, 📇 account card, 🎵 music, 🔗 link, 📎 file, 💬 chat history, 📝 note, 📱 mini program, 📺 Channels post and 🔴 Channels live.
+
+These are refused with `group_pin_unsupported_message` or `message_recalled`:
+
+- Messages WeChat doesn't pin: red packets, transfers, split bills, personal contact cards and upload notices.
+- Recalled messages and messages that weren't sent.
+- Types this version can't describe, because every member would see a wrong text: customer support cards, red packet covers, shop items and orders, and any other kind of card this version doesn't recognize.
+
+A group holds five pins. A sixth is refused with `group_pin_limit_reached`, which names the earliest pin. To replace that one, add `--replace-earliest`.
+
+When someone pins or unpins a message, the group's history shows a notice. It doesn't count as unread.
+
+Over HTTP, use `GET` and `POST /accounts/$ACCOUNT/groups/GROUP_ID/pins` with `{"messageId": ..., "replaceEarliest": true}` (`replaceEarliest` is optional), and `DELETE /accounts/$ACCOUNT/groups/GROUP_ID/pins/PIN_ID`.
+
 ### Notifications
 
 Mute or unmute a group chat with `wx chats mute` and `wx chats unmute`. These set a value, so they take no idempotency key; run the command again to retry. Over HTTP, send `PUT /accounts/$ACCOUNT/threads/GROUP_ID/notifications` with `{"muted": true}` or `{"muted": false}`.
@@ -157,7 +201,7 @@ Use either `userIds` or `all: true`. Check `canMentionAll` on `GET /accounts/$AC
 To mention someone from OpenClaw, see [Mention people](/openclaw/tools/#mention-people-in-a-group).
 
 <Aside title="Good to know">
-- WeChat decides whether your account may make each edit, so a successful request can still leave some member changes unconfirmed. Only the group owner and administrators can publish an announcement; announcements are text only, up to 2000 characters, with no images or files. Changing administrators, transferring ownership and creating invitation links are not supported. Notification changes work for ordinary groups.
+- WeChat decides whether your account may make each edit, so a successful request can still leave some member changes unconfirmed. Only the group owner and administrators can publish an announcement; announcements are text only, up to 2000 characters, with no images or files. Transferring ownership and creating invitation links are not supported. Notification changes work for ordinary groups.
 - Mentions work in saved groups with ordinary text. Direct chats and media messages reject them.
 - A text message can hold up to 64 KiB, and a quote reply up to 16 KiB, counting the mention names. A mention-everyone send from a member who isn't the owner or an administrator is refused.
 - A queued mention send checks membership and permission again before it goes out.

@@ -19,6 +19,7 @@ import type {
   MomentQuery,
   MomentsQuery,
   MomentsStatus,
+  MomentUpdate,
   NativeContactLabelList,
   NativeOperation,
   MessageTranslation,
@@ -114,6 +115,11 @@ export class NativeSocialMethods extends NativeImageMethods {
   /** Delete one of the account's own posts. Deleting it again leaves it deleted. */
   deleteMoment(accountId: string, postId: string): Promise<MomentDeletion> {
     return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}`, { method: "DELETE" });
+  }
+  /** Pin this account's own Moments post to the top of its album, or take its pin away. Returns the post; repeating it leaves the same state. */
+  setMomentPinned(accountId: string, postId: string, pinned: boolean): Promise<Moment> {
+    const body: MomentUpdate = { pinned };
+    return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}`, { method: "PATCH", body: JSON.stringify(body) });
   }
   /** Read the local Moments feed indicator and unread interaction notice count from sns.db without querying WeChat. */
   momentsStatus(accountId: string, signal?: AbortSignal): Promise<MomentsStatus> {

@@ -139,6 +139,7 @@ fn make_moment(
     deleted: bool,
 ) -> Moment {
     Moment {
+        pinned: false,
         id: id.into(),
         author: author.into(),
         author_name: author_name.map(str::to_owned),

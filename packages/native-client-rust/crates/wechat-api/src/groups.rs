@@ -6,6 +6,11 @@ use crate::actions::started;
 use wechat_core::GroupMutation;
 use wechat_error::codes;
 
+#[path = "group_administration.rs"]
+pub(crate) mod administration;
+#[path = "group_pins.rs"]
+pub(crate) mod pins;
+
 pub(super) fn routes() -> Router<App> {
     Router::new()
         .api_route("/v1/accounts/{a}/groups", get(list).post(create))
@@ -44,6 +49,8 @@ pub(super) fn routes() -> Router<App> {
             axum::routing::put(fold),
         )
         .api_route("/v1/accounts/{a}/group-sync", post(sync))
+        .merge(administration::routes())
+        .merge(pins::routes())
 }
 async fn list(
     State(app): State<App>,

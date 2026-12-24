@@ -18,6 +18,8 @@ const SERVER_ID_BASE: u64 = 9_007_199_254_740_993;
 mod contacts;
 #[path = "favorites_engine.rs"]
 mod favorites;
+#[path = "group_pins_engine.rs"]
+mod group_pins;
 #[path = "group_engine.rs"]
 mod groups;
 #[path = "inbound_engine.rs"]
@@ -100,27 +102,8 @@ impl Engine {
         contacts::create(&db)?;
         favorites::create(&db)?;
         red_packets::init(&db)?;
-        // Member and detail versions advance when another member changes a group.
-        let versioned: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('groups') WHERE name='version')",
-            [],
-            |r| r.get(0),
-        )?;
-        if !versioned {
-            db.execute_batch("ALTER TABLE groups ADD COLUMN version INTEGER NOT NULL DEFAULT 1")?;
-        }
-        // This account's private remark and save-to-contacts setting per group.
-        let remarked: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('groups') WHERE name='remark')",
-            [],
-            |r| r.get(0),
-        )?;
-        if !remarked {
-            db.execute_batch(
-                "ALTER TABLE groups ADD COLUMN remark TEXT NOT NULL DEFAULT '';
-                ALTER TABLE groups ADD COLUMN saved INTEGER NOT NULL DEFAULT 0;",
-            )?;
-        }
+        group_pins::create(&db)?;
+        groups::upgrade(&db)?;
         // Upgrade only synthetic fixture snapshots from the earlier UI preview.
         // Existing messages, group identities and membership stay intact.
         if db
@@ -211,6 +194,13 @@ impl Engine {
                 take_metadata_fault(&db, &session.account, MetadataKind::GroupDetail)?;
                 Ok(serde_json::to_value(groups::detail(&db, &session, &room)?)?)
             }
+            Request::GroupPinChange {
+                session,
+                room,
+                change,
+            } => Ok(serde_json::to_value(group_pins::change(
+                &db, &session, &room, &change,
+            )?)?),
             Request::GroupQrCode { session, room } => {
                 check_session(&db, &session)?;
                 validate_destination(&db, &session.account, &room)?;

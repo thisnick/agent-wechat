@@ -1,5 +1,7 @@
 //! A message's text in another language, from WeChat's own translation.
 use super::*;
+#[cfg(test)]
+use crate::http_route_table::{Body, Idempotency, Route, Scope};
 
 pub(super) fn routes() -> Router<App> {
     Router::new().api_route(
@@ -7,6 +9,39 @@ pub(super) fn routes() -> Router<App> {
         post(translate).delete(clear),
     )
 }
+
+/// Interface listing rows for the routes above.
+#[cfg(test)]
+pub(crate) const ROUTES: &[Route] = &[
+    Route {
+        method: "POST",
+        path: "/v1/accounts/{a}/messages/{id}/translation",
+        id: "translateMessage",
+        tag: "messages",
+        scope: Scope::One("read"),
+        idempotency: Idempotency::No,
+        request: Body::Type("MessageTranslationRequest"),
+        query: Body::None,
+        response: Body::Type("MessageTranslation"),
+        status: 200,
+        sdk: &[("response", "MessageTranslation")],
+        summary: "Translate a text message, the reply text of a quote, or the saved transcript of a voice note with WeChat's own translation. The text is sent to WeChat, and the translation is saved with the message in place of the one it had. One that is already saved in the wanted language is returned without asking WeChat.",
+    },
+    Route {
+        method: "DELETE",
+        path: "/v1/accounts/{a}/messages/{id}/translation",
+        id: "clearMessageTranslation",
+        tag: "messages",
+        scope: Scope::One("read"),
+        idempotency: Idempotency::No,
+        request: Body::None,
+        query: Body::None,
+        response: Body::Type("MessageTranslationRemoval"),
+        status: 200,
+        sdk: &[("response", "MessageTranslationRemoval")],
+        summary: "Remove the translation saved with a message. Removing none is no error.",
+    },
+];
 
 async fn translate(
     State(app): State<App>,

@@ -47,6 +47,7 @@ mod parent_watch;
 mod port_owner;
 mod profile_cli;
 mod profile_export;
+mod recall_cli;
 mod red_packet_commands;
 mod remote;
 mod renamed_routes;
@@ -815,23 +816,8 @@ enum AuthCommand {
 }
 #[derive(Subcommand)]
 enum MessageCommand {
-    /// Recall an own message using its opaque local ID and exact remote ID.
-    Recall {
-        /// Message ID from wx messages list --json (the id field).
-        id: String,
-        /// Exact server ID of the message, from wx messages list --json (serverId).
-        #[arg(long)]
-        server_id: String,
-        /// Reuse this key when retrying so the daemon applies the request only once.
-        #[arg(long)]
-        idempotency_key: Option<String>,
-        /// Return as soon as the work is queued instead of waiting for it.
-        #[arg(long)]
-        detach: bool,
-        /// Seconds to wait for completion; the work keeps running after the wait ends.
-        #[arg(long, default_value_t = 30, conflicts_with = "detach")]
-        wait: u64,
-    },
+    /// Recall messages you sent, using their opaque local IDs and exact remote IDs.
+    Recall(recall_cli::RecallArgs),
     /// Accept or send back a transfer you received.
     #[command(subcommand)]
     Transfer(transfer_commands::TransferCommand),

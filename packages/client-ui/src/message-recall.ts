@@ -16,7 +16,7 @@ export function canRecall(message: NativeMessage): boolean {
   );
 }
 type Receipt = { key: string; serverId: string; operationId?: string };
-type Storage = { read: () => unknown; write: (receipt: Receipt) => void };
+type Storage = { read: () => unknown; write: (receipt: Receipt | null) => void };
 type State = {
   busy: boolean;
   operation: NativeOperation | null;
@@ -24,6 +24,26 @@ type State = {
   uncertain: boolean;
 };
 const ended = (operation: NativeOperation) => ["succeeded", "failed", "cancelled", "rejected", "needs_review", "expired"].includes(operation.state);
+
+/** Why a message past its recall time was refused. `reason` is the limit the daemon names. */
+function expired(reason: unknown): string {
+  if (reason === "within_2_minutes") return t("messageRecall.recallWithinTwoMinutes");
+  if (reason === "within_3_hours") return t("messageRecall.recallFileWithinThreeHours");
+  if (reason === "within_5_days") return t("messageRecall.recallStoppedUploadWithinFiveDays");
+  return t("messageRecall.messageCanTRecalled");
+}
+/** The text for a recall the daemon refused without storing it, or `null` for any other error. */
+function refusal(error: unknown): string | null {
+  if (!(error instanceof NativeApiError)) return null;
+  if (error.code === "recall_window_expired") return expired(error.reason);
+  return ["recall_target_changed", "recall_target_unavailable", "recall_identity_mismatch"].includes(error.code)
+    ? t("messageRecall.messageCanTRecalled")
+    : null;
+}
+function failure(operation: NativeOperation, result: Record<string, unknown>): string {
+  if (operation.state === "needs_review") return t("messageRecall.recallCouldnTConfirmedCheck");
+  return result.code === "recall_window_expired" ? expired(result.reason) : t("messageRecall.messageCouldnTRecalled");
+}
 
 export class MessageRecall {
   private value: State = {
@@ -96,11 +116,13 @@ export class MessageRecall {
       this.storage.write(this.receipt);
       await this.watch(operation);
     } catch (error) {
+      const refused = refusal(error);
+      if (refused) {
+        this.receipt = null;
+        this.storage.write(null);
+      }
       this.publish({
-        error:
-          error instanceof NativeApiError && ["recall_target_changed", "recall_target_unavailable", "recall_identity_mismatch"].includes(error.code)
-            ? t("messageRecall.messageCanTRecalled")
-            : readableError(error),
+        error: refused ?? readableError(error),
         uncertain: !(error instanceof NativeApiError && error.status < 500),
       });
     } finally {
@@ -138,10 +160,7 @@ export class MessageRecall {
         uncertain: operation.state === "needs_review",
       });
       if (ended(operation)) {
-        if (operation.state !== "succeeded")
-          this.publish({
-            error: operation.state === "needs_review" ? t("messageRecall.recallCouldnTConfirmedCheck") : t("messageRecall.messageCouldnTRecalled"),
-          });
+        if (operation.state !== "succeeded") this.publish({ error: failure(operation, result) });
         return;
       }
       await pause(this.interval, this.controller.signal);
