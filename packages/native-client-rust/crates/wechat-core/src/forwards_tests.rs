@@ -132,7 +132,7 @@ async fn wait_media_job_waits_for_accepted_projection_and_repair_recovers_extern
             error_code: None,
             projected_externally: true,
             media_job_id: Some(job_id.into()),
-            projection_terminal: false,
+            ..Default::default()
         }],
     };
     let initial_result = build_result(&plan, &receipts, None, None);
@@ -314,7 +314,7 @@ fn repair_message_forwards_reconciles_recovery_and_promotes_received_accepted() 
                 error_code: None,
                 projected_externally: true,
                 media_job_id: Some(job_id.into()),
-                projection_terminal: false,
+                ..Default::default()
             },
             ForwardStepReceipt {
                 state: "queued".into(),
@@ -385,7 +385,7 @@ fn repair_message_forwards_reconciles_recovery_and_promotes_received_accepted() 
             error_code: None,
             projected_externally: true,
             media_job_id: Some(job_id.into()),
-            projection_terminal: false,
+            ..Default::default()
         }],
     };
     let mut op1 = Operation {
@@ -689,7 +689,7 @@ fn hold_forward_preserves_submitting_uncertainty_and_cancel_allows_queued_later_
                 error_code: Some("submission_outcome_unknown".into()),
                 projected_externally: true,
                 media_job_id: Some(job_id.into()),
-                projection_terminal: false,
+                ..Default::default()
             }],
         };
         let mut op_m = Operation {
@@ -878,6 +878,7 @@ async fn execute_forward_distinguishes_daemon_shutdown_from_user_cancel() {
                 projected_externally: false,
                 media_job_id: None,
                 projection_terminal: true,
+                sent_at: None,
             },
             ForwardStepReceipt {
                 state: "queued".into(),

@@ -432,6 +432,7 @@ codes! {
     RECALL_TARGET_CHANGED = "recall_target_changed",
     RECALL_TARGET_THREAD_MISMATCH = "recall_target_thread_mismatch",
     RECALL_TARGET_UNAVAILABLE = "recall_target_unavailable",
+    RECALL_WINDOW_EXPIRED = "recall_window_expired",
     RED_PACKET_STATUS_UNAVAILABLE = "red_packet_status_unavailable",
     RED_PACKET_TARGET_UNAVAILABLE = "red_packet_target_unavailable",
     REMINDER_MESSAGE_UNSUPPORTED = "reminder_message_unsupported",

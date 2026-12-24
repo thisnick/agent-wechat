@@ -44,8 +44,10 @@ pub(crate) const CHANNELS_LIVE: i32 = 63;
 pub(crate) const GROUP_ANNOUNCEMENT: i32 = 87;
 /// Text with Markdown formatting (49/139).
 pub(crate) const MARKDOWN_TEXT: i32 = 139;
-/// A WeChat Pay transfer (49/2000).
-pub(crate) const TRANSFER: i32 = 2000;
+/// A money transfer (49/2000).
+pub const TRANSFER: i32 = 2000;
+/// A red packet (49/2001).
+pub const RED_PACKET: i32 = 2001;
 
 /// The application messages the official Linux client offers a reminder for. A
 /// transfer ([`TRANSFER`]) is offered one too, but only when it was received.

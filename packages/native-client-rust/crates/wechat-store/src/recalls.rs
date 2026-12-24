@@ -441,6 +441,30 @@ impl Store {
             Ok(result)
         })
     }
+    /// The data of the job that sent the sticker with this server ID, if it is
+    /// still stored. `None` when several claim it.
+    pub fn sent_sticker_job_data(
+        &self,
+        account: &str,
+        thread: &str,
+        server: &str,
+    ) -> Result<Option<serde_json::Value>> {
+        control_key(thread, server)?;
+        self.control(account, |db| {
+            let mut query = db.prepare(
+                "SELECT data_json FROM media_jobs WHERE kind='sticker_send' \
+                 AND json_extract(data_json,'$.serverMessageId')=?2 \
+                 AND json_extract(data_json,'$.threadId')=?1 LIMIT 2",
+            )?;
+            let found = query
+                .query_map(params![thread, server], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            match found.as_slice() {
+                [data] => Ok(Some(serde_json::from_str(data)?)),
+                _ => Ok(None),
+            }
+        })
+    }
     /// Append revision for a bounded in-memory evidence cache; payloads are immutable.
     pub fn recall_sync_evidence_revision(&self, account: &str) -> Result<i64> {
         self.control(account, |db| {
