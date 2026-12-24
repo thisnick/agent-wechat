@@ -556,14 +556,19 @@ async fn a_contact_sync_at_sign_in_goes_on_when_its_position_cannot_be_saved() {
     // The save fails before or after it was journaled, here or by a version
     // that didn't record the received position. The next sync or recovery then
     // saves both positions.
-    for journal in [None, Some("current"), Some("older version")] {
-        for recover in [false, true] {
-            contact_sync_with_a_failing_save(journal, recover).await;
-        }
+    for (journal, recover) in [
+        (None, false),
+        (None, true),
+        (Some(("contact", "current")), false),
+        (Some(("contact", "older version")), true),
+        (Some(("openim", "current")), true),
+        (Some(("openim", "older version")), false),
+    ] {
+        contact_sync_with_a_failing_save(journal, recover).await;
     }
 }
 
-async fn contact_sync_with_a_failing_save(journal: Option<&str>, recover: bool) {
+async fn contact_sync_with_a_failing_save(journal: Option<(&str, &str)>, recover: bool) {
     let position = |value: u64| {
         let entry = p::message(&[p::uint(1, 11), p::uint(2, value)]).unwrap();
         p::bytes(1, &entry)
@@ -591,18 +596,22 @@ async fn contact_sync_with_a_failing_save(journal: Option<&str>, recover: bool) 
     let (_, identity, store_path) = core.contact_store("one").unwrap();
     let path = store_path.with_extension("crc");
     let healthy = std::fs::read(&path).unwrap();
-    if let Some(version) = journal {
+    if let Some((stream, version)) = journal {
+        let cursor = match stream {
+            "contact" => position(9),
+            _ => b"b9".to_vec(),
+        };
         let put = |key: &str, plain: &[u8]| {
             let sealed = core.vault.seal("one", key, plain).unwrap();
             store.put_runtime("one", key, &sealed).unwrap();
             sealed
         };
-        let received = put("contact-received-cursor", &position(9));
+        let received = put(&format!("{stream}-received-cursor"), &cursor);
         let journal = contact_sync::Publication {
             username: identity.username.clone(),
             data: std::fs::read(&store_path).unwrap(),
             metadata: healthy.clone(),
-            cursor: position(9),
+            cursor,
             received: match version {
                 "current" => received,
                 _ => Vec::new(),
@@ -610,7 +619,7 @@ async fn contact_sync_with_a_failing_save(journal: Option<&str>, recover: bool) 
             rewrite: false,
         };
         let plain = serde_json::to_vec(&journal).unwrap();
-        put("contact-cursor-publication", &plain);
+        put(&format!("{stream}-cursor-publication"), &plain);
     }
     // Damage the store both positions are kept in: every save is refused.
     let mut damaged = healthy.clone();
@@ -623,7 +632,9 @@ async fn contact_sync_with_a_failing_save(journal: Option<&str>, recover: bool) 
     wecom_login().await.unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), damaged);
     let failed = crate::SyncWork::ProfileCheckpointFailed;
-    assert!(core.sync_counts()[&failed] >= 2);
+    // A waiting WeCom save holds the contact save back, so only it fails.
+    let wecom_waits = journal.is_some_and(|(stream, _)| stream == "openim");
+    assert!(core.sync_counts()[&failed] >= if wecom_waits { 1 } else { 2 });
     // Nothing is lost: once the store can be written, both newest positions
     // are saved.
     std::fs::write(&path, &healthy).unwrap();
@@ -631,6 +642,9 @@ async fn contact_sync_with_a_failing_save(journal: Option<&str>, recover: bool) 
         core.recover_projection("one").unwrap();
     } else {
         let guard = contact_sync::ContactCheckpointGuard::Push(&fence);
+        if wecom_waits {
+            core.publish_openim_checkpoint("one", guard).unwrap();
+        }
         core.publish_contact_checkpoint("one", &fence).unwrap();
         core.publish_openim_checkpoint("one", guard).unwrap();
     }
