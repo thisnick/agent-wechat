@@ -179,7 +179,7 @@ when connecting this preview to an explicitly selected native daemon.
 ## Attachments and stickers
 
 Focusing or clicking the message composer clears the selected thread’s unread count
-against its displayed read-state version. Concurrent focus and reply actions share
+(or its unread mark) against its displayed read-state version. Concurrent focus and reply actions share
 one request, and a conflict never clears a newer arrival automatically.
 
 Replies show the sender and embedded excerpt from `message.quote` above the comment.

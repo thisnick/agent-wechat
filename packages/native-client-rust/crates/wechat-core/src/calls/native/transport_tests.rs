@@ -477,6 +477,7 @@ impl Fixture {
             camera_enabled: AtomicBool::new(false),
             initial_camera_off_pending: AtomicBool::new(false),
             initial_camera_off_deadlines: Mutex::new(None),
+            duration_deadline: Mutex::new(None),
             rx_video_packets_seen: Arc::new(AtomicBool::new(false)),
             peer_camera_on: AtomicBool::new(true),
             video_watch: Mutex::default(),
@@ -920,6 +921,26 @@ impl DialFixture {
         answer_after_checkins: Option<(Arc<std::sync::atomic::AtomicUsize>, usize)>,
         ring_timeout: Duration,
     ) -> Self {
+        Self::with_relay_and_timeouts(
+            peer_status,
+            fail_auth,
+            relay_ep,
+            answer_after_checkins,
+            ring_timeout,
+            None,
+            None,
+        )
+    }
+
+    fn with_relay_and_timeouts(
+        peer_status: u64,
+        fail_auth: bool,
+        relay_ep: Option<std::net::SocketAddr>,
+        answer_after_checkins: Option<(Arc<std::sync::atomic::AtomicUsize>, usize)>,
+        ring_timeout: Duration,
+        max_duration: Option<Duration>,
+        peer_idle_timeout: Option<Duration>,
+    ) -> Self {
         let (temp, core) = synthetic_account();
         let host = Arc::new(DialHost {
             pending_roster: Mutex::new(None),
@@ -938,6 +959,12 @@ impl DialFixture {
         let inner = Arc::get_mut(&mut backend.inner).unwrap();
         inner.test_io = Some(host.clone());
         inner.config.ring_timeout = ring_timeout;
+        if let Some(limit) = max_duration {
+            inner.config.max_duration = limit;
+        }
+        if let Some(idle) = peer_idle_timeout {
+            inner.config.peer_idle_timeout = idle;
+        }
         let backend = Arc::new(backend);
         let service = Arc::new(CallService::new(backend.clone()));
         Self {
@@ -1079,97 +1106,7 @@ async fn cold_dial_app_auth_failure_ends_before_invite_without_ringing_peer() {
 
 #[tokio::test]
 async fn caller_ringing_relay_preconnect_completes_while_ringing_and_reuses_on_join() {
-    connected_dial(dial_outcome::End::Local, 0).await;
-}
-
-async fn connected_dial(end: dial_outcome::End, expected_failure: u64) {
-    let (endpoint, checkins, stop_relay, relay_handle) =
-        spawn_synthetic_relay(Duration::from_millis(20));
-    let f = DialFixture::with_relay(
-        2,
-        false,
-        Some(endpoint),
-        Some((checkins.clone(), 2)),
-        Duration::from_secs(5),
-    );
-    let mut owner = f
-        .service
-        .connect("one", "preconnect-owner", true)
-        .await
-        .unwrap();
-    let owner_id = owner.client_id.clone();
-    f.service
-        .command(
-            &owner_id,
-            CallCommand::Ready {
-                request_id: "ready".into(),
-                ready: true,
-                format: CallAudioFormat::default(),
-                video: None,
-                scope: None,
-            },
-        )
-        .await
-        .unwrap();
-    loop {
-        if let CallEvent::CommandResult { status, .. } = owner.events.recv().await.unwrap() {
-            assert_eq!(status, CallCommandStatus::Accepted);
-            break;
-        }
-    }
-    f.service
-        .command(
-            &owner_id,
-            CallCommand::Dial {
-                request_id: "dial-preconnect".into(),
-                target: CallTarget::Direct {
-                    contact_id: PEER.into(),
-                },
-                call_type: CallType::Voice,
-                camera_enabled: None,
-                muted: None,
-            },
-        )
-        .await
-        .unwrap();
-    let (call_id, revision) = tokio::time::timeout(Duration::from_secs(5), async {
-        while let Some(event) = owner.events.recv().await {
-            if let CallEvent::State { call } = event {
-                if call.state == CallState::Connected {
-                    return (call.call_id, call.revision);
-                }
-            }
-        }
-        panic!("closed before connected");
-    })
-    .await
-    .unwrap();
-    assert_eq!(*f.host.checkins_at_answer.lock().unwrap(), Some(2));
-    // Reusing the pre-connected relay must not perform a second check-in after Join.
-    assert_eq!(checkins.load(Ordering::Acquire), 2);
-    end.finish(&f, &owner_id, call_id, revision).await;
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while let Some(event) = owner.events.recv().await {
-            if let CallEvent::State { call } = event {
-                if call.state == CallState::Ended {
-                    let worker = f.backend.inner.active.lock().unwrap().clone().unwrap();
-                    assert!(matches!(
-                        worker.wait().await.unwrap(),
-                        BackendOutcome::Ended
-                    ));
-                    break;
-                }
-            }
-        }
-    })
-    .await
-    .unwrap();
-    stop_relay.store(true, Ordering::Release);
-    relay_handle.join().unwrap();
-    assert_eq!(
-        f.host.exit_failures.lock().unwrap().as_slice(),
-        [expected_failure]
-    );
+    dial_outcome::connected_dial(dial_outcome::End::Local, 0).await;
 }
 
 #[tokio::test]

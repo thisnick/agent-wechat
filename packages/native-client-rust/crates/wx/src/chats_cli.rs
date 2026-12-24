@@ -99,6 +99,11 @@ pub(crate) enum ChatCommand {
         #[arg(long)]
         expected_version: String,
     },
+    /// Mark a chat unread here and on your other devices; wx chats read removes the mark.
+    Unread {
+        /// Chat ID from wx chats list.
+        id: String,
+    },
     /// Send or clear a typing or voice-recording indicator in a 1:1 personal chat.
     Typing {
         /// Chat ID from wx chats list.
@@ -187,6 +192,15 @@ pub(crate) async fn chats(r: &Remote, command: ChatCommand) -> Result<Value> {
             )
             .await?
         }
+        ChatCommand::Unread { id } => {
+            r.request(
+                reqwest::Method::PUT,
+                &r.path(&format!("threads/{}/unread-mark", encode(&id)))?,
+                None,
+                None,
+            )
+            .await?
+        }
         ChatCommand::Typing { id, stop, mode } => {
             let body = json!({
                 "active": !stop,
@@ -215,4 +229,46 @@ async fn fold(r: &Remote, id: &str, folded: bool, options: SettingOptions) -> Re
         options,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{extract::Path, http::Method, routing::any, Json, Router};
+    use std::sync::{Arc, Mutex};
+
+    #[tokio::test]
+    async fn unread_puts_the_mark_with_no_body() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let requests = seen.clone();
+        let app = Router::new().route(
+            "/v1/accounts/{a}/threads/{thread}/unread-mark",
+            any(
+                move |method: Method,
+                      Path((account, thread)): Path<(String, String)>,
+                      body: axum::body::Bytes| async move {
+                    let mut requests = requests.lock().unwrap();
+                    requests.push((method, account, thread, body.len()));
+                    Json(json!({"markedUnread": true}))
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let remote = Remote::from_parts(
+            reqwest::Client::new(),
+            reqwest::Url::parse(&url).unwrap(),
+            "synthetic-bearer",
+            Some("one".into()),
+        );
+        let command = ChatCommand::Unread {
+            id: "1@chatroom".into(),
+        };
+        let result = chats(&remote, command).await.unwrap();
+        assert_eq!(result["markedUnread"], true);
+        let expected = (Method::PUT, "one".into(), "1@chatroom".into(), 0);
+        assert_eq!(*seen.lock().unwrap(), [expected]);
+        server.abort();
+    }
 }

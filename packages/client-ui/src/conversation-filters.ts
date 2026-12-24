@@ -1,6 +1,7 @@
 import type { NativeThread } from "@agent-wechat/shared";
 import type { ViewState } from "./browser-cache.ts";
 import { t } from "./i18n.ts";
+import { threadBadgeCount } from "./thread-preview.ts";
 
 export const conversationCategories = [
   { id: "dm", label: "DMs" },
@@ -45,7 +46,7 @@ export function conversationUnreadCounts(threads: NativeThread[]) {
   const counts = { total: 0, dm: 0, group: 0, official: 0, service: 0 };
   for (const thread of threads) {
     if (thread.folded === true) continue;
-    const unread = Math.max(0, thread.unreadCount ?? 0);
+    const unread = threadBadgeCount(thread);
     const category = conversationCategory(thread);
     counts.total += unread;
     if (category) counts[category] += unread;

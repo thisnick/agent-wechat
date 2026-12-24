@@ -935,14 +935,11 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         )
         .api_route("/v1/accounts/{a}/sends", post(send_route::send))
         .api_route("/v1/accounts/{a}/sends/{id}", get(send_status))
-        .api_route(
-            "/v1/accounts/{a}/threads/{thread}/read-state",
-            post(read_state::mark_read),
-        )
         .api_route("/v1/accounts/{a}/events", get(events))
         .api_route("/v1/accounts/{a}/events/stream", get(stream))
         .api_route("/v1/accounts/{a}/consumers/{consumer}/ack", post(ack))
         .layer(DefaultBodyLimit::max(128 * 1024))
+        .merge(read_state::routes())
         .merge(media::routes())
         .merge(media_tickets::routes())
         .merge(stickers::routes())

@@ -46,7 +46,7 @@ pub use channels::{ChannelsMedia, ChannelsPage, ChannelsPost, ChannelsTicket};
 pub use logout::LogoutReply;
 pub use revoke::{MessageRecall, MessageRecallReply};
 use serde::{Deserialize, Serialize};
-pub use status_notify::{MomentNoticesReadNotification, SessionReadNotification, SessionReadReply};
+pub use status_notify::*;
 use std::{fmt, time::Duration};
 use zeroize::Zeroize;
 

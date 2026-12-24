@@ -286,6 +286,20 @@ impl Upstream for SimulatorUpstream {
         })?;
         Ok(())
     }
+    fn notify_session_mark(
+        &self,
+        state: &mut AccountState,
+        notification: &wechat_protocol::SessionMarkNotification,
+    ) -> Result<wechat_protocol::SessionReadReply> {
+        let _: serde_json::Value = self.rpc(&Request::SessionMark {
+            session: self.session(state)?,
+            notification: notification.clone(),
+        })?;
+        Ok(wechat_protocol::SessionReadReply {
+            accepted: true,
+            service_code: 0,
+        })
+    }
     fn notify_moment_notices_read(
         &self,
         state: &mut AccountState,

@@ -10621,6 +10621,15 @@
               "null"
             ]
           },
+          "badgeCount": {
+            "default": null,
+            "description": "Number to show on the chat's unread badge, as the WeChat desktop client counts it:\n`unreadCount`, plus one when the chat is marked unread (or 1 when it was empty and has at\nmost one unread message). Null when `unreadCount` is null.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "classification": {
             "anyOf": [
               {
@@ -10668,6 +10677,14 @@
             ],
             "description": "Preview of the latest message. Omitted when local message data is unavailable, and null when\nthe chat has no messages."
           },
+          "markedUnread": {
+            "default": null,
+            "description": "True when the chat was marked unread by hand, here or on another device, and has not been\nread since. It doesn't change `unreadCount`. Null when the saved data does not say.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "muted": {
             "default": null,
             "description": "Saved notification preference: true when the chat is muted and false when it is not. Null\nmeans the profile cannot establish it.",
@@ -10708,6 +10725,8 @@
           "kind",
           "displayName",
           "unreadCount",
+          "markedUnread",
+          "badgeCount",
           "muted",
           "pinned",
           "folded",
@@ -13479,6 +13498,63 @@
           }
         },
         "type": "object"
+      },
+      "ThreadUnreadMark": {
+        "description": "Result of marking a chat unread.",
+        "properties": {
+          "markedUnread": {
+            "description": "True: the chat is marked unread in the profile.",
+            "type": "boolean"
+          },
+          "readStateVersion": {
+            "description": "The chat's new read-state version, to send when marking it read.",
+            "type": "string"
+          },
+          "remoteSync": {
+            "$ref": "#/components/schemas/ThreadUnreadSyncState",
+            "description": "Outcome of telling the account's other devices."
+          },
+          "serviceCode": {
+            "description": "WeChat's service code for the notification, or null when there was no reply.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "threadId": {
+            "description": "ID of the chat.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId",
+          "markedUnread",
+          "readStateVersion",
+          "remoteSync",
+          "serviceCode"
+        ],
+        "type": "object"
+      },
+      "ThreadUnreadSyncState": {
+        "description": "What happened to the notification that tells the account's other devices about an unread mark.",
+        "oneOf": [
+          {
+            "const": "accepted",
+            "description": "WeChat accepted the notification.",
+            "type": "string"
+          },
+          {
+            "const": "rejected",
+            "description": "WeChat rejected the notification with a nonzero service code (see `serviceCode`).",
+            "type": "string"
+          },
+          {
+            "const": "failed",
+            "description": "The notification could not be sent, its reply was lost, or the session had lapsed. The chat is still marked unread\nhere; repeating the request notifies the other devices again.",
+            "type": "string"
+          }
+        ]
       },
       "TokenRequest": {
         "additionalProperties": false,
@@ -24274,6 +24350,65 @@
         "summary": "Mark a chat as read when its read-state version still matches the one in the body.",
         "tags": [
           "threads"
+        ]
+      }
+    },
+    "/v1/accounts/{a}/threads/{thread}/unread-mark": {
+      "put": {
+        "operationId": "markThreadUnread",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Chat ID.",
+            "in": "path",
+            "name": "thread",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadUnreadMark"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read-state"
+            ]
+          }
+        ],
+        "summary": "Mark a chat unread here and on the account's other devices. Marking it read removes the mark. Takes no idempotency key: repeating it leaves the same state.",
+        "tags": [
+          "threads"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/ThreadUnreadMark"
+          }
         ]
       }
     },
