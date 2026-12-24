@@ -137,7 +137,7 @@ fn only_a_send_that_has_not_started_takes_the_new_time() {
     assert_eq!(plan.client_id, format!("{progress}_xwechat_1"));
 
     // An item of a set expires 14 days after its message time.
-    let set = wechat_protocol::media_send::MediaGroup::new(uuid::Uuid::new_v4(), 2).unwrap();
+    let set = wechat_protocol::media_send::MediaGroup::new(uuid::Uuid::new_v4(), 3).unwrap();
     let mut item = tests::file_plan();
     item.media_group = Some(set.with_media_expire_at(1));
     assert!(item.start_at(456, 1).unwrap());
