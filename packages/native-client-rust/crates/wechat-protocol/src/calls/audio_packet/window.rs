@@ -4,17 +4,21 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Maximum single-packet modular forward advance accepted immediately without
 /// consecutive-packet confirmation (matching RFC 3550 `MAX_DROPOUT`).
 pub(super) const MAX_MODULAR_FORWARD_JUMP: u16 = 3_000;
-/// Maximum forward gap recoverable through consecutive-packet resync on media
-/// families (`0x10`, `0x20`, `0x40`). Strictly below `0x8000` so backward and
-/// far-old replays cannot move the window, while covering long dropouts
-/// (> 5 min of 50 pkt/s audio or > 50 s of 300 pkt/s video).
-const MAX_MODULAR_RESYNC_JUMP: u16 = 16_384;
+/// Forward-gap threshold below which media families (`0x10`, `0x20`, `0x40`)
+/// resync after [`SHORT_RESYNC_PACKETS`] consecutive packets; larger forward
+/// gaps in `(MAX_SHORT_RESYNC_JUMP, 0x8000)` require [`LONG_RESYNC_PACKETS`]
+/// consecutive packets so high-rate video outages recover without letting short
+/// same-cycle replay bursts shift the window.
+const MAX_SHORT_RESYNC_JUMP: u16 = 16_384;
 /// Maximum forward step between consecutive candidate packets during resync
 /// (tolerating minor packet loss while recovering from a long network gap).
 const MAX_RESYNC_STEP: u16 = 8;
-/// Consecutive forward-ordered out-of-window packets required to resync `high`
-/// after a genuine dropout in `(MAX_MODULAR_FORWARD_JUMP, MAX_MODULAR_RESYNC_JUMP]`.
-const MODULAR_RESYNC_PACKETS: u8 = 3;
+/// Consecutive forward-ordered packets required for a medium gap in
+/// `(MAX_MODULAR_FORWARD_JUMP, MAX_SHORT_RESYNC_JUMP]`.
+const SHORT_RESYNC_PACKETS: u8 = 3;
+/// Consecutive forward-ordered packets required for a very large forward gap
+/// starting in `(MAX_SHORT_RESYNC_JUMP, 0x8000)`.
+const LONG_RESYNC_PACKETS: u8 = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ResyncCandidate {
@@ -28,13 +32,42 @@ struct PendingRollback {
     remaining: u32,
 }
 
-/// Per-kind modular resync state tracking both an in-progress forward-gap
-/// candidate and a short rollback guard after a tentative resync so a live
-/// peer's next fresh packet snaps the window back immediately with zero loss.
+/// Per-kind modular resync state tracking separate medium-gap and long-gap
+/// candidates (so stray far-old packets cannot abort an active medium-gap
+/// recovery) plus a short rollback guard after a tentative resync.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct ModularResync {
-    candidate: Option<ResyncCandidate>,
+    short_cand: Option<ResyncCandidate>,
+    long_cand: Option<ResyncCandidate>,
     rollback: Option<PendingRollback>,
+}
+
+impl ModularResync {
+    fn clear_candidates(&mut self) {
+        self.short_cand = None;
+        self.long_cand = None;
+    }
+
+    fn is_empty(self) -> bool {
+        self.short_cand.is_none() && self.long_cand.is_none() && self.rollback.is_none()
+    }
+}
+
+fn step_resync_candidate(slot: &mut Option<ResyncCandidate>, seq16: u16, required: u8) -> bool {
+    let next_run = match *slot {
+        Some(cand) if (1..=MAX_RESYNC_STEP).contains(&seq16.wrapping_sub(cand.last_seq)) => {
+            cand.run.saturating_add(1)
+        }
+        _ => 1,
+    };
+    if next_run < required {
+        *slot = Some(ResyncCandidate {
+            last_seq: seq16,
+            run: next_run,
+        });
+        return false;
+    }
+    true
 }
 
 /// Result of attempting to admit a packet into the per-kind receive window.
@@ -61,8 +94,9 @@ pub(super) fn family_wrap_bit(nonce_kind: u8) -> Option<u8> {
 ///
 /// Legacy `Live96` (`0x96`) streams use a 16-bit modular sliding window with a
 /// bounded single-packet forward jump ([`MAX_MODULAR_FORWARD_JUMP`]) and, for
-/// media families (`0x10`, `0x20`, `0x40`), bounded forward-only consecutive-packet
-/// resync up to [`MAX_MODULAR_RESYNC_JUMP`] with rollback to the prior high on a
+/// media families (`0x10`, `0x20`, `0x40`), two-tier forward-only consecutive
+/// packet resync ([`SHORT_RESYNC_PACKETS`] up to [`MAX_SHORT_RESYNC_JUMP`],
+/// [`LONG_RESYNC_PACKETS`] up to `0x7fff`) with rollback to the prior high on a
 /// fresh packet. Strict non-legacy receivers and `Live98` (`0x98`) streams use a
 /// monotonic 32-bit sliding window.
 #[allow(clippy::too_many_arguments)]
@@ -173,51 +207,59 @@ fn admit_modular_u16(
             }
             if forward == 0 || u32::from(backward) < window {
                 if let Some(state) = rx_resync.get_mut(&nonce_kind) {
-                    state.candidate = None;
+                    state.clear_candidates();
+                    if state.is_empty() {
+                        rx_resync.remove(&nonce_kind);
+                    }
                 }
             } else if forward <= MAX_MODULAR_FORWARD_JUMP {
                 crossed_wrap = seq16 < high16;
                 *high = u32::from(seq16);
                 if let Some(state) = rx_resync.get_mut(&nonce_kind) {
-                    state.candidate = None;
+                    state.clear_candidates();
                     if let Some(rb) = state.rollback.as_mut() {
                         rb.remaining = rb.remaining.saturating_sub(1);
                         if rb.remaining == 0 {
                             state.rollback = None;
                         }
                     }
-                    if state.candidate.is_none() && state.rollback.is_none() {
+                    if state.is_empty() {
                         rx_resync.remove(&nonce_kind);
                     }
                 }
             } else {
-                // Reject backward-half packets and jumps beyond MAX_MODULAR_RESYNC_JUMP
-                // early without disturbing any in-progress forward resync candidate.
                 // Low-rate QoS/RUDP/control families (0x30/0x50/0x70) never resync
                 // beyond MAX_MODULAR_FORWARD_JUMP (~50 minutes of packet loss).
                 let allow_resync = matches!(nonce_kind & 0xf0, 0x10 | 0x20 | 0x40);
-                if !allow_resync || forward > MAX_MODULAR_RESYNC_JUMP {
+                if !allow_resync {
                     return AdmitOutcome::Rejected;
                 }
-                let state = rx_resync.entry(nonce_kind).or_default();
-                let next_run = match state.candidate {
-                    Some(cand)
-                        if (1..=MAX_RESYNC_STEP).contains(&seq16.wrapping_sub(cand.last_seq)) =>
-                    {
-                        cand.run.saturating_add(1)
+                let resynced = if forward <= MAX_SHORT_RESYNC_JUMP {
+                    let state = rx_resync.entry(nonce_kind).or_default();
+                    step_resync_candidate(&mut state.short_cand, seq16, SHORT_RESYNC_PACKETS)
+                } else {
+                    let continues_long = rx_resync
+                        .get(&nonce_kind)
+                        .and_then(|s| s.long_cand)
+                        .is_some_and(|cand| {
+                            (1..=MAX_RESYNC_STEP).contains(&seq16.wrapping_sub(cand.last_seq))
+                        });
+                    // Reject backward-half packets (`>= 0x8000`) early without
+                    // disturbing any active resync candidate. A long run that
+                    // started in `< 0x8000` is allowed to finish across 0x8000.
+                    if !continues_long && forward >= 0x8000 {
+                        return AdmitOutcome::Rejected;
                     }
-                    _ => 1,
+                    let state = rx_resync.entry(nonce_kind).or_default();
+                    step_resync_candidate(&mut state.long_cand, seq16, LONG_RESYNC_PACKETS)
                 };
-                if next_run < MODULAR_RESYNC_PACKETS {
-                    state.candidate = Some(ResyncCandidate {
-                        last_seq: seq16,
-                        run: next_run,
-                    });
+                if !resynced {
                     return AdmitOutcome::Rejected;
                 }
                 crossed_wrap = seq16 < high16;
                 *high = u32::from(seq16);
-                state.candidate = None;
+                let state = rx_resync.entry(nonce_kind).or_default();
+                state.clear_candidates();
                 if state.rollback.is_none() {
                     state.rollback = Some(PendingRollback {
                         prev_high: high16,

@@ -671,8 +671,9 @@ fn modular_window_rejects_same_cycle_replays_and_recovers_after_long_gaps() {
     }
     assert_eq!(recv.rx_highest.get(&0x10), Some(&40_000));
 
-    // 1b. Replaying 100 (or even 100, 101, 102 — forward = 25_636 > MAX_MODULAR_RESYNC_JUMP)
-    // must be rejected and must not move `high` backwards; real seq 40_001 opens at once.
+    // 1b. Replaying 100 (or a short 3-packet burst 100..=102 — forward = 25_636 > 16_384,
+    // which requires 64 consecutive packets) must be rejected without moving `high`;
+    // real seq 40_001 opens at once.
     assert!(recv.open(epoch(), &old_100).unwrap().is_none());
     assert!(recv.open(epoch(), &old_101).unwrap().is_none());
     assert!(recv.open(epoch(), &old_102).unwrap().is_none());
@@ -792,6 +793,55 @@ fn modular_window_rejects_same_cycle_replays_and_recovers_after_long_gaps() {
 }
 
 #[test]
+fn modular_window_recovers_after_20k_video_gap_with_rollback_guard() {
+    let mut vid_peer = Live96::new([7; 32], 11, swapped(context()), epoch()).unwrap();
+    vid_peer
+        .authorize_transmit(
+            epoch(),
+            TransmitScope::LegacyRelayAudio { key_generation: 1 },
+        )
+        .unwrap();
+    vid_peer.set_allow_legacy_wrap(true);
+    let mut vid_rx = Live96::new_legacy_receive_only([7; 32], 11, context(), epoch()).unwrap();
+    let seal_video = |p: &mut Live96, seq: u16, tag: u8| -> Vec<u8> {
+        p.next_video = u32::from(seq);
+        p.seal_video(epoch(), 0, 1, true, &[0x03, tag, (seq & 0xff) as u8])
+            .unwrap()
+    };
+
+    let v_start = seal_video(&mut vid_peer, 1_000, 1);
+    assert_eq!(
+        vid_rx.open(epoch(), &v_start).unwrap().unwrap().sequence,
+        1_000
+    );
+    // Drop 20_000 video packets (1_000 -> 21_000): 63 packets rejected, 64th resyncs.
+    for i in 0..63u16 {
+        let pkt = seal_video(&mut vid_peer, 21_000 + i, 2);
+        assert!(vid_rx.open(epoch(), &pkt).unwrap().is_none());
+    }
+    assert_eq!(vid_rx.rx_highest.get(&0x21), Some(&1_000));
+    let v_64 = seal_video(&mut vid_peer, 21_063, 2);
+    assert_eq!(
+        vid_rx.open(epoch(), &v_64).unwrap().unwrap().sequence,
+        21_063
+    );
+    let v_65 = seal_video(&mut vid_peer, 21_064, 2);
+    assert_eq!(
+        vid_rx.open(epoch(), &v_65).unwrap().unwrap().sequence,
+        21_064
+    );
+    assert_eq!(vid_rx.rx_highest.get(&0x21), Some(&21_064));
+    // Even if that 64-packet burst had been a replay, a fresh packet past 1_000
+    // snaps back immediately via the rollback guard with zero real packets lost.
+    let v_live = seal_video(&mut vid_peer, 1_001, 3);
+    assert_eq!(
+        vid_rx.open(epoch(), &v_live).unwrap().unwrap().sequence,
+        1_001
+    );
+    assert_eq!(vid_rx.rx_highest.get(&0x21), Some(&1_001));
+}
+
+#[test]
 fn short_calls_keep_strict_pre_wrap_guards_until_family_wraps() {
     let make_pair = || {
         let mut local = Live96::new([7; 32], 11, context(), epoch()).unwrap();
@@ -807,8 +857,8 @@ fn short_calls_keep_strict_pre_wrap_guards_until_family_wraps() {
         (local, peer)
     };
 
-    // 1. Pre-wrap cross-direction reuse on 0x30, 0x50, and 0x70 still fails closed
-    // even when `set_allow_legacy_wrap(true)` is active.
+    // 1. Pre-wrap outbound sealing on 0x30, 0x50, and 0x70 still fails closed if
+    // local tries to seal a sequence the peer already used, even with legacy wrap on.
     for kind in [0x30u8, 0x50, 0x70] {
         let (mut local, mut peer) = make_pair();
         let seq = match kind {
@@ -829,14 +879,15 @@ fn short_calls_keep_strict_pre_wrap_guards_until_family_wraps() {
             }
             _ => unreachable!(),
         };
-        let local_pkt = local.seal(epoch(), 0, kind, &[8, 1, 2]).unwrap();
-        assert_eq!(u16::from_le_bytes([local_pkt[15], local_pkt[16]]), seq);
         let peer_pkt = peer.seal(epoch(), 0, kind, &[8, 3, 4]).unwrap();
         assert_eq!(
+            local.open(epoch(), &peer_pkt).unwrap().unwrap().sequence,
+            seq
+        );
+        assert_eq!(
             local
-                .open(epoch(), &peer_pkt)
-                .err()
-                .expect("pre-wrap cross-direction reuse must fail closed")
+                .seal(epoch(), 0, kind, &[8, 1, 2])
+                .expect_err("pre-wrap outbound reuse must fail closed")
                 .downcast_ref::<LiveMediaError>(),
             Some(&LiveMediaError::CrossDirectionNonceReuse),
             "family 0x{kind:02x}"
@@ -905,5 +956,66 @@ fn short_calls_keep_strict_pre_wrap_guards_until_family_wraps() {
         );
         assert_eq!(local.open(epoch(), &p_0).unwrap().unwrap().sequence, 0);
         assert!(local.known_audio_overlaps() >= 1);
+    }
+}
+
+#[test]
+fn inbound_peer_climb_past_low_rate_start_counts_overlap_without_closing() {
+    for kind in [0x50u8, 0x70] {
+        let mut local = Live96::new([7; 32], 11, context(), epoch()).unwrap();
+        let mut peer = Live96::new([7; 32], 11, swapped(context()), epoch()).unwrap();
+        for ch in [&mut local, &mut peer] {
+            ch.authorize_transmit(
+                epoch(),
+                TransmitScope::LegacyRelayAudio { key_generation: 1 },
+            )
+            .unwrap();
+            ch.set_allow_legacy_wrap(true);
+        }
+        let first_tx = if kind == 0x50 {
+            local.first_tx_rudp
+        } else {
+            local.first_tx_control
+        };
+        let _ = local.seal(epoch(), 0, kind, &[8, 1, 18, 2, 8, 1]).unwrap();
+        for seq in (0u32..u32::from(first_tx)).step_by(500) {
+            peer.next_rudp = seq;
+            peer.next_control = seq;
+            let p = peer.seal(epoch(), 0, kind, &[8, 2, seq as u8]).unwrap();
+            assert!(local.open(epoch(), &p).unwrap().is_some());
+        }
+        peer.next_rudp = u32::from(first_tx);
+        peer.next_control = u32::from(first_tx);
+        let climbing_hit = peer.seal(epoch(), 0, kind, &[8, 9, 9]).unwrap();
+        assert_eq!(
+            local
+                .open(epoch(), &climbing_hit)
+                .unwrap()
+                .unwrap()
+                .sequence,
+            first_tx
+        );
+        assert_eq!(local.known_audio_overlaps(), 1);
+        assert!(local.check(epoch()).is_ok());
+
+        // Without `set_allow_legacy_wrap(true)`, the same inbound overlap still closes.
+        let mut strict_legacy = Live96::new([7; 32], 11, context(), epoch()).unwrap();
+        strict_legacy
+            .authorize_transmit(
+                epoch(),
+                TransmitScope::LegacyRelayAudio { key_generation: 1 },
+            )
+            .unwrap();
+        let _ = strict_legacy
+            .seal(epoch(), 0, kind, &[8, 1, 18, 2, 8, 1])
+            .unwrap();
+        assert_eq!(
+            strict_legacy
+                .open(epoch(), &climbing_hit)
+                .err()
+                .expect("default legacy scope closes on inbound 0x50/0x70 overlap")
+                .downcast_ref::<LiveMediaError>(),
+            Some(&LiveMediaError::CrossDirectionNonceReuse)
+        );
     }
 }

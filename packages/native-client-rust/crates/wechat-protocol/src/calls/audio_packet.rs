@@ -227,14 +227,15 @@ impl Live96 {
     ///
     /// For `Live96` (`0x96`) packets, the receive window tracks the 16-bit
     /// sequence modulo 65,536 with a bounded single-packet forward jump (3,000
-    /// packets) and, for media families (`0x10`, `0x20`, `0x40`), bounded
-    /// consecutive-packet forward resync (up to 16,384 packets, with rollback
-    /// to the prior high on a fresh packet) so long calls whose peer wraps or
-    /// suffers a long dropout continue to open without letting isolated or
-    /// backward replays shift the window. As a tradeoff, ciphertexts from an
-    /// earlier wrap cycle — or a consecutive multi-packet replay burst inside
-    /// the forward resync range — are no longer distinguished from future
-    /// wrapped sequences once evicted from the active window.
+    /// packets) and, for media families (`0x10`, `0x20`, `0x40`), two-tier
+    /// consecutive-packet forward resync (3 packets up to 16,384; 64 packets
+    /// for larger forward gaps up to 32,767, with rollback to the prior high on
+    /// a fresh packet) so long calls whose peer wraps or suffers a long dropout
+    /// continue to open without letting isolated or backward replays shift the
+    /// window. As a tradeoff, ciphertexts from an earlier wrap cycle — or a
+    /// consecutive multi-packet replay burst meeting the resync threshold — are
+    /// no longer distinguished from future wrapped sequences once evicted from
+    /// the active window.
     pub fn new_legacy_receive_only(
         key: [u8; 32],
         nonce_base: u64,
@@ -279,10 +280,12 @@ impl Live96 {
     /// failing closed at `u16::MAX`.
     ///
     /// Defaults to `false`. Enabling this trades per-call nonce uniqueness past
-    /// 65,536 packets per stream family for continuity in calls longer than
-    /// ~20 minutes without an in-call rekey mechanism. It has no effect on
-    /// [`TransmitScope::VerifiedGeneration`] or
-    /// [`TransmitScope::IsolatedCompatibilityTest`], which always fail closed.
+    /// 65,536 packets per stream family (and counts rather than closing on
+    /// inbound peer packets whose counter climbs into our `0x30`/`0x50`/`0x70`
+    /// start offset, while keeping outbound send-side skips strict before a
+    /// wrap) for continuity in calls longer than ~20 minutes without an in-call
+    /// rekey mechanism. It has no effect on [`TransmitScope::VerifiedGeneration`]
+    /// or [`TransmitScope::IsolatedCompatibilityTest`], which always fail closed.
     pub fn set_allow_legacy_wrap(&mut self, enabled: bool) {
         self.allow_legacy_wrap = enabled;
     }
@@ -470,9 +473,18 @@ impl Live96 {
         }
     }
 
-    fn diagnostic_overlap(&mut self, kind: u8) -> Result<()> {
-        let allowed_family =
-            kind == 0x10 || (kind & 0xf0) == 0x20 || self.family_wrap_relaxation_active(kind);
+    fn diagnostic_overlap(&mut self, kind: u8, inbound_peer: bool) -> Result<()> {
+        // Outbound sealing keeps pre-wrap cross-direction guards strict on
+        // 0x30/0x50/0x70 until that family wraps. On inbound receive when
+        // legacy wrap is opted in, count overlaps if a peer starting at 0
+        // climbs into our low-rate start offset (>= 1024) instead of closing
+        // the call channel.
+        let allowed_family = kind == 0x10
+            || (kind & 0xf0) == 0x20
+            || self.family_wrap_relaxation_active(kind)
+            || (inbound_peer
+                && self.legacy_wrap_tx_enabled()
+                && window::family_wrap_bit(kind).is_some());
         if allowed_family
             && matches!(
                 self.tx_scope,
@@ -719,7 +731,7 @@ impl Live96 {
                     .is_some_and(|seen| seen.contains(&sequence))
         };
         if seen_overlap {
-            self.diagnostic_overlap(nonce_kind)?;
+            self.diagnostic_overlap(nonce_kind, false)?;
         }
         if wrap_live96 {
             if let Some(bit) = window::family_wrap_bit(nonce_kind) {
@@ -941,7 +953,7 @@ impl Live96 {
             }
         }
         if !peer_used_first && self.tx_has_used(nonce_kind, sequence32) {
-            self.diagnostic_overlap(nonce_kind)?;
+            self.diagnostic_overlap(nonce_kind, true)?;
         }
         if matches!(admit, window::AdmitOutcome::Rejected) {
             return Ok(false);
