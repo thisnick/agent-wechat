@@ -409,6 +409,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         400,
         "gender_cannot_be_cleared",
     ),
+    (codes::GROUP_CHANGE_REJECTED, 502, "group_change_rejected"),
+    (codes::GROUP_CHANGE_UNCERTAIN, 502, "group_change_uncertain"),
     (
         codes::GROUP_CONTACT_UNAVAILABLE,
         409,
@@ -420,6 +422,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         500,
         "operation_failed",
     ),
+    (codes::GROUP_MEMBER_NOT_FOUND, 404, "group_member_not_found"),
     (
         codes::GROUP_NOTE_SEND_PENDING,
         409,
@@ -431,6 +434,21 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         500,
         "operation_failed",
     ),
+    (codes::GROUP_PIN_ID_INVALID, 400, "group_pin_id_invalid"),
+    (
+        codes::GROUP_PIN_LIMIT_REACHED,
+        409,
+        "group_pin_limit_reached",
+    ),
+    (codes::GROUP_PIN_NOT_FOUND, 404, "group_pin_not_found"),
+    (codes::GROUP_PIN_REJECTED, 502, "group_pin_rejected"),
+    (codes::GROUP_PIN_UNCERTAIN, 502, "group_pin_uncertain"),
+    (
+        codes::GROUP_PIN_UNSUPPORTED_MESSAGE,
+        400,
+        "group_pin_unsupported_message",
+    ),
+    (codes::GROUP_PINS_UNAVAILABLE, 502, "group_pins_unavailable"),
     (codes::GROUP_PROJECTION_SUPERSEDED, 500, "operation_failed"),
     (
         codes::GROUP_QR_CODE_UNAVAILABLE,
@@ -678,6 +696,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::INVALID_TOKEN_EXPIRY, 400, "invalid_token_expiry"),
     (codes::INVALID_TOKEN_NAME, 400, "invalid_token_name"),
     (codes::INVALID_TOKEN_SCOPES, 400, "invalid_token_scopes"),
+    (
+        codes::INVALID_TRANSLATION_LANGUAGE,
+        400,
+        "invalid_translation_language",
+    ),
     (codes::INVALID_UPLOAD_FILENAME, 400, "invalid_request"),
     (codes::INVALID_VIDEO_DURATION, 400, "invalid_request"),
     (codes::INVALID_VIDEO_QUALITY, 400, "invalid_request"),

@@ -4,6 +4,50 @@
 //! the actual `SendPayload` type.
 use super::*;
 
+impl SendOptions {
+    /// Whether this sends something other than text whose content is sealed when it is queued.
+    pub(super) fn has_sealed_target(&self) -> bool {
+        self.contact_card.is_some() || self.group_note.is_some() || self.pat.is_some()
+    }
+}
+
+impl Core {
+    /// The send already queued under this key, or `None` when the key is new. The same key with
+    /// another request is refused.
+    ///
+    /// A replay uses the sealed reference even if the profile row was later removed or changed.
+    /// It must never create a second submission.
+    pub(super) fn replayed_send(
+        &self,
+        account: &str,
+        key: &str,
+        destination: &str,
+        text: &str,
+        options: &SendOptions,
+    ) -> Result<Option<SendIntent>> {
+        let Ok(prior) = self.store.send_by_key(account, key) else {
+            return Ok(None);
+        };
+        let sealed = self.store.send_payload(account, &prior.id)?;
+        let old: SendPayload =
+            serde_json::from_slice(&self.vault.open_record(account, "send-payload", &sealed)?)?;
+        if old.thread_id != destination
+            || old.text != text
+            || old.share.is_some()
+            || old.quote.as_ref().map(|q| q.request()) != options.quote.as_ref()
+            || old.mentions.as_ref().map(|m| &m.request) != options.mentions.as_ref()
+            || old.contact_card.as_ref().map(|c| &c.request)
+                != options.contact_card.as_ref().map(|c| &c.request)
+            || old.group_note.as_ref().map(|n| &n.request)
+                != options.group_note.as_ref().map(|n| &n.request)
+            || old.pat.as_ref().map(|p| &p.request) != options.pat.as_ref().map(|p| &p.request)
+        {
+            bail!(codes::IDEMPOTENCY_CONFLICT);
+        }
+        Ok(Some(prior))
+    }
+}
+
 impl SendPayload {
     /// The idempotency hash of the request that queued this send: the kind's
     /// own request for a share, contact card, Group Note or pat; otherwise the
@@ -42,6 +86,23 @@ impl SendPayload {
 }
 
 impl Core {
+    /// Claim a queued send and give it the current time. A send can wait long
+    /// after it was queued, for example until the account reconnects. The time
+    /// is saved with the claim, so the request, the row in the profile and the
+    /// time left to recall it all count from the submission.
+    pub(super) fn claim_send_now(
+        &self,
+        account: &str,
+        id: &str,
+        payload: &mut SendPayload,
+    ) -> Result<bool> {
+        payload.created_at = wechat_protocol::wire::unix_time()?;
+        let sealed = self
+            .vault
+            .seal(account, "send-payload", &serde_json::to_vec(payload)?)?;
+        self.store.claim_send_with(account, id, &sealed)
+    }
+
     /// Submit one sealed send once. `Ok(None)` for plain text, which
     /// `perform_send` submits under its own admission guard. An outer error
     /// stops before submission; an inner one leaves the outcome unknown. An

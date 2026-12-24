@@ -11,6 +11,8 @@ pub use contact_requests::{ContactRequestQuery, ContactUpdate};
 pub use wechat_protocol::{ContactPrivacySettings, MAX_CONTACT_REMARK_BYTES};
 #[path = "checkpoint.rs"]
 mod checkpoint;
+#[path = "compressed_field_repair.rs"]
+mod compressed_field_repair;
 #[path = "contact_hydration.rs"]
 mod contact_hydration;
 #[path = "contact_labels.rs"]
@@ -49,6 +51,11 @@ mod incoming_groups;
 mod logout;
 #[path = "message_reminders.rs"]
 mod message_reminders;
+#[path = "message_results.rs"]
+pub(crate) mod message_results;
+pub use message_results::{MessageResultProvider, MessageTranscript, TranscriptStatus};
+#[path = "message_translations.rs"]
+mod message_translations;
 #[path = "metadata.rs"]
 pub(crate) mod metadata;
 #[path = "openim_contacts.rs"]
@@ -59,11 +66,15 @@ mod openim_projection;
 pub(crate) mod openim_sync;
 #[path = "outgoing_recall.rs"]
 mod outgoing_recall;
+pub use message_translations::*;
+pub use outgoing_recall::{ExpiredRecall, RecallTarget, RecallsExpired};
 #[path = "transfer_actions.rs"]
 mod transfer_actions;
 pub use message_reminders::{
     MessageReminder, MessageReminderList, MessageReminderRemoval, MessageReminderRequest,
 };
+#[path = "voice_transcripts.rs"]
+mod voice_transcripts;
 pub use wechat_protocol::GroupMutation;
 #[path = "sync_projection.rs"]
 pub(crate) mod sync_projection;
@@ -210,10 +221,14 @@ pub struct CoreShared {
     /// each account of this Core (`test_profile_template.rs`).
     #[cfg(test)]
     pub(crate) template_proofs: Mutex<BTreeMap<String, String>>,
+    #[cfg(test)]
+    pub(crate) media_projection_hooks: crate::media::ProjectionTestHooks,
     pub(crate) profile_format_key: Mutex<Option<zeroize::Zeroizing<Vec<u8>>>>,
     pub(crate) bootstrap_leases: Mutex<std::collections::BTreeSet<String>>,
     /// Queued contact label list fetches, per account (`contact_labels.rs`).
     pub(crate) contact_label_refreshes: Mutex<BTreeMap<String, contact_labels::LabelRefresh>>,
+    /// Accounts whose older messages were looked at (`compressed_field_repair.rs`).
+    compressed_field_repairs: Mutex<BTreeMap<String, compressed_field_repair::RepairState>>,
     /// Accounts whose one-time contact profile lookup may have work
     /// (`contact_profile_backfill.rs`).
     pub(crate) contact_profile_backfills: Mutex<std::collections::BTreeSet<String>>,
@@ -224,6 +239,7 @@ pub struct CoreShared {
     pub(crate) loop_counts: Arc<crate::loop_counts::LoopCounts>,
     text_send_gates: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
     operation_gates: Mutex<OperationGates>,
+    silent_notes: Mutex<voice_transcripts::SilentNotes>,
     pub(crate) media_gates: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
     media_downloads: Mutex<BTreeMap<String, Arc<tokio::sync::Semaphore>>>,
     media_download_limit: Arc<tokio::sync::Semaphore>,
@@ -515,9 +531,12 @@ impl Core {
                 projection_command_attempts: std::sync::atomic::AtomicUsize::new(0),
                 #[cfg(test)]
                 template_proofs: Mutex::new(BTreeMap::new()),
+                #[cfg(test)]
+                media_projection_hooks: crate::media::ProjectionTestHooks::default(),
                 profile_format_key: Mutex::new(Some(crate::format::global_mmkv_format_key())),
                 bootstrap_leases: Mutex::new(bootstrap_leases),
                 contact_label_refreshes: Mutex::new(BTreeMap::new()),
+                compressed_field_repairs: Mutex::default(),
                 contact_profile_backfills: Mutex::new(std::collections::BTreeSet::new()),
                 startup_profiles_recovered: AtomicBool::new(false),
                 media_storage_maintained: AtomicBool::new(false),
@@ -528,6 +547,7 @@ impl Core {
                 media_gates: Mutex::new(BTreeMap::new()),
                 text_send_gates: Mutex::new(BTreeMap::new()),
                 operation_gates: Mutex::new(BTreeMap::new()),
+                silent_notes: Mutex::default(),
                 media_downloads: Mutex::new(BTreeMap::new()),
                 media_download_limit: Arc::new(tokio::sync::Semaphore::new(4)),
                 sticker_preparation_limit: Arc::new(tokio::sync::Semaphore::new(2)),
@@ -1771,6 +1791,20 @@ impl Core {
         text: &str,
         options: SendOptions,
     ) -> Result<SendIntent> {
+        let sealed_target = options.has_sealed_target();
+        let sealed_reference =
+            options.quote.is_some() || options.mentions.is_some() || sealed_target;
+        let gate = self.gate(account)?;
+        let _guard = if sealed_reference {
+            Some(gate.lock().await)
+        } else {
+            None
+        };
+        if sealed_reference {
+            if let Some(prior) = self.replayed_send(account, key, destination, text, &options)? {
+                return Ok(prior);
+            }
+        }
         let SendOptions {
             share,
             quote,
@@ -1779,40 +1813,6 @@ impl Core {
             group_note,
             pat,
         } = options;
-        let sealed_target = contact_card.is_some() || group_note.is_some() || pat.is_some();
-        let sealed_reference = quote.is_some() || mentions.is_some() || sealed_target;
-        let gate = self.gate(account)?;
-        let _guard = if sealed_reference {
-            Some(gate.lock().await)
-        } else {
-            None
-        };
-        // A replay uses the sealed reference even if the profile row was later
-        // removed or changed. It must never create a second submission.
-        if sealed_reference {
-            if let Ok(prior) = self.store.send_by_key(account, key) {
-                let sealed = self.store.send_payload(account, &prior.id)?;
-                let old: SendPayload = serde_json::from_slice(&self.vault.open_record(
-                    account,
-                    "send-payload",
-                    &sealed,
-                )?)?;
-                if old.thread_id != destination
-                    || old.text != text
-                    || old.share.is_some()
-                    || old.quote.as_ref().map(|q| q.request()) != quote.as_ref()
-                    || old.mentions.as_ref().map(|m| &m.request) != mentions.as_ref()
-                    || old.contact_card.as_ref().map(|c| &c.request)
-                        != contact_card.as_ref().map(|c| &c.request)
-                    || old.group_note.as_ref().map(|n| &n.request)
-                        != group_note.as_ref().map(|n| &n.request)
-                    || old.pat.as_ref().map(|p| &p.request) != pat.as_ref().map(|p| &p.request)
-                {
-                    bail!(codes::IDEMPOTENCY_CONFLICT);
-                }
-                return Ok(prior);
-            }
-        }
         let state = self.account_state(account)?;
         if self.media_job_by_key(account, key).is_ok() {
             bail!(codes::IDEMPOTENCY_CONFLICT);
@@ -1925,7 +1925,7 @@ impl Core {
             let plain = core
                 .vault
                 .open_record(&account, "send-payload", &encrypted)?;
-            let payload: SendPayload = serde_json::from_slice(&plain)?;
+            let mut payload: SendPayload = serde_json::from_slice(&plain)?;
             let mut state = core.account_state(&account)?;
             let native = core.account_upstream(&account)?;
             if let Some(mentions) = &payload.mentions {
@@ -1993,7 +1993,7 @@ impl Core {
             } else {
                 None
             };
-            if !core.store.claim_send(&account, &id)? {
+            if !core.claim_send_now(&account, &id, &mut payload)? {
                 return Ok(());
             }
             // Set by the pre-submission guard, which may run on another thread.
@@ -2671,7 +2671,7 @@ impl Core {
                 let backfill_delay = core.backfill_contact_profiles(&owned).unwrap_or(None);
                 // A failed label refresh is kept with its reason and retried
                 // later; it never stops the tick.
-                let _ = core.refresh_due_contact_labels(&owned, Some(&mut permit));
+                core.refresh_labels_in_session(&owned, &mut permit, &fence)?;
                 if core.store.pending_sync_count(&owned)? == 0 {
                     core.save_profile_checkpoint(&owned);
                 }

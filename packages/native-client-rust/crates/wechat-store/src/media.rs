@@ -11,6 +11,10 @@ use std::collections::BTreeSet;
 use ts_rs::TS;
 #[path = "media_batch.rs"]
 mod batch;
+#[path = "media_projection.rs"]
+mod projection;
+pub(crate) use projection::cancel_queued_media_for_logout;
+pub use projection::{JobKind, MediaJobProjection};
 
 /// A file uploaded to the daemon, ready to be sent.
 #[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -238,20 +242,6 @@ pub(crate) fn job_event(tx: &Connection, account: &str, row: &MediaJobRecord) ->
         media_event(tx, &SendUpdatedEvent::Media(event))?;
     }
     Ok(())
-}
-pub(crate) fn cancel_queued_media_for_logout(tx: &Connection, account: &str) -> Result<usize> {
-    let ids = {
-        let mut q = tx.prepare("SELECT id FROM media_jobs WHERE state='queued'")?;
-        let rows = q.query_map([], |r| r.get::<_, String>(0))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    let now = chrono::Utc::now().to_rfc3339();
-    tx.execute("UPDATE media_jobs SET state='cancelled',error_code='logout_before_submission',retryable=0,cancel_requested=1,updated_at=?1 WHERE state='queued'",[&now])?;
-    for id in &ids {
-        job_event(tx, account, &read_job(tx, id)?)?;
-    }
-    batch::clear_retryable_batches_for_logout(tx, account, &now)?;
-    Ok(ids.len())
 }
 impl Store {
     pub(crate) fn media_directory(&self, account: &str) -> Result<PathBuf> {
@@ -644,45 +634,6 @@ impl Store {
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
     }
-    pub fn claim_media_job(&self, account: &str, id: &str) -> Result<bool> {
-        self.control(account,|db|{
-            let tx=db.transaction()?;
-            let changed=tx.execute("UPDATE media_jobs SET state='running',phase=CASE WHEN phase='queued' THEN 'preparing' ELSE phase END,attempts=attempts+1,updated_at=?2 WHERE id=?1 AND state='queued' AND cancel_requested=0",params![id,chrono::Utc::now().to_rfc3339()])?==1;
-            if changed { job_event(&tx,account,&read_job(&tx,id)?)?; }
-            tx.commit()?;Ok(changed)
-        })
-    }
-    pub fn save_media_job(&self, account: &str, row: &MediaJobRecord) -> Result<MediaJobRecord> {
-        self.control(account,|db|{
-            let tx=db.transaction()?;let old=read_job(&tx,&row.id)?;
-            tx.execute("UPDATE media_jobs SET state=?2,phase=?3,retryable=?4,error_code=?5,data_json=?6,payload=?7,cancel_requested=MAX(cancel_requested,?8),updated_at=?9 WHERE id=?1",params![row.id,row.state,row.phase,row.retryable,row.error_code,serde_json::to_string(&row.data)?,row.payload,row.cancel_requested,chrono::Utc::now().to_rfc3339()])?;
-            let saved=read_job(&tx,&row.id)?;
-            if job_changed(&old,&saved) {job_event(&tx,account,&saved)?;}
-            tx.commit()?;Ok(saved)
-        })
-    }
-    pub fn cancel_media_job(&self, account: &str, id: &str) -> Result<MediaJobRecord> {
-        self.control(account,|db|{
-            let tx=db.transaction()?;let old=read_job(&tx,id)?;
-            if old.kind=="send_batch" {let row=batch::cancel_media_batch(&tx,account,&old)?;tx.commit()?;return Ok(row);}
-            if !matches!(old.state.as_str(),"available"|"accepted"|"partial"|"expired"|"unsupported"|"needs_review") {
-                tx.execute("UPDATE media_jobs SET cancel_requested=1,state=CASE WHEN state='queued' THEN 'cancelled' ELSE state END,retryable=CASE WHEN kind IN ('download','sticker_prepare') THEN 1 ELSE retryable END,updated_at=?2 WHERE id=?1",params![id,chrono::Utc::now().to_rfc3339()])?;
-            }
-            let row=read_job(&tx,id)?;if job_changed(&old,&row){job_event(&tx,account,&row)?;}
-            tx.commit()?;Ok(row)
-        })
-    }
-    pub fn retry_media_job(&self, account: &str, id: &str) -> Result<MediaJobRecord> {
-        self.control(account,|db|{
-            let tx=db.transaction()?;let row=read_job(&tx,id)?;
-            if !row.retryable || !matches!(row.state.as_str(),"failed"|"cancelled") || row.attempts>=3 || matches!(row.phase.as_str(),"reserving"|"uploading"|"submitting"|"rejected") {bail!(codes::MEDIA_JOB_NOT_RETRYABLE);}
-            let queued:u32=tx.query_row("SELECT count(*) FROM media_jobs WHERE state IN ('queued','running')",[],|r|r.get(0))?;
-            if queued>=100 {return Err(crate::MediaQueueFullError.into());}
-            tx.execute("UPDATE media_jobs SET state='queued',cancel_requested=0,error_code=NULL,retryable=0,updated_at=?2 WHERE id=?1",params![id,chrono::Utc::now().to_rfc3339()])?;
-            let row=read_job(&tx,id)?;job_event(&tx,account,&row)?;
-            tx.commit()?;Ok(row)
-        })
-    }
     /// Queue only a core-validated, completed upload before its first business
     /// submission. The exact old row and authorization must still be current.
     pub fn retry_media_job_completed_upload(
@@ -716,36 +667,19 @@ impl Store {
                 || value("validated-generation")?.as_deref()!=Some(retry.ownership_generation.as_bytes()) {bail!(codes::AUTHORIZATION_GENERATION_CHANGED);}
             let queued:u32=tx.query_row("SELECT count(*) FROM media_jobs WHERE state IN ('queued','running')",[],|r|r.get(0))?;
             if queued>=100 {return Err(crate::MediaQueueFullError.into());}
-            let mut data=old.data.clone();
-            data["result"]["completedUploadReuse"]=json!({"requestedAt":chrono::Utc::now().to_rfc3339(),"previousReason":old.error_code});
-            tx.execute("UPDATE media_jobs SET state='queued',cancel_requested=0,error_code=NULL,retryable=0,data_json=?2,payload=?3,updated_at=?4 WHERE id=?1",params![old.id,serde_json::to_string(&data)?,retry.payload,chrono::Utc::now().to_rfc3339()])?;
+            let mut data = old.data.clone();
+            projection::clear_profile_projection(&mut data);
+            let now = projection::monotonic_now(&old.updated_at);
+            data["result"]["completedUploadReuse"] =
+                json!({"requestedAt": now, "previousReason": old.error_code});
+            tx.execute(
+                "UPDATE media_jobs SET state='queued',cancel_requested=0,error_code=NULL,retryable=0,data_json=?2,payload=?3,updated_at=?4 WHERE id=?1",
+                params![old.id, serde_json::to_string(&data)?, retry.payload, now],
+            )?;
             let row=read_job(&tx,&old.id)?;
             job_event(&tx,account,&row)?;
             tx.commit()?;
             Ok(row)
-        })
-    }
-    pub fn recover_media_jobs(&self, account: &str) -> Result<usize> {
-        self.control(account,|db|{
-            let tx=db.transaction()?;
-            let ids={let mut q=tx.prepare("SELECT id FROM media_jobs WHERE state='running'")?;let rows=q.query_map([],|r|r.get::<_,String>(0))?;rows.collect::<rusqlite::Result<Vec<_>>>()?};
-            // With no running job, the transaction only reads (#988).
-            let now=chrono::Utc::now().to_rfc3339();let running=!ids.is_empty();
-            if running {tx.execute("UPDATE media_jobs SET state='needs_review',error_code=CASE WHEN phase='reserving' THEN 'restart_during_reservation' ELSE 'restart_after_submission' END,retryable=0,updated_at=?1 WHERE state='running' AND kind IN ('send','sticker_saved','sticker_pack','sticker_acquire','sticker_send') AND phase IN ('reserving','uploading','submitting')",[&now])?;}
-            // A batch only waits on its items' own jobs, so it always resumes.
-            if running {
-                tx.execute(
-                    "UPDATE media_jobs SET \
-                     state=CASE WHEN cancel_requested=1 THEN 'cancelled' \
-                     WHEN attempts<3 OR kind='send_batch' THEN 'queued' ELSE 'failed' END,\
-                     retryable=CASE WHEN attempts<3 OR kind='send_batch' THEN 1 ELSE 0 END,\
-                     error_code='worker_interrupted',updated_at=?1 WHERE state='running'",
-                    [&now],
-                )?;
-                batch::cancel_recovered_batch_children(&tx, account, &ids, &now)?;
-            }
-            for id in &ids {job_event(&tx,account,&read_job(&tx,id)?)?;}
-            tx.commit()?;Ok(ids.len())
         })
     }
     pub fn put_media_asset(

@@ -21,6 +21,8 @@ use zeroize::Zeroizing;
 mod parameters;
 pub use parameters::{independent_video_parameters, independent_voice_parameters};
 
+mod av;
+use av::av;
 mod conference;
 pub use conference::{
     ConferenceCreateTarget, ConferenceMember, ConferenceSession, ConferenceTarget,
@@ -170,6 +172,7 @@ struct ActiveRoom {
     channel: Vec<u8>,
     av_sequence: u32,
     av: AvSnapshot,
+    pending_unbound_av: Option<av::PendingUnboundAv>,
     video_mode: bool,
     media_taken: bool,
 }
@@ -630,6 +633,7 @@ impl NativePersonalSession {
             channel,
             av_sequence,
             av,
+            pending_unbound_av: None,
             video_mode: self.video_mode,
             media_taken: false,
         };
@@ -784,6 +788,7 @@ impl NativePersonalSession {
                                 );
                                 next.original_members.insert(name.clone(), member.clone());
                                 next.unbound_peer_openid = None;
+                                av::promote_pending_unbound_av(&mut next, member.member)?;
                             }
                         }
                         if members
@@ -832,25 +837,14 @@ impl NativePersonalSession {
                         next.channel = channel;
                     }
                     12 => {
-                        let (sequence, av) = av(
+                        av::apply_live_sync_av(
+                            &mut next,
                             bytes,
-                            next.identity.own_member as u16,
-                            next.original_members
-                                .get(&next.peer)
-                                .context("Call AV arrived before caller member binding")?
-                                .member,
+                            &self.own_username,
+                            origin,
+                            local_status,
+                            terminal.is_some(),
                         )?;
-                        if sequence <= next.av_sequence {
-                            continue;
-                        }
-                        ensure!(
-                            !next.media_taken
-                                || terminal.is_some()
-                                || av_update_allowed(&next, &av, &self.own_username),
-                            "Post-start call AV reconfiguration unsupported"
-                        );
-                        next.av_sequence = sequence;
-                        next.av = av;
                     }
                     17 if matches!(origin, termination::Origin::Callee) => {
                         ensure!(
@@ -1463,57 +1457,6 @@ fn cap(raw: &[u8]) -> Result<(u32, Vec<u8>, Vec<u8>)> {
     );
     profile_shape(&engine, &channel)?;
     Ok((sequence, engine, channel))
-}
-fn av(raw: &[u8], own: u16, peer: u16) -> Result<(u32, AvSnapshot)> {
-    let values = fields(raw)?;
-    only(&values, &[1, 2, 3, 4])?;
-    for field in values.iter().filter(|f| matches!(f.number, 1 | 2)) {
-        match &field.value {
-            Value::Varint(v) => {
-                u32::try_from(*v)?;
-            }
-            Value::Bytes(packed) => {
-                ensure!(packed.len() <= 256, "AV member list too large");
-            }
-            _ => bail!("Invalid AV member list wire type"),
-        }
-    }
-    let sequence = u32::try_from(number(&values, 3, Some(0))?)?;
-    let mut members = BTreeMap::new();
-    for raw in repeated(&values, 4, 2)? {
-        let values = fields(raw)?;
-        only(&values, &[1, 2, 3, 4, 5])?;
-        // Proto3 omits zero-valued scalar fields (`member_id == 0` or `status == 0`
-        // when both microphone and camera are off).
-        let member = u16::try_from(number(&values, 1, Some(0))?)?;
-        ensure!(
-            [own, peer].contains(&member) && !members.contains_key(&member),
-            "Unexpected AV member"
-        );
-        // Newer direct-call answers can carry an opaque length-delimited field 4
-        // instead of the scalar value accepted on older paths.
-        match p::optional(&values, 4)? {
-            None | Some(Value::Bytes(_)) => {}
-            Some(Value::Varint(value)) => {
-                u32::try_from(*value)?;
-            }
-            Some(_) => bail!("Invalid AV member field 4 wire type"),
-        }
-        u32::try_from(number(&values, 5, Some(0))?)?;
-        members.insert(
-            member,
-            (
-                u32::try_from(number(&values, 2, Some(0))?)?,
-                p::optional_data(&values, 3)?
-                    .map(|info| {
-                        ensure!(info.len() <= 1024, "Microphone metadata too large");
-                        Ok(info.to_vec())
-                    })
-                    .transpose()?,
-            ),
-        );
-    }
-    Ok((sequence, members))
 }
 fn profile_shape(engine: &[u8], channel: &[u8]) -> Result<[u64; 6]> {
     let ef = fields(engine)?;

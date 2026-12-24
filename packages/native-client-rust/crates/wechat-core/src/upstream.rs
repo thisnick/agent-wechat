@@ -124,6 +124,15 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
+    /// Pin or unpin one group message (CGI 11965), as the raw service reply.
+    fn group_pin_change_raw(
+        &self,
+        _state: &mut AccountState,
+        _room: &str,
+        _change: &wechat_protocol::GroupPinChange,
+    ) -> Result<Vec<u8>> {
+        bail!(unavailable(self.kind()))
+    }
     fn group_qr_code_raw(&self, _state: &mut AccountState, _room: &str) -> Result<Vec<u8>> {
         bail!(
             "{}",
@@ -457,6 +466,15 @@ pub trait Upstream: Send + Sync {
     ) -> Result<wechat_protocol::favorites::FavoriteChangeReply> {
         bail!(unavailable(self.kind()))
     }
+    /// Star a Favorites item, or take its star away (CGI 14387). Sent once.
+    fn favorites_star(
+        &self,
+        _state: &mut AccountState,
+        _id: u32,
+        _starred: bool,
+    ) -> Result<wechat_protocol::favorites::FavoriteChangeReply> {
+        bail!(unavailable(self.kind()))
+    }
     /// Add a Favorites item (CGI 401). Sent once; a lost reply is an unknown
     /// outcome, and a repeat carries the same client ID.
     fn favorites_add(
@@ -686,6 +704,49 @@ pub trait Upstream: Send + Sync {
         &self,
         _state: &mut AccountState,
     ) -> Result<Vec<wechat_protocol::message_reminders::PendingMessageReminder>> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Translate texts to another language (CGI 631).
+    fn translate_texts(
+        &self,
+        _state: &mut AccountState,
+        _items: &[wechat_protocol::msg_translate::TranslateTextInput],
+        _target_lang: &str,
+    ) -> Result<wechat_protocol::msg_translate::TranslateReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Detect the language of a text (CGI 15957).
+    fn detect_text_language(
+        &self,
+        _state: &mut AccountState,
+        _text: &str,
+    ) -> Result<wechat_protocol::msg_translate::TextLangDetectReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Ask whether WeChat has a voice note's text or wants its audio (CGI 546).
+    fn check_voice_trans(
+        &self,
+        _state: &mut AccountState,
+        _input: &wechat_protocol::voice_trans::VoiceTransInput,
+    ) -> Result<wechat_protocol::voice_trans::CheckVoiceReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Upload part of a voice note for transcription (CGI 547).
+    fn upload_voice_for_trans(
+        &self,
+        _state: &mut AccountState,
+        _input: &wechat_protocol::voice_trans::VoiceTransInput,
+        _start: u32,
+        _len: u32,
+    ) -> Result<wechat_protocol::voice_trans::UploadVoiceTransReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Read the text recognised so far for a voice note (CGI 548).
+    fn get_voice_trans_result(
+        &self,
+        _state: &mut AccountState,
+        _voice_id: &str,
+    ) -> Result<wechat_protocol::voice_trans::VoiceTransResult> {
         bail!(unavailable(self.kind()))
     }
     /// Query a red packet's receipt totals and claim records (`qrydetailwxhb`, CGI 1585).

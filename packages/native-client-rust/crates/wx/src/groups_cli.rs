@@ -2,6 +2,13 @@
 //! changes.
 use super::*;
 
+#[path = "group_administration_cli.rs"]
+mod administration;
+pub(crate) use administration::{admins, join_approval, GroupAdminCommand, JoinApproval};
+#[path = "group_pins_cli.rs"]
+mod pins;
+pub(crate) use pins::{pins, GroupPinCommand};
+
 #[derive(Subcommand)]
 pub(crate) enum GroupCommand {
     /// List saved entries with optional pagination.
@@ -73,6 +80,24 @@ pub(crate) enum GroupCommand {
         /// Save the image (usually PNG) to this new file.
         #[arg(long)]
         output: PathBuf,
+    },
+    /// Add or remove a group's administrators. WeChat normally lets only the owner do this.
+    Admins {
+        #[command(subcommand)]
+        command: GroupAdminCommand,
+    },
+    /// Set whether new members of a group need approval. wx groups get shows it as joinApproval.
+    JoinApproval {
+        /// Group ID from wx groups list.
+        id: String,
+        /// On to require approval, off to let new members join directly.
+        #[arg(value_enum)]
+        approval: JoinApproval,
+    },
+    /// List, add or remove the messages pinned at the top of a group for every member.
+    Pins {
+        #[command(subcommand)]
+        command: GroupPinCommand,
     },
     /// List a group under Contacts → Groups in WeChat. Membership is unchanged.
     SaveToContacts {

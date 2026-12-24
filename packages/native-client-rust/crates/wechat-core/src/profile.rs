@@ -662,6 +662,7 @@ pub(crate) fn normalized_message(
 ) -> Result<Value> {
     let thread = msg.peer.clone();
     let media_group = msg.media_group();
+    let results = crate::runtime::message_results::saved_results(&msg)?;
     let system = matches!(msg.message_type, 10000 | 10002);
     let mut text = if msg.message_type == 1 {
         msg.content.text.clone()
@@ -670,6 +671,7 @@ pub(crate) fn normalized_message(
             plain_system_notice(text)
                 .map(str::to_owned)
                 .or_else(|| crate::payments::stored_notice(text))
+                .or_else(|| crate::group_pin_notices::stored_notice(text, own))
         })
     } else {
         None
@@ -736,6 +738,9 @@ pub(crate) fn normalized_message(
             .map(|out| if out { "outgoing" } else { "incoming" })
     };
     let mut value = json!({"id":message_id(&msg.id)?,"accountId":account,"threadId":thread,"peerId":thread,"serverId":msg.server_message_id,"senderId":sender,"direction":direction,"type":msg.message_type,"appMessageType":app_type,"quote":quote,"link":link,"body":text,"createdAt":created,"mentions":mentions(msg.source.text.as_deref(),own),"media":[],"version":generation,"projection":"official-profile"});
+    if let Some(fields) = value.as_object_mut() {
+        fields.extend(results);
+    }
     if let Some(location) = location {
         value["location"] = serde_json::to_value(location)?;
     }

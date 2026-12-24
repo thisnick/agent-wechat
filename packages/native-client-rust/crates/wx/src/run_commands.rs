@@ -448,16 +448,7 @@ async fn messages(
     count_send: &mut bool,
 ) -> Result<Option<Value>> {
     Ok(Some(match command {
-        MessageCommand::Recall {
-            id,
-            server_id,
-            idempotency_key,
-            detach,
-            wait,
-        } => {
-            client_actions::recall(r, settings, id, server_id, idempotency_key, detach, wait)
-                .await?
-        }
+        MessageCommand::Recall(args) => recall_cli::run(r, settings, args).await?,
         MessageCommand::Transfer(command) => transfer_commands::run(r, command).await?,
         MessageCommand::RedPacket(command) => red_packet_commands::run(r, command).await?,
         MessageCommand::Watch { after, cursor_file } => {
@@ -512,6 +503,14 @@ async fn messages(
         }
         MessageCommand::Article(args) => {
             article_cli::run(r, &args.id, output).await?;
+            return Ok(None);
+        }
+        MessageCommand::Translate(args) => {
+            translate_cli::run(r, args, output).await?;
+            return Ok(None);
+        }
+        MessageCommand::Transcribe(args) => {
+            transcribe_cli::run(r, args, output).await?;
             return Ok(None);
         }
         MessageCommand::Reminders(command) => reminders_cli::run(r, command).await?,

@@ -20,11 +20,16 @@ pub(crate) fn all_routes() -> impl Iterator<Item = &'static Route> {
     ROUTES
         .iter()
         .chain(groups::ROUTES)
+        .chain(crate::groups::administration::ROUTES)
+        .chain(crate::groups::pins::ROUTES)
         .chain(moments::ROUTES)
         .chain(crate::contact_labels::ROUTES)
         .chain(crate::contact_remark_image::ROUTES)
         .chain(crate::own_profile::ROUTES)
         .chain(crate::mini_programs::ROUTES)
+        .chain(crate::message_reminders::ROUTES)
+        .chain(crate::message_translations::ROUTES)
+        .chain(crate::voice_transcripts::ROUTES)
 }
 pub(crate) const ROUTES: &[Route] = &[
     Route {method:"POST",path:"/v1/accounts/{a}/search/contacts",id:"searchContacts",tag:"contacts",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::Type("NativeContactSearchRequest"),query:Body::None,response:Body::Type("NativeContactSearch"),status:200,sdk:&[("response","NativeContactSearch")],summary:"Discover a person on WeChat and return an opaque send reference."},
@@ -84,7 +89,7 @@ pub(crate) const ROUTES: &[Route] = &[
         sdk: &[],
         summary: "Read or stream a Channels favorite's cover image or video with Range and If-None-Match support. Accepts an Authorization: Bearer header or a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets.",
     },
-    Route {method:"PATCH",path:"/v1/accounts/{a}/favorites/{id}",id:"updateFavoriteTags",tag:"favorites",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::Type("FavoriteTagsUpdate"),query:Body::None,response:Body::Type("FavoriteTagsChange"),status:200,sdk:&[("response","FavoriteTagsChange")],summary:"Add tags to a favorite and remove tags from it on WeChat, in one request. Names no tag has create tags."},
+    Route {method:"PATCH",path:"/v1/accounts/{a}/favorites/{id}",id:"updateFavoriteTags",tag:"favorites",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::Type("FavoriteTagsUpdate"),query:Body::None,response:Body::Type("FavoriteTagsChange"),status:200,sdk:&[("response","FavoriteTagsChange")],summary:"Add tags to a favorite and remove tags from it on WeChat, in one request, or star it. Names no tag has create tags."},
     Route {
         method: "PUT",
         path: "/v1/accounts/{a}/favorites/{id}/note",
@@ -1155,6 +1160,23 @@ pub(crate) const ROUTES: &[Route] = &[
         summary: "Recall a message you sent, identified by its exact server ID. Poll the returned operation.",
     },
     Route {
+        method: "POST",
+        path: "/v1/accounts/{a}/messages/recall",
+        id: "recallMessages",
+        tag: "messages",
+        scope: Scope::One("send"),
+        idempotency: Idempotency::Required,
+        request: Body::Type("NativeRecallBatchRequest"),
+        query: Body::None,
+        response: Body::Type("NativeRecallBatch"),
+        status: 202,
+        sdk: &[
+            ("request", "NativeRecallBatchRequest"),
+            ("response", "NativeRecallBatch"),
+        ],
+        summary: "Recall up to 100 messages you sent in one chat. Returns one operation per message; poll each.",
+    },
+    Route {
         method: "GET",
         path: "/v1/accounts/{a}/transfers",
         id: "pendingTransfers",
@@ -1195,48 +1217,6 @@ pub(crate) const ROUTES: &[Route] = &[
         status: 200,
         sdk: &[("response", "TransferActionResult")],
         summary: "Send back the transfer in a message you received. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.",
-    },
-    Route {
-        method: "GET",
-        path: "/v1/accounts/{a}/message-reminders",
-        id: "messageReminders",
-        tag: "messages",
-        scope: Scope::One("read"),
-        idempotency: Idempotency::No,
-        request: Body::None,
-        query: Body::None,
-        response: Body::Type("MessageReminderList"),
-        status: 200,
-        sdk: &[("response", "MessageReminderList")],
-        summary: "Ask WeChat for the message reminders that haven't fired yet, set from any device, soonest first. Nothing is stored.",
-    },
-    Route {
-        method: "POST",
-        path: "/v1/accounts/{a}/message-reminders",
-        id: "addMessageReminder",
-        tag: "messages",
-        scope: Scope::One("admin"),
-        idempotency: Idempotency::No,
-        request: Body::Type("MessageReminderRequest"),
-        query: Body::None,
-        response: Body::Type("MessageReminder"),
-        status: 200,
-        sdk: &[("request", "MessageReminderRequest"), ("response", "MessageReminder")],
-        summary: "Set a reminder for a saved message, more than five minutes ahead. Only this account sees it. Each request sets another reminder, so after an unclear error, list the reminders before trying again.",
-    },
-    Route {
-        method: "DELETE",
-        path: "/v1/accounts/{a}/message-reminders/{id}",
-        id: "removeMessageReminder",
-        tag: "messages",
-        scope: Scope::One("admin"),
-        idempotency: Idempotency::No,
-        request: Body::None,
-        query: Body::None,
-        response: Body::Type("MessageReminderRemoval"),
-        status: 200,
-        sdk: &[("response", "MessageReminderRemoval")],
-        summary: "Remove one message reminder by its ID.",
     },
     Route {
         method: "GET",

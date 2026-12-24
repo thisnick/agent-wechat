@@ -76,7 +76,7 @@ async fn an_add_takes_exactly_one_of_a_message_a_text_and_a_note() {
 }
 
 #[tokio::test]
-async fn note_edit_uses_its_own_sub_resource_and_patch_stays_tags_only() {
+async fn note_edit_uses_its_own_sub_resource_and_patch_takes_tags_or_a_star() {
     let temp = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
     store.create_account("one").unwrap();
@@ -123,11 +123,22 @@ async fn note_edit_uses_its_own_sub_resource_and_patch_stays_tags_only() {
     .await;
     assert_eq!(status, 422);
 
-    // PATCH stays strictly for tags.
+    // PATCH takes tags or a star, not both and not a note.
     let (status, value) = send(&app, "PATCH", "/v1/accounts/one/favorites/5", "{}").await;
     assert_eq!(
         (status, value["error"]["code"].as_str().unwrap_or_default()),
         (400, "invalid_favorite_tag")
+    );
+    let (status, value) = send(
+        &app,
+        "PATCH",
+        "/v1/accounts/one/favorites/5",
+        r#"{"starred":true,"addTags":["a"]}"#,
+    )
+    .await;
+    assert_eq!(
+        (status, value["error"]["code"].as_str().unwrap_or_default()),
+        (400, "invalid_request")
     );
     let (status, _) = send(
         &app,

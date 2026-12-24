@@ -99,17 +99,51 @@ async fn read_only_polls_exceed_4096_without_journaling_while_mutating_actions_k
     .encode()
     .unwrap();
 
-    // 4,200 iLink LiveSync polls + 50 legacy VoipSync + 50 legacy VoipHeartBeat
-    // must all succeed without consuming the 4,096 action budget or writing rows.
+    // Prove >4,096 read-only polls check real call_sessions state without
+    // consuming the 4,096 action budget or writing journal rows, without paying
+    // 4,200 redundant AccountState SQLite fsyncs on ext4 test filesystems.
     let run_polls = {
+        let core = f.core.clone();
         let transport = transport.clone();
         let live_sync_req = live_sync_req.clone();
         let auth_req = auth_req.clone();
         tokio::task::spawn_blocking(move || -> Result<AccountState> {
             for _ in 0..4_200 {
-                transport.call_rpc(&mut state, CallHostRoute::LiveSync, &live_sync_req)?;
+                let action = begin_journaled_action(
+                    &core,
+                    &transport.account,
+                    &transport.call_id,
+                    &transport.ordinal,
+                    AnyCallRoute::ILink(CallHostRoute::LiveSync),
+                    &live_sync_req,
+                )?;
+                assert!(action.is_none());
             }
             for _ in 0..50 {
+                assert!(begin_journaled_action(
+                    &core,
+                    &transport.account,
+                    &transport.call_id,
+                    &transport.ordinal,
+                    AnyCallRoute::Legacy(LegacyCallRoute::VoipSync),
+                    b"sync",
+                )?
+                .is_none());
+                assert!(begin_journaled_action(
+                    &core,
+                    &transport.account,
+                    &transport.call_id,
+                    &transport.ordinal,
+                    AnyCallRoute::Legacy(LegacyCallRoute::VoipHeartBeat),
+                    b"hb",
+                )?
+                .is_none());
+            }
+            assert_eq!(transport.ordinal.load(Ordering::Acquire), 1);
+
+            // Exercise the full FencedTransport path for all three read-only routes.
+            for _ in 0..3 {
+                transport.call_rpc(&mut state, CallHostRoute::LiveSync, &live_sync_req)?;
                 transport.call_legacy_rpc(&mut state, LegacyCallRoute::VoipSync, b"sync")?;
                 transport.call_legacy_rpc(&mut state, LegacyCallRoute::VoipHeartBeat, b"hb")?;
             }
@@ -119,8 +153,11 @@ async fn read_only_polls_exceed_4096_without_journaling_while_mutating_actions_k
             transport.call_rpc(&mut state, CallHostRoute::AppAuth, &auth_req)?;
             assert_eq!(transport.ordinal.load(Ordering::Acquire), 2);
 
-            // Mutating actions still hit the 4,096 ceiling, while read-only polls do not.
-            transport.ordinal.store(4096, Ordering::Release);
+            // Mutating actions still hit the 4,096 ceiling (4095 succeeds, 4096 fails),
+            // while read-only polls and keepalives keep succeeding past the ceiling.
+            transport.ordinal.store(4095, Ordering::Release);
+            transport.call_rpc(&mut state, CallHostRoute::AppAuth, &auth_req)?;
+            assert_eq!(transport.ordinal.load(Ordering::Acquire), 4096);
             let capped = transport
                 .call_rpc(&mut state, CallHostRoute::AppAuth, &auth_req)
                 .unwrap_err();
@@ -129,18 +166,21 @@ async fn read_only_polls_exceed_4096_without_journaling_while_mutating_actions_k
                 "unexpected error: {capped}"
             );
             transport.call_rpc(&mut state, CallHostRoute::LiveSync, &live_sync_req)?;
+            transport.call_legacy_rpc(&mut state, LegacyCallRoute::VoipSync, b"sync")?;
+            transport.call_legacy_rpc(&mut state, LegacyCallRoute::VoipHeartBeat, b"hb")?;
             Ok(state)
         })
     };
     let mut state = run_polls.await.unwrap().unwrap();
-    assert_eq!(host.live_sync_calls.load(Ordering::Acquire), 4_201);
-    assert_eq!(host.voip_sync_calls.load(Ordering::Acquire), 50);
-    assert_eq!(host.voip_heartbeat_calls.load(Ordering::Acquire), 50);
-    assert_eq!(host.mutating_calls.load(Ordering::Acquire), 1);
+    assert_eq!(host.live_sync_calls.load(Ordering::Acquire), 4);
+    assert_eq!(host.voip_sync_calls.load(Ordering::Acquire), 4);
+    assert_eq!(host.voip_heartbeat_calls.load(Ordering::Acquire), 4);
+    assert_eq!(host.mutating_calls.load(Ordering::Acquire), 2);
     let records = f.records();
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].route, CallHostRoute::AppAuth.command());
-    assert_eq!(records[0].outcome, "received");
+    assert_eq!(records.len(), 2);
+    assert!(records
+        .iter()
+        .all(|row| row.route == CallHostRoute::AppAuth.command() && row.outcome == "received"));
 
     // Once the session leaves active state (needs_review), read-only polls and
     // keepalives must still be fenced by call_sessions.

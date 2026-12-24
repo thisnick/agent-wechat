@@ -1,13 +1,13 @@
 //! Moments requests as one upstream operation,
 //! [`Upstream::moments`](crate::upstream::Upstream::moments): the reads, the
 //! Moments sync, liking, commenting, unliking and deleting a comment, and
-//! posting and deleting this account's own post. The native upstream sends
+//! posting, pinning and deleting this account's own post. The native upstream sends
 //! them through the account's own client, as the other account requests are
 //! sent; a test upstream can answer them itself.
 use anyhow::{bail, Result};
 use wechat_protocol::moments::{
-    CommentRequest, ObjectOp, PostRequest, SnsObject, SyncReply, TimelinePage, TimelineRequest,
-    UserPage, UserPageRequest,
+    CommentRequest, ObjectOp, PinnedPage, PostRequest, SnsObject, SyncReply, TimelinePage,
+    TimelineRequest, UserPage, UserPageRequest,
 };
 use wechat_protocol::{AccountState, AsyncAccountRequest};
 
@@ -28,6 +28,12 @@ pub enum MomentsRequest {
     /// An unlike, a comment deletion, or deleting this account's own post,
     /// on the post with this ID, sent once (CGI 218).
     ObjectOp(u64, ObjectOp),
+    /// Pin this account's own post with this ID, or with `false` take its pin
+    /// away (CGI 11969).
+    Pin(u64, bool),
+    /// One page of the posts this WeChat ID pinned, from this cursor (CGI
+    /// 7678).
+    PinnedPosts(String, u64),
     /// Publish a post, once (CGI 209). Boxed: it carries the post.
     Post(Box<PostRequest>),
     /// The Moments upload routes of `getcdndns` (CGI 379), a read.
@@ -38,8 +44,9 @@ pub enum MomentsRequest {
 pub enum MomentsReply {
     /// A feed page.
     Timeline(TimelinePage),
-    /// An album page.
-    UserPage(UserPage),
+    /// An album page,
+    /// with the pinned posts it carried.
+    UserPage(UserPage, PinnedPage),
     /// The post, or `None` when the server has none with that ID. Boxed:
     /// a post is much larger than a page reply.
     ObjectDetail(Option<Box<SnsObject>>),
@@ -50,6 +57,10 @@ pub enum MomentsReply {
     /// The post operation (an unlike, a comment deletion or a post deletion)
     /// was accepted.
     ObjectOp,
+    /// The pin was set or taken away.
+    Pinned,
+    /// A page of pinned posts.
+    PinnedPosts(PinnedPage),
     /// The published post as the server stored it.
     Posted(Box<SnsObject>),
     /// The Moments upload routes.
@@ -63,7 +74,10 @@ impl MomentsRequest {
     pub(crate) async fn send(&self, request: &mut AsyncAccountRequest) -> Result<MomentsReply> {
         Ok(match self {
             Self::Timeline(read) => MomentsReply::Timeline(request.moments_timeline(read).await?),
-            Self::UserPage(read) => MomentsReply::UserPage(request.moments_user_page(read).await?),
+            Self::UserPage(read) => {
+                let (page, pinned) = request.moments_user_page_with_pinned(read).await?;
+                MomentsReply::UserPage(page, pinned)
+            }
             Self::ObjectDetail(id) => {
                 MomentsReply::ObjectDetail(request.moments_object_detail(*id).await?.map(Box::new))
             }
@@ -74,6 +88,13 @@ impl MomentsRequest {
             Self::ObjectOp(id, op) => {
                 request.moments_object_op(*id, *op).await?;
                 MomentsReply::ObjectOp
+            }
+            Self::Pin(id, pinned) => {
+                request.moments_pin(*id, *pinned).await?;
+                MomentsReply::Pinned
+            }
+            Self::PinnedPosts(username, cursor) => {
+                MomentsReply::PinnedPosts(request.moments_pinned(username, *cursor).await?)
             }
             Self::Post(post) => MomentsReply::Posted(Box::new(request.moments_post(post).await?)),
             Self::CdnRoutes => {
@@ -90,9 +111,9 @@ impl MomentsReply {
             _ => bail!(MISMATCHED),
         }
     }
-    pub(crate) fn user_page(self) -> Result<UserPage> {
+    pub(crate) fn user_page(self) -> Result<(UserPage, PinnedPage)> {
         match self {
-            Self::UserPage(page) => Ok(page),
+            Self::UserPage(page, pinned) => Ok((page, pinned)),
             _ => bail!(MISMATCHED),
         }
     }
@@ -117,6 +138,18 @@ impl MomentsReply {
     pub(crate) fn object_op(self) -> Result<()> {
         match self {
             Self::ObjectOp => Ok(()),
+            _ => bail!(MISMATCHED),
+        }
+    }
+    pub(crate) fn pinned(self) -> Result<()> {
+        match self {
+            Self::Pinned => Ok(()),
+            _ => bail!(MISMATCHED),
+        }
+    }
+    pub(crate) fn pinned_posts(self) -> Result<PinnedPage> {
+        match self {
+            Self::PinnedPosts(page) => Ok(page),
             _ => bail!(MISMATCHED),
         }
     }

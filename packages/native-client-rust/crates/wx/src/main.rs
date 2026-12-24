@@ -47,6 +47,7 @@ mod parent_watch;
 mod port_owner;
 mod profile_cli;
 mod profile_export;
+mod recall_cli;
 mod red_packet_commands;
 mod reminders_cli;
 mod remote;
@@ -58,7 +59,9 @@ mod service;
 mod settings;
 mod stickers_cli;
 mod store_cli;
+mod transcribe_cli;
 mod transfer_commands;
+mod translate_cli;
 mod wait;
 use messages_send_args::MessageSendArgs;
 use outcome::{failure, set_exit};
@@ -814,23 +817,8 @@ enum AuthCommand {
 }
 #[derive(Subcommand)]
 enum MessageCommand {
-    /// Recall an own message using its opaque local ID and exact remote ID.
-    Recall {
-        /// Message ID from wx messages list --json (the id field).
-        id: String,
-        /// Exact server ID of the message, from wx messages list --json (serverId).
-        #[arg(long)]
-        server_id: String,
-        /// Reuse this key when retrying so the daemon applies the request only once.
-        #[arg(long)]
-        idempotency_key: Option<String>,
-        /// Return as soon as the work is queued instead of waiting for it.
-        #[arg(long)]
-        detach: bool,
-        /// Seconds to wait for completion; the work keeps running after the wait ends.
-        #[arg(long, default_value_t = 30, conflicts_with = "detach")]
-        wait: u64,
-    },
+    /// Recall messages you sent, using their opaque local IDs and exact remote IDs.
+    Recall(recall_cli::RecallArgs),
     /// Accept or send back a transfer you received.
     #[command(subcommand)]
     Transfer(transfer_commands::TransferCommand),
@@ -904,6 +892,10 @@ enum MessageCommand {
     /// Set, list or remove WeChat reminders about messages. Only this account sees them.
     #[command(subcommand)]
     Reminders(reminders_cli::ReminderCommand),
+    /// Translate a message with WeChat's own translation, or remove its translation.
+    Translate(translate_cli::TranslateArgs),
+    /// Turn a voice note into text with WeChat's own transcription.
+    Transcribe(transcribe_cli::TranscribeArgs),
     /// Send text, a URL share, a music card, a contact card, an image, a file, a video, a voice note, a Group Note entry or a pat.
     Send(Box<MessageSendArgs>),
     /// Forward one or more stored messages to a chat, individually or combined into a chat-history record.

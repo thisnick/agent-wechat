@@ -195,6 +195,38 @@ Read the item IDs from the message's `chatHistory`. List an item's copies with `
 
 An item's image offers its original and thumbnail; a video its normal copy and thumbnail; a file the file itself. When the CDN refuses an item image's original, the daemon fetches its standard copy instead, and the asset's `actualVariant` says which copy was saved. These copies are kept in the daemon's own media files and are not written into the official profile. They are not downloaded automatically.
 
+## Turn a voice note into text
+
+WeChat can write down what a voice note says. The daemon downloads the note if needed, sends its audio to WeChat, and waits up to a minute for the text.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages transcribe MESSAGE_ID
+```
+
+The command prints the text, and who made it on standard error.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/transcript"
+```
+
+The reply has the `text`, a `status` and a `provider`. The token needs `read` and `media` scope. A message that isn't a voice note fails with `voice_message_required`.
+
+</TabItem>
+</Tabs>
+
+The text is saved with the message, as the official app does. Asking again returns the saved text without asking WeChat, and the message then has it as `transcript`. That includes notes you turned into text in the official Linux app. A recall removes the text.
+
+- `provider` says who made the text. A text saved in the WeChat profile is reported as `wechat`, because WeChat's own transcription is the only one that is saved there today. Accept values you don't know.
+- `status` is `done`, or `failed` when there is no text. When WeChat hears no speech, the request succeeds with `failed` and an empty `text`. When an attempt goes wrong, the request returns an error, and the message is saved as `failed` too, so a saved `failed` can mean either. After an error you can ask again. For a note without speech, the daemon repeats its answer without asking WeChat until it restarts or the account disconnects.
+
+OpenClaw doesn't use this: it transcribes voice notes with [the provider you set up there](/openclaw/media/).
+
 ## Download multiple messages
 
 Download up to 100 selected messages at once — including photos, videos, files, voice notes, stickers, text messages, links, locations and contact cards. A single selected message saves as the raw file; two or more messages stream as a ZIP archive containing `messages.txt` (when text messages are selected), numbered attachments, and `manifest.json`. Original files are requested by default and fall back automatically to the best available copy if an original is missing or expired.

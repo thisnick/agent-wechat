@@ -62,6 +62,11 @@ pub enum Service {
     Favorites,
     /// A group's invite QR code.
     GroupQrCode,
+    /// A group's pinned messages: reading the list, pinning and unpinning.
+    GroupPins,
+    /// A change only a group's managers can make: its administrators, and
+    /// whether new members need approval.
+    GroupAdministration,
     /// Web page authorization (`geta8key` family).
     WebView,
     /// Per-contact typing ticket sync (`bypinfosynctypingcontactticket`).
@@ -74,6 +79,10 @@ pub enum Service {
     OwnQrCode,
     /// Message reminders (`setmsgremind`, `getremind`).
     MessageReminders,
+    /// Message translation and language detection (`gettranstext`, `textlangdetect`).
+    Translation,
+    /// Voice-to-text transcription (`checkvoicetrans`, `uploadvoicefortrans`, `getvoicetransres`).
+    VoiceTranscription,
     /// Mini Program information and package addresses (`wxaattrsync`, `getwxacdndownloadurl`).
     MiniProgram,
     /// The result for one package, carried in an accepted `getwxacdndownloadurl` reply.
@@ -112,12 +121,16 @@ impl Service {
             Self::Moments => "Moments service",
             Self::Favorites => "Favorites service",
             Self::GroupQrCode => "Group QR code",
+            Self::GroupPins => "Group pins",
+            Self::GroupAdministration => "Group administration",
             Self::WebView => "Web page authorization",
             Self::TypingTicketSync => "Typing ticket sync service",
             Self::OwnProfile => "Own profile service",
             Self::UploadAvatar => "Avatar upload service",
             Self::OwnQrCode => "Own QR code",
             Self::MessageReminders => "Message reminder service",
+            Self::Translation => "Translation service",
+            Self::VoiceTranscription => "Voice transcription service",
             Self::MiniProgram => "Mini Program service",
             Self::MiniProgramPackage => "Mini Program package",
         }
@@ -189,6 +202,10 @@ impl ServiceRejected {
                     | Service::UploadAvatar
                     | Service::OwnQrCode
                     | Service::MessageReminders
+                    | Service::Translation
+                    | Service::VoiceTranscription
+                    | Service::GroupPins
+                    | Service::GroupAdministration
                     | Service::MiniProgram
             )
     }
@@ -310,6 +327,10 @@ mod tests {
             Service::UploadAvatar,
             Service::OwnQrCode,
             Service::MessageReminders,
+            Service::Translation,
+            Service::VoiceTranscription,
+            Service::GroupPins,
+            Service::GroupAdministration,
             Service::MiniProgram,
         ] {
             assert!(is_session_rejected(

@@ -1,5 +1,7 @@
 //! Reminders about chat messages, which WeChat keeps for the account.
 use super::*;
+#[cfg(test)]
+use crate::http_route_table::{Body, Idempotency, Route, Scope};
 use axum::routing::delete;
 use wechat_core::{
     MessageReminder, MessageReminderList, MessageReminderRemoval, MessageReminderRequest,
@@ -10,6 +12,53 @@ pub(super) fn routes() -> Router<App> {
         .api_route("/v1/accounts/{a}/message-reminders", get(list).post(add))
         .api_route("/v1/accounts/{a}/message-reminders/{id}", delete(remove))
 }
+
+/// Interface listing rows for the routes above.
+#[cfg(test)]
+pub(crate) const ROUTES: &[Route] = &[
+    Route {
+        method: "GET",
+        path: "/v1/accounts/{a}/message-reminders",
+        id: "messageReminders",
+        tag: "messages",
+        scope: Scope::One("read"),
+        idempotency: Idempotency::No,
+        request: Body::None,
+        query: Body::None,
+        response: Body::Type("MessageReminderList"),
+        status: 200,
+        sdk: &[("response", "MessageReminderList")],
+        summary: "Ask WeChat for the message reminders that haven't fired yet, set from any device, soonest first. Nothing is stored.",
+    },
+    Route {
+        method: "POST",
+        path: "/v1/accounts/{a}/message-reminders",
+        id: "addMessageReminder",
+        tag: "messages",
+        scope: Scope::One("admin"),
+        idempotency: Idempotency::No,
+        request: Body::Type("MessageReminderRequest"),
+        query: Body::None,
+        response: Body::Type("MessageReminder"),
+        status: 200,
+        sdk: &[("request", "MessageReminderRequest"), ("response", "MessageReminder")],
+        summary: "Set a reminder for a saved message, more than five minutes ahead. Only this account sees it. Each request sets another reminder, so after an unclear error, list the reminders before trying again.",
+    },
+    Route {
+        method: "DELETE",
+        path: "/v1/accounts/{a}/message-reminders/{id}",
+        id: "removeMessageReminder",
+        tag: "messages",
+        scope: Scope::One("admin"),
+        idempotency: Idempotency::No,
+        request: Body::None,
+        query: Body::None,
+        response: Body::Type("MessageReminderRemoval"),
+        status: 200,
+        sdk: &[("response", "MessageReminderRemoval")],
+        summary: "Remove one message reminder by its ID.",
+    },
+];
 
 async fn list(
     State(app): State<App>,

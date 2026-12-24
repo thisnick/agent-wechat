@@ -118,6 +118,7 @@ impl Core {
                 .as_deref()
                 != Some(self.ownership_generation.as_bytes());
         if desired.as_deref() != Some(b"connected") || auto_disabled {
+            self.recheck_compressed_fields(account);
             schedule.next_poll_heartbeat = None;
             schedule.delay = 2;
             return true;
@@ -135,6 +136,7 @@ impl Core {
                     next_worker_tick_schedule(outcome, schedule.next_poll_heartbeat, now());
                 schedule.delay = delay;
                 schedule.next_poll_heartbeat = deadline;
+                self.start_compressed_field_repair(account);
             }
             Err(error) => {
                 self.count_sync(crate::SyncWork::WorkerPassFailed {

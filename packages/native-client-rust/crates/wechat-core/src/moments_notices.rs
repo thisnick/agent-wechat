@@ -193,6 +193,7 @@ impl Core {
         let account = account.to_owned();
         tokio::task::spawn_blocking(move || {
             let _guard = guard;
+            core.refuse_signed_out(&account)?;
             core.announce_moment_notices(&account, &writes)
         })
         .await

@@ -135,7 +135,18 @@ pub fn apply_recall_projection_with_notice(
     let group = crate::media_groups::row_media_group(&messages, &source.table, local)?;
     remove_recalled_search(location, keys, peer, server_id, &source, created, options)?;
     let xml = build_recall_xml(notice, recalled_at.unwrap_or(0), group.as_ref());
-    let tx = messages.transaction()?;
+    let tx = messages.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let packed: rusqlite::types::Value = tx.query_row(
+        &format!("SELECT packed_info_data FROM {table} WHERE local_id=?1 AND server_id=?2"),
+        params![local, sid as i64],
+        |r| r.get(0),
+    )?;
+    // The official client drops the message's transcript and translation too.
+    // A column that can't be read doesn't hold up the recall.
+    let stripped = crate::message_results::packed_bytes(packed.clone())
+        .filter(|bytes| !bytes.is_empty())
+        .and_then(|bytes| crate::message_results::without_results(&bytes).ok());
+    let packed = stripped.map_or(packed, rusqlite::types::Value::Blob);
     tx.execute(
         "INSERT INTO Name2Id(user_name,is_session) VALUES('',0) ON CONFLICT(user_name) DO NOTHING",
         [],
@@ -143,7 +154,14 @@ pub fn apply_recall_projection_with_notice(
     let sender: i64 = tx.query_row("SELECT rowid FROM Name2Id WHERE user_name=''", [], |r| {
         r.get(0)
     })?;
-    tx.execute(&format!("UPDATE {table} SET local_type=10000,status=4,real_sender_id=?3,message_content=?4,compress_content=NULL,WCDB_CT_message_content=0 WHERE local_id=?1 AND server_id=?2"),params![local,sid as i64,sender,xml])?;
+    tx.execute(
+        &format!(
+            "UPDATE {table} SET local_type=10000,status=4,real_sender_id=?3,message_content=?4,\
+             compress_content=NULL,WCDB_CT_message_content=0,packed_info_data=?5 \
+             WHERE local_id=?1 AND server_id=?2"
+        ),
+        params![local, sid as i64, sender, xml, packed],
+    )?;
     tx.commit()?;
     // Each database has its own transaction. The caller's durable marker and
     // projection journal permit retry after any intermediate commit.

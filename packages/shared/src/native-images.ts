@@ -1,5 +1,5 @@
 import type { NativeContact, NativeMediaTicket, NativeMediaTicketRequest, NativeOperation } from "./native.generated.js";
-import { NativeGroupMethods } from "./native-groups.ts";
+import { NativeRecallMethods } from "./native-recalls.ts";
 import { id } from "./native-transport.ts";
 
 const MAX_PROFILE_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -23,7 +23,7 @@ export function imageBody(bytes: Uint8Array | Blob, contentType: string): { body
 }
 
 /** Avatars, saved message images and media stream tickets. */
-export class NativeImageMethods extends NativeGroupMethods {
+export class NativeImageMethods extends NativeRecallMethods {
   /**
    * Issue a short-lived, multi-use stream ticket bound to one media asset or Moments media item
    * on this account, so `<video>`/`<audio>` elements or browser downloads can stream without

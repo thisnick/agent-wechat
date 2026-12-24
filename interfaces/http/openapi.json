@@ -52,6 +52,14 @@
                 "description": "A stable, machine-readable error code.",
                 "type": "string"
               },
+              "pin": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/GroupPin"
+                  }
+                ],
+                "description": "For `group_pin_limit_reached`: the pin that would be replaced."
+              },
               "reason": {
                 "description": "Optional machine-readable factual reason narrowing `code`, such as an `ArticleUnavailableReason` for `article_unavailable`.",
                 "type": "string"
@@ -2321,6 +2329,13 @@
             "$ref": "#/components/schemas/FavoriteSource",
             "description": "Where the favorite was saved from."
           },
+          "starred": {
+            "description": "Whether the favorite has a star. Null when that isn't known: the\nfavorite is still pending, or the official Linux client saved it, which\nleaves the star out. Null doesn't mean it has no star.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/FavoriteStatus",
             "description": "Whether the favorite's details are stored yet."
@@ -2361,6 +2376,7 @@
           "typeCode",
           "title",
           "description",
+          "starred",
           "tags",
           "source",
           "createdAt",
@@ -3280,6 +3296,13 @@
             "$ref": "#/components/schemas/FavoriteSource",
             "description": "Where the favorite was saved from."
           },
+          "starred": {
+            "description": "Whether the favorite has a star. Null when that isn't known: the\nfavorite is still pending, or the official Linux client saved it, which\nleaves the star out. Null doesn't mean it has no star.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/FavoriteStatus",
             "description": "Whether the favorite's details are stored yet."
@@ -3320,6 +3343,7 @@
           "typeCode",
           "title",
           "description",
+          "starred",
           "tags",
           "source",
           "createdAt",
@@ -3472,7 +3496,7 @@
         "type": "object"
       },
       "FavoriteTagsChange": {
-        "description": "The outcome of adding and removing a favorite's tags.",
+        "description": "The outcome of adding and removing a favorite's tags, or of starring it.",
         "properties": {
           "id": {
             "description": "Favorite ID.",
@@ -3487,8 +3511,15 @@
               "null"
             ]
           },
+          "starred": {
+            "description": "Whether the favorite now has a star, when the request set it and WeChat\naccepted it; left out when the request changed tags. The favorite\nitself shows it with the sync that follows.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "tags": {
-            "description": "Each tag added or removed, adds first, in request order.",
+            "description": "Each tag added or removed, adds first, in request order. Empty when the\nrequest set the star.",
             "items": {
               "$ref": "#/components/schemas/FavoriteTagEdit"
             },
@@ -3504,7 +3535,7 @@
       },
       "FavoriteTagsUpdate": {
         "additionalProperties": false,
-        "description": "Tags to add to a favorite and to remove from it, sent to WeChat together.",
+        "description": "A change to a favorite: tags to add and to remove, sent to WeChat together,\nor its star. Give tags or `starred`, not both.",
         "properties": {
           "addTags": {
             "default": [],
@@ -3521,6 +3552,14 @@
               "$ref": "#/components/schemas/FavoriteTagName"
             },
             "type": "array"
+          },
+          "starred": {
+            "default": null,
+            "description": "True to star the favorite, false to take its star away.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -3636,6 +3675,36 @@
         ],
         "type": "object"
       },
+      "GroupAdministrators": {
+        "description": "A group's administrators after a change, read from WeChat.",
+        "properties": {
+          "administratorIds": {
+            "description": "IDs of the group's administrators. The owner is not listed unless WeChat lists them too.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "administratorIds"
+        ],
+        "type": "object"
+      },
+      "GroupJoinApproval": {
+        "additionalProperties": false,
+        "description": "Whether new members of a group need approval from its owner or an administrator.",
+        "properties": {
+          "required": {
+            "description": "True when new members need approval, false when they join directly.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "required"
+        ],
+        "type": "object"
+      },
       "GroupNoteEntry": {
         "description": "One entry of a Group Note.",
         "properties": {
@@ -3712,6 +3781,96 @@
           "kind",
           "threadId",
           "text"
+        ],
+        "type": "object"
+      },
+      "GroupPin": {
+        "description": "A message pinned at the top of a group for every member.",
+        "properties": {
+          "id": {
+            "description": "Pin ID: the pin's number in this group. A later pin has a higher number. Use it to remove\nthe pin.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "messageId": {
+            "description": "ID of the pinned message on this daemon. Null when the daemon has no copy it can\nread, for example because the message was sent before the account joined.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "messageType": {
+            "description": "The pinned message's WeChat type; 1 is text and 49 is every application message, such as a\nlink or a file.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pinnedById": {
+            "description": "ID of the member who pinned it.",
+            "type": "string"
+          },
+          "senderId": {
+            "description": "ID of the member who sent the message. Null when WeChat doesn't name them.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serverId": {
+            "description": "The pinned message's WeChat server ID, an unsigned 64-bit number written in decimal.",
+            "type": "string"
+          },
+          "summary": {
+            "description": "The text WeChat shows for the pin.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "messageId",
+          "serverId",
+          "messageType",
+          "summary",
+          "senderId",
+          "pinnedById"
+        ],
+        "type": "object"
+      },
+      "GroupPinList": {
+        "description": "The messages pinned in a group, in the order WeChat lists them.",
+        "properties": {
+          "items": {
+            "description": "One entry for each pinned message. Empty when nothing is pinned.",
+            "items": {
+              "$ref": "#/components/schemas/GroupPin"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "GroupPinRequest": {
+        "additionalProperties": false,
+        "description": "The message to pin in a group.",
+        "properties": {
+          "messageId": {
+            "description": "ID of a message in this group's saved history.",
+            "type": "string"
+          },
+          "replaceEarliest": {
+            "description": "A group holds at most five pins. When true, a message pinned in a full group replaces the\nearliest pin. When false or omitted, that is refused with `group_pin_limit_reached`, whose\n`pin` is the one that would be replaced.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "messageId"
         ],
         "type": "object"
       },
@@ -5855,6 +6014,79 @@
           }
         ]
       },
+      "MessageTranscript": {
+        "description": "The text of a voice note, saved with its message.",
+        "properties": {
+          "provider": {
+            "description": "Who made the transcript: `wechat` for WeChat's own transcription. Accept values you don't\nknow, because others may be added.",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TranscriptStatus",
+            "description": "`done` when `text` is what the note says. `failed` when there is no text: no speech was\nheard, or the last attempt failed. It can be asked for again."
+          },
+          "text": {
+            "description": "The recognised text. Empty when `status` is `failed`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "status",
+          "text"
+        ],
+        "type": "object"
+      },
+      "MessageTranslation": {
+        "description": "A message's text in another language, saved with the message.",
+        "properties": {
+          "provider": {
+            "description": "Who made the translation: `wechat` for WeChat's own. Accept values you don't know, because\nothers may be added.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The translated text.",
+            "type": "string"
+          },
+          "to": {
+            "description": "Language of `text`, as WeChat names it, such as `en` or `zh_CN`. Empty when the saved\nmessage doesn't say.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "text",
+          "to"
+        ],
+        "type": "object"
+      },
+      "MessageTranslationRemoval": {
+        "description": "A message whose translation was removed.",
+        "properties": {
+          "messageId": {
+            "description": "ID of the message.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "messageId"
+        ],
+        "type": "object"
+      },
+      "MessageTranslationRequest": {
+        "additionalProperties": false,
+        "description": "The language to translate a message to.",
+        "properties": {
+          "to": {
+            "description": "Language to translate to: `zh_CN`, `zh_TW`, `zh_HK`, `en`, `id`, `ms`, `es`, `ko`, `it`,\n`ja`, `pt`, `ru`, `th`, `vi`, `ar`, `tr`, `de` or `fr`. Any other is refused.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "type": "object"
+      },
       "MiniProgram": {
         "description": "A Mini Program's public information.",
         "properties": {
@@ -6099,6 +6331,10 @@
             },
             "type": "array"
           },
+          "pinned": {
+            "description": "Whether the author pinned the post to the top of their album, as WeChat\nlast said: with the post for one of this account's own, or with its\nauthor's album or pinned posts for anyone else's.",
+            "type": "boolean"
+          },
           "share": {
             "anyOf": [
               {
@@ -6128,6 +6364,7 @@
           "likes",
           "comments",
           "likedByMe",
+          "pinned",
           "deleted"
         ],
         "type": "object"
@@ -8254,6 +8491,20 @@
         ],
         "type": "object"
       },
+      "MomentUpdate": {
+        "additionalProperties": false,
+        "description": "A change to one of this account's own posts.",
+        "properties": {
+          "pinned": {
+            "description": "True to pin the post to the top of this account's album, false to take\nits pin away.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pinned"
+        ],
+        "type": "object"
+      },
       "MomentVisibility": {
         "description": "Who may see a post: the official composer's four choices.",
         "oneOf": [
@@ -8375,6 +8626,13 @@
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "pinned": {
+            "description": "List only the posts `author` pinned to the top of their album, newest\nfirst. The first page is read from WeChat. Needs `author`.",
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -9462,6 +9720,14 @@
               "null"
             ]
           },
+          "joinApproval": {
+            "default": null,
+            "description": "Whether new members need approval from the owner or an administrator. Only reading a single\ngroup returns it. Null in a list of groups or when the saved data does not say, and older\nservers omit the field.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "minimized": {
             "default": null,
             "description": "True when the group is minimized (folded) in the chat list and false when it is not. Null\nwhen the saved data does not say.",
@@ -9528,6 +9794,7 @@
           "displayName",
           "ownerId",
           "administratorIds",
+          "joinApproval",
           "canMentionAll",
           "announcement",
           "name",
@@ -10353,6 +10620,28 @@
             "description": "ID of the chat the message is in.",
             "type": "string"
           },
+          "transcript": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageTranscript"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The text of a voice note, once it was turned into text in WeChat or with\n`POST /v1/accounts/{account}/messages/{id}/transcript`. Omitted for other messages."
+          },
+          "translation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageTranslation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The message in another language, once it was translated in WeChat or with\n`POST /v1/accounts/{account}/messages/{id}/translation`. Omitted when there is none."
+          },
           "type": {
             "description": "WeChat's numeric message type, such as 1 text, 3 image, 34 voice, 43 video, 47 sticker, 48\nlocation, 49 app message (links, files, quotes) and 10000 system notice.",
             "format": "int32",
@@ -10687,6 +10976,39 @@
         },
         "required": [
           "expectedVersion"
+        ],
+        "type": "object"
+      },
+      "NativeRecallBatch": {
+        "description": "The recalls of one batch request.",
+        "properties": {
+          "items": {
+            "description": "One operation per message, in the order of the request. Poll each one: messages of the same\nbatch can end differently.",
+            "items": {
+              "$ref": "#/components/schemas/NativeOperation"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "NativeRecallBatchRequest": {
+        "additionalProperties": false,
+        "description": "Request to recall several messages this account sent in one chat.",
+        "properties": {
+          "messages": {
+            "description": "The messages to recall, all in the same chat: 1 to 100, each named once. If any of them can't\nbe found or its `serverId` doesn't match, nothing is recalled.",
+            "items": {
+              "$ref": "#/components/schemas/RecallTarget"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "messages"
         ],
         "type": "object"
       },
@@ -12254,6 +12576,25 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "RecallTarget": {
+        "additionalProperties": false,
+        "description": "One message of a batch recall.",
+        "properties": {
+          "messageId": {
+            "description": "ID of the saved message.",
+            "type": "string"
+          },
+          "serverId": {
+            "description": "The message's `serverId`, copied as a string. The recall is refused if it does not match the\nsaved message.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "messageId",
+          "serverId"
+        ],
         "type": "object"
       },
       "RedPacketClaimRecord": {
@@ -13929,6 +14270,21 @@
           {
             "const": "admin",
             "description": "Manage accounts, profile, groups, contacts, pins and mutes. Grants all other\naccount scopes on allowed accounts, but never managing tokens or stopping the daemon.",
+            "type": "string"
+          }
+        ]
+      },
+      "TranscriptStatus": {
+        "description": "How a transcription ended.",
+        "oneOf": [
+          {
+            "const": "done",
+            "description": "`text` is what the note says.",
+            "type": "string"
+          },
+          {
+            "const": "failed",
+            "description": "There is no text: no speech was heard, or the last attempt failed. It can be asked for\nagain.",
             "type": "string"
           }
         ]
@@ -17901,7 +18257,7 @@
             ]
           }
         ],
-        "summary": "Add tags to a favorite and remove tags from it on WeChat, in one request. Names no tag has create tags.",
+        "summary": "Add tags to a favorite and remove tags from it on WeChat, in one request, or star it. Names no tag has create tags.",
         "tags": [
           "favorites"
         ],
@@ -18786,6 +19142,140 @@
         ]
       }
     },
+    "/v1/accounts/{a}/groups/{id}/administrators/{username}": {
+      "delete": {
+        "operationId": "removeGroupAdministrator",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Group ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Contact ID of the group member.",
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupAdministrators"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Take the administrator role away from a member of a joined group, and return the group's administrators. The member stays in the group. Repeating it changes nothing, so no Idempotency-Key is needed.",
+        "tags": [
+          "groups"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/GroupAdministrators"
+          }
+        ]
+      },
+      "put": {
+        "operationId": "addGroupAdministrator",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Group ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Contact ID of the group member.",
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupAdministrators"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Make a member an administrator of a joined group, and return the group's administrators. Repeating it changes nothing, so no Idempotency-Key is needed; after `group_change_uncertain`, send the request again. WeChat normally lets only the owner do this, and its refusal is `group_change_rejected`.",
+        "tags": [
+          "groups"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/GroupAdministrators"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/groups/{id}/announcement": {
       "delete": {
         "operationId": "clearGroupAnnouncement",
@@ -18919,6 +19409,80 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/groups/{id}/join-approval": {
+      "put": {
+        "operationId": "setGroupJoinApproval",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Group ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupJoinApproval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupJoinApproval"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Set whether new members of a joined group need approval, and return the setting WeChat then has. Repeating it changes nothing, so no Idempotency-Key is needed; after `group_change_uncertain`, send the request again. The group's `joinApproval` shows the saved setting.",
+        "tags": [
+          "groups"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/GroupJoinApproval"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/GroupJoinApproval"
           }
         ]
       }
@@ -19188,6 +19752,205 @@
         ]
       }
     },
+    "/v1/accounts/{a}/groups/{id}/pins": {
+      "get": {
+        "operationId": "listGroupPins",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Group ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupPinList"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "List the messages pinned at the top of a joined group, read live from WeChat.",
+        "tags": [
+          "groups"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/GroupPinList"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "pinGroupMessage",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Group ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupPinRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupPin"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Pin a saved message at the top of a joined group for every member, and return the pin. A message that is already pinned is returned as it is, so no Idempotency-Key is needed; after `group_pin_uncertain`, send the request again. A group holds five pins: a sixth is refused with `group_pin_limit_reached`, which names the earliest pin, unless `replaceEarliest` is true. WeChat decides who may change pins, and its refusal is `group_pin_rejected`.",
+        "tags": [
+          "groups"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/GroupPinRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/GroupPin"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/groups/{id}/pins/{pin}": {
+      "delete": {
+        "operationId": "unpinGroupMessage",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Group ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pin ID, from the group's pin list.",
+            "in": "path",
+            "name": "pin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupPin"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Remove a pin from a joined group for every member, and return the removed pin. A pin that is already gone is `group_pin_not_found`, so no Idempotency-Key is needed.",
+        "tags": [
+          "groups"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/GroupPin"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/groups/{id}/qr-code": {
       "get": {
         "operationId": "getGroupQrCode",
@@ -19290,7 +20053,7 @@
             ]
           }
         ],
-        "summary": "Ask WeChat for the latest details of one group. Poll the returned operation.",
+        "summary": "Ask WeChat for the latest details and member list of one group. Poll the returned operation; it also succeeds when only the members could not be read, and its result then has `membersRefreshed: false`.",
         "tags": [
           "groups"
         ],
@@ -20713,6 +21476,82 @@
         ]
       }
     },
+    "/v1/accounts/{a}/messages/recall": {
+      "post": {
+        "operationId": "recallMessages",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeRecallBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeRecallBatch"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Recall up to 100 messages you sent in one chat. Returns one operation per message; poll each.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/NativeRecallBatchRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeRecallBatch"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/messages/{id}": {
       "get": {
         "operationId": "getMessage",
@@ -21441,6 +22280,66 @@
         ]
       }
     },
+    "/v1/accounts/{a}/messages/{id}/transcript": {
+      "post": {
+        "operationId": "transcribeMessage",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Message ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageTranscript"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read",
+              "media"
+            ]
+          }
+        ],
+        "summary": "Turn a voice note into text with WeChat's own transcription. The daemon downloads the note if needed, sends its audio to WeChat, waits up to a minute for the text and saves it with the message. A text that is already saved is returned without asking WeChat. The status is `failed` when no speech was heard.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MessageTranscript"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/messages/{id}/transfer/accept": {
       "post": {
         "operationId": "acceptTransfer",
@@ -21555,6 +22454,132 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/TransferActionResult"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/messages/{id}/translation": {
+      "delete": {
+        "operationId": "clearMessageTranslation",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Message ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageTranslationRemoval"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Remove the translation saved with a message. Removing none is no error.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MessageTranslationRemoval"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "translateMessage",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Message ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageTranslationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageTranslation"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Translate a text message, the reply text of a quote, or the saved transcript of a voice note with WeChat's own translation. The text is sent to WeChat, and the translation is saved with the message in place of the one it had. One that is already saved in the wanted language is returned without asking WeChat.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MessageTranslation"
           }
         ]
       }
@@ -21850,7 +22875,7 @@
             ]
           }
         ],
-        "summary": "List the feed, or one person's album, newest first; the first page is read from WeChat and stored in the profile.",
+        "summary": "List the feed, one person's album or the posts they pinned to it, newest first; the first page is read from WeChat and stored in the profile.",
         "tags": [
           "moments"
         ],
@@ -22163,6 +23188,78 @@
         "summary": "Read one post from the profile, or from WeChat when it is not stored or refresh is set.",
         "tags": [
           "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/Moment"
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "updateMoment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MomentUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moment"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Pin this account's own post to the top of its album, or take its pin away. Takes no idempotency key: repeating it leaves the same state.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/MomentUpdate"
+          }
         ],
         "x-agent-wechat-sdk-response": [
           {

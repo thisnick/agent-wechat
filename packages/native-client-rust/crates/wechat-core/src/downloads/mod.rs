@@ -208,5 +208,6 @@ impl Core {
         }
         self.forget_favorites(account);
         self.forget_typing(account);
+        self.forget_silent_notes(account);
     }
 }

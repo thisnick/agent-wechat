@@ -13,6 +13,8 @@ use wechat_protocol::favorites::{
 mod media;
 #[path = "favorites_seed.rs"]
 mod seed;
+#[path = "favorites_star.rs"]
+mod star;
 #[path = "favorites_tags.rs"]
 mod tags;
 
@@ -87,6 +89,7 @@ pub(super) fn create(db: &Connection) -> Result<()> {
         );",
     )?;
     media::create(db)?;
+    star::create(db)?;
     Ok(())
 }
 
@@ -114,6 +117,9 @@ pub(super) fn request(db: &mut Connection, session: &Session, rpc: FavoritesRpc)
         FavoritesRpc::DeleteTags { ids } => {
             Ok(serde_json::to_value(tags::delete_tags(db, account, &ids)?)?)
         }
+        FavoritesRpc::Star { id, starred } => Ok(serde_json::to_value(star::star_item(
+            db, account, id, starred,
+        )?)?),
         FavoritesRpc::Add { request } => {
             Ok(serde_json::to_value(add_item(db, account, &request)?)?)
         }
@@ -361,7 +367,7 @@ fn batch_get(db: &Connection, account: &str, ids: &[u32]) -> Result<FavoriteBatc
         objects.push(FavoriteObject {
             id,
             status: 0,
-            xml: with_tag_list(&xml, &tags),
+            xml: star::with_star(db, account, id, &with_tag_list(&xml, &tags))?,
             flag,
             update_time,
             update_seq,
@@ -644,7 +650,7 @@ fn edit_item(db: &mut Connection, account: &str, id: u32, xml: &str) -> Result<F
     let incoming_note = parse_favorite_note(xml).ok();
     if let (Ok(stored_note), Some(incoming)) = (parse_favorite_note(&stored_xml), &incoming_note) {
         if incoming.version != stored_note.version.saturating_add(1) {
-            let reply_xml = with_tag_list(&stored_xml, &tags);
+            let reply_xml = star::with_star(&tx, account, id, &with_tag_list(&stored_xml, &tags))?;
             tx.commit()?;
             return Ok(FavoriteEditReply {
                 ret: EDIT_VERSION_CONFLICT,
@@ -674,7 +680,7 @@ fn edit_item(db: &mut Connection, account: &str, id: u32, xml: &str) -> Result<F
         media::maybe_store_note_body_from_xml(&tx, account, xml);
     }
     append_item_change(&tx, account, id, item_type, 0, update_time, next_seq)?;
-    let server_xml = with_tag_list(xml, &tags);
+    let server_xml = star::with_star(&tx, account, id, &with_tag_list(xml, &tags))?;
     let device_id = incoming_note.map_or_else(String::new, |note| note.device_id);
     tx.commit()?;
     Ok(FavoriteEditReply {

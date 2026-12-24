@@ -1,5 +1,5 @@
 use anyhow::Result;
-use serde_json::Value;
+use serde_json::{json, Value};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use wechat_api::contracts::NativeMediaGroup;
 
@@ -238,7 +238,7 @@ fn message_row(message: &Value) -> [String; 4] {
     };
     let label = match kind {
         Some(3) => "[Photo]",
-        Some(34) => "[Voice message]",
+        Some(34) => &transcript_label(message),
         Some(43 | 62) => "[Video]",
         Some(47) => "[Sticker]",
         Some(wechat_core::app_subtypes::MESSAGE_TYPE) => app_message_label(message),
@@ -254,6 +254,10 @@ fn message_row(message: &Value) -> [String; 4] {
         Some(size) => format!("{body} ({})", format_size(size)),
         None => body,
     };
+    let body = match message["translation"]["text"].as_str() {
+        Some(text) if !text.is_empty() => translated_cell(&body, text),
+        _ => body,
+    };
     let id = message["id"]
         .as_str()
         .or_else(|| message["observationId"].as_str())
@@ -267,10 +271,50 @@ fn message_row(message: &Value) -> [String; 4] {
     };
     [
         shortened(sender, 18),
-        shortened(&body.split_whitespace().collect::<Vec<_>>().join(" "), 42),
+        shortened(&words(&body), MESSAGE_WIDTH),
         one_line(timestamp.as_deref().unwrap_or("—")),
         id,
     ]
+}
+
+/// Columns of a message row's text.
+const MESSAGE_WIDTH: usize = 42;
+
+/// `text` on one line, with single spaces.
+fn words(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A message's text and its translation. Each gets half the column, and what
+/// the other leaves free. Who translated it is left to `--json`.
+fn translated_cell(body: &str, translation: &str) -> String {
+    const ARROW: &str = " → ";
+    let (body, translation) = (words(body), words(translation));
+    let width = MESSAGE_WIDTH - ARROW.width();
+    let for_body = (width - width / 2).max(width.saturating_sub(translation.width()));
+    let body = shortened(&body, for_body);
+    let rest = shortened(&translation, width - body.width());
+    format!("{body}{ARROW}{rest}")
+}
+
+/// The name of the service that made a transcript or translation, for people to read.
+pub(crate) fn provider_name(provider: &Value) -> String {
+    match provider.as_str() {
+        Some("wechat") => "WeChat".into(),
+        Some(other) => one_line(other),
+        None => "Unknown provider".into(),
+    }
+}
+
+/// A voice note's label, with its transcript when it has one. The column is
+/// narrow, so who made the transcript is left to `wx messages transcribe` and
+/// `--json`.
+fn transcript_label(message: &Value) -> String {
+    let transcript = &message["transcript"];
+    match transcript["text"].as_str().filter(|text| !text.is_empty()) {
+        Some(text) => format!("[Voice] {text}"),
+        None => "[Voice message]".into(),
+    }
 }
 
 /// `label` with the size of the group of photos and videos the message was
@@ -554,6 +598,9 @@ fn render(result: &mut String, value: &Value, depth: usize, prefix: &str, labels
                 let field = if labels { label(key) } else { one_line(key) };
                 // Saved servers and profiles are maps keyed by the user's name.
                 let child_labels = key != "items" || !value.is_object();
+                // A favorite's star that isn't known is not "no star".
+                let unknown = labels && key == "starred" && value.is_null();
+                let value = if unknown { &json!("unknown") } else { value };
                 render(
                     result,
                     value,
@@ -684,6 +731,43 @@ mod tests {
     }
 
     #[test]
+    fn a_transcript_prints_after_a_short_label() {
+        let body = |transcript: Value| {
+            message_row(&serde_json::json!({"type":34,"body":null,"transcript":transcript}))[1]
+                .clone()
+        };
+        assert_eq!(body(Value::Null), "[Voice message]");
+        let said = "See you at the station at eight";
+        let done = serde_json::json!({"provider":"wechat","status":"done","text":said});
+        assert_eq!(body(done), format!("[Voice] {said}"));
+        let failed = serde_json::json!({"provider":"wechat","status":"failed","text":""});
+        assert_eq!(body(failed), "[Voice message]");
+    }
+
+    #[test]
+    fn a_translation_prints_after_the_text_and_both_stay_visible() {
+        let cell = |body: &str, text: &str| {
+            message_row(&serde_json::json!({"type":1,"body":body,
+                "translation":{"provider":"wechat","text":text,"to":"zh_CN"}}))[1]
+                .clone()
+        };
+        assert_eq!(cell("Hi", "你好"), "Hi → 你好");
+        let long = "Could you send me the minutes of yesterday's meeting?";
+        assert_eq!(
+            cell(long, "能把昨天的会议记录发给我吗？"),
+            "Could you send me t… → 能把昨天的会议记录…"
+        );
+        assert_eq!(
+            cell(long, "会议"),
+            "Could you send me the minutes of y… → 会议"
+        );
+        assert_eq!(
+            cell("会议", long),
+            "会议 → Could you send me the minutes of y…"
+        );
+    }
+
+    #[test]
     fn an_upload_notice_prints_its_size_until_the_file_replaces_it() {
         let notice = serde_json::json!({"type":49,"appMessageType":74,"body":"[File uploading] q3.pdf",
             "summary":{"kind":"file_upload","filename":"q3.pdf","size":31_457_280}});
@@ -742,6 +826,20 @@ mod tests {
         // A kind this build does not know falls back to the generic printout.
         let newer = serde_json::json!({"truncated":false,"items":[{"id":"0","kind":"hologram"}]});
         assert!(chat_history_tree(&newer).is_none());
+    }
+
+    #[test]
+    fn a_star_that_is_not_known_prints_as_unknown() {
+        let list = json!({"items": [
+            {"id": 1, "starred": null, "title": null},
+            {"id": 2, "starred": false},
+            {"id": 3, "starred": true},
+        ]});
+        let text = details(&list);
+        assert_eq!(text.matches("Starred: unknown\n").count(), 1);
+        assert_eq!(text.matches("Starred: No\n").count(), 1);
+        assert_eq!(text.matches("Starred: Yes\n").count(), 1);
+        assert!(text.contains("Title: —\n"));
     }
 
     #[test]

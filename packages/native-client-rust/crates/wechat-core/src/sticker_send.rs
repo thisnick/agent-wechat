@@ -278,6 +278,12 @@ impl Core {
             return self.finish_sticker_send(account, id, &plan);
         }
         ensure!(!plan.submitted, codes::STICKER_SUBMISSION_NEEDS_REVIEW);
+        if plan.offset == 0 {
+            // It may have waited in the queue; see `media_send_time.rs`.
+            // The month of its cached file goes with the time.
+            plan.created_at = wechat_protocol::wire::unix_time()?;
+            plan.cache_month.clear();
+        }
         self.validate_sticker_send_membership(account, &plan.request.source)?;
         if plan.source_id.is_none() {
             self.phase_media(account, id, "downloading")?;

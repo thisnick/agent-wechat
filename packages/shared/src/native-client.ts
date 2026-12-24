@@ -100,7 +100,7 @@ import { NATIVE_MAX_SOURCE_BYTES } from "./native.generated.ts";
 import { decimal, id, listQuery, NativeApiError } from "./native-transport.ts";
 import { NativeProfileMethods } from "./native-profile.ts";
 export { NativeApiError, validateNativeBaseUrl } from "./native-transport.ts";
-export type { NativeClientOptions, NativeListOptions } from "./native-transport.ts";
+export type { ExpiredRecall, NativeClientOptions, NativeListOptions } from "./native-transport.ts";
 export type { NativeBinaryContent, NativeImageQuality } from "./native-images.ts";
 export type { NativeOwnImage, NativeOwnQrCode } from "./native-profile.ts";
 /** Contact lists default to confirmed saved friends; all includes other cached people. */
@@ -215,29 +215,6 @@ export class NativeWeChatClient extends NativeProfileMethods {
   }
   operation(accountId: string, operationId: string, signal?: AbortSignal): Promise<NativeOperation> {
     return this.request(`v1/accounts/${id(accountId)}/account-operations/${id(operationId)}`, { signal });
-  }
-  /** Submit once with a stable key; inspect the returned operation after uncertainty. */
-  async recallMessage(accountId: string, messageId: string, serverId: string, idempotencyKey: string, signal?: AbortSignal): Promise<NativeOperation> {
-    if (typeof serverId !== "string" || !/^[1-9]\d{0,19}$/.test(serverId) || BigInt(serverId) > 18446744073709551615n)
-      throw new Error("Invalid exact recall server ID");
-    if (typeof idempotencyKey !== "string" || !idempotencyKey || idempotencyKey.length > 200 || /[\r\n]/.test(idempotencyKey))
-      throw new Error("Invalid recall idempotency key");
-    const operation = await this.request<NativeOperation>(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/recall`, {
-      method: "POST",
-      headers: { "Idempotency-Key": idempotencyKey },
-      body: JSON.stringify({ serverId }),
-      signal,
-    });
-    if (
-      !operation ||
-      operation.accountId !== accountId ||
-      operation.kind !== "message_recall" ||
-      typeof operation.id !== "string" ||
-      !operation.id ||
-      typeof operation.state !== "string"
-    )
-      throw new Error("Native recall operation identity is invalid");
-    return operation;
   }
   /** Transfers still waiting for their receiver, newest first, read from the saved profile. */
   pendingTransfers(accountId: string, direction?: TransferDirection, signal?: AbortSignal): Promise<NativeTransferPage> {
@@ -385,6 +362,10 @@ export class NativeWeChatClient extends NativeProfileMethods {
       typeof input === "string" ? { text: input } : input,
       Math.max(this.timeoutMs, this.mediaTimeoutMs),
     );
+  }
+  /** Star a favorite on WeChat, or take its star away. The favorite itself shows it with the sync that follows. */
+  setFavoriteStarred(accountId: string, favoriteId: number, starred: boolean): Promise<import("./native.generated.js").FavoriteTagsChange> {
+    return this.favoriteChange(`favorites/${id(String(favoriteId))}`, accountId, "PATCH", { starred });
   }
   /** Rename a Favorites tag on WeChat. */
   renameFavoriteTag(accountId: string, tagId: number, name: string): Promise<import("./native.generated.js").FavoriteChange> {

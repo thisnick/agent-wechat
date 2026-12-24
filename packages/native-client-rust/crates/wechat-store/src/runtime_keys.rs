@@ -190,6 +190,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     singleton("account-state", "Sealed account credentials."),
     singleton("account-sync-store-create", "Sealed parameters for creating the sync store; removed once it exists."),
     singleton("auto-connect", "Whether the account connects when the daemon starts."),
+    singleton("compressed-field-repair:done", "The one-time repair of compressed message fields saved without their content size has finished."),
     singleton("contact-labels-receipt", "Sealed reply of the last contact label list fetch."),
     singleton("contact-profile-backfill:done", "The one-time lookup of friends saved before whole contact records has finished."),
     singleton("contact-profile-backfill:queue", "Sealed queue of friends the one-time lookup still has to look up; removed when it finishes."),

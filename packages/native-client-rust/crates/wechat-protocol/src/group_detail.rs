@@ -1,5 +1,9 @@
 use super::*;
 
+#[path = "group_pins.rs"]
+mod group_pins;
+pub use group_pins::*;
+
 /// The ModContact field numbers that a record's field controls (field 89)
 /// list, in any group and at any version. See
 /// [`contact_fields::contact_field_controls`](crate::contact_fields::contact_field_controls)

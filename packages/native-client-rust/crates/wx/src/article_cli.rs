@@ -48,7 +48,7 @@ pub(crate) async fn run(r: &Remote, id: &str, output: Output) -> Result<()> {
 
 /// Text from a web page, safe to print: control characters other than a new line are
 /// shown escaped, so a page cannot send commands to the terminal.
-fn printable(text: &str) -> String {
+pub(crate) fn printable(text: &str) -> String {
     let mut safe = String::with_capacity(text.len());
     for c in text.chars() {
         if c != '\n' && (c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {

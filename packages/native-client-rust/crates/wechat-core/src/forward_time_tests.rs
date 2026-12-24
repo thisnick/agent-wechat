@@ -134,3 +134,46 @@ fn a_saved_receipt_gives_the_row_its_time() {
         assert_eq!(create_time(&core, &row.unwrap()), time);
     }
 }
+
+/// A text queued while the account was disconnected, and sent after it
+/// reconnected.
+#[tokio::test]
+async fn a_queued_text_gets_the_time_it_is_sent() {
+    const QUEUED: u32 = 1_700_000_000;
+    let texts = Arc::new(Texts::default());
+    let (_temp, core) = account(texts.clone());
+    let payload = json!({
+        "thread_id": "peer", "text": "waited", "created_at": QUEUED, "client_id": 7,
+    });
+    let sealed = core
+        .vault
+        .seal("one", "send-payload", payload.to_string().as_bytes())
+        .unwrap();
+    let (queued, _) = core
+        .store
+        .create_send("one", "waited", "peer", "hash", &sealed, "7")
+        .unwrap();
+
+    core.perform_send("one", &queued.id).await.unwrap();
+
+    let sent = core.store.send("one", &queued.id).unwrap();
+    assert_eq!(sent.state, "accepted");
+    let (created_at, clock) = texts.0.lock().unwrap()[0];
+    assert!(created_at > QUEUED && created_at <= clock, "{created_at}");
+    let kept = core.store.send_payload("one", &queued.id).unwrap();
+    let kept = core
+        .vault
+        .open_record("one", "send-payload", &kept)
+        .unwrap();
+    let kept: Value = serde_json::from_slice(&kept).unwrap();
+    assert_eq!(kept["created_at"], created_at);
+    let server = sent.server_id.unwrap();
+    let reader = core.profile_reader("one").unwrap();
+    let row = reader
+        .messages_by_server_id("peer", &server, None)
+        .unwrap()
+        .remove(0);
+    assert_eq!(row.create_time, i64::from(created_at));
+    core.check_recall_window("one", &row, i64::from(clock))
+        .unwrap();
+}

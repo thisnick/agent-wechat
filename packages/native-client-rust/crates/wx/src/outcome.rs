@@ -1,4 +1,5 @@
 use super::*;
+use serde::Deserialize as _;
 use std::sync::atomic::{AtomicI32, Ordering};
 static EXIT: AtomicI32 = AtomicI32::new(0);
 pub fn set_exit(code: i32) {
@@ -13,6 +14,7 @@ struct Error {
     code: String,
     reason: Option<String>,
     upstream_status: Option<u16>,
+    expired: Vec<ExpiredRecall>,
     message: String,
     retryable: Option<bool>,
     next: Vec<String>,
@@ -32,6 +34,8 @@ pub struct ClassifiedError {
     pub code: String,
     pub reason: Option<String>,
     pub upstream_status: Option<u16>,
+    /// The messages that made a batch recall fail because they are too old.
+    pub expired: Vec<ExpiredRecall>,
     pub message: String,
     pub retryable: bool,
     pub next: Vec<String>,
@@ -52,6 +56,38 @@ struct DaemonErrorBody {
     reason: Option<Value>,
     #[serde(default)]
     upstream_status: Option<Value>,
+    /// The pin that `group_pin_limit_reached` is about.
+    #[serde(default)]
+    pin: Option<Value>,
+    #[serde(default)]
+    expired: Option<Value>,
+}
+
+/// One message of a batch recall that is too old, as the daemon names it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpiredRecall {
+    pub message_id: String,
+    pub limit: String,
+}
+
+/// The late messages an error names, or none when any entry has another form.
+fn expired_recalls(value: Option<&Value>) -> Vec<ExpiredRecall> {
+    let items = value
+        .and_then(|value| Vec::<ExpiredRecall>::deserialize(value).ok())
+        .unwrap_or_default();
+    let valid = items.len() <= 100
+        && items.iter().all(|item| {
+            !item.message_id.is_empty()
+                && item.message_id.len() <= 4096
+                && !item.message_id.chars().any(char::is_control)
+                && safe_error_token(Some(&json!(item.limit))).is_some()
+        });
+    if valid {
+        items
+    } else {
+        Vec::new()
+    }
 }
 
 fn safe_error_token(value: Option<&Value>) -> Option<String> {
@@ -92,6 +128,7 @@ pub fn failure(exit: i32, code: &str, message: &str) -> anyhow::Error {
         code: code.into(),
         reason: None,
         upstream_status: None,
+        expired: Vec::new(),
         message: message.into(),
         retryable: None,
         next: Vec::new(),
@@ -111,6 +148,7 @@ pub fn failure_with_next(
         code: code.into(),
         reason: None,
         upstream_status: None,
+        expired: Vec::new(),
         message: message.into(),
         retryable: Some(retryable),
         next,
@@ -128,8 +166,22 @@ pub fn daemon_failure(status: reqwest::StatusCode, body: &Value) -> anyhow::Erro
     let reason = safe_error_token(parsed.as_ref().and_then(|err| err.reason.as_ref()));
     let upstream_status =
         valid_upstream_status(parsed.as_ref().and_then(|err| err.upstream_status.as_ref()));
+    let expired = if code == RECALL_WINDOW_EXPIRED {
+        expired_recalls(parsed.as_ref().and_then(|err| err.expired.as_ref()))
+    } else {
+        Vec::new()
+    };
     let exit = daemon_failure_exit(status.as_u16(), &code);
     let message = match (&reason, upstream_status) {
+        _ if !expired.is_empty() => {
+            let late = expired
+                .iter()
+                .map(|late| format!("{} ({})", late.message_id, recall_limit(&late.limit)));
+            format!(
+                "too late to recall ({status}): {code}; nothing was recalled. Too old: {}",
+                late.collect::<Vec<_>>().join(", ")
+            )
+        }
         (Some(reason), _) if code == RECALL_WINDOW_EXPIRED => {
             format!(
                 "too late to recall ({status}): {code}: {}",
@@ -146,16 +198,37 @@ pub fn daemon_failure(status: reqwest::StatusCode, body: &Value) -> anyhow::Erro
         }
         (None, None) => format!("daemon request failed ({status}): {code}"),
     };
+    let message = match parsed.as_ref().and_then(|err| err.pin.as_ref()) {
+        Some(pin) => format!("{message}: {}", full_group(pin)),
+        None => message,
+    };
     Error {
         exit,
         code,
         reason,
         upstream_status,
+        expired,
         message,
         retryable: None,
         next: Vec::new(),
     }
     .into()
+}
+
+/// Which pin a full group would lose, on one line.
+fn full_group(pin: &Value) -> String {
+    let summary: String = pin["summary"]
+        .as_str()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(80)
+        .collect();
+    let id = pin["id"].as_u64().unwrap_or_default();
+    format!("the group has five pins, and another would replace pin {id} ({summary}). Run it again with --replace-earliest to allow that")
 }
 
 pub fn classify(error: &anyhow::Error) -> (i32, String) {
@@ -182,6 +255,7 @@ pub fn describe(error: &anyhow::Error) -> ClassifiedError {
             code: structured.code.clone(),
             reason: structured.reason.clone(),
             upstream_status: structured.upstream_status,
+            expired: structured.expired.clone(),
             message,
             retryable: structured.retryable.unwrap_or(structured.exit == 3),
             next: structured.next.clone(),
@@ -193,6 +267,7 @@ pub fn describe(error: &anyhow::Error) -> ClassifiedError {
             code: "endpoint_unavailable".into(),
             reason: None,
             upstream_status: None,
+            expired: Vec::new(),
             message: format!("{error:#}"),
             retryable: true,
             next: Vec::new(),
@@ -236,6 +311,7 @@ pub fn describe(error: &anyhow::Error) -> ClassifiedError {
         code: code.into(),
         reason: None,
         upstream_status: None,
+        expired: Vec::new(),
         message: full,
         retryable: exit == 3,
         next: Vec::new(),
@@ -295,6 +371,9 @@ pub fn json_error(described: &ClassifiedError) -> Value {
     }
     if let Some(upstream_status) = described.upstream_status {
         error["upstreamStatus"] = json!(upstream_status);
+    }
+    if !described.expired.is_empty() {
+        error["expired"] = json!(described.expired);
     }
     if !described.next.is_empty() {
         error["next"] = json!(described.next);
@@ -440,6 +519,32 @@ mod tests {
         assert_eq!(described.exit, 9);
         assert_eq!(described.reason.as_deref(), Some("within_3_hours"));
         assert!(described.message.contains("within 3 hours of sending"));
+        let batch = describe(&daemon_failure(
+            reqwest::StatusCode::CONFLICT,
+            &json!({"error": {"code": "recall_window_expired", "expired": [
+                {"messageId": "msg_a", "limit": "within_2_minutes"}]}}),
+        ));
+        assert_eq!(batch.code, "recall_window_expired");
+        assert!(batch.message.contains("msg_a (messages can be recalled"));
+        assert_eq!(
+            json_error(&batch)["error"]["expired"],
+            json!([{"messageId": "msg_a", "limit": "within_2_minutes"}])
+        );
+        for bad in [
+            json!(null),
+            json!("msg_a"),
+            json!([null]),
+            json!([{"messageId": 1, "limit": "within_2_minutes"}]),
+            json!([{"messageId": "a\u{1b}[2J", "limit": "within_2_minutes"}]),
+            json!([{"messageId": "msg_a", "limit": "Some text"}]),
+        ] {
+            let other = describe(&daemon_failure(
+                reqwest::StatusCode::CONFLICT,
+                &json!({"error": {"code": "recall_window_expired", "expired": bad}}),
+            ));
+            assert_eq!(other.code, "recall_window_expired");
+            assert!(other.expired.is_empty());
+        }
         assert!(refused("within_5_days")
             .message
             .contains("within 5 days of sending"));
