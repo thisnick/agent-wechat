@@ -11,6 +11,8 @@ pub use contact_requests::{ContactRequestQuery, ContactUpdate};
 pub use wechat_protocol::{ContactPrivacySettings, MAX_CONTACT_REMARK_BYTES};
 #[path = "checkpoint.rs"]
 mod checkpoint;
+#[path = "compressed_field_repair.rs"]
+mod compressed_field_repair;
 #[path = "contact_hydration.rs"]
 mod contact_hydration;
 #[path = "contact_labels.rs"]
@@ -60,6 +62,7 @@ mod openim_projection;
 pub(crate) mod openim_sync;
 #[path = "outgoing_recall.rs"]
 mod outgoing_recall;
+pub use outgoing_recall::{ExpiredRecall, RecallTarget, RecallsExpired};
 #[path = "transfer_actions.rs"]
 mod transfer_actions;
 #[path = "voice_transcripts.rs"]
@@ -210,10 +213,14 @@ pub struct CoreShared {
     /// each account of this Core (`test_profile_template.rs`).
     #[cfg(test)]
     pub(crate) template_proofs: Mutex<BTreeMap<String, String>>,
+    #[cfg(test)]
+    pub(crate) media_projection_hooks: crate::media::ProjectionTestHooks,
     pub(crate) profile_format_key: Mutex<Option<zeroize::Zeroizing<Vec<u8>>>>,
     pub(crate) bootstrap_leases: Mutex<std::collections::BTreeSet<String>>,
     /// Queued contact label list fetches, per account (`contact_labels.rs`).
     pub(crate) contact_label_refreshes: Mutex<BTreeMap<String, contact_labels::LabelRefresh>>,
+    /// Accounts whose older messages were looked at (`compressed_field_repair.rs`).
+    compressed_field_repairs: Mutex<BTreeMap<String, compressed_field_repair::RepairState>>,
     /// Accounts whose one-time contact profile lookup may have work
     /// (`contact_profile_backfill.rs`).
     pub(crate) contact_profile_backfills: Mutex<std::collections::BTreeSet<String>>,
@@ -516,9 +523,12 @@ impl Core {
                 projection_command_attempts: std::sync::atomic::AtomicUsize::new(0),
                 #[cfg(test)]
                 template_proofs: Mutex::new(BTreeMap::new()),
+                #[cfg(test)]
+                media_projection_hooks: crate::media::ProjectionTestHooks::default(),
                 profile_format_key: Mutex::new(Some(crate::format::global_mmkv_format_key())),
                 bootstrap_leases: Mutex::new(bootstrap_leases),
                 contact_label_refreshes: Mutex::new(BTreeMap::new()),
+                compressed_field_repairs: Mutex::default(),
                 contact_profile_backfills: Mutex::new(std::collections::BTreeSet::new()),
                 startup_profiles_recovered: AtomicBool::new(false),
                 media_storage_maintained: AtomicBool::new(false),
@@ -1927,7 +1937,7 @@ impl Core {
             let plain = core
                 .vault
                 .open_record(&account, "send-payload", &encrypted)?;
-            let payload: SendPayload = serde_json::from_slice(&plain)?;
+            let mut payload: SendPayload = serde_json::from_slice(&plain)?;
             let mut state = core.account_state(&account)?;
             let native = core.account_upstream(&account)?;
             if let Some(mentions) = &payload.mentions {
@@ -1995,7 +2005,7 @@ impl Core {
             } else {
                 None
             };
-            if !core.store.claim_send(&account, &id)? {
+            if !core.claim_send_now(&account, &id, &mut payload)? {
                 return Ok(());
             }
             // Set by the pre-submission guard, which may run on another thread.
@@ -2673,7 +2683,7 @@ impl Core {
                 let backfill_delay = core.backfill_contact_profiles(&owned).unwrap_or(None);
                 // A failed label refresh is kept with its reason and retried
                 // later; it never stops the tick.
-                let _ = core.refresh_due_contact_labels(&owned, Some(&mut permit));
+                core.refresh_labels_in_session(&owned, &mut permit, &fence)?;
                 if core.store.pending_sync_count(&owned)? == 0 {
                     core.save_profile_checkpoint(&owned);
                 }

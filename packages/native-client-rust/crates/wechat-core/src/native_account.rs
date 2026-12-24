@@ -437,6 +437,10 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(heartbeat(cursor: &[u8]) -> wechat_protocol::Heartbeat => heartbeat);
     forward!(group_mutation_raw(request: &wechat_protocol::GroupRpc) -> Vec<u8> => group_mutation_raw);
     forward!(group_detail_raw(room: &str) -> Vec<u8> => group_detail_raw);
+    forward!(group_pin_change_raw(
+        room: &str,
+        change: &wechat_protocol::GroupPinChange
+    ) -> Vec<u8> => group_pin_change_raw);
     forward!(group_qr_code_raw(room: &str) -> Vec<u8> => group_qr_code_raw);
     forward!(own_profile_raw() -> Vec<u8> => own_profile_raw);
     forward!(own_profile_oplog_raw(
@@ -626,6 +630,7 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(favorites_bind_tags(bindings: &[wechat_protocol::favorites::FavoriteTagBinding]) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_bind_tags);
     forward!(favorites_rename_tags(renames: &[wechat_protocol::favorites::FavoriteTagRename]) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_rename_tags);
     forward!(favorites_delete_tags(ids: &[u32]) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_delete_tags);
+    forward!(favorites_star(id: u32, starred: bool) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_star);
     forward!(favorites_add(request: &wechat_protocol::favorites::FavoriteAddRequest) -> wechat_protocol::favorites::FavoriteAddReply => favorites_add);
     forward!(favorites_touch(id: u32, update_time: u32) -> wechat_protocol::favorites::FavoriteTouchReply => favorites_touch);
     forward!(favorites_edit(id: u32, xml: &str) -> wechat_protocol::favorites::FavoriteEditReply => favorites_edit);

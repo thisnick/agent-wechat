@@ -62,6 +62,8 @@ pub enum Service {
     Favorites,
     /// A group's invite QR code.
     GroupQrCode,
+    /// A group's pinned messages: reading the list, pinning and unpinning.
+    GroupPins,
     /// Web page authorization (`geta8key` family).
     WebView,
     /// Per-contact typing ticket sync (`bypinfosynctypingcontactticket`).
@@ -112,6 +114,7 @@ impl Service {
             Self::Moments => "Moments service",
             Self::Favorites => "Favorites service",
             Self::GroupQrCode => "Group QR code",
+            Self::GroupPins => "Group pins",
             Self::WebView => "Web page authorization",
             Self::TypingTicketSync => "Typing ticket sync service",
             Self::OwnProfile => "Own profile service",
@@ -179,6 +182,7 @@ impl ServiceRejected {
                     | Service::Sync
                     | Service::Contact
                     | Service::ContactSync
+                    | Service::Room
                     | Service::TypingTicketSync
                     | Service::AppAttachment
                     | Service::SavedDeviceLogin
@@ -188,6 +192,7 @@ impl ServiceRejected {
                     | Service::UploadAvatar
                     | Service::OwnQrCode
                     | Service::VoiceTranscription
+                    | Service::GroupPins
                     | Service::MiniProgram
             )
     }
@@ -300,6 +305,7 @@ mod tests {
             Service::Sync,
             Service::Contact,
             Service::ContactSync,
+            Service::Room,
             Service::AppAttachment,
             Service::SavedDeviceLogin,
             Service::AccountAuthentication,
@@ -308,6 +314,7 @@ mod tests {
             Service::UploadAvatar,
             Service::OwnQrCode,
             Service::VoiceTranscription,
+            Service::GroupPins,
             Service::MiniProgram,
         ] {
             assert!(is_session_rejected(

@@ -305,6 +305,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (codes::READ_STATE_CONFLICT, 409, "read_state_conflict"),
+    (
+        codes::RECALL_BATCH_MIXED_CHATS,
+        400,
+        "recall_batch_mixed_chats",
+    ),
     (codes::RECALL_CONFIRMATION_REQUIRED, 500, "operation_failed"),
     (
         codes::RECALL_CONTROL_ACCOUNT_MISSING,
@@ -361,6 +366,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "recall_target_unavailable",
     ),
+    (codes::RECALL_WINDOW_EXPIRED, 409, "recall_window_expired"),
     (
         codes::RED_PACKET_STATUS_UNAVAILABLE,
         502,

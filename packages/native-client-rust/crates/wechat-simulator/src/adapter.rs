@@ -157,6 +157,18 @@ impl Upstream for SimulatorUpstream {
             request: request.clone(),
         })
     }
+    fn group_pin_change_raw(
+        &self,
+        state: &mut AccountState,
+        room: &str,
+        change: &wechat_protocol::GroupPinChange,
+    ) -> Result<Vec<u8>> {
+        self.rpc(&Request::GroupPinChange {
+            session: self.session(state)?,
+            room: room.into(),
+            change: change.clone(),
+        })
+    }
     fn group_qr_code_raw(&self, state: &mut AccountState, room: &str) -> Result<Vec<u8>> {
         self.rpc(&Request::GroupQrCode {
             session: self.session(state)?,
@@ -474,6 +486,17 @@ impl Upstream for SimulatorUpstream {
             request: FavoritesRpc::DeleteTags { ids: ids.to_vec() },
         })
     }
+    fn favorites_star(
+        &self,
+        state: &mut AccountState,
+        id: u32,
+        starred: bool,
+    ) -> Result<favorites::FavoriteChangeReply> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::Star { id, starred },
+        })
+    }
     fn favorites_add(
         &self,
         state: &mut AccountState,
@@ -566,6 +589,13 @@ impl Upstream for SimulatorUpstream {
                     _ => bail!(wechat_error::codes::UNSUPPORTED_SIMULATOR_OPERATION),
                 },
             },
+            MomentsRequest::Pin(id, pinned) => MomentsRpc::Pin {
+                id: *id,
+                pinned: *pinned,
+            },
+            MomentsRequest::PinnedPosts(username, _) => MomentsRpc::PinnedPosts {
+                username: username.clone(),
+            },
             MomentsRequest::Post(post) => MomentsRpc::Publish {
                 client_id: post.client_id.clone(),
                 create_time: post.object.create_time,
@@ -597,7 +627,17 @@ impl Upstream for SimulatorUpstream {
             }
             MomentsRequest::Post(_) => MomentsReply::Posted(Box::new(moments::decode_post(&raw)?)),
             MomentsRequest::Timeline(_) => MomentsReply::Timeline(moments::decode_timeline(&raw)?),
-            MomentsRequest::UserPage(_) => MomentsReply::UserPage(moments::decode_user_page(&raw)?),
+            MomentsRequest::UserPage(_) => MomentsReply::UserPage(
+                moments::decode_user_page(&raw)?,
+                moments::decode_user_page_pinned(&raw)?,
+            ),
+            MomentsRequest::Pin(..) => {
+                moments::decode_pin(&raw)?;
+                MomentsReply::Pinned
+            }
+            MomentsRequest::PinnedPosts(..) => {
+                MomentsReply::PinnedPosts(moments::decode_pinned(&raw)?)
+            }
             MomentsRequest::ObjectOp(..) | MomentsRequest::CdnRoutes => {
                 moments::decode_object_op(&raw)?;
                 MomentsReply::ObjectOp

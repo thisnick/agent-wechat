@@ -377,7 +377,14 @@ fn fields(message: &AddMessage, body: &[u8], sort: i64) -> Result<(RawFields, St
     let summary = match message.message_type {
         10000 => {
             let text = std::str::from_utf8(body)?;
-            crate::payments::stored_notice(text).unwrap_or_else(|| text.to_string())
+            let own = if message.outgoing {
+                &message.from
+            } else {
+                &message.to
+            };
+            crate::payments::stored_notice(text)
+                .or_else(|| crate::group_pin_notices::stored_notice(text, Some(own)))
+                .unwrap_or_else(|| text.to_string())
         }
         1 => std::str::from_utf8(body)?.to_string(),
         42 | 66 | 67 => crate::contact_cards::session_summary_for_card(

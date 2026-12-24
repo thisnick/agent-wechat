@@ -16,6 +16,7 @@ enum Sent {
     Bind(Vec<FavoriteTagBinding>),
     Rename(Vec<FavoriteTagRename>),
     DeleteTags(Vec<u32>),
+    Star(u32, bool),
     /// One page of the tag stream was read.
     TagPage,
 }
@@ -129,6 +130,14 @@ impl crate::upstream::Upstream for Server {
         ids: &[u32],
     ) -> Result<FavoriteChangeReply> {
         self.answer(Sent::DeleteTags(ids.to_vec()), ids)
+    }
+    fn favorites_star(
+        &self,
+        _: &mut AccountState,
+        id: u32,
+        starred: bool,
+    ) -> Result<FavoriteChangeReply> {
+        self.answer(Sent::Star(id, starred), &[id])
     }
     fn favorites_sync_page(
         &self,
@@ -345,6 +354,7 @@ async fn a_tag_change_sends_every_tag_at_once_and_stores_created_tags() {
         change,
         FavoriteTagsChange {
             id: 1,
+            starred: None,
             tags: vec![
                 edit(Some(8), "home", Add, Applied),
                 edit(Some(9), "新的", Add, Applied),
@@ -394,6 +404,48 @@ async fn a_tag_change_sends_every_tag_at_once_and_stores_created_tags() {
             "新的",
             FavoriteTagOperation::Bind
         )]))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_star_is_sent_once_and_shown_by_the_sync_that_follows() {
+    let (_temporary, core, server) = fixture(vec![
+        Answer::Each(0),
+        Answer::Each(0),
+        Answer::Rejected(-1),
+        Answer::Lost,
+    ]);
+    hold_sync(&core);
+    for starred in [true, false] {
+        let change = core.star_favorite("one", 1, starred).await.unwrap();
+        assert_eq!(
+            change,
+            FavoriteTagsChange {
+                id: 1,
+                starred: Some(starred),
+                tags: vec![],
+                profile_error: None,
+            }
+        );
+        assert_eq!(queued_sync(&core), Some(FavoriteSyncScene::Notified));
+    }
+    // The stored copy is WeChat's, which has no star field here.
+    let stored = core.favorite("one", 1).await.unwrap();
+    assert_eq!(stored.summary.starred, None);
+    let rejected = core.star_favorite("one", 1, true).await.unwrap_err();
+    assert!(codes::FAVORITE_CHANGE_REJECTED.is(&rejected));
+    let lost = core.star_favorite("one", 1, true).await.unwrap_err();
+    assert!(codes::FAVORITE_CHANGE_UNCERTAIN.is(&lost));
+    let missing = core.star_favorite("one", 99, true).await.unwrap_err();
+    assert!(codes::FAVORITE_NOT_FOUND.is(&missing));
+    assert_eq!(
+        server.sent(),
+        [
+            Sent::Star(1, true),
+            Sent::Star(1, false),
+            Sent::Star(1, true),
+            Sent::Star(1, true),
+        ]
     );
 }
 

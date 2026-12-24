@@ -4,52 +4,18 @@
 use super::*;
 
 impl Core {
-    /// Fetch the invite QR code of a group this account has joined. The live
-    /// read holds the account guard and session fence like other interactive
-    /// reads, and saves renewed credentials only if nothing replaced them.
+    /// Fetch the invite QR code of a group this account has joined.
     pub(crate) async fn group_qr_code(
         self: &Arc<Self>,
         account: &str,
         group: &str,
     ) -> Result<crate::GroupQrImage> {
-        ensure!(group.ends_with("@chatroom"), codes::INVALID_GROUP_IDENTITY);
-        self.session_request(account, "group_qr_code", |fence| async move {
-            let guard = self.lock_account(account).await?;
-            let core = self.clone();
-            let (account, group) = (account.to_owned(), group.to_owned());
-            blocking(move || {
-                core.ensure_joined_group(&account, &group)?;
-                let mut permit = crate::account_network::AccountNetworkPermit {
-                    guard: Some(guard),
-                    runtime: tokio::runtime::Handle::current(),
-                };
-                let mut state = core.session_state(&account, &fence)?;
-                let expected = core
-                    .store
-                    .runtime(&account, "account-state")?
-                    .context(codes::AUTH_REQUIRED)?;
-                let desired = core.store.runtime(&account, "desired")?;
-                let raw = permit.transfer(&core, &account, || {
-                    core.account_upstream(&account)?
-                        .group_qr_code_raw(&mut state, &group)
-                })?;
-                core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
-                qr_image(&raw)
-            })
-            .await
+        self.live_group(account, group, "group_qr_code", |live| {
+            let raw =
+                live.request(|upstream, state, group| upstream.group_qr_code_raw(state, group))?;
+            qr_image(&raw)
         })
         .await
-    }
-    fn ensure_joined_group(&self, account: &str, group: &str) -> Result<()> {
-        let contact = self.group_contact(account, group)?;
-        ensure!(
-            contact.is_group
-                && matches!(contact.local_type, Some(1..=3))
-                && contact_not_deleted(&contact.raw_fields)
-                && integer(&contact.raw_fields, "is_in_chat_room") == Some(1),
-            codes::ORDINARY_GROUP_REQUIRED
-        );
-        Ok(())
     }
 }
 
