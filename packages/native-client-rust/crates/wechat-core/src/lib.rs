@@ -150,6 +150,8 @@ mod message_sessions;
 mod recall_evidence;
 mod recalls;
 mod thread_summaries;
+mod thread_unread;
+pub use thread_unread::{ThreadUnreadMark, ThreadUnreadSyncState};
 mod transfer_list;
 pub use transfer_list::TransferDirection;
 mod typing;

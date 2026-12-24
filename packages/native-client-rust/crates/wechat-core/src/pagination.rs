@@ -52,6 +52,17 @@ mod message_pages;
 // Large history exports need a bounded window longer than an interactive read.
 const VIEW_SECONDS: i64 = 30 * 60;
 
+/// A chat's kind in the chat list, read from its ID.
+fn catalog_thread_kind(id: &str) -> &'static str {
+    if id.ends_with("@chatroom") {
+        "group"
+    } else if id == "filehelper" || id.starts_with("weixin") {
+        "system"
+    } else {
+        "direct"
+    }
+}
+
 impl Core {
     pub(crate) fn group_member(&self, account: &str, group: &str, username: &str) -> Result<Value> {
         wechat_protocol::ordinary_identity(group)?;
@@ -477,7 +488,6 @@ impl Core {
                         .iter()
                         .map(|thread| thread.username.clone())
                         .collect();
-                    let versions = self.store.read_versions(account, &ids)?;
                     let pinned = reader.thread_pinned(&ids).unwrap_or_default();
                     for thread in &page.items {
                         thread_order.insert(
@@ -495,7 +505,13 @@ impl Core {
                             ),
                         );
                     }
-                    (page.items.into_iter().map(|t|{let id=t.username;let kind=if id.ends_with("@chatroom"){"group"}else if id=="filehelper"||id.starts_with("weixin"){"system"}else{"direct"};Ok(json!({"id":id,"peerId":id,"accountId":account,"kind":kind,"displayName":t.label,"unreadCount":t.unread_count,"readStateVersion":Self::read_state_hash(&id,reader.generation(),versions.get(&id).map(String::as_str).unwrap_or("0"))?,"history":{"coverage":"partial","localCount":null},"version":reader.generation()}))}).collect::<Result<Vec<_>>>()?,page.next_cursor)
+                    let rows = self.thread_rows(
+                        account,
+                        &page.items,
+                        reader.generation(),
+                        catalog_thread_kind,
+                    )?;
+                    (rows, page.next_cursor)
                 }
                 "contacts" => {
                     let page = reader.contacts(&q)?;

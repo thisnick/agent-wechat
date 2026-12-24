@@ -595,8 +595,13 @@ try {
   assert.equal((await committed(streamB, "incoming", resumeCursor)).data.messageId, missed.data.messageId);
   await unsubscribe(streamA);
   await unsubscribe(streamB);
+  const markedUnread = async (thread) => (await a.thread("personal", thread)).markedUnread;
+  await control({ op: "thread_unread", account: "personal", peer: "filehelper" });
+  await waitFor("unread mark from another device", () => markedUnread("filehelper"));
   await stopHub();
   await control({ op: "inbound", account: "personal", peer: "sim_mei", body: "Arrived while the hub was stopped", notify: false });
+  await control({ op: "thread_unread", account: "personal", peer: "sim_mei", notify: false });
+  await control({ op: "thread_read", account: "personal", peer: "filehelper", notify: false });
   hub = await start("hub", ["--upstream", remote.ready.upstream]);
   const restarted = await attach();
   assert.equal(restarted.serverId, initialStatus.serverId);
@@ -605,6 +610,10 @@ try {
   await waitFor("durable catch-up after hub restart", async () =>
     (await a.messages("personal", "sim_mei")).items.some((item) => item.body === "Arrived while the hub was stopped"),
   );
+  await waitFor("unread mark made while the hub was stopped", () => markedUnread("sim_mei"));
+  await waitFor("read made while the hub was stopped", async () => !(await markedUnread("filehelper")));
+  await control({ op: "thread_read", account: "personal", peer: "sim_mei" });
+  await waitFor("read on another device", async () => !(await markedUnread("sim_mei")));
   const caughtUp = (await a.messages("personal", "sim_mei")).items.find((item) => item.body === "Arrived while the hub was stopped");
   assert.equal(
     (await a.events("personal", resumeCursor, 200)).items.find((event) => event.kind === "message.committed" && event.data.messageId === caughtUp.id).data
@@ -898,6 +907,7 @@ try {
         "inbound push",
         "SSE resume",
         "restart and catch-up",
+        "unread marks and reads from another device, live and while the hub was stopped",
         "account isolation",
         "revocation/logout",
         "virtual clock expiry",

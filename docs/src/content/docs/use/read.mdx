@@ -1,6 +1,6 @@
 ---
 title: Read and follow chats
-description: List and search chats and messages, read shared articles, look up Mini Programs, pin and fold chats, follow new messages as they arrive, mark chats read, read and organize your Favorites, and read Moments and their notices.
+description: List and search chats and messages, read shared articles, look up Mini Programs, pin and fold chats, follow new messages as they arrive, mark chats read or unread, read and organize your Favorites, and read Moments and their notices.
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -309,6 +309,32 @@ Add `--json` for one JSON event per line. The first run starts from the newest e
 </Tabs>
 
 This marks the whole chat read on your other devices too. If the chat changed since you read it, the request is refused. Read the chat again and retry.
+
+## Mark a chat unread
+
+To come back to a chat later, mark it unread, as you can from the chat list in WeChat:
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx chats unread CHAT_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" \
+  "$WX/accounts/$ACCOUNT/threads/CHAT_ID/unread-mark"
+```
+
+</TabItem>
+</Tabs>
+
+The chat then shows `markedUnread: true` and a `badgeCount` of at least 1. Its `unreadCount` still counts only unread messages. The mark goes to your other devices too: `remoteSync` in the response says whether WeChat accepted it. Marking the chat read, here or on another device, removes the mark. Official accounts and WeChat's built-in service chats can't be marked unread.
+
+If WeChat's answer is lost when you mark a chat read, `phoneNotification.state` is `needs_review` and your other devices may still show the chat as unread. To send the read again, mark the chat unread and then read.
 
 ## Read your Favorites
 

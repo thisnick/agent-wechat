@@ -207,6 +207,7 @@ enum wechat_protocol::ContactMark | enum | A contact setting kept as one `contac
 enum wechat_protocol::GroupMutation | enum | MISSING DOC
 enum wechat_protocol::LoginStatus | enum | MISSING DOC
 enum wechat_protocol::Service | #[non_exhaustive] enum | The response boundary that reported a non-zero service code.
+enum wechat_protocol::SessionMark | enum | What a [`SessionMarkNotification`] tells the account's other devices.
 enum wechat_protocol::calls::audio_packet::LiveMediaError | #[non_exhaustive] enum | Why a `Live96` call failed, for the causes that callers handle differently.
 enum wechat_protocol::calls::audio_packet::TransmitScope | enum | The owner must establish a fresh media generation before authorizing sends. The legacy relay scope trades cross-direction audio nonce uniqueness for interoperability with peers that share media key material. It also permits authenticated receive nonce reuse, with bounded ciphertext replay filtering.
 enum wechat_protocol::calls::host_policy::CallHostPolicy | enum | MISSING DOC
@@ -513,6 +514,9 @@ field wechat_protocol::SendContactRequest::privacy | core::option::Option<wechat
 field wechat_protocol::SendContactRequest::target | wechat_protocol::client::contact_requests::ContactRequestTarget | Exact resolved verification target and private ticket.
 field wechat_protocol::ServiceRejected::code | i32 | Signed code returned by that boundary.
 field wechat_protocol::ServiceRejected::service | wechat_protocol::errors::Service | Response boundary that reported the code.
+field wechat_protocol::SessionMarkNotification::client_message_id | alloc::string::String | Request identity sent in `StatusNotifyRequest.ClientMsgId`.
+field wechat_protocol::SessionMarkNotification::mark | wechat_protocol::client::status_notify::SessionMark | The mark to announce.
+field wechat_protocol::SessionMarkNotification::peer_username | alloc::string::String | Target peer or group username.
 field wechat_protocol::SessionReadNotification::client_message_id | alloc::string::String | A stable request identity retained with the durable frozen boundary.
 field wechat_protocol::SessionReadNotification::last_message_create_time | u32 | Creation timestamp (Unix seconds) of that message.
 field wechat_protocol::SessionReadNotification::last_message_server_id | alloc::string::String | Decimal server message ID of the last read message.
@@ -2009,6 +2013,7 @@ field wechat_protocol::read_control::RemoteMomentFeedRead::up_to | u32 | Read-th
 field wechat_protocol::read_control::RemoteMomentNoticesRead::up_to | core::option::Option<u32> | Read-through cutoff in Unix seconds from `<arg>`, or `None` when `<arg>` is empty or `0` (meaning mark all unread notices read).
 field wechat_protocol::read_control::RemoteThreadRead::thread | alloc::string::String | Peer or group username of the conversation.
 field wechat_protocol::read_control::RemoteThreadRead::through_time | i64 | Read-through cutoff in Unix seconds. The official handler uses the AddMsg notification time as its local clear cutoff; the JSON last-message time is not that cutoff.
+field wechat_protocol::read_control::RemoteThreadUnread::thread | alloc::string::String | Peer or group username of the conversation.
 field wechat_protocol::red_packets::HongBaoResult::retcode | i32 | Inner `RetText.retcode`; `0` when absent, as the official client reads it.
 field wechat_protocol::red_packets::HongBaoResult::retmsg | alloc::string::String | Inner `RetText.retmsg`, shown when the service refuses.
 field wechat_protocol::red_packets::HongBaoResult::service_code | i32 | Outer `BaseResponse` result; `0` when the service handled the request.
@@ -2305,6 +2310,7 @@ fn wechat_protocol::AsyncAccountRequest::moments_user_page | async fn(&mut self,
 fn wechat_protocol::AsyncAccountRequest::mutate_custom_sticker | async fn(&mut self, id: &str, action: &wechat_protocol::custom_stickers::CustomStickerMutation) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled Saved membership/placement intent and return the raw reply.
 fn wechat_protocol::AsyncAccountRequest::notify_moment_notices_read | async fn(&mut self, request: &wechat_protocol::client::status_notify::MomentNoticesReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell other devices of this account that Moments notices were read.
 fn wechat_protocol::AsyncAccountRequest::notify_read_session | async fn(&mut self, request: &wechat_protocol::client::status_notify::SessionReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell the server a conversation was read.
+fn wechat_protocol::AsyncAccountRequest::notify_session_mark | async fn(&mut self, request: &wechat_protocol::client::status_notify::SessionMarkNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell other devices of this account that a conversation was marked unread or read.
 fn wechat_protocol::AsyncAccountRequest::open_red_packet | async fn(&mut self, request: &wechat_protocol::red_packets::RedPacketOpenRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketOpenReply> | Open a red packet (`openwxhb`). Never resend it after an error.
 fn wechat_protocol::AsyncAccountRequest::own_profile_oplog_raw | async fn(&mut self, ops: &[wechat_protocol::own_profile::OwnProfileOplog]) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one or more self-profile oplog mutations (`oplog`, CGI 681) as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::own_profile_raw | async fn(&mut self) -> anyhow::Result<alloc::vec::Vec<u8>> | Fetch the logged-in account's own profile (`getprofile`, CGI 302) as raw reply bytes.
@@ -2442,6 +2448,7 @@ fn wechat_protocol::NativeClient::moments_user_page | async fn(&self, request: &
 fn wechat_protocol::NativeClient::mutate_custom_sticker | async fn(&self, id: &str, action: &wechat_protocol::custom_stickers::CustomStickerMutation) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled Saved mutation and return the original response even on service rejection. Retain it before decoding and then refresh the list. A transport error after submission leaves an uncertain outcome.
 fn wechat_protocol::NativeClient::notify_moment_notices_read | async fn(&self, notification: &wechat_protocol::client::status_notify::MomentNoticesReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell other devices of this account that Moments notices up to `notification.max_create_time` were read (`statusnotify`, opcode 7).
 fn wechat_protocol::NativeClient::notify_read_session | async fn(&self, notification: &wechat_protocol::client::status_notify::SessionReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | MISSING DOC
+fn wechat_protocol::NativeClient::notify_session_mark | async fn(&self, notification: &wechat_protocol::client::status_notify::SessionMarkNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell the account's other devices that a conversation was marked unread, or read without naming a message. Sent once; the server does not echo the mark back to this session, so the caller records it locally.
 fn wechat_protocol::NativeClient::open_push_connection | async fn(&self) -> anyhow::Result<wechat_protocol::client::account::push::AsyncPushConnection> | Open an authenticated asynchronous notification connection using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::open_red_packet | async fn(&self, request: &wechat_protocol::red_packets::RedPacketOpenRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketOpenReply> | Open a red packet (`openwxhb`, CGI 1685). This claims money and carries no client request ID: after any error the outcome is uncertain. Never resend automatically; call [`Self::receive_red_packet`] instead.
 fn wechat_protocol::NativeClient::own_profile | async fn(&self) -> anyhow::Result<wechat_protocol::own_profile::OwnProfile> | Fetch and decode the logged-in account's personal profile (CGI 302).
@@ -3244,9 +3251,10 @@ fn wechat_protocol::quote_send::quote_send_request_with_source | fn(state: &wech
 fn wechat_protocol::quote_send::quote_xml | fn(sender: &str, text: &str, reference: &wechat_protocol::quote_send::QuoteReference) -> anyhow::Result<alloc::string::String> | Build an appmsg fragment, followed by fromusername, as required by the app-message carrier. Embedded source XML remains text inside content.
 fn wechat_protocol::read_control::parse_remote_moment_feed_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteMomentFeedRead> | Return the Moments feed read cutoff from a self-to-self AddMsg type 51 opcode 9 control whose function name is `MomentsTimelineStatus`.
 fn wechat_protocol::read_control::parse_remote_moment_notices_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteMomentNoticesRead> | Return the Moments notice read cutoff from a self-to-self AddMsg type 51 opcode 7 control whose function name is `MomentsUnreadMsgStatus`.
-fn wechat_protocol::read_control::parse_remote_thread_entry_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Project only the shared unread component for the strict own-to-peer entry form. Linux 4.1.13.26's 0x61f92c0 -> 0x638ce60 -> 0x638dd10 uses the outer AddMsg time. Session preparation, recent handling and observers stay pending.
-fn wechat_protocol::read_control::parse_remote_thread_exit_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Opcode 5 includes a bounded unread-clear side effect, plus distinct session exit behavior. Parsing this form does not mark its complete control applied.
+fn wechat_protocol::read_control::parse_remote_thread_entry_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Project only the shared unread component for the strict own-to-peer entry form. Linux 4.1.13.26's 0x61f92c0 -> 0x638ce60 -> 0x638dd10 uses the outer AddMsg time. Session preparation, recent handling and observers stay pending. A phone sends message ID 0 when the chat's last entry has no server ID.
+fn wechat_protocol::read_control::parse_remote_thread_exit_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Opcode 5 includes a bounded unread-clear side effect, plus distinct session exit behavior. Parsing this form does not mark its complete control applied. Message ID 0 is accepted here as it is for opcode 2.
 fn wechat_protocol::read_control::parse_remote_thread_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Return only the observed own-account -> peer opcode 1 lastMessage form. Missing, ambiguous, foreign-account and other opcode controls remain blocked by the caller; opcodes 2 and 5 are not aliases for opcode 1.
+fn wechat_protocol::read_control::parse_remote_thread_unread | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadUnread> | Return the conversation another device marked unread (opcode 13).
 fn wechat_protocol::red_packets::HongBaoResult::succeeded | fn(&self) -> bool | Whether the outer service response and inner JSON both succeeded.
 fn wechat_protocol::red_packets::RedPacketDetailRequest::validate | fn(&self) -> anyhow::Result<()> | Check the detail query parameters before sending.
 fn wechat_protocol::red_packets::RedPacketOpenRequest::validate | fn(&self) -> anyhow::Result<()> | Check the open parameters before sending.
@@ -3424,6 +3432,8 @@ impl core::clone::Clone for wechat_protocol::RoomRoster | impl | -
 impl core::clone::Clone for wechat_protocol::SendContactRequest | impl | -
 impl core::clone::Clone for wechat_protocol::Service | impl | -
 impl core::clone::Clone for wechat_protocol::ServiceRejected | impl | -
+impl core::clone::Clone for wechat_protocol::SessionMark | impl | -
+impl core::clone::Clone for wechat_protocol::SessionMarkNotification | impl | -
 impl core::clone::Clone for wechat_protocol::SessionReadNotification | impl | -
 impl core::clone::Clone for wechat_protocol::SessionReadReply | impl | -
 impl core::clone::Clone for wechat_protocol::StickerId | impl | -
@@ -3694,6 +3704,7 @@ impl core::clone::Clone for wechat_protocol::quote_send::ResolvedPartialQuote | 
 impl core::clone::Clone for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::clone::Clone for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::clone::Clone for wechat_protocol::read_control::RemoteThreadRead | impl | -
+impl core::clone::Clone for wechat_protocol::read_control::RemoteThreadUnread | impl | -
 impl core::clone::Clone for wechat_protocol::red_packets::HongBaoResult | impl | -
 impl core::clone::Clone for wechat_protocol::red_packets::RedPacketBase | impl | -
 impl core::clone::Clone for wechat_protocol::red_packets::RedPacketClaimRecord | impl | -
@@ -3776,6 +3787,8 @@ impl core::cmp::Eq for wechat_protocol::OpenImContact | impl | -
 impl core::cmp::Eq for wechat_protocol::OpenImServiceError | impl | -
 impl core::cmp::Eq for wechat_protocol::Service | impl | -
 impl core::cmp::Eq for wechat_protocol::ServiceRejected | impl | -
+impl core::cmp::Eq for wechat_protocol::SessionMark | impl | -
+impl core::cmp::Eq for wechat_protocol::SessionMarkNotification | impl | -
 impl core::cmp::Eq for wechat_protocol::SessionReadNotification | impl | -
 impl core::cmp::Eq for wechat_protocol::SessionReadReply | impl | -
 impl core::cmp::Eq for wechat_protocol::StickerId | impl | -
@@ -3991,6 +4004,7 @@ impl core::cmp::Eq for wechat_protocol::quote_send::ResolvedPartialQuote | impl<
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteThreadRead | impl | -
+impl core::cmp::Eq for wechat_protocol::read_control::RemoteThreadUnread | impl | -
 impl core::cmp::Eq for wechat_protocol::red_packets::HongBaoResult | impl | -
 impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketBase | impl | -
 impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketClaimRecord | impl | -
@@ -4048,6 +4062,8 @@ impl core::cmp::PartialEq for wechat_protocol::OpenImContact | impl | -
 impl core::cmp::PartialEq for wechat_protocol::OpenImServiceError | impl | -
 impl core::cmp::PartialEq for wechat_protocol::Service | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ServiceRejected | impl | -
+impl core::cmp::PartialEq for wechat_protocol::SessionMark | impl | -
+impl core::cmp::PartialEq for wechat_protocol::SessionMarkNotification | impl | -
 impl core::cmp::PartialEq for wechat_protocol::SessionReadNotification | impl | -
 impl core::cmp::PartialEq for wechat_protocol::SessionReadReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::StickerId | impl | -
@@ -4268,6 +4284,7 @@ impl core::cmp::PartialEq for wechat_protocol::quote_send::ResolvedPartialQuote 
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
+impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteThreadUnread | impl | -
 impl core::cmp::PartialEq for wechat_protocol::red_packets::HongBaoResult | impl | -
 impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketBase | impl | -
 impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketClaimRecord | impl | -
@@ -4441,6 +4458,8 @@ impl core::fmt::Debug for wechat_protocol::OpenImContact | impl | -
 impl core::fmt::Debug for wechat_protocol::OpenImServiceError | impl | -
 impl core::fmt::Debug for wechat_protocol::Service | impl | -
 impl core::fmt::Debug for wechat_protocol::ServiceRejected | impl | -
+impl core::fmt::Debug for wechat_protocol::SessionMark | impl | -
+impl core::fmt::Debug for wechat_protocol::SessionMarkNotification | impl | -
 impl core::fmt::Debug for wechat_protocol::SessionReadNotification | impl | -
 impl core::fmt::Debug for wechat_protocol::SessionReadReply | impl | -
 impl core::fmt::Debug for wechat_protocol::StickerId | impl | -
@@ -4669,6 +4688,7 @@ impl core::fmt::Debug for wechat_protocol::quote_send::ResolvedPartialQuote | im
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteThreadRead | impl | -
+impl core::fmt::Debug for wechat_protocol::read_control::RemoteThreadUnread | impl | -
 impl core::fmt::Debug for wechat_protocol::red_packets::HongBaoResult | impl | -
 impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketBase | impl | -
 impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketClaimRecord | impl | -
@@ -4762,6 +4782,7 @@ impl core::marker::Copy for wechat_protocol::LoginStatus | impl | -
 impl core::marker::Copy for wechat_protocol::OpenImServiceError | impl | -
 impl core::marker::Copy for wechat_protocol::Service | impl | -
 impl core::marker::Copy for wechat_protocol::ServiceRejected | impl | -
+impl core::marker::Copy for wechat_protocol::SessionMark | impl | -
 impl core::marker::Copy for wechat_protocol::calls::app_session::AppAuthority | impl | -
 impl core::marker::Copy for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::marker::Copy for wechat_protocol::calls::audio_packet::MediaContext | impl | -
@@ -4874,6 +4895,8 @@ impl core::marker::StructuralPartialEq for wechat_protocol::OpenImContact | impl
 impl core::marker::StructuralPartialEq for wechat_protocol::OpenImServiceError | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::Service | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ServiceRejected | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::SessionMark | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::SessionMarkNotification | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::SessionReadNotification | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::SessionReadReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::StickerId | impl | -
@@ -5094,6 +5117,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::quote_send::Resolved
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteThreadUnread | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::HongBaoResult | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketBase | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketClaimRecord | impl | -
@@ -5186,6 +5210,8 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::OpenImContact | impl<
 impl serde_core::de::Deserialize<'de> for wechat_protocol::RoomMember | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::RoomRoster | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::SendContactRequest | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::SessionMark | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::SessionMarkNotification | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::SessionReadNotification | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::StickerId | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::StickerPackId | impl<'de> | -
@@ -5375,6 +5401,8 @@ impl serde_core::ser::Serialize for wechat_protocol::OpenImContact | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::RoomMember | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::RoomRoster | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::SendContactRequest | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::SessionMark | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::SessionMarkNotification | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::SessionReadNotification | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::StickerId | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::StickerPackId | impl | -
@@ -5579,7 +5607,7 @@ mod wechat_protocol::payments | - | WeChat Pay transfers: query, accept and refu
 mod wechat_protocol::protobuf | - | Bounded numbered protobuf primitives. Unknown fields and full u64 values survive.
 mod wechat_protocol::push | - | Persistent authenticated incoming notifications. The outer longlink command is distinct from the encrypted business CGI: heartbeat 238/518, sync 121/138.
 mod wechat_protocol::quote_send | - | Quoted app-message metadata. Callers resolve the selected message and persist this reference and the final XML before submitting a send attempt.
-mod wechat_protocol::read_control | - | Strict parsers for the read notices another device of the same account sends as AddMsg type 51 (`statusnotify` XML): conversation reads (opcodes 1, 2 and 5, `lastMessage`), Moments notice reads (opcode 7, `MomentsUnreadMsgStatus`) and Moments feed reads (opcode 9, `MomentsTimelineStatus`). Every other control returns `None` so the caller can keep it opaque.
+mod wechat_protocol::read_control | - | Strict parsers for the read notices another device of the same account sends as AddMsg type 51 (`statusnotify` XML): conversation reads (opcodes 1, 2 and 5, `lastMessage`), Moments notice reads (opcode 7, `MomentsUnreadMsgStatus`) and Moments feed reads (opcode 9, `MomentsTimelineStatus`). Opcode 13, a conversation another device marked unread, is parsed here too. Every other control returns `None` so the caller can keep it opaque.
 mod wechat_protocol::red_packets | - | WeChat Pay red packets (HongBao): inspect cover (`receivewxhb`), open (`openwxhb`) and query receipt details (`qrydetailwxhb`).
 mod wechat_protocol::silk | - | Bounded independent SILK SDK wrapper. Public source/license pins are under vendor/silk; no WeChat codec library is linked or loaded.
 mod wechat_protocol::sticker_packs | - | Official pack metadata reads and membership requests. Media acquisition and profile installation are separate operations; these records contain private URLs.
@@ -5642,6 +5670,7 @@ struct wechat_protocol::RoomMember | struct { public fields } | MISSING DOC
 struct wechat_protocol::RoomRoster | struct { public fields } | MISSING DOC
 struct wechat_protocol::SendContactRequest | struct { public fields } | Outgoing request input, bound to the actual discovery result.
 struct wechat_protocol::ServiceRejected | struct { public fields } | A verified response carried a non-zero service code. The request reached the service, so this error never shows that an operation was not submitted.
+struct wechat_protocol::SessionMarkNotification | struct { public fields } | Cross-device notification of a whole-conversation mark that names no message. It has no read-through boundary.
 struct wechat_protocol::SessionReadNotification | struct { public fields } | Frozen conversation read-session notification boundary for `statusnotify`.
 struct wechat_protocol::SessionReadReply | struct { public fields } | Decoded response from `statusnotify`.
 struct wechat_protocol::StickerId | struct (_) | Canonical lowercase MD5 identity of one sticker original.
@@ -5905,6 +5934,7 @@ struct wechat_protocol::quote_send::ResolvedPartialQuote | struct<'a> { public f
 struct wechat_protocol::read_control::RemoteMomentFeedRead | struct { public fields } | Cross-device Moments feed read notification (`AddMsg` type 51, opcode 9, function `MomentsTimelineStatus`).
 struct wechat_protocol::read_control::RemoteMomentNoticesRead | struct { public fields } | Cross-device Moments notice read notification (`AddMsg` type 51, opcode 7, function `MomentsUnreadMsgStatus`).
 struct wechat_protocol::read_control::RemoteThreadRead | struct { public fields } | A conversation another device of this account marked read.
+struct wechat_protocol::read_control::RemoteThreadUnread | struct { public fields } | A conversation another device of this account marked unread by hand (`AddMsg` type 51, opcode 13). It has no read-through time.
 struct wechat_protocol::red_packets::HongBaoResult | struct { public fields } | Service and JSON return status carried by every HongBao reply.
 struct wechat_protocol::red_packets::RedPacketBase | struct { public fields } | Common fields parsed from `RetText` across `receivewxhb`, `openwxhb` and `qrydetailwxhb`.
 struct wechat_protocol::red_packets::RedPacketClaimRecord | struct { public fields } | One recipient's claim record from `openwxhb` or `qrydetailwxhb`.
@@ -6043,6 +6073,8 @@ variant wechat_protocol::Service::TypingTicketSync | - | Per-contact typing tick
 variant wechat_protocol::Service::UploadAvatar | - | Logged-in account's avatar upload (`uploadhdheadimg`).
 variant wechat_protocol::Service::Voice | - | Voice chunk download.
 variant wechat_protocol::Service::WebView | - | Web page authorization (`geta8key` family).
+variant wechat_protocol::SessionMark::Read | - | The conversation was read, without naming a last message (opcode 1). The official client sends this form for a conversation that has no message with a server ID; use [`SessionReadNotification`] otherwise.
+variant wechat_protocol::SessionMark::Unread | - | The conversation was marked unread by hand (opcode 13).
 variant wechat_protocol::calls::audio_packet::LiveMediaError::AuthenticationFailed | - | The packet's authentication tag did not verify with this channel's key.
 variant wechat_protocol::calls::audio_packet::LiveMediaError::CrossDirectionNonceReuse | - | A nonce was used by both directions, received after this channel sealed with it or sealed after the peer used it, and the transmit scope does not allow that overlap for the packet kind. The channel is now closed.
 variant wechat_protocol::calls::audio_packet::LiveMediaError::GenerationClosed | - | The channel was already closed, or the caller's `MediaEpoch` differs from the one the channel was created with. The channel is now closed.

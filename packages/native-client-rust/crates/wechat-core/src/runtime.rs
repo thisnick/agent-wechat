@@ -2,7 +2,7 @@
 mod article;
 pub use article::*;
 #[path = "contact_classification.rs"]
-mod contact_classification;
+pub(crate) mod contact_classification;
 #[path = "contact_privacy_state.rs"]
 mod contact_privacy_state;
 #[path = "contact_requests.rs"]
