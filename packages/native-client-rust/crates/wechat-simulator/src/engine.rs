@@ -20,6 +20,8 @@ mod contacts;
 mod favorites;
 #[path = "group_engine.rs"]
 mod groups;
+#[path = "inbound_engine.rs"]
+mod inbound;
 #[path = "media_engine.rs"]
 mod media;
 #[path = "moments_engine.rs"]
@@ -1077,44 +1079,23 @@ impl Engine {
                 peer,
                 body,
                 self_sent,
-                notify: notification,
+                notify,
                 sender,
-            } => {
-                let envelope = if self_sent {
-                    validate_peer(&peer)?;
-                    ensure!(sender.is_none(), "sender_requires_group");
-                    String::new()
-                } else {
-                    group_envelope(&db, &account, &peer, sender.as_deref())?
-                };
-                ensure!(
-                    !body.is_empty() && body.len() <= 64 * 1024,
-                    "invalid_message"
-                );
-                seed(&mut db, &account)?;
-                let body = format!("{envelope}{body}");
-                let tx = db.transaction()?;
-                let time = clock(&tx)?;
-                let (from, to) = if self_sent {
-                    (own(&account), peer)
-                } else {
-                    (peer, own(&account))
-                };
-                let (_, command) = store_message(
-                    &tx,
-                    &account,
-                    1,
-                    &from,
-                    &to,
-                    (body.as_bytes(), "<msgsource/>"),
-                    time,
-                )?;
-                append(&tx, &account, &command)?;
-                if notification {
-                    notify(&tx, &account, 1)?;
-                }
-                tx.commit()?;
-            }
+                reply_to,
+                partial,
+            } => inbound::receive(
+                &mut db,
+                inbound::InboundParams {
+                    account: &account,
+                    peer: &peer,
+                    body: &body,
+                    self_sent,
+                    notify,
+                    sender: sender.as_deref(),
+                    reply_to: reply_to.as_deref(),
+                    partial: partial.as_ref(),
+                },
+            )?,
             Control::SavedLoginFault { account, code } => {
                 seed(&mut db, &account)?;
                 match code {
