@@ -26,7 +26,7 @@ channel agent-wechat.accounts.*.calls.voice.consultation.timeoutMs | integer, mi
 channel agent-wechat.accounts.*.calls.voice.enabled | boolean, default false | Enable voice calling. Conferences require an exact group rule or an explicit wildcard group rule. Disabled voice calls are ignored without answering or declining.
 channel agent-wechat.accounts.*.calls.voice.inboundAllowFrom | array, max items 128 | Direct-call caller IDs; an explicit '*' accepts any incoming caller. Admission does not grant owner consultation.
 channel agent-wechat.accounts.*.calls.voice.inboundPolicy | string, values disabled|allowlist | Who may call this account.
-channel agent-wechat.accounts.*.calls.voice.maxDurationSeconds | integer, min 30, max 3600, default 3600 | Maximum voice call length in seconds.
+channel agent-wechat.accounts.*.calls.voice.maxDurationSeconds | integer, min 30, max 86400, default 3600 | Longest call in seconds, from 30 to 86,400 (24 hours; default 3,600).
 channel agent-wechat.accounts.*.calls.voice.mode | string, values bidi|agent, default bidi | bidi uses a realtime voice model (including Live); agent transcribes speech, runs the configured OpenClaw agent and speaks through OpenClaw TTS. Applies to direct calls and conferences.
 channel agent-wechat.accounts.*.calls.voice.outboundAllowTo | array, max items 128 | WeChat destinations that this account may call.
 channel agent-wechat.accounts.*.calls.voice.outboundPolicy | string, values disabled|allowlist | Whether to allow calls to listed destinations.
@@ -101,7 +101,7 @@ channel agent-wechat.calls.voice.consultation.timeoutMs | integer, min 1000, max
 channel agent-wechat.calls.voice.enabled | boolean, default false | Enable voice calling. Conferences require an exact group rule or an explicit wildcard group rule. Disabled voice calls are ignored without answering or declining.
 channel agent-wechat.calls.voice.inboundAllowFrom | array, max items 128 | Direct-call caller IDs; an explicit '*' accepts any incoming caller. Admission does not grant owner consultation.
 channel agent-wechat.calls.voice.inboundPolicy | string, values disabled|allowlist | MISSING DESCRIPTION
-channel agent-wechat.calls.voice.maxDurationSeconds | integer, min 30, max 3600, default 3600 | MISSING DESCRIPTION
+channel agent-wechat.calls.voice.maxDurationSeconds | integer, min 30, max 86400, default 3600 | Longest call in seconds, from 30 to 86,400 (24 hours; default 3,600).
 channel agent-wechat.calls.voice.mode | string, values bidi|agent, default bidi | bidi uses a realtime voice model (including Live); agent transcribes speech, runs the configured OpenClaw agent and speaks through OpenClaw TTS. Applies to direct calls and conferences.
 channel agent-wechat.calls.voice.outboundAllowTo | array, max items 128 | MISSING DESCRIPTION
 channel agent-wechat.calls.voice.outboundPolicy | string, values disabled|allowlist | MISSING DESCRIPTION
@@ -190,7 +190,7 @@ plugin.calls.voice.consultation.timeoutMs | integer, min 1000, max 120000, defau
 plugin.calls.voice.enabled | boolean, default false | Enable voice calling. Conferences require an exact group rule or an explicit wildcard group rule. Disabled voice calls are ignored without answering or declining.
 plugin.calls.voice.inboundAllowFrom | array, max items 128 | Direct-call caller IDs; an explicit '*' accepts any incoming caller. Admission does not grant owner consultation.
 plugin.calls.voice.inboundPolicy | string, values disabled|allowlist | MISSING DESCRIPTION
-plugin.calls.voice.maxDurationSeconds | integer, min 30, max 3600, default 3600 | MISSING DESCRIPTION
+plugin.calls.voice.maxDurationSeconds | integer, min 30, max 86400, default 3600 | Longest call in seconds, from 30 to 86,400 (24 hours; default 3,600).
 plugin.calls.voice.mode | string, values bidi|agent, default bidi | bidi uses a realtime voice model (including Live); agent transcribes speech, runs the configured OpenClaw agent and speaks through OpenClaw TTS. Applies to direct calls and conferences.
 plugin.calls.voice.outboundAllowTo | array, max items 128 | MISSING DESCRIPTION
 plugin.calls.voice.outboundPolicy | string, values disabled|allowlist | MISSING DESCRIPTION

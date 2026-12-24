@@ -151,27 +151,18 @@ impl Store {
             Ok(())
         })
     }
-    /// Preserve an interrupted or failed read-only LiveSync without marking the
-    /// whole session uncertain. Its action stays unconfirmed; this neither
-    /// acknowledges receipt nor permits replay or bypasses cleanup admission.
-    pub fn finish_interrupted_live_sync(
-        &self,
-        account: &str,
-        call_id: &str,
-        action_id: &str,
-    ) -> Result<()> {
-        if !id(call_id) || !id(action_id) {
-            bail!(codes::INVALID_CALL_RESULT);
+    /// Report whether `call_id` currently has an active operational session.
+    /// Used to fence read-only polls and keepalives without journaling rows.
+    pub fn call_session_active(&self, account: &str, call_id: &str) -> Result<bool> {
+        if !id(call_id) {
+            bail!(codes::INVALID_CALL_INTENT);
         }
         self.control(account, |db| {
-            let changed = db.execute(
-                "UPDATE call_actions SET outcome='needs_review',updated_at=?3 WHERE call_id=?1 AND action_id=?2 AND route IN (9262, 174, 178) AND outcome='prepared'",
-                params![call_id, action_id, unix_seconds()],
-            )?;
-            if changed != 1 {
-                bail!(codes::CALL_ACTION_ALREADY_RECORDED);
-            }
-            Ok(())
+            Ok(db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM call_sessions WHERE call_id=?1 AND state='active')",
+                [call_id],
+                |r| r.get(0),
+            )?)
         })
     }
     pub fn finish_call(
@@ -521,34 +512,38 @@ mod tests {
         }
     }
     #[test]
-    fn legacy_voip_routes_and_interrupted_polls_are_admitted() {
+    fn call_session_active_tracks_active_needs_review_and_ended_states() {
         let tmp = tempfile::tempdir().unwrap();
         let store = Store::open(&tmp.path().join("data")).unwrap();
         store.create_account("a").unwrap();
+        assert!(!store.call_session_active("a", "legacy-1").unwrap());
         assert!(store.begin_call("a", "legacy-1", "gen-1").unwrap());
+        assert!(store.call_session_active("a", "legacy-1").unwrap());
         let mut request = vec![1u8; 32];
         request[0] = 1;
-        for (idx, route) in [305u16, 172, 173, 174, 178].into_iter().enumerate() {
+        for (idx, route) in [305u16, 172, 173].into_iter().enumerate() {
             let action = format!("act-{idx}");
             let digest = format!("{idx:064x}");
             assert!(store
                 .begin_call_action("a", "legacy-1", &action, route, &digest, &request)
                 .unwrap());
-            if matches!(route, 174 | 178) {
-                store
-                    .finish_interrupted_live_sync("a", "legacy-1", &action)
-                    .unwrap();
-            } else {
-                assert!(store
-                    .finish_interrupted_live_sync("a", "legacy-1", &action)
-                    .is_err());
-                store
-                    .finish_call_action("a", "legacy-1", &action, "received", Some(&[2u8; 30]))
-                    .unwrap();
-            }
+            store
+                .finish_call_action("a", "legacy-1", &action, "received", Some(&[2u8; 30]))
+                .unwrap();
         }
+        assert!(store.call_session_active("a", "legacy-1").unwrap());
+        // An unconfirmed mutating action moves the session to needs_review,
+        // which must also fence subsequent read-only polls.
+        assert!(store
+            .begin_call_action("a", "legacy-1", "uncertain", 173, &"f".repeat(64), &request)
+            .unwrap());
+        store
+            .finish_call_action("a", "legacy-1", "uncertain", "needs_review", None)
+            .unwrap();
+        assert!(!store.call_session_active("a", "legacy-1").unwrap());
         assert!(store.unresolved_call("a").unwrap().is_some());
         store.finish_call("a", "legacy-1", true).unwrap();
+        assert!(!store.call_session_active("a", "legacy-1").unwrap());
         assert!(store.unresolved_call("a").unwrap().is_none());
     }
 }

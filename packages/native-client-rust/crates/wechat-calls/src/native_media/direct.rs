@@ -113,6 +113,7 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
         },
     )?;
     channel.set_prefer_live98_tx(host.prefer_live98_tx());
+    channel.set_allow_legacy_wrap(host.allow_legacy_wrap());
     let mut relay_qos = Live96::new_relay_qos(
         *selected.media_key,
         selected.room_key,

@@ -9,7 +9,7 @@
 //! reference, cover offset and last sync time) live in the singleton sidecar
 //! note `own-profile-ext`.
 #[path = "own_profile_projection.rs"]
-mod projection;
+pub(crate) mod projection;
 
 use crate::own_profile_types::{
     apply_patch_to_proto, avatar_matches_urls, build_own_profile_view, contact_head_urls,
