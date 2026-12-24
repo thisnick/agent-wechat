@@ -25,6 +25,9 @@ use wechat_protocol::{
     },
 };
 
+#[path = "media_send_time_tests.rs"]
+mod time;
+
 const PEER: &str = "filehelper";
 const QUOTED_SERVER_ID: &str = "9000000000000000101";
 const QUOTED_CREATE_TIME: u64 = 1_765_785_600;
@@ -485,6 +488,38 @@ fn quoted_request(
     }
 }
 
+/// Seed one cached Saved sticker in the managed profile and return its ID.
+fn save_sticker(core: &Core) -> String {
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let identity = core.profile_identity("one").unwrap();
+    let options = core.write_options("one", "seed-saved-sticker").unwrap();
+    let sticker_id = format!("{:x}", Md5::digest(GIF));
+    wechat_profile::apply_saved_sticker_cache(
+        &location,
+        identity.uin,
+        &identity.username,
+        &sticker_id,
+        GIF,
+        &options,
+    )
+    .unwrap();
+    wechat_profile::apply_saved_stickers(
+        &location,
+        &keys,
+        &wechat_profile::SavedStickerProjection {
+            order: vec![sticker_id.clone()],
+            removed_metadata: vec![],
+            records: vec![wechat_profile::SavedStickerRecord {
+                id: sticker_id.clone(),
+                ..Default::default()
+            }],
+        },
+        &options,
+    )
+    .unwrap();
+    sticker_id
+}
+
 async fn wait_job_done(core: &Core, id: &str) -> MediaJob {
     for _ in 0..3000 {
         let job = core.media_job("one", id).unwrap();
@@ -788,34 +823,7 @@ async fn sticker_reply_carries_quote_on_every_longlink_chunk_and_in_projected_xm
     let expected_quote =
         MediaQuote::new(QUOTED_SERVER_ID.parse().unwrap(), QUOTED_CREATE_TIME as u32).unwrap();
 
-    // Seed one cached Saved sticker in the managed profile.
-    let (location, keys) = core.profile_location_keys("one").unwrap();
-    let identity = core.profile_identity("one").unwrap();
-    let options = core.write_options("one", "seed-saved-sticker").unwrap();
-    let sticker_id = format!("{:x}", Md5::digest(GIF));
-    wechat_profile::apply_saved_sticker_cache(
-        &location,
-        identity.uin,
-        &identity.username,
-        &sticker_id,
-        GIF,
-        &options,
-    )
-    .unwrap();
-    wechat_profile::apply_saved_stickers(
-        &location,
-        &keys,
-        &wechat_profile::SavedStickerProjection {
-            order: vec![sticker_id.clone()],
-            removed_metadata: vec![],
-            records: vec![wechat_profile::SavedStickerRecord {
-                id: sticker_id.clone(),
-                ..Default::default()
-            }],
-        },
-        &options,
-    )
-    .unwrap();
+    let sticker_id = save_sticker(&core);
 
     // Register a long-link mailbox so perform_sticker_send sends probe + continuation through it.
     let registration = core.open_long_link("one", &MailboxPush).unwrap();
@@ -1379,35 +1387,7 @@ async fn sticker_reply_without_long_link_falls_back_to_short_link() {
         QUOTED_SERVER_ID,
         "seed-short-link-target",
     );
-    let sticker_id = format!("{:x}", Md5::digest(GIF));
-    let (short_loc, short_keys) = short_core.profile_location_keys("one").unwrap();
-    let short_identity = short_core.profile_identity("one").unwrap();
-    let short_opts = short_core
-        .write_options("one", "seed-short-link-sticker")
-        .unwrap();
-    wechat_profile::apply_saved_sticker_cache(
-        &short_loc,
-        short_identity.uin,
-        &short_identity.username,
-        &sticker_id,
-        GIF,
-        &short_opts,
-    )
-    .unwrap();
-    wechat_profile::apply_saved_stickers(
-        &short_loc,
-        &short_keys,
-        &wechat_profile::SavedStickerProjection {
-            order: vec![sticker_id.clone()],
-            removed_metadata: vec![],
-            records: vec![wechat_profile::SavedStickerRecord {
-                id: sticker_id.clone(),
-                ..Default::default()
-            }],
-        },
-        &short_opts,
-    )
-    .unwrap();
+    let sticker_id = save_sticker(&short_core);
     let short_job = short_core
         .send_sticker(
             "one",
