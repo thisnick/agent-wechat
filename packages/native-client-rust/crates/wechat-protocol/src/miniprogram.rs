@@ -192,13 +192,13 @@ pub(crate) fn decode_package_link_reply(raw: &[u8]) -> Result<MiniProgramPackage
 
 fn package_link(raw: &[u8]) -> Result<MiniProgramPackageLink> {
     let fields = accepted(raw)?;
-    // A second result code, about this package.
+    // A second result code, about this package and not about the session.
     if let Some(value) = p::optional(&fields, 2)? {
         let p::Value::Varint(code) = value else {
             anyhow::bail!("unexpected result type");
         };
         // Negative codes are sent as sign-extended 64-bit numbers.
-        ServiceRejected::check_wide(Service::MiniProgram, *code as i64)?;
+        ServiceRejected::check_wide(Service::MiniProgramPackage, *code as i64)?;
     }
     let url = std::str::from_utf8(p::data(&fields, 3)?)?;
     ensure!((1..=MAX_URL_BYTES).contains(&url.len()), "address length");
@@ -281,12 +281,14 @@ fn info(raw: &[u8], app_id: &str) -> Result<MiniProgramInfo> {
             _ => {}
         }
     }
-    // The reply must be about the program that was asked for.
+    let release = version.map(release).transpose()?.flatten();
+    // The reply must be about the program that was asked for. Only one with nothing
+    // released may leave its AppID out.
     ensure!(
         app.app_id
             .as_deref()
-            .is_none_or(|replied| replied == app_id),
-        "reply names another Mini Program"
+            .map_or(release.is_none(), |replied| replied == app_id),
+        "reply does not name this Mini Program"
     );
     let network = app.network.unwrap_or_default();
     Ok(MiniProgramInfo {
@@ -295,7 +297,7 @@ fn info(raw: &[u8], app_id: &str) -> Result<MiniProgramInfo> {
         name: name.context("reply has no name")?,
         description,
         icon_url: brand_icon.or(head_icon),
-        release: version.map(release).transpose()?.flatten(),
+        release,
         domains: MiniProgramDomains {
             request: network.request_domain.unwrap_or_default(),
             web_socket: network.ws_request_domain.unwrap_or_default(),

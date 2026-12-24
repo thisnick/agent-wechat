@@ -74,6 +74,8 @@ pub enum Service {
     OwnQrCode,
     /// Mini Program information and package addresses (`wxaattrsync`, `getwxacdndownloadurl`).
     MiniProgram,
+    /// The result for one package, carried in an accepted `getwxacdndownloadurl` reply.
+    MiniProgramPackage,
 }
 
 impl Service {
@@ -114,6 +116,7 @@ impl Service {
             Self::UploadAvatar => "Avatar upload service",
             Self::OwnQrCode => "Own QR code",
             Self::MiniProgram => "Mini Program service",
+            Self::MiniProgramPackage => "Mini Program package",
         }
     }
 }
@@ -309,7 +312,12 @@ mod tests {
                 &ServiceRejected::new(service, -130).into()
             ));
         }
-        for service in [Service::CdnBootstrap, Service::Voice, Service::LoginPoll] {
+        for service in [
+            Service::CdnBootstrap,
+            Service::Voice,
+            Service::LoginPoll,
+            Service::MiniProgramPackage,
+        ] {
             assert!(!is_session_rejected(
                 &ServiceRejected::new(service, -13).into()
             ));

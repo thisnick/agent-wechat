@@ -238,8 +238,11 @@ impl Core {
         // accepted keeps its own, so the caller is told to sign in again.
         .map_err(|error| {
             let refused = wechat_protocol::ServiceRejected::find(&error).is_some_and(|rejected| {
-                rejected.service == wechat_protocol::Service::MiniProgram
-                    && !rejected.is_session_rejected()
+                matches!(
+                    rejected.service,
+                    wechat_protocol::Service::MiniProgram
+                        | wechat_protocol::Service::MiniProgramPackage
+                ) && !rejected.is_session_rejected()
             });
             if refused
                 || error

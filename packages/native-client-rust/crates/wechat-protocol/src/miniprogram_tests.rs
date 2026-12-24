@@ -152,6 +152,7 @@ fn a_program_with_nothing_released_has_no_release() {
 
 #[test]
 fn unusable_replies_and_rejections_stay_apart() {
+    let released = format!(r#"{{"AppVersion":7,"VersionMD5":"{MD5}"}}"#);
     for attributes in [
         &[][..],
         &[("NickName", "")],
@@ -164,6 +165,8 @@ fn unusable_replies_and_rejections_stay_apart() {
             ("NickName", "Demo"),
             ("WxaAppVersionInfo", r#"{"AppVersion":"7"}"#),
         ],
+        // A release without the program's AppID.
+        &[("NickName", "Demo"), ("WxaAppVersionInfo", &released)],
         &[
             ("NickName", "Demo"),
             (
@@ -211,7 +214,11 @@ fn a_package_address_is_decoded_and_never_printed() {
 
     raw[5] = 0x05; // result 5
     let error = decode_package_link_reply(&raw).unwrap_err();
-    assert_eq!(ServiceRejected::find(&error).unwrap().code, 5);
+    let rejection = ServiceRejected::find(&error).unwrap();
+    assert_eq!(
+        (rejection.service, rejection.code),
+        (Service::MiniProgramPackage, 5)
+    );
     // No address.
     let error = decode_package_link_reply(&raw[..4]).unwrap_err();
     assert!(error.is::<MiniProgramReplyInvalid>());

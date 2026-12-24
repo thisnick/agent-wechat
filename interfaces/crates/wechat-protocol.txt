@@ -6030,6 +6030,7 @@ variant wechat_protocol::Service::Heartbeat | - | Persistent-connection heartbea
 variant wechat_protocol::Service::LargeFileUpload | - | Large-file upload.
 variant wechat_protocol::Service::LoginPoll | - | Polling an issued login challenge.
 variant wechat_protocol::Service::MiniProgram | - | Mini Program information and package addresses (`wxaattrsync`, `getwxacdndownloadurl`).
+variant wechat_protocol::Service::MiniProgramPackage | - | The result for one package, carried in an accepted `getwxacdndownloadurl` reply.
 variant wechat_protocol::Service::Moments | - | Moments timeline, detail and single-object actions.
 variant wechat_protocol::Service::NativeEnvelope | - | Outer response envelope of an authenticated or prelogin request.
 variant wechat_protocol::Service::OwnProfile | - | Logged-in account's personal profile (`getprofile` and self oplogs).

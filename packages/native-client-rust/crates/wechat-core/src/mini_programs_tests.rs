@@ -266,6 +266,7 @@ async fn only_wechats_answer_about_the_program_is_reported_as_a_refusal() {
         (rejected(Service::MiniProgram, -3), true),
         (MiniProgramReplyInvalid.into(), true),
         (rejected(Service::MiniProgram, -13), false),
+        (rejected(Service::MiniProgramPackage, -13), true),
         (rejected(Service::Moments, -5), false),
     ] {
         let mut program = Program::serving(PACKAGE);
