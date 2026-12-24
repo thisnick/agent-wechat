@@ -5228,6 +5228,103 @@
         ],
         "type": "object"
       },
+      "MessageReminder": {
+        "description": "A reminder about a chat message that hasn't fired yet.",
+        "properties": {
+          "createdAt": {
+            "description": "When it was set, as an RFC 3339 time. Null for one that was just added.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "ID WeChat gave the reminder.",
+            "type": "string"
+          },
+          "remindAt": {
+            "description": "When it reminds, as an RFC 3339 time.",
+            "type": "string"
+          },
+          "serverId": {
+            "description": "The message's `serverId`.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The line of text the reminder shows for the message.",
+            "type": "string"
+          },
+          "threadId": {
+            "description": "ID of the chat the message is in.",
+            "type": "string"
+          },
+          "threadName": {
+            "description": "Name of the chat, or null when WeChat didn't send one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "threadId",
+          "threadName",
+          "serverId",
+          "text",
+          "remindAt",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "MessageReminderList": {
+        "description": "The reminders that haven't fired yet, soonest first.",
+        "properties": {
+          "items": {
+            "description": "Reminders set on this account from any device.",
+            "items": {
+              "$ref": "#/components/schemas/MessageReminder"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "MessageReminderRemoval": {
+        "description": "A removed reminder.",
+        "properties": {
+          "id": {
+            "description": "ID of the reminder that was removed.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "MessageReminderRequest": {
+        "additionalProperties": false,
+        "description": "A reminder to set for a message.",
+        "properties": {
+          "messageId": {
+            "description": "ID of the message to be reminded of.",
+            "type": "string"
+          },
+          "remindAt": {
+            "description": "When to remind, as an RFC 3339 time more than five minutes ahead.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "messageId",
+          "remindAt"
+        ],
+        "type": "object"
+      },
       "MessageSummary": {
         "description": "Structured read-only summary for a rich message type.",
         "oneOf": [
@@ -19923,6 +20020,178 @@
         "summary": "Read cached media asset bytes or stream an uncached video (Channels or regular) on demand with Range, If-Range, and If-None-Match support, optional ?download=1 attachment headers, and a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets. Never persists partial bytes; falls back to a complete verified download only if a carrier rejects byte ranges.",
         "tags": [
           "media"
+        ]
+      }
+    },
+    "/v1/accounts/{a}/message-reminders": {
+      "get": {
+        "operationId": "messageReminders",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageReminderList"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Ask WeChat for the message reminders that haven't fired yet, set from any device, soonest first. Nothing is stored.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MessageReminderList"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "addMessageReminder",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageReminderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageReminder"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Set a reminder for a saved message, more than five minutes ahead. Only this account sees it. Each request sets another reminder, so after an unclear error, list the reminders before trying again.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/MessageReminderRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MessageReminder"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/message-reminders/{id}": {
+      "delete": {
+        "operationId": "removeMessageReminder",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Reminder ID, from the reminder list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageReminderRemoval"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Remove one message reminder by its ID.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MessageReminderRemoval"
+          }
         ]
       }
     },

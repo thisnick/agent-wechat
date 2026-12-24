@@ -505,10 +505,11 @@ async fn messages(
             output.message(&message)?;
             return Ok(None);
         }
-        MessageCommand::Article { id } => {
-            article_cli::run(r, &id, output).await?;
+        MessageCommand::Article(args) => {
+            article_cli::run(r, &args.id, output).await?;
             return Ok(None);
         }
+        MessageCommand::Reminders(command) => reminders_cli::run(r, command).await?,
         MessageCommand::Send(args) => {
             let (value, replayed) = send(r, settings, *args).await?;
             *count_send = !replayed;

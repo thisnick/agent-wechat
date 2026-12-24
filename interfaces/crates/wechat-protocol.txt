@@ -90,6 +90,12 @@ const wechat_protocol::media::STICKER_HOSTS | &[&str] | Known Tencent sticker CD
 const wechat_protocol::media::TP_MEDIA_HOSTS | &[&str] | Approved Enterprise WeChat (WeCom) media download hosts.
 const wechat_protocol::media_send::MediaGroup::MIN_COUNT | u32 | The fewest items the official client sends as a set.
 const wechat_protocol::media_send::VOICE_UPLOAD_CHUNK_BYTES | usize | Encoded SILK bytes carried by one `uploadvoice` request. A short-link request travels in one MMTLS record of at most 65,519 plaintext bytes, including the route, packet header and envelope, so a 60-second note (about 126-131 KB from the bundled 16 kbit/s profile) cannot use one request. 32 KiB matches the `downloadvoice` range size and leaves room for that overhead.
+const wechat_protocol::message_reminders::GET_MESSAGE_REMINDERS_CGI | u16 | CGI number of `getremind`.
+const wechat_protocol::message_reminders::GET_MESSAGE_REMINDERS_PATH | &str | Path of `getremind`.
+const wechat_protocol::message_reminders::MAX_REMINDER_ID_BYTES | usize | Longest reminder ID, in bytes, accepted by [`encode_remove_message_reminder`].
+const wechat_protocol::message_reminders::MAX_REMINDER_TEXT_BYTES | usize | Longest preview text, in bytes, accepted by [`encode_create_message_reminder`].
+const wechat_protocol::message_reminders::SET_MESSAGE_REMINDER_CGI | u16 | CGI number of `setmsgremind`.
+const wechat_protocol::message_reminders::SET_MESSAGE_REMINDER_PATH | &str | Path of `setmsgremind`.
 const wechat_protocol::mmtls::VERSION | u16 | MISSING DOC
 const wechat_protocol::moments::CHANNELS_POST_TITLE | &str | `<title>` of a Channels post: the official client's notice for clients that can't show it. Its string table also has a wording that says WeChat instead of 微信; which of the two it writes is not determined.
 const wechat_protocol::moments::CHANNELS_POST_URL | &str | `<contentUrl>` of a Channels post, the official client's upgrade page.
@@ -1461,6 +1467,17 @@ field wechat_protocol::media_send::MediaSendResult::client_id_matches | core::op
 field wechat_protocol::media_send::MediaSendResult::server_message_id | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_protocol::media_send::MediaSendResult::service_code | i32 | MISSING DOC
 field wechat_protocol::media_send::MediaSendResult::status | wechat_protocol::media_send::SendStatus | MISSING DOC
+field wechat_protocol::message_reminders::MessageReminderInput::chat | alloc::string::String | Chat the message is in: the other person or the group, never the member who wrote it.
+field wechat_protocol::message_reminders::MessageReminderInput::remind_at | u32 | When to remind, in seconds since the Unix epoch.
+field wechat_protocol::message_reminders::MessageReminderInput::server_message_id | u64 | Server ID of the message.
+field wechat_protocol::message_reminders::MessageReminderInput::text | alloc::string::String | Text the reminder shows for the message.
+field wechat_protocol::message_reminders::PendingMessageReminder::chat | alloc::string::String | Chat the message is in.
+field wechat_protocol::message_reminders::PendingMessageReminder::chat_name | core::option::Option<alloc::string::String> | Name of the chat, when WeChat sends one.
+field wechat_protocol::message_reminders::PendingMessageReminder::created_at | core::option::Option<u32> | When it was created, in seconds since the Unix epoch.
+field wechat_protocol::message_reminders::PendingMessageReminder::id | alloc::string::String | ID WeChat gave the reminder.
+field wechat_protocol::message_reminders::PendingMessageReminder::remind_at | u32 | When it reminds, in seconds since the Unix epoch.
+field wechat_protocol::message_reminders::PendingMessageReminder::server_message_id | u64 | Server ID of the message.
+field wechat_protocol::message_reminders::PendingMessageReminder::text | alloc::string::String | Text the reminder shows for the message.
 field wechat_protocol::mmtls::AsyncSession::certificate_region | u32 | Server certificate region advertised during the handshake.
 field wechat_protocol::mmtls::AsyncSession::certificate_version | u32 | Server certificate pin version verified during the handshake.
 field wechat_protocol::mmtls::AsyncSession::short | wechat_protocol::mmtls::ShortSession | Resumption ticket and access PSK issued by this long-link handshake.
@@ -2239,6 +2256,7 @@ fn wechat_protocol::AsyncAccountRequest::channels_media | async fn(&mut self, po
 fn wechat_protocol::AsyncAccountRequest::channels_page | async fn(&mut self, post: &wechat_protocol::client::channels::ChannelsPost) -> anyhow::Result<wechat_protocol::client::channels::ChannelsPage> | Request the authenticated page address for a Channels post. Submitted once.
 fn wechat_protocol::AsyncAccountRequest::channels_ticket | async fn(&mut self) -> anyhow::Result<wechat_protocol::client::channels::ChannelsTicket> | Request a new H5 ticket for Channels post lookups. Submitted once.
 fn wechat_protocol::AsyncAccountRequest::contact_rpc_raw | async fn(&mut self, request: &wechat_protocol::client::contact_requests::ContactRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Return protected authenticated contact reply bytes before interpretation.
+fn wechat_protocol::AsyncAccountRequest::create_message_reminder | async fn(&mut self, input: &wechat_protocol::message_reminders::MessageReminderInput) -> anyhow::Result<alloc::string::String> | Create a reminder for one chat message and return its ID.
 fn wechat_protocol::AsyncAccountRequest::custom_stickers_raw | async fn(&mut self, request: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Return one custom-list or metadata reply for caller-owned receipt retention.
 fn wechat_protocol::AsyncAccountRequest::download_app_attach_chunk | async fn(&mut self, request: &wechat_protocol::wire::AppAttachRequest) -> anyhow::Result<wechat_protocol::wire::AppAttachChunk> | Fetch one chunk of an oversized application-message attachment through CGI 221.
 fn wechat_protocol::AsyncAccountRequest::download_avatars | async fn(&mut self, ids: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::wire::AvatarBytes>> | Download contact avatars by username.
@@ -2270,6 +2288,7 @@ fn wechat_protocol::AsyncAccountRequest::lookup_openim_contact_raw | async fn(&m
 fn wechat_protocol::AsyncAccountRequest::lookup_room | async fn(&mut self, room: &str, version: u32) -> anyhow::Result<wechat_protocol::wire::RoomRoster> | Read one group's member roster.
 fn wechat_protocol::AsyncAccountRequest::lookup_room_raw | async fn(&mut self, room: &str, version: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Read one group's member roster as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::lookup_room_receipt | async fn(&mut self, room: &str, version: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::RoomRoster>> | Read one group's member roster with its raw reply bytes.
+fn wechat_protocol::AsyncAccountRequest::message_reminders | async fn(&mut self) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::message_reminders::PendingMessageReminder>> | List the message reminders that haven't fired yet.
 fn wechat_protocol::AsyncAccountRequest::moments_cdn_routes | async fn(&mut self) -> anyhow::Result<wechat_protocol::media::sns_upload::route::SnsCdnRoutes> | Read the Moments upload routes of `getcdndns`.
 fn wechat_protocol::AsyncAccountRequest::moments_comment | async fn(&mut self, request: &wechat_protocol::moments::actions::CommentRequest) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Like or comment on a Moments post, once.
 fn wechat_protocol::AsyncAccountRequest::moments_object_detail | async fn(&mut self, id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Read one Moments post; `None` when the server returns no post.
@@ -2290,6 +2309,7 @@ fn wechat_protocol::AsyncAccountRequest::query_transfer | async fn(&mut self, tr
 fn wechat_protocol::AsyncAccountRequest::recall_message | async fn(&mut self, request: &wechat_protocol::client::revoke::MessageRecall) -> anyhow::Result<wechat_protocol::client::revoke::MessageRecallReply> | Recall one sent message.
 fn wechat_protocol::AsyncAccountRequest::receive_red_packet | async fn(&mut self, red_packet: &wechat_protocol::red_packets::RedPacketRef) -> anyhow::Result<wechat_protocol::red_packets::RedPacketReceiveReply> | Inspect a red packet's cover status (`receivewxhb`). Moves no money.
 fn wechat_protocol::AsyncAccountRequest::remove_contact | async fn(&mut self, username: &str) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupMutationReply> | Remove this account's contact relationship once.
+fn wechat_protocol::AsyncAccountRequest::remove_message_reminder | async fn(&mut self, id: &str) -> anyhow::Result<()> | Remove one message reminder by its ID.
 fn wechat_protocol::AsyncAccountRequest::reserve_file_upload | async fn(&mut self, destination: &str, client_id: &str, name: &str, length: usize, md5: &str) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | Reserve a file upload before sending a large file.
 fn wechat_protocol::AsyncAccountRequest::resolve_web_a8key | async fn(&mut self, request: &wechat_protocol::webview_a8key::WebA8KeyRequest) -> anyhow::Result<wechat_protocol::webview_a8key::WebA8KeyResponse> | Ask WeChat to authorize an http or https address for the signed-in account (`geta8key` family).
 fn wechat_protocol::AsyncAccountRequest::search_contact | async fn(&mut self, query: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactSearchResult> | Discover a contact by WeChat ID; does not establish friendship.
@@ -2370,6 +2390,7 @@ fn wechat_protocol::NativeClient::channels_page | async fn(&self, post: &wechat_
 fn wechat_protocol::NativeClient::channels_ticket | async fn(&self) -> anyhow::Result<wechat_protocol::client::channels::ChannelsTicket> | Request a new H5 ticket for Channels post lookups. Submitted once, without renewal or retry.
 fn wechat_protocol::NativeClient::complete_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::AccountState> | Asynchronously exchange an approved challenge for secret account credentials once using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::contact_rpc_raw | async fn(&self, request: &wechat_protocol::client::contact_requests::ContactRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Return authenticated contact reply bytes for protected caller-owned receipt storage.
+fn wechat_protocol::NativeClient::create_message_reminder | async fn(&self, input: &wechat_protocol::message_reminders::MessageReminderInput) -> anyhow::Result<alloc::string::String> | Create a reminder for one chat message (`setmsgremind`) and return its ID. Each call creates another reminder.
 fn wechat_protocol::NativeClient::custom_stickers_raw | async fn(&self, request: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Return one custom-list or metadata reply for caller-owned receipt retention. The request must come from the bounded custom-sticker builders.
 fn wechat_protocol::NativeClient::download_app_attach_chunk | async fn(&self, request: &wechat_protocol::wire::AppAttachRequest) -> anyhow::Result<wechat_protocol::wire::AppAttachChunk> | Fetch one chunk of an oversized application-message attachment through CGI 221.
 fn wechat_protocol::NativeClient::download_avatars | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::wire::AvatarBytes>> | MISSING DOC
@@ -2405,6 +2426,7 @@ fn wechat_protocol::NativeClient::lookup_openim_contact_raw | async fn(&self, us
 fn wechat_protocol::NativeClient::lookup_room | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<wechat_protocol::wire::RoomRoster> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_room_raw | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_room_receipt | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::RoomRoster>> | MISSING DOC
+fn wechat_protocol::NativeClient::message_reminders | async fn(&self) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::message_reminders::PendingMessageReminder>> | List the reminders that haven't fired yet (`getremind`).
 fn wechat_protocol::NativeClient::moments_cdn_routes | async fn(&self) -> anyhow::Result<wechat_protocol::media::sns_upload::route::SnsCdnRoutes> | Read the Moments upload routes of a `getcdndns` reply (CGI 379), see [`moments::decode_sns_cdn_routes`].
 fn wechat_protocol::NativeClient::moments_comment | async fn(&self, request: &wechat_protocol::moments::actions::CommentRequest) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Like or comment on a Moments post, once. Returns the post as the server now has it, or `None` when the reply carries none.
 fn wechat_protocol::NativeClient::moments_object_detail | async fn(&self, id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Read one Moments post. `None` when the server returns no post for the ID.
@@ -2433,6 +2455,7 @@ fn wechat_protocol::NativeClient::recall_message | async fn(&self, request: &wec
 fn wechat_protocol::NativeClient::receive_red_packet | async fn(&self, red_packet: &wechat_protocol::red_packets::RedPacketRef) -> anyhow::Result<wechat_protocol::red_packets::RedPacketReceiveReply> | Inspect a red packet's cover status (`receivewxhb`, CGI 1581). It moves no money and returns the `timingIdentifier` needed to open it.
 fn wechat_protocol::NativeClient::refresh_qr_login_async | async fn(&self, attempt: &wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously replace an expired, unscanned QR challenge while preserving installation key-info.
 fn wechat_protocol::NativeClient::remove_contact | async fn(&self, username: &str) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupMutationReply> | Remove this account's relationship, preserving remote and local chat history.
+fn wechat_protocol::NativeClient::remove_message_reminder | async fn(&self, id: &str) -> anyhow::Result<()> | Remove one reminder by its ID (`setmsgremind`).
 fn wechat_protocol::NativeClient::renew_session | async fn(&self, computer_name: &str) -> anyhow::Result<()> | Explicitly renew this account once. Concurrent requests from the prior credential generation cannot submit or adopt responses after acceptance. There is no QR fallback and no retry after an uncertain auth outcome.
 fn wechat_protocol::NativeClient::request | async fn<T, F>(&self, operation: F) -> anyhow::Result<T> where F: core::ops::async_function::AsyncFnOnce(&mut wechat_protocol::client::account::scoped::AsyncAccountRequest) -> anyhow::Result<T> | Execute one scoped account operation on this client's [`crate::transport::ProtocolTransport`], with the same admission, credential-generation, storage and handoff barriers as the ordinary account operations.
 fn wechat_protocol::NativeClient::reserve_file_upload | async fn(&self, destination: &str, progress_client_id: &str, file_name: &str, plaintext_bytes: usize, md5: &str) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | MISSING DOC
@@ -3053,6 +3076,12 @@ fn wechat_protocol::media_send::local_voice_xml | fn(encoded_bytes: usize, durat
 fn wechat_protocol::media_send::share_send_request | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, created_at: u32, content: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::media_send::share_xml | fn(sender: &str, title: &str, url: &str, description: core::option::Option<&str>, thumbnail_url: core::option::Option<&str>) -> anyhow::Result<alloc::string::String> | Generic URL shares use app subtype 5. Metadata is supplied by the caller; composing or sending a card never fetches the target page or thumbnail.
 fn wechat_protocol::media_send::video_send_request | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, video: &wechat_protocol::media::UploadedVideo, play_seconds: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
+fn wechat_protocol::message_reminders::decode_create_message_reminder | fn(raw: &[u8]) -> anyhow::Result<alloc::string::String> | Decode the reply to a creation and return the new reminder's ID.
+fn wechat_protocol::message_reminders::decode_get_message_reminders | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::message_reminders::PendingMessageReminder>> | Decode a `getremind` reply. Reminders of other kinds, and entries that name no message, are left out.
+fn wechat_protocol::message_reminders::decode_remove_message_reminder | fn(raw: &[u8]) -> anyhow::Result<()> | Decode the reply to a removal.
+fn wechat_protocol::message_reminders::encode_create_message_reminder | fn(state: &wechat_protocol::client::AccountState, input: &wechat_protocol::message_reminders::MessageReminderInput) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `setmsgremind` request that creates a reminder. The ID is sent empty: WeChat assigns it.
+fn wechat_protocol::message_reminders::encode_get_message_reminders | fn(state: &wechat_protocol::client::AccountState) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `getremind` request, which has no filter or page.
+fn wechat_protocol::message_reminders::encode_remove_message_reminder | fn(state: &wechat_protocol::client::AccountState, id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `setmsgremind` request that removes the reminder with this ID.
 fn wechat_protocol::mmtls::AsyncSession::close | async fn(self) -> anyhow::Result<()> | Best-effort graceful close of the underlying stream.
 fn wechat_protocol::mmtls::AsyncSession::connect | async fn(host: &str, timeout: core::time::Duration, receive_budget: usize, streams: &dyn wechat_protocol::transport::StreamTransport, clock: alloc::sync::Arc<dyn wechat_protocol::transport::Clock>) -> anyhow::Result<Self> | Open and authenticate an MMTLS long-link session over `streams`, enforcing host allowlists, pinned ECDSA verification, Finished MACs, and the handshake receive budget.
 fn wechat_protocol::mmtls::AsyncSession::poll_application | async fn(&mut self, timeout: core::time::Duration) -> anyhow::Result<core::option::Option<wechat_protocol::mmtls::Longlink>> | Bounded async wait for the next decrypted long-link packet. Partial encrypted records and application packets survive a timeout.
@@ -3565,6 +3594,8 @@ impl core::clone::Clone for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::clone::Clone for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::clone::Clone for wechat_protocol::media_send::MediaSendResult | impl | -
 impl core::clone::Clone for wechat_protocol::media_send::SendStatus | impl | -
+impl core::clone::Clone for wechat_protocol::message_reminders::MessageReminderInput | impl | -
+impl core::clone::Clone for wechat_protocol::message_reminders::PendingMessageReminder | impl | -
 impl core::clone::Clone for wechat_protocol::mmtls::Record | impl | -
 impl core::clone::Clone for wechat_protocol::mmtls::ShortSession | impl | -
 impl core::clone::Clone for wechat_protocol::mmtls::Ticket | impl | -
@@ -3869,6 +3900,8 @@ impl core::cmp::Eq for wechat_protocol::media_send::MediaGroup | impl | -
 impl core::cmp::Eq for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::cmp::Eq for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::cmp::Eq for wechat_protocol::media_send::SendStatus | impl | -
+impl core::cmp::Eq for wechat_protocol::message_reminders::MessageReminderInput | impl | -
+impl core::cmp::Eq for wechat_protocol::message_reminders::PendingMessageReminder | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::CommentKind | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::CommentRequest | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::ObjectOp | impl | -
@@ -4140,6 +4173,8 @@ impl core::cmp::PartialEq for wechat_protocol::media_send::MediaGroup | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media_send::SendStatus | impl | -
+impl core::cmp::PartialEq for wechat_protocol::message_reminders::MessageReminderInput | impl | -
+impl core::cmp::PartialEq for wechat_protocol::message_reminders::PendingMessageReminder | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::CommentKind | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::CommentRequest | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::ObjectOp | impl | -
@@ -4543,6 +4578,8 @@ impl core::fmt::Debug for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::fmt::Debug for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::fmt::Debug for wechat_protocol::media_send::MediaSendResult | impl | -
 impl core::fmt::Debug for wechat_protocol::media_send::SendStatus | impl | -
+impl core::fmt::Debug for wechat_protocol::message_reminders::MessageReminderInput | impl | -
+impl core::fmt::Debug for wechat_protocol::message_reminders::PendingMessageReminder | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::CommentKind | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::ObjectOp | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::PostChannelsLive | impl | -
@@ -4950,6 +4987,8 @@ impl core::marker::StructuralPartialEq for wechat_protocol::media_send::MediaGro
 impl core::marker::StructuralPartialEq for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media_send::MediaSendOptions | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media_send::SendStatus | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::message_reminders::MessageReminderInput | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::message_reminders::PendingMessageReminder | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::CommentKind | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::CommentRequest | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::ObjectOp | impl | -
@@ -5211,6 +5250,7 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::media_send::MediaGrou
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media_send::MediaQuote | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media_send::MediaSendResult | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media_send::SendStatus | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::message_reminders::PendingMessageReminder | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::mmtls::ShortSession | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::mmtls::Ticket | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::moments::SyncItem | impl<'de> | -
@@ -5400,6 +5440,7 @@ impl serde_core::ser::Serialize for wechat_protocol::media_send::MediaGroup | im
 impl serde_core::ser::Serialize for wechat_protocol::media_send::MediaQuote | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media_send::MediaSendResult | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media_send::SendStatus | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::message_reminders::PendingMessageReminder | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::mmtls::ShortSession | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::mmtls::Ticket | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::moments::SyncItem | impl | -
@@ -5508,6 +5549,7 @@ mod wechat_protocol::forward | - | Wire codecs and XML builders for native messa
 mod wechat_protocol::location | - | Static location pins (message type 48), read from the message XML without contacting a map service or joining the separate live-location protocol.
 mod wechat_protocol::media | - | Bounded native CDN transport. This uses the observed HTTP carrier on port 443, not HTTPS. Media encryption and advertised size/digests are checked separately.
 mod wechat_protocol::media_send | - | Final media-message metadata. CDN upload and message submission are separate steps; persist source bytes, generated keys and intent before either step.
+mod wechat_protocol::message_reminders | - | Message reminder wire codecs: `setmsgremind` (CGI 525) creates or removes one reminder and `getremind` (CGI 866) lists those that haven't fired yet.
 mod wechat_protocol::mmtls | - | Fresh pinned MMTLS handshake and authenticated shortlink exchange.
 mod wechat_protocol::moments | - | Moments: reading the account's feed (CGI 211 `mmsnstimeline`), one person's album (CGI 212 `mmsnsuserpage`) and one post (CGI 210 `mmsnsobjectdetail`), the post protobufs they carry, and downloading a post's photos and videos from the Moments CDN; the Moments sync (CGI 214 `mmsnssync`) and the notices it carries; liking and commenting (CGI 213 `mmsnscomment`), unliking, deleting a comment and deleting this account's own post (CGI 218 `mmsnsobjectop`); uploading a post's photos and video and posting (CGI 209 `mmsnspost`).
 mod wechat_protocol::music_card | - | Music cards in chat: the app message subtype `3` song card and subtype `76` music-video card.
@@ -5759,6 +5801,8 @@ struct wechat_protocol::media_send::MediaQuote | struct { private fields } | Com
 struct wechat_protocol::media_send::MediaSendOptions | struct { private fields } | Optional `<extcommoninfo>` metadata attached to an outgoing photo or video: a media set, a compact reply reference, or both on the first item of a replying set.
 struct wechat_protocol::media_send::MediaSendResult | struct { public fields } | MISSING DOC
 struct wechat_protocol::media_send::VoiceUpload | struct<'a> { private fields } | One voice note submitted through `uploadvoice`. A note of at most [`VOICE_UPLOAD_CHUNK_BYTES`] uses a single request with the end flag set. A larger note is sent as consecutive byte ranges (offset/length) under the same client message ID; only the last range sets the end flag, and later ranges carry a server message ID returned for an earlier range. Each range is submitted once: an error after any submission is an uncertain outcome.
+struct wechat_protocol::message_reminders::MessageReminderInput | struct { public fields } | A reminder to create for one chat message.
+struct wechat_protocol::message_reminders::PendingMessageReminder | struct { public fields } | A reminder that hasn't fired yet, as WeChat lists it.
 struct wechat_protocol::mmtls::AsyncSession | struct { private fields } | Asynchronous MMTLS long-link session backed by a pluggable [`AsyncByteStream`].
 struct wechat_protocol::mmtls::Cursor | struct<'a> { private fields } | MISSING DOC
 struct wechat_protocol::mmtls::Longlink | struct { public fields } | MISSING DOC
@@ -5962,6 +6006,7 @@ variant wechat_protocol::Service::GroupQrCode | - | A group's invite QR code.
 variant wechat_protocol::Service::Heartbeat | - | Persistent-connection heartbeat.
 variant wechat_protocol::Service::LargeFileUpload | - | Large-file upload.
 variant wechat_protocol::Service::LoginPoll | - | Polling an issued login challenge.
+variant wechat_protocol::Service::MessageReminders | - | Message reminders (`setmsgremind`, `getremind`).
 variant wechat_protocol::Service::Moments | - | Moments timeline, detail and single-object actions.
 variant wechat_protocol::Service::NativeEnvelope | - | Outer response envelope of an authenticated or prelogin request.
 variant wechat_protocol::Service::OwnProfile | - | Logged-in account's personal profile (`getprofile` and self oplogs).

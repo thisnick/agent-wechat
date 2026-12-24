@@ -174,6 +174,10 @@ payloads! {
     "TransferActionResult" => wechat_core::TransferActionResult,
     "RedPacketQuery" => wechat_core::RedPacketQuery,
     "RedPacketView" => wechat_core::RedPacketView,
+    "MessageReminder" => wechat_core::MessageReminder,
+    "MessageReminderList" => wechat_core::MessageReminderList,
+    "MessageReminderRemoval" => wechat_core::MessageReminderRemoval,
+    "MessageReminderRequest" => wechat_core::MessageReminderRequest,
     "RedPacketOpenResult" => wechat_core::RedPacketOpenResult,
     "NativeTransferQuery" => crate::contracts::NativeTransferQuery,
     "NativeTransferPage" => crate::contracts::NativeTransferPage,
@@ -404,6 +408,7 @@ fn param_doc(path: &str, name: &str) -> String {
                 "moments" => "Moments post ID, an unsigned 64-bit number in decimal.",
                 "favorites" => "Favorite ID, from the Favorites list.",
                 "favorite-tags" => "Favorites tag ID, from the tag list.",
+                "message-reminders" => "Reminder ID, from the reminder list.",
                 other => panic!("describe the {{id}} parameter after /{other}/"),
             }
         }

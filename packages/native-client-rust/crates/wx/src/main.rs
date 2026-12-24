@@ -47,6 +47,7 @@ mod port_owner;
 mod profile_cli;
 mod profile_export;
 mod red_packet_commands;
+mod reminders_cli;
 mod renamed_routes;
 mod run_account;
 mod run_commands;
@@ -878,10 +879,10 @@ enum MessageCommand {
         id: Option<String>,
     },
     /// Print the Official Account article a message links to, as Markdown. The daemon fetches the page with the account's web session; only mp.weixin.qq.com links are read.
-    Article {
-        /// Message ID from wx messages list (the id field).
-        id: String,
-    },
+    Article(article_cli::MessageArticleArgs),
+    /// Set, list or remove WeChat reminders about messages. Only this account sees them.
+    #[command(subcommand)]
+    Reminders(reminders_cli::ReminderCommand),
     /// Send text, a URL share, a music card, a contact card, an image, a file, a video, a voice note, a Group Note entry or a pat.
     Send(Box<MessageSendArgs>),
     /// Forward one or more stored messages to a chat, individually or combined into a chat-history record.

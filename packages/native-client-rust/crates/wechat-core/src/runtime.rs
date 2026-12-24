@@ -47,6 +47,8 @@ mod held_batches;
 mod incoming_groups;
 #[path = "logout.rs"]
 mod logout;
+#[path = "message_reminders.rs"]
+mod message_reminders;
 #[path = "metadata.rs"]
 pub(crate) mod metadata;
 #[path = "openim_contacts.rs"]
@@ -59,6 +61,9 @@ pub(crate) mod openim_sync;
 mod outgoing_recall;
 #[path = "transfer_actions.rs"]
 mod transfer_actions;
+pub use message_reminders::{
+    MessageReminder, MessageReminderList, MessageReminderRemoval, MessageReminderRequest,
+};
 pub use wechat_protocol::GroupMutation;
 #[path = "sync_projection.rs"]
 mod sync_projection;

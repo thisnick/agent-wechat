@@ -131,6 +131,12 @@ impl Core {
     }
 }
 
+/// One line of plain text for a normalized message, as the chat list shows it.
+pub(crate) fn preview_text(message: &Value) -> String {
+    let summary = message_summary(message, None);
+    summary["text"].as_str().unwrap_or("Message").to_owned()
+}
+
 fn message_summary(message: &Value, sender_name: Option<&str>) -> Value {
     let kind = message["type"].as_i64().unwrap_or(0);
     let app = message["appMessageType"].as_i64();

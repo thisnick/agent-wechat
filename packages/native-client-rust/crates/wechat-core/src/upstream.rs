@@ -651,6 +651,25 @@ pub trait Upstream: Send + Sync {
     ) -> Result<wechat_protocol::red_packets::RedPacketOpenReply> {
         bail!(unavailable(self.kind()))
     }
+    /// Create a reminder for one chat message and return its ID (CGI 525).
+    fn create_message_reminder(
+        &self,
+        _state: &mut AccountState,
+        _input: &wechat_protocol::message_reminders::MessageReminderInput,
+    ) -> Result<String> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Remove one message reminder by its ID (CGI 525).
+    fn remove_message_reminder(&self, _state: &mut AccountState, _id: &str) -> Result<()> {
+        bail!(unavailable(self.kind()))
+    }
+    /// List the message reminders that haven't fired yet (CGI 866).
+    fn message_reminders(
+        &self,
+        _state: &mut AccountState,
+    ) -> Result<Vec<wechat_protocol::message_reminders::PendingMessageReminder>> {
+        bail!(unavailable(self.kind()))
+    }
     /// Query a red packet's receipt totals and claim records (`qrydetailwxhb`, CGI 1585).
     fn query_red_packet_detail(
         &self,

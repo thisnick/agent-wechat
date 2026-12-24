@@ -339,6 +339,10 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // detail query, or a message that isn't an eligible ordinary red packet.
     ("red_packet_status_unavailable", StatusCode::BAD_GATEWAY),
     ("red_packet_target_unavailable", StatusCode::CONFLICT),
+    ("invalid_reminder_id", StatusCode::BAD_REQUEST),
+    ("invalid_reminder_time", StatusCode::BAD_REQUEST),
+    ("reminder_message_unsupported", StatusCode::CONFLICT),
+    ("reminder_refused", StatusCode::BAD_GATEWAY),
 ];
 
 /// Any cause in the chain is exactly this code. Remote message metadata

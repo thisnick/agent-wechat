@@ -774,6 +774,13 @@ wx messages red-packet show --detail | switch | Fetch receipt totals and claim r
 wx messages red-packet show --limit | takes <LIMIT> | Maximum number of claim records to request (1 to 50; defaults to 11)
 wx messages red-packet show --offset | takes <OFFSET> | Record offset for loading another page of claim records
 wx messages red-packet show <ID> | position 1, required | Message ID of the red packet, from wx messages list --json (the id field)
+wx messages reminders | - | Set, list or remove WeChat reminders about messages. Only this account sees them
+wx messages reminders add | - | Set a reminder for a message. Each run sets another one
+wx messages reminders add --at | required, takes <TIME> | When to remind, more than five minutes ahead, with its time zone, such as 2026-12-24T09:00:00+08:00
+wx messages reminders add <ID> | position 1, required | Message ID from wx messages list (the id field)
+wx messages reminders list | - | List the reminders that haven't fired yet, soonest first, including those set on a phone
+wx messages reminders remove | - | Remove one reminder
+wx messages reminders remove <ID> | position 1, required | Reminder ID from wx messages reminders list
 wx messages send | - | Send text, a URL share, a music card, a contact card, an image, a file, a video, a voice note, a Group Note entry or a pat
 wx messages send --album | takes <ALBUM> | Album name carried on the music card
 wx messages send --app-id | takes <APP_ID> | App ID whose registered icon and name WeChat shows below the music card

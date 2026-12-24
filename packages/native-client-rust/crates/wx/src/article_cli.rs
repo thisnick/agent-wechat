@@ -3,6 +3,12 @@
 use super::*;
 use wechat_core::{ArticleMedia, ArticleMediaKind, ArticleMediaSourceKind, MessageArticle};
 
+#[derive(Args)]
+pub(crate) struct MessageArticleArgs {
+    /// Message ID from wx messages list (the id field).
+    pub(crate) id: String,
+}
+
 /// Fetch the article at account-relative `path`.
 pub(crate) async fn fetch_path(r: &Remote, path: &str) -> Result<MessageArticle> {
     // The daemon asks WeChat to authorize the page and then fetches it, per redirect.

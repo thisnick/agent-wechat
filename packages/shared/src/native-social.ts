@@ -19,6 +19,10 @@ import type {
   MomentsStatus,
   NativeContactLabelList,
   NativeOperation,
+  MessageReminder,
+  MessageReminderList,
+  MessageReminderRemoval,
+  MessageReminderRequest,
   RedPacketOpenResult,
   RedPacketQuery,
   RedPacketView,
@@ -207,6 +211,26 @@ export class NativeSocialMethods extends NativeImageMethods {
     // The daemon asks WeChat and fetches the page once per redirect, so this can outlast an ordinary request.
     const response = await this.response(path, { signal }, false, Math.max(this.timeoutMs, ARTICLE_TIMEOUT_MS));
     return JSON.parse(new TextDecoder().decode(await this.readBounded(response))) as MessageArticle;
+  }
+  /** Ask WeChat for the message reminders that haven't fired yet, set from any device, soonest first. */
+  messageReminders(accountId: string, signal?: AbortSignal): Promise<MessageReminderList> {
+    return this.request(`v1/accounts/${id(accountId)}/message-reminders`, { signal });
+  }
+  /**
+   * Set a reminder for a saved message, more than five minutes ahead. Only this account sees it. Each call
+   * sets another reminder, so after an unclear error call `messageReminders` before trying again. A message
+   * WeChat offers no reminder for fails with `reminder_message_unsupported`.
+   */
+  addMessageReminder(accountId: string, input: MessageReminderRequest, signal?: AbortSignal): Promise<MessageReminder> {
+    return this.request(`v1/accounts/${id(accountId)}/message-reminders`, {
+      method: "POST",
+      body: JSON.stringify(input),
+      signal,
+    });
+  }
+  /** Remove one message reminder by its ID. */
+  removeMessageReminder(accountId: string, reminderId: string, signal?: AbortSignal): Promise<MessageReminderRemoval> {
+    return this.request(`v1/accounts/${id(accountId)}/message-reminders/${id(reminderId)}`, { method: "DELETE", signal });
   }
   /**
    * Inspect an ordinary red packet's cover status (`receivewxhb`) or receipt details (`qrydetailwxhb`)

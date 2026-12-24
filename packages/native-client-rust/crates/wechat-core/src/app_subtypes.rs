@@ -25,3 +25,34 @@ pub const FILE_UPLOAD_NOTICE: i32 = 74;
 pub const FILE_VARIANT: i32 = 130;
 /// The other upload-notice form (49/131). No sample of it has been seen on this platform.
 pub const FILE_UPLOAD_NOTICE_VARIANT: i32 = 131;
+
+/// The application messages the official Linux client offers a reminder for. A
+/// transfer ([`TRANSFER`]) is offered one too, but only when it was received.
+pub(crate) const REMINDABLE: [i32; 24] = [
+    1,
+    3,
+    LINK,
+    FILE,
+    STICKER,
+    CHAT_HISTORY,
+    24,
+    MINI_PROGRAM,
+    MINI_PROGRAM_ALTERNATE,
+    50,
+    CHANNELS_VIDEO,
+    53,
+    57,
+    63,
+    68,
+    87,
+    88,
+    92,
+    93,
+    101,
+    104,
+    105,
+    FILE_VARIANT,
+    139,
+];
+/// A WeChat Pay transfer (49/2000).
+pub(crate) const TRANSFER: i32 = 2000;
