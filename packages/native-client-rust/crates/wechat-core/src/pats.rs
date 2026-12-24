@@ -778,7 +778,7 @@ impl Core {
         location: &ProfileLocation,
         options: &WriteOptions,
     ) -> Result<()> {
-        let reader = self.profile_reader(account)?;
+        let reader = self.profile_reader_owned(account)?;
         let Some(latest) = session_awaiting_summary(&reader, thread, own)? else {
             return Ok(());
         };
