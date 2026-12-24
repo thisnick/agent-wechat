@@ -2386,10 +2386,9 @@ impl Core {
             &serde_json::to_vec(plan)?,
         )?;
         if plan.request.kind == MediaKind::Voice {
-            row.data["result"]["chunks"] = json!(plan.voice.iter().enumerate().map(|(i,p)|json!({"index":i,"state":p.status,"durationMs":p.duration_ms,"serverMessageId":p.server_id})).collect::<Vec<_>>());
+            send::record_voice_notes(&mut row.data, &plan.voice);
         }
-        self.store.save_media_job(account, &row)?;
-        Ok(())
+        self.store.save_media_job(account, &row).map(drop)
     }
     fn ensure_upload_material(&self, account: &str, id: &str, plan: &mut SendPlan) -> Result<()> {
         let mut changed = if let Some(material) = plan.material.as_mut() {
@@ -2590,6 +2589,7 @@ impl Core {
         row.data["serverMessageId"] = receipt.server_message_id.clone().into();
         row.data["result"]["nativeReceipt"] = serde_json::to_value(receipt)?;
         if row.state == "accepted" {
+            crate::recall_window::note_accepted(&mut row.data, chrono::Utc::now().timestamp());
             row.data["result"]["profileProjection"] = "pending".into();
         }
         self.store.save_media_job(account, &row)?;

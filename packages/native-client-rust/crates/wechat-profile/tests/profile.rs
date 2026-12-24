@@ -589,7 +589,7 @@ fn lossless_raw_fields_and_bounded_compression() {
     let d = fixture();
     let c = Connection::open(d.path().join("account/db_storage/message/message_0.db")).unwrap();
     let t = format!("Msg_{:x}", Md5::digest(b"peer"));
-    let encoded = zstd::stream::encode_all("Hello 🙂".as_bytes(), 3).unwrap();
+    let encoded = zstd::bulk::compress("Hello 🙂".as_bytes(), 3).unwrap();
     c.execute(
         &format!("UPDATE {t} SET message_content=?1,WCDB_CT_message_content=4 WHERE local_id=3"),
         [encoded],
@@ -629,7 +629,7 @@ fn expansion_bomb_is_reported_without_losing_original() {
     let d = fixture();
     let c = Connection::open(d.path().join("account/db_storage/message/message_0.db")).unwrap();
     let t = format!("Msg_{:x}", Md5::digest(b"peer"));
-    let encoded = zstd::stream::encode_all(vec![b'x'; 128 * 1024].as_slice(), 3).unwrap();
+    let encoded = zstd::bulk::compress(&vec![b'x'; 128 * 1024], 3).unwrap();
     c.execute(
         &format!("UPDATE {t} SET message_content=?1,WCDB_CT_message_content=4 WHERE local_id=3"),
         [encoded],
@@ -870,6 +870,19 @@ fn narrow_text_writer_allocates_preserves_and_retries_without_duplicates() {
     assert!(a.message_inserted && a.session_projected);
     assert_eq!(a.source_id.local_id, "4");
     assert!(!a.cross_database_atomic);
+    // Older versions saved frames without their content size.
+    let messages =
+        Connection::open(d.path().join("account/db_storage/message/message_0.db")).unwrap();
+    #[expect(clippy::disallowed_methods)]
+    let older = zstd::stream::encode_all(b"<msgsource/>".as_slice(), 3).unwrap();
+    let table = &a.source_id.table;
+    messages
+        .execute(
+            &format!("UPDATE {table} SET source=?1 WHERE local_id=4 AND source<>?1"),
+            [older],
+        )
+        .map(|changed| assert_eq!(changed, 1))
+        .unwrap();
     let b = apply_incoming_text(&loc, &keys, &incoming(), &write_options()).unwrap();
     assert!(!b.message_inserted);
     assert_eq!(a.source_id, b.source_id);
