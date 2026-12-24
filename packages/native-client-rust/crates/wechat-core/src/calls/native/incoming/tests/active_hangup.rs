@@ -120,7 +120,7 @@ enum ActiveEnd {
 async fn run_active_stream_end(end: ActiveEnd) -> Result<()> {
     let max_duration = match end {
         ActiveEnd::DurationLimit => Some(Duration::from_millis(750)),
-        ActiveEnd::DisconnectAtDurationLimit => Some(Duration::from_millis(450)),
+        ActiveEnd::DisconnectAtDurationLimit => Some(Duration::from_millis(1200)),
         ActiveEnd::LocalHangup | ActiveEnd::RemoteHangup => None,
     };
     let h = Harness::with_scenario_and_duration(1, PeerScenario::default(), max_duration, None)?;

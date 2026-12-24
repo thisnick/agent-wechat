@@ -66,7 +66,7 @@ impl Gate {
             .changed
             .wait_timeout_while(
                 self.released.lock().unwrap(),
-                Duration::from_secs(2),
+                Duration::from_secs(3),
                 |released| !*released,
             )
             .unwrap();

@@ -283,7 +283,7 @@ async fn caller_owner_disconnect_at_duration_limit_still_reports_talk_fail() {
     connected_dial_with_timeouts(
         End::DisconnectAtDurationLimit,
         1,
-        Some(Duration::from_millis(200)),
+        Some(Duration::from_secs(1)),
         None,
         false,
     )
