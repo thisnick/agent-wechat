@@ -4,6 +4,9 @@ use super::*;
 #[path = "contact_marks.rs"]
 mod contact_marks;
 pub use contact_marks::*;
+#[path = "contact_notes.rs"]
+mod contact_notes;
+pub use contact_notes::*;
 
 /// Resolved verification material. Contains account-specific secrets; do not log
 /// or serialize it into a public API response.
@@ -232,6 +235,8 @@ pub(crate) fn validate_contact_rpc(request: &ContactRpc) -> Result<()> {
         137 => "verifyuser",
         3990 => "batchmodcontacttype",
         681 => "oplog",
+        575 => "uploadcardimg",
+        576 => "deletecardimg",
         635 => "addcontactlabel",
         636 => "delcontactlabel",
         637 => "updatecontactlabel",

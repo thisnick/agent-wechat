@@ -442,18 +442,21 @@ async fn text_and_image_replies_work_with_either_quote_id_and_match_both_ids_wir
             image_quality: None,
             quote: Some(quote),
         };
-        let job = core.send_media("one", key, request.clone()).unwrap();
+        let job = core.send_media("one", key, request.clone()).await.unwrap();
         assert_quote_only_in_plan(&core, &job.id);
         // The same single-ID request replays the job; the other shape on its key conflicts.
         assert_eq!(
-            core.send_media("one", key, request.clone()).unwrap().id,
+            core.send_media("one", key, request.clone())
+                .await
+                .unwrap()
+                .id,
             job.id
         );
         let both = MediaSendRequest {
             quote: Some(target.clone()),
             ..request
         };
-        let conflict = core.send_media("one", key, both).unwrap_err();
+        let conflict = core.send_media("one", key, both).await.unwrap_err();
         assert!(
             codes::IDEMPOTENCY_CONFLICT.is_in(&conflict),
             "{key}: {conflict:#}"
@@ -628,6 +631,7 @@ async fn daemon_store_records_legacy_both_fields_hash_for_text_media_and_batch()
                 quote: Some(target.clone()),
             },
         )
+        .await
         .unwrap();
     let expected_media = digest(
         &serde_json::to_vec(&json!({
@@ -680,6 +684,7 @@ async fn daemon_store_records_legacy_both_fields_hash_for_text_media_and_batch()
                 ],
             },
         )
+        .await
         .unwrap();
     let item_hash = |sha: &str| {
         digest(
@@ -1082,6 +1087,7 @@ async fn single_id_media_batch_plan_strips_quote_and_keeps_media_quote() {
                 ],
             },
         )
+        .await
         .unwrap();
     assert_quote_only_in_plan(&core, &batch_job.id);
 }

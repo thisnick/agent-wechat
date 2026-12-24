@@ -55,6 +55,16 @@ impl Core {
                 self.ensure_no_active_contact_privacy(account, username, Some(id))?;
             }
         }
+        if let ContactMutation::UpdateDescription {
+            username,
+            expected_version,
+            ..
+        } = &attempt.action
+        {
+            // It names only the description, so unlike a remark it needn't
+            // wait for a flag change that is being sent.
+            self.current_contact_privacy(account, username, Some(expected_version))?;
+        }
         self.recheck_ordinary_mark(account, id, attempt)?;
         self.check_label_mutation(account, &attempt.action)?;
         if matches!(

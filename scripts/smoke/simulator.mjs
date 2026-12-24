@@ -290,6 +290,33 @@ async function pinJourney(streams) {
   await assert.rejects(a.sendByKey("personal", "all-after-leave"), (error) => error.status === 404);
 }
 
+/** Describe a contact and set, read and remove its private image, over the SDK and `wx`. */
+async function contactNotesJourney() {
+  const settled = (label, matches) =>
+    waitFor(label, async () => {
+      const contact = await a.contact("personal", "sim_mei");
+      return !contact.remarkPending && matches(contact) && contact;
+    });
+  await cli("contacts", "set", "sim_mei", "--description", "Met in Lisbon");
+  await settled("contact description", (contact) => contact.description === "Met in Lisbon");
+  const picture = join(temporary, "remark-image-source");
+  // One red pixel, as PNG.
+  await writeFile(picture, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", "base64"));
+  await cli("contacts", "set", "sim_mei", "--remark-image", picture);
+  const { remarkImageRevision } = await settled("remark image", (contact) => contact.remarkImageRevision);
+  const image = await a.contactRemarkImage("personal", "sim_mei");
+  assert.deepEqual([image.contentType, image.etag], ["image/jpeg", `"${remarkImageRevision}"`]);
+  const held = await fetch(`${hub.ready.endpoint}/v1/accounts/personal/contacts/sim_mei/remark-image`, {
+    headers: { Authorization: `Bearer ${(await readFile(hub.ready.tokenFile, "utf8")).trim()}`, "If-None-Match": image.etag },
+  });
+  assert.deepEqual([held.status, held.headers.get("etag"), (await held.arrayBuffer()).byteLength], [304, image.etag, 0]);
+  const saved = join(temporary, "remark-image.jpg");
+  await cli("contacts", "remark-image", "sim_mei", "--output", saved);
+  assert.deepEqual(new Uint8Array(await readFile(saved)), image.bytes);
+  await a.removeContactRemarkImage("personal", "sim_mei");
+  await cli("contacts", "set", "sim_mei", "--clear-description");
+  await settled("cleared contact notes", (contact) => contact.description === null && contact.remarkImageRevision === null);
+}
 // This journey owns a separate synthetic account so send counts and lost-ACK
 // faults cannot affect the existing personal/work account acceptance checks.
 async function quoteMentionJourney() {
@@ -576,6 +603,7 @@ try {
   assert.equal((await cli("messages", "get", "filehelper", selfMessage.id)).body, selfMessage.body);
 
   await pinJourney([streamA, streamB]);
+  await contactNotesJourney();
   const quoteMentionReceipts = await quoteMentionJourney();
   await bulkGroupFillJourney();
 

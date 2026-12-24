@@ -1,11 +1,26 @@
-import type { NativeMediaTicket, NativeMediaTicketRequest, NativeOperation } from "./native.generated.js";
+import type { NativeContact, NativeMediaTicket, NativeMediaTicketRequest, NativeOperation } from "./native.generated.js";
 import { NativeGroupMethods } from "./native-groups.ts";
 import { id } from "./native-transport.ts";
+
+const MAX_PROFILE_IMAGE_BYTES = 10 * 1024 * 1024;
 
 /** Saved image quality: the best copy saved (the default), or a specific one. */
 export type NativeImageQuality = "best" | "original" | "standard" | "thumbnail";
 /** Bytes of an image or video the daemon returned, with their media type. */
 export type NativeBinaryContent = { bytes: Uint8Array; contentType: string };
+
+export function imageBody(bytes: Uint8Array | Blob, contentType: string): { body: Blob; contentType: string } {
+  const size = bytes instanceof Blob ? bytes.size : bytes.byteLength;
+  if (!size || size > MAX_PROFILE_IMAGE_BYTES) throw new Error("Profile image size must be between 1 byte and 10 MiB");
+  const mime = contentType || "application/octet-stream";
+  const body =
+    bytes instanceof Blob
+      ? bytes.slice(0, bytes.size, mime)
+      : new Blob([bytes.buffer instanceof ArrayBuffer ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes)], {
+          type: mime,
+        });
+  return { body, contentType: mime };
+}
 
 /** Avatars, saved message images and media stream tickets. */
 export class NativeImageMethods extends NativeGroupMethods {
@@ -63,6 +78,37 @@ export class NativeImageMethods extends NativeGroupMethods {
       throw new Error("Contact card avatar is not an image");
     }
     return { bytes: await this.readBounded(response, 16 * 1024 * 1024), contentType: type };
+  }
+  /** Download a contact's private remark image. Fails with `contact_remark_image_not_set` when there is none. */
+  async contactRemarkImage(accountId: string, username: string, signal?: AbortSignal): Promise<NativeBinaryContent & { etag: string | null }> {
+    const response = await this.response(`v1/accounts/${id(accountId)}/contacts/${id(username)}/remark-image`, { signal });
+    const type = response.headers.get("content-type") ?? "";
+    if (!type.startsWith("image/")) {
+      await response.body?.cancel();
+      throw new Error("Contact remark image is not an image");
+    }
+    return { bytes: await this.readBounded(response, 16 * 1024 * 1024), contentType: type, etag: response.headers.get("etag") };
+  }
+  /** Set or replace a contact's private remark image (JPEG, PNG, WebP or GIF up to 10 MiB). Its new revision shows once `remarkPending` clears. */
+  async setContactRemarkImage(
+    accountId: string,
+    username: string,
+    bytes: Uint8Array | Blob,
+    contentType = "image/jpeg",
+    signal?: AbortSignal,
+  ): Promise<NativeContact> {
+    const prepared = imageBody(bytes, contentType);
+    const response = await this.response(
+      `v1/accounts/${id(accountId)}/contacts/${id(username)}/remark-image`,
+      { method: "PUT", body: prepared.body, headers: { "Content-Type": prepared.contentType }, signal },
+      false,
+      this.mediaTimeoutMs,
+    );
+    return JSON.parse(new TextDecoder().decode(await this.readBounded(response))) as NativeContact;
+  }
+  /** Remove a contact's private remark image. */
+  removeContactRemarkImage(accountId: string, username: string, signal?: AbortSignal): Promise<NativeContact> {
+    return this.request(`v1/accounts/${id(accountId)}/contacts/${id(username)}/remark-image`, { method: "DELETE", signal });
   }
   /** Get a saved image message at the requested quality. This reads saved bytes and never starts a download. */
   messageImage(

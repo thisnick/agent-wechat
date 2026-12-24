@@ -9,6 +9,8 @@ use wechat_protocol::ContactRpc;
 
 #[path = "label_engine.rs"]
 pub(super) mod labels;
+#[path = "contact_notes_engine.rs"]
+pub(super) mod notes;
 #[path = "openim_engine.rs"]
 pub(super) mod openim;
 
@@ -41,6 +43,30 @@ pub(super) fn settings(db: &Connection, account: &str, username: &str) -> Result
         .optional()?
         .unwrap_or_default())
 }
+
+/// The tables that hold contacts' settings, notes, labels and WeCom records.
+pub(super) fn create(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS contact_notifications(
+            account TEXT NOT NULL, username TEXT NOT NULL, muted INTEGER NOT NULL,
+            PRIMARY KEY(account,username));
+        CREATE TABLE IF NOT EXISTS contact_settings(
+            account TEXT NOT NULL, username TEXT NOT NULL, remark TEXT NOT NULL DEFAULT '',
+            privacy INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account,username));
+        CREATE TABLE IF NOT EXISTS contact_notes(
+            account TEXT NOT NULL, username TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '', image BLOB, upload_id TEXT, upload BLOB,
+            PRIMARY KEY(account,username));
+        CREATE TABLE IF NOT EXISTS contact_labels(
+            account TEXT NOT NULL, id INTEGER NOT NULL, name TEXT NOT NULL,
+            PRIMARY KEY(account,id));
+        CREATE TABLE IF NOT EXISTS contact_label_sets(
+            account TEXT NOT NULL, username TEXT NOT NULL, ids TEXT NOT NULL,
+            PRIMARY KEY(account,username));",
+    )?;
+    openim::create(db)
+}
+
 fn save(db: &Connection, account: &str, username: &str, remark: &str, privacy: u64) -> Result<()> {
     db.execute(
         "INSERT INTO contact_settings(account, username, remark, privacy) VALUES(?1,?2,?3,?4)
@@ -57,6 +83,8 @@ pub(super) fn mutate(db: &mut Connection, session: &Session, rpc: &ContactRpc) -
     let reply = match rpc.cgi {
         453 => openim::resource(&fields)?,
         681 => mod_contact(&tx, &session.account, &fields)?,
+        575 => notes::upload(&tx, &session.account, &fields)?,
+        576 => notes::remove_image(&tx, &session.account, &fields)?,
         806 => openim::oplog(&tx, &session.account, &fields)?,
         810 => openim::sync(&tx, &session.account, &fields)?,
         3990 => privacy(&tx, &session.account, &fields)?,
@@ -67,7 +95,7 @@ pub(super) fn mutate(db: &mut Connection, session: &Session, rpc: &ContactRpc) -
     Ok(reply)
 }
 
-/// Operation-log opcode 2: a full `ModContact` replacing the personal remark
+/// Operation-log opcode 54, a private description, or opcode 2: a full `ModContact` replacing the personal remark
 /// (fields 10–12) or toggling one mark bit (Star `0x40` or Block `0x08`) in field 8.
 fn mod_contact(db: &Connection, account: &str, fields: &[p::Field]) -> Result<Vec<u8>> {
     let list = p::decode(p::data(fields, 1)?)?;
@@ -76,11 +104,16 @@ fn mod_contact(db: &Connection, account: &str, fields: &[p::Field]) -> Result<Ve
         "invalid_simulator_contact_request"
     );
     let item = p::decode(p::data(&list, 2)?)?;
-    ensure!(
-        p::scalar(&item, 1)? == 2,
-        "unsupported_simulator_contact_operation"
-    );
-    let payload = p::decode(&p::unbuffer(p::data(&item, 2)?)?)?;
+    let payload = p::unbuffer(p::data(&item, 2)?)?;
+    match p::scalar(&item, 1)? {
+        2 => {}
+        54 => {
+            notes::set_description(db, account, &payload)?;
+            return accepted();
+        }
+        _ => bail!("unsupported_simulator_contact_operation"),
+    }
+    let payload = p::decode(&payload)?;
     let username = sk(&payload, 1)?;
     friend(&username)?;
     for n in 1..=14 {
@@ -118,8 +151,13 @@ fn mod_contact(db: &Connection, account: &str, fields: &[p::Field]) -> Result<Ve
         let next_bits = (current_bits & !diff) | (new_flag & diff);
         save(db, account, &username, &current_remark, next_bits)?;
     }
-    // No push: the hub confirms remarks with an exact lookup and applies
-    // accepted star/block flags directly to the profile, as with WeChat.
+    accepted()
+}
+
+/// The reply to one accepted command. No push follows: the hub confirms
+/// remarks and descriptions with an exact lookup and applies accepted
+/// star/block flags directly to the profile, as with WeChat.
+fn accepted() -> Result<Vec<u8>> {
     p::message(&[
         p::int32(1, 0),
         p::bytes(

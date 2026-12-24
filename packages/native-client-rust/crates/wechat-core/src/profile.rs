@@ -184,6 +184,9 @@ impl Core {
             let reader = reader.read(location, keys, options).map_err(reader_error)?;
             return Ok(std::sync::Arc::new(reader));
         }
+        #[cfg(test)]
+        self.profile_snapshot_opens
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(std::sync::Arc::new(
             ProfileReader::open(location, keys, options).map_err(reader_error)?,
         ))

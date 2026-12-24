@@ -884,6 +884,18 @@ pub trait Upstream: Send + Sync {
             source, &*http,
         ))
     }
+    /// Download a contact's private remark image over verified HTTPS.
+    fn download_contact_remark_image(
+        &self,
+        _state: &mut AccountState,
+        address: &str,
+    ) -> Result<Vec<u8>> {
+        require_native(self.kind())?;
+        let http = public_media_http(self)?;
+        block_on(wechat_protocol::download_contact_remark_image_async(
+            address, &*http,
+        ))
+    }
     fn download_sticker(
         &self,
         _state: &mut AccountState,

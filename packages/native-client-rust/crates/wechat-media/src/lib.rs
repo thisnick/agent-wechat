@@ -24,9 +24,10 @@ mod wxgf_container;
 
 pub use image::ImageInspection;
 pub use profile_image::{
-    prepare_avatar_image, prepare_legacy_avatar_jpeg, prepare_moments_cover_image,
-    PreparedMomentsCover, PreparedProfileImage, MAX_AVATAR_EDGE, MAX_COVER_EDGE,
-    MAX_COVER_THUMB_EDGE, MAX_LEGACY_AVATAR_EDGE, MAX_PROFILE_IMAGE_INPUT_BYTES,
+    prepare_avatar_image, prepare_contact_remark_image, prepare_legacy_avatar_jpeg,
+    prepare_moments_cover_image, PreparedMomentsCover, PreparedProfileImage, MAX_AVATAR_EDGE,
+    MAX_CONTACT_REMARK_IMAGE_EDGE, MAX_COVER_EDGE, MAX_COVER_THUMB_EDGE, MAX_LEGACY_AVATAR_EDGE,
+    MAX_PROFILE_IMAGE_INPUT_BYTES,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use sticker_archive::*;
