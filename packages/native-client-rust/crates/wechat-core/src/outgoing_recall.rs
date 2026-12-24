@@ -279,7 +279,7 @@ impl Core {
         {
             ("failed", "not_eligible", "not_attempted")
         } else {
-            self.check_recall_window(&account, &target, at)?;
+            self.check_recall_window(account, &target, at)?;
             ("queued", "pending", "not_attempted")
         };
         if op_state == "queued"
