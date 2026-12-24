@@ -856,7 +856,14 @@ mod tests {
         assert_eq!(store.pending_recall_projections("one").unwrap(), 1);
         // A sign-in clears the marker, then finishes the refused saves.
         store.clear_runtime("one", "logged-out").unwrap();
-        core.finish_refused_saves("one").await.unwrap();
+        let state = core.account_state("one").unwrap();
+        core.profile_after_sign_in("one", &state).await.unwrap();
+        for _ in 0..500 {
+            if store.pending_recall_projections("one").unwrap() == 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
         let repaired = store.message_recall("one", &op.id).unwrap().operation;
         assert_eq!(repaired.result["profileProjection"], "complete");
         assert_eq!(store.pending_recall_projections("one").unwrap(), 0);
