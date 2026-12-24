@@ -18,6 +18,8 @@ struct NotesServer {
     when_saved: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Refuse the piece that starts at this offset.
     refuse_at: Option<u64>,
+    /// Save a description, but lose the reply.
+    lose_reply: bool,
 }
 
 impl crate::upstream::Upstream for NotesServer {
@@ -35,6 +37,7 @@ impl crate::upstream::Upstream for NotesServer {
                 assert_eq!(p::data(&change, 1)?, b"peer");
                 *self.description.lock().unwrap() =
                     String::from_utf8(p::data(&change, 2)?.to_vec())?;
+                ensure!(!self.lose_reply, "synthetic lost reply");
                 Ok(super::super::tests::accepted_oplog())
             }
             575 => {
@@ -168,6 +171,16 @@ async fn a_description_is_saved_from_wechats_copy_and_cleared() {
     assert!(done.result["description"].is_null());
     assert_eq!(*server.description.lock().unwrap(), "");
     assert!(refreshed(&core).await["description"].is_null());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_description_whose_reply_was_lost_is_looked_up() {
+    let (_temp, core, _server) = serve(NotesServer {
+        lose_reply: true,
+        ..Default::default()
+    });
+    describe(&core, Some("Met in Lisbon")).await.unwrap();
+    assert_eq!(refreshed(&core).await["description"], "Met in Lisbon");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

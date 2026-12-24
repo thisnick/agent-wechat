@@ -67,6 +67,27 @@ impl Core {
         self.queue_remark_refresh(account, username, id)
     }
 
+    /// After a remark or description request whose reply never arrived, look
+    /// the contact up again: WeChat may have saved the change.
+    pub(super) fn queue_refresh_after_lost_reply(
+        &self,
+        account: &str,
+        action: &ContactMutation,
+        id: &str,
+    ) {
+        let (ContactMutation::UpdateRemark { username, .. }
+        | ContactMutation::UpdateDescription { username, .. }) = action
+        else {
+            return;
+        };
+        if is_wecom(username) {
+            return;
+        }
+        if let Err(error) = self.queue_remark_refresh(account, username, id) {
+            eprintln!("[wechat-contacts] a contact lookup was not queued: {error:#}");
+        }
+    }
+
     /// The address of the contact's remark image in its saved record. Anyone who
     /// has it can open the image, so it stays inside the daemon.
     async fn remark_image_address(

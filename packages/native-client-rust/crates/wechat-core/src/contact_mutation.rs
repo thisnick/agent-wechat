@@ -737,6 +737,7 @@ impl Core {
             });
             Some(reply.inspect_err(|_| {
                 self.queue_label_refresh_after_edit(account, &attempt.action);
+                self.queue_refresh_after_lost_reply(account, &attempt.action, id);
             })?)
         } else {
             None
