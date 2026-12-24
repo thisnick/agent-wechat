@@ -350,16 +350,22 @@ async fn a_translation_is_saved_once_per_message_and_can_be_cleared() {
     assert!(codes::TRANSLATION_FAILED.is_in(&failed.unwrap_err()));
     assert_eq!(saved(&core, &id), pair("translated", "ja"));
     asked(3);
-    // A signed-out account still has what was saved, and can remove it.
+    // A signed-out account still has what was saved, and its profile isn't changed.
     core.logout_local("one").unwrap();
     let offline = core.translate_message("one", &id, &to("ja")).await;
     assert_eq!(offline.unwrap().to, "ja");
+    let error = core.clear_message_translation("one", &id).await;
+    assert!(codes::AUTH_REQUIRED.is(&error.unwrap_err()));
+    assert_eq!(saved(&core, &id), pair("translated", "ja"));
+    // Signed in again, it can be removed.
+    core.store.clear_runtime("one", "logged-out").unwrap();
     for _ in 0..2 {
         core.clear_message_translation("one", &id).await.unwrap();
         assert_eq!(saved(&core, &id), None);
         let message = core.message("one", &id).unwrap();
         assert!(message.get("translation").is_none());
     }
+    core.logout_local("one").unwrap();
     let error = core.translate_message("one", &id, &to("ja")).await;
     assert!(codes::AUTH_REQUIRED.is_in(&error.unwrap_err()));
     asked(3);
