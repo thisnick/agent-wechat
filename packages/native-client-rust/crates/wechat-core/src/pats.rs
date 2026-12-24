@@ -689,7 +689,7 @@ impl Core {
         crate::source_message_id(id)
             .ok()
             .and_then(|source| {
-                self.profile_reader(account)
+                self.profile_reader_owned(account)
                     .ok()?
                     .message(&source, None)
                     .ok()
@@ -712,7 +712,7 @@ impl Core {
     ) -> Result<bool> {
         let (thread, server) = (marker.thread_id.as_str(), marker.server_id.as_str());
         let own = self.profile_username(account)?;
-        let reader = self.profile_reader(account)?;
+        let reader = self.profile_reader_owned(account)?;
         let targets = reader.messages_by_server_id(thread, server, own.as_deref())?;
         let (source, deleting) = match targets.as_slice() {
             [target] if is_pat(target) => (target.id.clone(), true),
@@ -779,7 +779,7 @@ impl Core {
         location: &ProfileLocation,
         options: &WriteOptions,
     ) -> Result<()> {
-        let reader = self.profile_reader(account)?;
+        let reader = self.profile_reader_owned(account)?;
         let Some(latest) = session_awaiting_summary(&reader, thread, own)? else {
             return Ok(());
         };

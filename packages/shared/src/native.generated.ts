@@ -4378,6 +4378,28 @@ export type NativeRecallRequest = {
  * message in the URL.
  */
 serverId: string, };
+export type RecallTarget = {
+/**
+ * ID of the saved message.
+ */
+messageId: string,
+/**
+ * The message's `serverId`, copied as a string. The recall is refused if it does not match the
+ * saved message.
+ */
+serverId: string, };
+export type NativeRecallBatchRequest = {
+/**
+ * The messages to recall, all in the same chat: 1 to 100, each named once. If any of them can't
+ * be found or its `serverId` doesn't match, nothing is recalled.
+ */
+messages: Array<RecallTarget>, };
+export type NativeRecallBatch = {
+/**
+ * One operation per message, in the order of the request. Poll each one: messages of the same
+ * batch can end differently.
+ */
+items: Array<NativeOperation>, };
 export type TransferActionOutcome = "done" | "refused" | "settled" | "unknown";
 export type TransferActionResult = {
 /**
