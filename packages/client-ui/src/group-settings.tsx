@@ -6,6 +6,7 @@ import type { ContactCardTarget } from "./contact-requests.tsx";
 import { groupEnded, isThreadPreferenceAction, resolveGroupSettingsLaunch, type GroupAction } from "./group-creation.ts";
 import { groupSettingOutcomeError, waitGroupSettingOperation } from "./group-extras-helpers.ts";
 import { GroupQrDialog } from "./group-qr-dialog.tsx";
+import { refreshGroupAndMembers } from "./group-refresh.ts";
 import { GroupAnnouncementDialog, GroupEditDialog, GroupRemarkDialog, GroupResult } from "./group-settings-dialogs.tsx";
 import { t } from "./i18n.ts";
 import { Switch } from "./primitives/switch.tsx";
@@ -131,14 +132,12 @@ export function GroupSettings({
     setError("");
     setSaveContactsError("");
     try {
-      // The daemon reads the members in the same operation. If only they
-      // can't be read, the rest is still new.
-      const done = await waitMetadata(await session.client.refreshGroup(account, groupId));
+      const members = await refreshGroupAndMembers(session.client, account, groupId, waitMetadata);
       if (lifetime.current?.signal.aborted) return;
+      // If only the members can't be read, the rest is still new.
       await load();
       await session.refresh();
-      const result = done?.result as { membersRefreshed?: boolean } | undefined;
-      if (result?.membersRefreshed === false) throw new Error(t("groupSettings.groupRefreshDidNotFinish"));
+      if (!members) throw new Error(t("groupSettings.groupRefreshDidNotFinish"));
     } catch (cause) {
       if (!lifetime.current?.signal.aborted) setError(readableError(cause));
     } finally {
