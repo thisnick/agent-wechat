@@ -365,8 +365,9 @@ pub struct NativeGroup {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub administrator_ids: Option<Vec<String>>,
-    /// Whether new members need approval from the owner or an administrator. Null when the saved
-    /// data does not say, and older servers omit the field.
+    /// Whether new members need approval from the owner or an administrator. Only reading a single
+    /// group returns it. Null in a list of groups or when the saved data does not say, and older
+    /// servers omit the field.
     #[serde(default)]
     #[ts(optional = nullable)]
     pub join_approval: Option<bool>,

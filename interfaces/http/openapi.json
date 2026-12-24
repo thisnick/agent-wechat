@@ -9293,7 +9293,7 @@
           },
           "joinApproval": {
             "default": null,
-            "description": "Whether new members need approval from the owner or an administrator. Null when the saved\ndata does not say, and older servers omit the field.",
+            "description": "Whether new members need approval from the owner or an administrator. Only reading a single\ngroup returns it. Null in a list of groups or when the saved data does not say, and older\nservers omit the field.",
             "type": [
               "boolean",
               "null"

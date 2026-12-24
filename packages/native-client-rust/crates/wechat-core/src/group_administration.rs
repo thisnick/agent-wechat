@@ -117,6 +117,10 @@ impl LiveGroup {
         let raw =
             self.request(|upstream, state, _| upstream.lookup_contacts_raw(state, &requested))?;
         let value = wechat_protocol::wire::decode_contacts(&raw, &requested)?;
+        ensure!(
+            value.results.iter().all(|result| *result == 0),
+            codes::GROUP_CONTACT_UNAVAILABLE
+        );
         let record = value
             .contacts
             .iter()

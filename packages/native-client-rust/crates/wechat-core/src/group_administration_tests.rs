@@ -25,6 +25,8 @@ struct Server {
     answer: Mutex<Answer>,
     administrator: Mutex<bool>,
     access: Mutex<u64>,
+    /// WeChat's result code for the group's record.
+    record_code: Mutex<u8>,
     /// The CGI of each change.
     sent: Mutex<Vec<u16>>,
     /// Runs while the next lookup of the group's record is on the network.
@@ -82,7 +84,7 @@ impl crate::upstream::Upstream for Server {
             p::bytes(1, &p::uint(1, 0)),
             p::uint(2, 1),
             p::bytes(3, &contact),
-            p::bytes(4, &[0]),
+            p::bytes(4, &[*self.record_code.lock().unwrap()]),
         ])
     }
     fn group_mutation_raw(&self, _: &mut AccountState, request: &GroupRpc) -> Result<Vec<u8>> {
@@ -144,6 +146,7 @@ fn joined(administrator: bool) -> (tempfile::TempDir, Arc<Core>, Arc<Server>) {
         answer: Mutex::new(Answer::Applied),
         administrator: Mutex::new(administrator),
         access: Mutex::new(0),
+        record_code: Mutex::new(0),
         sent: Mutex::default(),
         during_lookup: Mutex::default(),
     });
@@ -205,6 +208,15 @@ async fn join_approval_is_set_once_and_saved() {
         }
     }
     assert_eq!(*server.sent.lock().unwrap(), [681, 681]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn join_approval_is_not_read_from_a_refused_record() {
+    let (_temp, core, server) = joined(false);
+    *server.record_code.lock().unwrap() = 1;
+    let off = core.set_group_join_approval("one", ROOM, false).await;
+    assert!(codes::GROUP_CONTACT_UNAVAILABLE.is(&off.unwrap_err()));
+    assert!(server.sent.lock().unwrap().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -1437,7 +1437,7 @@ response NativeGroup.classification.openIm.wordings[].text | string, required | 
 response NativeGroup.displayName | string, required, nullable | Name to show for the group: your remark if set, else the group's name, else the ID.
 response NativeGroup.id | string, required | Group ID, ending with `@chatroom`. It is the same as `roomId`.
 response NativeGroup.isInGroup | boolean, required, nullable | True when this account is still a member of the group and false when it is not. Null when the saved data does not say.
-response NativeGroup.joinApproval | boolean, required, nullable | Whether new members need approval from the owner or an administrator. Null when the saved data does not say, and older servers omit the field.
+response NativeGroup.joinApproval | boolean, required, nullable | Whether new members need approval from the owner or an administrator. Only reading a single group returns it. Null in a list of groups or when the saved data does not say, and older servers omit the field.
 response NativeGroup.minimized | boolean, required, nullable | True when the group is minimized (folded) in the chat list and false when it is not. Null when the saved data does not say.
 response NativeGroup.muted | boolean, required, nullable | True when notifications for the group are muted and false when they are on. Null when the saved data does not say.
 response NativeGroup.myDisplayName | string, required, nullable | This account's own display name in the group. Null or omitted when it is not known.
@@ -1583,7 +1583,7 @@ response NativeGroupPage.items[]<NativeGroup>.classification.openIm.wordings[].t
 response NativeGroupPage.items[]<NativeGroup>.displayName | string, required, nullable | Name to show for the group: your remark if set, else the group's name, else the ID.
 response NativeGroupPage.items[]<NativeGroup>.id | string, required | Group ID, ending with `@chatroom`. It is the same as `roomId`.
 response NativeGroupPage.items[]<NativeGroup>.isInGroup | boolean, required, nullable | True when this account is still a member of the group and false when it is not. Null when the saved data does not say.
-response NativeGroupPage.items[]<NativeGroup>.joinApproval | boolean, required, nullable | Whether new members need approval from the owner or an administrator. Null when the saved data does not say, and older servers omit the field.
+response NativeGroupPage.items[]<NativeGroup>.joinApproval | boolean, required, nullable | Whether new members need approval from the owner or an administrator. Only reading a single group returns it. Null in a list of groups or when the saved data does not say, and older servers omit the field.
 response NativeGroupPage.items[]<NativeGroup>.minimized | boolean, required, nullable | True when the group is minimized (folded) in the chat list and false when it is not. Null when the saved data does not say.
 response NativeGroupPage.items[]<NativeGroup>.muted | boolean, required, nullable | True when notifications for the group are muted and false when they are on. Null when the saved data does not say.
 response NativeGroupPage.items[]<NativeGroup>.myDisplayName | string, required, nullable | This account's own display name in the group. Null or omitted when it is not known.

@@ -2897,8 +2897,9 @@ ownerId: string | null,
  */
 administratorIds?: Array<string> | null,
 /**
- * Whether new members need approval from the owner or an administrator. Null when the saved
- * data does not say, and older servers omit the field.
+ * Whether new members need approval from the owner or an administrator. Only reading a single
+ * group returns it. Null in a list of groups or when the saved data does not say, and older
+ * servers omit the field.
  */
 joinApproval?: boolean | null,
 /**
