@@ -62,6 +62,23 @@ impl SendPayload {
 }
 
 impl Core {
+    /// Claim a queued send and give it the current time. A send can wait long
+    /// after it was queued, for example until the account reconnects. The time
+    /// is saved with the claim, so the request, the row in the profile and the
+    /// time left to recall it all count from the submission.
+    pub(super) fn claim_send_now(
+        &self,
+        account: &str,
+        id: &str,
+        payload: &mut SendPayload,
+    ) -> Result<bool> {
+        payload.created_at = wechat_protocol::wire::unix_time()?;
+        let sealed = self
+            .vault
+            .seal(account, "send-payload", &serde_json::to_vec(payload)?)?;
+        self.store.claim_send_with(account, id, &sealed)
+    }
+
     /// Submit one sealed send once. `Ok(None)` for plain text, which
     /// `perform_send` submits under its own admission guard. An outer error
     /// stops before submission; an inner one leaves the outcome unknown. An
