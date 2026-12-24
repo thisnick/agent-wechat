@@ -44,3 +44,13 @@ export function isDefiniteAdmissionRefusal(error: unknown): boolean {
     error.code !== "operation_in_progress"
   );
 }
+
+/** True when `sendByKey` confirmed the hub has no live or retired record for this key. */
+export function isUnreceivedSendNotFound(error: unknown): boolean {
+  return error instanceof NativeApiError && error.status === 404 && error.code === "not_found";
+}
+
+/** True when resubmitting a media/batch send failed because an uploaded `sourceId` is gone. */
+export function isUploadedSourceMissing(error: unknown): boolean {
+  return error instanceof NativeApiError && ((error.status === 404 && error.code === "not_found") || error.code === "media_source_missing");
+}
