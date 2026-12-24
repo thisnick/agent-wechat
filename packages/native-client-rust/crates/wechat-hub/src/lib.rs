@@ -33,7 +33,6 @@
 use anyhow::{anyhow, ensure, Context, Result};
 use axum_server::tls_rustls::RustlsConfig;
 use std::{
-    future::IntoFuture,
     net::{Ipv4Addr, SocketAddr},
     path::PathBuf,
     sync::{atomic::Ordering, Arc},
@@ -53,9 +52,9 @@ mod shutdown_sockets;
 
 /// How long a stopping backend waits for blocking work, such as a store write, to finish.
 const BLOCKING_GRACE: Duration = Duration::from_secs(5);
-/// How long a stopping backend waits for open HTTP/TLS connections to finish before
-/// concluding server shutdown.
-const SHUTDOWN_CONNECTION_GRACE: Duration = BLOCKING_GRACE;
+/// How long a stopping backend waits for in-progress TLS requests to finish before
+/// closing remaining network connections.
+const TLS_SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
 /// On Windows, how long shutdown waits for closing peers to send `FIN` before closing
 /// leftover sockets abortively (`SO_LINGER=0`) so `SO_EXCLUSIVEADDRUSE` can rebind at once.
 #[cfg(windows)]
@@ -472,26 +471,25 @@ async fn serve(
             core.shutdown_gracefully().await;
             shutdown_tx.send_replace(true);
             if let Some(handle) = tls_handle {
-                handle.graceful_shutdown(Some(SHUTDOWN_CONNECTION_GRACE));
+                handle.graceful_shutdown(Some(TLS_SHUTDOWN_GRACE));
             }
         }
     });
 
     let local_signal = {
-        let mut rx = shutdown_rx.clone();
+        let mut rx = shutdown_rx;
         async move {
             let _ = rx.wait_for(|started| *started).await;
         }
     };
     #[cfg(windows)]
-    let local_server = axum::serve(
+    let local = axum::serve(
         shutdown_sockets::TrackedListener::new(listener, Arc::clone(&tracker)),
         router.clone(),
     )
     .with_graceful_shutdown(local_signal);
     #[cfg(not(windows))]
-    let local_server = axum::serve(listener, router.clone()).with_graceful_shutdown(local_signal);
-    let local = serve_local_with_grace(local_server, shutdown_rx);
+    let local = axum::serve(listener, router.clone()).with_graceful_shutdown(local_signal);
 
     let served: Result<()> = async {
         let Some((socket, tls)) = network else {
@@ -510,7 +508,7 @@ async fn serve(
         let tls_server = axum_server::tls_rustls::from_tcp_rustls(socket, tls)?
             .handle(handle)
             .serve(router.into_make_service());
-        tokio::try_join!(local, tls_server)?;
+        tokio::try_join!(async { local.await }, tls_server)?;
         Ok(())
     }
     .await;
@@ -519,23 +517,6 @@ async fn serve(
     tracker.drain_or_abort(SHUTDOWN_SOCKET_DRAIN).await;
     core.shutdown();
     served
-}
-
-async fn serve_local_with_grace(
-    local: impl IntoFuture<Output = std::io::Result<()>>,
-    mut shutdown_started: watch::Receiver<bool>,
-) -> std::io::Result<()> {
-    let local = local.into_future();
-    tokio::pin!(local);
-    tokio::select! {
-        result = &mut local => result,
-        _ = shutdown_started.wait_for(|started| *started) => {
-            match tokio::time::timeout(SHUTDOWN_CONNECTION_GRACE, &mut local).await {
-                Ok(result) => result,
-                Err(_) => Ok(()),
-            }
-        }
-    }
 }
 
 async fn stopping(core: &Core) {

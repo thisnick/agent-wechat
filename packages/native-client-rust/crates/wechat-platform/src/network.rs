@@ -11,7 +11,11 @@ use std::{
 /// wildcard (`0.0.0.0` or `[::]`) listener on the same port is also rejected
 /// without blocking unrelated single-address listeners on other interfaces.
 /// Because Windows `GetTcp6Table` does not expose `IPV6_V6ONLY`, an IPv4 bind
-/// rejects any existing `[::]` listener on that port.
+/// rejects any existing `[::]` listener on that port. When `addr` is a specific
+/// IP (such as `127.0.0.1`), Winsock still allows another non-exclusive socket
+/// owned by the same user to bind the wildcard address on the same port for
+/// other interfaces, while continuing to route connections to `addr` strictly
+/// to this listener.
 /// On Unix, delegates directly to [`std::net::TcpListener::bind`] so Linux and
 /// macOS keep existing socket and quick-restart behavior unchanged.
 pub fn bind_tcp_exclusive(addr: SocketAddr) -> io::Result<TcpListener> {
@@ -760,15 +764,115 @@ mod tests {
 
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
-    fn bind_tcp_exclusive_loopback_blocks_later_raw_wildcard() {
+    fn bind_tcp_exclusive_loopback_keeps_loopback_traffic_if_later_wildcard_binds() {
+        use std::{
+            io::{Read, Write},
+            net::TcpStream,
+            sync::{
+                atomic::{AtomicBool, AtomicUsize, Ordering},
+                Arc,
+            },
+            thread,
+            time::Duration,
+        };
+
         let port = free_exclusive_port();
         let excl_loop = bind_tcp_exclusive((Ipv4Addr::LOCALHOST, port).into()).unwrap();
-        let err = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).unwrap_err();
+
+        // Another bind to the exact same loopback address, or an exclusive
+        // wildcard bind on the same port, must always be rejected.
+        let same_loop_err = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap_err();
         assert!(
-            is_port_unavailable(&err),
-            "excl loopback->raw wildcard unexpected err: {err}"
+            is_port_unavailable(&same_loop_err),
+            "excl loopback->raw loopback unexpected err: {same_loop_err}"
         );
-        drop(excl_loop);
+        let excl_wild_err = bind_tcp_exclusive((Ipv4Addr::UNSPECIFIED, port).into()).unwrap_err();
+        assert!(
+            is_port_unavailable(&excl_wild_err),
+            "excl loopback->excl wildcard unexpected err: {excl_wild_err}"
+        );
+
+        match TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)) {
+            Err(err) => {
+                assert!(
+                    is_port_unavailable(&err),
+                    "excl loopback->raw wildcard unexpected err: {err}"
+                );
+            }
+            Ok(later_wild) => {
+                // Per Microsoft's SO_EXCLUSIVEADDRUSE table, Winsock allows a
+                // same-user non-exclusive wildcard bind after an exclusive
+                // specific-IP bind for other interfaces, while routing every
+                // connection to 127.0.0.1:P strictly to our exclusive listener.
+                assert!(
+                    cfg!(windows),
+                    "later wildcard bind over exclusive loopback unexpectedly succeeded outside Windows"
+                );
+                excl_loop.set_nonblocking(true).unwrap();
+                later_wild.set_nonblocking(true).unwrap();
+                let stop = Arc::new(AtomicBool::new(false));
+                let ours_hits = Arc::new(AtomicUsize::new(0));
+                let wild_hits = Arc::new(AtomicUsize::new(0));
+
+                let serve = |listener: TcpListener,
+                             tag: &'static [u8],
+                             hits: Arc<AtomicUsize>,
+                             stop: Arc<AtomicBool>| {
+                    thread::spawn(move || {
+                        while !stop.load(Ordering::Acquire) {
+                            match listener.accept() {
+                                Ok((mut stream, _)) => {
+                                    hits.fetch_add(1, Ordering::AcqRel);
+                                    let _ = stream.write_all(tag);
+                                }
+                                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                                    thread::sleep(Duration::from_millis(2));
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                    })
+                };
+
+                let ours_thread = serve(
+                    excl_loop,
+                    b"ours",
+                    Arc::clone(&ours_hits),
+                    Arc::clone(&stop),
+                );
+                let wild_thread = serve(
+                    later_wild,
+                    b"wild",
+                    Arc::clone(&wild_hits),
+                    Arc::clone(&stop),
+                );
+
+                const CONNECTIONS: usize = 32;
+                for i in 0..CONNECTIONS {
+                    let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+                        .unwrap_or_else(|err| {
+                            panic!("connection {i} to 127.0.0.1:{port} failed: {err}")
+                        });
+                    client
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .unwrap();
+                    let mut reply = [0u8; 4];
+                    client
+                        .read_exact(&mut reply)
+                        .unwrap_or_else(|err| panic!("connection {i} read failed: {err}"));
+                    assert_eq!(
+                        &reply, b"ours",
+                        "connection {i} to 127.0.0.1:{port} reached later wildcard listener"
+                    );
+                }
+
+                stop.store(true, Ordering::Release);
+                ours_thread.join().unwrap();
+                wild_thread.join().unwrap();
+                assert_eq!(ours_hits.load(Ordering::Acquire), CONNECTIONS);
+                assert_eq!(wild_hits.load(Ordering::Acquire), 0);
+            }
+        }
     }
 
     #[cfg(any(windows, target_os = "linux"))]

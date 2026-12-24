@@ -224,10 +224,11 @@ async fn hub_serve_stop_and_immediate_restart_reuses_ports_after_traffic() {
         .expect("final hub::stop must succeed");
 }
 
-/// Opens a raw HTTP/1.1 keep-alive connection, completes `GET /v1/status`,
-/// verifies `200 OK`, and returns the socket open without closing or reading
-/// again (simulating a client that never closes its side when the hub stops).
-fn open_keep_alive_http_status(port: u16, token: &str) -> TcpStream {
+/// Opens a raw HTTP/1.1 connection, completes `GET /v1/status` with the given
+/// `Connection` header, verifies `200 OK` (and optionally waits for server EOF
+/// so the hub has already closed its side before shutdown begins), and returns
+/// the socket open without closing it.
+fn open_http_status(port: u16, token: &str, connection: &str, expect_eof: bool) -> TcpStream {
     let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
         .unwrap_or_else(|e| panic!("connect to 127.0.0.1:{port} failed: {e}"));
     stream
@@ -236,7 +237,7 @@ fn open_keep_alive_http_status(port: u16, token: &str) -> TcpStream {
     write!(
         stream,
         "GET /v1/status HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
-         Authorization: Bearer {token}\r\nConnection: keep-alive\r\n\r\n"
+         Authorization: Bearer {token}\r\nConnection: {connection}\r\n\r\n"
     )
     .unwrap();
     let mut raw = Vec::new();
@@ -267,6 +268,12 @@ fn open_keep_alive_http_status(port: u16, token: &str) -> TcpStream {
         let n = stream.read(&mut chunk).expect("read HTTP status body");
         assert!(n > 0, "unexpected EOF while reading HTTP status body");
         raw.extend_from_slice(&chunk[..n]);
+    }
+    if expect_eof {
+        let n = stream
+            .read(&mut chunk)
+            .expect("read server EOF after Connection: close response");
+        assert_eq!(n, 0, "expected server FIN after Connection: close response");
     }
     stream
 }
@@ -313,9 +320,15 @@ async fn hub_serve_stop_and_immediate_restart_with_lingering_client() {
         .unwrap()
         .to_owned();
 
-    // Hold both an active HTTP/1.1 keep-alive connection on local_port and an
-    // unclosed peer connection on net_port without ever closing either side.
-    let lingering_local = open_keep_alive_http_status(local_port, key.as_str());
+    // Hold both an idle HTTP/1.1 keep-alive connection and a pre-shutdown
+    // `Connection: close` socket (where the hub already sent FIN before
+    // shutdown began) on local_port without ever closing either side. On
+    // Windows also hold an unhandshaked TCP socket on net_port to exercise
+    // TrackedAcceptor's handshake cancellation (Unix keeps RustlsAcceptor's
+    // unmodified 10 s handshake timeout).
+    let lingering_local = open_http_status(local_port, key.as_str(), "keep-alive", false);
+    let lingering_local_closed = open_http_status(local_port, key.as_str(), "close", true);
+    #[cfg(windows)]
     let lingering_net = TcpStream::connect((Ipv4Addr::LOCALHOST, net_port))
         .expect("connect lingering client to network port");
 
@@ -352,6 +365,8 @@ async fn hub_serve_stop_and_immediate_restart_with_lingering_client() {
     );
 
     drop(lingering_local);
+    drop(lingering_local_closed);
+    #[cfg(windows)]
     drop(lingering_net);
     hub::stop(&mut restarted)
         .await
@@ -396,7 +411,9 @@ async fn wx_daemon_restart_reuses_ports_with_lingering_client() {
     let token = std::fs::read_to_string(data.join("api-token")).expect("read api-token");
     let token = token.trim();
 
-    let lingering_local = open_keep_alive_http_status(local_port, token);
+    let lingering_local = open_http_status(local_port, token, "keep-alive", false);
+    let lingering_local_closed = open_http_status(local_port, token, "close", true);
+    #[cfg(windows)]
     let lingering_net = TcpStream::connect((Ipv4Addr::LOCALHOST, net_port))
         .expect("connect lingering client to daemon network port");
 
@@ -463,6 +480,8 @@ async fn wx_daemon_restart_reuses_ports_with_lingering_client() {
     );
 
     drop(lingering_local);
+    drop(lingering_local_closed);
+    #[cfg(windows)]
     drop(lingering_net);
     if let Some(note) = guard.stop_now() {
         panic!("final daemon cleanup failed: {note}");
@@ -1119,9 +1138,97 @@ async fn hub_serve_network_rejects_port_already_bound_on_loopback() {
     }
 }
 
-/// Hub binds first, then another socket tries the opposite address (both
-/// `0.0.0.0:net_port` -> `127.0.0.1:net_port` and `127.0.0.1:local_port` ->
-/// `0.0.0.0:local_port`): both co-binds must fail with a port-conflict OS error.
+#[cfg(any(windows, target_os = "linux"))]
+async fn verify_loopback_routing_against_shadow_wildcard(
+    shadow_local: TcpListener,
+    local_port: u16,
+    token: &str,
+) -> Option<String> {
+    use std::sync::{atomic::AtomicUsize, Arc};
+
+    if !cfg!(windows) {
+        drop(shadow_local);
+        return Some(format!(
+            "0.0.0.0:{local_port} over 127.0.0.1:{local_port}: unexpectedly succeeded outside Windows"
+        ));
+    }
+    shadow_local.set_nonblocking(true).unwrap();
+    let shadow_listener = TokioTcpListener::from_std(shadow_local).unwrap();
+    let shadow_hits = Arc::new(AtomicUsize::new(0));
+    let shadow_task = tokio::spawn({
+        let shadow_hits = Arc::clone(&shadow_hits);
+        async move {
+            while let Ok((mut stream, _)) = shadow_listener.accept().await {
+                shadow_hits.fetch_add(1, Ordering::AcqRel);
+                let mut buf = [0u8; 256];
+                let _ = stream.read(&mut buf).await;
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\nwrong-program")
+                    .await;
+            }
+        }
+    });
+
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .pool_max_idle_per_host(0)
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap();
+    let mut routing_err = None;
+    for i in 0..20 {
+        match client
+            .get(format!("http://127.0.0.1:{local_port}/v1/status"))
+            .bearer_auth(token)
+            .header(reqwest::header::CONNECTION, "close")
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => {
+                let body = resp.text().await.unwrap_or_default();
+                let is_hub = serde_json::from_str::<Value>(&body)
+                    .ok()
+                    .and_then(|v| v.get("serverId").and_then(Value::as_str).map(str::to_owned))
+                    .is_some();
+                if !is_hub {
+                    routing_err = Some(format!(
+                        "request {i} to 127.0.0.1:{local_port} did not reach wx serve: body={body:?}"
+                    ));
+                    break;
+                }
+            }
+            Ok(resp) => {
+                routing_err = Some(format!(
+                    "request {i} to 127.0.0.1:{local_port} returned {}",
+                    resp.status()
+                ));
+                break;
+            }
+            Err(err) => {
+                routing_err = Some(format!(
+                    "request {i} to 127.0.0.1:{local_port} failed: {err}"
+                ));
+                break;
+            }
+        }
+    }
+    shadow_task.abort();
+    let hits = shadow_hits.load(Ordering::Acquire);
+    if routing_err.is_none() && hits != 0 {
+        routing_err = Some(format!(
+            "later 0.0.0.0:{local_port} listener received {hits} loopback connections"
+        ));
+    }
+    routing_err
+}
+
+/// Hub binds first, then another socket tries to co-bind the hub's ports:
+/// - `127.0.0.1:net_port` over `0.0.0.0:net_port` and `127.0.0.1:local_port`
+///   over `127.0.0.1:local_port` must fail with a port-conflict OS error.
+/// - `0.0.0.0:local_port` over `127.0.0.1:local_port` fails on Linux; on
+///   Windows for the same user, Winsock allows a later non-exclusive wildcard
+///   bind for other interfaces while routing every connection to
+///   `127.0.0.1:local_port` strictly to our exclusive loopback listener.
 #[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
 #[ignore = "requires the freshly built wx executable through WX_BINARY"]
@@ -1153,8 +1260,6 @@ async fn hub_serve_listeners_prevent_later_opposite_address_cobind() {
         );
     };
 
-    let hijack_network = TcpListener::bind((Ipv4Addr::LOCALHOST, net_port));
-    let shadow_local = TcpListener::bind((Ipv4Addr::UNSPECIFIED, local_port));
     let describe = |res: &std::io::Result<TcpListener>| match res {
         Ok(sock) => format!("Ok({:?})", sock.local_addr()),
         Err(err) => format!(
@@ -1163,21 +1268,45 @@ async fn hub_serve_listeners_prevent_later_opposite_address_cobind() {
             err.raw_os_error()
         ),
     };
+
+    let hijack_network = TcpListener::bind((Ipv4Addr::LOCALHOST, net_port));
     let hijack_desc = describe(&hijack_network);
-    let shadow_desc = describe(&shadow_local);
     let hijack_rejected = hijack_network
         .as_ref()
         .is_err_and(is_port_conflict_io_error);
-    let shadow_rejected = shadow_local.as_ref().is_err_and(is_port_conflict_io_error);
     drop(hijack_network);
-    drop(shadow_local);
+
+    let same_local = TcpListener::bind((Ipv4Addr::LOCALHOST, local_port));
+    let same_local_desc = describe(&same_local);
+    let same_local_rejected = same_local.as_ref().is_err_and(is_port_conflict_io_error);
+    drop(same_local);
+
+    let shadow_error = match TcpListener::bind((Ipv4Addr::UNSPECIFIED, local_port)) {
+        Err(err) if is_port_conflict_io_error(&err) => None,
+        Err(err) => Some(format!(
+            "0.0.0.0:{local_port} over 127.0.0.1:{local_port}: unexpected error \
+             (kind={:?}, raw_os_error={:?}, msg={err})",
+            err.kind(),
+            err.raw_os_error()
+        )),
+        Ok(shadow_local) => {
+            verify_loopback_routing_against_shadow_wildcard(
+                shadow_local,
+                local_port,
+                token.as_str(),
+            )
+            .await
+        }
+    };
+
     kill_child(child).await;
 
     assert!(
-        hijack_rejected && shadow_rejected,
-        "opposite-address co-bind was not rejected with a port-conflict OS error against live \
-         wx serve (127.0.0.1:{net_port} over 0.0.0.0:{net_port}: {hijack_desc}; \
-         0.0.0.0:{local_port} over 127.0.0.1:{local_port}: {shadow_desc}); stderr={stderr}"
+        hijack_rejected && same_local_rejected && shadow_error.is_none(),
+        "live wx serve listener protection failed \
+         (127.0.0.1:{net_port} over 0.0.0.0:{net_port}: {hijack_desc}; \
+         127.0.0.1:{local_port} over 127.0.0.1:{local_port}: {same_local_desc}; \
+         0.0.0.0:{local_port} over 127.0.0.1:{local_port}: {shadow_error:?}); stderr={stderr}"
     );
 }
 

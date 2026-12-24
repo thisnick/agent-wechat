@@ -1,12 +1,15 @@
-//! Tracks accepted TCP streams during Windows hub shutdown so lingering peers
-//! cannot pin a port in `FIN_WAIT_2` and block an immediate `SO_EXCLUSIVEADDRUSE`
-//! restart.
+//! Tracks accepted TCP streams on Windows so lingering peers cannot pin a port
+//! in `FIN_WAIT_2` and block an immediate `SO_EXCLUSIVEADDRUSE` restart.
 //!
-//! Normal requests close gracefully. Once hub shutdown starts, pending TLS
-//! handshakes are cancelled at once and closing sockets whose peer has not yet
-//! sent `FIN` are drained concurrently for a brief window so in-flight responses
-//! (including `POST /v1/daemon/shutdown`) finish cleanly; any socket whose peer
-//! still holds the connection open is then closed abortively via `SO_LINGER`
+//! Normal requests close gracefully. If the server closes a socket while the
+//! hub is running (for example after a `Connection: close` response) before the
+//! peer has sent `FIN`, a bounded background reaper holds the handle until the
+//! peer closes cleanly, the `FIN_WAIT_2` window elapses, or hub shutdown enters
+//! its final abort phase. Once hub shutdown starts, pending TLS handshakes are
+//! cancelled at once and in-progress requests finish under the server's normal
+//! graceful-shutdown waits. After the listeners exit, any remaining closing or
+//! pre-shutdown lingering sockets whose peer has not yet sent `FIN` are drained
+//! concurrently for a brief window and then closed abortively via `SO_LINGER`
 //! (`Duration::ZERO`), sending TCP `RST` and releasing the port at once.
 
 use std::{
@@ -27,6 +30,19 @@ use tokio::{
     sync::{watch, Notify},
 };
 
+/// How long a server-closed socket dropped while the hub is running (such as a
+/// `Connection: close` response whose peer has not yet sent `FIN`) waits for
+/// peer close before aborting. Matches Windows's default `FIN_WAIT_2` timeout
+/// so slow clients draining buffered bytes are not reset while the hub runs;
+/// hub shutdown wakes all tracked sockets immediately via `Phase::Aborting`.
+const PRE_SHUTDOWN_DRAIN: Duration = Duration::from_secs(120);
+/// Maximum concurrent pre-shutdown lingering sockets retained by background
+/// reapers so a flood of unclosed `Connection: close` peers cannot exhaust FDs.
+const MAX_PRE_SHUTDOWN_DRAIN: usize = 256;
+/// Maximum unexpected post-close bytes drained while waiting for peer `FIN`
+/// (enough for a TLS `close_notify` alert, bounded against flooding peers).
+const MAX_DRAIN_DISCARD_BYTES: usize = 64 * 1024;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Running,
@@ -36,6 +52,7 @@ enum Phase {
 
 struct State {
     phase: Phase,
+    drained: bool,
     pending_close: Vec<TcpStream>,
 }
 
@@ -44,7 +61,8 @@ pub(crate) struct ShutdownSockets {
     phase_tx: watch::Sender<Phase>,
     external_stopping: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     active_handshakes: AtomicUsize,
-    handshakes_done: Notify,
+    active_reapers: AtomicUsize,
+    idle_notify: Notify,
 }
 
 impl ShutdownSockets {
@@ -64,12 +82,14 @@ impl ShutdownSockets {
         Arc::new(Self {
             state: Mutex::new(State {
                 phase: Phase::Running,
+                drained: false,
                 pending_close: Vec::new(),
             }),
             phase_tx,
             external_stopping,
             active_handshakes: AtomicUsize::new(0),
-            handshakes_done: Notify::new(),
+            active_reapers: AtomicUsize::new(0),
+            idle_notify: Notify::new(),
         })
     }
 
@@ -98,11 +118,22 @@ impl ShutdownSockets {
         }
     }
 
-    /// Cancels any remaining in-progress TLS handshakes, waits up to `grace`
-    /// concurrently for each closing socket's peer to send `FIN`, and closes
-    /// any still-open sockets abortively with zero linger. Switches the tracker
-    /// to `Aborting` so any straggler dropped afterwards (for example during
-    /// runtime shutdown) also closes abortively.
+    fn defer_or_abort(&self, stream: TcpStream) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.drained {
+            state.pending_close.push(stream);
+            return;
+        }
+        drop(state);
+        let _ = stream.set_zero_linger();
+    }
+
+    /// Cancels any remaining in-progress TLS handshakes, wakes any pre-shutdown
+    /// lingering-socket reapers, waits up to `grace` concurrently for each
+    /// closing socket's peer to send `FIN`, and closes any still-open sockets
+    /// abortively with zero linger. Switches the tracker to `Aborting` so any
+    /// straggler dropped afterwards (for example during runtime shutdown) also
+    /// closes abortively.
     pub(crate) async fn drain_or_abort(&self, grace: Duration) {
         let deadline = tokio::time::Instant::now() + grace;
         let mut streams = {
@@ -112,13 +143,16 @@ impl ShutdownSockets {
             std::mem::take(&mut state.pending_close)
         };
 
-        // Wait (bounded by `deadline`) for any cancelled handshake tasks to
-        // finish dropping their TrackedTcpStreams (which set zero linger in
-        // Phase::Aborting).
+        // Wait (bounded by `deadline`) for cancelled handshake tasks and woken
+        // pre-shutdown reapers to hand back or abort their sockets.
         let _ = tokio::time::timeout_at(deadline, async {
             loop {
-                let notified = self.handshakes_done.notified();
-                if self.active_handshakes.load(Ordering::Acquire) == 0 {
+                let notified = self.idle_notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if self.active_handshakes.load(Ordering::Acquire) == 0
+                    && self.active_reapers.load(Ordering::Acquire) == 0
+                {
                     break;
                 }
                 notified.await;
@@ -128,6 +162,7 @@ impl ShutdownSockets {
 
         {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.drained = true;
             streams.extend(std::mem::take(&mut state.pending_close));
         }
 
@@ -169,13 +204,55 @@ impl Drop for HandshakeGuard {
             .fetch_sub(1, Ordering::AcqRel)
             == 1
         {
-            self.tracker.handshakes_done.notify_waiters();
+            self.tracker.idle_notify.notify_waiters();
+        }
+    }
+}
+
+struct ReaperGuard {
+    tracker: Arc<ShutdownSockets>,
+}
+
+impl ReaperGuard {
+    fn try_enter(tracker: Arc<ShutdownSockets>, limit: usize) -> Option<Self> {
+        let entered = tracker
+            .active_reapers
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < limit).then_some(count + 1)
+            })
+            .is_ok();
+        entered.then_some(Self { tracker })
+    }
+}
+
+impl Drop for ReaperGuard {
+    fn drop(&mut self) {
+        if self.tracker.active_reapers.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.tracker.idle_notify.notify_waiters();
+        }
+    }
+}
+
+async fn reap_pre_shutdown(tracker: Arc<ShutdownSockets>, stream: TcpStream, _guard: ReaperGuard) {
+    let mut phase_rx = tracker.phase_tx.subscribe();
+    let deadline = tokio::time::Instant::now() + PRE_SHUTDOWN_DRAIN;
+    tokio::select! {
+        biased;
+        _ = phase_rx.wait_for(|phase| *phase == Phase::Aborting) => {
+            tracker.defer_or_abort(stream);
+        }
+        closed_by_peer = wait_for_peer_close(&stream, deadline) => {
+            if !closed_by_peer {
+                let _ = stream.set_zero_linger();
+            }
+            drop(stream);
         }
     }
 }
 
 async fn wait_for_peer_close(stream: &TcpStream, deadline: tokio::time::Instant) -> bool {
     let mut buf = [0u8; 256];
+    let mut discarded = 0usize;
     tokio::time::timeout_at(deadline, async {
         loop {
             if stream.readable().await.is_err() {
@@ -183,7 +260,12 @@ async fn wait_for_peer_close(stream: &TcpStream, deadline: tokio::time::Instant)
             }
             match stream.try_read(&mut buf) {
                 Ok(0) => return true,
-                Ok(_) => continue,
+                Ok(n) => {
+                    discarded = discarded.saturating_add(n);
+                    if discarded > MAX_DRAIN_DISCARD_BYTES {
+                        return false;
+                    }
+                }
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
                 Err(_) => return true,
             }
@@ -278,10 +360,30 @@ impl Drop for TrackedTcpStream {
         if self.peer_closed {
             return;
         }
+        // Fast path: if the peer has already sent FIN (or reset), drop cleanly
+        // without locking or spawning a pre-shutdown reaper.
+        let mut probe = [0u8; 64];
+        match stream.try_read(&mut probe) {
+            Ok(0) => return,
+            Err(err) if err.kind() != io::ErrorKind::WouldBlock => return,
+            Ok(_) | Err(_) => {}
+        }
         let externally_stopping = self.tracker.is_externally_stopping();
         let mut state = self.tracker.state.lock().unwrap_or_else(|e| e.into_inner());
         match state.phase {
-            Phase::Running if !externally_stopping => {}
+            Phase::Running if !externally_stopping => {
+                let handle = tokio::runtime::Handle::try_current().ok();
+                let guard = handle.as_ref().and_then(|_| {
+                    ReaperGuard::try_enter(Arc::clone(&self.tracker), MAX_PRE_SHUTDOWN_DRAIN)
+                });
+                drop(state);
+                if let (Some(handle), Some(guard)) = (handle, guard) {
+                    let tracker = Arc::clone(&self.tracker);
+                    handle.spawn(reap_pre_shutdown(tracker, stream, guard));
+                } else {
+                    let _ = stream.set_zero_linger();
+                }
+            }
             Phase::Running | Phase::Draining => state.pending_close.push(stream),
             Phase::Aborting => {
                 drop(state);
@@ -340,11 +442,11 @@ where
     type Future = Pin<Box<dyn Future<Output = io::Result<(Self::Stream, Self::Service)>> + Send>>;
 
     fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
+        let guard = HandshakeGuard::enter(Arc::clone(&self.tracker));
         let tracked = self.tracker.track(stream);
         let accept_fut = self.inner.accept(tracked, service);
         let tracker = Arc::clone(&self.tracker);
         Box::pin(async move {
-            let guard = HandshakeGuard::enter(Arc::clone(&tracker));
             let mut phase_rx = tracker.phase_tx.subscribe();
             let result = if tracker.is_shutting_down() {
                 drop(accept_fut);
@@ -624,5 +726,90 @@ mod tests {
         tracker.drain_or_abort(Duration::from_millis(50)).await;
         assert!(tracker.state.lock().unwrap().pending_close.is_empty());
         drop(client);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn pre_shutdown_connection_close_lingering_peer_aborts_on_shutdown() {
+        let tracker = ShutdownSockets::new();
+        let std_listener = wechat_platform::bind_tcp_exclusive((Ipv4Addr::LOCALHOST, 0).into())
+            .expect("bind pre-shutdown test listener");
+        let addr = std_listener.local_addr().unwrap();
+        std_listener.set_nonblocking(true).unwrap();
+        let listener = TcpListener::from_std(std_listener).unwrap();
+
+        let (tx, mut rx) = watch::channel(false);
+        let router = Router::new().route("/ping", get(|| async { "pong" }));
+        let server = tokio::spawn({
+            let tracker = Arc::clone(&tracker);
+            async move {
+                axum::serve(TrackedListener::new(listener, tracker), router)
+                    .with_graceful_shutdown(async move {
+                        let _ = rx.wait_for(|done| *done).await;
+                    })
+                    .await
+                    .unwrap();
+            }
+        });
+
+        // 1. A polite `Connection: close` client reads to EOF and closes cleanly
+        // while the hub is running; its reaper must finish without leaking.
+        let mut polite = StdTcpStream::connect(addr).unwrap();
+        polite
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        polite
+            .write_all(b"GET /ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut polite_response = String::new();
+        polite.read_to_string(&mut polite_response).unwrap();
+        assert!(polite_response.ends_with("pong"));
+        drop(polite);
+
+        // 2. A second `Connection: close` client reads the response AND server
+        // EOF while the hub is still running, then holds its socket open without
+        // ever closing its side (the Windows pre-shutdown FIN_WAIT_2 case).
+        let mut lingering_closed = StdTcpStream::connect(addr).unwrap();
+        lingering_closed
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        lingering_closed
+            .write_all(b"GET /ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut closed_response = String::new();
+        lingering_closed
+            .read_to_string(&mut closed_response)
+            .unwrap();
+        assert!(closed_response.ends_with("pong"));
+
+        let wait_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while tracker.active_reapers.load(Ordering::Acquire) != 1
+            && tokio::time::Instant::now() < wait_deadline
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            tracker.active_reapers.load(Ordering::Acquire),
+            1,
+            "expected exactly the lingering pre-shutdown socket to remain tracked"
+        );
+
+        tracker.begin_shutdown();
+        tx.send_replace(true);
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("server must exit promptly without waiting on pre-shutdown peer")
+            .unwrap();
+        tracker.drain_or_abort(Duration::from_millis(200)).await;
+        assert_eq!(tracker.active_reapers.load(Ordering::Acquire), 0);
+
+        let rebound = wechat_platform::bind_tcp_exclusive(addr).unwrap_or_else(|err| {
+            panic!(
+                "immediate exclusive rebind on {addr} failed with pre-shutdown lingering \
+                 Connection: close peer: {err}"
+            )
+        });
+        assert_eq!(rebound.local_addr().unwrap(), addr);
+        drop(rebound);
+        drop(lingering_closed);
     }
 }

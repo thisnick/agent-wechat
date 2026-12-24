@@ -362,7 +362,7 @@ async fn local_and_network_listeners_reject_cross_address_conflicts() {
     assert!(is_port_conflict(&err_b), "unexpected error: {err_b:#}");
 }
 
-fn read_http_ok_keep_alive(stream: &mut impl std::io::Read) {
+fn read_http_ok(stream: &mut impl std::io::Read, expect_eof: bool) {
     let mut raw = Vec::new();
     let mut chunk = [0u8; 1024];
     let header_end = loop {
@@ -391,6 +391,12 @@ fn read_http_ok_keep_alive(stream: &mut impl std::io::Read) {
         let n = stream.read(&mut chunk).expect("read HTTP status body");
         assert!(n > 0, "unexpected EOF while reading HTTP response body");
         raw.extend_from_slice(&chunk[..n]);
+    }
+    if expect_eof {
+        let n = stream
+            .read(&mut chunk)
+            .expect("read server EOF after Connection: close response");
+        assert_eq!(n, 0, "expected server FIN after Connection: close response");
     }
 }
 
@@ -423,8 +429,9 @@ async fn restart_reuses_ports_while_clients_hold_connections_open() {
     .await
     .unwrap();
 
-    // Open both an HTTP keep-alive socket on local and a TLS keep-alive socket on
-    // network, finish a real request on each, and hold both open without closing.
+    // Open idle keep-alive sockets AND server-closed `Connection: close` sockets
+    // (closed before shutdown began) on both local HTTP and network TLS, and hold
+    // every client socket open without closing its side.
     let mut local_client = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, local_port)).unwrap();
     local_client
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -435,7 +442,20 @@ async fn restart_reuses_ports_while_clients_hold_connections_open() {
          Authorization: Bearer {TOKEN}\r\nConnection: keep-alive\r\n\r\n"
     )
     .unwrap();
-    read_http_ok_keep_alive(&mut local_client);
+    read_http_ok(&mut local_client, false);
+
+    let mut local_pre_closed =
+        std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, local_port)).unwrap();
+    local_pre_closed
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        local_pre_closed,
+        "GET /v1/status HTTP/1.1\r\nHost: 127.0.0.1:{local_port}\r\n\
+         Authorization: Bearer {TOKEN}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    read_http_ok(&mut local_pre_closed, true);
 
     let mut ssl_builder = SslConnector::builder(SslMethod::tls()).unwrap();
     ssl_builder.set_verify(SslVerifyMode::NONE);
@@ -451,10 +471,25 @@ async fn restart_reuses_ports_while_clients_hold_connections_open() {
          Authorization: Bearer {TOKEN}\r\nConnection: keep-alive\r\n\r\n"
     )
     .unwrap();
-    read_http_ok_keep_alive(&mut tls_client);
+    read_http_ok(&mut tls_client, false);
 
-    // Stop the hub and immediately restart on the exact same ports while both
-    // client sockets remain held open and never send FIN.
+    let net_closed_tcp = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, net_port)).unwrap();
+    net_closed_tcp
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut tls_pre_closed = connector.connect("127.0.0.1", net_closed_tcp).unwrap();
+    write!(
+        tls_pre_closed,
+        "GET /v1/status HTTP/1.1\r\nHost: 127.0.0.1:{net_port}\r\n\
+         Authorization: Bearer {TOKEN}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    read_http_ok(&mut tls_pre_closed, true);
+
+    // Stop the hub and immediately restart on the exact same ports while all
+    // client sockets remain held open and never send FIN. The 15 s timeout is
+    // shorter than the 30 s TLS shutdown grace, proving idle and already-closed
+    // peers do not make shutdown wait.
     tokio::time::timeout(Duration::from_secs(15), first.shutdown())
         .await
         .expect("hub shutdown must complete promptly with lingering clients")
@@ -487,6 +522,186 @@ async fn restart_reuses_ports_while_clients_hold_connections_open() {
     assert_eq!(https_health.status(), StatusCode::OK);
 
     drop(local_client);
+    drop(local_pre_closed);
     drop(tls_client);
+    drop(tls_pre_closed);
     second.shutdown().await.unwrap();
+}
+
+/// Requests already in progress when shutdown starts must finish instead of being
+/// cut off after 5 s: the TLS listener allows 30 s and the local listener waits
+/// without a limit. Uses controlled handler gates and Tokio's paused clock so the
+/// check is deterministic with no real-time wait.
+#[tokio::test(flavor = "current_thread")]
+async fn in_progress_responses_survive_past_five_seconds_across_shutdown() {
+    use axum::{routing::get, Router};
+    use std::sync::Mutex;
+
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+
+    let data = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&data.path().join("hub")).unwrap());
+    let core = Core::new(store.clone(), None).unwrap();
+
+    let local_std = bind_listener((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
+    let local_port = local_std.local_addr().unwrap().port();
+    let local_listener = TcpListener::from_std(local_std).unwrap();
+
+    let (certificate, key) = self_signed();
+    let tls_config = RustlsConfig::from_pem(certificate, key).await.unwrap();
+    let tls_std = bind_listener((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
+    let net_port = tls_std.local_addr().unwrap().port();
+
+    let (local_entered_tx, local_entered_rx) = oneshot::channel::<()>();
+    let (local_release_tx, local_release_rx) = oneshot::channel::<()>();
+    let (tls_entered_tx, tls_entered_rx) = oneshot::channel::<()>();
+    let (tls_release_tx, tls_release_rx) = oneshot::channel::<()>();
+
+    let gated =
+        |entered: oneshot::Sender<()>, release: oneshot::Receiver<()>, body: &'static str| {
+            let entered = Arc::new(Mutex::new(Some(entered)));
+            let release = Arc::new(Mutex::new(Some(release)));
+            move || {
+                let entered = Arc::clone(&entered);
+                let release = Arc::clone(&release);
+                async move {
+                    let tx = entered.lock().unwrap().take();
+                    if let Some(tx) = tx {
+                        let _ = tx.send(());
+                    }
+                    let rx = release.lock().unwrap().take();
+                    if let Some(rx) = rx {
+                        let _ = rx.await;
+                    }
+                    body
+                }
+            }
+        };
+
+    let router = Router::new()
+        .route(
+            "/slow-local",
+            get(gated(
+                local_entered_tx,
+                local_release_rx,
+                "local-completed-after-stop",
+            )),
+        )
+        .route(
+            "/slow-tls",
+            get(gated(
+                tls_entered_tx,
+                tls_release_rx,
+                "tls-completed-after-stop",
+            )),
+        );
+
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let local_set = tokio::task::LocalSet::new();
+    local_set
+        .run_until(async move {
+            let serve_task = tokio::task::spawn_local(serve(
+                core,
+                router,
+                local_listener,
+                Some((tls_std, tls_config)),
+                stop_rx,
+            ));
+
+            let client = reqwest::Client::builder()
+                .no_proxy()
+                .danger_accept_invalid_certs(true)
+                .build()
+                .unwrap();
+            let local_req = tokio::spawn({
+                let client = client.clone();
+                async move {
+                    client
+                        .get(format!("http://127.0.0.1:{local_port}/slow-local"))
+                        .send()
+                        .await
+                }
+            });
+            let tls_req = tokio::spawn({
+                let client = client.clone();
+                async move {
+                    client
+                        .get(format!("https://127.0.0.1:{net_port}/slow-tls"))
+                        .send()
+                        .await
+                }
+            });
+
+            tokio::time::timeout(Duration::from_secs(10), async {
+                local_entered_rx.await.unwrap();
+                tls_entered_rx.await.unwrap();
+            })
+            .await
+            .expect("both gated requests must enter their handlers");
+
+            // Pause the clock once both requests are parked at their gates, start
+            // shutdown, let both listeners enter graceful shutdown, and advance
+            // past the old 5 s cutoff.
+            tokio::time::pause();
+            stop_tx.send_replace(true);
+            for _ in 0..32 {
+                tokio::task::yield_now().await;
+            }
+            tokio::time::advance(Duration::from_secs(6)).await;
+            for _ in 0..32 {
+                tokio::task::yield_now().await;
+            }
+            assert!(
+                !serve_task.is_finished(),
+                "hub shutdown ended early after 6 s while gated requests were still in progress"
+            );
+            tokio::time::resume();
+
+            // Release the TLS response after >5 s (within its 30 s grace) and verify it
+            // finishes cleanly.
+            let _ = tls_release_tx.send(());
+            let tls_resp = tokio::time::timeout(Duration::from_secs(10), tls_req)
+                .await
+                .expect("TLS request must finish once released")
+                .unwrap()
+                .expect("TLS in-progress request must not be aborted after 6 s");
+            assert_eq!(tls_resp.status(), StatusCode::OK);
+            assert_eq!(tls_resp.text().await.unwrap(), "tls-completed-after-stop");
+
+            // Advance another 30 s while the local request is still parked at its gate
+            // to confirm the local listener has no timeout on in-progress responses.
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(30)).await;
+            for _ in 0..32 {
+                tokio::task::yield_now().await;
+            }
+            assert!(
+                !serve_task.is_finished(),
+                "local listener stopped waiting after 36 s while a gated request was still in progress"
+            );
+            tokio::time::resume();
+
+            let _ = local_release_tx.send(());
+            let local_resp = tokio::time::timeout(Duration::from_secs(10), local_req)
+                .await
+                .expect("local request must finish once released")
+                .unwrap()
+                .expect("local in-progress request must not be aborted after 36 s");
+            assert_eq!(local_resp.status(), StatusCode::OK);
+            assert_eq!(
+                local_resp.text().await.unwrap(),
+                "local-completed-after-stop"
+            );
+
+            tokio::time::timeout(Duration::from_secs(10), serve_task)
+                .await
+                .expect("serve must finish once both in-progress responses complete")
+                .unwrap()
+                .unwrap();
+            drop(client);
+        })
+        .await;
+    close_store(store, BLOCKING_GRACE).unwrap();
 }
