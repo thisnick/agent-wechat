@@ -763,9 +763,14 @@ impl Core {
                 self.metadata_contact_lookup(account, std::slice::from_ref(&group_id))?;
                 let mut state = self.account_state(account)?;
                 let profile_revision = self.group_revision(account, &group_id)?;
-                let reply = self
-                    .account_upstream(account)?
-                    .lookup_room_receipt(&mut state, &group_id, version)?;
+                let upstream = self.account_upstream(account)?;
+                let reply = match upstream.lookup_room_receipt(&mut state, &group_id, version) {
+                    Err(error) if auth_rejected(&error) => {
+                        state = upstream.renew_session(&state, &self.computer_name())?;
+                        upstream.lookup_room_receipt(&mut state, &group_id, version)
+                    }
+                    reply => reply,
+                }?;
                 self.save_state(account, &state)?;
                 let complete = reply.value.full_member_ids.is_some();
                 let id = self.stage_metadata_body(

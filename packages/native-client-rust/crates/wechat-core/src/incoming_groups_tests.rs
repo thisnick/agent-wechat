@@ -1118,3 +1118,114 @@ fn sealed_group_receipt_uses_base64_while_pending_stays_4_4_0_compatible() {
     let from_legacy: Refresh = serde_json::from_value(pending_json).unwrap();
     assert_eq!(from_legacy.contact_raw, job.contact_raw);
 }
+
+/// {1: {1: -13}}: WeChat ended the session.
+const SESSION_ENDED: [u8; 13] = [
+    0x0a, 0x0b, 0x08, 0xf3, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01,
+];
+
+/// Says once that the session ended, in the reply to one kind of request.
+struct EndsSession {
+    in_contact: AtomicBool,
+    in_roster: AtomicBool,
+    renewals: std::sync::atomic::AtomicUsize,
+}
+
+impl EndsSession {
+    fn answer(ended: &AtomicBool, reply: Vec<u8>) -> Vec<u8> {
+        if ended.swap(false, Ordering::SeqCst) {
+            SESSION_ENDED.to_vec()
+        } else {
+            reply
+        }
+    }
+}
+
+impl crate::upstream::Upstream for EndsSession {
+    fn kind(&self) -> crate::upstream::UpstreamKind {
+        crate::upstream::UpstreamKind::Native
+    }
+    fn lookup_contacts_raw(&self, _: &mut AccountState, ids: &[String]) -> Result<Vec<u8>> {
+        let reply = room_contact_reply(&ids[0], "Fresh name");
+        Ok(Self::answer(&self.in_contact, reply))
+    }
+    fn lookup_room_raw(&self, _: &mut AccountState, _: &str, _: u32) -> Result<Vec<u8>> {
+        Ok(Self::answer(&self.in_roster, room_roster_reply()))
+    }
+    fn lookup_room_receipt(
+        &self,
+        state: &mut AccountState,
+        room: &str,
+        version: u32,
+    ) -> Result<wechat_protocol::MetadataReply<wechat_protocol::RoomRoster>> {
+        let raw = self.lookup_room_raw(state, room, version)?;
+        let value = wechat_protocol::wire::decode_room(&raw, room)?;
+        Ok(wechat_protocol::MetadataReply { value, raw })
+    }
+    fn group_detail_raw(&self, _: &mut AccountState, _: &str) -> Result<Vec<u8>> {
+        Ok(room_detail_reply("Fresh notice"))
+    }
+    fn renew_session(&self, state: &AccountState, _: &str) -> Result<AccountState> {
+        self.renewals.fetch_add(1, Ordering::SeqCst);
+        Ok(state.clone())
+    }
+}
+
+fn session_ending(
+    in_contact: bool,
+    in_roster: bool,
+) -> (tempfile::TempDir, Arc<Core>, Arc<EndsSession>) {
+    let (temp, mut core) = super::super::groups::tests::fixture();
+    super::super::groups::tests::make_group(&core);
+    let server = Arc::new(EndsSession {
+        in_contact: in_contact.into(),
+        in_roster: in_roster.into(),
+        renewals: Default::default(),
+    });
+    Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared)
+        .unwrap()
+        .upstream = server.clone();
+    (temp, core, server)
+}
+
+#[test]
+fn a_reply_that_ended_the_session_is_fetched_again_after_the_renewal() {
+    for (in_contact, in_roster) in [(true, false), (false, true)] {
+        let (_temp, core, _server) = session_ending(in_contact, in_roster);
+        let job = queue_room(&core, ROOM, "ended-session");
+        // The caller renews the session on this error, then tries again.
+        let error = core.refresh_incoming_groups("one", true).unwrap_err();
+        assert!(wechat_protocol::is_session_rejected(&error));
+        assert_eq!(load_pending_job(&core, &job).attempts, 0);
+        core.refresh_incoming_groups("one", true).unwrap();
+        assert_eq!(core.group_info("one", ROOM).unwrap()["name"], "Fresh name");
+        assert!(core.store.runtime("one", &job).unwrap().is_none());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_refresh_renews_an_ended_session_once() {
+    let (_temp, core, server) = session_ending(false, true);
+    let started = core
+        .start_metadata(
+            "one",
+            crate::MetadataAction::Members {
+                group_id: ROOM.into(),
+                version: 0,
+            },
+        )
+        .unwrap();
+    let finished = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let operation = core.store.operation("one", &started.id).unwrap();
+            if matches!(operation.state.as_str(), "succeeded" | "failed") {
+                break operation;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(finished.state, "succeeded", "{}", finished.result);
+    assert_eq!(server.renewals.load(Ordering::SeqCst), 1);
+}

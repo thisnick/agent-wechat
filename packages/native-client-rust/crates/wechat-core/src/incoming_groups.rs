@@ -491,6 +491,13 @@ impl Core {
                         });
                     if auth_rejected || session_ended {
                         job.attempts = job.attempts.saturating_sub(1);
+                        if wechat_protocol::is_session_rejected(&error) {
+                            // The saved reply may be the one that says so.
+                            // Kept, it would end the renewed session too.
+                            job.contact_raw = None;
+                            job.roster_raw = None;
+                            job.detail_raw = None;
+                        }
                         let _ = self.save_incoming_group(account, &key, &job);
                         return Err(error);
                     }
