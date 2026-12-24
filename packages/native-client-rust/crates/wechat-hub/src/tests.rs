@@ -297,3 +297,78 @@ fn closing_the_store_reports_a_holder_that_outlasts_the_grace() {
     drop(holder);
     drop(Store::open(&folder).unwrap());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ephemeral_local_port_binds_without_colliding_with_network_listener() {
+    let data = tempfile::tempdir().unwrap();
+    let probe = wechat_platform::bind_tcp_exclusive((Ipv4Addr::UNSPECIFIED, 0).into()).unwrap();
+    let net_port = probe.local_addr().unwrap().port();
+    drop(probe);
+    let (certificate, key) = self_signed();
+    let options = Options::new(data.path().join("hub"))
+        .listen((Ipv4Addr::LOCALHOST, 0).into())
+        .network_listener((Ipv4Addr::UNSPECIFIED, net_port).into(), certificate, key);
+    let hub = start(options).await.unwrap();
+    assert_ne!(hub.address().port(), net_port);
+    assert_eq!(get(&hub, "/health", None).await.status(), StatusCode::OK);
+    let client = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .unwrap();
+    let https_health = client
+        .get(format!("https://127.0.0.1:{net_port}/health"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(https_health.status(), StatusCode::OK);
+    hub.shutdown().await.unwrap();
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn local_and_network_listeners_reject_cross_address_conflicts() {
+    fn is_port_conflict(err: &anyhow::Error) -> bool {
+        let Some(io_err) = err
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<std::io::Error>())
+        else {
+            return false;
+        };
+        #[cfg(windows)]
+        {
+            matches!(io_err.raw_os_error(), Some(10048 | 10013))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            io_err.kind() == std::io::ErrorKind::AddrInUse
+        }
+    }
+
+    // Wildcard held -> local loopback start must fail with a port-conflict OS error.
+    let occupied_wild = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+    let port_a = occupied_wild.local_addr().unwrap().port();
+    let dir_a = tempfile::tempdir().unwrap();
+    let err_a =
+        start(Options::new(dir_a.path().join("hub")).listen((Ipv4Addr::LOCALHOST, port_a).into()))
+            .await
+            .err()
+            .expect("hub start must fail when 0.0.0.0:port is held");
+    drop(occupied_wild);
+    assert!(is_port_conflict(&err_a), "unexpected error: {err_a:#}");
+
+    // Loopback held -> network wildcard start must fail with a port-conflict OS error.
+    let occupied_loop = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port_b = occupied_loop.local_addr().unwrap().port();
+    let dir_b = tempfile::tempdir().unwrap();
+    let (certificate, key) = self_signed();
+    let err_b = start(Options::new(dir_b.path().join("hub")).network_listener(
+        (Ipv4Addr::UNSPECIFIED, port_b).into(),
+        certificate,
+        key,
+    ))
+    .await
+    .err()
+    .expect("hub start must fail when 127.0.0.1:net_port is held");
+    drop(occupied_loop);
+    assert!(is_port_conflict(&err_b), "unexpected error: {err_b:#}");
+}

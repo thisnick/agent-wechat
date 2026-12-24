@@ -10,7 +10,7 @@ use std::{
 mod network;
 #[cfg(windows)]
 mod windows;
-pub use network::local_ipv4_addresses;
+pub use network::{bind_tcp_exclusive, local_ipv4_addresses};
 
 #[cfg(unix)]
 pub const NOFOLLOW: i32 = libc::O_NOFOLLOW;

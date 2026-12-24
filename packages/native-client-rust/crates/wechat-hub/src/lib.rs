@@ -348,11 +348,38 @@ async fn open(options: &Options, token: &str) -> Result<Opened> {
         if let Some(name) = &options.computer_name {
             core.configure_computer_name(name)?;
         }
-        let listener = TcpListener::bind(options.listen).await?;
-        let address = listener.local_addr()?;
-        let network = match &options.network {
-            Some(network) => Some(bind_network(network).await?),
-            None => None,
+        let (listener, address, network) = if options.listen.port() == 0 {
+            // Bind the explicit network port first so an OS-assigned ephemeral
+            // local port cannot land on the network listener's port.
+            let network = match &options.network {
+                Some(network) => Some(bind_network(network).await?),
+                None => None,
+            };
+            let mut listener = TcpListener::from_std(bind_listener(options.listen)?)?;
+            let mut address = listener.local_addr()?;
+            if let Some(net) = &options.network {
+                if address.port() == net.address.port() {
+                    // Hold the collided socket open while asking the OS for a
+                    // distinct ephemeral port (for example across IPv4/IPv6 or
+                    // a specific LAN interface address).
+                    let _collided = listener;
+                    listener = TcpListener::from_std(bind_listener(options.listen)?)?;
+                    address = listener.local_addr()?;
+                }
+                ensure!(
+                    address.port() != net.address.port(),
+                    "the network listener needs its own nonzero port"
+                );
+            }
+            (listener, address, network)
+        } else {
+            let listener = TcpListener::from_std(bind_listener(options.listen)?)?;
+            let address = listener.local_addr()?;
+            let network = match &options.network {
+                Some(network) => Some(bind_network(network).await?),
+                None => None,
+            };
+            (listener, address, network)
         };
         core.start_workers()?;
         Ok((listener, address, network))
@@ -376,6 +403,23 @@ async fn open(options: &Options, token: &str) -> Result<Opened> {
     })
 }
 
+fn bind_listener(address: SocketAddr) -> Result<std::net::TcpListener> {
+    let socket = wechat_platform::bind_tcp_exclusive(address).map_err(|error| {
+        #[cfg(windows)]
+        if error.kind() == std::io::ErrorKind::AddrInUse
+            || error.kind() == std::io::ErrorKind::PermissionDenied
+            || error.raw_os_error() == Some(10013)
+        {
+            return anyhow::Error::new(error).context(format!(
+                "address already in use by another process or reserved by Windows ({address})"
+            ));
+        }
+        anyhow::Error::new(error)
+    })?;
+    socket.set_nonblocking(true)?;
+    Ok(socket)
+}
+
 async fn bind_network(network: &NetworkListener) -> Result<Network> {
     // rustls can't choose a provider by itself when a process builds in more than one.
     if rustls::crypto::CryptoProvider::get_default().is_none() {
@@ -383,8 +427,7 @@ async fn bind_network(network: &NetworkListener) -> Result<Network> {
     }
     let tls =
         RustlsConfig::from_pem(network.certificate_pem.clone(), network.key_pem.to_vec()).await?;
-    let socket = std::net::TcpListener::bind(network.address)?;
-    socket.set_nonblocking(true)?;
+    let socket = bind_listener(network.address)?;
     Ok((socket, tls))
 }
 

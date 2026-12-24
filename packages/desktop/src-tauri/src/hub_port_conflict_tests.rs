@@ -61,11 +61,11 @@ impl ConflictPortPool {
 }
 
 fn both_addresses_free(port: u16) -> bool {
-    let Ok(local) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)) else {
+    let Ok(local) = wechat_platform::bind_tcp_exclusive((Ipv4Addr::LOCALHOST, port).into()) else {
         return false;
     };
     drop(local);
-    TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).is_ok()
+    wechat_platform::bind_tcp_exclusive((Ipv4Addr::UNSPECIFIED, port).into()).is_ok()
 }
 
 fn reserve_port() -> u16 {
@@ -709,7 +709,6 @@ impl Drop for DaemonGuard<'_> {
 /// `127.0.0.1:P` when another listener already holds `0.0.0.0:P`.
 #[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
-#[ignore = "runs with WX_BINARY port-conflict suite so all Step 1 Windows repro cases execute in one pass"]
 async fn desktop_precheck_rejects_port_already_bound_on_wildcard() {
     let port = reserve_port();
     let occupied = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).unwrap();
@@ -739,6 +738,10 @@ async fn desktop_precheck_rejects_port_already_bound_on_wildcard() {
         }
         Err(err) => err,
     };
+    assert!(
+        hub::is_local_port_unavailable(&err),
+        "desktop pre-check did not classify 0.0.0.0:{port} conflict as LocalPortUnavailable: {err:#}"
+    );
     let io_err = err
         .chain()
         .find_map(|cause| cause.downcast_ref::<std::io::Error>());
@@ -748,6 +751,12 @@ async fn desktop_precheck_rejects_port_already_bound_on_wildcard() {
          (io_err={io_err:?}, raw_os_error={:?}); got error: {err:#}",
         io_err.and_then(std::io::Error::raw_os_error)
     );
+}
+
+#[test]
+fn local_port_unavailable_does_not_match_arbitrary_error_text() {
+    let text_only = anyhow::anyhow!("The local port is already in use");
+    assert!(!hub::is_local_port_unavailable(&text_only));
 }
 
 /// Wildcard then loopback: `wx serve --listen 127.0.0.1:P` must fail when

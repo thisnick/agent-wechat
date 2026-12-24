@@ -459,6 +459,47 @@ async fn write_hub_key(
     }
 }
 
+/// Returned when the desktop pre-check cannot bind the configured local port
+/// because another listener holds it or Windows reserved it.
+#[derive(Debug)]
+struct LocalPortUnavailable {
+    source: std::io::Error,
+}
+
+impl std::fmt::Display for LocalPortUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(windows)]
+        {
+            f.write_str(
+                "The local port is already in use or reserved by Windows; choose another port in desktop settings",
+            )
+        }
+        #[cfg(not(windows))]
+        {
+            f.write_str("The local port is already in use; choose another port in desktop settings")
+        }
+    }
+}
+
+impl std::error::Error for LocalPortUnavailable {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
+fn is_port_unavailable_io(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::AddrInUse
+        || (cfg!(windows)
+            && (error.kind() == std::io::ErrorKind::PermissionDenied
+                || error.raw_os_error() == Some(10013)))
+}
+
+/// Returns `true` when `hub::start` rejected the local port as occupied or
+/// (on Windows) reserved by the system.
+pub fn is_local_port_unavailable(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<LocalPortUnavailable>().is_some()
+}
+
 /// Starts this device's hub as a child of the app. `pid` holds the child's
 /// process ID from the moment it is spawned, so the app can stop it while it
 /// is still starting; the caller clears it once the child has stopped.
@@ -494,8 +535,17 @@ where
     // An occupied listener is never adopted, and an existing process is never
     // stopped here. `stop_leftover` stops one only when the user asks.
     drop(
-        std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, config.local_port))
-            .context("The local port is already in use; choose another port in desktop settings")?,
+        wechat_platform::bind_tcp_exclusive(
+            (std::net::Ipv4Addr::LOCALHOST, config.local_port).into(),
+        )
+        .map_err(|source| {
+            if is_port_unavailable_io(&source) {
+                anyhow::Error::new(LocalPortUnavailable { source })
+            } else {
+                anyhow::Error::new(source)
+                    .context("Cannot bind the local port; choose another port in desktop settings")
+            }
+        })?,
     );
     let connection = local_connection(config);
     let mut command = Command::new(executable(binaries, "wx")?);

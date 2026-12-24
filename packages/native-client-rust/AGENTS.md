@@ -23,7 +23,7 @@ table, and the "Uses" column lists the ones it depends on today.
 | `wechat-miniprogram` | Reading downloaded Mini Program packages. No network, no storage, and it never runs their code | none | no |
 | `wechat-core` | Account actors: sync, sending, media jobs, calls. Joins protocol, profile and store | platform, media, miniprogram, protocol, profile, store, calls, call-contracts | no |
 | `wechat-api` | The daemon's HTTP API, events and calls WebSocket. Generates the TypeScript contracts (`contracts.rs`); some payload types are defined in `wechat-core` | core, store, profile, calls, platform | no |
-| `wechat-hub` | Starts and stops the whole backend in one process: store, account runtime and HTTP API. `wx serve` runs on it, and other Rust programs embed the backend with it. Its public items are an interface listed under `interfaces/crates/` | api, core, store | no: other programs add it by Git at a release tag |
+| `wechat-hub` | Starts and stops the whole backend in one process: store, account runtime and HTTP API. `wx serve` runs on it, and other Rust programs embed the backend with it. Its public items are an interface listed under `interfaces/crates/` | api, core, store, platform | no: other programs add it by Git at a release tag |
 | `wechat-simulator` | A local stand-in for the WeChat upstream that exchanges decoded messages (no WeChat transport), and the `wx-dev` and `wx-calls-fixture` executables | api, core, store, profile, protocol, platform | no |
 | `wx` (package `wx-native`) | The CLI and daemon executable | hub, api, core, store, profile, media, miniprogram, platform, calls, audio, call-client | no |
 

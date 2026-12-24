@@ -21,6 +21,7 @@ tokio = { workspace = true, features = ["sync", "time"] }
 zeroize.workspace = true
 wechat-api = { path = "../wechat-api" }
 wechat-core = { path = "../wechat-core" }
+wechat-platform = { path = "../wechat-platform" }
 wechat-store = { path = "../wechat-store" }
 
 [dev-dependencies]

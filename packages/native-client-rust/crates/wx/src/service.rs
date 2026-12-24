@@ -642,21 +642,64 @@ pub fn check_owner_lock_free(data_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Returns `true` when `error` reports that a TCP bind port is already in use,
+/// or on Windows when Winsock reports `WSAEACCES` (`10013` / `PermissionDenied`),
+/// which Windows returns for both `SO_EXCLUSIVEADDRUSE` conflicts and excluded
+/// or reserved port ranges.
+pub(crate) fn is_port_unavailable_io(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::AddrInUse
+        || (cfg!(windows)
+            && (error.kind() == std::io::ErrorKind::PermissionDenied
+                || error.raw_os_error() == Some(10013)))
+}
+
+fn port_check_error(
+    error: std::io::Error,
+    label: &str,
+    address: std::net::SocketAddr,
+    unix_detail: &str,
+    windows_detail: &str,
+) -> anyhow::Error {
+    if is_port_unavailable_io(&error) {
+        #[cfg(windows)]
+        let message = format!(
+            "{label} {address} is already in use by another process or reserved by Windows{windows_detail}"
+        );
+        #[cfg(not(windows))]
+        let message = {
+            let _ = windows_detail;
+            format!("{label} {address} is already in use by another process{unix_detail}")
+        };
+        #[cfg(windows)]
+        let _ = unix_detail;
+        anyhow::Error::new(error).context(message)
+    } else {
+        anyhow::Error::new(error).context(format!("cannot bind {label} {address}"))
+    }
+}
+
 pub fn check_ports_free(config: &crate::config::ServerConfig) -> Result<()> {
-    let listener = std::net::TcpListener::bind(config.listen).with_context(|| {
-        format!(
-            "listen address {} is already in use by another process (for example `wx serve`, the desktop app hub, or another service); stop that owner first or choose a different `--listen` address",
-            config.listen
+    let listener = wechat_platform::bind_tcp_exclusive(config.listen).map_err(|error| {
+        port_check_error(
+            error,
+            "listen address",
+            config.listen,
+            " (for example `wx serve`, the desktop app hub, or another service); stop that owner first or choose a different `--listen` address",
+            " (for example `wx serve`, the desktop app hub, another service, or an excluded port range); stop that owner first or choose a different `--listen` address",
         )
     })?;
     drop(listener);
     if let Some(network_listen) = config.network_listen {
-        let net_listener = std::net::TcpListener::bind(network_listen).with_context(|| {
-            format!(
-                "network listen address {} is already in use by another process; stop that owner first",
-                network_listen
-            )
-        })?;
+        let net_listener =
+            wechat_platform::bind_tcp_exclusive(network_listen).map_err(|error| {
+                port_check_error(
+                    error,
+                    "network listen address",
+                    network_listen,
+                    "; stop that owner first",
+                    "; stop that owner first or choose a different `--network-listen` address",
+                )
+            })?;
         drop(net_listener);
     }
     Ok(())
@@ -1328,5 +1371,20 @@ mod tests {
             std::fs::read_to_string(&unit_file).unwrap(),
             "[Unit]\nDescription=original\n"
         );
+    }
+
+    #[test]
+    fn port_unavailable_classification_uses_error_kind_and_windows_wsa_code() {
+        let addr_in_use = std::io::Error::from(std::io::ErrorKind::AddrInUse);
+        assert!(is_port_unavailable_io(&addr_in_use));
+
+        let addr_not_avail = std::io::Error::from(std::io::ErrorKind::AddrNotAvailable);
+        assert!(!is_port_unavailable_io(&addr_not_avail));
+
+        let perm_denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert_eq!(is_port_unavailable_io(&perm_denied), cfg!(windows));
+
+        let wsa_acces = std::io::Error::from_raw_os_error(10013);
+        assert_eq!(is_port_unavailable_io(&wsa_acces), cfg!(windows));
     }
 }
