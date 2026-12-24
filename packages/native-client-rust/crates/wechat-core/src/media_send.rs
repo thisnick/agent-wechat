@@ -19,6 +19,20 @@ pub(super) struct SendUpload<'a> {
     pub(super) source_len: usize,
 }
 
+/// Record each voice note's outcome in the job's data.
+pub(super) fn record_voice_notes(data: &mut serde_json::Value, notes: &[VoicePart]) {
+    let notes = notes.iter().enumerate().map(|(index, note)| {
+        json!({
+            "index": index,
+            "state": note.status,
+            "durationMs": note.duration_ms,
+            "serverMessageId": note.server_id,
+        })
+    });
+    data["result"]["chunks"] = notes.collect();
+    crate::recall_window::note_accepted(data, chrono::Utc::now().timestamp());
+}
+
 impl Core {
     /// Check the sizes of the upload and the other sources the plan names.
     pub(super) fn check_send_sources(

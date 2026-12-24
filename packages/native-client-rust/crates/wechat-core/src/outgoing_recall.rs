@@ -204,7 +204,7 @@ impl Core {
         {
             ("failed", "not_eligible", "not_attempted")
         } else {
-            crate::recall_window::check(&target, at)?;
+            self.check_recall_window(&account, &target, at)?;
             ("queued", "pending", "not_attempted")
         };
         if op_state == "queued"
@@ -292,7 +292,7 @@ impl Core {
         {
             bail!(codes::RECALL_TARGET_CHANGED);
         }
-        crate::recall_window::check(&target, at)?;
+        self.check_recall_window(account, &target, at)?;
         Ok(false)
     }
 

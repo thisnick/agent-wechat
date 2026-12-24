@@ -121,3 +121,61 @@ fn built_in_and_service_chats_have_no_recall() {
         assert!(recallable_chat(chat), "{chat}");
     }
 }
+
+/// A photo, video or voice job is created with its message's time, and can be
+/// accepted much later.
+#[test]
+fn media_this_daemon_sent_counts_from_when_wechat_accepted_it() {
+    let temporary = tempfile::tempdir().unwrap();
+    let store = wechat_store::Store::open(&temporary.path().join("data")).unwrap();
+    let store = std::sync::Arc::new(store);
+    store.create_account("one").unwrap();
+    let core = crate::Core::new(store.clone(), None).unwrap();
+    let accepted = SENT + 600;
+    let job = |id: &str, mut data: Value, first: bool| {
+        note_accepted(&mut data, accepted);
+        // A later save of the job keeps the first time.
+        note_accepted(&mut data, accepted + 500);
+        let hash = "a".repeat(64);
+        let key = format!("send:{id}");
+        let (mut row, _) = store
+            .create_media_job("one", id, &key, &hash, "send", &data, b"plan")
+            .unwrap();
+        row.state = if first { "accepted" } else { "needs_review" }.into();
+        store.save_media_job("one", &row).unwrap();
+    };
+    job(
+        "video",
+        json!({"threadId":"peer","serverMessageId":"42"}),
+        true,
+    );
+    let notes = json!([
+        {"state":"accepted","serverMessageId":"43"},
+        {"state":"pending","serverMessageId":null},
+    ]);
+    job(
+        "voice",
+        json!({"threadId":"peer","result":{"chunks":notes}}),
+        false,
+    );
+    let sent = |kind: i64, server: &str| Message {
+        server_message_id: Some(server.into()),
+        ..message(kind, 0, 2)
+    };
+    for media in [sent(43, "42"), sent(34, "43")] {
+        for (now, refused) in [
+            (accepted, false),
+            (accepted + 120, false),
+            (accepted + 121, true),
+        ] {
+            let result = core.check_recall_window("one", &media, now);
+            assert_eq!(result.is_err(), refused, "{now}");
+        }
+    }
+    // Without a job, and for other kinds, the message's own time counts.
+    for other in [sent(43, "44"), sent(1, "42")] {
+        assert!(core.check_recall_window("one", &other, SENT + 120).is_ok());
+        let late = core.check_recall_window("one", &other, SENT + 121);
+        assert!(codes::RECALL_WINDOW_EXPIRED.is(&late.unwrap_err()));
+    }
+}

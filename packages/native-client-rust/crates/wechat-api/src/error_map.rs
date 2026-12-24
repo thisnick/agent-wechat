@@ -337,6 +337,8 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("push_session_superseded", StatusCode::SERVICE_UNAVAILABLE),
     ("service_stopping", StatusCode::SERVICE_UNAVAILABLE),
     ("session_superseded", StatusCode::SERVICE_UNAVAILABLE),
+    // Recalling a message past its time limit: nothing was stored or sent.
+    ("recall_window_expired", StatusCode::CONFLICT),
     // Accepting or refusing a transfer: WeChat not answering the status check
     // (nothing was sent), or a message that isn't a pending transfer this
     // account received.
@@ -344,7 +346,6 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("transfer_target_unavailable", StatusCode::CONFLICT),
     // Inspecting or opening a red packet: WeChat not answering the cover or
     // detail query, or a message that isn't an eligible ordinary red packet.
-    ("recall_window_expired", StatusCode::CONFLICT),
     ("red_packet_status_unavailable", StatusCode::BAD_GATEWAY),
     ("red_packet_target_unavailable", StatusCode::CONFLICT),
 ];
