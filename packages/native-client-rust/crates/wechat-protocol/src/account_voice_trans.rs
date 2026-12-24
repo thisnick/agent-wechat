@@ -7,99 +7,61 @@ use crate::voice_trans::{
 };
 
 impl NativeClient {
-    /// Submit a `checkvoicetrans` (CGI 546) request for one voice message.
-    pub async fn check_voice_trans(&self, input: &VoiceTransInput<'_>) -> Result<CheckVoiceReply> {
-        let voice_id = input.voice_id.to_owned();
-        let msg_id = input.msg_id;
-        let new_msg_id = input.new_msg_id;
-        let from_user = input.from_user.to_owned();
-        let to_user = input.to_user.to_owned();
-        let scene = input.scene;
-        let sample_rate = input.sample_rate;
-        let encoded_bytes = input.encoded_bytes.map(|b| b.to_vec());
-        self.account_single_rpc(
-            move |state| {
-                let req = VoiceTransInput {
-                    voice_id: &voice_id,
-                    msg_id,
-                    new_msg_id,
-                    from_user: &from_user,
-                    to_user: &to_user,
-                    scene,
-                    sample_rate,
-                    encoded_bytes: encoded_bytes.as_deref(),
-                };
-                let body = voice_trans::encode_check_voice_trans(state, &req)
-                    .map_err(|error| error.context(crate::NativeRequestNotSubmitted))?;
-                Ok((
-                    CHECK_VOICE_TRANS_CGI,
-                    Cow::Borrowed(CHECK_VOICE_TRANS_PATH),
-                    body,
-                ))
-            },
-            |_, raw| voice_trans::decode_check_voice_trans(&raw),
+    /// Ask whether the service has the text of a voice note or wants its audio (`checkvoicetrans`).
+    pub async fn check_voice_trans(&self, input: &VoiceTransInput) -> Result<CheckVoiceReply> {
+        let input = input.clone();
+        self.voice_trans_rpc(
+            CHECK_VOICE_TRANS_CGI,
+            CHECK_VOICE_TRANS_PATH,
+            move |state| voice_trans::encode_check_voice_trans(state, &input),
+            voice_trans::decode_check_voice_trans,
         )
         .await
     }
 
-    /// Upload one encoded audio chunk via `uploadvoicefortrans` (CGI 547).
+    /// Upload `len` bytes of a voice note from byte `start` (`uploadvoicefortrans`).
     pub async fn upload_voice_for_trans(
         &self,
-        input: &VoiceTransInput<'_>,
-        total_len: u32,
-        start_pos: u32,
-        chunk: &[u8],
+        input: &VoiceTransInput,
+        start: u32,
+        len: u32,
     ) -> Result<UploadVoiceTransReply> {
-        let voice_id = input.voice_id.to_owned();
-        let msg_id = input.msg_id;
-        let new_msg_id = input.new_msg_id;
-        let from_user = input.from_user.to_owned();
-        let to_user = input.to_user.to_owned();
-        let scene = input.scene;
-        let sample_rate = input.sample_rate;
-        let encoded_bytes = input.encoded_bytes.map(|b| b.to_vec());
-        let chunk = chunk.to_vec();
-        self.account_single_rpc(
-            move |state| {
-                let req = VoiceTransInput {
-                    voice_id: &voice_id,
-                    msg_id,
-                    new_msg_id,
-                    from_user: &from_user,
-                    to_user: &to_user,
-                    scene,
-                    sample_rate,
-                    encoded_bytes: encoded_bytes.as_deref(),
-                };
-                let body = voice_trans::encode_upload_voice_for_trans(
-                    state, &req, total_len, start_pos, &chunk,
-                )
-                .map_err(|error| error.context(crate::NativeRequestNotSubmitted))?;
-                Ok((
-                    UPLOAD_VOICE_FOR_TRANS_CGI,
-                    Cow::Borrowed(UPLOAD_VOICE_FOR_TRANS_PATH),
-                    body,
-                ))
-            },
-            |_, raw| voice_trans::decode_upload_voice_for_trans(&raw),
+        let input = input.clone();
+        self.voice_trans_rpc(
+            UPLOAD_VOICE_FOR_TRANS_CGI,
+            UPLOAD_VOICE_FOR_TRANS_PATH,
+            move |state| voice_trans::encode_upload_voice_for_trans(state, &input, start, len),
+            voice_trans::decode_upload_voice_for_trans,
         )
         .await
     }
 
-    /// Poll a `getvoicetransres` (CGI 548) transcription job by `voice_id`.
+    /// Read the text recognised so far for `voice_id` (`getvoicetransres`).
     pub async fn get_voice_trans_result(&self, voice_id: &str) -> Result<VoiceTransResult> {
         let voice_id = voice_id.to_owned();
+        self.voice_trans_rpc(
+            GET_VOICE_TRANS_RES_CGI,
+            GET_VOICE_TRANS_RES_PATH,
+            move |state| voice_trans::encode_get_voice_trans_res(state, &voice_id),
+            voice_trans::decode_get_voice_trans_res,
+        )
+        .await
+    }
+
+    async fn voice_trans_rpc<T: crate::transport::MaybeSend + 'static>(
+        &self,
+        cgi: u16,
+        path: &'static str,
+        encode: impl FnOnce(&AccountState) -> Result<Vec<u8>> + crate::transport::MaybeSend + 'static,
+        decode: fn(&[u8]) -> Result<T>,
+    ) -> Result<T> {
         self.account_single_rpc(
             move |state| {
-                let body = voice_trans::encode_get_voice_trans_res(state, &voice_id)
+                let body = encode(state)
                     .map_err(|error| error.context(crate::NativeRequestNotSubmitted))?;
-                Ok((
-                    GET_VOICE_TRANS_RES_CGI,
-                    Cow::Borrowed(GET_VOICE_TRANS_RES_PATH),
-                    body,
-                ))
+                Ok((cgi, Cow::Borrowed(path), body))
             },
-            |_, raw| voice_trans::decode_get_voice_trans_res(&raw),
+            move |_, raw| decode(&raw),
         )
         .await
     }

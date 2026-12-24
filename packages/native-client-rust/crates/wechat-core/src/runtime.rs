@@ -59,6 +59,9 @@ pub(crate) mod openim_sync;
 mod outgoing_recall;
 #[path = "transfer_actions.rs"]
 mod transfer_actions;
+#[path = "voice_transcripts.rs"]
+mod voice_transcripts;
+pub use voice_transcripts::VoiceTranscript;
 pub use wechat_protocol::GroupMutation;
 #[path = "sync_projection.rs"]
 mod sync_projection;

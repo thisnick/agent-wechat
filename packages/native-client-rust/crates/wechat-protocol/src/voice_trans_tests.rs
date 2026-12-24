@@ -1,6 +1,8 @@
 use super::*;
 use crate::DeviceProfile;
 
+const SILK: &[u8] = b"\x02#!SILK_V3\x03\x00abc";
+
 fn synthetic_state() -> AccountState {
     AccountState {
         schema: 1,
@@ -24,123 +26,147 @@ fn synthetic_state() -> AccountState {
     }
 }
 
-#[test]
-fn check_voice_trans_encodes_silk_amr_and_scene_defaults() {
-    let state = synthetic_state();
-    let req = encode_check_voice_trans(
-        &state,
-        &VoiceTransInput {
-            voice_id: "voice-123",
-            msg_id: 7,
-            new_msg_id: 999,
-            from_user: "synthetic_a",
-            to_user: "synthetic_b",
-            scene: 0,
-            sample_rate: 24000,
-            encoded_bytes: Some(&[1, 2, 3, 4]),
-        },
-    )
-    .unwrap();
-    let f = p::decode(&req).unwrap();
-    assert_eq!(opt_str(&f, 2).as_deref(), Some("voice-123"));
-    assert_eq!(opt_u32(&f, 3), Some(4));
-    assert_eq!(opt_i32(&f, 7), Some(1));
-    let attr = p::decode(opt_bytes(&f, 5).unwrap()).unwrap();
-    assert_eq!(opt_u32(&attr, 1), Some(6));
-    assert_eq!(opt_u32(&attr, 2), Some(6));
-    assert_eq!(opt_u32(&attr, 3), Some(24000));
+fn note(audio: &[u8], scene: VoiceTransScene) -> VoiceTransInput {
+    VoiceTransInput {
+        voice_id: "v1".into(),
+        msg_id: 7,
+        new_msg_id: 999,
+        from_user: "a".into(),
+        to_user: "b".into(),
+        scene,
+        audio: audio.to_vec(),
+    }
+}
 
-    let amr_req = encode_check_voice_trans(
-        &state,
-        &VoiceTransInput {
-            voice_id: "voice-amr",
-            msg_id: 1,
-            new_msg_id: 2,
-            from_user: "synthetic_a",
-            to_user: "123@chatroom",
-            scene: 2,
-            sample_rate: 16000,
-            encoded_bytes: Some(b"#!AMR\n123"),
-        },
-    )
-    .unwrap();
-    let af = p::decode(&amr_req).unwrap();
-    assert_eq!(opt_i32(&af, 7), Some(2));
-    let amr_attr = p::decode(opt_bytes(&af, 5).unwrap()).unwrap();
-    assert_eq!(opt_u32(&amr_attr, 1), Some(5));
-    assert_eq!(opt_u32(&amr_attr, 2), Some(5));
-    assert_eq!(opt_u32(&amr_attr, 3), Some(8000));
+/// The request after its base request (field 1), whose bytes other tests cover.
+fn after_base(request: &[u8]) -> &[u8] {
+    assert_eq!(request[0], 0x0a);
+    let (mut len, mut at, mut shift) = (0usize, 1usize, 0);
+    loop {
+        let byte = request[at];
+        len |= usize::from(byte & 0x7f) << shift;
+        (at, shift) = (at + 1, shift + 7);
+        if byte & 0x80 == 0 {
+            return &request[at + len..];
+        }
+    }
+}
+
+// The expected bytes below are written out by hand from the field layout: tag, length, value.
+#[test]
+fn the_check_request_declares_silk_as_16_khz() {
+    let input = note(SILK, VoiceTransScene::Direct);
+    let request = encode_check_voice_trans(&synthetic_state(), &input).unwrap();
+    let mut expected = b"\x12\x02v1\x18\x0f\x20\x07".to_vec();
+    // Voice attributes: file type 6, encode type 6, 16000 (0x80 0x7d), 16 bits.
+    expected.extend(b"\x2a\x09\x08\x06\x10\x06\x18\x80\x7d\x20\x10");
+    expected.extend(b"\x30\xe7\x07\x38\x01\x42\x01a\x4a\x01b");
+    assert_eq!(after_base(&request), expected);
 }
 
 #[test]
-fn voice_trans_upload_poll_and_rejection_roundtrip() {
-    let state = synthetic_state();
-    let input = VoiceTransInput {
-        voice_id: "voice-123",
-        msg_id: 7,
-        new_msg_id: 999,
-        from_user: "synthetic_a",
-        to_user: "synthetic_b",
-        scene: 1,
-        sample_rate: 16000,
-        encoded_bytes: Some(&[9; 16]),
-    };
-    let upload = encode_upload_voice_for_trans(&state, &input, 16, 0, &[9; 8]).unwrap();
-    let uf = p::decode(&upload).unwrap();
-    let ctx = p::decode(opt_bytes(&uf, 4).unwrap()).unwrap();
-    assert_eq!(opt_u32(&ctx, 1), Some(16));
-    assert_eq!(opt_u32(&ctx, 2), Some(0));
-    assert_eq!(opt_u32(&ctx, 3), Some(8));
+fn an_amr_note_of_a_group_is_declared_as_8_khz() {
+    let input = note(b"#!AMR\n123", VoiceTransScene::Group);
+    let request = encode_check_voice_trans(&synthetic_state(), &input).unwrap();
+    let mut expected = b"\x12\x02v1\x18\x09\x20\x07".to_vec();
+    expected.extend(b"\x2a\x09\x08\x05\x10\x05\x18\xc0\x3e\x20\x10");
+    expected.extend(b"\x30\xe7\x07\x38\x02\x42\x01a\x4a\x01b");
+    assert_eq!(after_base(&request), expected);
+}
 
-    let base_ok = p::message(&[p::int32(1, 0)]).unwrap();
-    let up_ctx = p::message(&[p::uint(1, 16), p::uint(2, 8), p::uint(3, 8)]).unwrap();
-    let up_resp = p::message(&[p::bytes(1, &base_ok), p::bytes(2, &up_ctx)]).unwrap();
+#[test]
+fn audio_the_service_does_not_take_is_refused_before_a_request() {
+    for audio in [&b"#!AMR-WB\n1"[..], b"#!OPUS_RAW_V1", b"RIFF", b""] {
+        let input = note(audio, VoiceTransScene::Direct);
+        assert!(!supported_voice_trans_audio(audio));
+        assert!(encode_check_voice_trans(&synthetic_state(), &input).is_err());
+        assert!(encode_upload_voice_for_trans(&synthetic_state(), &input, 0, 1).is_err());
+    }
+}
+
+#[test]
+fn an_upload_request_carries_its_piece_and_range() {
+    let input = note(SILK, VoiceTransScene::Direct);
+    let request = encode_upload_voice_for_trans(&synthetic_state(), &input, 12, 3).unwrap();
+    let mut expected = b"\x12\x02v1".to_vec();
+    expected.extend(b"\x1a\x09\x08\x06\x10\x06\x18\x80\x7d\x20\x10");
+    // Total 15, start 12, length 3; then the three bytes as a buffer.
+    expected.extend(b"\x22\x06\x08\x0f\x10\x0c\x18\x03\x2a\x07\x08\x03\x12\x03abc");
+    expected.extend(b"\x30\x01\x3a\x01a\x42\x01b");
+    assert_eq!(after_base(&request), expected);
+    for (start, len) in [(0, 0), (15, 1), (12, 4), (u32::MAX, u32::MAX)] {
+        assert!(encode_upload_voice_for_trans(&synthetic_state(), &input, start, len).is_err());
+    }
+}
+
+#[test]
+fn the_poll_request_names_the_transcription() {
+    let request = encode_get_voice_trans_res(&synthetic_state(), "v1").unwrap();
+    assert_eq!(after_base(&request), b"\x12\x02v1");
+    assert!(encode_get_voice_trans_res(&synthetic_state(), "").is_err());
+}
+
+// Replies below have the shape the service returned on 2026-12-23, with synthetic values.
+#[test]
+fn a_check_reply_with_status_1_asks_for_the_audio() {
+    let reply = hex::decode(
+        "0a040800120010011a0a08001000220208002800220a089b9001100018808001\
+         2a0208023000",
+    )
+    .unwrap();
+    let decoded = decode_check_voice_trans(&reply).unwrap();
     assert_eq!(
-        decode_upload_voice_for_trans(&up_resp)
+        decoded,
+        CheckVoiceReply {
+            upload: Some(VoiceTransUpload {
+                start: 0,
+                chunk_len: 16_384
+            }),
+            result: VoiceTransText::default(),
+            poll_interval_secs: 2,
+        }
+    );
+    // Another status wants no audio.
+    let mut other = reply;
+    other[7] = 0;
+    assert_eq!(decode_check_voice_trans(&other).unwrap().upload, None);
+}
+
+#[test]
+fn an_upload_reply_names_the_next_byte_and_0_after_the_last_piece() {
+    let middle = hex::decode("0a0408001200120b089b900110808001189b10").unwrap();
+    assert_eq!(
+        decode_upload_voice_for_trans(&middle)
             .unwrap()
             .next_start_pos,
-        Some(8)
+        Some(16_384)
     );
-
-    let poll_req = encode_get_voice_trans_res(&state, "voice-123").unwrap();
+    let last = hex::decode("0a04080012001206080010001800").unwrap();
     assert_eq!(
-        opt_str(&p::decode(&poll_req).unwrap(), 2).as_deref(),
-        Some("voice-123")
+        decode_upload_voice_for_trans(&last).unwrap().next_start_pos,
+        Some(0)
     );
+}
 
-    let trans_res =
-        p::message(&[p::uint(1, 1), p::uint(2, 1), p::bytes(3, b"hello world")]).unwrap();
-    let query_interval = p::message(&[p::uint(1, 99)]).unwrap();
-    let check_resp = p::message(&[
-        p::bytes(1, &base_ok),
-        p::uint(2, 0),
-        p::bytes(3, &trans_res),
-        p::bytes(5, &query_interval),
-    ])
-    .unwrap();
-    let decoded = decode_check_voice_trans(&check_resp).unwrap();
-    assert_eq!(decoded.text, "hello world");
-    assert_eq!(decoded.end_flag, 1);
-    assert_eq!(decoded.poll_interval_secs, 5);
+#[test]
+fn a_result_reply_holds_the_text_and_whether_it_is_final() {
+    let reply = b"\x0a\x04\x08\x00\x12\x00\x12\x0b\x08\x01\x10\x01\x1a\x05hello\x1a\x02\x08\x02";
+    let decoded = decode_get_voice_trans_res(reply).unwrap();
+    assert_eq!(decoded.result.text, "hello");
+    assert!(decoded.result.finished);
+    assert_eq!(decoded.poll_interval_secs, 2);
+    // No text yet.
+    let waiting = decode_get_voice_trans_res(b"\x0a\x04\x08\x00\x12\x00").unwrap();
+    assert_eq!(waiting.result, VoiceTransText::default());
+    assert_eq!(waiting.poll_interval_secs, 1);
+}
 
-    let poll_resp = p::message(&[
-        p::bytes(1, &base_ok),
-        p::bytes(2, &trans_res),
-        p::bytes(3, &query_interval),
-    ])
-    .unwrap();
-    let poll = decode_get_voice_trans_res(&poll_resp).unwrap();
-    assert_eq!(poll.text, "hello world");
-    assert_eq!(poll.end_flag, 1);
-    assert_eq!(poll.poll_interval_secs, 5);
-
-    let rejected = p::message(&[p::bytes(1, &p::message(&[p::int32(1, -10)]).unwrap())]).unwrap();
-    let err = decode_check_voice_trans(&rejected).unwrap_err();
-    assert_eq!(
-        ServiceRejected::find(&err).unwrap().service,
-        Service::VoiceTranscription
-    );
-    assert_eq!(ServiceRejected::find(&err).unwrap().code, -10);
-    assert!(encode_get_voice_trans_res(&state, "").is_err());
-    assert!(encode_upload_voice_for_trans(&state, &input, 1, 0, &[]).is_err());
+#[test]
+fn a_refusal_keeps_the_service_code() {
+    // Base response code -2, as for a SILK note declared as 24 kHz.
+    let reply = b"\x0a\x0d\x08\xfe\xff\xff\xff\xff\xff\xff\xff\xff\x01\x12\x00";
+    let error = decode_upload_voice_for_trans(reply).unwrap_err();
+    let rejected = ServiceRejected::find(&error).unwrap();
+    assert_eq!(rejected.service, Service::VoiceTranscription);
+    assert_eq!(rejected.code, -2);
 }

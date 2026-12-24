@@ -445,6 +445,19 @@ pub(crate) fn decode_voice_to_wav(
     }
 }
 
+/// The audio to send for transcription: a SILK or AMR note as it is, and any
+/// other note WeChat stores (such as Opus) converted to SILK.
+pub(crate) fn transcription_audio(
+    bytes: Vec<u8>,
+    mut cancelled: impl FnMut() -> Result<()>,
+) -> Result<Vec<u8>> {
+    if wechat_protocol::voice_trans::supported_voice_trans_audio(&bytes) {
+        return Ok(bytes);
+    }
+    let wav = decode_voice_to_wav(&bytes, None, &mut cancelled)?;
+    wechat_protocol::silk::encode(&super::audio_pcm(&wav, cancelled)?)
+}
+
 /// Serialize structured voice failure facts into `media_jobs.data.result.voiceDownloadFailure`.
 pub(super) fn voice_download_failure(error: &anyhow::Error) -> Option<serde_json::Value> {
     let failure = error.downcast_ref::<VoiceDownloadFailure>().or_else(|| {

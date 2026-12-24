@@ -4516,6 +4516,15 @@ retcode?: number,
  * WeChat's refusal message, in the account's language, when present.
  */
 errorMessage?: string, };
+export type VoiceTranscript = {
+/**
+ * ID of the voice message.
+ */
+messageId: string,
+/**
+ * The recognised text. Empty when WeChat heard no speech.
+ */
+text: string, };
 export type NativeTransferQuery = {
 /**
  * Only transfers this account sent, or only those sent to it.

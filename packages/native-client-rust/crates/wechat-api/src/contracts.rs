@@ -1055,6 +1055,7 @@ pub fn typescript() -> String {
         wechat_core::RedPacketDetail::decl(),
         wechat_core::RedPacketView::decl(),
         wechat_core::RedPacketOpenResult::decl(),
+        wechat_core::VoiceTranscript::decl(),
         NativeTransferQuery::decl(),
         NativeTransfer::decl(),
         NativeTransferPage::decl(),

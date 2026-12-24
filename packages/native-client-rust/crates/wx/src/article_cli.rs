@@ -3,6 +3,12 @@
 use super::*;
 use wechat_core::{ArticleMedia, ArticleMediaKind, ArticleMediaSourceKind, MessageArticle};
 
+#[derive(Args)]
+pub(crate) struct MessageArticleArgs {
+    /// Message ID from wx messages list (the id field).
+    pub(crate) id: String,
+}
+
 /// Fetch the article at account-relative `path`.
 pub(crate) async fn fetch_path(r: &Remote, path: &str) -> Result<MessageArticle> {
     // The daemon asks WeChat to authorize the page and then fetches it, per redirect.
@@ -42,7 +48,7 @@ pub(crate) async fn run(r: &Remote, id: &str, output: Output) -> Result<()> {
 
 /// Text from a web page, safe to print: control characters other than a new line are
 /// shown escaped, so a page cannot send commands to the terminal.
-fn printable(text: &str) -> String {
+pub(crate) fn printable(text: &str) -> String {
     let mut safe = String::with_capacity(text.len());
     for c in text.chars() {
         if c != '\n' && (c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {

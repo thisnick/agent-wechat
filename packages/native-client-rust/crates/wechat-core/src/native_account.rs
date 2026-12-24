@@ -553,6 +553,17 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(query_red_packet_detail(
         request: &wechat_protocol::red_packets::RedPacketDetailRequest
     ) -> wechat_protocol::red_packets::RedPacketDetailReply => query_red_packet_detail);
+    forward!(check_voice_trans(
+        input: &wechat_protocol::voice_trans::VoiceTransInput
+    ) -> wechat_protocol::voice_trans::CheckVoiceReply => check_voice_trans);
+    forward!(upload_voice_for_trans(
+        input: &wechat_protocol::voice_trans::VoiceTransInput,
+        start: u32,
+        len: u32
+    ) -> wechat_protocol::voice_trans::UploadVoiceTransReply => upload_voice_for_trans);
+    forward!(get_voice_trans_result(
+        voice_id: &str
+    ) -> wechat_protocol::voice_trans::VoiceTransResult => get_voice_trans_result);
     forward!(contact_rpc_raw(request: &wechat_protocol::ContactRpc) -> Vec<u8> => contact_rpc_raw);
     forward!(lookup_room_raw(room: &str, version: u32) -> Vec<u8> => lookup_room_raw);
     forward!(lookup_room_receipt(room: &str, version: u32) -> wechat_protocol::MetadataReply<wechat_protocol::RoomRoster> => lookup_room_receipt);
