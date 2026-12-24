@@ -62,6 +62,17 @@ pub(super) const UNSAVED: &str = "sync position not saved";
 
 const LOG_AGAIN: Duration = Duration::from_secs(600);
 
+/// The position's store, or a save waiting for it, belongs to another account.
+fn wrong_account(error: &anyhow::Error) -> bool {
+    let mismatch = [
+        codes::CONTACT_PUBLICATION_IDENTITY_OR_GENERATION_MISMATCH,
+        codes::ACCOUNT_IDENTITY_MISMATCH,
+        codes::ACCOUNT_DEVICE_MISMATCH,
+    ];
+    mismatch.iter().any(|code| code.is_in(error))
+        || matches!(error.downcast_ref(), Some(ProfileError::AccountMismatch))
+}
+
 impl Core {
     /// Count a finished save by its store and the code that made it.
     #[track_caller]
@@ -112,6 +123,27 @@ impl Core {
         Ok(wechat_profile::publish_mmkv_append_guarded(
             path, staged, &options, allowed,
         )?)
+    }
+
+    /// The end of a contact or WeCom position save within a contact sync. A
+    /// failed save stays pending for the next sync. It doesn't stop this one,
+    /// which at sign-in would keep push from becoming ready, unless the session
+    /// ended or the profile belongs to another account.
+    pub(super) fn contact_position_saved(
+        &self,
+        account: &str,
+        fence: &SessionFence,
+        saved: Result<()>,
+    ) -> Result<()> {
+        if let Err(error) = saved {
+            self.push_state(account, fence)?;
+            if wrong_account(&error) {
+                return Err(error);
+            }
+            self.count_sync(crate::SyncWork::ProfileCheckpointFailed);
+            self.log_failure(account, UNSAVED, &error);
+        }
+        Ok(())
     }
 
     /// Finish the local profile updates that are still pending, without a
@@ -193,7 +225,7 @@ impl Core {
         if !wechat_profile::mmkv_rewrite_unfinished(&data, &metadata) {
             return Ok(false);
         }
-        // The message journal has the same fields and one more.
+        // The message journal has the same fields.
         let journal: contact_sync::Publication =
             serde_json::from_slice(&self.vault.open_record(account, purpose, &sealed)?)?;
         if journal.username != identity.username {
