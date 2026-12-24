@@ -165,7 +165,7 @@ Add `--track ID` to change one participant's video. See the [CLI reference](/ref
 [Calls API](/api/calls/) for the socket messages.
 
 <Aside title="Good to know">
-- Direct and group calls are limited to 24 hours in this build (older-style incoming voice calls remain limited to 20 minutes).
+- Direct, group and older-style incoming voice calls are limited to 24 hours in this build. Older-style incoming voice calls were tested live for 23 minutes past the packet-counter wrap against the official Linux client's variant; the two encrypted mobile variants and calls longer than 23 minutes were not tested live.
 - Direct-call promotion to a conference and screen sharing aren't available.
 - Outgoing camera capture and video transcoding need `ffmpeg` on `PATH` (or
   `WX_FFMPEG_BIN`). On macOS, capture uses hardware encoding by default when

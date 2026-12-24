@@ -304,16 +304,25 @@ fn legacy_opt_in_wraps_all_five_families_bidirectionally_across_multiple_cycles(
     a.clear_sequence = u32::MAX - 1;
     b.clear_sequence = u32::MAX - 1;
 
+    // On cycle 0, keep pre-wrap 0x30/0x50/0x70 sequences disjoint until one side
+    // crosses 65535 -> 0; post-wrap cycles exercise shared sequences across all
+    // five families.
     for cycle in 0..3u8 {
-        for ch in [&mut a, &mut b] {
+        for (idx, ch) in [&mut a, &mut b].into_iter().enumerate() {
+            let offset = if cycle == 0 && idx == 1 { 0 } else { 1 };
             ch.next_audio = u32::from(u16::MAX - 1);
             ch.next_video = u32::from(u16::MAX - 1);
-            ch.next_qos = u32::from(u16::MAX - 1);
-            ch.next_rudp = u32::from(u16::MAX - 1);
-            ch.next_control = u32::from(u16::MAX - 1);
+            ch.next_qos = u32::from(u16::MAX - offset);
+            ch.next_rudp = u32::from(u16::MAX - offset);
+            ch.next_control = u32::from(u16::MAX - offset);
         }
         for step in 0..5u16 {
             let expected_seq = 65534u16.wrapping_add(step);
+            let expected_b_low = if cycle == 0 {
+                65535u16.wrapping_add(step)
+            } else {
+                expected_seq
+            };
             let audio_payload =
                 ordinary95_single(0, expected_seq, u32::from(step) * 320, &[cycle, step as u8])
                     .unwrap();
@@ -349,49 +358,50 @@ fn legacy_opt_in_wraps_all_five_families_bidirectionally_across_multiple_cycles(
             );
 
             // QoS (0x30) wraps cleanly at 18.2 h without closing on overlap.
-            let a_qos = a
+            // On cycle 0, b wraps 65535 -> 0 first so a observes b's wrap before a hits 65535.
+            let b_qos = b
                 .seal_qos_p2s(epoch(), 0, &[0x0b, cycle, step as u8])
                 .unwrap();
-            let b_qos = b
+            assert_eq!(
+                a.open(epoch(), &b_qos).unwrap().unwrap().sequence,
+                expected_b_low
+            );
+            let a_qos = a
                 .seal_qos_p2s(epoch(), 0, &[0x0b, cycle, step as u8])
                 .unwrap();
             assert_eq!(
                 b.open(epoch(), &a_qos).unwrap().unwrap().sequence,
                 expected_seq
             );
-            assert_eq!(
-                a.open(epoch(), &b_qos).unwrap().unwrap().sequence,
-                expected_seq
-            );
 
             // RUDP (0x50) wraps cleanly even when peer used the same sequences in prior cycles.
-            let a_rudp = a
-                .seal_rudp(epoch(), 0, &[8, cycle, step as u8])
-                .unwrap()
-                .expect("RUDP send succeeds with legacy wrap enabled");
             let b_rudp = b
                 .seal_rudp(epoch(), 0, &[9, cycle, step as u8])
                 .unwrap()
                 .expect("RUDP send succeeds with legacy wrap enabled");
-            assert!(b.open(epoch(), &a_rudp).unwrap().is_some());
             assert!(a.open(epoch(), &b_rudp).unwrap().is_some());
+            let a_rudp = a
+                .seal_rudp(epoch(), 0, &[8, cycle, step as u8])
+                .unwrap()
+                .expect("RUDP send succeeds with legacy wrap enabled");
+            assert!(b.open(epoch(), &a_rudp).unwrap().is_some());
 
             // Control (0x70) wraps cleanly and probe reply continues working past wrap.
-            let a_ctrl = a.seal_probe_init(epoch(), 0).unwrap();
-            let opened_ctrl = b.open(epoch(), &a_ctrl).unwrap().unwrap();
-            assert_eq!(opened_ctrl.sequence, expected_seq);
-            let reply = b
+            let b_ctrl = b.seal_probe_init(epoch(), 0).unwrap();
+            let opened_ctrl = a.open(epoch(), &b_ctrl).unwrap().unwrap();
+            assert_eq!(opened_ctrl.sequence, expected_b_low);
+            let reply = a
                 .reply_to_probe(epoch(), 0, &opened_ctrl)
                 .unwrap()
                 .expect("probe reply succeeds past wrap");
             assert_eq!(
-                a.open(epoch(), &reply).unwrap().unwrap().payload(),
+                b.open(epoch(), &reply).unwrap().unwrap().payload(),
                 &[8, 1, 18, 2, 8, 2]
             );
         }
-        // Step every family past its active replay window before the next full wrap cycle
-        // (matching a real 65,536-packet cycle rather than an in-window exact replay).
-        for mid in [1000u32, 33_000] {
+        // Step every family smoothly around the 16-bit circle within MAX_MODULAR_FORWARD_JUMP
+        // before the next wrap boundary.
+        for mid in (2_500u32..=65_000).step_by(2_500) {
             for ch in [&mut a, &mut b] {
                 ch.next_audio = mid;
                 ch.next_video = mid;
@@ -462,23 +472,23 @@ fn simulated_24h_counter_budget_wraps_cleanly_for_live96_and_live98() {
             assert_eq!(oa.sequence, expected);
             assert_eq!(ob.sequence, expected);
         }
-        // Advance both windows well past the wrap so the next cycle starts with clean eviction.
-        a.next_audio = 1000;
-        b.next_audio = 1000;
-        let mid_raw =
-            ordinary95_single(0, 1000, cycle * 320, &[0xaa, (cycle & 0xff) as u8]).unwrap();
-        let pa = a.seal_audio(epoch(), 0, &mid_raw).unwrap();
-        let pb = b.seal_audio(epoch(), 0, &mid_raw).unwrap();
-        assert_eq!(b.open(epoch(), &pa).unwrap().unwrap().sequence, 1000);
-        assert_eq!(a.open(epoch(), &pb).unwrap().unwrap().sequence, 1000);
-        a.next_audio = 33_000;
-        b.next_audio = 33_000;
-        let mid2 =
-            ordinary95_single(0, 33_000, cycle * 320 + 320, &[0xbb, (cycle & 0xff) as u8]).unwrap();
-        let pa2 = a.seal_audio(epoch(), 0, &mid2).unwrap();
-        let pb2 = b.seal_audio(epoch(), 0, &mid2).unwrap();
-        assert_eq!(b.open(epoch(), &pa2).unwrap().unwrap().sequence, 33_000);
-        assert_eq!(a.open(epoch(), &pb2).unwrap().unwrap().sequence, 33_000);
+        // Step both windows around the 16-bit circle within MAX_MODULAR_FORWARD_JUMP
+        // so every cycle transitions cleanly to the next wrap boundary.
+        for mid in (2_500u32..=65_000).step_by(2_500) {
+            a.next_audio = mid;
+            b.next_audio = mid;
+            let mid_raw = ordinary95_single(
+                0,
+                mid as u16,
+                cycle * 320 + mid,
+                &[0xaa, (cycle & 0xff) as u8],
+            )
+            .unwrap();
+            let pa = a.seal_audio(epoch(), 0, &mid_raw).unwrap();
+            let pb = b.seal_audio(epoch(), 0, &mid_raw).unwrap();
+            assert_eq!(b.open(epoch(), &pa).unwrap().unwrap().sequence, mid as u16);
+            assert_eq!(a.open(epoch(), &pb).unwrap().unwrap().sequence, mid as u16);
+        }
     }
 
     // 2. Live98 HD video past 65,535 + 4,096 (old rx_high_seen overflow cliff):
@@ -610,4 +620,290 @@ fn tx_has_used_persists_across_second_wrap_cycle_and_live98_transition() {
     ch.seal_audio(epoch(), 200, &raw).unwrap();
     assert!(ch.tx_has_used(0x10, u32::from(u16::MAX) + 1));
     assert!(!ch.tx_has_used(0x10, u32::from(u16::MAX) + 2));
+}
+
+#[test]
+fn modular_window_rejects_same_cycle_replays_and_recovers_after_long_gaps() {
+    let mut peer = Live96::new([7; 32], 11, swapped(context()), epoch()).unwrap();
+    peer.authorize_transmit(
+        epoch(),
+        TransmitScope::LegacyRelayAudio { key_generation: 1 },
+    )
+    .unwrap();
+    peer.set_allow_legacy_wrap(true);
+    let mut recv = Live96::new_legacy_receive_only([7; 32], 11, context(), epoch()).unwrap();
+
+    let seal_audio = |p: &mut Live96, seq: u16, tag: u8| -> Vec<u8> {
+        p.next_audio = u32::from(seq);
+        let raw = ordinary95_single(0, seq, u32::from(seq) * 320, &[tag, 1, 2]).unwrap();
+        p.seal_audio(epoch(), 0, &raw).unwrap()
+    };
+
+    // 1. Replay attack from review: deliver seq 100..102 early in cycle 0,
+    // advance normally up to high = 40_000, then replay old seq 100..102.
+    let old_100 = seal_audio(&mut peer, 100, 1);
+    let old_101 = seal_audio(&mut peer, 101, 2);
+    let old_102 = seal_audio(&mut peer, 102, 2);
+    assert_eq!(recv.open(epoch(), &old_100).unwrap().unwrap().sequence, 100);
+    assert_eq!(recv.open(epoch(), &old_101).unwrap().unwrap().sequence, 101);
+    assert_eq!(recv.open(epoch(), &old_102).unwrap().unwrap().sequence, 102);
+
+    // 1a. Backward 3-packet replay burst in a short call (high = 500, replaying
+    // 400..402 from 2 seconds earlier) must be rejected and never evict 500.
+    let p400 = seal_audio(&mut peer, 400, 1);
+    let p401 = seal_audio(&mut peer, 401, 1);
+    let p402 = seal_audio(&mut peer, 402, 1);
+    let p500 = seal_audio(&mut peer, 500, 1);
+    for pkt in [&p400, &p401, &p402, &p500] {
+        assert!(recv.open(epoch(), pkt).unwrap().is_some());
+    }
+    assert_eq!(recv.rx_highest.get(&0x10), Some(&500));
+    for pkt in [&p400, &p401, &p402] {
+        assert!(recv.open(epoch(), pkt).unwrap().is_none());
+    }
+    assert_eq!(recv.rx_highest.get(&0x10), Some(&500));
+    // Replaying 500 is still deduplicated as an active-window replay.
+    assert!(recv.open(epoch(), &p500).unwrap().is_none());
+
+    for seq in (2_500u16..=40_000).step_by(2_500) {
+        let pkt = seal_audio(&mut peer, seq, 3);
+        assert_eq!(recv.open(epoch(), &pkt).unwrap().unwrap().sequence, seq);
+    }
+    assert_eq!(recv.rx_highest.get(&0x10), Some(&40_000));
+
+    // 1b. Replaying 100 (or even 100, 101, 102 — forward = 25_636 > MAX_MODULAR_RESYNC_JUMP)
+    // must be rejected and must not move `high` backwards; real seq 40_001 opens at once.
+    assert!(recv.open(epoch(), &old_100).unwrap().is_none());
+    assert!(recv.open(epoch(), &old_101).unwrap().is_none());
+    assert!(recv.open(epoch(), &old_102).unwrap().is_none());
+    assert_eq!(recv.rx_highest.get(&0x10), Some(&40_000));
+    let real_40001 = seal_audio(&mut peer, 40_001, 4);
+    assert_eq!(
+        recv.open(epoch(), &real_40001).unwrap().unwrap().sequence,
+        40_001
+    );
+    assert_eq!(recv.rx_highest.get(&0x10), Some(&40_001));
+
+    // 2. Genuine long network gap (> MAX_MODULAR_FORWARD_JUMP = 3_000) within
+    // the same cycle, with a stray backward stale packet mid-resync that must
+    // not abort recovery: drop 5_000 packets from 40_001 -> 45_001..45_004.
+    let g1 = seal_audio(&mut peer, 45_001, 5);
+    let g2 = seal_audio(&mut peer, 45_002, 6);
+    let g3 = seal_audio(&mut peer, 45_003, 7);
+    let g4 = seal_audio(&mut peer, 45_004, 8);
+    assert!(recv.open(epoch(), &g1).unwrap().is_none());
+    assert!(recv.open(epoch(), &p500).unwrap().is_none());
+    assert!(recv.open(epoch(), &g2).unwrap().is_none());
+    assert_eq!(recv.open(epoch(), &g3).unwrap().unwrap().sequence, 45_003);
+    assert_eq!(recv.open(epoch(), &g4).unwrap().unwrap().sequence, 45_004);
+    assert_eq!(recv.rx_highest.get(&0x10), Some(&45_004));
+    assert_eq!(recv.rx_wrapped_mask, 0);
+    // Confirm the genuine resync with a full window of subsequent packets and
+    // verify the temporary rollback guard clears cleanly.
+    for seq in 45_005..=45_067u16 {
+        let pkt = seal_audio(&mut peer, seq, 8);
+        assert_eq!(recv.open(epoch(), &pkt).unwrap().unwrap().sequence, seq);
+    }
+    assert!(recv.rx_resync.is_empty());
+
+    // 2b. Tentative resync rollback: advance to 55_000, inject a 3-packet old
+    // replay burst [100, 101, 102] (forward = 10_636 <= 16_384). Even though
+    // 102 tentatively resyncs, the real peer's next fresh packet 55_001 snaps
+    // the window straight back with zero real packets lost, and replaying 55_000
+    // remains deduplicated.
+    for seq in [47_500u16, 50_000, 52_500] {
+        let pkt = seal_audio(&mut peer, seq, 9);
+        assert_eq!(recv.open(epoch(), &pkt).unwrap().unwrap().sequence, seq);
+    }
+    let p55000 = seal_audio(&mut peer, 55_000, 9);
+    assert_eq!(
+        recv.open(epoch(), &p55000).unwrap().unwrap().sequence,
+        55_000
+    );
+    assert!(recv.open(epoch(), &old_100).unwrap().is_none());
+    assert!(recv.open(epoch(), &old_101).unwrap().is_none());
+    assert_eq!(recv.open(epoch(), &old_102).unwrap().unwrap().sequence, 102);
+    // Replaying 55_000 while rollback is pending is still rejected.
+    assert!(recv.open(epoch(), &p55000).unwrap().is_none());
+    let real_55001 = seal_audio(&mut peer, 55_001, 10);
+    assert_eq!(
+        recv.open(epoch(), &real_55001).unwrap().unwrap().sequence,
+        55_001
+    );
+    assert_eq!(recv.rx_highest.get(&0x10), Some(&55_001));
+    assert!(recv.open(epoch(), &p55000).unwrap().is_none());
+
+    // 3. Genuine long network gap (> 3_000 packets) ACROSS the 65535 -> 0 wrap:
+    // advance to 64_000, drop 5_000 packets across wrap -> 3_464, 3_466 (with loss), 3_467, 3_468.
+    for seq in [57_500u16, 60_000, 62_500] {
+        let pkt = seal_audio(&mut peer, seq, 11);
+        assert_eq!(recv.open(epoch(), &pkt).unwrap().unwrap().sequence, seq);
+    }
+    let at_64000 = seal_audio(&mut peer, 64_000, 12);
+    assert_eq!(
+        recv.open(epoch(), &at_64000).unwrap().unwrap().sequence,
+        64_000
+    );
+    let w1 = seal_audio(&mut peer, 3_464, 13);
+    let w2 = seal_audio(&mut peer, 3_466, 14);
+    let w3 = seal_audio(&mut peer, 3_467, 15);
+    let w4 = seal_audio(&mut peer, 3_468, 16);
+    assert!(recv.open(epoch(), &w1).unwrap().is_none());
+    assert!(recv.open(epoch(), &w2).unwrap().is_none());
+    assert_eq!(recv.open(epoch(), &w3).unwrap().unwrap().sequence, 3_467);
+    assert_eq!(recv.open(epoch(), &w4).unwrap().unwrap().sequence, 3_468);
+    assert_eq!(recv.rx_highest.get(&0x10), Some(&3_468));
+    assert_ne!(
+        recv.rx_wrapped_mask & window::family_wrap_bit(0x10).unwrap(),
+        0,
+        "wrap-crossing long-gap resync must record rx_wrapped_mask"
+    );
+
+    // 4. Low-rate families (0x30/0x50/0x70) do NOT resync beyond 3_000 packets,
+    // so a 3-packet replay burst cannot spoof `rx_wrapped_mask` for them.
+    let mut ctrl_peer = Live96::new([7; 32], 11, swapped(context()), epoch()).unwrap();
+    ctrl_peer
+        .authorize_transmit(
+            epoch(),
+            TransmitScope::LegacyRelayAudio { key_generation: 1 },
+        )
+        .unwrap();
+    ctrl_peer.set_allow_legacy_wrap(true);
+    let mut ctrl_rx = Live96::new_legacy_receive_only([7; 32], 11, context(), epoch()).unwrap();
+    let mut q_old = Vec::new();
+    for seq in 100..=102u32 {
+        ctrl_peer.next_qos = seq;
+        let p = ctrl_peer
+            .seal_qos_p2s(epoch(), 0, &[0x0b, seq as u8])
+            .unwrap();
+        assert!(ctrl_rx.open(epoch(), &p).unwrap().is_some());
+        q_old.push(p);
+    }
+    for seq in (2_500u32..=55_000).step_by(2_500) {
+        ctrl_peer.next_qos = seq;
+        let p = ctrl_peer.seal_qos_p2s(epoch(), 0, &[0x0b, 1]).unwrap();
+        assert!(ctrl_rx.open(epoch(), &p).unwrap().is_some());
+    }
+    for p in &q_old {
+        assert!(ctrl_rx.open(epoch(), p).unwrap().is_none());
+    }
+    assert_eq!(ctrl_rx.rx_highest.get(&0x30), Some(&55_000));
+    assert_eq!(ctrl_rx.rx_wrapped_mask, 0);
+}
+
+#[test]
+fn short_calls_keep_strict_pre_wrap_guards_until_family_wraps() {
+    let make_pair = || {
+        let mut local = Live96::new([7; 32], 11, context(), epoch()).unwrap();
+        let mut peer = Live96::new([7; 32], 11, swapped(context()), epoch()).unwrap();
+        for ch in [&mut local, &mut peer] {
+            ch.authorize_transmit(
+                epoch(),
+                TransmitScope::LegacyRelayAudio { key_generation: 1 },
+            )
+            .unwrap();
+            ch.set_allow_legacy_wrap(true);
+        }
+        (local, peer)
+    };
+
+    // 1. Pre-wrap cross-direction reuse on 0x30, 0x50, and 0x70 still fails closed
+    // even when `set_allow_legacy_wrap(true)` is active.
+    for kind in [0x30u8, 0x50, 0x70] {
+        let (mut local, mut peer) = make_pair();
+        let seq = match kind {
+            0x30 => {
+                local.next_qos = 50;
+                peer.next_qos = 50;
+                50u16
+            }
+            0x50 => {
+                local.next_rudp = u32::from(local.first_tx_rudp);
+                peer.next_rudp = u32::from(local.first_tx_rudp);
+                local.first_tx_rudp
+            }
+            0x70 => {
+                local.next_control = u32::from(local.first_tx_control);
+                peer.next_control = u32::from(local.first_tx_control);
+                local.first_tx_control
+            }
+            _ => unreachable!(),
+        };
+        let local_pkt = local.seal(epoch(), 0, kind, &[8, 1, 2]).unwrap();
+        assert_eq!(u16::from_le_bytes([local_pkt[15], local_pkt[16]]), seq);
+        let peer_pkt = peer.seal(epoch(), 0, kind, &[8, 3, 4]).unwrap();
+        assert_eq!(
+            local
+                .open(epoch(), &peer_pkt)
+                .err()
+                .expect("pre-wrap cross-direction reuse must fail closed")
+                .downcast_ref::<LiveMediaError>(),
+            Some(&LiveMediaError::CrossDirectionNonceReuse),
+            "family 0x{kind:02x}"
+        );
+    }
+
+    // 2. Pre-wrap `reply_to_probe` still returns Ok(None) if the peer already
+    // occupied local's next 0x70 sequence.
+    {
+        let (mut local, mut peer) = make_pair();
+        peer.next_control = u32::from(local.first_tx_control);
+        let probe = peer.seal_probe_init(epoch(), 0).unwrap();
+        let opened = local.open(epoch(), &probe).unwrap().unwrap();
+        assert!(local.reply_to_probe(epoch(), 0, &opened).unwrap().is_none());
+        assert!(local.check(epoch()).is_ok());
+    }
+
+    // 3. Pre-wrap `seal_rudp` still returns Ok(None) when all 64 skip candidates
+    // are occupied before any 0x50 wrap.
+    {
+        let (mut local, mut peer) = make_pair();
+        let start = local.first_tx_rudp;
+        peer.next_rudp = u32::from(start);
+        for i in 0..80u16 {
+            let p = peer.seal(epoch(), 0, 0x50, &[0x50, i as u8]).unwrap();
+            assert!(local.open(epoch(), &p).unwrap().is_some());
+        }
+        assert!(local.seal_rudp(epoch(), 0, b"ack").unwrap().is_none());
+        assert!(local.check(epoch()).is_ok());
+    }
+
+    // 3b. Pre-wrap saturated `seal_rudp` whose 64-step scan crosses 65535 -> 0
+    // returns Ok(None) (no early pre-wrap reuse), advances `next_rudp` past the
+    // wrap with `tx_wrapped_mask` set, and does NOT falsely set `tx_full_cycle_mask`.
+    {
+        let (mut local, mut peer) = make_pair();
+        peer.next_rudp = 65_500;
+        for i in 0..64u16 {
+            let p = peer.seal(epoch(), 0, 0x50, &[0x50, i as u8]).unwrap();
+            assert!(local.open(epoch(), &p).unwrap().is_some());
+        }
+        // Reset rx_wrapped_mask so this isolates the TX-scan-only boundary case.
+        local.rx_wrapped_mask = 0;
+        local.next_rudp = 65_500;
+        assert!(local.seal_rudp(epoch(), 0, b"ack").unwrap().is_none());
+        assert_eq!(local.next_rudp, 28);
+        let bit = window::family_wrap_bit(0x50).unwrap();
+        assert_ne!(local.tx_wrapped_mask & bit, 0);
+        assert_eq!(local.tx_full_cycle_mask & bit, 0);
+        // Untouched sequence 500 (< first_tx_rudp) must not appear used.
+        assert!(!local.tx_has_used(0x50, 500));
+    }
+
+    // 4. Peer wrapping `0x30` from 65535 -> 0 (where local already used 0) sets
+    // `rx_wrapped_mask` before the overlap check so the wrap packet opens cleanly.
+    {
+        let (mut local, mut peer) = make_pair();
+        local.next_qos = 0;
+        let _ = local.seal_qos_p2s(epoch(), 0, &[0x0b, 1]).unwrap();
+        peer.next_qos = u32::from(u16::MAX);
+        let p_65535 = peer.seal_qos_p2s(epoch(), 0, &[0x0b, 2]).unwrap();
+        let p_0 = peer.seal_qos_p2s(epoch(), 0, &[0x0b, 3]).unwrap();
+        assert_eq!(
+            local.open(epoch(), &p_65535).unwrap().unwrap().sequence,
+            65535
+        );
+        assert_eq!(local.open(epoch(), &p_0).unwrap().unwrap().sequence, 0);
+        assert!(local.known_audio_overlaps() >= 1);
+    }
 }

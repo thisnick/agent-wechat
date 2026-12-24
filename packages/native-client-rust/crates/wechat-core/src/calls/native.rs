@@ -88,7 +88,7 @@ use transport_state::CallNetworkState;
 type BackendFuture<T> =
     Pin<Box<dyn Future<Output = std::result::Result<T, CallServiceError>> + Send + 'static>>;
 
-/// Default call duration cap for direct and conference calls (24 hours).
+/// Default native call duration cap (24 hours).
 pub(super) const DEFAULT_MAX_CALL_DURATION: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone)]

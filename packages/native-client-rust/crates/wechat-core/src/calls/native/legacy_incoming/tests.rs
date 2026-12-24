@@ -49,7 +49,11 @@ enum LegacyCase {
     OwnDeviceStatusWhileRinging(u32),
     JoinedPeerShutDown,
     JoinedHeartbeatClosed214,
-    LoopbackMedia(SocketAddr),
+    LoopbackMedia {
+        endpoint: SocketAddr,
+        strategy: u32,
+        key: Option<[u8; 32]>,
+    },
 }
 
 struct LegacyHost {
@@ -78,14 +82,18 @@ fn base_resp(ret: u64) -> Vec<u8> {
     p::message(&[p::uint(1, ret)]).unwrap()
 }
 
-fn relay_data_for_loopback(endpoint: SocketAddr) -> Vec<u8> {
+fn relay_data_for_loopback(endpoint: SocketAddr, strategy: u32, key: Option<[u8; 32]>) -> Vec<u8> {
     let addr = p::message(&[
         p::uint(2, u64::from(endpoint.port())),
         p::bytes(3, endpoint.ip().to_string().as_bytes()),
     ])
     .unwrap();
     let addr_set = p::message(&[p::uint(1, 1), p::bytes(2, &addr)]).unwrap();
-    p::message(&[p::bytes(4, &addr_set), p::uint(18, 0)]).unwrap()
+    let mut fields = vec![p::bytes(4, &addr_set), p::uint(18, u64::from(strategy))];
+    if let Some(key) = key {
+        fields.push(p::bytes(23, &p::buffer(&key)));
+    }
+    p::message(&fields).unwrap()
 }
 
 fn sync_resp(ret: u64, status: Option<(&str, u32)>) -> Vec<u8> {
@@ -143,8 +151,16 @@ impl TestCallIo for LegacyHost {
                     p::uint(6, 1),
                 ];
                 if !is_reject {
-                    if let LegacyCase::LoopbackMedia(endpoint) = self.case {
-                        parts.push(p::bytes(7, &relay_data_for_loopback(endpoint)));
+                    if let LegacyCase::LoopbackMedia {
+                        endpoint,
+                        strategy,
+                        key,
+                    } = self.case
+                    {
+                        parts.push(p::bytes(
+                            7,
+                            &relay_data_for_loopback(endpoint, strategy, key),
+                        ));
                     }
                 }
                 p::message(&parts)
@@ -196,6 +212,10 @@ struct LegacyFixture {
 
 impl LegacyFixture {
     fn new(case: LegacyCase) -> Self {
+        Self::with_max_duration(case, Duration::from_secs(5))
+    }
+
+    fn with_max_duration(case: LegacyCase, max_duration: Duration) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
         store.create_account("one").unwrap();
@@ -225,7 +245,7 @@ impl LegacyFixture {
         core.save_state("one", &state).unwrap();
         let mut backend = NativeCallBackend::new(Arc::downgrade(&core));
         let inner = Arc::get_mut(&mut backend.inner).unwrap();
-        inner.config.max_duration = Duration::from_secs(5);
+        inner.config.max_duration = max_duration;
         let host = LegacyHost::new(case);
         inner.test_io = Some(host.clone());
         let backend = Arc::new(backend);
@@ -593,7 +613,12 @@ fn frame_relay_0xd5(room_key: u64, command: u64, body: &[u8]) -> Vec<u8> {
     frame_outer(&inner).unwrap()
 }
 
-fn spawn_loopback_relay() -> (
+fn spawn_loopback_relay(
+    envelope: LegacyEnvelopeKind,
+    chacha_key: Option<[u8; 32]>,
+    start_rtp_seq: u16,
+    start_rtp_ts: u32,
+) -> (
     SocketAddr,
     Arc<AtomicBool>,
     Arc<AtomicBool>,
@@ -611,18 +636,13 @@ fn spawn_loopback_relay() -> (
 
     let relay_thread = thread::spawn(move || {
         let key = md5_16(&ROOM_KEY.to_le_bytes());
-        let mut peer_cipher = LegacyRelayCipher::new(
-            None,
-            ROOM_KEY,
-            u64::from(ROOM),
-            0,
-            0,
-            LegacyEnvelopeKind::LegacyXor,
-        )
-        .unwrap();
+        let mut peer_cipher =
+            LegacyRelayCipher::new(chacha_key, ROOM_KEY, u64::from(ROOM), 0, 0, envelope).unwrap();
+        peer_cipher.set_allow_sequence_wrap(true);
         let mut silk_enc = SilkFrameEncoder::new(24_000).unwrap();
         let mut stage = 0u8;
-        let mut seq = 1u16;
+        let mut seq = start_rtp_seq;
+        let mut rtp_ts = start_rtp_ts;
         let mut buf = [0u8; 4096];
         let mut client_addr = None;
         while !relay_stop_flag.load(Ordering::Acquire) {
@@ -674,14 +694,10 @@ fn spawn_loopback_relay() -> (
                         })
                         .collect();
                     let raw_silk = silk_enc.encode_frame(&pcm).unwrap();
-                    let framed = pack_legacy_audio(
-                        LegacyAudioCodec::Silk,
-                        seq,
-                        u32::from(seq) * 320,
-                        &raw_silk,
-                    )
-                    .unwrap();
+                    let framed =
+                        pack_legacy_audio(LegacyAudioCodec::Silk, seq, rtp_ts, &raw_silk).unwrap();
                     seq = seq.wrapping_add(1);
+                    rtp_ts = rtp_ts.wrapping_add(320);
                     let pkt = peer_cipher.seal(LEGACY_DATA_TYPE_AUDIO, &framed).unwrap();
                     let _ = relay_sock.send_to(&pkt, dst);
                 }
@@ -693,131 +709,154 @@ fn spawn_loopback_relay() -> (
 
 #[tokio::test]
 async fn legacy_voice_loopback_relay_delivers_silk_audio_both_ways() {
-    let (relay_addr, stop_relay, peer_rx_audio, relay_thread) = spawn_loopback_relay();
+    for (strategy, envelope, key, start_seq, start_ts) in [
+        (0u32, LegacyEnvelopeKind::LegacyXor, None, 1u16, 320u32),
+        (
+            5,
+            LegacyEnvelopeKind::V75,
+            Some([0x55u8; 32]),
+            u16::MAX - 2,
+            u32::MAX - 640,
+        ),
+        (
+            6,
+            LegacyEnvelopeKind::V97,
+            Some([0x66u8; 32]),
+            u16::MAX - 2,
+            u32::MAX - 640,
+        ),
+    ] {
+        let (relay_addr, stop_relay, peer_rx_audio, relay_thread) =
+            spawn_loopback_relay(envelope, key, start_seq, start_ts);
 
-    let fixture = LegacyFixture::new(LegacyCase::LoopbackMedia(relay_addr));
-    let mut client = fixture.client().await;
-    fixture.stage_legacy_invite(1);
-    let offer = fixture.wait_offer().await;
-    fixture
-        .core
-        .call_service("one")
-        .unwrap()
-        .command(
-            &client.client_id,
-            CallCommand::Answer {
-                request_id: "ans".into(),
-                call_id: offer.call_id.clone(),
-                expected_revision: offer.revision,
-                muted: Some(false),
-                camera_enabled: None,
-            },
-        )
+        let fixture = LegacyFixture::new(LegacyCase::LoopbackMedia {
+            endpoint: relay_addr,
+            strategy,
+            key,
+        });
+        let mut client = fixture.client().await;
+        fixture.stage_legacy_invite(1);
+        let offer = fixture.wait_offer().await;
+        fixture
+            .core
+            .call_service("one")
+            .unwrap()
+            .command(
+                &client.client_id,
+                CallCommand::Answer {
+                    request_id: "ans".into(),
+                    call_id: offer.call_id.clone(),
+                    expected_revision: offer.revision,
+                    muted: Some(false),
+                    camera_enabled: None,
+                },
+            )
+            .await
+            .unwrap();
+        // Wait for Answer acceptance (owner_token) and Connected state via localhost relay check-in.
+        let (owner_token, connected_rev) = tokio::time::timeout(Duration::from_secs(3), async {
+            let (mut token, mut rev) = (None, None);
+            loop {
+                match client.events.recv().await.unwrap() {
+                    CallEvent::CommandResult {
+                        request_id,
+                        status,
+                        owner_token,
+                        ..
+                    } if request_id == "ans" => {
+                        assert_eq!(status, CallCommandStatus::Accepted);
+                        token = owner_token;
+                    }
+                    CallEvent::State { call }
+                        if call.call_id == offer.call_id && call.state == CallState::Connected =>
+                    {
+                        rev = Some(call.revision);
+                    }
+                    _ => {}
+                }
+                if let (Some(t), Some(r)) = (&token, rev) {
+                    return (t.clone(), r);
+                }
+            }
+        })
         .await
-        .unwrap();
-    // Wait for Answer acceptance (owner_token) and Connected state via localhost relay check-in.
-    let (owner_token, connected_rev) = tokio::time::timeout(Duration::from_secs(3), async {
-        let (mut token, mut rev) = (None, None);
-        loop {
-            match client.events.recv().await.unwrap() {
-                CallEvent::CommandResult {
-                    request_id,
-                    status,
-                    owner_token,
-                    ..
-                } if request_id == "ans" => {
-                    assert_eq!(status, CallCommandStatus::Accepted);
-                    token = owner_token;
-                }
-                CallEvent::State { call }
-                    if call.call_id == offer.call_id && call.state == CallState::Connected =>
-                {
-                    rev = Some(call.revision);
-                }
-                _ => {}
-            }
-            if let (Some(t), Some(r)) = (&token, rev) {
-                return (t.clone(), r);
-            }
-        }
-    })
-    .await
-    .expect("legacy loopback connected deadline");
+        .expect("legacy loopback connected deadline");
 
-    let service = fixture.core.call_service("one").unwrap();
-    let mut media = service
-        .attach_media(
-            "one",
-            "fixture",
-            &offer.call_id,
-            &client.client_id,
-            &owner_token,
-        )
-        .await
-        .unwrap();
-    let CallEvent::MediaReady { send_tracks, .. } = &media.ready else {
-        panic!("expected MediaReady");
-    };
-    let Some(CallTrack::Audio {
-        id: send_id,
-        generation: send_generation,
-        ..
-    }) = send_tracks.first()
-    else {
-        panic!("expected send audio track");
-    };
-    let (send_id, send_generation) = (*send_id, *send_generation);
-    let audio_fmt = AudioFormat::new(16_000, 1, 20).unwrap();
-    let tx_pcm = vec![1000i16; 320];
-    let mut got_rx = false;
-    for seq_idx in 0..40u64 {
-        let raw = frame::encode_pcm(
-            MediaHeader {
-                track_id: send_id,
-                generation: send_generation,
-                sequence: seq_idx,
-                timestamp_micros: seq_idx * 20_000,
-            },
-            audio_fmt,
-            &tx_pcm,
-        )
-        .unwrap();
-        let _ = service.media_frame(&media.id, &raw).await;
-        if let Ok(Some(_frame)) =
-            tokio::time::timeout(Duration::from_millis(25), media.frames.recv()).await
-        {
-            got_rx = true;
+        let service = fixture.core.call_service("one").unwrap();
+        let mut media = service
+            .attach_media(
+                "one",
+                "fixture",
+                &offer.call_id,
+                &client.client_id,
+                &owner_token,
+            )
+            .await
+            .unwrap();
+        let CallEvent::MediaReady { send_tracks, .. } = &media.ready else {
+            panic!("expected MediaReady");
+        };
+        let Some(CallTrack::Audio {
+            id: send_id,
+            generation: send_generation,
+            ..
+        }) = send_tracks.first()
+        else {
+            panic!("expected send audio track");
+        };
+        let (send_id, send_generation) = (*send_id, *send_generation);
+        let audio_fmt = AudioFormat::new(16_000, 1, 20).unwrap();
+        let tx_pcm = vec![1000i16; 320];
+        let mut rx_frames = 0usize;
+        for seq_idx in 0..80u64 {
+            let raw = frame::encode_pcm(
+                MediaHeader {
+                    track_id: send_id,
+                    generation: send_generation,
+                    sequence: seq_idx,
+                    timestamp_micros: seq_idx * 20_000,
+                },
+                audio_fmt,
+                &tx_pcm,
+            )
+            .unwrap();
+            let _ = service.media_frame(&media.id, &raw).await;
+            if let Ok(Some(_frame)) =
+                tokio::time::timeout(Duration::from_millis(25), media.frames.recv()).await
+            {
+                rx_frames += 1;
+            }
+            if rx_frames >= 6 && peer_rx_audio.load(Ordering::Acquire) {
+                break;
+            }
         }
-        if got_rx && peer_rx_audio.load(Ordering::Acquire) {
-            break;
-        }
+        assert!(
+            rx_frames >= 6,
+            "expected >= 6 decoded SILK RX frames across wrap from legacy loopback (strategy {strategy}, got {rx_frames})"
+        );
+        assert!(
+            peer_rx_audio.load(Ordering::Acquire),
+            "expected encoded SILK TX frames at legacy loopback peer (strategy {strategy})"
+        );
+
+        fixture
+            .core
+            .call_service("one")
+            .unwrap()
+            .command(
+                &client.client_id,
+                CallCommand::Hangup {
+                    request_id: "bye".into(),
+                    call_id: offer.call_id,
+                    expected_revision: connected_rev,
+                },
+            )
+            .await
+            .unwrap();
+        assert!(matches!(fixture.wait_ended().await, BackendOutcome::Ended));
+        stop_relay.store(true, Ordering::Release);
+        let _ = relay_thread.join();
     }
-    assert!(
-        got_rx,
-        "expected decoded SILK RX frames from legacy loopback"
-    );
-    assert!(
-        peer_rx_audio.load(Ordering::Acquire),
-        "expected encoded SILK TX frames at legacy loopback peer"
-    );
-
-    fixture
-        .core
-        .call_service("one")
-        .unwrap()
-        .command(
-            &client.client_id,
-            CallCommand::Hangup {
-                request_id: "bye".into(),
-                call_id: offer.call_id,
-                expected_revision: connected_rev,
-            },
-        )
-        .await
-        .unwrap();
-    assert!(matches!(fixture.wait_ended().await, BackendOutcome::Ended));
-    stop_relay.store(true, Ordering::Release);
-    let _ = relay_thread.join();
 }
 
 #[tokio::test]
@@ -963,16 +1002,40 @@ async fn legacy_voice_negative_int32_room_id_bubble_cancels_queued_pending() {
     assert!(fixture.snapshot().await.current_pending_offer.is_none());
 }
 
-#[test]
-fn legacy_incoming_duration_remains_capped_at_20_minutes() {
-    let default_max = NativeCallConfig::default().max_duration;
-    assert_eq!(default_max, Duration::from_secs(86_400));
+#[tokio::test]
+async fn legacy_incoming_uses_24h_default_and_ends_cleanly_at_configured_limit() {
     assert_eq!(
-        super::actor::effective_legacy_max_duration(default_max),
-        Duration::from_secs(1200)
+        NativeCallConfig::default().max_duration,
+        Duration::from_secs(86_400)
     );
-    assert_eq!(
-        super::actor::effective_legacy_max_duration(Duration::from_secs(5)),
-        Duration::from_secs(5)
+
+    let fixture = LegacyFixture::with_max_duration(
+        LegacyCase::AnswerThenCalleeHangup,
+        Duration::from_millis(80),
     );
+    let mut client = fixture.client().await;
+    fixture.stage_legacy_invite(1);
+    let offer = fixture.wait_offer().await;
+    fixture
+        .core
+        .call_service("one")
+        .unwrap()
+        .command(
+            &client.client_id,
+            CallCommand::Answer {
+                request_id: "ans".into(),
+                call_id: offer.call_id.clone(),
+                expected_revision: offer.revision,
+                muted: Some(false),
+                camera_enabled: None,
+            },
+        )
+        .await
+        .unwrap();
+    wait_command_result(&mut client, "ans").await;
+
+    assert!(matches!(fixture.wait_ended().await, BackendOutcome::Ended));
+    let routes = fixture.host.seen();
+    assert!(routes.contains(&LegacyCallRoute::VoipAnswer));
+    assert!(routes.contains(&LegacyCallRoute::VoipShutDown));
 }

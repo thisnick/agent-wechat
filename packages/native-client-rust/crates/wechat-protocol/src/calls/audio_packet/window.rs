@@ -1,6 +1,49 @@
 //! Receive-window tracking and stream-family bit helpers for [`super::Live96`].
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Maximum single-packet modular forward advance accepted immediately without
+/// consecutive-packet confirmation (matching RFC 3550 `MAX_DROPOUT`).
+pub(super) const MAX_MODULAR_FORWARD_JUMP: u16 = 3_000;
+/// Maximum forward gap recoverable through consecutive-packet resync on media
+/// families (`0x10`, `0x20`, `0x40`). Strictly below `0x8000` so backward and
+/// far-old replays cannot move the window, while covering long dropouts
+/// (> 5 min of 50 pkt/s audio or > 50 s of 300 pkt/s video).
+const MAX_MODULAR_RESYNC_JUMP: u16 = 16_384;
+/// Maximum forward step between consecutive candidate packets during resync
+/// (tolerating minor packet loss while recovering from a long network gap).
+const MAX_RESYNC_STEP: u16 = 8;
+/// Consecutive forward-ordered out-of-window packets required to resync `high`
+/// after a genuine dropout in `(MAX_MODULAR_FORWARD_JUMP, MAX_MODULAR_RESYNC_JUMP]`.
+const MODULAR_RESYNC_PACKETS: u8 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ResyncCandidate {
+    last_seq: u16,
+    run: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PendingRollback {
+    prev_high: u16,
+    remaining: u32,
+}
+
+/// Per-kind modular resync state tracking both an in-progress forward-gap
+/// candidate and a short rollback guard after a tentative resync so a live
+/// peer's next fresh packet snaps the window back immediately with zero loss.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ModularResync {
+    candidate: Option<ResyncCandidate>,
+    rollback: Option<PendingRollback>,
+}
+
+/// Result of attempting to admit a packet into the per-kind receive window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AdmitOutcome {
+    Rejected,
+    Admitted { crossed_wrap: bool },
+}
+
 /// Bitmask position for each outbound `Live96` sequence family.
 pub(super) fn family_wrap_bit(nonce_kind: u8) -> Option<u8> {
     match nonce_kind & 0xf0 {
@@ -16,13 +59,16 @@ pub(super) fn family_wrap_bit(nonce_kind: u8) -> Option<u8> {
 /// Admit `sequence32` into the per-kind receive replay window and prune evicted
 /// entries from `rx` (and `rx_high_seen` in legacy receive mode).
 ///
-/// Legacy `Live96` (`0x96`) streams use a 16-bit modular sliding window so
-/// peers whose 16-bit counter wraps in long calls continue to open without
-/// disabling active-window duplicate suppression. Strict non-legacy receivers
-/// and `Live98` (`0x98`) streams use a monotonic 32-bit sliding window.
+/// Legacy `Live96` (`0x96`) streams use a 16-bit modular sliding window with a
+/// bounded single-packet forward jump ([`MAX_MODULAR_FORWARD_JUMP`]) and, for
+/// media families (`0x10`, `0x20`, `0x40`), bounded forward-only consecutive-packet
+/// resync up to [`MAX_MODULAR_RESYNC_JUMP`] with rollback to the prior high on a
+/// fresh packet. Strict non-legacy receivers and `Live98` (`0x98`) streams use a
+/// monotonic 32-bit sliding window.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn admit_rx_window(
     rx_highest: &mut BTreeMap<u8, u32>,
+    rx_resync: &mut BTreeMap<u8, ModularResync>,
     rx: &mut BTreeMap<[u8; 8], Vec<[u8; 32]>>,
     rx_high_seen: &mut BTreeMap<u8, BTreeSet<u32>>,
     base: u64,
@@ -31,49 +77,30 @@ pub(super) fn admit_rx_window(
     nonce_kind: u8,
     sequence32: u32,
     window: u32,
-) -> bool {
+) -> AdmitOutcome {
     let modular_u16 = legacy_receive_nonce_reuse
         && magic == 0x96
         && rx_highest
             .get(&nonce_kind)
             .is_none_or(|&high| high <= u32::from(u16::MAX));
     if modular_u16 {
-        let seq16 = sequence32 as u16;
-        match rx_highest.get_mut(&nonce_kind) {
-            Some(high) => {
-                let high16 = *high as u16;
-                let forward = seq16.wrapping_sub(high16);
-                if forward == 0x8000 {
-                    return false;
-                }
-                if forward > 0x8000 {
-                    if u32::from(high16.wrapping_sub(seq16)) >= window {
-                        return false;
-                    }
-                } else if forward > 0 {
-                    *high = u32::from(seq16);
-                }
-            }
-            None => {
-                rx_highest.insert(nonce_kind, u32::from(seq16));
-            }
-        }
-        let high16 = rx_highest[&nonce_kind] as u16;
-        rx.retain(|nonce, _| {
-            let combined = u64::from_le_bytes(*nonce).wrapping_sub(base);
-            let k = (combined >> 32) as u8;
-            let s = combined as u32;
-            k != nonce_kind
-                || (s <= u32::from(u16::MAX) && u32::from(high16.wrapping_sub(s as u16)) < window)
-        });
-        return true;
+        return admit_modular_u16(
+            rx_highest,
+            rx_resync,
+            rx,
+            base,
+            nonce_kind,
+            sequence32 as u16,
+            window,
+        );
     }
 
+    rx_resync.remove(&nonce_kind);
     if rx_highest
         .get(&nonce_kind)
         .is_some_and(|high| sequence32 < *high && *high - sequence32 >= window)
     {
-        return false;
+        return AdmitOutcome::Rejected;
     }
     let high = rx_highest.entry(nonce_kind).or_insert(sequence32);
     *high = (*high).max(sequence32);
@@ -89,5 +116,125 @@ pub(super) fn admit_rx_window(
             high_seen.retain(|&s| s >= minimum);
         }
     }
-    true
+    AdmitOutcome::Admitted {
+        crossed_wrap: false,
+    }
+}
+
+fn prune_modular_rx(
+    rx: &mut BTreeMap<[u8; 8], Vec<[u8; 32]>>,
+    base: u64,
+    nonce_kind: u8,
+    high16: u16,
+    rollback_high: Option<u16>,
+    window: u32,
+) {
+    rx.retain(|nonce, _| {
+        let combined = u64::from_le_bytes(*nonce).wrapping_sub(base);
+        let k = (combined >> 32) as u8;
+        let s = combined as u32;
+        if k != nonce_kind {
+            return true;
+        }
+        if s > u32::from(u16::MAX) {
+            return false;
+        }
+        let s16 = s as u16;
+        u32::from(high16.wrapping_sub(s16)) < window
+            || rollback_high.is_some_and(|prev| u32::from(prev.wrapping_sub(s16)) < window)
+    });
+}
+
+fn admit_modular_u16(
+    rx_highest: &mut BTreeMap<u8, u32>,
+    rx_resync: &mut BTreeMap<u8, ModularResync>,
+    rx: &mut BTreeMap<[u8; 8], Vec<[u8; 32]>>,
+    base: u64,
+    nonce_kind: u8,
+    seq16: u16,
+    window: u32,
+) -> AdmitOutcome {
+    let mut crossed_wrap = false;
+    match rx_highest.get_mut(&nonce_kind) {
+        Some(high) => {
+            let high16 = *high as u16;
+            let forward = seq16.wrapping_sub(high16);
+            let backward = high16.wrapping_sub(seq16);
+            let pending_rb = rx_resync.get(&nonce_kind).and_then(|s| s.rollback);
+            if let Some(rb) = pending_rb {
+                let rb_forward = seq16.wrapping_sub(rb.prev_high);
+                if (1..=MAX_MODULAR_FORWARD_JUMP).contains(&rb_forward) {
+                    crossed_wrap = seq16 < rb.prev_high;
+                    *high = u32::from(seq16);
+                    rx_resync.remove(&nonce_kind);
+                    prune_modular_rx(rx, base, nonce_kind, seq16, None, window);
+                    return AdmitOutcome::Admitted { crossed_wrap };
+                }
+            }
+            if forward == 0 || u32::from(backward) < window {
+                if let Some(state) = rx_resync.get_mut(&nonce_kind) {
+                    state.candidate = None;
+                }
+            } else if forward <= MAX_MODULAR_FORWARD_JUMP {
+                crossed_wrap = seq16 < high16;
+                *high = u32::from(seq16);
+                if let Some(state) = rx_resync.get_mut(&nonce_kind) {
+                    state.candidate = None;
+                    if let Some(rb) = state.rollback.as_mut() {
+                        rb.remaining = rb.remaining.saturating_sub(1);
+                        if rb.remaining == 0 {
+                            state.rollback = None;
+                        }
+                    }
+                    if state.candidate.is_none() && state.rollback.is_none() {
+                        rx_resync.remove(&nonce_kind);
+                    }
+                }
+            } else {
+                // Reject backward-half packets and jumps beyond MAX_MODULAR_RESYNC_JUMP
+                // early without disturbing any in-progress forward resync candidate.
+                // Low-rate QoS/RUDP/control families (0x30/0x50/0x70) never resync
+                // beyond MAX_MODULAR_FORWARD_JUMP (~50 minutes of packet loss).
+                let allow_resync = matches!(nonce_kind & 0xf0, 0x10 | 0x20 | 0x40);
+                if !allow_resync || forward > MAX_MODULAR_RESYNC_JUMP {
+                    return AdmitOutcome::Rejected;
+                }
+                let state = rx_resync.entry(nonce_kind).or_default();
+                let next_run = match state.candidate {
+                    Some(cand)
+                        if (1..=MAX_RESYNC_STEP).contains(&seq16.wrapping_sub(cand.last_seq)) =>
+                    {
+                        cand.run.saturating_add(1)
+                    }
+                    _ => 1,
+                };
+                if next_run < MODULAR_RESYNC_PACKETS {
+                    state.candidate = Some(ResyncCandidate {
+                        last_seq: seq16,
+                        run: next_run,
+                    });
+                    return AdmitOutcome::Rejected;
+                }
+                crossed_wrap = seq16 < high16;
+                *high = u32::from(seq16);
+                state.candidate = None;
+                if state.rollback.is_none() {
+                    state.rollback = Some(PendingRollback {
+                        prev_high: high16,
+                        remaining: window,
+                    });
+                }
+            }
+        }
+        None => {
+            rx_highest.insert(nonce_kind, u32::from(seq16));
+            rx_resync.remove(&nonce_kind);
+        }
+    }
+    let high16 = rx_highest[&nonce_kind] as u16;
+    let rollback_high = rx_resync
+        .get(&nonce_kind)
+        .and_then(|state| state.rollback.map(|rb| rb.prev_high));
+    prune_modular_rx(rx, base, nonce_kind, high16, rollback_high, window);
+    AdmitOutcome::Admitted { crossed_wrap }
 }

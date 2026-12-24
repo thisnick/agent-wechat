@@ -924,3 +924,7 @@ mod tests {
         assert_eq!(od7.payload(), PLAIN);
     }
 }
+
+#[cfg(test)]
+#[path = "legacy_media_wrap_tests.rs"]
+mod wrap_tests;

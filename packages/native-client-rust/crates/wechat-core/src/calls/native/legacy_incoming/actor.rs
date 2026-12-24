@@ -35,14 +35,6 @@ const COMMAND_POLL_SLICE: Duration = Duration::from_millis(50);
 #[cfg(test)]
 const COMMAND_POLL_SLICE: Duration = Duration::from_millis(10);
 
-/// Older-style incoming VoIP calls remain capped at 20 minutes until live
-/// wrap and long-call signaling behavior are verified separately.
-const LEGACY_INCOMING_MAX_CALL_DURATION: Duration = Duration::from_secs(1200);
-
-pub(super) fn effective_legacy_max_duration(configured: Duration) -> Duration {
-    configured.min(LEGACY_INCOMING_MAX_CALL_DURATION)
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Invited,
@@ -665,8 +657,7 @@ impl LegacyActor {
             .joined_commands_ready
             .store(true, Ordering::Release);
         self.joined_at = Some(Instant::now());
-        self.joined_deadline =
-            Some(Instant::now() + effective_legacy_max_duration(self.inner.config.max_duration));
+        self.joined_deadline = Some(Instant::now() + self.inner.config.max_duration);
         self.maybe_start_media()?;
         if self.media.is_none() {
             if self.poll_voip_sync()? {
