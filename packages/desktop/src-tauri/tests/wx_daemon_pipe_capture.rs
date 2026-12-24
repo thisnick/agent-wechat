@@ -492,8 +492,44 @@ fn assert_piped_daemon_closed_pipes_and_started(
         "{label}: background daemon pid {recorded_pid} was no longer alive after pipe EOF"
     );
 
+    // Confirm the background `wx serve` process still writes to its own log
+    // file. Poll briefly because `wx serve` can answer `/v1/status` slightly
+    // before flushing its "Daemon ready" line to `daemon.log`.
+    let expected_ready_entries = if previous_generation.is_some() { 2 } else { 1 };
+    wait_for_daemon_ready_log_entries(label, data, expected_ready_entries, Duration::from_secs(5));
+
     if let Some(stop_note) = guard.stop_now() {
         panic!("{label}: cleanup failed after passing pipe EOF check: {stop_note}");
+    }
+}
+
+fn wait_for_daemon_ready_log_entries(
+    label: &str,
+    data: &Path,
+    expected_entries: usize,
+    timeout: Duration,
+) {
+    let log_path = data.join("daemon").join("daemon.log");
+    let deadline = Instant::now() + timeout;
+    let mut last_log = String::new();
+    let mut last_count = 0usize;
+    loop {
+        if let Ok(text) = std::fs::read_to_string(&log_path) {
+            last_count = text.matches("Daemon ready").count();
+            last_log = text;
+            if last_count >= expected_entries {
+                return;
+            }
+        }
+        if Instant::now() >= deadline {
+            panic!(
+                "{label}: expected at least {expected_entries} 'Daemon ready' entries in {} \
+                 within {}s, found {last_count}; log={last_log:?}",
+                log_path.display(),
+                timeout.as_secs()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -567,6 +603,7 @@ fn wx_daemon_restart_closes_captured_output_pipes() {
             panic!("initial wx daemon start missing ownershipGeneration: {initial_json}")
         })
         .to_owned();
+    wait_for_daemon_ready_log_entries("initial wx daemon start", &data, 1, Duration::from_secs(5));
 
     let result = run_wx_daemon_piped(
         &binary,
