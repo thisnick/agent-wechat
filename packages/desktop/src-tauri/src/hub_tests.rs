@@ -376,11 +376,8 @@ async fn start_reports_stderr_when_child_exits_before_key_write() {
     .unwrap();
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
 
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let local_port = listener.local_addr().unwrap().port();
-    drop(listener);
     let config = Config {
-        local_port,
+        local_port: test_port(),
         ..Config::default()
     };
     let data = directory.path().join("hub");
