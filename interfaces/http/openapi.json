@@ -2321,6 +2321,13 @@
             "$ref": "#/components/schemas/FavoriteSource",
             "description": "Where the favorite was saved from."
           },
+          "starred": {
+            "description": "Whether the favorite has a star. Null when that isn't known: the\nfavorite is still pending, or the official Linux client saved it, which\nleaves the star out. Null doesn't mean it has no star.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/FavoriteStatus",
             "description": "Whether the favorite's details are stored yet."
@@ -2361,6 +2368,7 @@
           "typeCode",
           "title",
           "description",
+          "starred",
           "tags",
           "source",
           "createdAt",
@@ -3280,6 +3288,13 @@
             "$ref": "#/components/schemas/FavoriteSource",
             "description": "Where the favorite was saved from."
           },
+          "starred": {
+            "description": "Whether the favorite has a star. Null when that isn't known: the\nfavorite is still pending, or the official Linux client saved it, which\nleaves the star out. Null doesn't mean it has no star.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/FavoriteStatus",
             "description": "Whether the favorite's details are stored yet."
@@ -3320,6 +3335,7 @@
           "typeCode",
           "title",
           "description",
+          "starred",
           "tags",
           "source",
           "createdAt",
@@ -3472,7 +3488,7 @@
         "type": "object"
       },
       "FavoriteTagsChange": {
-        "description": "The outcome of adding and removing a favorite's tags.",
+        "description": "The outcome of adding and removing a favorite's tags, or of starring it.",
         "properties": {
           "id": {
             "description": "Favorite ID.",
@@ -3487,8 +3503,15 @@
               "null"
             ]
           },
+          "starred": {
+            "description": "Whether the favorite now has a star, when the request set it and WeChat\naccepted it; left out when the request changed tags. The favorite\nitself shows it with the sync that follows.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "tags": {
-            "description": "Each tag added or removed, adds first, in request order.",
+            "description": "Each tag added or removed, adds first, in request order. Empty when the\nrequest set the star.",
             "items": {
               "$ref": "#/components/schemas/FavoriteTagEdit"
             },
@@ -3504,7 +3527,7 @@
       },
       "FavoriteTagsUpdate": {
         "additionalProperties": false,
-        "description": "Tags to add to a favorite and to remove from it, sent to WeChat together.",
+        "description": "A change to a favorite: tags to add and to remove, sent to WeChat together,\nor its star. Give tags or `starred`, not both.",
         "properties": {
           "addTags": {
             "default": [],
@@ -3521,6 +3544,14 @@
               "$ref": "#/components/schemas/FavoriteTagName"
             },
             "type": "array"
+          },
+          "starred": {
+            "default": null,
+            "description": "True to star the favorite, false to take its star away.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -6002,6 +6033,10 @@
             },
             "type": "array"
           },
+          "pinned": {
+            "description": "Whether the author pinned the post to the top of their album, as WeChat\nlast said: with the post for one of this account's own, or with its\nauthor's album or pinned posts for anyone else's.",
+            "type": "boolean"
+          },
           "share": {
             "anyOf": [
               {
@@ -6031,6 +6066,7 @@
           "likes",
           "comments",
           "likedByMe",
+          "pinned",
           "deleted"
         ],
         "type": "object"
@@ -8157,6 +8193,20 @@
         ],
         "type": "object"
       },
+      "MomentUpdate": {
+        "additionalProperties": false,
+        "description": "A change to one of this account's own posts.",
+        "properties": {
+          "pinned": {
+            "description": "True to pin the post to the top of this account's album, false to take\nits pin away.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pinned"
+        ],
+        "type": "object"
+      },
       "MomentVisibility": {
         "description": "Who may see a post: the official composer's four choices.",
         "oneOf": [
@@ -8278,6 +8328,13 @@
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "pinned": {
+            "description": "List only the posts `author` pinned to the top of their album, newest\nfirst. The first page is read from WeChat. Needs `author`.",
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -10593,6 +10650,39 @@
         ],
         "type": "object"
       },
+      "NativeRecallBatch": {
+        "description": "The recalls of one batch request.",
+        "properties": {
+          "items": {
+            "description": "One operation per message, in the order of the request. Poll each one: messages of the same\nbatch can end differently.",
+            "items": {
+              "$ref": "#/components/schemas/NativeOperation"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "NativeRecallBatchRequest": {
+        "additionalProperties": false,
+        "description": "Request to recall several messages this account sent in one chat.",
+        "properties": {
+          "messages": {
+            "description": "The messages to recall, all in the same chat: 1 to 100, each named once. If any of them can't\nbe found or its `serverId` doesn't match, nothing is recalled.",
+            "items": {
+              "$ref": "#/components/schemas/RecallTarget"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "type": "object"
+      },
       "NativeRecallInfo": {
         "description": "Details of a recalled message.",
         "properties": {
@@ -12157,6 +12247,25 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "RecallTarget": {
+        "additionalProperties": false,
+        "description": "One message of a batch recall.",
+        "properties": {
+          "messageId": {
+            "description": "ID of the saved message.",
+            "type": "string"
+          },
+          "serverId": {
+            "description": "The message's `serverId`, copied as a string. The recall is refused if it does not match the\nsaved message.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "messageId",
+          "serverId"
+        ],
         "type": "object"
       },
       "RedPacketClaimRecord": {
@@ -17804,7 +17913,7 @@
             ]
           }
         ],
-        "summary": "Add tags to a favorite and remove tags from it on WeChat, in one request. Names no tag has create tags.",
+        "summary": "Add tags to a favorite and remove tags from it on WeChat, in one request, or star it. Names no tag has create tags.",
         "tags": [
           "favorites"
         ],
@@ -19193,7 +19302,7 @@
             ]
           }
         ],
-        "summary": "Ask WeChat for the latest details of one group. Poll the returned operation.",
+        "summary": "Ask WeChat for the latest details and member list of one group. Poll the returned operation; it also succeeds when only the members could not be read, and its result then has `membersRefreshed: false`.",
         "tags": [
           "groups"
         ],
@@ -20444,6 +20553,82 @@
         ]
       }
     },
+    "/v1/accounts/{a}/messages/recall": {
+      "post": {
+        "operationId": "recallMessages",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeRecallBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeRecallBatch"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Recall up to 100 messages you sent in one chat. Returns one operation per message; poll each.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/NativeRecallBatchRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeRecallBatch"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/messages/{id}": {
       "get": {
         "operationId": "getMessage",
@@ -21581,7 +21766,7 @@
             ]
           }
         ],
-        "summary": "List the feed, or one person's album, newest first; the first page is read from WeChat and stored in the profile.",
+        "summary": "List the feed, one person's album or the posts they pinned to it, newest first; the first page is read from WeChat and stored in the profile.",
         "tags": [
           "moments"
         ],
@@ -21894,6 +22079,78 @@
         "summary": "Read one post from the profile, or from WeChat when it is not stored or refresh is set.",
         "tags": [
           "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/Moment"
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "updateMoment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MomentUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moment"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Pin this account's own post to the top of its album, or take its pin away. Takes no idempotency key: repeating it leaves the same state.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/MomentUpdate"
+          }
         ],
         "x-agent-wechat-sdk-response": [
           {

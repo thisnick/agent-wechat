@@ -376,6 +376,12 @@ title: string | null,
  */
 description: string | null,
 /**
+ * Whether the favorite has a star. Null when that isn't known: the
+ * favorite is still pending, or the official Linux client saved it, which
+ * leaves the star out. Null doesn't mean it has no star.
+ */
+starred: boolean | null,
+/**
  * The favorite's tags, in the order WeChat lists them.
  */
 tags: Array<FavoriteTagRef>,
@@ -590,6 +596,12 @@ title: string | null,
  * none of its own. Null when there is none or the favorite is pending.
  */
 description: string | null,
+/**
+ * Whether the favorite has a star. Null when that isn't known: the
+ * favorite is still pending, or the official Linux client saved it, which
+ * leaves the star out. Null doesn't mean it has no star.
+ */
+starred: boolean | null,
 /**
  * The favorite's tags, in the order WeChat lists them.
  */
@@ -844,7 +856,14 @@ export type FavoriteTagsChange = {
  */
 id: number,
 /**
- * Each tag added or removed, adds first, in request order.
+ * Whether the favorite now has a star, when the request set it and WeChat
+ * accepted it; left out when the request changed tags. The favorite
+ * itself shows it with the sync that follows.
+ */
+starred?: boolean,
+/**
+ * Each tag added or removed, adds first, in request order. Empty when the
+ * request set the star.
  */
 tags: Array<FavoriteTagEdit>,
 /**
@@ -3600,7 +3619,12 @@ limit?: number,
  * Read this page from WeChat again even when its posts are stored. The
  * first page is always read from WeChat.
  */
-refresh?: boolean, };
+refresh?: boolean,
+/**
+ * List only the posts `author` pinned to the top of their album, newest
+ * first. The first page is read from WeChat. Needs `author`.
+ */
+pinned?: boolean, };
 export type MomentQuery = {
 /**
  * Read the post from WeChat again even when it is stored.
@@ -4306,6 +4330,28 @@ export type NativeRecallRequest = {
  * message in the URL.
  */
 serverId: string, };
+export type RecallTarget = {
+/**
+ * ID of the saved message.
+ */
+messageId: string,
+/**
+ * The message's `serverId`, copied as a string. The recall is refused if it does not match the
+ * saved message.
+ */
+serverId: string, };
+export type NativeRecallBatchRequest = {
+/**
+ * The messages to recall, all in the same chat: 1 to 100, each named once. If any of them can't
+ * be found or its `serverId` doesn't match, nothing is recalled.
+ */
+messages: Array<RecallTarget>, };
+export type NativeRecallBatch = {
+/**
+ * One operation per message, in the order of the request. Poll each one: messages of the same
+ * batch can end differently.
+ */
+items: Array<NativeOperation>, };
 export type TransferActionOutcome = "done" | "refused" | "settled" | "unknown";
 export type TransferActionResult = {
 /**
@@ -5667,6 +5713,12 @@ comments: Array<MomentComment>,
  */
 likedByMe: boolean,
 /**
+ * Whether the author pinned the post to the top of their album, as WeChat
+ * last said: with the post for one of this account's own, or with its
+ * author's album or pinned posts for anyone else's.
+ */
+pinned: boolean,
+/**
  * Whether the post is known to be deleted: this account deleted it, or
  * WeChat says it was deleted. Only a read by ID returns such a post;
  * lists leave it out and its media are not served.
@@ -6071,6 +6123,12 @@ text: string,
  * it. Replying to the comment of someone who is not a friend is refused.
  */
 replyTo?: string, };
+export type MomentUpdate = {
+/**
+ * True to pin the post to the top of this account's album, false to take
+ * its pin away.
+ */
+pinned: boolean, };
 export type MomentCommentOperation = {
 /**
  * Operation ID, to look the operation up under `/account-operations`.

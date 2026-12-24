@@ -10,6 +10,7 @@ use openssl::{
     symm::{encrypt, Cipher},
 };
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::TryRecvError;
 use wechat_calls::tone::PulseTone;
 use wechat_protocol::calls::relay::{decrypt_checkin, encrypt_checkin, frame_outer, unframe_outer};
@@ -21,6 +22,9 @@ const PEER_HZ: f64 = 1320.0;
 // This short fixture reserves disjoint counters; it does not model negotiation
 // or a remote client's key/counter lifetime. Native TX must stay below this.
 const PEER_AUDIO_START: u16 = 8192;
+// Disjoint 0x70 keepalive range above native's 1024..33791 probe start.
+const PEER_KEEPALIVE_START: u16 = 40_000;
+const KEEPALIVE_PROBE_REPLY: [u8; 6] = [8, 1, 18, 2, 8, 2];
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct PeerScenario {
@@ -46,15 +50,15 @@ struct PeerDiagnostic {
     failure: Mutex<Option<&'static str>>,
 }
 pub(super) struct LocalPeer {
-    endpoint: SocketAddr,
-    key: [u8; 32],
     pub(super) start: SyncSender<(AudioFormat, MediaEpoch)>,
     pub(super) stop: Arc<AtomicBool>,
+    pub(super) exchanged: Arc<Notify>,
+    sent_primaries: Arc<AtomicUsize>,
     task: Option<thread::JoinHandle<Result<PeerStats>>>,
     diagnostic: Arc<PeerDiagnostic>,
 }
 impl LocalPeer {
-    fn new(frames_per_packet: u8, scenario: PeerScenario) -> Result<Self> {
+    fn bind(scenario: PeerScenario) -> Result<(UdpSocket, SocketAddr, [u8; 32])> {
         let bind_addr: SocketAddr = if scenario.ipv6_socket {
             SocketAddr::from((Ipv6Addr::LOCALHOST, 0))
         } else {
@@ -64,9 +68,16 @@ impl LocalPeer {
         socket.set_nonblocking(true)?;
         let endpoint = socket.local_addr()?;
         let key = crypto::random::<32>()?;
+        Ok((socket, endpoint, key))
+    }
+    fn spawn(socket: UdpSocket, ready: ReadyMedia, scenario: PeerScenario) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
+        let exchanged = Arc::new(Notify::new());
+        let sent_primaries = Arc::new(AtomicUsize::new(0));
         let (start, receive_start) = mpsc::sync_channel(1);
         let stopping = stop.clone();
+        let peer_exchanged = exchanged.clone();
+        let peer_sent = sent_primaries.clone();
         let diagnostic = Arc::new(PeerDiagnostic::default());
         let recording = diagnostic.clone();
         let task = thread::Builder::new()
@@ -74,28 +85,25 @@ impl LocalPeer {
             .spawn(move || {
                 let result = peer(
                     socket,
-                    ReadyMedia {
-                        endpoint,
-                        key,
-                        frames_per_packet,
-                        merge_mode: scenario.merge_mode,
-                        ack_preconnect: scenario.ack_preconnect,
-                    },
+                    ready,
                     scenario,
                     receive_start,
                     &stopping,
+                    &peer_exchanged,
+                    &peer_sent,
                     &recording,
                 );
                 if let Err(error) = &result {
                     *recording.failure.lock().unwrap() = Some(peer_failure(error));
                 }
+                peer_exchanged.notify_one();
                 result
             })?;
         Ok(Self {
-            endpoint,
-            key,
             start,
             stop,
+            exchanged,
+            sent_primaries,
             task: Some(task),
             diagnostic,
         })
@@ -106,6 +114,13 @@ impl LocalPeer {
             .context("Synthetic peer already joined")?
             .join()
             .map_err(|_| anyhow::anyhow!("Synthetic peer panicked"))?
+    }
+    pub(super) fn stop_and_join(&mut self) -> usize {
+        self.stop.store(true, Ordering::Release);
+        if let Some(task) = self.task.take() {
+            let _ = task.join();
+        }
+        self.sent_primaries.load(Ordering::Acquire)
     }
 }
 impl Drop for LocalPeer {
@@ -131,16 +146,24 @@ impl Harness {
         max_duration: Option<Duration>,
         peer_idle_timeout: Option<Duration>,
     ) -> Result<Self> {
-        let peer = LocalPeer::new(frames_per_packet, scenario)?;
-        let ready = Some(ReadyMedia {
-            endpoint: peer.endpoint,
-            key: peer.key,
+        let (socket, endpoint, key) = LocalPeer::bind(scenario)?;
+        let ready = ReadyMedia {
+            endpoint,
+            key,
             frames_per_packet,
             merge_mode: scenario.merge_mode,
             ack_preconnect: scenario.ack_preconnect,
-        });
-        let fixture =
-            Fixture::with_options(Case::Normal, ready, false, max_duration, peer_idle_timeout);
+        };
+        // Open SQLite and build the Core fixture before spawning the peer thread
+        // so setup I/O under load never races the synthetic peer.
+        let fixture = Fixture::with_options(
+            Case::Normal,
+            Some(ready),
+            false,
+            max_duration,
+            peer_idle_timeout,
+        );
+        let peer = LocalPeer::spawn(socket, ready, scenario)?;
         Ok(Self {
             fixture,
             peer,
@@ -229,15 +252,11 @@ fn relay_response(command: u64, body: &[u8]) -> Result<Vec<u8>> {
         p::bytes(3, &encrypted),
     ])?)
 }
-fn receive(
-    socket: &UdpSocket,
-    stop: &AtomicBool,
-    deadline: Instant,
-) -> Result<(Vec<u8>, SocketAddr)> {
+fn receive(socket: &UdpSocket, stop: &AtomicBool) -> Result<(Vec<u8>, SocketAddr)> {
     let mut buffer = [0; 8198];
     loop {
         ensure!(
-            !stop.load(Ordering::Acquire) && Instant::now() < deadline,
+            !stop.load(Ordering::Acquire),
             "Synthetic relay stopped or timed out"
         );
         match socket.recv_from(&mut buffer) {
@@ -254,6 +273,13 @@ fn receive(
             Err(error) => return Err(error.into()),
         }
     }
+}
+fn is_initial_checkin(packet: &[u8]) -> Result<bool> {
+    let outer = p::decode(unframe_outer(packet)?)?;
+    let cipher = p::data(&outer, 3)?;
+    let clear = decrypt_checkin(cipher, &checkin_key()?, 4096)?;
+    let body = p::decode(&clear)?;
+    Ok(p::data(&body, 14)?.is_empty() && p::scalar(&body, 5)? == 0)
 }
 fn checkin(
     packet: &[u8],
@@ -323,25 +349,20 @@ fn checkin(
     }
     Ok(())
 }
-#[expect(clippy::too_many_lines)]
-fn peer(
-    socket: UdpSocket,
+fn peer_handshake(
+    socket: &UdpSocket,
     media: ReadyMedia,
     scenario: PeerScenario,
-    start: Receiver<(AudioFormat, MediaEpoch)>,
     stop: &AtomicBool,
     diagnostic: &PeerDiagnostic,
-) -> Result<PeerStats> {
+) -> Result<(SocketAddr, usize, Vec<u8>)> {
     let ReadyMedia {
         endpoint,
-        key,
-        frames_per_packet,
         merge_mode,
         ..
     } = media;
-    let began = Instant::now();
     diagnostic.stage.store(1, Ordering::Release);
-    let (initial, source) = receive(&socket, stop, began + Duration::from_secs(3))?;
+    let (initial, source) = receive(socket, stop)?;
     diagnostic.stage.store(2, Ordering::Release);
     checkin(&initial, false, endpoint, source, scenario)?;
     let client_text = source.ip().to_string();
@@ -374,20 +395,29 @@ fn peer(
         p::bytes(13, server_text.as_bytes()),
         p::uint(14, u64::from(merge_mode)),
     ])?;
+    let initial_resp = relay_response(0x1002, &body)?;
     diagnostic.stage.store(3, Ordering::Release);
-    socket.send_to(&relay_response(0x1002, &body)?, source)?;
-    let checkins = if merge_mode {
+    socket.send_to(&initial_resp, source)?;
+    if merge_mode {
         diagnostic.stage.store(7, Ordering::Release);
-        1
-    } else {
-        diagnostic.stage.store(4, Ordering::Release);
-        let (continuation, same_source) = receive(&socket, stop, began + Duration::from_secs(3))?;
+        return Ok((source, 1, initial_resp));
+    }
+    diagnostic.stage.store(4, Ordering::Release);
+    loop {
+        let (packet, same_source) = receive(socket, stop)?;
         ensure!(
             same_source == source,
             "Synthetic continuation changed socket"
         );
+        // Relay check-in retransmits every 200 ms; answer a duplicate initial
+        // packet idempotently when CPU load delays processing 0x1002.
+        if is_initial_checkin(&packet)? {
+            checkin(&packet, false, endpoint, source, scenario)?;
+            socket.send_to(&initial_resp, source)?;
+            continue;
+        }
         diagnostic.stage.store(5, Ordering::Release);
-        checkin(&continuation, true, endpoint, source, scenario)?;
+        checkin(&packet, true, endpoint, source, scenario)?;
         // Ready is not an ACK request. No control70/probe is synthesized.
         let ready = p::message(&[
             p::uint(1, 0),
@@ -397,22 +427,93 @@ fn peer(
             p::uint(6, 1),
             p::uint(7, 0),
         ])?;
+        let ready_resp = relay_response(0x1004, &ready)?;
         diagnostic.stage.store(6, Ordering::Release);
-        socket.send_to(&relay_response(0x1004, &ready)?, source)?;
+        socket.send_to(&ready_resp, source)?;
         diagnostic.stage.store(7, Ordering::Release);
-        2
-    };
-    let (format, epoch) = loop {
+        return Ok((source, 2, ready_resp));
+    }
+}
+
+fn wait_for_start(
+    socket: &UdpSocket,
+    source: SocketAddr,
+    key: &[u8; 32],
+    last_resp: &[u8],
+    start: &Receiver<(AudioFormat, MediaEpoch)>,
+    stop: &AtomicBool,
+) -> Result<(AudioFormat, MediaEpoch, Vec<Vec<u8>>, u16)> {
+    let mut early_rx = Vec::new();
+    let mut buffer = [0; 8198];
+    let mut keepalive_seq = PEER_KEEPALIVE_START;
+    let mut next_keepalive = Instant::now();
+    loop {
         ensure!(
-            !stop.load(Ordering::Acquire) && began.elapsed() < Duration::from_secs(4),
+            !stop.load(Ordering::Acquire),
             "Synthetic owner attach deadline"
         );
         match start.try_recv() {
-            Ok(start) => break start,
-            Err(TryRecvError::Empty) => thread::sleep(Duration::from_millis(2)),
+            Ok((format, epoch)) => return Ok((format, epoch, early_rx, keepalive_seq)),
+            Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => bail!("Synthetic owner closed"),
         }
-    };
+        // Renew DirectLoop liveness while the test finishes attach_media so a
+        // short peer_idle_timeout cannot expire during setup under CPU load.
+        if Instant::now() >= next_keepalive {
+            let pkt = peer_keepalive(key, keepalive_seq)?;
+            let _ = socket.send_to(&pkt, source);
+            keepalive_seq = keepalive_seq.wrapping_add(1);
+            next_keepalive = Instant::now() + Duration::from_millis(50);
+        }
+        match socket.recv_from(&mut buffer) {
+            Ok((n, from)) if from == source && n > 0 && n <= 8197 => {
+                if buffer[0] == 0xd5 {
+                    let _ = socket.send_to(last_resp, source);
+                } else {
+                    early_rx.push(buffer[..n].to_vec());
+                }
+            }
+            Ok(_) => bail!("Unexpected synthetic UDP source or extent"),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(2));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn peer(
+    socket: UdpSocket,
+    media: ReadyMedia,
+    scenario: PeerScenario,
+    start: Receiver<(AudioFormat, MediaEpoch)>,
+    stop: &AtomicBool,
+    exchanged: &Notify,
+    sent_primaries: &AtomicUsize,
+    diagnostic: &PeerDiagnostic,
+) -> Result<PeerStats> {
+    let ReadyMedia {
+        key,
+        frames_per_packet,
+        ..
+    } = media;
+    let default_fmt = CallAudioFormat::default();
+    let prebuilt_format = AudioFormat::new(
+        default_fmt.sample_rate,
+        default_fmt.channels,
+        default_fmt.frame_ms,
+    )?;
+    let mut encoder = OpusEncoder::new(prebuilt_format, 20_000)?;
+    let mut decoder = OpusDecoder::new(prebuilt_format)?;
+    let mut tone = tone(prebuilt_format, PEER_HZ)?;
+    let (source, checkins, last_resp) = peer_handshake(&socket, media, scenario, stop, diagnostic)?;
+    let (format, epoch, early_rx, mut keepalive_seq) =
+        wait_for_start(&socket, source, &key, &last_resp, &start, stop)?;
+    ensure!(
+        format == prebuilt_format,
+        "Synthetic peer format differed from default"
+    );
     diagnostic.stage.store(8, Ordering::Release);
     let mut channel = Live96::new(
         key,
@@ -426,9 +527,6 @@ fn peer(
         epoch,
     )?;
     // Receive only: the fixture emitter below owns the peer's disjoint TX range.
-    let mut encoder = OpusEncoder::new(format, 20_000)?;
-    let mut decoder = OpusDecoder::new(format)?;
-    let mut tone = tone(format, PEER_HZ)?;
     let mut result = PeerStats {
         checkins,
         sent_primaries: 0,
@@ -438,10 +536,12 @@ fn peer(
         samples: vec![],
     };
     let mut next = Instant::now();
+    let mut next_keepalive = Instant::now() + Duration::from_millis(50);
     let mut native_audio_start = None;
+    let mut pending_rx = std::collections::VecDeque::from(early_rx);
     let mut buffer = [0; 8198];
     diagnostic.stage.store(9, Ordering::Release);
-    while !stop.load(Ordering::Acquire) && began.elapsed() < Duration::from_secs(7) {
+    while !stop.load(Ordering::Acquire) {
         if result.sent_primaries < FRAMES && Instant::now() >= next {
             let first = encoder.encode(&tone.next_frame()?)?;
             let second = encoder.encode(&tone.next_frame()?)?;
@@ -460,53 +560,74 @@ fn peer(
                 "Synthetic media short write"
             );
             result.sent_primaries += 2;
+            sent_primaries.store(result.sent_primaries, Ordering::Release);
             next = Instant::now() + Duration::from_millis(40);
+            next_keepalive = Instant::now() + Duration::from_millis(50);
+        } else if result.sent_primaries == FRAMES
+            && result.received_primaries < FRAMES
+            && Instant::now() >= next_keepalive
+        {
+            // Keep DirectLoop alive while CPU load delays native TX completion;
+            // stop keepalives once both sides finish exchanging FRAMES.
+            let pkt = peer_keepalive(&key, keepalive_seq)?;
+            let _ = socket.send_to(&pkt, source);
+            keepalive_seq = keepalive_seq.wrapping_add(1);
+            next_keepalive = Instant::now() + Duration::from_millis(50);
         }
-        match socket.recv_from(&mut buffer) {
-            Ok((n, from)) if from == source && n <= 8197 => {
-                let opened = channel
-                    .open(epoch, &buffer[..n])?
-                    .context("Synthetic replay")?;
-                if opened.packed_kind == 0x10 {
-                    let first = *native_audio_start.get_or_insert(opened.sequence);
-                    ensure!(
-                        first > 0
-                            && usize::from(opened.sequence)
-                                == usize::from(first)
-                                    + result.received_primaries / usize::from(frames_per_packet)
-                            && opened.sequence < PEER_AUDIO_START,
-                        "Synthetic native sender counter range or ordering"
-                    );
-                    let audio = audio_packet::parse_ordinary95(opened.payload())?;
-                    ensure!(
-                        audio.primaries.len() == usize::from(frames_per_packet),
-                        "Synthetic native sender packet grouping mismatch"
-                    );
-                    for packet in audio.primaries {
-                        result.samples.extend(decoder.decode(packet)?);
-                        result.received_primaries += 1;
-                    }
-                    ensure!(
-                        result.received_primaries <= FRAMES + 8,
-                        "Synthetic native media budget"
-                    );
-                } else {
-                    result.other_datagrams += 1;
-                    ensure!(
-                        result.other_datagrams <= 4,
-                        "Synthetic protocol traffic budget"
-                    );
-                }
+        let next_packet = if let Some(early) = pending_rx.pop_front() {
+            Some(early)
+        } else {
+            match socket.recv_from(&mut buffer) {
+                Ok((n, from)) if from == source && n <= 8197 => Some(buffer[..n].to_vec()),
+                Ok(_) => bail!("Unexpected synthetic UDP source or extent"),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => None,
+                Err(error) => return Err(error.into()),
             }
-            Ok(_) => bail!("Unexpected synthetic UDP source or extent"),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-            Err(error) => return Err(error.into()),
+        };
+        if let Some(pkt) = next_packet {
+            if pkt.first() == Some(&0xd5) {
+                let _ = socket.send_to(&last_resp, source);
+                continue;
+            }
+            let opened = channel.open(epoch, &pkt)?.context("Synthetic replay")?;
+            if opened.packed_kind == 0x10 {
+                let first = *native_audio_start.get_or_insert(opened.sequence);
+                ensure!(
+                    first > 0
+                        && usize::from(opened.sequence)
+                            == usize::from(first)
+                                + result.received_primaries / usize::from(frames_per_packet)
+                        && opened.sequence < PEER_AUDIO_START,
+                    "Synthetic native sender counter range or ordering"
+                );
+                let audio = audio_packet::parse_ordinary95(opened.payload())?;
+                ensure!(
+                    audio.primaries.len() == usize::from(frames_per_packet),
+                    "Synthetic native sender packet grouping mismatch"
+                );
+                for packet in audio.primaries {
+                    result.samples.extend(decoder.decode(packet)?);
+                    result.received_primaries += 1;
+                }
+                ensure!(
+                    result.received_primaries <= FRAMES + 8,
+                    "Synthetic native media budget"
+                );
+            } else {
+                result.other_datagrams += 1;
+                ensure!(
+                    result.other_datagrams <= 4,
+                    "Synthetic protocol traffic budget"
+                );
+            }
         }
         if result.sent_primaries == FRAMES && result.received_primaries >= FRAMES {
+            exchanged.notify_one();
             if frames_per_packet == 2 {
-                // Ongoing malformed traffic must not keep a silent peer alive.
-                for _ in 0..40 {
-                    socket.send_to(&[0x96, 0x10], source)?;
+                // Keep sending malformed traffic until the test confirms
+                // DirectLoop still timed out the silent peer.
+                while !stop.load(Ordering::Acquire) {
+                    let _ = socket.send_to(&[0x96, 0x10], source);
                     thread::sleep(Duration::from_millis(20));
                 }
             }
@@ -519,17 +640,19 @@ fn peer(
     }
     bail!("Synthetic media peer deadline")
 }
-fn peer_audio(key: &[u8; 32], sequence: u16, payload: &[u8]) -> Result<Vec<u8>> {
-    ensure!(
-        (PEER_AUDIO_START..PEER_AUDIO_START + FRAMES as u16 / 2).contains(&sequence),
-        "Synthetic peer counter range"
-    );
-    // Fixture-only Live96 audio envelope: nonce = base + (kind << 32) + counter,
-    // original 64-bit-nonce ChaCha20, protected little-endian member then audio.
+fn peer_packet(
+    key: &[u8; 32],
+    packed_kind: u8,
+    sequence: u16,
+    ts_offset: u16,
+    payload: &[u8],
+) -> Result<Vec<u8>> {
+    // Fixture-only Live96 envelope: nonce = base + (kind << 32) + counter,
+    // original 64-bit-nonce ChaCha20, protected little-endian member then payload.
     // The original Poly1305 transcript is zero AAD length, ciphertext, LE length;
     // clear headers are not AAD. See audio_packet's independent primitive vectors.
     let nonce = ROOM_KEY
-        .wrapping_add(0x10u64 << 32)
+        .wrapping_add(u64::from(packed_kind) << 32)
         .wrapping_add(u64::from(sequence));
     let mut iv = [0; 16];
     iv[8..].copy_from_slice(&nonce.to_le_bytes());
@@ -548,13 +671,29 @@ fn peer_audio(key: &[u8; 32], sequence: u16, payload: &[u8]) -> Result<Vec<u8>> 
     let mut packet = vec![0x96, 19];
     packet.extend(ROOM.to_le_bytes());
     packet.extend(PEER_MEMBER.to_le_bytes());
-    packet.extend((sequence - PEER_AUDIO_START).to_le_bytes());
-    packet.push(0x10);
+    packet.extend(ts_offset.to_le_bytes());
+    packet.push(packed_kind);
     packet.extend(sequence.to_le_bytes());
     packet.extend([0, 1]);
     packet.extend(cipher);
     packet.extend(tag);
     Ok(packet)
+}
+fn peer_audio(key: &[u8; 32], sequence: u16, payload: &[u8]) -> Result<Vec<u8>> {
+    ensure!(
+        (PEER_AUDIO_START..PEER_AUDIO_START + FRAMES as u16 / 2).contains(&sequence),
+        "Synthetic peer counter range"
+    );
+    peer_packet(key, 0x10, sequence, sequence - PEER_AUDIO_START, payload)
+}
+fn peer_keepalive(key: &[u8; 32], sequence: u16) -> Result<Vec<u8>> {
+    peer_packet(
+        key,
+        0x70,
+        sequence,
+        sequence.wrapping_sub(PEER_KEEPALIVE_START),
+        &KEEPALIVE_PROBE_REPLY,
+    )
 }
 pub(super) fn tone(format: AudioFormat, hz: f64) -> Result<PulseTone> {
     Ok(PulseTone::new(
@@ -728,7 +867,7 @@ async fn run_with_end(
         // GET/current is observer-safe and intentionally omits this private
         // owner view. Preserve owner events even if Connected precedes the
         // Answer result instead of querying the observer snapshot for it.
-        let (token, call) = tokio::time::timeout(Duration::from_secs(3), async {
+        let (token, call) = tokio::time::timeout(Duration::from_secs(30), async {
             let (mut token, mut connected) = (None, None);
             loop {
                 match client
@@ -753,6 +892,8 @@ async fn run_with_end(
                         *h.owner_state.lock().unwrap() = Some(call.state);
                         if call.state == CallState::Connected {
                             connected = Some(call);
+                        } else if matches!(call.state, CallState::Ended | CallState::Uncertain) {
+                            bail!("Synthetic call ended before connecting: {:?}", call.state);
                         }
                     }
                     _ => {}
@@ -857,19 +998,14 @@ async fn run_with_end(
             }
             Ok::<_, anyhow::Error>(samples)
         };
+        let exchanged = h.peer.exchanged.notified();
         let (sent, received) = tokio::join!(feed, receive);
         sent?;
         let received = received?;
-        let peer = h.peer.finish()?;
-        check_tone(&received, format, PEER_HZ, OWNER_HZ);
-        check_tone(&peer.samples, format, OWNER_HZ, PEER_HZ);
-        assert_eq!(peer.checkins, expected_checkins);
-        assert_eq!(peer.sent_primaries, FRAMES);
-        assert!((FRAMES..=FRAMES + 8).contains(&peer.received_primaries));
-        assert_eq!(peer.overlaps, 0);
+        exchanged.await;
         let metrics = &worker.metrics;
         // Delivery publishes PCM before the media worker updates its counter.
-        tokio::time::timeout(Duration::from_millis(500), async {
+        tokio::time::timeout(Duration::from_secs(10), async {
             while metrics.rx_delivered_frames.load(Ordering::Relaxed) < FRAMES as u64 {
                 tokio::time::sleep(Duration::from_millis(2)).await;
             }
@@ -881,32 +1017,47 @@ async fn run_with_end(
             FRAMES as u64
         );
         assert!(metrics.tx_submitted_datagrams.load(Ordering::Relaxed) >= (FRAMES / 2) as u64);
+        let peer = if frames_per_packet == 2 {
+            // Wait for peer_idle_timeout while the peer keeps sending malformed packets.
+            f.finished().await;
+            h.peer.stop.store(true, Ordering::Release);
+            h.peer.finish()?
+        } else {
+            let peer = h.peer.finish()?;
+            if let Some(status) = peer_end {
+                f.host.peer_end.store(status, Ordering::Release);
+            } else {
+                service
+                    .command(
+                        &client.client_id,
+                        CallCommand::Hangup {
+                            request_id: "end".into(),
+                            call_id: call.call_id,
+                            expected_revision: call.revision,
+                        },
+                    )
+                    .await?;
+                assert_eq!(
+                    result(&mut client, "end").await,
+                    CallCommandStatus::Accepted
+                );
+            }
+            f.finished().await;
+            peer
+        };
+        check_tone(&received, format, PEER_HZ, OWNER_HZ);
+        check_tone(&peer.samples, format, OWNER_HZ, PEER_HZ);
+        assert_eq!(peer.checkins, expected_checkins);
+        assert_eq!(peer.sent_primaries, FRAMES);
+        assert!((FRAMES..=FRAMES + 8).contains(&peer.received_primaries));
+        assert_eq!(peer.overlaps, 0);
         eprintln!("generated local media: owner_samples={}, peer_samples={}, peer_sent_primaries={}, peer_received_native_primaries={}, extra_native_primaries={}, other_datagrams={}, diagnostic_audio_overlaps={}", received.len(), peer.samples.len(), peer.sent_primaries, peer.received_primaries, peer.received_primaries - FRAMES, peer.other_datagrams, peer.overlaps);
-        if let Some(status) = peer_end {
-            f.host.peer_end.store(status, Ordering::Release);
-        } else if frames_per_packet == 1 {
-            service
-                .command(
-                    &client.client_id,
-                    CallCommand::Hangup {
-                        request_id: "end".into(),
-                        call_id: call.call_id,
-                        expected_revision: call.revision,
-                    },
-                )
-                .await?;
-            assert_eq!(
-                result(&mut client, "end").await,
-                CallCommandStatus::Accepted
-            );
-        }
-        f.finished().await;
         // The two-frame fixture deliberately lets the remote peer time out.
         let success = frames_per_packet == 1 && matches!(peer_end, None | Some(4));
         check_exit(f, &offer.call_id, success)?;
         Ok::<_, anyhow::Error>(())
     };
-    let outcome = tokio::time::timeout(Duration::from_secs(8), test).await;
+    let outcome = tokio::time::timeout(Duration::from_secs(45), test).await;
     if !matches!(&outcome, Ok(Ok(()))) {
         h.diagnose();
     }

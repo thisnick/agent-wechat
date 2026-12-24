@@ -390,7 +390,8 @@ export async function connect(
           },
           write(receipt) {
             try {
-              storage(message.accountId).setItem(storageKey, JSON.stringify(receipt));
+              if (receipt) storage(message.accountId).setItem(storageKey, JSON.stringify(receipt));
+              else storage(message.accountId).removeItem(storageKey);
             } catch {
               /* Memory keeps the admission key when storage is disabled. */
             }

@@ -76,6 +76,22 @@ pub(crate) fn inspect_named_table(c: &Connection, name: &str) -> Result<Option<T
         .transpose()
 }
 
+/// The columns of `table`, from the schema SQLite has already read.
+pub(crate) fn table_columns(c: &Connection, table: &str) -> Result<Vec<ColumnSchema>> {
+    let mut statement = c.prepare(&format!("PRAGMA table_xinfo({})", quote_identifier(table)))?;
+    let columns = statement.query_map([], |r| {
+        Ok(ColumnSchema {
+            name: r.get(1)?,
+            declared_type: r.get(2)?,
+            not_null: r.get::<_, i64>(3)? != 0,
+            default_sql: r.get(4)?,
+            primary_key_position: r.get(5)?,
+            hidden: r.get(6)?,
+        })
+    })?;
+    Ok(columns.collect::<std::result::Result<_, _>>()?)
+}
+
 fn inspect_table(c: &Connection, name: String, definition: Option<String>) -> Result<TableSchema> {
     // Custom WCDB tokenizers/modules are not part of this reader. Retain
     // their SQL in the fingerprint without asking SQLite to instantiate it.
@@ -93,19 +109,7 @@ fn inspect_table(c: &Connection, name: String, definition: Option<String>) -> Re
         });
     }
     let q = quote_identifier(&name);
-    let mut s = c.prepare(&format!("PRAGMA table_xinfo({q})"))?;
-    let columns = s
-        .query_map([], |r| {
-            Ok(ColumnSchema {
-                name: r.get(1)?,
-                declared_type: r.get(2)?,
-                not_null: r.get::<_, i64>(3)? != 0,
-                default_sql: r.get(4)?,
-                primary_key_position: r.get(5)?,
-                hidden: r.get(6)?,
-            })
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let columns = table_columns(c, &name)?;
     let mut s = c.prepare(&format!("PRAGMA index_list({q})"))?;
     let raw = s
         .query_map([], |r| {

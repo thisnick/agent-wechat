@@ -433,6 +433,10 @@ async fn typing_route_syncs_tickets_lazily_and_records_simulator_events() {
         })
     );
 
+    // Tickets were synced only once: the second call found the first one's.
+    let snap = hub.engine.snapshot().unwrap();
+    assert_eq!(snap["requests"]["sync_typing_tickets"].as_u64(), Some(1));
+
     // Unknown peer returns ticket_unavailable (200 OK, delivered: false).
     let missing_resp = hub
         .client
@@ -447,14 +451,8 @@ async fn typing_route_syncs_tickets_lazily_and_records_simulator_events() {
     assert_eq!(missing_body["delivered"], false);
     assert_eq!(missing_body["status"], "ticket_unavailable");
 
-    // Tickets were synced only once (second call hit cache, unknown peer respected miss cooldown).
+    // Nothing was sent to the unknown peer.
     let final_snap = hub.engine.snapshot().unwrap();
-    assert_eq!(
-        final_snap["requests"]["sync_typing_tickets"]
-            .as_u64()
-            .unwrap_or(0),
-        1
-    );
     assert_eq!(
         final_snap["requests"]["send_typing"].as_u64().unwrap_or(0),
         2

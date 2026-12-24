@@ -31,6 +31,7 @@ mod mini_programs;
 mod moments;
 mod own_profile;
 mod read_state;
+mod recalls;
 mod red_packets;
 mod routing;
 #[cfg(test)]
@@ -958,6 +959,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(stickers::routes())
         .merge(favorites::routes())
         .merge(actions::routes())
+        .merge(recalls::routes())
         .merge(transfers::routes())
         .merge(red_packets::routes())
         .merge(forwards::routes())
