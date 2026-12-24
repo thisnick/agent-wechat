@@ -120,10 +120,24 @@ fn a_language_wechat_does_not_know_is_refused() {
 
 #[test]
 fn close_variants_of_a_language_are_the_same_answer() {
-    for (one, other) in [("zh_TW", "zh_HK"), ("pt_BR", "pt"), ("en", "en")] {
+    for (one, other) in [
+        ("zh_TW", "zh_HK"),
+        ("zh_Hant", "zh_HK"),
+        ("zh_CN", "zh_Hans"),
+        ("zh_CN", "zh_SG"),
+        ("pt_BR", "pt"),
+        ("en", "en"),
+    ] {
         assert!(written_alike(one, other) && written_alike(other, one));
     }
-    for (one, other) in [("zh_CN", "zh_TW"), ("en", "zh_CN"), ("en", "es")] {
+    for (one, other) in [
+        ("zh_CN", "zh_TW"),
+        ("zh_Hans", "zh_TW"),
+        ("zh", "zh_TW"),
+        ("zh", "zh_CN"),
+        ("en", "zh_CN"),
+        ("en", "es"),
+    ] {
         assert!(!written_alike(one, other), "{one} {other}");
     }
 }

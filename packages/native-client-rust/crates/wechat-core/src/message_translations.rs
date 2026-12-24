@@ -103,11 +103,17 @@ fn wanted_language(name: &str) -> Result<String> {
     Ok(name)
 }
 
-/// Whether two names stand for the same written language: `zh_TW` and `zh_HK`
-/// do, and `zh_CN` with its simplified characters is another one.
+/// Whether two names stand for the same written language. Chinese is only alike
+/// in the same characters: `zh_TW` and `zh_HK` are, `zh_CN` is not.
 fn written_alike(one: &str, other: &str) -> bool {
-    let base = |name: &str| name.split('_').next().map(str::to_owned);
-    base(one) == base(other) && (one == "zh_CN") == (other == "zh_CN")
+    let written = |name: &str| match name {
+        "zh_CN" | "zh_SG" | "zh_Hans" => "zh_Hans".to_owned(),
+        "zh_TW" | "zh_HK" | "zh_MO" | "zh_Hant" => "zh_Hant".to_owned(),
+        // `zh` alone doesn't say which.
+        name if name.starts_with("zh") => name.to_owned(),
+        name => name.split('_').next().unwrap_or(name).to_owned(),
+    };
+    written(one) == written(other)
 }
 
 /// The text of a saved message that WeChat can translate: a text message, the
@@ -283,7 +289,8 @@ impl Core {
         if self.stopping.load(Ordering::Acquire) {
             bail!(codes::SERVICE_STOPPING);
         }
-        crate::source_message_id(message_id)?;
+        // One spelling of the ID, for the lock.
+        let message_id = &crate::message_id(&crate::source_message_id(message_id)?)?;
         let target = wanted_language(&request.to)?;
         let translation = |text| MessageTranslation {
             provider: MessageResultProvider::Wechat,
@@ -373,7 +380,8 @@ impl Core {
         account: &str,
         message_id: &str,
     ) -> Result<MessageTranslationRemoval> {
-        crate::source_message_id(message_id)?;
+        // One spelling of the ID, for the lock.
+        let message_id = &crate::message_id(&crate::source_message_id(message_id)?)?;
         let _gate = self.lock_message_result(account, message_id).await?;
         let guard = self.lock_account(account).await?;
         let (core, owned, id) = (self.clone(), account.to_owned(), message_id.to_owned());
