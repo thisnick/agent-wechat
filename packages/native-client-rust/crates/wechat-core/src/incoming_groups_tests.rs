@@ -1124,20 +1124,35 @@ const SESSION_ENDED: [u8; 13] = [
     0x0a, 0x0b, 0x08, 0xf3, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01,
 ];
 
-/// Says once that the session ended, in the reply to one kind of request.
+#[derive(Clone, Copy, PartialEq)]
+enum Read {
+    Contact,
+    Roster,
+    Detail,
+}
+
+/// Says once that the session ended, in the reply to one kind of request. Until
+/// the session is renewed, later requests fail without a reply.
 struct EndsSession {
-    in_contact: AtomicBool,
-    in_roster: AtomicBool,
+    ends_in: Mutex<Option<Read>>,
+    ended: AtomicBool,
     renewals: std::sync::atomic::AtomicUsize,
 }
 
 impl EndsSession {
-    fn answer(ended: &AtomicBool, reply: Vec<u8>) -> Vec<u8> {
-        if ended.swap(false, Ordering::SeqCst) {
-            SESSION_ENDED.to_vec()
-        } else {
-            reply
+    fn answer(&self, read: Read, reply: Vec<u8>) -> Result<Vec<u8>> {
+        ensure!(!self.ended.load(Ordering::SeqCst), "no reply");
+        if self
+            .ends_in
+            .lock()
+            .unwrap()
+            .take_if(|r| *r == read)
+            .is_some()
+        {
+            self.ended.store(true, Ordering::SeqCst);
+            return Ok(SESSION_ENDED.to_vec());
         }
+        Ok(reply)
     }
 }
 
@@ -1146,11 +1161,10 @@ impl crate::upstream::Upstream for EndsSession {
         crate::upstream::UpstreamKind::Native
     }
     fn lookup_contacts_raw(&self, _: &mut AccountState, ids: &[String]) -> Result<Vec<u8>> {
-        let reply = room_contact_reply(&ids[0], "Fresh name");
-        Ok(Self::answer(&self.in_contact, reply))
+        self.answer(Read::Contact, room_contact_reply(&ids[0], "Fresh name"))
     }
     fn lookup_room_raw(&self, _: &mut AccountState, _: &str, _: u32) -> Result<Vec<u8>> {
-        Ok(Self::answer(&self.in_roster, room_roster_reply()))
+        self.answer(Read::Roster, room_roster_reply())
     }
     fn lookup_room_receipt(
         &self,
@@ -1163,23 +1177,21 @@ impl crate::upstream::Upstream for EndsSession {
         Ok(wechat_protocol::MetadataReply { value, raw })
     }
     fn group_detail_raw(&self, _: &mut AccountState, _: &str) -> Result<Vec<u8>> {
-        Ok(room_detail_reply("Fresh notice"))
+        self.answer(Read::Detail, room_detail_reply("Fresh notice"))
     }
     fn renew_session(&self, state: &AccountState, _: &str) -> Result<AccountState> {
         self.renewals.fetch_add(1, Ordering::SeqCst);
+        self.ended.store(false, Ordering::SeqCst);
         Ok(state.clone())
     }
 }
 
-fn session_ending(
-    in_contact: bool,
-    in_roster: bool,
-) -> (tempfile::TempDir, Arc<Core>, Arc<EndsSession>) {
+fn session_ending(ends_in: Read) -> (tempfile::TempDir, Arc<Core>, Arc<EndsSession>) {
     let (temp, mut core) = super::super::groups::tests::fixture();
     super::super::groups::tests::make_group(&core);
     let server = Arc::new(EndsSession {
-        in_contact: in_contact.into(),
-        in_roster: in_roster.into(),
+        ends_in: Mutex::new(Some(ends_in)),
+        ended: AtomicBool::new(false),
         renewals: Default::default(),
     });
     Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared)
@@ -1190,13 +1202,16 @@ fn session_ending(
 
 #[test]
 fn a_reply_that_ended_the_session_is_fetched_again_after_the_renewal() {
-    for (in_contact, in_roster) in [(true, false), (false, true)] {
-        let (_temp, core, _server) = session_ending(in_contact, in_roster);
+    use crate::upstream::Upstream;
+    for ends_in in [Read::Contact, Read::Roster, Read::Detail] {
+        let (_temp, core, server) = session_ending(ends_in);
         let job = queue_room(&core, ROOM, "ended-session");
         // The caller renews the session on this error, then tries again.
         let error = core.refresh_incoming_groups("one", true).unwrap_err();
         assert!(wechat_protocol::is_session_rejected(&error));
         assert_eq!(load_pending_job(&core, &job).attempts, 0);
+        let state = core.account_state("one").unwrap();
+        server.renew_session(&state, "").unwrap();
         core.refresh_incoming_groups("one", true).unwrap();
         assert_eq!(core.group_info("one", ROOM).unwrap()["name"], "Fresh name");
         assert!(core.store.runtime("one", &job).unwrap().is_none());
@@ -1205,7 +1220,7 @@ fn a_reply_that_ended_the_session_is_fetched_again_after_the_renewal() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_member_refresh_renews_an_ended_session_once() {
-    let (_temp, core, server) = session_ending(false, true);
+    let (_temp, core, server) = session_ending(Read::Roster);
     let started = core
         .start_metadata(
             "one",
