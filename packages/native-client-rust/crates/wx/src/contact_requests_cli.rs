@@ -10,6 +10,26 @@ pub(crate) struct ContactRemarkOptions {
     pub(crate) clear_remark: bool,
 }
 
+/// The private description and remark image part of `wx contacts set`.
+#[derive(Args, Clone, Default)]
+pub(crate) struct ContactNoteOptions {
+    /// Set your private description of this contact, up to 4,096 bytes; outer spaces are removed.
+    /// Change other settings in a separate command.
+    #[arg(long, conflicts_with = "clear_description")]
+    pub(crate) description: Option<String>,
+    /// Clear your private description of this contact.
+    #[arg(long)]
+    pub(crate) clear_description: bool,
+    /// Set or replace your private image for this contact from this JPEG, PNG, WebP or GIF file
+    /// (up to 10 MiB; `-` reads standard input). Change other settings in a separate command.
+    /// This returns when WeChat has the image; `--wait` and `--detach` don't change that.
+    #[arg(long, value_name = "PATH", conflicts_with = "clear_remark_image")]
+    pub(crate) remark_image: Option<PathBuf>,
+    /// Remove your private image for this contact.
+    #[arg(long)]
+    pub(crate) clear_remark_image: bool,
+}
+
 #[derive(Args, Clone, Copy, Default)]
 pub(crate) struct ContactPrivacyOptions {
     /// Whether to restrict this relationship to chats (true or false).
@@ -154,6 +174,26 @@ fn remark_input(options: ContactRemarkOptions) -> Option<Value> {
         json!({"remark":if text.is_empty() { Value::Null } else { json!(text) }})
     })
 }
+/// The description part of the caller's input: a trimmed string, or `null` to
+/// clear.
+fn description_input(options: &ContactNoteOptions) -> Option<Value> {
+    if options.clear_description {
+        return Some(json!({"description":null}));
+    }
+    options.description.as_deref().map(|text| {
+        let text = text.trim().replace("\r\n", "\n");
+        json!({"description":if text.is_empty() { Value::Null } else { json!(text) }})
+    })
+}
+fn checked_description(value: &Value) -> Result<Value> {
+    match value {
+        Value::Null => Ok(Value::Null),
+        Value::String(text) if wechat_core::validate_contact_description(text).is_ok() => {
+            Ok(json!(text))
+        }
+        _ => bail!("invalid contact description"),
+    }
+}
 fn checked_remark(value: &Value) -> Result<Value> {
     match value {
         Value::Null => Ok(Value::Null),
@@ -192,6 +232,8 @@ fn checked_update_body(value: &Value) -> Result<Value> {
     }
     let body = if value.get("remark").is_some() {
         json!({"remark":checked_remark(&value["remark"])?,"expectedVersion":version})
+    } else if value.get("description").is_some() {
+        json!({"description":checked_description(&value["description"])?,"expectedVersion":version})
     } else if value.get("labelIds").is_some() {
         json!({"labelIds":checked_label_ids(&value["labelIds"])?,"expectedVersion":version})
     } else if let Some(field) = ["starred", "blocked"]
@@ -220,34 +262,59 @@ pub(crate) struct ContactMarkOptions {
     pub(crate) blocked: Option<bool>,
 }
 
-/// The change `wx contacts set` asks for: privacy settings, the remark,
-/// labels, a star or a block.
+/// The change `wx contacts set` asks for: privacy settings, the remark, the
+/// description, the remark image, labels, a star or a block.
 pub(crate) struct ContactChange {
     pub(crate) privacy: ContactPrivacyOptions,
     pub(crate) remark: ContactRemarkOptions,
+    pub(crate) notes: ContactNoteOptions,
     pub(crate) labels: contact_labels_cli::ContactLabelOptions,
     pub(crate) marks: ContactMarkOptions,
 }
 
-/// The caller's input for one change. Privacy, the remark, labels, star and
-/// block are separate WeChat requests, so one command changes one of them.
-fn caller_change(change: ContactChange) -> Result<Value> {
-    let inputs = [
+/// What one `wx contacts set` sends.
+enum CallerChange {
+    /// Fields of the contact, changed against its version.
+    Fields(Value),
+    /// A new remark image from this file.
+    SetRemarkImage(PathBuf),
+    RemoveRemarkImage,
+}
+
+/// The caller's input for one change. Privacy, the remark, the description,
+/// the remark image, labels, star and block are separate WeChat requests, so
+/// one command changes one of them.
+fn caller_change(change: ContactChange) -> Result<CallerChange> {
+    let fields = [
+        description_input(&change.notes),
         partial_privacy(change.privacy),
         remark_input(change.remark),
         change.labels.input(),
         change.marks.starred.map(|on| json!({"starred":on})),
         change.marks.blocked.map(|on| json!({"blocked":on})),
     ];
-    let mut supplied = inputs.into_iter().flatten();
+    let mut supplied = fields
+        .into_iter()
+        .flatten()
+        .map(CallerChange::Fields)
+        .chain(
+            change
+                .notes
+                .remark_image
+                .map(CallerChange::SetRemarkImage)
+                .or(change
+                    .notes
+                    .clear_remark_image
+                    .then_some(CallerChange::RemoveRemarkImage)),
+        );
     let Some(input) = supplied.next() else {
-        bail!("supply a privacy setting, a remark, labels, a star or a block");
+        bail!("supply a privacy setting, a remark, a description, a remark image, labels, a star or a block");
     };
     if supplied.next().is_some() {
         return Err(outcome::failure(
             2,
             "one_contact_change_per_request",
-            "change privacy, the remark, labels, star and block in separate commands",
+            "change privacy, the remark, the description, the remark image, labels, star and block in separate commands",
         ));
     }
     Ok(input)
@@ -256,7 +323,7 @@ fn caller_change(change: ContactChange) -> Result<Value> {
 /// The request body for the caller's input against the contact's current
 /// version; privacy merges into the contact's current settings.
 fn resolved_body(caller_input: &Value, contact: &Value, version: &str) -> Result<Value> {
-    for field in ["remark", "labelIds", "starred", "blocked"] {
+    for field in ["remark", "description", "labelIds", "starred", "blocked"] {
         if let Some(value) = caller_input.get(field) {
             let mut body = serde_json::Map::new();
             body.insert(field.into(), value.clone());
@@ -274,6 +341,22 @@ fn resolved_body(caller_input: &Value, contact: &Value, version: &str) -> Result
     checked_update_body(&json!({"privacy":merged,"expectedVersion":version}))
 }
 
+/// Save a contact's private remark image to a new file.
+pub async fn download_remark_image(r: &Remote, id: &str, output: PathBuf) -> Result<Value> {
+    downloads_cli::check_output_noclobber(&output)?;
+    let path = r.path(&format!("contacts/{}/remark-image", encode(id)))?;
+    let response = r.response(reqwest::Method::GET, &path, None, None).await?;
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("image/jpeg")
+        .to_owned();
+    let bytes = bounded_bytes(response, 16 * 1024 * 1024).await?;
+    private_output(&output, &bytes)?;
+    Ok(json!({"output":output,"contentType":content_type,"byteLength":bytes.len()}))
+}
+
 /// Resolve a partial edit against the contact's current version and submit
 /// it. It sets values, so after an uncertain result, run the command again.
 pub async fn set_contact(
@@ -285,15 +368,26 @@ pub async fn set_contact(
     if id.is_empty() || id.len() > 512 || id.chars().any(char::is_control) {
         bail!("invalid contact identity");
     }
-    let caller_input = caller_change(change)?;
     let request_path = format!("contacts/{}", encode(&id));
+    let image_path = format!("{request_path}/remark-image");
+    let caller_input = match caller_change(change)? {
+        CallerChange::Fields(input) => input,
+        CallerChange::SetRemarkImage(path) => {
+            let (bytes, mime) = me_cli::read_image_input(&path)?;
+            return r.put_bytes(&r.path(&image_path)?, bytes, mime).await;
+        }
+        CallerChange::RemoveRemarkImage => {
+            let path = r.path(&image_path)?;
+            return r.request(reqwest::Method::DELETE, &path, None, None).await;
+        }
+    };
     let body = {
         let contact = r.get(&r.path(&request_path)?).await?;
         if contact["relation"] != "friend" {
             return Err(outcome::failure(
                 9,
                 "ordinary_contact_required",
-                "only a friend's privacy, remark, labels, star and block can be changed",
+                "only a friend's privacy, remark, description, labels, star and block can be changed",
             ));
         }
         if contact["privacyPending"].as_bool().unwrap_or(false) {
@@ -318,7 +412,7 @@ pub async fn set_contact(
                 .filter(|code| KNOWN.contains(code))
                 .unwrap_or("contact_privacy_unresolved");
             let message = if code == "ordinary_contact_required" {
-                "this contact's privacy, remark, labels, star and block can't be changed here"
+                "this contact's privacy, remark, description, labels, star and block can't be changed here"
                     .to_owned()
             } else {
                 format!("this contact can't be edited yet ({code}); run `wx contacts refresh {id}` and try again")
@@ -501,12 +595,14 @@ mod tests {
                 marks,
                 privacy,
                 remark,
+                notes,
                 labels,
                 options,
             } => {
                 let change = ContactChange {
                     privacy,
                     remark,
+                    notes,
                     labels,
                     marks,
                 };
@@ -568,6 +664,41 @@ mod tests {
             patch.body,
             Some(json!({"remark":"Monster","expectedVersion":"v1"}))
         );
+        mock.server.abort();
+    }
+    #[tokio::test]
+    async fn a_description_and_a_remark_image_are_changes_of_their_own() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = config(temp.path());
+        let mut mock = mock_daemon(false, false).await;
+        // The mock's version moves to v2 after its first PATCH.
+        for (args, description, version) in [
+            (
+                &["--description", " Met in\r\nLisbon "][..],
+                json!("Met in\nLisbon"),
+                "v1",
+            ),
+            (&["--clear-description"][..], Value::Null, "v2"),
+        ] {
+            let args = [&["set", "peer value", "--detach"][..], args].concat();
+            dispatch(&mock.remote, &config, &args).await.unwrap();
+            assert_eq!(mock.captured.recv().await.unwrap().method, "GET");
+            assert_eq!(
+                mock.captured.recv().await.unwrap().body,
+                Some(json!({"description":description,"expectedVersion":version}))
+            );
+        }
+        let clear = ["set", "peer value", "--clear-remark-image"];
+        dispatch(&mock.remote, &config, &clear).await.unwrap();
+        let delete = mock.captured.recv().await.unwrap();
+        assert_eq!(delete.method, "DELETE");
+        assert_eq!(
+            delete.path,
+            "/v1/accounts/test-account/contacts/peer%20value/remark-image"
+        );
+        let both = ["set", "p", "--description", "a", "--clear-remark-image"];
+        assert!(dispatch(&mock.remote, &config, &both).await.is_err());
+        assert!(mock.captured.try_recv().is_err());
         mock.server.abort();
     }
     #[tokio::test]

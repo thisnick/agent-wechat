@@ -1745,7 +1745,7 @@ impl Core {
                         let source_id_for_cleanup = source_id.clone();
                         blocking(move || {
                             let _guard = guard;
-                            match core.send_media(
+                            match core.send_media_unquoted(
                                 &account_s,
                                 &send_key,
                                 MediaSendRequest {

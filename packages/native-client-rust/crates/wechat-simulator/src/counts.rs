@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt::Display, sync::Arc};
 use subtle::ConstantTimeEq;
-use wechat_core::{Core, LoopSnapshot};
+use wechat_core::{Core, LoopSnapshot, PositionSaveCounts};
 use wechat_store::{StoreCounts, TransactionLabel};
 
 /// Where `wx-dev hub` serves the counts, outside the API's `/v1` paths.
@@ -98,6 +98,29 @@ pub struct LoopReport {
     pub running: Vec<Count>,
 }
 
+/// [`PositionSaveCounts`] by label: the profile store and the code that saved
+/// a sync position to it. The sizes are sums over the saves, so that a size
+/// divided by the saves is the size per save.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PositionReport {
+    pub saves: Vec<Count>,
+    pub written_bytes: Vec<Count>,
+    pub file_bytes: Vec<Count>,
+    pub journal_bytes: Vec<Count>,
+}
+
+impl PositionReport {
+    fn new(positions: &PositionSaveCounts) -> Self {
+        Self {
+            saves: counts(&positions.saves),
+            written_bytes: counts(&positions.written_bytes),
+            file_bytes: counts(&positions.file_bytes),
+            journal_bytes: counts(&positions.journal_bytes),
+        }
+    }
+}
+
 /// Everything the hub has counted since it started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -113,9 +136,12 @@ pub struct CountsReport {
     pub account_locks: Vec<Count>,
     /// Sync and background diagnostic work by kind: `pushNotice`, `syncBatch`,
     /// `profileCheckpoint`, contact and WeChat Work sync passes, auto-downloads,
-    /// `controlObserved:<projection>:<classification>`, and profile/recovery
+    /// `controlObserved:<projection>:<classification>`, worker passes that
+    /// ended in an error (`workerPassFailed:<push|poll>:<code>`), and profile/recovery
     /// diagnostics. The account event log no longer records these.
     pub sync: Vec<Count>,
+    /// Saves of sync positions to the official profile.
+    pub position_saves: PositionReport,
     /// The background loops, read after the store counts: a pass that began
     /// before the store counts were read is in `started`, so these bound what
     /// a window ending at this report may contain.
@@ -179,6 +205,7 @@ impl CountsReport {
             },
             account_locks: counts(account_locks),
             sync: Vec::new(),
+            position_saves: PositionReport::default(),
             loops: LoopReport::new(loops),
         }
     }
@@ -199,6 +226,7 @@ impl CountsReport {
         let mut report = Self::new(&before, &store, &locks, &core.loop_counts());
         report.store.queries.executed_sql = executed_sql;
         report.sync = sync;
+        report.position_saves = PositionReport::new(&core.position_save_counts());
         report
     }
 }

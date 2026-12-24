@@ -37,6 +37,11 @@
 // with what the soak did: one sync per Moments notice, one post read per
 // notice, one request per reaction, and no sync key behind one already returned.
 //
+// Each checkpoint also checks what a saved sync position costs in the official
+// profile (soak-positions.mjs): bytes written, file size and journal size per
+// save must not depend on earlier saves, and no worker pass may fail while push
+// is connected. One more start checks it from a nearly full profile store.
+//
 // SOAK_ROUNDS (default 6), SOAK_CHECKPOINT_EVERY (2), SOAK_IDLE_SECONDS (12) and
 // SOAK_SEED (1) size the run. SOAK_DATA_DIR keeps the data folder, and
 // SOAK_REPORT writes the checkpoint measurements as JSON.
@@ -49,6 +54,7 @@ import { promisify } from "node:util";
 import { NativeWeChatClient } from "../../packages/shared/src/native-client.ts";
 import * as counted from "./soak-counts.mjs";
 import { MomentsActivity, findings as momentsFindings } from "./soak-moments.mjs";
+import * as positions from "./soak-positions.mjs";
 import { formatUnknownFamilies, queryScanFindings, RETENTION_ADVANCE_DAYS, retentionFindings } from "./soak-retention.mjs";
 
 const repository = resolve(import.meta.dirname, "../..");
@@ -89,6 +95,11 @@ const LIMITS = {
     // publication.
     heartbeatWrites: 2,
   },
+  // Bytes per save of a sync position to the official profile, whatever the
+  // number of saves before it: a store file of the 64 KiB a new profile starts
+  // with; that and the checksum file, which a rewrite replaces twice; and the
+  // journal, which holds both files as JSON.
+  positions: { writtenBytes: 73_728, fileBytes: 65_536, journalBytes: 288 * 1024 },
   // Callers allowed to run empty write transactions, which take the write
   // lock and change nothing. None since #988: recovery and clean-up read
   // first. An entry is `{ function, per, max }`: `function` is the store
@@ -119,6 +130,7 @@ let hubToken;
 let a;
 let controlToken;
 let room;
+let ownUsername;
 let random = mulberry32(seed);
 let moments;
 // The hub's work counts (#960): the whole run's, summed over hub processes,
@@ -607,6 +619,14 @@ function checkCost(index, activity) {
     assert.deepEqual(grew, [], "store work per operation grew after the first checkpoint");
   }
 }
+// Checks what saving sync positions to the official profile cost, and that no
+// worker pass failed while push was connected.
+function checkPositionSaves(phase, report) {
+  console.error(`  sync position saves, ${phase}: ${positions.sizes(report)}`);
+  const findings = positions.findings(report, LIMITS.positions, nativeRoot);
+  if (!positions.saved(report)) findings.push("positionSaves.saves: no message sync position was saved");
+  assert.deepEqual(findings, [], `sync position saves or worker passes, ${phase}`);
+}
 // Store admission and WAL-lock invariants (#1209), kept separate from
 // LIMITS.idle and retention bounds. Every failure names the counter and caller.
 const TRACK_RAW_FD_OPENS = process.platform !== "win32";
@@ -716,6 +736,7 @@ async function checkpoint(afterRound) {
     `checkpoint ${index} after round ${afterRound}: ${store.rows} notes, ${store.bytes} bytes, longest key ${store.maxKey}, file ${store.fileBytes} bytes (WAL ${store.walBytes}, journal ${store.journalBytes}), ${totals.operations} operations`,
   );
   checkCost(index, activity);
+  checkPositionSaves(`checkpoint ${index}`, activity);
   await checkMoments();
   assert.equal(store.unknownRows, 0, `notes of no registered kind:\n  ${formatUnknownFamilies(store).join("\n  ")}`);
   assert.equal(store.oversizedRows, 0, "notes with oversized keys");
@@ -764,13 +785,44 @@ const largeRuntimeRows = setting("SOAK_LARGE_RUNTIME_ROWS", 200_000);
 const largeMediaRows = setting("SOAK_LARGE_MEDIA_ROWS", 20_000);
 let largeStoreReport = null;
 
-async function seedLargeStore() {
+// Also fills the official profile's message sync position store, as saves that
+// only append leave it after months of use.
+async function seedLargeStore(username) {
   const { stdout } = await execute(
     binary,
-    ["seed-large", "--data-dir", data, "--account", account, "--runtime-rows", String(largeRuntimeRows), "--media-rows", String(largeMediaRows)],
+    [
+      "seed-large",
+      "--data-dir",
+      data,
+      "--account",
+      account,
+      "--own-username",
+      username,
+      "--runtime-rows",
+      String(largeRuntimeRows),
+      "--media-rows",
+      String(largeMediaRows),
+    ],
     { timeout: 60000, maxBuffer: 16 << 20 },
   );
   return JSON.parse(stdout);
+}
+
+// Makes the first save to the seeded position store. It starts from the large
+// file, so its cost isn't measured; the ones after it must be back to normal.
+async function saveFromLargeStore() {
+  const before = await hubCounts();
+  await control({ op: "inbound", account, peer: peers[0], body: `Soak ${seed} large store` });
+  let work = counted.since(before, before);
+  try {
+    await waitFor("a save to the large position store", async () => {
+      work = counted.since(await hubCounts(), before);
+      return positions.saved(work);
+    });
+  } catch (error) {
+    throw new Error(`no sync position was saved to a large store:\n  ${positions.findings(work, {}, nativeRoot).join("\n  ")}`, { cause: error });
+  }
+  console.error(`  sync position saves, first to a large store: ${positions.sizes(work)}`);
 }
 
 async function checkExecutedQueryPlans(executedSql) {
@@ -837,10 +889,11 @@ async function waitStartupMaintenanceSettled() {
 // tables, and asserts count bounds on SQLite FULLSCAN_STEP and AUTOINDEX plus
 // EXPLAIN QUERY PLAN checks on every SQL statement seen during the entire soak.
 async function checkLargeStoreQueries() {
-  const seeded = await seedLargeStore();
+  const seeded = await seedLargeStore(ownUsername);
   await startHub();
   await waitConnected();
   await waitStartupMaintenanceSettled();
+  await saveFromLargeStore();
   const before = await hubCounts();
   const largeRoundIndex = rounds % 3 === 2 ? rounds + 1 : rounds;
   await round(largeRoundIndex);
@@ -848,6 +901,7 @@ async function checkLargeStoreQueries() {
   const after = await hubCounts();
   await stopHub();
   const delta = counted.since(after, before);
+  checkPositionSaves("large store", delta);
   const fullscan = counted.named(delta.store.queries.fullscanSteps, nativeRoot);
   const autoindex = counted.named(delta.store.queries.autoindexRows, nativeRoot);
   console.error(
@@ -897,6 +951,7 @@ try {
   controlToken = (await readFile(remote.ready.controlTokenFile, "utf8")).trim();
   await startHub();
   await login();
+  ownUsername = (await a.account(account)).ownUsername;
   const created = await finishOperation("create soak group", await a.createGroup(account, { members: peers, name: "Soak group" }, `soak-group-${seed}`));
   room = created.result.groupId;
   moments = new MomentsActivity({ client: () => a, control, requests, waitFor, finishOperation, account, peers, seed });

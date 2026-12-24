@@ -13,9 +13,12 @@ impl std::fmt::Display for UnsupportedNativeRoute {
 }
 impl std::error::Error for UnsupportedNativeRoute {}
 /// Routes outside `/cgi-bin/micromsg-bin/` or with other characters, allowed
-/// only by exact match: the call app-auth route and the WeChat Pay red packet
-/// routes (receive, open and detail), which live under `/cgi-bin/mmpay-bin/`.
+/// only by exact match: the call app-auth route, the two Mini Program lookups
+/// under `/cgi-bin/mmbiz-bin/`, and the WeChat Pay red packet routes (receive,
+/// open and detail) under `/cgi-bin/mmpay-bin/`.
 const EXACT_SHORT_ROUTES: &[&str] = &[
+    crate::miniprogram::INFO_PATH,
+    crate::miniprogram::PACKAGE_LINK_PATH,
     "/cgi-bin/micromsg-bin/mm_ilink_cloud_app_auth",
     "/cgi-bin/mmpay-bin/receivewxhb",
     "/cgi-bin/mmpay-bin/openwxhb",
@@ -57,6 +60,26 @@ mod tests {
             assert!(validate_short_route(bad)
                 .unwrap_err()
                 .is::<UnsupportedNativeRoute>());
+        }
+    }
+    #[test]
+    fn mini_program_lookup_routes_are_allowed_only_exactly() {
+        for path in [
+            "/cgi-bin/mmbiz-bin/wxaattr/wxaattrsync",
+            "/cgi-bin/mmbiz-bin/wxaapp/getwxacdndownloadurl",
+        ] {
+            assert!(validate_short_route(path).is_ok());
+            for suffix in ["2", "/", "/extra", "?x=1", "#x", "\0"] {
+                assert!(validate_short_route(&format!("{path}{suffix}")).is_err());
+            }
+        }
+        for bad in [
+            "/cgi-bin/mmbiz-bin/",
+            "/cgi-bin/mmbiz-bin/js-login",
+            "/cgi-bin/mmbiz-bin/wxaattr/launchwxaapp",
+            "/cgi-bin/mmbiz-bin/wxaapp/../js-login",
+        ] {
+            assert!(validate_short_route(bad).is_err());
         }
     }
     #[test]

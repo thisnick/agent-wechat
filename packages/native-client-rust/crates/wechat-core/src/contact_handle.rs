@@ -3,6 +3,7 @@
 //! refreshes and avatars. Most methods call the one `Core` operation that does
 //! the work, which keeps its own account guard and thread; `update` builds its
 //! mutation here and `mutation_by_key` reads the store directly.
+pub use crate::runtime::contact_requests::ContactRemarkImage;
 use crate::runtime::contact_requests::{ContactFlag, ContactMutation};
 use crate::*;
 use anyhow::{bail, ensure, Context, Result};
@@ -128,8 +129,8 @@ impl ContactAccount {
         let action = ContactMutation::RemoveContact { username };
         self.core.mutate_contact(&self.account, action, key).await
     }
-    /// Change a contact's relationship privacy, remark, labels, star or block
-    /// against its version, one of them per request. The input is checked
+    /// Change a contact's relationship privacy, remark, description, labels,
+    /// star or block against its version, one of them per request. The input is checked
     /// before the account.
     pub async fn update(
         &self,
@@ -145,11 +146,25 @@ impl ContactAccount {
                 codes::INVALID_CONTACT_INPUT
             );
         }
-        // Privacy, remark, labels, star and block use different WeChat
+        // Like the official editor, outer whitespace is not part of the text,
+        // and an empty text clears it.
+        let trimmed = |text: Option<String>| {
+            text.map(|text| text.trim().to_owned())
+                .filter(|text| !text.is_empty())
+        };
+        // Text from Windows ends its lines with CRLF.
+        let description = update
+            .description
+            .map(|text| trimmed(text.map(|text| text.replace("\r\n", "\n"))));
+        if let Some(Some(text)) = &description {
+            wechat_protocol::validate_contact_description(text)?;
+        }
+        // Privacy, remark, description, labels, star and block use different WeChat
         // requests, and one mutation submits exactly one request.
         let changes = [
             update.privacy.is_some(),
             update.remark.is_some(),
+            description.is_some(),
             update.label_ids.is_some(),
             update.starred.is_some(),
             update.blocked.is_some(),
@@ -173,11 +188,13 @@ impl ContactAccount {
         } else if let Some(remark) = update.remark {
             ContactMutation::UpdateRemark {
                 username,
-                // Like the official editor, outer whitespace is not part of a
-                // remark, and an empty remark clears it.
-                remark: remark
-                    .map(|text| text.trim().to_owned())
-                    .filter(|text| !text.is_empty()),
+                remark: trimmed(remark),
+                expected_version,
+            }
+        } else if let Some(description) = description {
+            ContactMutation::UpdateDescription {
+                username,
+                description,
                 expected_version,
             }
         } else if let Some(label_ids) = update.label_ids {
@@ -277,6 +294,30 @@ impl ContactAccount {
     pub async fn avatar(&self, id: &str) -> Result<CachedBytes> {
         let id = id.to_owned();
         self.read(move |core, account| core.avatar(account, &id))
+            .await
+    }
+    /// Download the private image this account added to a contact's remark.
+    pub async fn remark_image(&self, username: &str) -> Result<ContactRemarkImage> {
+        self.core
+            .contact_remark_image(&self.account, username)
+            .await
+    }
+    /// The contact's `remarkImageRevision`, without downloading the image.
+    pub async fn remark_image_revision(&self, username: &str) -> Result<String> {
+        self.core
+            .contact_remark_image_revision(&self.account, username)
+            .await
+    }
+    /// Set or replace a contact's private remark image and return the contact.
+    pub async fn set_remark_image(&self, username: &str, source: Vec<u8>) -> Result<Value> {
+        self.core
+            .set_contact_remark_image(&self.account, username, source)
+            .await
+    }
+    /// Remove a contact's private remark image and return the contact.
+    pub async fn remove_remark_image(&self, username: &str) -> Result<Value> {
+        self.core
+            .remove_contact_remark_image(&self.account, username)
             .await
     }
     /// Read the avatar a saved contact-card message advertises, downloading and

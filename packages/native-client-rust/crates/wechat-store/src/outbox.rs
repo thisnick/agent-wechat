@@ -148,7 +148,10 @@ impl Store {
             Ok(())
         })
     }
-    pub fn send_by_key(&self, account: &str, key: &str) -> Result<SendIntent> {
+    /// Look up a text send by idempotency key. Returns `Ok(None)` only when no
+    /// text send exists and the key was not retired; returns `Err` for retired
+    /// keys (`idempotency_key_expired`), missing accounts, or store errors.
+    pub fn find_send_by_key(&self, account: &str, key: &str) -> Result<Option<SendIntent>> {
         self.control(account, |db| {
             let id: Option<String> = db
                 .query_row(
@@ -159,10 +162,14 @@ impl Store {
                 .optional()?;
             let Some(id) = id else {
                 crate::retention::ensure_key_live(db, crate::retention::SEND_KEY, key)?;
-                return Err(rusqlite::Error::QueryReturnedNoRows.into());
+                return Ok(None);
             };
-            super::operations::read_send(db, account, &id)
+            Ok(Some(super::operations::read_send(db, account, &id)?))
         })
+    }
+    pub fn send_by_key(&self, account: &str, key: &str) -> Result<SendIntent> {
+        self.find_send_by_key(account, key)?
+            .ok_or_else(|| rusqlite::Error::QueryReturnedNoRows.into())
     }
     pub fn claim_send(&self, account: &str, id: &str) -> Result<bool> {
         self.claim_send_as(account, id, None)
