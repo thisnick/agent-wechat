@@ -170,6 +170,7 @@ impl ServiceRejected {
                     | Service::Sync
                     | Service::Contact
                     | Service::ContactSync
+                    | Service::Room
                     | Service::TypingTicketSync
                     | Service::AppAttachment
                     | Service::SavedDeviceLogin
@@ -289,6 +290,7 @@ mod tests {
             Service::Sync,
             Service::Contact,
             Service::ContactSync,
+            Service::Room,
             Service::AppAttachment,
             Service::SavedDeviceLogin,
             Service::AccountAuthentication,
