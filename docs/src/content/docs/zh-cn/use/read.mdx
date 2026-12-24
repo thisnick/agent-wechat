@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
 description: 列出和搜索聊天与消息，阅读分享的文章，置顶和折叠聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈及其通知。
-sourceHash: "d632825fcc75"
+sourceHash: "2f5c28e5d6b8"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -275,6 +275,32 @@ wx events watch --cursor-file ~/.cache/wx-events.cursor
 </Tabs>
 
 这会同时将你其他设备上的整个聊天标记为已读。如果自你读取之后聊天有变化，请求会被拒绝。请重新读取聊天后再重试。
+
+## 将聊天标记为未读 \{#mark-a-chat-unread}
+
+要稍后再回到某个聊天，可以将其标记为未读，与在微信的聊天列表中操作相同：
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx chats unread CHAT_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" \
+  "$WX/accounts/$ACCOUNT/threads/CHAT_ID/unread-mark"
+```
+
+</TabItem>
+</Tabs>
+
+该聊天随后会显示 `markedUnread: true`，且 `badgeCount` 至少为 1。其 `unreadCount` 仍然只统计未读消息。该标记也会同步到你的其他设备：响应中的 `remoteSync` 表示微信是否已接受。无论在此处还是在其他设备上将该聊天标为已读，标记都会被移除。公众号和微信内置的服务类聊天无法标记为未读。
+
+如果你将聊天标为已读时微信的回复丢失，`phoneNotification.state` 会为 `needs_review`，你的其他设备可能仍显示该聊天未读。若要重新发送已读，请先将聊天标为未读，然后再标为已读。
 
 ## 阅读收藏 \{#read-your-favorites}
 
