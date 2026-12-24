@@ -27,10 +27,23 @@ impl Core {
     fn refresh_group_detail(&self, account: &str, group_id: String) -> Result<()> {
         let profile_revision = self.group_revision(account, &group_id)?;
         let epoch = self.store.runtime(account, "logout-epoch")?;
-        let raw = self.group_read(account, epoch.as_deref(), |state| {
-            self.account_upstream(account)?
-                .group_detail_raw(state, &group_id)
-        })?;
+        let upstream = self.account_upstream(account)?;
+        let read = || {
+            self.group_read(account, epoch.as_deref(), |state| {
+                upstream.group_detail_raw(state, &group_id)
+            })
+        };
+        let raw = match read() {
+            // Renewed between two reads: a read refuses to save its session
+            // when the saved one changed since it started.
+            Err(error) if auth_rejected(&error) => {
+                let state = self.account_state(account)?;
+                let state = upstream.renew_session(&state, &self.computer_name())?;
+                self.save_state(account, &state)?;
+                read()
+            }
+            reply => reply,
+        }?;
         let id = self.stage_metadata_body(
             account,
             ReceiptBody::GroupDetail {

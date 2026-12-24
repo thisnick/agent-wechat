@@ -1316,6 +1316,20 @@ async fn a_member_refresh_renews_an_ended_session_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_group_refresh_renews_an_ended_session_once() {
+    for ends_in in [Read::Contact, Read::Detail, Read::Roster] {
+        let (_temp, core, server) = session_ending(ends_in);
+        let action = crate::MetadataAction::Group {
+            group_id: ROOM.into(),
+        };
+        let result = refreshed(&core, action).await;
+        assert_eq!(server.renewals.load(Ordering::SeqCst), 1);
+        assert_eq!(result["membersRefreshed"], json!(true));
+        assert_eq!(result["failedItems"], json!(0));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_group_refresh_corrects_the_saved_administrators() {
     let (_temp, core, server) = session_ending(Read::Roster);
     server.ends_in.lock().unwrap().take();
