@@ -23,6 +23,41 @@ const EXACT_SHORT_ROUTES: &[&str] = &[
     "/cgi-bin/mmpay-bin/receivewxhb",
     "/cgi-bin/mmpay-bin/openwxhb",
     "/cgi-bin/mmpay-bin/qrydetailwxhb",
+    crate::ting::TING_DISCOVER_PATH,
+    crate::ting::TING_AUDIO_DISCOVER_PATH,
+    crate::ting::TING_TAG_DISCOVER_PATH,
+    crate::ting::TING_MP_DISCOVER_PATH,
+    crate::ting::TING_DISCOVER_ITEM_PATH,
+    crate::ting::TING_USER_PAGE_PATH,
+    crate::ting::TING_AUDIO_USER_PAGE_PATH,
+    crate::ting::TING_CATEGORIES_PATH,
+    crate::ting::TING_CATEGORY_LIST_PATH,
+    crate::ting::TING_FEED_PATH,
+    crate::ting::TING_CATEGORY_FEED_PATH,
+    crate::ting::TING_FEED_ID_LIST_PATH,
+    crate::ting::TING_FEED_MIXED_LIST_PATH,
+    crate::ting::TING_LISTEN_ITEM_PATH,
+    crate::ting::TING_PLAY_PATH,
+    crate::ting::TING_TTS_PLAY_PATH,
+    crate::ting::TING_TTS_INFO_PATH,
+    crate::ting::TING_LYRIC_PATH,
+    crate::ting::TING_SEARCH_PATH,
+    crate::ting::TING_SEARCH_SUG_PATH,
+    crate::ting::TING_LIKE_PATH,
+    crate::ting::TING_STAR_PATH,
+    crate::ting::TING_SUBSCRIBE_PATH,
+    crate::ting::TING_ADD_TO_PLAYLIST_PATH,
+    crate::ting::TING_AUDIO_MODIFY_FEED_LIST_PATH,
+    crate::ting::TING_CREATE_ALBUM_PATH,
+    crate::ting::TING_UPDATE_ALBUM_PATH,
+    crate::ting::TING_COMMENT_POST_PATH,
+    crate::ting::TING_COMMENT_INFO_PATH,
+    crate::ting::TING_SYNC_PATH,
+    crate::ting::TING_NEW_SYNC_PATH,
+    crate::ting::TING_GET_USER_CONFIG_PATH,
+    crate::ting::TING_REPLACE_USER_CONFIG_PATH,
+    crate::ting::BIZ_LISTEN_AUDIO_INIT_PATH,
+    crate::ting::BIZ_LISTEN_ASR_PATH,
 ];
 pub(crate) fn validate_short_route(path: &str) -> Result<()> {
     let ordinary = path.starts_with("/cgi-bin/micromsg-bin/")
@@ -108,5 +143,50 @@ mod tests {
                 .unwrap_err()
                 .is::<UnsupportedNativeRoute>());
         }
+    }
+    #[test]
+    fn ting_and_biz_listen_routes_are_allowed_only_exactly() {
+        for path in [
+            "/cgi-bin/mmlistenappsvr/discover",
+            "/cgi-bin/mmlistenappsvr/listenaudiodiscover",
+            "/cgi-bin/mmlistenappsvr/listentagdiscover",
+            "/cgi-bin/mmlistenappsvr/listenmpdiscover",
+            "/cgi-bin/mmlistenappsvr/listendiscoveritem",
+            "/cgi-bin/mmlistenappsvr/listenuserpage",
+            "/cgi-bin/mmlistenappsvr/listenaudiouserpage",
+            "/cgi-bin/mmlistenappsvr/listencategories",
+            "/cgi-bin/mmlistenappsvr/listencategorylist",
+            "/cgi-bin/mmlistenappsvr/listenfeed",
+            "/cgi-bin/mmlistenappsvr/listencategoryfeed",
+            "/cgi-bin/mmlistenappsvr/listenfeedidlist",
+            "/cgi-bin/mmlistenappsvr/listenfeedmixedlist",
+            "/cgi-bin/mmlistenappsvr/listenitem",
+            "/cgi-bin/mmlistenappsvr/listenplay",
+            "/cgi-bin/mmlistenappsvr/listenaudiottsplay",
+            "/cgi-bin/mmlistenappsvr/listenaudiogetttsinfo",
+            "/cgi-bin/mmlistenappsvr/listengetlyric",
+            "/cgi-bin/mmlistenappsvr/listensearch",
+            "/cgi-bin/mmlistenappsvr/listensearchsug",
+            "/cgi-bin/mmlistenappsvr/like",
+            "/cgi-bin/mmlistenappsvr/listenstar",
+            "/cgi-bin/mmlistenappsvr/listensubscribe",
+            "/cgi-bin/mmlistenappsvr/listenaddtoplaylist",
+            "/cgi-bin/mmlistenappsvr/listenaudiomodifyfeedlist",
+            "/cgi-bin/mmlistenappsvr/createalbum",
+            "/cgi-bin/mmlistenappsvr/updatealbum",
+            "/cgi-bin/mmlistenappsvr/listencomment",
+            "/cgi-bin/mmlistenappsvr/listencommentinfo",
+            "/cgi-bin/mmlistenappsvr/listensync",
+            "/cgi-bin/mmlistenappsvr/listennewsync",
+            "/cgi-bin/mmlistenappsvr/listengetuserconfig",
+            "/cgi-bin/mmlistenappsvr/listenreplaceuserconfig",
+            "/cgi-bin/mmbizlistenappsvr/bizlistenaudioinit",
+            "/cgi-bin/mmbizlistenappsvr/bizlistengetasrparagraph",
+        ] {
+            assert!(validate_short_route(path).is_ok(), "expected ok: {path}");
+            assert!(validate_short_route(&format!("{path}?x=1")).is_err());
+        }
+        assert!(validate_short_route("/cgi-bin/mmlistenappsvr/other").is_err());
+        assert!(validate_short_route("/cgi-bin/mmbizlistenappsvr/other").is_err());
     }
 }

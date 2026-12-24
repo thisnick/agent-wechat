@@ -133,3 +133,4 @@ pub mod sticker_upload;
 
 pub mod contact_labels;
 pub mod custom_stickers;
+pub mod ting;
