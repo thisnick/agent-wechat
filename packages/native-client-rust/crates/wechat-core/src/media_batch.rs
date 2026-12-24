@@ -432,7 +432,12 @@ impl Core {
             let started =
                 blocking(move || core.start_batch_item(&owned, &job, &batch, index)).await;
             let job = match started {
-                Ok(job) => job,
+                Ok(job) => {
+                    #[cfg(test)]
+                    self.media_projection_hooks
+                        .mark_batch_item_started(id, index);
+                    job
+                }
                 Err(error) => {
                     if self.is_batch_logout_fenced(account, plan).await? {
                         return self
