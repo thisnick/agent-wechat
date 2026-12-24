@@ -1,6 +1,51 @@
 //! Copy receipts describe official files separately from native recovery state.
 use super::*;
 use sha2::{Digest, Sha256};
+use std::path::Path;
+
+/// The account stores, relative to an account's folder, that a saved sync
+/// position may rewrite.
+const POSITION_STORES: [&str; 2] = ["config/login_configv2", "config/rs_config"];
+
+/// Refuse a profile copy in which a rewrite of a position store is unfinished.
+/// `--allow-incomplete` doesn't cover this: it leaves out updates, not half of
+/// one. `wx store recover-projection` finishes the rewrite.
+pub fn require_finished_rewrites(profile: &Path) -> Result<()> {
+    let mut accounts = vec![profile.to_owned()];
+    if let Ok(entries) = std::fs::read_dir(profile.join("xwechat_files")) {
+        for entry in entries {
+            accounts.push(entry?.path());
+        }
+    }
+    for path in accounts
+        .iter()
+        .flat_map(|account| POSITION_STORES.map(|store| account.join(store)))
+    {
+        let metadata = path.with_extension("crc");
+        if !path.is_file() || !metadata.is_file() {
+            continue;
+        }
+        let data = read_bounded(&path, 4 * 1024 * 1024 + 4)?;
+        if wechat_profile::mmkv_rewrite_unfinished(&data, &read_bounded(&metadata, 4096)?) {
+            return Err(failure(
+                9,
+                "profile_projection_pending",
+                "a sync position is only partly saved in the official profile; run `wx store recover-projection` for this account, then export again",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The start of a file, up to one byte past what a store may have.
+fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    std::fs::File::open(path)?
+        .take(limit + 1)
+        .read_to_end(&mut out)?;
+    Ok(out)
+}
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -119,5 +164,57 @@ impl ProjectionState {
         object.insert("officialLoginMaterialMayBeIncluded".into(), json!(true));
         object.insert("officialTakeover".into(), json!("unverified"));
         Ok(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Metadata naming `current` and, as last confirmed, `confirmed`.
+    fn metadata(current: &[u8], confirmed: &[u8]) -> Vec<u8> {
+        let crc = |bytes: &[u8]| {
+            let mut crc = u32::MAX;
+            for byte in bytes {
+                crc ^= u32::from(*byte);
+                for _ in 0..8 {
+                    crc = (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg());
+                }
+            }
+            (!crc).to_le_bytes()
+        };
+        let mut out = vec![0; 4096];
+        out[..4].copy_from_slice(&crc(current));
+        out[4] = 4;
+        out[28..32].copy_from_slice(&(current.len() as u32).to_le_bytes());
+        out[32..36].copy_from_slice(&(confirmed.len() as u32).to_le_bytes());
+        out[36..40].copy_from_slice(&crc(confirmed));
+        out
+    }
+
+    #[test]
+    fn an_unfinished_rewrite_of_either_store_refuses_the_copy() {
+        let directory = tempfile::tempdir().unwrap();
+        for account in ["", "xwechat_files/synthetic_account"] {
+            let profile = directory.path().join(format!("root-{}", account.len()));
+            for store in POSITION_STORES {
+                let path = profile.join(account).join(store);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                let write = |data: &[u8], metadata: &[u8]| {
+                    let mut file = vec![0; 4096];
+                    file[4..4 + data.len()].copy_from_slice(data);
+                    std::fs::write(&path, file).unwrap();
+                    std::fs::write(path.with_extension("crc"), metadata).unwrap();
+                };
+                write(b"old records", &metadata(b"old records", b"new"));
+                require_finished_rewrites(&profile).unwrap();
+                // The data file was replaced, the final metadata was not.
+                write(b"new", &metadata(b"old records", b"new"));
+                let error = require_finished_rewrites(&profile).unwrap_err();
+                assert!(error.to_string().contains("only partly saved"), "{error}");
+                write(b"new", &metadata(b"new", b"new"));
+                require_finished_rewrites(&profile).unwrap();
+            }
+        }
     }
 }
