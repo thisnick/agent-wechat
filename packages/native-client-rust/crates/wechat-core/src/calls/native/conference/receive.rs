@@ -21,6 +21,7 @@ pub(super) fn run(
     tasks: &mut Tasks,
     probe: ProbeMode,
     prefer_live98: bool,
+    max_duration: Duration,
     audio: std::sync::mpsc::Receiver<QueuedAudio>,
     video: std::sync::mpsc::Receiver<QueuedVideo>,
     keyframe_rx: std::sync::mpsc::Receiver<u32>,
@@ -151,13 +152,13 @@ pub(super) fn run(
             );
         }
         let deadline = Instant::now()
-            + Duration::from_secs(if probe == ProbeMode::Application {
-                1200
+            + if probe == ProbeMode::Application {
+                max_duration
             } else if multi_speaker {
-                120
+                Duration::from_secs(120)
             } else {
-                48
-            });
+                Duration::from_secs(48)
+            };
         transport
             .worker
             .joined_commands_ready

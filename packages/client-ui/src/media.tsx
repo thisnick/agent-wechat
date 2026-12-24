@@ -7,7 +7,7 @@ import { fileSize } from "./file-size.ts";
 import { t } from "./i18n.ts";
 import { MediaFrame, ProgressiveImage } from "./media-frame.tsx";
 import type { IncomingMedia } from "./media-inbox.ts";
-import { pendingMediaCommitted, type MediaOutbox, type PendingMedia } from "./media-outbox.ts";
+import { canRetryMediaSubmission, pendingMediaCommitted, type MediaOutbox, type PendingMedia } from "./media-outbox.ts";
 import { PendingBatchAttachment } from "./pending-media-batch.tsx";
 import { mediaPreviewIdentity } from "./media-preview-cache.ts";
 import {
@@ -128,7 +128,7 @@ function PendingAttachment({ item, outbox }: { item: PendingMedia; outbox: Media
           </>
         ) : failed ? (
           <>
-            {job?.retryable && (
+            {(job?.retryable || canRetryMediaSubmission(item)) && (
               <button type="button" onClick={() => void outbox.retry(item.key)}>
                 {t("media.retry")}
               </button>

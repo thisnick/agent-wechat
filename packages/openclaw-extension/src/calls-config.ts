@@ -216,7 +216,7 @@ function voiceConfig(value: WeChatVoiceCallsConfig | undefined): ResolvedWeChatV
     throw Error("Invalid calling configuration");
   const maxDurationSeconds = value.maxDurationSeconds ?? 3600;
   const timeoutMs = consultation.timeoutMs ?? 30000;
-  if (!Number.isInteger(maxDurationSeconds) || maxDurationSeconds < 30 || maxDurationSeconds > 3600) throw Error("Invalid calling duration");
+  if (!Number.isInteger(maxDurationSeconds) || maxDurationSeconds < 30 || maxDurationSeconds > 86400) throw Error("Invalid calling duration");
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 120000) throw Error("Invalid calling consultation timeout");
   if ((value.toolPolicy === "safe-read-only" || value.toolPolicy === "owner") && value.allowConsultSessionPersistence !== true)
     throw Error("Calling consultation requires opting in to host session persistence");
@@ -523,7 +523,13 @@ export const callsConfigSchema = {
           description:
             "per-contact keeps one session for each contact, so the agent remembers earlier calls with them; per-call starts every call in a new session.",
         },
-        maxDurationSeconds: { type: "integer", minimum: 30, maximum: 3600, default: 3600 },
+        maxDurationSeconds: {
+          type: "integer",
+          minimum: 30,
+          maximum: 86400,
+          default: 3600,
+          description: "Longest call in seconds, from 30 to 86,400 (24 hours; default 3,600).",
+        },
       },
     },
     video: {

@@ -388,7 +388,7 @@ async fn ring_decision_keeps_an_accepted_answer_ahead_of_the_ring_limit() {
         muted: None,
     };
     service.command(&owner.client_id, answer).await.unwrap();
-    service.expire_incoming(&offer.call_id);
+    assert!(service.expire_incoming(&offer.call_id));
     assert_eq!(
         service.incoming_ring(&authority, &identity),
         IncomingRing::Claimed
@@ -411,7 +411,7 @@ async fn ring_decision_ends_an_unanswered_offer_at_its_ring_limit() {
     attempt.reply.send(IncomingPreparation::Acked).unwrap();
     let offer = offered(&f).await;
     let service = f.core.call_service("one").unwrap();
-    service.expire_incoming(&offer.call_id);
+    assert!(service.expire_incoming(&offer.call_id));
     // One reading decides: no Answer can be accepted any more either.
     assert_eq!(
         service.incoming_ring(&authority, &identity),
