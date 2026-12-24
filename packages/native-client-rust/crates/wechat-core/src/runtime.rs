@@ -1913,7 +1913,7 @@ impl Core {
             let plain = core
                 .vault
                 .open_record(&account, "send-payload", &encrypted)?;
-            let payload: SendPayload = serde_json::from_slice(&plain)?;
+            let mut payload: SendPayload = serde_json::from_slice(&plain)?;
             let mut state = core.account_state(&account)?;
             let native = core.account_upstream(&account)?;
             if let Some(mentions) = &payload.mentions {
@@ -1981,7 +1981,7 @@ impl Core {
             } else {
                 None
             };
-            if !core.store.claim_send(&account, &id)? {
+            if !core.claim_send_now(&account, &id, &mut payload)? {
                 return Ok(());
             }
             // Set by the pre-submission guard, which may run on another thread.
