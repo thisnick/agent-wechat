@@ -295,6 +295,10 @@ impl PreviewAccountStore {
     /// Returns `Ok(None)` when the database has not been populated with account
     /// tables yet.
     pub fn open(control_path: &Path, account_id: &str) -> Result<Option<Self>> {
+        Self::open_in(&std::env::temp_dir(), control_path, account_id)
+    }
+
+    fn open_in(scratch: &Path, control_path: &Path, account_id: &str) -> Result<Option<Self>> {
         let inspect = admission::inspect_readonly(control_path, ACCOUNT_SCHEMA_VERSION);
         anyhow::ensure!(
             inspect.exists && inspect.valid_sqlite_header,
@@ -323,8 +327,11 @@ impl PreviewAccountStore {
             "control.sqlite family is not private regular files"
         );
 
-        let temp = wechat_platform::private_tempdir("store-trim-preview-")?;
-        let staged = temp.path().join("staged-control.sqlite");
+        let temp = wechat_platform::private_tempdir_in(scratch, "store-trim-preview-")?;
+        // macOS puts `$TMPDIR` below `/var`, a symlink to `/private/var`, and
+        // SQLite's NOFOLLOW refuses a symlink anywhere in the path.
+        let temp_root = std::fs::canonicalize(temp.path())?;
+        let staged = temp_root.join("staged-control.sqlite");
         admission::copy_family_readonly(control_path, &staged)?;
 
         let (file_bytes_before, free_bytes_before) = {
@@ -342,11 +349,10 @@ impl PreviewAccountStore {
             page_sizes(&db)?
         };
         for suffix in ["-wal", "-shm", "-journal"] {
-            let _ =
-                std::fs::remove_file(temp.path().join(format!("staged-control.sqlite{suffix}")));
+            let _ = std::fs::remove_file(temp_root.join(format!("staged-control.sqlite{suffix}")));
         }
 
-        let store_root = temp.path().join("data");
+        let store_root = temp_root.join("data");
         {
             let init = Store::open(&store_root)?;
             init.create_account(account_id)?;
@@ -547,5 +553,33 @@ impl Store {
             }
             Err(err) => Err(err),
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_works_when_the_scratch_folder_is_reached_through_a_symlink() {
+        let temp = wechat_platform::private_tempdir("trim-preview-link-").unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let data_dir = root.join("data");
+        let store = Store::open(&data_dir).unwrap();
+        store.create_account("acct").unwrap();
+        store.put_runtime("acct", "desired", b"connected").unwrap();
+        store.close().unwrap();
+        std::fs::create_dir(root.join("scratch")).unwrap();
+        let link = root.join("scratch-link");
+        std::os::unix::fs::symlink(root.join("scratch"), &link).unwrap();
+
+        let control = data_dir.join("accounts/acct/agent/control.sqlite");
+        let preview = PreviewAccountStore::open_in(&link, &control, "acct")
+            .unwrap()
+            .expect("the account has its tables");
+        assert_eq!(
+            preview.store().runtime("acct", "desired").unwrap(),
+            Some(b"connected".to_vec())
+        );
     }
 }
