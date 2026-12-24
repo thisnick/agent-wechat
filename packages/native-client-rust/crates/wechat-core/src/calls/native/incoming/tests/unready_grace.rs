@@ -227,12 +227,14 @@ impl TestCallIo for GraceHost {
                         p::uint(14, 0),
                         p::bytes(15, &p::message(&[p::uint(1, 1), p::bytes(4, &address)])?),
                     ])?;
+                    // Signaling-only voice fixture without a UDP peer uses
+                    // unsupported av_status=4 so media_ready() stays false.
                     let av = p::message(&[
                         p::uint(3, 1),
-                        p::bytes(4, &p::message(&[p::uint(1, 3), p::uint(2, 0)])?),
+                        p::bytes(4, &p::message(&[p::uint(1, 3), p::uint(2, 4)])?),
                         p::bytes(
                             4,
-                            &p::message(&[p::uint(1, u64::from(PEER_MEMBER)), p::uint(2, 0)])?,
+                            &p::message(&[p::uint(1, u64::from(PEER_MEMBER)), p::uint(2, 4)])?,
                         ),
                     ])?;
                     Ok(wrapped_reply(

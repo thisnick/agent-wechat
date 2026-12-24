@@ -19,6 +19,27 @@ pub(super) fn av(raw: &[u8], own: u16, peer: u16) -> Result<(u32, AvSnapshot)> {
     parse_av(raw, own, Some(peer))
 }
 
+/// Check that every member entry in an AV snapshot belongs to the two active
+/// participants and stays within the call mode's supported AV bitmask.
+///
+/// WeChat's AV member list is a replacement snapshot of active streams: a
+/// muted participant (or video participant with both microphone and camera
+/// off) may appear with `status == 0` or be omitted from the list entirely.
+/// Keeping metadata opaque prevents microphone/camera changes from replacing
+/// negotiated codec, crypto, or packet counters.
+pub(super) fn av_update_allowed(room: &ActiveRoom, av: &AvSnapshot, own: &str) -> bool {
+    let Some(local) = room.members.get(own) else {
+        return false;
+    };
+    let Some(peer) = room.members.get(&room.peer) else {
+        return false;
+    };
+    let max_status = if room.video_mode { 3 } else { 1 };
+    av.iter().all(|(&member, &(status, _))| {
+        (member == local.member || member == peer.member) && status <= max_status
+    })
+}
+
 fn parse_av(raw: &[u8], own: u16, peer: Option<u16>) -> Result<(u32, AvSnapshot)> {
     let values = fields(raw)?;
     only(&values, &[1, 2, 3, 4])?;

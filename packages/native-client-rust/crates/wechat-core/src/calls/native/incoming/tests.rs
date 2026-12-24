@@ -10,20 +10,12 @@ mod active_hangup;
 use active_hangup::check_exit;
 mod av_before_roster;
 mod media_loopback;
+mod muted_join;
 mod notifications;
 mod replies;
 mod ring_timeout;
 mod unready_grace;
 use replies::*;
-
-#[derive(Clone, Copy)]
-struct ReadyMedia {
-    endpoint: SocketAddr,
-    key: [u8; 32],
-    frames_per_packet: u8,
-    merge_mode: bool,
-    ack_preconnect: bool,
-}
 
 const OWN: &str = "synthetic_self";
 const PEER: &str = "synthetic_peer";
@@ -93,6 +85,7 @@ struct Host {
     switch_av_statuses: Mutex<Vec<u64>>,
     live_sync_replies: Mutex<std::collections::VecDeque<Vec<u8>>>,
     live_sync_seen: Notify,
+    join_av_override: Mutex<Option<Vec<u8>>>,
 }
 impl Host {
     fn with_video_mode(case: Case, ready_media: Option<ReadyMedia>, video_mode: bool) -> Arc<Self> {
@@ -111,6 +104,7 @@ impl Host {
             switch_av_statuses: Mutex::new(vec![]),
             live_sync_replies: Mutex::new(std::collections::VecDeque::new()),
             live_sync_seen: Notify::new(),
+            join_av_override: Mutex::new(None),
             gate: Gate::default(),
             post_join_gate: Gate::default(),
         })
@@ -286,12 +280,16 @@ impl TestCallIo for Host {
                 }
             }
             CallHostRoute::Transfer => match command {
-                Some(3361) => Ok(join_reply_with_media(
-                    3,
-                    self.ready_media,
-                    self.video_mode,
-                    matches!(self.case, Case::UnsupportedJoinMedia),
-                )),
+                Some(3361) => {
+                    let av_override = self.join_av_override.lock().unwrap().clone();
+                    Ok(join_reply_with_media(
+                        3,
+                        self.ready_media,
+                        self.video_mode,
+                        matches!(self.case, Case::UnsupportedJoinMedia),
+                        av_override.as_deref(),
+                    ))
+                }
                 Some(3197) => Ok(wrapped_reply(
                     3197,
                     &p::message(&[p::uint(1, ROOM), p::uint(2, ROOM_KEY), p::uint(3, 3)])?,
