@@ -804,10 +804,11 @@ mod tests {
                 // same-user non-exclusive wildcard bind after an exclusive
                 // specific-IP bind for other interfaces, while routing every
                 // connection to 127.0.0.1:P strictly to our exclusive listener.
-                assert!(
-                    cfg!(windows),
-                    "later wildcard bind over exclusive loopback unexpectedly succeeded outside Windows"
-                );
+                if !cfg!(windows) {
+                    panic!(
+                        "later wildcard bind over exclusive loopback unexpectedly succeeded outside Windows"
+                    );
+                }
                 excl_loop.set_nonblocking(true).unwrap();
                 later_wild.set_nonblocking(true).unwrap();
                 let stop = Arc::new(AtomicBool::new(false));

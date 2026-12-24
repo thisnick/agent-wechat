@@ -13,6 +13,7 @@
 //! (`Duration::ZERO`), sending TCP `RST` and releasing the port at once.
 
 use std::{
+    collections::VecDeque,
     future::Future,
     io,
     net::SocketAddr,
@@ -27,7 +28,8 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::{TcpListener, TcpStream},
-    sync::{watch, Notify},
+    runtime::Handle,
+    sync::{oneshot, watch, Notify},
 };
 
 /// How long a server-closed socket dropped while the hub is running (such as a
@@ -54,12 +56,16 @@ struct State {
     phase: Phase,
     drained: bool,
     pending_close: Vec<TcpStream>,
+    next_reaper_id: u64,
+    reapers: VecDeque<(u64, oneshot::Sender<()>)>,
 }
 
 pub(crate) struct ShutdownSockets {
     state: Mutex<State>,
     phase_tx: watch::Sender<Phase>,
     external_stopping: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    runtime: Option<Handle>,
+    max_pre_shutdown_drain: usize,
     active_handshakes: AtomicUsize,
     active_reapers: AtomicUsize,
     idle_notify: Notify,
@@ -68,25 +74,37 @@ pub(crate) struct ShutdownSockets {
 impl ShutdownSockets {
     #[cfg(test)]
     pub(crate) fn new() -> Arc<Self> {
-        Self::build(None)
+        Self::build(None, MAX_PRE_SHUTDOWN_DRAIN)
+    }
+
+    #[cfg(test)]
+    fn with_max_reapers(limit: usize) -> Arc<Self> {
+        Self::build(None, limit)
     }
 
     pub(crate) fn with_external_stop(
         external_stopping: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Arc<Self> {
-        Self::build(Some(Arc::new(external_stopping)))
+        Self::build(Some(Arc::new(external_stopping)), MAX_PRE_SHUTDOWN_DRAIN)
     }
 
-    fn build(external_stopping: Option<Arc<dyn Fn() -> bool + Send + Sync>>) -> Arc<Self> {
+    fn build(
+        external_stopping: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+        max_pre_shutdown_drain: usize,
+    ) -> Arc<Self> {
         let (phase_tx, _) = watch::channel(Phase::Running);
         Arc::new(Self {
             state: Mutex::new(State {
                 phase: Phase::Running,
                 drained: false,
                 pending_close: Vec::new(),
+                next_reaper_id: 0,
+                reapers: VecDeque::new(),
             }),
             phase_tx,
             external_stopping,
+            runtime: Handle::try_current().ok(),
+            max_pre_shutdown_drain,
             active_handshakes: AtomicUsize::new(0),
             active_reapers: AtomicUsize::new(0),
             idle_notify: Notify::new(),
@@ -172,15 +190,40 @@ impl ShutdownSockets {
         let mut handles = Vec::with_capacity(streams.len());
         for stream in streams {
             handles.push(tokio::spawn(async move {
-                let closed_by_peer = wait_for_peer_close(&stream, deadline).await;
-                if !closed_by_peer {
-                    let _ = stream.set_zero_linger();
+                let guarded = AbortOnDrop(Some(stream));
+                let closed_by_peer = wait_for_peer_close(guarded.stream(), deadline).await;
+                if closed_by_peer {
+                    drop(guarded.into_clean());
                 }
-                drop(stream);
             }));
         }
         for handle in handles {
             let _ = handle.await;
+        }
+    }
+}
+
+/// Closes the wrapped socket abortively (`SO_LINGER=0` -> TCP `RST`) on drop
+/// unless explicitly disarmed via [`AbortOnDrop::into_clean`], so even a
+/// cancelled reaper or drain task cannot leave a lingering `FIN_WAIT_2` socket.
+struct AbortOnDrop(Option<TcpStream>);
+
+impl AbortOnDrop {
+    fn stream(&self) -> &TcpStream {
+        self.0
+            .as_ref()
+            .expect("AbortOnDrop stream accessed before disarming")
+    }
+
+    fn into_clean(mut self) -> Option<TcpStream> {
+        self.0.take()
+    }
+}
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        if let Some(stream) = self.0.take() {
+            let _ = stream.set_zero_linger();
         }
     }
 }
@@ -211,42 +254,76 @@ impl Drop for HandshakeGuard {
 
 struct ReaperGuard {
     tracker: Arc<ShutdownSockets>,
+    id: u64,
 }
 
 impl ReaperGuard {
-    fn try_enter(tracker: Arc<ShutdownSockets>, limit: usize) -> Option<Self> {
-        let entered = tracker
-            .active_reapers
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
-                (count < limit).then_some(count + 1)
-            })
-            .is_ok();
-        entered.then_some(Self { tracker })
+    fn enter_locked(
+        tracker: Arc<ShutdownSockets>,
+        state: &mut State,
+    ) -> (Self, oneshot::Receiver<()>, Option<oneshot::Sender<()>>) {
+        let evicted = (state.reapers.len() >= tracker.max_pre_shutdown_drain)
+            .then(|| state.reapers.pop_front().map(|(_, tx)| tx))
+            .flatten();
+        let id = state.next_reaper_id;
+        state.next_reaper_id = state.next_reaper_id.wrapping_add(1);
+        let (evict_tx, evict_rx) = oneshot::channel();
+        state.reapers.push_back((id, evict_tx));
+        tracker.active_reapers.fetch_add(1, Ordering::AcqRel);
+        (Self { tracker, id }, evict_rx, evicted)
     }
 }
 
 impl Drop for ReaperGuard {
     fn drop(&mut self) {
+        {
+            let mut state = self.tracker.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.reapers.retain(|(entry_id, _)| *entry_id != self.id);
+        }
         if self.tracker.active_reapers.fetch_sub(1, Ordering::AcqRel) == 1 {
             self.tracker.idle_notify.notify_waiters();
         }
     }
 }
 
-async fn reap_pre_shutdown(tracker: Arc<ShutdownSockets>, stream: TcpStream, _guard: ReaperGuard) {
+enum ReaperOutcome {
+    Shutdown,
+    Evicted,
+    PeerClosed,
+    TimedOut,
+}
+
+async fn reap_pre_shutdown(
+    tracker: Arc<ShutdownSockets>,
+    stream: TcpStream,
+    evict_rx: oneshot::Receiver<()>,
+    _guard: ReaperGuard,
+) {
+    let guarded = AbortOnDrop(Some(stream));
     let mut phase_rx = tracker.phase_tx.subscribe();
     let deadline = tokio::time::Instant::now() + PRE_SHUTDOWN_DRAIN;
-    tokio::select! {
+    let outcome = tokio::select! {
         biased;
-        _ = phase_rx.wait_for(|phase| *phase == Phase::Aborting) => {
-            tracker.defer_or_abort(stream);
-        }
-        closed_by_peer = wait_for_peer_close(&stream, deadline) => {
-            if !closed_by_peer {
-                let _ = stream.set_zero_linger();
+        _ = phase_rx.wait_for(|phase| *phase == Phase::Aborting) => ReaperOutcome::Shutdown,
+        _ = evict_rx => ReaperOutcome::Evicted,
+        closed_by_peer = wait_for_peer_close(guarded.stream(), deadline) => {
+            if closed_by_peer {
+                ReaperOutcome::PeerClosed
+            } else {
+                ReaperOutcome::TimedOut
             }
-            drop(stream);
         }
+    };
+    match outcome {
+        ReaperOutcome::Shutdown => {
+            if let Some(stream) = guarded.into_clean() {
+                tracker.defer_or_abort(stream);
+            }
+        }
+        ReaperOutcome::PeerClosed => {
+            drop(guarded.into_clean());
+        }
+        ReaperOutcome::Evicted | ReaperOutcome::TimedOut => {}
     }
 }
 
@@ -322,12 +399,10 @@ impl AsyncWrite for TrackedTcpStream {
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        if self.tracker.is_shutting_down() {
-            // Defer TCP FIN while draining so sockets whose peer never closes
-            // remain in ESTABLISHED and can be closed abortively (SO_LINGER=0
-            // -> RST) instead of lingering in FIN_WAIT_2.
-            return Poll::Ready(Ok(()));
-        }
+        // Send TCP FIN normally in every phase so polite keep-alive and
+        // `Connection: close` clients see EOF and close cleanly within
+        // milliseconds; if a peer never sends FIN, `drain_or_abort` still holds
+        // the handle and aborts it via `SO_LINGER=0` (TCP RST).
         match self.inner.as_mut() {
             Some(stream) => Pin::new(stream).poll_shutdown(cx),
             None => Poll::Ready(Ok(())),
@@ -372,15 +447,22 @@ impl Drop for TrackedTcpStream {
         let mut state = self.tracker.state.lock().unwrap_or_else(|e| e.into_inner());
         match state.phase {
             Phase::Running if !externally_stopping => {
-                let handle = tokio::runtime::Handle::try_current().ok();
-                let guard = handle.as_ref().and_then(|_| {
-                    ReaperGuard::try_enter(Arc::clone(&self.tracker), MAX_PRE_SHUTDOWN_DRAIN)
-                });
-                drop(state);
-                if let (Some(handle), Some(guard)) = (handle, guard) {
+                let handle = self
+                    .tracker
+                    .runtime
+                    .clone()
+                    .or_else(|| Handle::try_current().ok());
+                if let Some(handle) = handle {
+                    let (guard, evict_rx, evicted) =
+                        ReaperGuard::enter_locked(Arc::clone(&self.tracker), &mut state);
+                    drop(state);
+                    if let Some(evict_tx) = evicted {
+                        let _ = evict_tx.send(());
+                    }
                     let tracker = Arc::clone(&self.tracker);
-                    handle.spawn(reap_pre_shutdown(tracker, stream, guard));
+                    handle.spawn(reap_pre_shutdown(tracker, stream, evict_rx, guard));
                 } else {
+                    drop(state);
                     let _ = stream.set_zero_linger();
                 }
             }
@@ -589,8 +671,12 @@ mod tests {
                     b"GET /shutdown-reply HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
                 )
                 .unwrap();
-            let body = read_http_200_body(&mut stream);
-            assert_eq!(body, "stopping-ok");
+            let mut full = String::new();
+            stream.read_to_string(&mut full).unwrap();
+            assert!(
+                full.starts_with("HTTP/1.1 200 OK\r\n") && full.ends_with("stopping-ok"),
+                "expected clean 200 OK + EOF during shutdown, got: {full:?}"
+            );
             drop(stream);
         });
 
@@ -811,5 +897,78 @@ mod tests {
         assert_eq!(rebound.local_addr().unwrap(), addr);
         drop(rebound);
         drop(lingering_closed);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn pre_shutdown_reaper_cap_evicts_oldest_without_resetting_newest() {
+        let tracker = ShutdownSockets::with_max_reapers(1);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let mut oldest_client = StdTcpStream::connect(addr).unwrap();
+        oldest_client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let (oldest_server, _) = listener.accept().await.unwrap();
+        drop(tracker.track(oldest_server));
+
+        let mut newest_client = StdTcpStream::connect(addr).unwrap();
+        newest_client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let (newest_server, _) = listener.accept().await.unwrap();
+        drop(tracker.track(newest_server));
+
+        // Dropping the second socket must evict the oldest reaper (sending RST
+        // or EOF to `oldest_client`) while keeping `newest_client`'s socket
+        // alive in the single reaper slot until `newest_client` closes cleanly.
+        let mut buf = [0u8; 16];
+        let oldest_res = oldest_client.read(&mut buf);
+        assert!(
+            matches!(oldest_res, Ok(0))
+                || matches!(
+                    oldest_res,
+                    Err(ref err)
+                        if !matches!(
+                            err.kind(),
+                            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                        )
+                ),
+            "expected oldest evicted socket to close or reset, got {oldest_res:?}"
+        );
+
+        newest_client
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        let newest_res = newest_client.read(&mut buf);
+        assert!(
+            matches!(
+                newest_res,
+                Err(ref err)
+                    if matches!(
+                        err.kind(),
+                        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                    )
+            ),
+            "expected newest socket to stay open in reaper slot, got {newest_res:?}"
+        );
+
+        let wait_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while tracker.active_reapers.load(Ordering::Acquire) != 1
+            && tokio::time::Instant::now() < wait_deadline
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(tracker.active_reapers.load(Ordering::Acquire), 1);
+
+        drop(newest_client);
+        let wait_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while tracker.active_reapers.load(Ordering::Acquire) != 0
+            && tokio::time::Instant::now() < wait_deadline
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(tracker.active_reapers.load(Ordering::Acquire), 0);
+        drop(oldest_client);
     }
 }

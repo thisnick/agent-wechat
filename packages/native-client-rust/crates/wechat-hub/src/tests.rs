@@ -528,6 +528,36 @@ async fn restart_reuses_ports_while_clients_hold_connections_open() {
     second.shutdown().await.unwrap();
 }
 
+fn gated_handler(
+    entered: oneshot::Sender<()>,
+    release: oneshot::Receiver<()>,
+    body: &'static str,
+) -> impl Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = &'static str> + Send>>
+       + Clone
+       + Send
+       + Sync
+       + 'static {
+    use std::sync::Mutex;
+
+    let entered = Arc::new(Mutex::new(Some(entered)));
+    let release = Arc::new(Mutex::new(Some(release)));
+    move || {
+        let entered = Arc::clone(&entered);
+        let release = Arc::clone(&release);
+        Box::pin(async move {
+            let tx = entered.lock().unwrap().take();
+            if let Some(tx) = tx {
+                let _ = tx.send(());
+            }
+            let rx = release.lock().unwrap().take();
+            if let Some(rx) = rx {
+                let _ = rx.await;
+            }
+            body
+        })
+    }
+}
+
 /// Requests already in progress when shutdown starts must finish instead of being
 /// cut off after 5 s: the TLS listener allows 30 s and the local listener waits
 /// without a limit. Uses controlled handler gates and Tokio's paused clock so the
@@ -535,7 +565,6 @@ async fn restart_reuses_ports_while_clients_hold_connections_open() {
 #[tokio::test(flavor = "current_thread")]
 async fn in_progress_responses_survive_past_five_seconds_across_shutdown() {
     use axum::{routing::get, Router};
-    use std::sync::Mutex;
 
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
@@ -559,31 +588,10 @@ async fn in_progress_responses_survive_past_five_seconds_across_shutdown() {
     let (tls_entered_tx, tls_entered_rx) = oneshot::channel::<()>();
     let (tls_release_tx, tls_release_rx) = oneshot::channel::<()>();
 
-    let gated =
-        |entered: oneshot::Sender<()>, release: oneshot::Receiver<()>, body: &'static str| {
-            let entered = Arc::new(Mutex::new(Some(entered)));
-            let release = Arc::new(Mutex::new(Some(release)));
-            move || {
-                let entered = Arc::clone(&entered);
-                let release = Arc::clone(&release);
-                async move {
-                    let tx = entered.lock().unwrap().take();
-                    if let Some(tx) = tx {
-                        let _ = tx.send(());
-                    }
-                    let rx = release.lock().unwrap().take();
-                    if let Some(rx) = rx {
-                        let _ = rx.await;
-                    }
-                    body
-                }
-            }
-        };
-
     let router = Router::new()
         .route(
             "/slow-local",
-            get(gated(
+            get(gated_handler(
                 local_entered_tx,
                 local_release_rx,
                 "local-completed-after-stop",
@@ -591,7 +599,7 @@ async fn in_progress_responses_survive_past_five_seconds_across_shutdown() {
         )
         .route(
             "/slow-tls",
-            get(gated(
+            get(gated_handler(
                 tls_entered_tx,
                 tls_release_rx,
                 "tls-completed-after-stop",
