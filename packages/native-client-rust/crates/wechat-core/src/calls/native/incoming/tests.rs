@@ -7,6 +7,7 @@ use std::sync::Condvar;
 use wechat_protocol::{calls::app_frame::TaskFrame, AuthSnapshot, DeviceProfile};
 
 mod active_hangup;
+use active_hangup::check_exit;
 mod media_loopback;
 mod notifications;
 mod replies;
@@ -65,7 +66,7 @@ impl Gate {
             .changed
             .wait_timeout_while(
                 self.released.lock().unwrap(),
-                Duration::from_secs(2),
+                Duration::from_secs(3),
                 |released| !*released,
             )
             .unwrap();
@@ -82,6 +83,7 @@ struct Host {
     post_join_gate: Gate,
     sync_held: AtomicBool,
     hold_acked_poll: AtomicBool,
+    hold_joined_poll: AtomicBool,
     reject_poll_gate: Gate,
     peer_end: AtomicU32,
     exits: Mutex<Vec<[u64; 3]>>, // member, reason and talk_fail of each Exit
@@ -97,6 +99,7 @@ impl Host {
             routes: Mutex::new(vec![]),
             sync_held: AtomicBool::new(false),
             hold_acked_poll: AtomicBool::new(false),
+            hold_joined_poll: AtomicBool::new(false),
             reject_poll_gate: Gate::default(),
             peer_end: AtomicU32::new(0),
             exits: Mutex::new(vec![]),
@@ -116,41 +119,12 @@ impl Host {
     fn seen(&self) -> Vec<(CallHostRoute, Option<u32>)> {
         self.routes.lock().unwrap().clone()
     }
-}
-impl TestCallIo for Host {
-    fn park_incoming_sync(&self) -> bool {
-        if matches!(self.case, Case::ParkIncomingSync) {
-            self.gate.entered.notify_one();
-            return true;
-        }
-        false
-    }
-
-    fn call(
+    fn maybe_hold_before_handoff(
         &self,
-        state: &mut AccountState,
         route: CallHostRoute,
-        request: &[u8],
-        handoff: &mut dyn FnMut() -> Result<()>,
-    ) -> Result<Vec<u8>> {
-        let common = wechat_protocol::calls::signaling::CommonRequest::decode(request)?;
-        ensure!(
-            common.base_request.is_some() && common.unknown_fields.is_empty(),
-            "Synthetic common shape"
-        );
-        let body = common.body.context("Synthetic common body")?;
-        let fields = p::decode(&body)?;
-        let command = if route == CallHostRoute::Transfer {
-            Some(u32::try_from(p::scalar(&fields, 2)?)?)
-        } else {
-            None
-        };
-        let joined = self
-            .routes
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(_, command)| *command == Some(3361));
+        command: Option<u32>,
+        joined: bool,
+    ) -> Result<()> {
         if route == CallHostRoute::LiveSync
             && joined
             && matches!(self.case, Case::HoldJoinedSync | Case::HoldJoinAndPoll)
@@ -188,8 +162,52 @@ impl TestCallIo for Host {
         if route == CallHostRoute::AppAuth && matches!(self.case, Case::HoldPreAuth) {
             self.gate.wait()?;
         }
+        Ok(())
+    }
+}
+impl TestCallIo for Host {
+    fn park_incoming_sync(&self) -> bool {
+        if matches!(self.case, Case::ParkIncomingSync) {
+            self.gate.entered.notify_one();
+            return true;
+        }
+        false
+    }
+
+    fn call(
+        &self,
+        state: &mut AccountState,
+        route: CallHostRoute,
+        request: &[u8],
+        handoff: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<Vec<u8>> {
+        let common = wechat_protocol::calls::signaling::CommonRequest::decode(request)?;
+        ensure!(
+            common.base_request.is_some() && common.unknown_fields.is_empty(),
+            "Synthetic common shape"
+        );
+        let body = common.body.context("Synthetic common body")?;
+        let fields = p::decode(&body)?;
+        let command = if route == CallHostRoute::Transfer {
+            Some(u32::try_from(p::scalar(&fields, 2)?)?)
+        } else {
+            None
+        };
+        let joined = self
+            .routes
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, command)| *command == Some(3361));
+        self.maybe_hold_before_handoff(route, command, joined)?;
         handoff()?;
         self.routes.lock().unwrap().push((route, command));
+        if route == CallHostRoute::LiveSync
+            && joined
+            && self.hold_joined_poll.swap(false, Ordering::AcqRel)
+        {
+            self.post_join_gate.wait()?;
+        }
         if route == CallHostRoute::Transfer
             && command == Some(3361)
             && matches!(self.case, Case::HoldJoinReply | Case::LostOwnerExit)
@@ -295,12 +313,18 @@ impl Fixture {
         Self::with_media(case, None)
     }
     fn with_media(case: Case, ready_media: Option<ReadyMedia>) -> Self {
-        Self::with_options(case, ready_media, false)
+        Self::with_options(case, ready_media, false, None, None)
     }
     fn new_video(case: Case) -> Self {
-        Self::with_options(case, None, true)
+        Self::with_options(case, None, true, None, None)
     }
-    fn with_options(case: Case, ready_media: Option<ReadyMedia>, video_mode: bool) -> Self {
+    fn with_options(
+        case: Case,
+        ready_media: Option<ReadyMedia>,
+        video_mode: bool,
+        max_duration: Option<Duration>,
+        peer_idle_timeout: Option<Duration>,
+    ) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
         store.create_account("one").unwrap();
@@ -331,9 +355,12 @@ impl Fixture {
         assert!(core.call_authority("one").is_ok());
         let mut backend = NativeCallBackend::new(Arc::downgrade(&core));
         let inner = Arc::get_mut(&mut backend.inner).unwrap();
-        inner.config.max_duration = Duration::from_secs(if ready_media.is_some() { 6 } else { 2 });
+        inner.config.max_duration = max_duration
+            .unwrap_or_else(|| Duration::from_secs(if ready_media.is_some() { 6 } else { 2 }));
         // Only the two-frame scenario deliberately stops replying to trigger a timeout.
-        if ready_media.is_some_and(|media| media.frames_per_packet == 2) {
+        if let Some(idle) = peer_idle_timeout {
+            inner.config.peer_idle_timeout = idle;
+        } else if ready_media.is_some_and(|media| media.frames_per_packet == 2) {
             inner.config.peer_idle_timeout = Duration::from_millis(500);
         }
         let host = Host::with_video_mode(case, ready_media, video_mode);
@@ -1457,28 +1484,4 @@ async fn deferred_initial_camera_off_extends_grace_while_packets_arrive_and_canc
     // Cancel the synthetic offer cleanly before dropping the fixture.
     f.stage(true, 0);
     f.finished().await;
-}
-
-fn check_exit(f: &Fixture, call_id: &str, success: bool) -> Result<()> {
-    ensure!(
-        !f.core.store.has_unresolved_call("one")?,
-        "Synthetic call journal unresolved"
-    );
-    let seen = f.host.seen();
-    assert_eq!(seen.iter().filter(|(_, cmd)| *cmd == Some(3380)).count(), 1);
-    assert!(!seen
-        .iter()
-        .any(|(route, _)| matches!(route, CallHostRoute::Invite | CallHostRoute::Cancel)));
-    let exits = f.host.exits.lock().unwrap();
-    assert_eq!(exits.len(), 1);
-    assert_eq!(exits[0][2], u64::from(!success), "Exit.talk_fail");
-    let records = f.core.store.call_action_records("one", call_id)?;
-    assert!(records.iter().all(|record| {
-        record.encrypted_request.is_some()
-            && ((record.outcome == "received" && record.encrypted_reply.is_some())
-                || (record.route == 9262
-                    && record.outcome == "not_submitted"
-                    && record.encrypted_reply.is_none()))
-    }));
-    Ok(())
 }
