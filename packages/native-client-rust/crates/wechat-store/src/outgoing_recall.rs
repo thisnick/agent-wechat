@@ -643,6 +643,42 @@ mod tests {
         }
     }
     #[test]
+    fn several_recalls_are_stored_together_or_not_at_all() {
+        let (_temporary, store) = fixture();
+        create(&store, "a", "taken", "used", "taken");
+        let (first, second) = (op("a", "first"), op("a", "second"));
+        let hashes = ["one", "two"].map(|name| {
+            ["request", "target", "source"].map(|part| digest(&format!("{part}:{name}")))
+        });
+        let admit = |second_key: &str| {
+            let admissions = [
+                (&first, "key1", &hashes[0]),
+                (&second, second_key, &hashes[1]),
+            ]
+            .map(
+                |(operation, key, [request, target, source])| RecallAdmission {
+                    key,
+                    request_hash: request,
+                    recall: AdmittedRecall::New {
+                        operation,
+                        target_key: target,
+                        source_key: source,
+                        encrypted: b"encrypted",
+                    },
+                },
+            );
+            store.admit_message_recalls("a", &admissions)
+        };
+        assert!(codes::IDEMPOTENCY_CONFLICT.is(&admit("used").err().unwrap()));
+        assert!(store.message_recall("a", "first").is_err());
+        assert!(store
+            .message_recall_by_key("a", "key1", &hashes[0][0])
+            .unwrap()
+            .is_none());
+        let stored = admit("key2").unwrap();
+        assert!(stored.iter().all(|(_, created)| *created));
+    }
+    #[test]
     fn several_recalls_are_claimed_together_or_not_at_all() {
         let (_temporary, store) = fixture();
         create(&store, "a", "first", "key1", "one");

@@ -99,7 +99,7 @@ import { NATIVE_MAX_SOURCE_BYTES } from "./native.generated.ts";
 import { decimal, id, listQuery, NativeApiError } from "./native-transport.ts";
 import { NativeProfileMethods } from "./native-profile.ts";
 export { NativeApiError, validateNativeBaseUrl } from "./native-transport.ts";
-export type { NativeClientOptions, NativeListOptions } from "./native-transport.ts";
+export type { ExpiredRecall, NativeClientOptions, NativeListOptions } from "./native-transport.ts";
 export type { NativeBinaryContent, NativeImageQuality } from "./native-images.ts";
 export type { NativeOwnImage, NativeOwnQrCode } from "./native-profile.ts";
 /** Contact lists default to confirmed saved friends; all includes other cached people. */

@@ -203,6 +203,7 @@ fn a_message_that_expires_in_the_queue_is_left_out_of_the_request() {
     assert_eq!(done[0].state, "failed");
     assert_eq!(done[0].result["status"], "not_eligible");
     assert_eq!(done[0].result["code"], "recall_window_expired");
+    assert_eq!(done[0].result["reason"], "within_2_minutes");
     assert_eq!(done[1].result["status"], "recalled");
 }
 

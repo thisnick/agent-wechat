@@ -16,7 +16,9 @@ export type ExpiredRecall = { messageId: string; limit: string };
 function expiredRecalls(value: unknown): ExpiredRecall[] | undefined {
   if (!Array.isArray(value) || !value.length || value.length > 100) return undefined;
   const items: ExpiredRecall[] = [];
-  for (const { messageId, limit } of value) {
+  for (const item of value) {
+    if (!item || typeof item !== "object") return undefined;
+    const { messageId, limit } = item;
     if (typeof messageId !== "string" || !messageId || messageId.length > 4096 || typeof limit !== "string" || !/^[a-z0-9_]{1,80}$/.test(limit))
       return undefined;
     items.push({ messageId, limit });
