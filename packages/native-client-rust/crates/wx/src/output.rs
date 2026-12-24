@@ -439,6 +439,18 @@ fn format_size(bytes: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
+/// The unread count, with a note when the chat was marked unread by hand.
+fn unread_cell(chat: &Value) -> String {
+    let count = chat["unreadCount"]
+        .as_i64()
+        .map_or_else(|| "—".into(), |count| count.to_string());
+    if chat["markedUnread"] == true {
+        format!("{count} (marked)")
+    } else {
+        count
+    }
+}
+
 fn chat_row(chat: &Value) -> [String; 5] {
     let id = chat["id"].as_str().or_else(|| chat["username"].as_str());
     let name = chat["displayName"]
@@ -459,9 +471,7 @@ fn chat_row(chat: &Value) -> [String; 5] {
         shortened(name.unwrap_or("—"), 28),
         one_line(id.unwrap_or("—")),
         one_line(kind.unwrap_or("—")),
-        chat["unreadCount"]
-            .as_i64()
-            .map_or_else(|| "—".into(), |count| count.to_string()),
+        unread_cell(chat),
         shortened(chat["lastMessage"]["text"].as_str().unwrap_or("—"), 40),
     ]
 }
@@ -614,6 +624,21 @@ fn label(key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_chat_list_notes_a_chat_marked_unread_by_hand() {
+        use serde_json::json;
+        let unread = |chat: Value| chat_row(&chat)[3].clone();
+        assert_eq!(
+            unread(json!({"unreadCount": 0, "markedUnread": true})),
+            "0 (marked)"
+        );
+        assert_eq!(
+            unread(json!({"unreadCount": 2, "markedUnread": false})),
+            "2"
+        );
+        assert_eq!(unread(json!({"unreadCount": null})), "—");
+    }
 
     #[test]
     fn app_messages_without_text_print_their_subtype() {

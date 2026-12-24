@@ -4,7 +4,7 @@ import type { NativeThread } from "@agent-wechat/shared";
 import { formatLocale, t } from "./i18n.ts";
 import type { FoldState, ThreadFolding } from "./thread-folding.ts";
 import type { PreferenceState, ThreadMuting, ThreadPinning } from "./thread-pinning.ts";
-import { threadPreview } from "./thread-preview.ts";
+import { threadBadgeCount, threadPreview } from "./thread-preview.ts";
 import { Icon } from "./ui.tsx";
 
 export function ThreadInfoCard({
@@ -26,6 +26,7 @@ export function ThreadInfoCard({
   onEnter: () => void;
   onLeave: () => void;
 }) {
+  const unread = threadBadgeCount(thread);
   return createPortal(
     <div ref={card} id={infoId} role="tooltip" className="thread-info-card" onPointerEnter={onEnter} onPointerLeave={onLeave}>
       <div className="thread-info-heading">
@@ -45,10 +46,10 @@ export function ThreadInfoCard({
         <Icon name={thread.kind === "group" ? "people" : "chat"} />
         <span>{[accountName, thread.kind === "group" ? t("conversationRow.groupChat") : t("conversationRow.directChat")].filter(Boolean).join(" · ")}</span>
       </div>
-      {(!!thread.unreadCount || thread.muted === true || thread.folded === true) && (
+      {(unread > 0 || thread.muted === true || thread.folded === true) && (
         <div className="thread-info-meta">
           {[
-            thread.unreadCount ? t("conversationRow.unread", { unreadCount: thread.unreadCount }) : "",
+            unread > 0 ? t("conversationRow.unread", { unreadCount: unread }) : "",
             thread.muted === true ? t("conversationRow.notificationsMuted") : "",
             thread.folded === true ? t("threadFold.minimizedBadge") : "",
           ]

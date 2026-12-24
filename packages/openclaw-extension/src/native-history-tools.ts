@@ -9,7 +9,7 @@ import { prepareNativeAttachment, type NativePrepareMediaParams } from "./native
 import { hasMediaReplyPartial, isMediaReplyReference, renderEmbeddedQuote } from "./native-quote.ts";
 import { comparableNativeSummary, formatNativeSummary, isKnownNativeSummary } from "./native-summary.ts";
 import { getWeChatRuntime } from "./runtime.ts";
-import { resolveWeChatAccount } from "./types.ts";
+import { resolveWeChatToolAccount } from "./account-routing.ts";
 import { nativeRecallInfo } from "./native-recall-state.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
 
@@ -125,7 +125,7 @@ export function createNativeArchiveTools(context: OpenClawPluginToolContext, dep
 function createLookupTools(context: OpenClawPluginToolContext, dependencies: Dependencies, archive: boolean): ChannelAgentTool[] {
   const currentConfig = () => context.getRuntimeConfig?.() ?? context.runtimeConfig ?? context.config;
   if (!currentConfig()) return [];
-  const selected = resolveWeChatAccount(currentConfig() as Record<string, unknown>);
+  const selected = resolveWeChatToolAccount(currentConfig(), context);
   if (!selected?.native || !selected.enabled) return [];
   const configurationKey = nativeConfigurationKey(selected.native);
   if (!archive && context.messageChannel !== "agent-wechat") return [];
@@ -172,7 +172,7 @@ function createLookupTools(context: OpenClawPluginToolContext, dependencies: Dep
         signal?.throwIfAborted();
         context.assertInvocationCurrent?.();
         const cfg = currentConfig();
-        const account = resolveWeChatAccount(cfg as Record<string, unknown>);
+        const account = resolveWeChatToolAccount(cfg, context);
         if (
           !account?.enabled ||
           !account.native ||

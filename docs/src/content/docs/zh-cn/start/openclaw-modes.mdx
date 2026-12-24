@@ -1,7 +1,7 @@
 ---
 title: 托管或外部
 description: 让 OpenClaw 自己启动 Daemon，或连接到你单独运行的 Daemon。
-sourceHash: "87298be833c7"
+sourceHash: "9b534739dff3"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -50,5 +50,32 @@ OpenClaw 会在 `PATH` 中查找 `wx`，你也可以把 `executable` 设为它�
 - **令牌通过管道传给子进程，** 而不是以文件、参数或环境变量的形式。与托管模式搭配使用的 `serverConfig` 不能设置 `tokenFile`。
 - **外部模式绝不会停止或退出登录** Daemon。停止 Gateway 只会关闭它与 Daemon 的连接。
 - **如果 Daemon 在远程机器上，** 请参阅[从其他机器访问](/start/remote/)了解 HTTPS 和令牌的设置。
-- 一个 OpenClaw 通道对应一个微信账号。
 </Aside>
+
+## 运行多个账号 \{#run-several-accounts}
+
+在 `channels.agent-wechat.native` 下保留一个托管或外部 Daemon 连接。把每个账号的 `accountId` 移到对应的账号条目中，并使用能覆盖这些账号的令牌。例如，将下面的内容与上面的连接设置合并到你的 OpenClaw 配置中。
+
+```json
+{
+  "channels": {
+    "agent-wechat": {
+      "defaultAccount": "sales",
+      "accounts": {
+        "sales": { "native": { "accountId": "wx-sales" }, "dmPolicy": "allowlist", "allowFrom": ["wxid_a"] },
+        "support": { "native": { "accountId": "wx-support" }, "dmPolicy": "allowlist", "allowFrom": ["wxid_b"] }
+      }
+    }
+  },
+  "bindings": [
+    { "agentId": "sales-agent", "match": { "channel": "agent-wechat", "accountId": "sales" } },
+    { "agentId": "support-agent", "match": { "channel": "agent-wechat", "accountId": "support" } }
+  ]
+}
+```
+
+每个条目使用不同的 Daemon 账号 ID。除非替换，每个账号都会继承消息规则和媒体限制。替换列表或群组映射会替换整个值。你可以为每个账号设置显示用的 `name`。要启用通话，请把 `calls` 移到恰好一个账号下，例如 `accounts.sales.calls`。使用具名账号时，通道级和插件级的 `calls` 无效。更改 `defaultAccount` 后，通话仍保留在你选择的账号上。
+
+使用具名账号时，OpenClaw 必须先确定当前轮次对应的微信账号，智能体才能使用归档搜索或登录等微信工具。这些工具只使用该账号；即使同一个智能体也处理其他通道的会话，这些工具在那些会话中也不可用。
+
+如果两个账号共用一个智能体，请把 `session.dmScope` 设为 `per-account-channel-peer`，使它们的私聊保持分开。同一个群在该智能体上共享一个会话。

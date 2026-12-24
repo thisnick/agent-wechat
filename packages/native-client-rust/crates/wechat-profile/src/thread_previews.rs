@@ -10,6 +10,23 @@ struct PreviewRoom {
 }
 
 impl ProfileReader {
+    /// For a chat marked unread by hand, the time of its last activity, or 0
+    /// when it has none. `None` without the mark or without a session row.
+    pub fn thread_unread_mark(&self, thread: &str) -> Result<Option<i64>> {
+        validate_name(thread)?;
+        let c = self.snapshot.open(self.role("session.db", "threads")?)?;
+        let session: Option<(i64, i64)> = c
+            .query_row(
+                "SELECT COALESCE(status,0),COALESCE(last_timestamp,0) \
+                 FROM SessionTable WHERE username=?1",
+                [thread],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        Ok(session
+            .filter(|(status, _)| crate::thread_unread_mark::status_marked(*status))
+            .map(|(_, last_time)| last_time))
+    }
     /// Read the saved pin bit for ordinary contacts and active groups in one
     /// query. Incomplete identities and unsupported built-in peers stay unknown.
     pub fn thread_pinned(&self, threads: &[String]) -> Result<BTreeMap<String, Option<bool>>> {

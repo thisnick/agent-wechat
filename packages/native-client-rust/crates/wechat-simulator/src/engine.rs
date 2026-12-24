@@ -20,6 +20,8 @@ mod contacts;
 mod favorites;
 #[path = "group_engine.rs"]
 mod groups;
+#[path = "inbound_engine.rs"]
+mod inbound;
 #[path = "media_engine.rs"]
 mod media;
 #[path = "moments_engine.rs"]
@@ -30,6 +32,8 @@ mod own_profile;
 mod pats;
 #[path = "red_packet_engine.rs"]
 mod red_packets;
+#[path = "session_marks_engine.rs"]
+mod session_marks;
 
 /// This database is synthetic remote state, never the hub's registry/profile.
 pub struct Engine {
@@ -284,38 +288,14 @@ impl Engine {
                 notification,
             } => {
                 check_session(&db, &session)?;
-                validate_destination(&db, &session.account, &notification.peer_username)?;
-                ensure!(
-                    notification.client_message_id.len() <= 256
-                        && !notification.client_message_id.is_empty()
-                        && notification.last_message_create_time > 0,
-                    "invalid_read_notification"
-                );
-                ensure!(
-                    db.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM messages WHERE account=?1 AND server_id=?2)",
-                        params![session.account, notification.last_message_server_id],
-                        |r| r.get::<_, bool>(0)
-                    )?,
-                    "read_boundary_not_found"
-                );
-                let payload = serde_json::to_string(&notification)?;
-                let previous: Option<String> = db
-                    .query_row(
-                        "SELECT payload FROM read_receipts WHERE account=?1 AND client_id=?2",
-                        params![session.account, notification.client_message_id],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                ensure!(
-                    previous.as_ref().is_none_or(|value| value == &payload),
-                    "read_identity_conflict"
-                );
-                db.execute(
-                    "INSERT OR IGNORE INTO read_receipts VALUES(?1,?2,?3)",
-                    params![session.account, notification.client_message_id, payload],
-                )?;
-                Ok(json!({"accepted":true}))
+                session_marks::read(&db, &session, &notification)
+            }
+            Request::SessionMark {
+                session,
+                notification,
+            } => {
+                check_session(&db, &session)?;
+                session_marks::mark(&db, &session, &notification)
             }
             Request::MomentNoticesRead {
                 session,
@@ -868,6 +848,9 @@ impl Engine {
                 };
                 return moments::act(&mut db, &account, action, notify);
             }
+            mark @ (Control::ThreadUnread { .. } | Control::ThreadRead { .. }) => {
+                return session_marks::remote_mark(&mut db, mark)
+            }
             Control::MomentNoticesRead {
                 account,
                 up_to,
@@ -1069,44 +1052,23 @@ impl Engine {
                 peer,
                 body,
                 self_sent,
-                notify: notification,
+                notify,
                 sender,
-            } => {
-                let envelope = if self_sent {
-                    validate_peer(&peer)?;
-                    ensure!(sender.is_none(), "sender_requires_group");
-                    String::new()
-                } else {
-                    group_envelope(&db, &account, &peer, sender.as_deref())?
-                };
-                ensure!(
-                    !body.is_empty() && body.len() <= 64 * 1024,
-                    "invalid_message"
-                );
-                seed(&mut db, &account)?;
-                let body = format!("{envelope}{body}");
-                let tx = db.transaction()?;
-                let time = clock(&tx)?;
-                let (from, to) = if self_sent {
-                    (own(&account), peer)
-                } else {
-                    (peer, own(&account))
-                };
-                let (_, command) = store_message(
-                    &tx,
-                    &account,
-                    1,
-                    &from,
-                    &to,
-                    (body.as_bytes(), "<msgsource/>"),
-                    time,
-                )?;
-                append(&tx, &account, &command)?;
-                if notification {
-                    notify(&tx, &account, 1)?;
-                }
-                tx.commit()?;
-            }
+                reply_to,
+                partial,
+            } => inbound::receive(
+                &mut db,
+                inbound::InboundParams {
+                    account: &account,
+                    peer: &peer,
+                    body: &body,
+                    self_sent,
+                    notify,
+                    sender: sender.as_deref(),
+                    reply_to: reply_to.as_deref(),
+                    partial: partial.as_ref(),
+                },
+            )?,
             Control::SavedLoginFault { account, code } => {
                 seed(&mut db, &account)?;
                 match code {
