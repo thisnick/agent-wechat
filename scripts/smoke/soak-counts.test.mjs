@@ -31,12 +31,14 @@ const CONTROL = "control.sqlite from crates/wechat-store/src/lib.rs:290:9";
 const REGISTRY = "registry.sqlite from crates/wechat-store/src/lib.rs:350:9";
 
 // A report with the given entries; anything left out is empty.
-function report({ store = {}, accountLocks = [], loops = {}, loopsBefore = loops } = {}) {
+function report({ store = {}, accountLocks = [], loops = {}, loopsBefore = loops, sync = [] } = {}) {
   const base = empty();
   const { admission, ...restStore } = store;
   return {
     store: { ...base.store, ...restStore, admission: { ...base.store.admission, ...admission } },
     accountLocks,
+    sync,
+    positionSaves: base.positionSaves,
     loopsBefore: { ...base.loopsBefore, ...loopsBefore },
     loops: { ...base.loops, ...loops },
   };

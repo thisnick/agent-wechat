@@ -242,7 +242,7 @@ impl Core {
         Ok(Some(message))
     }
 
-    /// Thread-read, session-entry and session-exit controls. Returns whether
+    /// Thread-read, unread-mark, session-entry and session-exit controls. Returns whether
     /// the command is finished.
     fn apply_remote_read_controls(
         &self,
@@ -254,14 +254,22 @@ impl Core {
             account,
             command,
             receipt,
-            origin: _,
+            origin,
         } = step;
+        if let Some(unread) =
+            crate::runtime::read_control::parse_remote_thread_unread(message, &state.own_username)
+        {
+            self.retain_control_raw(account, command, receipt)?;
+            self.apply_remote_thread_unread(account, &unread.thread, receipt, origin)?;
+            return Ok(true);
+        }
         if let Some(read) =
             crate::runtime::read_control::parse_remote_thread_read(message, &state.own_username)
         {
             let options = self.write_options(account, receipt)?;
             let (location, keys) = self.profile_location_keys(account)?;
             self.retain_control_raw(account, command, receipt)?;
+            self.supersede_remote_marks(account, &read.thread)?;
             let projection = wechat_profile::mark_read_thread(
                 &location,
                 &keys,

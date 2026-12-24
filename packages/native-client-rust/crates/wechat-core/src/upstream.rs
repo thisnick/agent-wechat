@@ -197,6 +197,24 @@ pub trait Upstream: Send + Sync {
     ) -> Result<wechat_protocol::webview_a8key::WebA8KeyResponse> {
         bail!(unavailable(self.kind()))
     }
+    /// Read a Mini Program's public information by AppID.
+    fn mini_program_info(
+        &self,
+        _state: &mut AccountState,
+        _app_id: &str,
+    ) -> Result<wechat_protocol::miniprogram::MiniProgramInfo> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Ask where to download the whole package of a Mini Program's released version.
+    fn mini_program_package_link(
+        &self,
+        _state: &mut AccountState,
+        _app_id: &str,
+        _version: u32,
+        _md5: &str,
+    ) -> Result<wechat_protocol::miniprogram::MiniProgramPackageLink> {
+        bail!(unavailable(self.kind()))
+    }
     fn group_detail_raw(&self, _state: &mut AccountState, _room: &str) -> Result<Vec<u8>> {
         bail!(
             "{}",
@@ -789,6 +807,15 @@ pub trait Upstream: Send + Sync {
     ) -> Result<()> {
         bail!(unavailable(self.kind()))
     }
+    /// Tell other devices of this account that a conversation was marked
+    /// unread, or read without naming a message (`statusnotify`, CGI 251).
+    fn notify_session_mark(
+        &self,
+        _state: &mut AccountState,
+        _notification: &wechat_protocol::SessionMarkNotification,
+    ) -> Result<wechat_protocol::SessionReadReply> {
+        bail!(unavailable(self.kind()))
+    }
     /// Tell other devices of this account that Moments notices were read
     /// (`statusnotify`, CGI 251, opcode 7).
     fn notify_moment_notices_read(
@@ -838,6 +865,18 @@ pub trait Upstream: Send + Sync {
         let http = public_media_http(self)?;
         block_on(wechat_protocol::media::download_advertised_avatar_async(
             source, &*http,
+        ))
+    }
+    /// Download a contact's private remark image over verified HTTPS.
+    fn download_contact_remark_image(
+        &self,
+        _state: &mut AccountState,
+        address: &str,
+    ) -> Result<Vec<u8>> {
+        require_native(self.kind())?;
+        let http = public_media_http(self)?;
+        block_on(wechat_protocol::download_contact_remark_image_async(
+            address, &*http,
         ))
     }
     fn download_sticker(

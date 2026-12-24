@@ -290,6 +290,33 @@ async function pinJourney(streams) {
   await assert.rejects(a.sendByKey("personal", "all-after-leave"), (error) => error.status === 404);
 }
 
+/** Describe a contact and set, read and remove its private image, over the SDK and `wx`. */
+async function contactNotesJourney() {
+  const settled = (label, matches) =>
+    waitFor(label, async () => {
+      const contact = await a.contact("personal", "sim_mei");
+      return !contact.remarkPending && matches(contact) && contact;
+    });
+  await cli("contacts", "set", "sim_mei", "--description", "Met in Lisbon");
+  await settled("contact description", (contact) => contact.description === "Met in Lisbon");
+  const picture = join(temporary, "remark-image-source");
+  // One red pixel, as PNG.
+  await writeFile(picture, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", "base64"));
+  await cli("contacts", "set", "sim_mei", "--remark-image", picture);
+  const { remarkImageRevision } = await settled("remark image", (contact) => contact.remarkImageRevision);
+  const image = await a.contactRemarkImage("personal", "sim_mei");
+  assert.deepEqual([image.contentType, image.etag], ["image/jpeg", `"${remarkImageRevision}"`]);
+  const held = await fetch(`${hub.ready.endpoint}/v1/accounts/personal/contacts/sim_mei/remark-image`, {
+    headers: { Authorization: `Bearer ${(await readFile(hub.ready.tokenFile, "utf8")).trim()}`, "If-None-Match": image.etag },
+  });
+  assert.deepEqual([held.status, held.headers.get("etag"), (await held.arrayBuffer()).byteLength], [304, image.etag, 0]);
+  const saved = join(temporary, "remark-image.jpg");
+  await cli("contacts", "remark-image", "sim_mei", "--output", saved);
+  assert.deepEqual(new Uint8Array(await readFile(saved)), image.bytes);
+  await a.removeContactRemarkImage("personal", "sim_mei");
+  await cli("contacts", "set", "sim_mei", "--clear-description");
+  await settled("cleared contact notes", (contact) => contact.description === null && contact.remarkImageRevision === null);
+}
 // This journey owns a separate synthetic account so send counts and lost-ACK
 // faults cannot affect the existing personal/work account acceptance checks.
 async function quoteMentionJourney() {
@@ -499,6 +526,28 @@ async function bulkGroupFillJourney() {
   await waitFor(`${account} logout committed`, async () => (await a.operation(account, logout.id)).state === "succeeded");
 }
 
+// The simulator's one Mini Program, through the CLI, the daemon and the SDK.
+async function checkMiniProgram() {
+  const app = "wx0123456789abcdef";
+  const info = await cli("miniprogram", "info", app);
+  assert.equal(info.name, "Trail Map");
+  const output = join(temporary, "trail-map.wxapkg");
+  const directory = join(temporary, "trail-map");
+  const fetched = await cli("miniprogram", "fetch", app, "--output", output, "--unpack", directory);
+  assert.equal(fetched.version, info.release.version);
+  assert.equal(fetched.unpacked.files, 2);
+  const file = await readFile(output);
+  assert.equal(createHash("md5").update(file).digest("hex"), info.release.md5);
+  assert.deepEqual(file, Buffer.from(await a.miniProgramPackage("personal", app, info.release.version)));
+  assert.equal(await readFile(join(directory, "pages", "index.js"), "utf8"), "Page({})");
+  // Neither an existing file nor an existing directory is written over.
+  await assert.rejects(cli("miniprogram", "fetch", app, "--output", output), /already exists/);
+  await assert.rejects(cli("miniprogram", "fetch", app, "--unpack", directory), /already exists/);
+  const both = join(temporary, "both");
+  await assert.rejects(cli("miniprogram", "fetch", app, "--output", both, "--unpack", both), /name the same path/);
+  await assert.rejects(a.miniProgram("personal", "wxffffffffffffffff"), (error) => error.code === "mini_program_rejected");
+}
+
 try {
   remote = await start("upstream");
   controlToken = (await readFile(remote.ready.controlTokenFile, "utf8")).trim();
@@ -511,6 +560,8 @@ try {
   assert.equal(capabilities.upstream, "simulator");
   assert.deepEqual(capabilities.mediaKinds, ["image", "file", "video", "voice"]);
   await assert.rejects(a.prepareOfficialProfile({ path: "/not-a-real-profile" }), (error) => error.code === "unsupported_simulator_operation");
+
+  await checkMiniProgram();
 
   let streamA = subscribe(a, "personal");
   let streamB = subscribe(b, "personal");
@@ -561,6 +612,7 @@ try {
   assert.equal((await cli("messages", "get", "filehelper", selfMessage.id)).body, selfMessage.body);
 
   await pinJourney([streamA, streamB]);
+  await contactNotesJourney();
   const quoteMentionReceipts = await quoteMentionJourney();
   await bulkGroupFillJourney();
 
@@ -580,8 +632,13 @@ try {
   assert.equal((await committed(streamB, "incoming", resumeCursor)).data.messageId, missed.data.messageId);
   await unsubscribe(streamA);
   await unsubscribe(streamB);
+  const markedUnread = async (thread) => (await a.thread("personal", thread)).markedUnread;
+  await control({ op: "thread_unread", account: "personal", peer: "filehelper" });
+  await waitFor("unread mark from another device", () => markedUnread("filehelper"));
   await stopHub();
   await control({ op: "inbound", account: "personal", peer: "sim_mei", body: "Arrived while the hub was stopped", notify: false });
+  await control({ op: "thread_unread", account: "personal", peer: "sim_mei", notify: false });
+  await control({ op: "thread_read", account: "personal", peer: "filehelper", notify: false });
   hub = await start("hub", ["--upstream", remote.ready.upstream]);
   const restarted = await attach();
   assert.equal(restarted.serverId, initialStatus.serverId);
@@ -590,6 +647,10 @@ try {
   await waitFor("durable catch-up after hub restart", async () =>
     (await a.messages("personal", "sim_mei")).items.some((item) => item.body === "Arrived while the hub was stopped"),
   );
+  await waitFor("unread mark made while the hub was stopped", () => markedUnread("sim_mei"));
+  await waitFor("read made while the hub was stopped", async () => !(await markedUnread("filehelper")));
+  await control({ op: "thread_read", account: "personal", peer: "sim_mei" });
+  await waitFor("read on another device", async () => !(await markedUnread("sim_mei")));
   const caughtUp = (await a.messages("personal", "sim_mei")).items.find((item) => item.body === "Arrived while the hub was stopped");
   assert.equal(
     (await a.events("personal", resumeCursor, 200)).items.find((event) => event.kind === "message.committed" && event.data.messageId === caughtUp.id).data
@@ -883,12 +944,14 @@ try {
         "inbound push",
         "SSE resume",
         "restart and catch-up",
+        "unread marks and reads from another device, live and while the hub was stopped",
         "account isolation",
         "revocation/logout",
         "virtual clock expiry",
         "advertised media stays unavailable",
         "unhandled status controls do not block live messages",
         "unknown sync retention",
+        "Mini Program lookup, package download and unpacking",
         "launcher startup/shutdown and cleanup",
       ],
     }),

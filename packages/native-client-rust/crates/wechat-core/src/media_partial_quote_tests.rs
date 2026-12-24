@@ -45,6 +45,7 @@ async fn photo_and_video_partial_quote_replies_project_and_read_back_excerpt() {
             "partial-photo-reply-1",
             quoted_request(MediaKind::Image, photo_src.id, partial_target.clone()),
         )
+        .await
         .unwrap();
     let photo_done = wait_job_done(&core, &photo_job.id).await;
     assert_eq!(photo_done.state, "accepted", "{photo_done:?}");
@@ -78,7 +79,7 @@ async fn photo_and_video_partial_quote_replies_project_and_read_back_excerpt() {
     let thumb_src = core
         .upload_source("one", "thumb.jpg", "image/jpeg", &jpeg(32))
         .unwrap();
-    let guard = core.lock_account("one").await.unwrap();
+    let guard = core.lock_media_job("one").await.unwrap();
     let video_job = core
         .send_media(
             "one",
@@ -96,6 +97,7 @@ async fn photo_and_video_partial_quote_replies_project_and_read_back_excerpt() {
                 quote: Some(partial_target),
             },
         )
+        .await
         .unwrap();
     let mut plan = tests::saved_plan(&core, &video_job.id);
     assert_eq!(plan.media_quote.as_ref(), Some(&expected_quote));
@@ -170,6 +172,7 @@ async fn voice_reply_rejects_partial_quote_and_receive_ignores_partialtext_on_vo
                 }),
             },
         )
+        .await
         .unwrap_err();
     assert!(codes::UNSUPPORTED_QUOTE_SEND_KIND.is_in(&err), "{err:#}");
 

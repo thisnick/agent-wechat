@@ -1,7 +1,7 @@
 ---
 title: 已读回执
 description: OpenClaw 何时把微信聊天标为已读，以及如何更改。
-sourceHash: "d016f1f3b7a7"
+sourceHash: "f3c120c39984"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -14,7 +14,7 @@ import { Aside } from '@astrojs/starlight/components';
 | `never` | 从不标记。聊天在你的手机上保持未读。 |
 | `on_model_dispatch` | 只有 OpenClaw 为这条消息启动了模型运行之后才标记。比 `on_inbound` 更严格（见下文）。 |
 
-标为已读针对的是**整个聊天**，直到最新的一条消息。微信会收到通知，所以你的手机和其他设备上的未读标记也会消失。
+标为已读针对的是**整个聊天**，直到最新的一条消息。微信会收到通知，所以你的手机和其他设备上的未读标记也会消失。这也包括你[手动标为未读](/use/read/#mark-a-chat-unread)的聊天。
 
 ```json
 "native": {

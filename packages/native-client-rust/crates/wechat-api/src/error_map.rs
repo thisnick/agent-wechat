@@ -100,7 +100,9 @@ mod recorded_tail;
 /// The error's own message is exactly this code.
 const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // Reading a message's article: the message has no Official Account article link; the
-    // page could not be fetched or has no article; WeChat refused to authorize the page.
+    // page could not be fetched or has no article; WeChat refused to authorize the page, or
+    // sent the read to its blocked-page notice.
+    ("article_blocked", StatusCode::BAD_GATEWAY),
     ("article_link_required", StatusCode::CONFLICT),
     ("article_unavailable", StatusCode::BAD_GATEWAY),
     ("article_upstream_rejected", StatusCode::BAD_GATEWAY),
@@ -118,6 +120,16 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("group_pin_unsupported_message", StatusCode::BAD_REQUEST),
     ("group_pins_unavailable", StatusCode::BAD_GATEWAY),
     ("group_qr_code_unavailable", StatusCode::BAD_GATEWAY),
+    // The AppID is malformed. Then, in order: the download failed; another version was
+    // released since; the file is damaged or not a package; it is over the size limit;
+    // nothing is released, or no such package; WeChat refused or sent an unreadable reply.
+    ("invalid_mini_program_app", StatusCode::BAD_REQUEST),
+    ("mini_program_download_failed", StatusCode::BAD_GATEWAY),
+    ("mini_program_package_changed", StatusCode::CONFLICT),
+    ("mini_program_package_invalid", StatusCode::BAD_GATEWAY),
+    ("mini_program_package_too_large", StatusCode::CONFLICT),
+    ("mini_program_package_unavailable", StatusCode::NOT_FOUND),
+    ("mini_program_rejected", StatusCode::BAD_GATEWAY),
     ("no_own_profile_change", StatusCode::BAD_REQUEST),
     ("own_avatar_not_set", StatusCode::NOT_FOUND),
     ("own_avatar_upload_failed", StatusCode::BAD_GATEWAY),
@@ -142,6 +154,12 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("contact_not_found", StatusCode::NOT_FOUND),
     ("contact_privacy_pending", StatusCode::CONFLICT),
     ("contact_privacy_unresolved", StatusCode::CONFLICT),
+    ("contact_remark_image_not_set", StatusCode::NOT_FOUND),
+    ("contact_remark_image_unavailable", StatusCode::BAD_GATEWAY),
+    (
+        "contact_remark_image_update_failed",
+        StatusCode::BAD_GATEWAY,
+    ),
     ("contact_request_not_actionable", StatusCode::CONFLICT),
     ("contact_snapshot_incomplete", StatusCode::CONFLICT),
     ("custom_sticker_not_found", StatusCode::NOT_FOUND),
@@ -189,6 +207,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_contact_card_request", StatusCode::BAD_REQUEST),
     ("invalid_contact_idempotency_key", StatusCode::BAD_REQUEST),
     ("invalid_contact_input", StatusCode::BAD_REQUEST),
+    ("invalid_contact_remark_image", StatusCode::BAD_REQUEST),
     ("invalid_contact_request_id", StatusCode::BAD_REQUEST),
     ("invalid_contact_snapshot", StatusCode::CONFLICT),
     ("invalid_favorite_note", StatusCode::BAD_REQUEST),

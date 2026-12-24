@@ -54,7 +54,8 @@ const EXIT_READ_EXCLUDED_PEERS: &[&str] = &[
     "notification_messages",
 ];
 
-/// Clear this session through a frozen server timestamp, preserving later rows.
+/// Clear this session through a frozen server timestamp, preserving later rows,
+/// and remove its unread mark (see [`apply_thread_unread_mark`]).
 /// Unlike an exact-ID projection, this reconciles an older counter/list mismatch
 /// when the entire known session is before the boundary. It performs no RPC.
 pub fn mark_read_thread(
@@ -173,8 +174,8 @@ fn project_thread_read(
     };
     let clear = old_clear.max(through_time);
     tx.execute(
-        "UPDATE SessionTable SET unread_count=?1,unread_first_msg_srv_id=?2,last_clear_unread_timestamp=?3,unread_first_pat_msg_local_id=CASE WHEN ?1=0 THEN 0 ELSE unread_first_pat_msg_local_id END,unread_first_pat_msg_sort_seq=CASE WHEN ?1=0 THEN 0 ELSE unread_first_pat_msg_sort_seq END WHERE username=?4",
-        params![after, first, clear, thread],
+        "UPDATE SessionTable SET unread_count=?1,unread_first_msg_srv_id=?2,last_clear_unread_timestamp=?3,unread_first_pat_msg_local_id=CASE WHEN ?1=0 THEN 0 ELSE unread_first_pat_msg_local_id END,unread_first_pat_msg_sort_seq=CASE WHEN ?1=0 THEN 0 ELSE unread_first_pat_msg_sort_seq END,status=status&~?5 WHERE username=?4",
+        params![after, first, clear, thread, thread_unread_mark::MARK_BITS],
     )?;
     tx.commit()?;
     Ok(ThreadExitReadProjection {

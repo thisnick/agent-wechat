@@ -10,24 +10,33 @@ import {
   type NativePage,
   type NativeSendIntent,
   type NativeThread,
-  type QuoteSendReference,
-  type NativeThreadMessage,
   type TextMentions,
 } from "@agent-wechat/shared";
 import { allMentionProblem, canMentionAll, mentionOptions, type MentionToken } from "./mentions.ts";
 import type { BrowserCache } from "./browser-cache.ts";
 import { HISTORY_TTL_MS, HistoryCache } from "./history-cache.ts";
-import { MEDIA_QUOTE_REFUSAL_CODES } from "./admission-errors.ts";
+import { MEDIA_QUOTE_REFUSAL_CODES, isUnreceivedSendNotFound } from "./admission-errors.ts";
 import { t } from "./i18n.ts";
-import { messageSummary } from "./thread-preview.ts";
+import { messageSummary, threadBadgeCount } from "./thread-preview.ts";
 import { canReply } from "./reply.ts";
 import { isMediaReply, pendingQuotePreview, quoteTargetMatches } from "./quote-preview.ts";
-import { buildQuoteSendReference, partialQuoteErrorMessages, unwrapReplyDraft, type ReplyDraft } from "./selection-quote.ts";
+import { buildQuoteSendReference, unwrapReplyDraft, type ReplyDraft } from "./selection-quote.ts";
 import { ContactQueries } from "./contact-queries.ts";
-import { StickerJobError } from "./sticker-jobs.ts";
-import { ContactCardSendError } from "./contact-card-helpers.ts";
-import { ForwardError } from "./forward-helpers.ts";
-import { FavoriteActionError } from "./favorites/favorites-helpers.ts";
+import {
+  canDismissPendingSend,
+  canRetryPendingSend,
+  invalidatesAllMentionPermission,
+  markSendCheckError,
+  markSendNotReceived,
+  markSendRetrying,
+  markSendRetryOutcome,
+  sendTextOptions,
+  shouldCheckPendingSendOnActivate,
+  type PendingSend,
+} from "./pending-send-state.ts";
+import { readableError } from "./readable-error.ts";
+
+export { readableError, type PendingSend };
 
 export type Account = {
   id: string;
@@ -35,18 +44,6 @@ export type Account = {
   ownUsername?: string | null;
   authenticated?: boolean;
   connection?: string;
-};
-export type PendingSend = {
-  key: string;
-  text: string;
-  threadId: string;
-  quote?: QuoteSendReference;
-  quotePreview?: NativeThreadMessage;
-  mentions?: TextMentions;
-  intent?: NativeSendIntent;
-  uncertain?: boolean;
-  dismissed?: boolean;
-  error?: string;
 };
 export type SessionState = {
   account: string | null;
@@ -100,109 +97,6 @@ function isSignOut(event: NativeEvent): boolean {
       event.data.state === "auth_required" ||
       event.data.reason === "auth_required")
   );
-}
-export function readableError(error: unknown): string {
-  if (error instanceof StickerJobError) return error.message;
-  if (error instanceof ContactCardSendError) return error.message;
-  if (error instanceof ForwardError) return error.message;
-  if (error instanceof FavoriteActionError) return error.message;
-  if (error instanceof NativeApiError)
-    return (
-      (
-        {
-          unauthorized: t("session.agentWechatHubAccessKey"),
-          forbidden: t("session.accessKeyDoesnTAllow"),
-          owner_token_required: t("session.ownerTokenRequired"),
-          invalid_token_name: t("session.invalidTokenName"),
-          invalid_token_accounts: t("session.invalidTokenAccounts"),
-          invalid_token_scopes: t("session.invalidTokenScopes"),
-          invalid_token_expiry: t("session.invalidTokenExpiry"),
-          token_limit_reached: t("session.tokenLimitReached"),
-          auth_required: t("session.signWechatAgain"),
-          operation_in_progress: t("session.profileHasOperationProgressWait"),
-          account_sign_out_required: t("session.signOutBeforeRemovingProfile"),
-          account_confirmation_mismatch: t("session.profileConfirmationDoesNotMatch"),
-          read_state_conflict: t("session.conversationChangedRefreshTryAgain"),
-          idempotency_conflict: t("session.sendKeyAlreadyUse"),
-          contact_not_found: t("session.contactCardNotFound"),
-          unsupported_contact_card_target: t("session.contactCardUnsupported"),
-          invalid_contact_card_request: t("session.contactCardInvalid"),
-          invalid_forward_request: t("session.forwardInvalid"),
-          forward_source_thread_mismatch: t("session.forwardSourceMismatch"),
-          unsupported_forward_message_type: t("session.forwardUnsupportedType"),
-          unsupported_combine_message_type: t("session.forwardCombineUnsupported"),
-          forward_disabled: t("session.forwardDisabled"),
-          forward_media_unavailable: t("session.forwardMediaUnavailable"),
-          forward_payload_too_large: t("session.forwardPayloadTooLarge"),
-          message_recalled: t("session.forwardRecalled"),
-          invalid_mentions: t("session.chooseMentionedMembersAgain"),
-          invalid_mention_text: t("session.messageMentionPositionsInvalidEdit"),
-          mentions_require_group: t("session.mentionsAvailableGroupsOnly"),
-          mention_member_unavailable: t("session.mentionedMemberUnavailableRemoveMention"),
-          mention_group_membership_unavailable: t("session.refreshGroupSMembersBefore"),
-          mention_all_forbidden: t("session.canTMentionEveryoneGroup"),
-          mention_all_permission_unavailable: t("session.groupPermissionsUnavailableRefreshGroup"),
-          quote_mentions_unsupported: t("session.hubCannotCombineMentionsQuoted"),
-          quote_target_unavailable: t("session.messageNoLongerAvailableQuote"),
-          quote_target_mismatch: t("session.quotedMessageChangedSelectAgain"),
-          quote_target_ambiguous: t("session.messageCannotIdentifiedReliablyChoose"),
-          quote_content_unavailable: t("session.contentMessageCannotQuoted"),
-          ...partialQuoteErrorMessages(),
-          quote_sender_unavailable: t("session.senderMessageUnavailable"),
-          unsupported_quote_send_kind: t("session.unsupportedQuoteSendKind"),
-          unsupported_quote_type: t("session.messageTypeCannotQuotedYet"),
-          invalid_quote_reference: t("session.selectMessageWantReplyAgain"),
-          invalid_quote_request: t("session.selectMessageWantReplyAgain"),
-          unsupported_simulator_operation: t("session.actionIsnTAvailableSimulator"),
-          unsupported_application_media: t("session.messageDoesnTContainSupported"),
-          unsupported_group_creation: t("session.groupCreationIsnTAvailable"),
-          invalid_group_members: t("session.chooseDistinctContactsGroupCreation"),
-          ordinary_contact_required: t("session.oneTheseContactsCannotAdded"),
-          ordinary_group_required: t("session.refreshGroupCheckStillMember"),
-          group_contact_unavailable: t("session.refreshGroupBeforeChangingSettings"),
-          group_state_incomplete: t("session.refreshGroupBeforeChangingSettings"),
-          contact_snapshot_unavailable: t("session.refreshGroupBeforeChangingSettings"),
-          group_qr_code_unavailable: t("session.groupQrUnavailable"),
-          invalid_group_operation: t("session.invalidGroupOperation"),
-          operation_cannot_cancel: t("session.changeHasStartedCanNo"),
-          invalid_group_text: t("session.useNameMost512Utf"),
-          fold_requires_mute: t("threadFold.muteBeforeMinimizing"),
-          thread_folding_unavailable: t("threadFold.unavailableRefreshCheck"),
-          wecom_unpin_rejected: t("threadFold.wecomUnpinRejected"),
-          pagination_cursor_expired: t("session.historyViewExpiredReopenConversation"),
-          contact_label_name_empty: t("session.contactLabelNameEmpty"),
-          contact_label_name_too_long: t("session.contactLabelNameTooLong"),
-          contact_label_name_invalid_character: t("session.contactLabelNameInvalidChar"),
-          contact_label_name_taken: t("session.contactLabelNameTaken"),
-          contact_label_not_found: t("session.contactLabelNotFound"),
-          contact_label_id_invalid: t("session.contactLabelInvalid"),
-          contact_label_id_repeated: t("session.contactLabelInvalid"),
-          wecom_contact_required: t("session.wecomContactRequired"),
-          wecom_context_required: t("session.wecomContextRequired"),
-          wecom_labels_unsupported: t("session.wecomLabelsUnsupported"),
-          wecom_privacy_unsupported: t("session.wecomPrivacyUnsupported"),
-          favorite_not_found: t("session.favoriteNotFound"),
-          favorite_not_a_note: t("session.favoriteNotANote"),
-          favorite_tag_not_found: t("session.favoriteTagNotFound"),
-          favorite_change_rejected: t("session.favoriteChangeRejected"),
-          favorite_change_uncertain: t("session.favoriteChangeUncertain"),
-          favorite_details_failed: t("session.favoriteDetailsFailed"),
-          favorite_details_incomplete: t("session.favoriteDetailsIncomplete"),
-          favorite_media_unavailable: t("session.favoriteMediaUnavailable"),
-          favorite_media_upload_failed: t("session.favoriteMediaUploadFailed"),
-          favorite_note_conflict_unsaved: t("session.favoriteNoteConflictUnsaved"),
-          favorites_security_check_required: t("session.favoritesSecurityCheckRequired"),
-          invalid_favorite_tag: t("session.invalidFavoriteTag"),
-          invalid_favorite_text: t("session.invalidFavoriteText"),
-          invalid_favorite_type: t("session.invalidFavoriteType"),
-          unsupported_favorite_message_type: t("session.unsupportedFavoriteMessageType"),
-          unsupported_favorite_note: t("session.unsupportedFavoriteNote"),
-          invalid_media_batch: t("session.invalidMediaBatch"),
-          media_set_too_small: t("session.mediaSetTooSmall"),
-        } as Record<string, string>
-      )[error.code] ?? t("session.agentWechatHubRequestFailed", { code: error.code })
-    );
-  return t("session.couldnTReachAgentWechat");
 }
 function timestamp(value: string | null): number {
   return value && /^\d+$/.test(value) ? Number(value) : Date.parse(value ?? "") || 0;
@@ -369,6 +263,8 @@ export class HubSession {
   private stream?: AbortController;
   private cursor = "0";
   private pending = new Map<string, PendingSend[]>();
+  private retryingSends = new Set<string>();
+  private sendRetryEpoch = new Map<string, number>();
   private histories = new HistoryCache();
   private historyLoaded = false;
   private historySource = "";
@@ -507,6 +403,7 @@ export class HubSession {
     this.eventListeners.clear();
     this.eventGapListeners.clear();
     this.histories.clear();
+    this.sendRetryEpoch.clear();
   }
   deactivate(account = this.value.account): void {
     this.resetAccount(account, false);
@@ -666,7 +563,7 @@ export class HubSession {
       this.persist();
       void this.watch(account, generation, controller.signal);
       void this.loadCatalog(account, generation).catch(() => {});
-      for (const send of sends) void this.checkSend(send.key);
+      for (const send of this.value.sends) if (shouldCheckPendingSendOnActivate(send)) void this.checkSend(send.key);
     }
   }
   async reconcile(): Promise<void> {
@@ -742,7 +639,7 @@ export class HubSession {
           this.fresh(cached) &&
           readBoundary.lastMessage !== undefined &&
           (readBoundary.lastMessage?.id ?? null) === (cached.messages.at(-1)?.id ?? null) &&
-          readBoundary.unreadCount === 0
+          threadBadgeCount(readBoundary) === 0
         ) {
           this.historyLoaded = true;
           this.restored.delete(restoredKey);
@@ -781,7 +678,7 @@ export class HubSession {
           loading: false,
         });
         this.remember();
-        if ((readBoundary.unreadCount ?? 0) <= 0) return;
+        if (threadBadgeCount(readBoundary) <= 0) return;
         try {
           await this.client.markRead(account, threadId, readBoundary.readStateVersion);
           if (this.current(account, generation)) await this.refreshThread(account, threadId, generation);
@@ -937,7 +834,7 @@ export class HubSession {
   async readOnInteraction(account: string, threadId: string): Promise<void> {
     if (this.stopped || account !== this.value.account || threadId !== this.value.selected || !this.historyLoaded || this.value.opening) return;
     const thread = this.value.threads.find((item) => item.id === threadId);
-    if (!thread?.readStateVersion || (thread.unreadCount ?? 0) <= 0) return;
+    if (!thread?.readStateVersion || threadBadgeCount(thread) <= 0) return;
     const generation = this.generation;
     const version = thread.readStateVersion;
     const key = JSON.stringify([account, threadId, version]);
@@ -1168,7 +1065,11 @@ export class HubSession {
         },
       ];
     this.publish({
-      sends: sends.map((send) => (send.key === key || send.intent?.id === intent.id ? { ...send, intent, uncertain: false, error: undefined } : send)),
+      sends: sends.map((send) =>
+        send.key === key || send.intent?.id === intent.id
+          ? { ...send, intent, uncertain: false, failed: false, retrySubmission: undefined, error: undefined }
+          : send,
+      ),
     });
     if (intent.localMessageId) {
       await this.canonical(account, intent.localMessageId, generation);
@@ -1460,17 +1361,72 @@ export class HubSession {
   async checkSend(key: string): Promise<void> {
     const account = this.value.account,
       generation = this.generation;
-    if (!account) return;
-    const known = this.value.sends.find((send) => send.key === key)?.intent;
+    if (!account || this.retryingSends.has(key)) return;
+    const entry = this.value.sends.find((send) => send.key === key);
+    if (!entry) return;
+    const epoch = this.sendRetryEpoch.get(key) ?? 0;
+    const known = entry.intent;
     try {
       const receipt = known ? await this.client.send(account, known.id) : await this.client.sendByKey(account, key);
+      if (!this.current(account, generation) || this.retryingSends.has(key) || (this.sendRetryEpoch.get(key) ?? 0) !== epoch) return;
       if (this.value.sends.find((send) => send.key === key)?.intent !== known) return;
       if ("clientId" in receipt) await this.acceptReceipt(receipt, account, generation, key);
     } catch (error) {
-      if (this.current(account, generation) && this.value.sends.find((send) => send.key === key)?.intent === known)
-        this.publish({
-          sends: this.value.sends.map((send) => (send.key === key ? { ...send, uncertain: true, error: readableError(error) } : send)),
-        });
+      if (!this.current(account, generation) || this.retryingSends.has(key) || (this.sendRetryEpoch.get(key) ?? 0) !== epoch) return;
+      const latest = this.value.sends.find((send) => send.key === key);
+      if (!latest || latest.intent !== known) return;
+      if (!known && isUnreceivedSendNotFound(error)) {
+        if (latest.failed && !latest.retrySubmission) return;
+        this.publish({ sends: markSendNotReceived(this.value.sends, key) });
+        return;
+      }
+      this.publish({ sends: markSendCheckError(this.value.sends, key, error) });
+    }
+  }
+  async retrySend(key: string): Promise<void> {
+    const account = this.value.account;
+    if (!account || this.retryingSends.has(key)) return;
+    const send = this.value.sends.find((entry) => entry.key === key);
+    if (!send || !canRetryPendingSend(send)) return;
+    this.sendRetryEpoch.set(key, (this.sendRetryEpoch.get(key) ?? 0) + 1);
+    this.retryingSends.add(key);
+    this.publish({ sends: markSendRetrying(this.value.sends, key) });
+    try {
+      const intent = await this.client.sendText(account, send.threadId, send.text, key, sendTextOptions(send));
+      if (!this.stopped && this.value.account === account) {
+        await this.acceptReceipt(intent, account, this.generation, key);
+        try {
+          const latestReceipt = await this.client.send(account, intent.id);
+          if (!this.stopped && this.value.account === account) await this.acceptReceipt(latestReceipt, account, this.generation, key);
+        } catch {
+          /* The intent is already recorded; events or status check will update it. */
+        }
+      } else {
+        const sends = (this.pending.get(account) ?? []).map((entry) =>
+          entry.key === key ? { ...entry, intent, uncertain: false, failed: false, retrySubmission: undefined, error: undefined } : entry,
+        );
+        this.pending.set(account, sends);
+        this.receipts?.write(account, sends);
+      }
+    } catch (error) {
+      const isAuthError = error instanceof NativeApiError && error.code === "auth_required";
+      if (!this.stopped && this.value.account === account && isAuthError) this.signedOut(account);
+      if (!this.stopped && this.value.account === account) {
+        const current = this.value.sends.find((entry) => entry.key === key);
+        if (!current || current.intent) return;
+        const outcome = markSendRetryOutcome(this.value.sends, key, error);
+        if (outcome.definiteRefusal && this.value.selected === send.threadId && invalidatesAllMentionPermission(error)) this.invalidateAllMentionPermission();
+        this.publish({ sends: outcome.sends });
+      } else {
+        const existing = this.pending.get(account) ?? [];
+        const current = existing.find((entry) => entry.key === key);
+        if (!current || current.intent) return;
+        const outcome = markSendRetryOutcome(existing, key, error);
+        this.pending.set(account, outcome.sends);
+        this.receipts?.write(account, outcome.sends);
+      }
+    } finally {
+      this.retryingSends.delete(key);
     }
   }
   async cancelSend(key: string): Promise<void> {
@@ -1490,11 +1446,7 @@ export class HubSession {
   }
   dismissSend(key: string): void {
     this.publish({
-      sends: this.value.sends.map((send) =>
-        send.key === key && (send.uncertain || ["failed", "rejected", "cancelled", "needs_review"].includes(send.intent?.state ?? ""))
-          ? { ...send, dismissed: true }
-          : send,
-      ),
+      sends: this.value.sends.map((send) => (send.key === key && canDismissPendingSend(send) ? { ...send, dismissed: true } : send)),
     });
   }
 }

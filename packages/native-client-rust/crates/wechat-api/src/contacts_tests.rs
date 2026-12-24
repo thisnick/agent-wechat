@@ -473,3 +473,53 @@ async fn contact_label_edits_need_admin_a_numeric_id_and_the_account_but_no_key(
     )
     .await;
 }
+
+#[tokio::test]
+async fn remark_image_routes_check_scopes_and_the_image_first() {
+    let (_temp, _core, app) = setup();
+    let send = |method: &str, token: String, body: Vec<u8>| {
+        let request = Request::builder()
+            .method(method)
+            .uri("/v1/accounts/one/contacts/peer/remark-image")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "image/png")
+            .body(Body::from(body))
+            .unwrap();
+        let app = app.clone();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status().as_u16();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            let code = body["error"]["code"].as_str().unwrap_or_default();
+            (status, code.to_owned())
+        }
+    };
+    let token = |scope: &str| {
+        let grant = json!({"name": scope, "accounts": ["one"], "scopes": [scope]});
+        let request = Request::post("/v1/tokens")
+            .header("authorization", format!("Bearer {OWNER}"))
+            .header("content-type", "application/json")
+            .body(Body::from(grant.to_string()))
+            .unwrap();
+        let app = app.clone();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            body["token"].as_str().unwrap().to_owned()
+        }
+    };
+    let (read, media) = (token("read").await, token("media").await);
+    let forbidden = (403, "forbidden".to_owned());
+    assert_eq!(send("GET", read, vec![]).await, forbidden);
+    assert_ne!(send("GET", media.clone(), vec![]).await, forbidden);
+    assert_eq!(send("PUT", media.clone(), vec![1]).await, forbidden);
+    assert_eq!(send("DELETE", media, vec![]).await, forbidden);
+
+    let invalid = (400, "invalid_contact_remark_image".to_owned());
+    assert_eq!(send("PUT", OWNER.into(), vec![]).await, invalid);
+    let large = vec![0; wechat_core::MAX_PROFILE_IMAGE_INPUT_BYTES + 1];
+    let (_, code) = send("PUT", OWNER.into(), large).await;
+    assert_eq!(code, "image_size_limit");
+}

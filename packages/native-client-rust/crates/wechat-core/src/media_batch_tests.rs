@@ -106,6 +106,7 @@ async fn a_set_sends_each_item_in_order_with_one_group() {
     let before = wechat_protocol::wire::unix_time().unwrap();
     let job = core
         .send_media_batch("one", "set", batch(items, true))
+        .await
         .unwrap();
     assert_eq!(job.kind, SEND_BATCH_KIND);
     let job = ended(&core, &job.id).await;
@@ -162,6 +163,7 @@ async fn a_batch_not_sent_as_a_set_carries_no_group() {
     let items = (0..2).map(|n| image(&core, &format!("{n}.png"))).collect();
     let job = core
         .send_media_batch("one", "plain", batch(items, false))
+        .await
         .unwrap();
     let job = ended(&core, &job.id).await;
     assert_eq!(job.state, "accepted");
@@ -183,6 +185,7 @@ async fn a_failed_item_does_not_stop_the_batch() {
     items[1].source_id = broken.id;
     let job = core
         .send_media_batch("one", "gap", batch(items, true))
+        .await
         .unwrap();
     let job = ended(&core, &job.id).await;
     assert_eq!(job.state, "partial");
@@ -210,6 +213,7 @@ async fn retry_sends_the_cancelled_items_and_retries_a_failed_item_job() {
     let items: Vec<_> = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
     let job = core
         .send_media_batch("one", "again", batch(items.clone(), true))
+        .await
         .unwrap();
     // Item 1's own job ended as it does when the transport drops before the upload.
     let row = core.store.media_job("one", &job.id).unwrap();
@@ -266,48 +270,56 @@ async fn retry_sends_the_cancelled_items_and_retries_a_failed_item_job() {
 async fn a_batch_is_checked_whole_before_it_is_queued() {
     let (_dir, core, _cdn, _) = connected(None, png(2));
     let one = image(&core, "0.png");
-    let reject = |request, code: wechat_error::ErrorCode| {
-        let error = core.send_media_batch("one", "bad", request).unwrap_err();
-        assert!(code.is(&error), "{error:#}");
-    };
-    reject(batch(vec![one.clone()], false), codes::INVALID_MEDIA_BATCH);
-    reject(
-        batch(vec![one.clone(); 100], false),
-        codes::INVALID_MEDIA_BATCH,
-    );
     let mut file = one.clone();
     file.kind = MediaKind::File;
-    reject(
-        batch(vec![one.clone(), file], false),
-        codes::INVALID_MEDIA_BATCH,
-    );
-    reject(
-        batch(vec![one.clone(); 2], true),
-        codes::MEDIA_SET_TOO_SMALL,
-    );
     let mut quality = one.clone();
     quality.video_quality = Some(VideoSendQuality::Original);
-    reject(
-        batch(vec![one.clone(), quality], false),
-        codes::INVALID_VIDEO_QUALITY,
-    );
+    for (request, code) in [
+        (batch(vec![one.clone()], false), codes::INVALID_MEDIA_BATCH),
+        (
+            batch(vec![one.clone(); 100], false),
+            codes::INVALID_MEDIA_BATCH,
+        ),
+        (
+            batch(vec![one.clone(), file], false),
+            codes::INVALID_MEDIA_BATCH,
+        ),
+        (
+            batch(vec![one.clone(); 2], true),
+            codes::MEDIA_SET_TOO_SMALL,
+        ),
+        (
+            batch(vec![one.clone(), quality], false),
+            codes::INVALID_VIDEO_QUALITY,
+        ),
+    ] {
+        let error = core
+            .send_media_batch("one", "bad", request)
+            .await
+            .unwrap_err();
+        assert!(code.is(&error), "{error:#}");
+    }
     let mut missing = one.clone();
     missing.source_id = "missing".into();
     assert!(core
         .send_media_batch("one", "bad", batch(vec![one.clone(), missing], false))
+        .await
         .is_err());
     assert!(core.store.media_job_by_key("one", "send:bad").is_err());
 
     // The same key and request return the first job; another request under it is refused.
     let first = core
         .send_media_batch("one", "same", batch(vec![one.clone(); 3], true))
+        .await
         .unwrap();
     let again = core
         .send_media_batch("one", "same", batch(vec![one.clone(); 3], true))
+        .await
         .unwrap();
     assert_eq!(again.id, first.id);
     let error = core
         .send_media_batch("one", "same", batch(vec![one; 3], false))
+        .await
         .unwrap_err();
     assert!(codes::IDEMPOTENCY_CONFLICT.is(&error));
     ended(&core, &first.id).await;
@@ -348,6 +360,7 @@ async fn a_batch_cancelled_by_logout_is_not_sent_again() {
     let items = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
     let job = core
         .send_media_batch("one", "fenced", batch(items, true))
+        .await
         .unwrap();
     core.store
         .begin_logout(&logout_operation("logout-test"), b"logout-epoch")
@@ -368,6 +381,7 @@ async fn a_running_batch_stopped_by_logout_does_not_resume_after_login() {
     let items = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
     let job = core
         .send_media_batch("one", "logout-running", batch(items, true))
+        .await
         .unwrap();
     assert_eq!(
         starts.recv_timeout(Duration::from_secs(10)).unwrap(),
@@ -405,6 +419,7 @@ async fn a_batch_fenced_by_logout_epoch_ends_cancelled_after_restart_and_login()
     let items = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
     let job = core
         .send_media_batch("one", "logout-restart", batch(items, true))
+        .await
         .unwrap();
     // Simulate logout while the batch was running, followed by a crash before it could finish.
     assert!(core.store.claim_media_job("one", &job.id).unwrap());
@@ -439,6 +454,7 @@ async fn a_cancelled_batch_cannot_be_retried_after_logout_and_login() {
     let items: Vec<_> = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
     let job = core
         .send_media_batch("one", "cancel-then-logout", batch(items.clone(), true))
+        .await
         .unwrap();
     let cancelled = core.cancel_media_job("one", &job.id).unwrap();
     assert_eq!(cancelled.state, "cancelled");
@@ -469,6 +485,7 @@ async fn cancelling_a_queued_batch_also_cancels_its_existing_child_job() {
     let items: Vec<_> = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
     let job = core
         .send_media_batch("one", "queued-with-child", batch(items.clone(), true))
+        .await
         .unwrap();
     let mut row = core.store.media_job("one", &job.id).unwrap();
     let plan: BatchPlan = serde_json::from_slice(
@@ -552,6 +569,7 @@ async fn recovering_a_cancelled_running_batch_also_cancels_its_child() {
     let items: Vec<_> = (0..2).map(|n| image(&core, &format!("{n}.png"))).collect();
     let job = core
         .send_media_batch("one", "recover-cancel", batch(items.clone(), false))
+        .await
         .unwrap();
     assert!(core.store.claim_media_job("one", &job.id).unwrap());
     let first_child = core
@@ -599,6 +617,7 @@ async fn a_batch_asked_to_stop_is_not_paused() {
     let items = (0..2).map(|n| image(&core, &format!("{n}.png"))).collect();
     let job = core
         .send_media_batch("one", "stop", batch(items, false))
+        .await
         .unwrap();
     assert!(core.store.claim_media_job("one", &job.id).unwrap());
     assert!(core.store.pause_media_batch("one", &job.id, None).unwrap());
@@ -620,6 +639,7 @@ async fn uploads_a_batch_may_still_send_are_kept() {
     let items: Vec<_> = (0..2).map(|n| image(&core, &format!("{n}.png"))).collect();
     let job = core
         .send_media_batch("one", "kept", batch(items.clone(), false))
+        .await
         .unwrap();
     let error = core.release_upload("one", &items[1].source_id).unwrap_err();
     assert!(codes::UPLOAD_IN_USE.is(&error), "{error:#}");

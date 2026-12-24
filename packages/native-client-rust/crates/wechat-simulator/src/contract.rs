@@ -5,6 +5,10 @@ pub const HOST: &str = "simulation.invalid.wechat.com";
 pub const MAX_BODY: usize = 1024 * 1024;
 pub const MAX_MEDIA_BODY: usize = 36 * 1024 * 1024;
 
+/// Prefix of the address of a synthetic contact's remark image, followed by
+/// its username.
+pub(crate) const REMARK_IMAGE_ADDRESS: &str = "agentwechat-simulator://remark-image/";
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Session {
@@ -113,6 +117,12 @@ pub enum Request {
         session: Session,
         notification: wechat_protocol::SessionReadNotification,
     },
+    /// Cross-device conversation mark that names no message (`statusnotify`,
+    /// opcode 1 or 13).
+    SessionMark {
+        session: Session,
+        notification: wechat_protocol::SessionMarkNotification,
+    },
     /// Cross-device Moments notice read notification (`statusnotify`, opcode 7).
     MomentNoticesRead {
         session: Session,
@@ -128,6 +138,10 @@ pub enum Request {
         username: String,
     },
     Avatar {
+        session: Session,
+        username: String,
+    },
+    ContactRemarkImage {
         session: Session,
         username: String,
     },
@@ -225,10 +239,12 @@ impl Request {
             Self::Poll { .. } => "poll",
             Self::Media { .. } => "media",
             Self::Read { .. } => "read",
+            Self::SessionMark { .. } => "session_mark",
             Self::MomentNoticesRead { .. } => "moment_notices_read",
             Self::Contacts { .. } => "contacts",
             Self::OpenImContact { .. } => "openim_contact",
             Self::Avatar { .. } => "avatar",
+            Self::ContactRemarkImage { .. } => "contact_remark_image",
             Self::GroupMutation { .. } => "group_mutation",
             Self::ContactMutation { .. } => "contact_mutation",
             Self::GroupDetail { .. } => "group_detail",
@@ -732,6 +748,25 @@ pub enum Control {
         /// Synthetic sticker count on a seeded comment.
         #[serde(default)]
         sticker_count: u32,
+        #[serde(default = "yes")]
+        notify: bool,
+    },
+    /// Another device of this account marked a chat unread. Delivered as
+    /// incoming `AddMsg` type 51 (`StatusNotify` opcode 13).
+    ThreadUnread {
+        account: String,
+        /// The chat's username.
+        peer: String,
+        #[serde(default = "yes")]
+        notify: bool,
+    },
+    /// Another device of this account opened a chat and left it, which reads
+    /// it. Delivered as incoming `AddMsg` type 51 (`StatusNotify` opcodes 2 and
+    /// 5).
+    ThreadRead {
+        account: String,
+        /// The chat's username.
+        peer: String,
         #[serde(default = "yes")]
         notify: bool,
     },
