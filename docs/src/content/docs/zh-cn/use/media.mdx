@@ -1,7 +1,7 @@
 ---
 title: 发送与下载附件
 description: 发送文件、图片、视频和语音消息，查看各类限制，并下载你收到的内容。
-sourceHash: "4f87761b4d56"
+sourceHash: "e14fd1b4a8ee"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -195,6 +195,38 @@ wx messages media filehelper MESSAGE_ID --item 3_0 --output ./q3.pdf
 </Tabs>
 
 条目中的图片提供原图和缩略图；视频提供普通副本和缩略图；文件则提供文件本身。当 CDN 拒绝条目图片的原图时，Daemon 会改为获取其标准副本，资源的 `actualVariant` 会说明保存的是哪一个副本。这些副本保存在 Daemon 自己的媒体文件中，不会写入官方 Profile，也不会自动下载。
+
+## 将语音消息转为文字 \{#turn-a-voice-note-into-text}
+
+微信可以将语音消息的内容转写为文字。如有需要，Daemon 会先下载该语音消息，然后将其音频发送给微信，并最多等待一分钟获取文字。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages transcribe MESSAGE_ID
+```
+
+命令会输出文字，并在标准错误输出中显示文字由谁生成。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/transcript"
+```
+
+响应包含 `text`、`status` 和 `provider`。令牌需要 `read` 和 `media` 权限范围。不是语音消息的消息会返回 `voice_message_required` 错误。
+
+</TabItem>
+</Tabs>
+
+文字会与消息一同保存，与官方应用的做法相同。再次请求时会直接返回已保存的文字，而不会再向微信请求，此时消息也会带有 `transcript` 字段。这包括你在官方 Linux 应用中转写过的语音消息。消息被撤回后，文字也会被删除。
+
+- `provider` 表示文字由谁生成。保存在微信 Profile 中的文字会显示为 `wechat`，因为目前微信自身的转写是唯一保存到该处的来源。请接受你不认识的值。
+- `status` 为 `done`，或在没有文字时为 `failed`。若微信未识别到语音，请求会成功返回，`status` 为 `failed`，`text` 为空。若某次尝试出错，请求会返回错误，消息也会保存为 `failed`，因此保存的 `failed` 可能表示以上两种情况之一。出错后可以再次请求。对于没有语音内容的语音消息，Daemon 会直接重复之前的结果，而不再询问微信，直到其重启或账号断开连接。
+
+OpenClaw 不使用此功能：它会使用你在那里设置的[提供方](/openclaw/media/)转写语音消息。
 
 ## 批量下载消息 \{#download-multiple-messages}
 

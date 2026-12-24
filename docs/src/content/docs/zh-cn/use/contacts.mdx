@@ -1,7 +1,7 @@
 ---
 title: 查找并管理联系人
 description: 在微信中查找用户，发送和通过好友申请，重命名联系人，并设置隐私选项。
-sourceHash: "d6ea578df0cf"
+sourceHash: "1011ab7d3f33"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -196,6 +196,37 @@ PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
 </Tabs>
 
 新名称可能需要几秒钟才会显示。在此之前，该联系人显示 `remarkPending: true`。企业微信联系人不显示 `remarkPending`：其备注会在微信将该联系人信息同步回来时出现，操作也会在那时完成。
+
+## 描述联系人 \{#describe-a-contact}
+
+为联系人保存一段私人描述和一张私人图片。微信会将它们保存在你的账号中，只有你能看到。它们适用于普通联系人，不适用于企业微信联系人。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx contacts set CONTACT_ID --description "Met in Lisbon, likes tea"
+wx contacts set CONTACT_ID --clear-description
+wx contacts set CONTACT_ID --remark-image card.jpg
+wx contacts remark-image CONTACT_ID --output saved.jpg
+wx contacts set CONTACT_ID --clear-remark-image
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```http
+PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
+
+{ "description": "Met in Lisbon, likes tea", "expectedVersion": "PRIVACY_VERSION" }
+```
+
+将 `description` 设为 `null` 即可清除。`GET`、`PUT` 和 `DELETE /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID/remark-image` 分别用于读取、设置和删除图片。`PUT` 以图片字节作为请求体。
+
+</TabItem>
+</Tabs>
+
+描述最多可以包含 4,096 字节。图片可以是 JPEG、PNG、WebP 或 GIF 格式，大小最多 10 MiB，发送时会转换为尺寸不超过 1,440 像素的 JPEG。联系人的描述文本会以 `description` 显示。`remarkImageRevision` 用于标识图片，没有图片时为 null。与备注一样，修改可能需要几秒钟才会生效，在该联系人被重新查找之前，`remarkPending` 为 true。之后请重新下载新图片。
 
 ## 星标或加入黑名单 \{#star-or-block}
 
