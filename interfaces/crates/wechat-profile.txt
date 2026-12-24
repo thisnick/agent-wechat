@@ -54,6 +54,7 @@ enum wechat_profile::HardlinkKind | enum | MISSING DOC
 enum wechat_profile::ImageQuality | enum | MISSING DOC
 enum wechat_profile::KeyInfoSource | enum | MISSING DOC
 enum wechat_profile::MediaPayload | enum<'a> | Plaintext for a profile cache write.
+enum wechat_profile::MessageResult | #[non_exhaustive] enum<'a> | A change of what is saved with a message.
 enum wechat_profile::MomentCardKind | #[non_exhaustive] enum | What a stored post's card shares.
 enum wechat_profile::MomentEdit | enum | A change to a stored post's likes or comments after an unlike or a comment deletion the server accepted. Its reply carries no post, so the official client removes the entry from the post it holds and writes the row again; `like_flag` is left as it is (it stays set after an unlike).
 enum wechat_profile::MomentMediaFiles | #[non_exhaustive] enum | Which files of a stored post's media the official client downloads.
@@ -64,6 +65,7 @@ enum wechat_profile::MomentTimeline | enum | Which list a page belongs to.
 enum wechat_profile::NativeFieldPatch | enum<T> | Update rule for an optional member field in `chat_room.ext_buffer`.
 enum wechat_profile::NativeGroupEdit | enum<'a> | Effects established for ordinary Linux group controls. This writer never deletes chat history and never treats a membership delta as a full roster.
 enum wechat_profile::ProfileError | enum | MISSING DOC
+enum wechat_profile::SavedTranscript | #[non_exhaustive] enum | The transcript saved with a voice message.
 enum wechat_profile::SqlValue | enum | MISSING DOC
 enum wechat_profile::StickerPackCacheKind | enum | Persisted aggregate or icon file of one official pack.
 enum wechat_profile::ThreadExitReadOutcome | enum | MISSING DOC
@@ -410,6 +412,9 @@ field wechat_profile::MessageQuery::message_type | core::option::Option<i64> | M
 field wechat_profile::MessageQuery::own_username | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_profile::MessageReference::id | wechat_profile::model::SourceMessageId | MISSING DOC
 field wechat_profile::MessageReference::peer | core::option::Option<alloc::string::String> | MISSING DOC
+field wechat_profile::MessageResult::Transcript::0 | &'a str | -
+field wechat_profile::MessageResult::Translation::language | &'a str | Language of the text, as WeChat names it.
+field wechat_profile::MessageResult::Translation::text | &'a str | The translated text.
 field wechat_profile::MessageSessionProjection::created_by_this_intent | bool | Only a durable coordinator intent can establish that an existing row came from this unfinished projection. Imported/adopted rows never gain unread.
 field wechat_profile::MessageSessionProjection::outgoing | bool | MISSING DOC
 field wechat_profile::MessageSessionProjection::peer | alloc::string::String | MISSING DOC
@@ -887,6 +892,9 @@ field wechat_profile::SavedStickerRecord::thumb_url | alloc::string::String | Th
 field wechat_profile::SavedStickerRecord::tp_url | alloc::string::String | Retained alternate thumbnail/source URL.
 field wechat_profile::SavedStickers::items | alloc::vec::Vec<wechat_profile::stickers::SavedSticker> | Items in picker order.
 field wechat_profile::SavedStickers::revision | alloc::string::String | Digest of ordered identities, suitable for a collection precondition.
+field wechat_profile::SavedTranscript::Done::0 | alloc::string::String | -
+field wechat_profile::SavedTranslation::language | alloc::string::String | Language of the text, as WeChat names it. Empty when the row doesn't say.
+field wechat_profile::SavedTranslation::text | alloc::string::String | The translated text.
 field wechat_profile::SchemaReport::application_id | i64 | MISSING DOC
 field wechat_profile::SchemaReport::database | alloc::string::String | MISSING DOC
 field wechat_profile::SchemaReport::fingerprint | alloc::string::String | MISSING DOC
@@ -1035,6 +1043,8 @@ fn wechat_profile::MediaGroup::with_media_expire_at | fn(self, unix_seconds: u32
 fn wechat_profile::MediaPayload::is_empty | fn(&self) -> bool | Whether the payload has no bytes.
 fn wechat_profile::MediaPayload::len | fn(&self) -> u64 | Size of the payload in bytes.
 fn wechat_profile::Message::media_group | fn(&self) -> core::option::Option<wechat_profile::media_groups::MediaGroup> | The group this photo, video or recalled member belongs to, when the official client would show it in a collage: its XML holds a group ID and `packed_info_data` field 13 marks it as a member.
+fn wechat_profile::Message::saved_transcript | fn(&self) -> core::option::Option<wechat_profile::message_results::SavedTranscript> | The transcript saved with this message, by the official client or by [`apply_message_result`]. `None` when there is none or it can't be read.
+fn wechat_profile::Message::saved_translation | fn(&self) -> core::option::Option<wechat_profile::message_results::SavedTranslation> | The translation saved with this message, by the official client or by [`apply_message_result`]. `None` when there is none, it was cancelled or it can't be read.
 fn wechat_profile::MmkvRecords::contains | fn(&self, name: &str) -> bool | MISSING DOC
 fn wechat_profile::MmkvRecords::is_empty | fn(&self) -> bool | MISSING DOC
 fn wechat_profile::MmkvRecords::len | fn(&self) -> usize | MISSING DOC
@@ -1185,6 +1195,7 @@ fn wechat_profile::apply_initialize_moments | fn(location: &wechat_profile::snap
 fn wechat_profile::apply_media_group_placement | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, peer: &str, server_id: &str, group: &wechat_profile::media_groups::MediaGroup, created_at: i64, now: i64, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::media_groups::GroupPlacement> | Choose the stored time and sort sequence for one member of `group` in the chat with `peer`, the way the official client does, and record the group's time in `message/message_0.db` the first time it is seen.
 fn wechat_profile::apply_media_resource_variants | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::media::MediaResourceProjection, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::media::AppliedMediaResource> | Add one or more verified resource variants without erasing other qualities. Only a matching pending (status0,size0) detail can transition to downloaded.
 fn wechat_profile::apply_message_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::projection::MessageProjection, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::projection::AppliedMessage> | MISSING DOC
+fn wechat_profile::apply_message_result | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, source: &wechat_profile::model::SourceMessageId, result: wechat_profile::message_results::MessageResult<'_>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Save a transcript or translation with the message `source`, as the official client does.
 fn wechat_profile::apply_message_session_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::projection::MessageSessionProjection, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Reconcile a committed message into a desktop session, preserving drafts, unrelated unread rows and preexisting counter/list discrepancies. It makes no server/phone read request and is retryable after a message-only commit. When the chat is folded and this intent saved the message, the folded-chats holder row (`@placeholder_foldgroup`) is merged in the same transaction.
 fn wechat_profile::apply_message_session_projection_with_unread_time | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::projection::MessageSessionProjection, unread_time: i64, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Reconcile a committed message into its desktop session like [`apply_message_session_projection`], also considering `unread_time` (the message's original creation time before media-group normalization) alongside the saved `create_time` and `sort_seq / 1000` when deciding whether the message is newer than `SessionTable.last_clear_unread_timestamp`.
 fn wechat_profile::apply_message_sticker_cache | fn(location: &wechat_profile::snapshot::ProfileLocation, uin: u32, username: &str, month: &str, id: &str, bytes: &[u8], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Publish one verified outgoing GIF, PNG, JPEG or WXGF in the native message asset cache. The caller records the local calendar month before submission; no Saved or pack membership/metadata is created. Conflicting existing bytes are preserved.
@@ -1394,6 +1405,7 @@ impl core::clone::Clone for wechat_profile::Message | impl | -
 impl core::clone::Clone for wechat_profile::MessageProjection | impl | -
 impl core::clone::Clone for wechat_profile::MessageQuery | impl | -
 impl core::clone::Clone for wechat_profile::MessageReference | impl | -
+impl core::clone::Clone for wechat_profile::MessageResult | impl<'a> | -
 impl core::clone::Clone for wechat_profile::MessageSessionProjection | impl | -
 impl core::clone::Clone for wechat_profile::MmkvPublication | impl | -
 impl core::clone::Clone for wechat_profile::MomentActionGroupInput | impl | -
@@ -1463,6 +1475,8 @@ impl core::clone::Clone for wechat_profile::SavedSticker | impl | -
 impl core::clone::Clone for wechat_profile::SavedStickerProjection | impl | -
 impl core::clone::Clone for wechat_profile::SavedStickerRecord | impl | -
 impl core::clone::Clone for wechat_profile::SavedStickers | impl | -
+impl core::clone::Clone for wechat_profile::SavedTranscript | impl | -
+impl core::clone::Clone for wechat_profile::SavedTranslation | impl | -
 impl core::clone::Clone for wechat_profile::SchemaReport | impl | -
 impl core::clone::Clone for wechat_profile::SecretBytes | impl | -
 impl core::clone::Clone for wechat_profile::SourceMessageId | impl | -
@@ -1535,6 +1549,7 @@ impl core::cmp::Eq for wechat_profile::HardlinkKind | impl | -
 impl core::cmp::Eq for wechat_profile::ImageQuality | impl | -
 impl core::cmp::Eq for wechat_profile::KeyInfoSource | impl | -
 impl core::cmp::Eq for wechat_profile::MediaGroup | impl | -
+impl core::cmp::Eq for wechat_profile::MessageResult | impl<'a> | -
 impl core::cmp::Eq for wechat_profile::MomentCard | impl | -
 impl core::cmp::Eq for wechat_profile::MomentCardKind | impl | -
 impl core::cmp::Eq for wechat_profile::MomentChannelsPost | impl | -
@@ -1574,6 +1589,8 @@ impl core::cmp::Eq for wechat_profile::PeerOpenImWording | impl | -
 impl core::cmp::Eq for wechat_profile::ProfileContactLabel | impl | -
 impl core::cmp::Eq for wechat_profile::RedPacketRecord | impl | -
 impl core::cmp::Eq for wechat_profile::RemovedOpenImContact | impl | -
+impl core::cmp::Eq for wechat_profile::SavedTranscript | impl | -
+impl core::cmp::Eq for wechat_profile::SavedTranslation | impl | -
 impl core::cmp::Eq for wechat_profile::SourceMessageId | impl | -
 impl core::cmp::Eq for wechat_profile::StagedMoment | impl | -
 impl core::cmp::Eq for wechat_profile::StagedMomentError | impl | -
@@ -1634,6 +1651,7 @@ impl core::cmp::PartialEq for wechat_profile::HardlinkKind | impl | -
 impl core::cmp::PartialEq for wechat_profile::ImageQuality | impl | -
 impl core::cmp::PartialEq for wechat_profile::KeyInfoSource | impl | -
 impl core::cmp::PartialEq for wechat_profile::MediaGroup | impl | -
+impl core::cmp::PartialEq for wechat_profile::MessageResult | impl<'a> | -
 impl core::cmp::PartialEq for wechat_profile::MomentCard | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentCardKind | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentChannelsPost | impl | -
@@ -1676,6 +1694,8 @@ impl core::cmp::PartialEq for wechat_profile::PeerOpenImWording | impl | -
 impl core::cmp::PartialEq for wechat_profile::ProfileContactLabel | impl | -
 impl core::cmp::PartialEq for wechat_profile::RedPacketRecord | impl | -
 impl core::cmp::PartialEq for wechat_profile::RemovedOpenImContact | impl | -
+impl core::cmp::PartialEq for wechat_profile::SavedTranscript | impl | -
+impl core::cmp::PartialEq for wechat_profile::SavedTranslation | impl | -
 impl core::cmp::PartialEq for wechat_profile::SourceMessageId | impl | -
 impl core::cmp::PartialEq for wechat_profile::SqlValue | impl | -
 impl core::cmp::PartialEq for wechat_profile::StagedMoment | impl | -
@@ -1829,6 +1849,7 @@ impl core::fmt::Debug for wechat_profile::Message | impl | -
 impl core::fmt::Debug for wechat_profile::MessageProjection | impl | -
 impl core::fmt::Debug for wechat_profile::MessageQuery | impl | -
 impl core::fmt::Debug for wechat_profile::MessageReference | impl | -
+impl core::fmt::Debug for wechat_profile::MessageResult | impl<'a> | -
 impl core::fmt::Debug for wechat_profile::MessageSessionProjection | impl | -
 impl core::fmt::Debug for wechat_profile::MmkvPublication | impl | -
 impl core::fmt::Debug for wechat_profile::MomentCard | impl | -
@@ -1874,6 +1895,8 @@ impl core::fmt::Debug for wechat_profile::RedPacketUpdate | impl | -
 impl core::fmt::Debug for wechat_profile::RemovedOpenImContact | impl | -
 impl core::fmt::Debug for wechat_profile::SavedSticker | impl | -
 impl core::fmt::Debug for wechat_profile::SavedStickers | impl | -
+impl core::fmt::Debug for wechat_profile::SavedTranscript | impl | -
+impl core::fmt::Debug for wechat_profile::SavedTranslation | impl | -
 impl core::fmt::Debug for wechat_profile::SchemaReport | impl | -
 impl core::fmt::Debug for wechat_profile::SecretBytes | impl | -
 impl core::fmt::Debug for wechat_profile::SourceMessageId | impl | -
@@ -1916,6 +1939,7 @@ impl core::marker::Copy for wechat_profile::HardlinkKind | impl | -
 impl core::marker::Copy for wechat_profile::ImageQuality | impl | -
 impl core::marker::Copy for wechat_profile::KeyInfoSource | impl | -
 impl core::marker::Copy for wechat_profile::MediaPayload | impl<'a> | -
+impl core::marker::Copy for wechat_profile::MessageResult | impl<'a> | -
 impl core::marker::Copy for wechat_profile::MomentCardKind | impl | -
 impl core::marker::Copy for wechat_profile::MomentFeedRead | impl | -
 impl core::marker::Copy for wechat_profile::MomentMediaFiles | impl | -
@@ -1976,6 +2000,7 @@ impl core::marker::StructuralPartialEq for wechat_profile::HardlinkKind | impl |
 impl core::marker::StructuralPartialEq for wechat_profile::ImageQuality | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::KeyInfoSource | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MediaGroup | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::MessageResult | impl<'a> | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentCard | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentCardKind | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentChannelsPost | impl | -
@@ -2018,6 +2043,8 @@ impl core::marker::StructuralPartialEq for wechat_profile::PeerOpenImWording | i
 impl core::marker::StructuralPartialEq for wechat_profile::ProfileContactLabel | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::RedPacketRecord | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::RemovedOpenImContact | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::SavedTranscript | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::SavedTranslation | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::SourceMessageId | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::SqlValue | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::StagedMoment | impl | -
@@ -2294,6 +2321,7 @@ struct wechat_profile::SavedSticker | struct { public fields } | One item in the
 struct wechat_profile::SavedStickerProjection | struct { public fields } | Receipt-derived full Saved order and narrowly selected metadata changes.
 struct wechat_profile::SavedStickerRecord | struct { public fields } | A complete official NonStore record. Transport keys and URLs are private profile data and must never be returned through a public sticker API.
 struct wechat_profile::SavedStickers | struct { public fields } | Ordered Saved membership from one consistent official-profile read.
+struct wechat_profile::SavedTranslation | #[non_exhaustive] struct { public fields } | The translation saved with a message.
 struct wechat_profile::SchemaReport | struct { public fields } | MISSING DOC
 struct wechat_profile::SecretBytes | struct (_) | MISSING DOC
 struct wechat_profile::SourceMessageId | struct { public fields } | Local IDs are scoped to a database *and* a table. Decimal strings avoid a lossy JSON floating-point conversion and are not native server checkpoints.
@@ -2373,6 +2401,11 @@ variant wechat_profile::KeyInfoSource::LatestDatabaseRow | - | MISSING DOC
 variant wechat_profile::KeyInfoSource::LegacyFallback | - | MISSING DOC
 variant wechat_profile::MediaPayload::Bytes | (&'a [u8]) | Bytes held in memory.
 variant wechat_profile::MediaPayload::File | { public fields } | A private file the caller owns and has already checked. `length` is the file's expected size; any other size is refused.
+variant wechat_profile::MessageResult::Transcript | (&'a str) | Save the text of a voice note.
+variant wechat_profile::MessageResult::TranscriptFailed | - | Save that a voice note gave no text. Text saved earlier stays.
+variant wechat_profile::MessageResult::Translation | { public fields } | Save a translation in place of the one the message has.
+variant wechat_profile::MessageResult::TranslationCleared | - | Empty the saved translation. Its language and the mark that one was asked for stay, as when it is cancelled in the official client.
+variant wechat_profile::MessageResult::TranslationFailed | - | Save that a translation was asked for and gave none. One saved earlier stays.
 variant wechat_profile::MomentCardKind::ChannelsLive | - | A Channels live stream (type 34; `<finderLive>` or `<finderLiveInvite>`).
 variant wechat_profile::MomentCardKind::LiteApp | - | A LiteApp (type 41; `<liteApp>`).
 variant wechat_profile::MomentCardKind::MiniProgram | - | A Mini Program (type 30; `<weappInfo>`).
@@ -2433,6 +2466,8 @@ variant wechat_profile::ProfileError::SqlcipherUnavailable | - | MISSING DOC
 variant wechat_profile::ProfileError::UnsupportedFile | - | MISSING DOC
 variant wechat_profile::ProfileError::UnsupportedSchema | (alloc::string::String) | MISSING DOC
 variant wechat_profile::ProfileError::WritesUnsupported | - | MISSING DOC
+variant wechat_profile::SavedTranscript::Done | (alloc::string::String) | The text of the note.
+variant wechat_profile::SavedTranscript::Failed | - | The last attempt gave no text: it failed, or there was no speech.
 variant wechat_profile::SqlValue::Blob | (alloc::string::String) | MISSING DOC
 variant wechat_profile::SqlValue::Integer | (alloc::string::String) | MISSING DOC
 variant wechat_profile::SqlValue::Null | - | MISSING DOC

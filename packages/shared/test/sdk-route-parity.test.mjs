@@ -67,6 +67,7 @@ const CALLS = {
   pendingTransfers: (c) => c.pendingTransfers(A),
   actOnTransfer: (c) => [c.actOnTransfer(A, "m", "accept"), c.actOnTransfer(A, "m", "refuse")],
   redPacket: (c) => [c.redPacket(A, "m"), c.redPacket(A, "m", { detail: true, offset: 11, beforeTimestamp: "1733550000", limit: 11 })],
+  transcribeMessage: (c) => c.transcribeMessage(A, "m"),
   openRedPacket: (c) => c.openRedPacket(A, "m"),
   cancelOperation: (c) => c.cancelOperation(A, "op"),
   qr: (c) => c.qr(A, "op"),

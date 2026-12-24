@@ -80,6 +80,9 @@ with tempfile.TemporaryDirectory(prefix="native-cli-fixture-") as temporary:
             if path.endswith("/read-state"):
                 assert body == {"expectedVersion":"fixture-version"}
                 return self.reply({"readScope":"thread","phoneNotification":{"state":"accepted"}})
+            if path.endswith("/transcript"):
+                assert body == {} and self.headers.get("Idempotency-Key") is None
+                return self.reply(state["transcript"])
             if path.endswith("/messages/recall"):
                 key=self.headers.get("Idempotency-Key");assert key
                 receipts=[json.loads(p.read_text()) for p in (root/"receipts").glob("*.json")]
@@ -149,6 +152,11 @@ with tempfile.TemporaryDirectory(prefix="native-cli-fixture-") as temporary:
             assert run(*command) == chat_page
         assert human("chats", "find", "missing") == "No chats found.\n"
         assert human("messages", "get", "m") == "ID: m\nThread ID: filehelper\n"
+        state["transcript"] = {"text": "Meet at six\x1b[31m", "provider": "wechat", "status": "done"}
+        assert run("messages", "transcribe", "voice") == state["transcript"]
+        assert human("messages", "transcribe", "voice").startswith("Meet at six") and "\x1b" not in human("messages", "transcribe", "voice")
+        state["transcript"] = {"text": "", "provider": "wechat", "status": "failed"}
+        assert human("messages", "transcribe", "voice") == ""
         history = human("messages", "list", "filehelper")
         header, first, second, *_ = history.splitlines()
         assert header.split() == ["Sender", "Message", "Timestamp", "ID"]

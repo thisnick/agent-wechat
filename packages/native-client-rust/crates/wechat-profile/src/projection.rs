@@ -928,8 +928,11 @@ pub(crate) struct ProtoChunk<'a> {
     pub(crate) raw: &'a [u8],
     pub(crate) value: &'a [u8],
 }
+/// The longest message `proto_chunks` reads.
+pub(crate) const MAX_PROTO_BYTES: usize = 1024 * 1024;
+
 pub(crate) fn proto_chunks(data: &[u8]) -> Result<Vec<ProtoChunk<'_>>> {
-    if data.len() > 1024 * 1024 {
+    if data.len() > MAX_PROTO_BYTES {
         return Err(ProfileError::ResourceLimit);
     }
     let mut at = 0;

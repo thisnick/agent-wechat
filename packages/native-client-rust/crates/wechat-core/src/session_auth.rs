@@ -64,6 +64,45 @@ impl Core {
         Ok(state)
     }
 
+    /// Name what ended the session under a request that failed: the daemon
+    /// stopping, a sign-out, a disconnect or a new session. An answer from
+    /// WeChat and an error that has a code stay as they are. These codes tell
+    /// the caller to send the request again, so a request that may have reached
+    /// WeChat gets one only when it is `repeatable`.
+    pub(crate) fn interrupted_request_error(
+        &self,
+        account: &str,
+        fence: &SessionFence,
+        desired: Option<&[u8]>,
+        repeatable: bool,
+        error: anyhow::Error,
+    ) -> anyhow::Error {
+        if wechat_protocol::ServiceRejected::find(&error).is_some()
+            || wechat_error::ErrorCode::of(&error).is_some()
+            || !(repeatable || error.is::<wechat_protocol::NativeRequestNotSubmitted>())
+        {
+            return error;
+        }
+        if self.stopping.load(Ordering::Acquire) {
+            return error.context(codes::SERVICE_STOPPING);
+        }
+        match self.store.runtime(account, "logged-out") {
+            Ok(Some(_)) => error.context(codes::AUTH_REQUIRED),
+            // Its connection was closed for a new one, even if the account is
+            // back in the same session by now.
+            _ if wechat_protocol::AccountInterrupted::find(&error).is_some()
+                || self.session_state(account, fence).is_err()
+                || !matches!(
+                    self.store.runtime(account, "desired"),
+                    Ok(now) if now.as_deref() == desired
+                ) =>
+            {
+                error.context(codes::SESSION_SUPERSEDED)
+            }
+            _ => error,
+        }
+    }
+
     /// Commit a response only to the exact credential state that issued it.
     pub(crate) fn save_network_state(
         &self,

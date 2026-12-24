@@ -43,6 +43,7 @@ mod test_accounts;
 pub(crate) mod tokens;
 mod transfers;
 mod typing;
+mod voice_transcripts;
 use anyhow::{bail, Context, Result};
 use axum::{
     extract::{DefaultBodyLimit, Extension, Path, Query, Request, State},
@@ -962,6 +963,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(recalls::routes())
         .merge(transfers::routes())
         .merge(red_packets::routes())
+        .merge(voice_transcripts::routes())
         .merge(forwards::routes())
         .merge(groups::routes())
         .merge(contact_requests::routes())

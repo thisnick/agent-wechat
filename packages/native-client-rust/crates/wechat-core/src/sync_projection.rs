@@ -13,6 +13,9 @@ mod accepted_media_rows;
 #[path = "sync_commands.rs"]
 mod commands;
 #[cfg(test)]
+#[path = "sync_redelivery_tests.rs"]
+mod sync_redelivery_tests;
+#[cfg(test)]
 #[path = "sync_replay_tests.rs"]
 mod sync_replay_tests;
 

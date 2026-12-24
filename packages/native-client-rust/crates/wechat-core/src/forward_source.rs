@@ -157,7 +157,7 @@ impl Core {
     /// return the stored copy, or `None` when it can't be had. The download job of a copy is
     /// reused, and one cancelled earlier (by a caller that has since gone) is run again, as a
     /// retry does. Errors only when this forward is cancelled or the daemon stops.
-    async fn download_source_asset(
+    pub(crate) async fn download_source_asset(
         self: &Arc<Self>,
         account: &str,
         source_message_id: &str,
@@ -165,11 +165,34 @@ impl Core {
         cancel: &AtomicBool,
     ) -> Result<Option<crate::MediaAsset>> {
         self.check_forward_running(cancel)?;
+        let started = self.start_source_download(account, source_message_id, candidate);
+        let Ok(job) = started.await else {
+            return Ok(None);
+        };
+        let job = self.finish_source_download(account, job, cancel).await?;
+        self.check_forward_running(cancel)?;
+        let Some(asset_id) = job.asset_id.filter(|_| job.state == "available") else {
+            return Ok(None);
+        };
+        let core = self.clone();
+        let account_s = account.to_owned();
+        Ok(blocking(move || core.media_asset(&account_s, &asset_id))
+            .await
+            .ok())
+    }
+
+    /// Start the download job of `candidate`, or find the one it has.
+    pub(crate) async fn start_source_download(
+        self: &Arc<Self>,
+        account: &str,
+        source_message_id: &str,
+        candidate: &crate::MediaAsset,
+    ) -> Result<crate::MediaJob> {
         let guard = self.lock_account(account).await?;
         let core = self.clone();
         let (account_s, msg_id) = (account.to_owned(), source_message_id.to_owned());
         let (candidate_id, candidate_variant) = (candidate.id.clone(), candidate.variant);
-        let started = blocking(move || {
+        blocking(move || {
             let _guard = guard;
             core.start_media_transfer(
                 &account_s,
@@ -180,10 +203,17 @@ impl Core {
                 },
             )
         })
-        .await;
-        let Ok(job) = started else {
-            return Ok(None);
-        };
+        .await
+    }
+
+    /// Wait until a download job ends, running it once more if it was
+    /// cancelled by someone else.
+    pub(crate) async fn finish_source_download(
+        self: &Arc<Self>,
+        account: &str,
+        job: crate::MediaJob,
+        cancel: &AtomicBool,
+    ) -> Result<crate::MediaJob> {
         let mut job = self.wait_media_job(account, &job.id, cancel).await?;
         if job.state == "cancelled" && !cancel.load(Ordering::SeqCst) {
             let core = self.clone();
@@ -192,15 +222,7 @@ impl Core {
                 job = self.wait_media_job(account, &retried.id, cancel).await?;
             }
         }
-        self.check_forward_running(cancel)?;
-        let Some(asset_id) = job.asset_id.filter(|_| job.state == "available") else {
-            return Ok(None);
-        };
-        let core = self.clone();
-        let account_s = account.to_owned();
-        Ok(blocking(move || core.media_asset(&account_s, &asset_id))
-            .await
-            .ok())
+        Ok(job)
     }
 
     /// Errors with `cancelled` when this forward is cancelled, or with
