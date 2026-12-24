@@ -64,6 +64,32 @@ impl Core {
         Ok(state)
     }
 
+    /// Name what ended the session under a request that failed: the daemon
+    /// stopping, a sign-out or a new session. An answer from WeChat and an
+    /// error that has a code stay as they are.
+    pub(crate) fn interrupted_request_error(
+        &self,
+        account: &str,
+        fence: &SessionFence,
+        error: anyhow::Error,
+    ) -> anyhow::Error {
+        if wechat_protocol::ServiceRejected::find(&error).is_some()
+            || wechat_error::ErrorCode::of(&error).is_some()
+        {
+            return error;
+        }
+        if self.stopping.load(Ordering::Acquire) {
+            return error.context(codes::SERVICE_STOPPING);
+        }
+        match self.store.runtime(account, "logged-out") {
+            Ok(Some(_)) => error.context(codes::AUTH_REQUIRED),
+            _ if self.session_state(account, fence).is_err() => {
+                error.context(codes::SESSION_SUPERSEDED)
+            }
+            _ => error,
+        }
+    }
+
     /// Commit a response only to the exact credential state that issued it.
     pub(crate) fn save_network_state(
         &self,

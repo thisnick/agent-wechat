@@ -13,7 +13,9 @@ async fn transcribe(
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
 ) -> ApiResult<Json<wechat_core::VoiceTranscript>> {
+    // The daemon may have to download the note.
     c.require(Some(&a), "read")?;
+    c.require(Some(&a), "media")?;
     Ok(Json(app.core.transcribe_voice(&a, &id).await?))
 }
 
@@ -24,28 +26,25 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
-    async fn transcribing_needs_a_signed_in_account_and_read_scope() {
+    async fn transcribing_needs_a_signed_in_account_and_read_and_media_scopes() {
         let temp = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
         store.create_account("one").unwrap();
         let owner = "0123456789abcdef0123456789abcdef";
         let app = crate::router(Core::new(store, None).unwrap(), owner);
-        let issued = app
-            .clone()
-            .oneshot(
-                axum::http::Request::post("/v1/tokens")
-                    .header("authorization", format!("Bearer {owner}"))
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        r#"{"name":"sender","accounts":["one"],"scopes":["send"]}"#,
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let issued = to_bytes(issued.into_body(), 65_536).await.unwrap();
-        let issued: Value = serde_json::from_slice(&issued).unwrap();
-        let send_only = issued["token"].as_str().unwrap().to_owned();
+        let issue = async |scope: &str| {
+            let body = json!({"name":"one-scope","accounts":["one"],"scopes":[scope]});
+            let request = axum::http::Request::post("/v1/tokens")
+                .header("authorization", format!("Bearer {owner}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let issued = app.clone().oneshot(request).await.unwrap();
+            let issued = to_bytes(issued.into_body(), 65_536).await.unwrap();
+            let issued: Value = serde_json::from_slice(&issued).unwrap();
+            issued["token"].as_str().unwrap().to_owned()
+        };
+        let (read_only, media_only) = (issue("read").await, issue("media").await);
         let request = |token: &str, id: &str| {
             axum::http::Request::post(format!("/v1/accounts/one/messages/{id}/transcribe"))
                 .header("authorization", format!("Bearer {token}"))
@@ -54,7 +53,8 @@ mod tests {
         };
         let id = "msg_eyJkYXRhYmFzZSI6Im1lc3NhZ2VfMC5kYiIsInRhYmxlIjoiTXNnX2EiLCJsb2NhbElkIjoiMSJ9";
         for (token, id, status, code) in [
-            (send_only.as_str(), id, 403, "forbidden"),
+            (read_only.as_str(), id, 403, "forbidden"),
+            (media_only.as_str(), id, 403, "forbidden"),
             (owner, "not-an-id", 400, "invalid_request"),
             (owner, id, 409, "auth_required"),
         ] {

@@ -1185,7 +1185,7 @@ pub(crate) const ROUTES: &[Route] = &[
         path: "/v1/accounts/{a}/messages/{id}/transcribe",
         id: "transcribeMessage",
         tag: "messages",
-        scope: Scope::One("read"),
+        scope: Scope::All(&["read", "media"]),
         idempotency: Idempotency::No,
         request: Body::None,
         query: Body::None,

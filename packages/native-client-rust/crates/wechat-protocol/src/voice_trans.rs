@@ -30,10 +30,11 @@ pub const MAX_VOICE_TRANS_CHUNK_BYTES: usize = 16 * 1024;
 /// Maximum byte length accepted for a voice identifier.
 const MAX_VOICE_ID_BYTES: usize = 256;
 /// `status` of a `checkvoicetrans` reply that asks for the audio.
-const CHECK_STATUS_UPLOAD: i32 = 1;
+const CHECK_STATUS_UPLOAD: u64 = 1;
 
 /// The kind of chat a voice note was sent in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum VoiceTransScene {
     /// A chat with one person.
     Direct,
@@ -66,7 +67,8 @@ pub struct VoiceTransInput {
     /// The kind of chat the note was sent in.
     pub scene: VoiceTransScene,
     /// The complete encoded note: WeChat SILK (`#!SILK_V3`) or AMR-NB (`#!AMR\n`).
-    pub audio: Vec<u8>,
+    /// Shared, because every request for the note reads it.
+    pub audio: std::sync::Arc<[u8]>,
 }
 
 /// Text the service returned for a voice note.
@@ -105,9 +107,10 @@ pub struct CheckVoiceReply {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct UploadVoiceTransReply {
-    /// Offset the service expects next. It is 0 after the last piece, so an upload ends when
-    /// every byte was sent, not when this reaches the length.
+    /// Offset the service expects next. It is 0 after the last piece, with a `next_len` of 0.
     pub next_start_pos: Option<u32>,
+    /// Length of the piece the service expects next. It is 0 when the service has every byte.
+    pub next_len: Option<u32>,
 }
 
 /// Decoded reply from `getvoicetransres` (CGI 548).
@@ -120,36 +123,18 @@ pub struct VoiceTransResult {
     pub poll_interval_secs: u32,
 }
 
-fn opt_bytes(fields: &[p::Field], number: u32) -> Option<&[u8]> {
-    fields
-        .iter()
-        .rev()
-        .find_map(|f| match (f.number == number, &f.value) {
-            (true, p::Value::Bytes(b)) => Some(b.as_slice()),
-            _ => None,
-        })
+/// An optional text without spaces around it.
+fn opt_text(fields: &[p::Field], number: u32) -> Result<Option<String>> {
+    p::optional_data(fields, number)?
+        .map(|text| Ok(std::str::from_utf8(text)?.trim().to_owned()))
+        .transpose()
 }
 
-fn opt_str(fields: &[p::Field], number: u32) -> Option<String> {
-    opt_bytes(fields, number)
-        .and_then(|b| std::str::from_utf8(b).ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && s.len() <= 64 * 1024)
-        .map(str::to_owned)
-}
-
-fn opt_u32(fields: &[p::Field], number: u32) -> Option<u32> {
-    fields
-        .iter()
-        .rev()
-        .find_map(|f| match (f.number == number, &f.value) {
-            (true, p::Value::Varint(v)) => Some(*v as u32),
-            _ => None,
-        })
-}
-
-fn opt_i32(fields: &[p::Field], number: u32) -> Option<i32> {
-    opt_u32(fields, number).map(|v| v as i32)
+/// An optional unsigned number of at most 32 bits.
+fn opt_u32(fields: &[p::Field], number: u32) -> Result<Option<u32>> {
+    p::optional(fields, number)?
+        .map(|_| Ok(u32::try_from(p::scalar(fields, number)?)?))
+        .transpose()
 }
 
 /// Whether the service takes `audio` as it is: WeChat SILK or AMR-NB.
@@ -184,14 +169,14 @@ fn decode_text(bytes: Option<&[u8]>) -> Result<VoiceTransText> {
     };
     let f = p::decode(bytes)?;
     Ok(VoiceTransText {
-        text: opt_str(&f, 3).unwrap_or_default(),
-        finished: opt_u32(&f, 2).unwrap_or(0) != 0,
+        text: opt_text(&f, 3)?.unwrap_or_default(),
+        finished: opt_u32(&f, 2)?.unwrap_or(0) != 0,
     })
 }
 
 fn decode_interval(bytes: Option<&[u8]>) -> Result<u32> {
     let seconds = match bytes {
-        Some(b) => opt_u32(&p::decode(b)?, 1).unwrap_or(1),
+        Some(b) => opt_u32(&p::decode(b)?, 1)?.unwrap_or(1),
         None => 1,
     };
     Ok(seconds.clamp(1, 5))
@@ -234,20 +219,22 @@ pub fn decode_check_voice_trans(raw: &[u8]) -> Result<CheckVoiceReply> {
     );
     let f = p::decode(raw)?;
     ServiceRejected::check(Service::VoiceTranscription, p::base_code(&f)?)?;
-    let range = opt_bytes(&f, 4)
-        .map(p::decode)
-        .transpose()?
-        .unwrap_or_default();
-    let upload = (opt_i32(&f, 2) == Some(CHECK_STATUS_UPLOAD)).then(|| VoiceTransUpload {
-        start: opt_u32(&range, 2).unwrap_or(0),
-        chunk_len: opt_u32(&range, 3)
-            .filter(|len| (1..=MAX_VOICE_TRANS_CHUNK_BYTES as u32).contains(len))
-            .unwrap_or(MAX_VOICE_TRANS_CHUNK_BYTES as u32),
-    });
+    let status = p::optional(&f, 2)?.map(|_| p::scalar(&f, 2)).transpose()?;
+    let upload = if status == Some(CHECK_STATUS_UPLOAD) {
+        let range = p::decode(p::optional_data(&f, 4)?.unwrap_or_default())?;
+        Some(VoiceTransUpload {
+            start: opt_u32(&range, 2)?.unwrap_or(0),
+            chunk_len: opt_u32(&range, 3)?
+                .filter(|len| (1..=MAX_VOICE_TRANS_CHUNK_BYTES as u32).contains(len))
+                .unwrap_or(MAX_VOICE_TRANS_CHUNK_BYTES as u32),
+        })
+    } else {
+        None
+    };
     Ok(CheckVoiceReply {
         upload,
-        result: decode_text(opt_bytes(&f, 3))?,
-        poll_interval_secs: decode_interval(opt_bytes(&f, 5))?,
+        result: decode_text(p::optional_data(&f, 3)?)?,
+        poll_interval_secs: decode_interval(p::optional_data(&f, 5)?)?,
     })
 }
 
@@ -295,11 +282,11 @@ pub fn decode_upload_voice_for_trans(raw: &[u8]) -> Result<UploadVoiceTransReply
     );
     let f = p::decode(raw)?;
     ServiceRejected::check(Service::VoiceTranscription, p::base_code(&f)?)?;
-    let next_start_pos = match opt_bytes(&f, 2) {
-        Some(b) => opt_u32(&p::decode(b)?, 2),
-        None => None,
-    };
-    Ok(UploadVoiceTransReply { next_start_pos })
+    let range = p::decode(p::optional_data(&f, 2)?.unwrap_or_default())?;
+    Ok(UploadVoiceTransReply {
+        next_start_pos: opt_u32(&range, 2)?,
+        next_len: opt_u32(&range, 3)?,
+    })
 }
 
 /// Encode a `getvoicetransres` (CGI 548) polling request.
@@ -320,8 +307,8 @@ pub fn decode_get_voice_trans_res(raw: &[u8]) -> Result<VoiceTransResult> {
     let f = p::decode(raw)?;
     ServiceRejected::check(Service::VoiceTranscription, p::base_code(&f)?)?;
     Ok(VoiceTransResult {
-        result: decode_text(opt_bytes(&f, 2))?,
-        poll_interval_secs: decode_interval(opt_bytes(&f, 3))?,
+        result: decode_text(p::optional_data(&f, 2)?)?,
+        poll_interval_secs: decode_interval(p::optional_data(&f, 3)?)?,
     })
 }
 

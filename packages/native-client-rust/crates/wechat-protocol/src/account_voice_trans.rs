@@ -66,3 +66,95 @@ impl NativeClient {
         .await
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::super::tests::{
+        client, synthetic_business_reply, synthetic_short_session, MockClock, ScriptedShortHttp,
+        UnusedStreamTransport,
+    };
+    use super::*;
+    use crate::voice_trans::{VoiceTransScene, VoiceTransUpload};
+
+    #[tokio::test]
+    async fn a_transcription_checks_uploads_and_polls_over_its_own_services() {
+        let initial = client().export_account_state().unwrap();
+        let session = synthetic_short_session();
+        // Replies written out by hand from the field layout.
+        let reply = |cgi, plain: &[u8]| Ok(synthetic_business_reply(&initial, cgi, b"c", plain));
+        let http = Arc::new(ScriptedShortHttp {
+            session: session.clone(),
+            responses: Mutex::new(
+                [
+                    reply(546, b"\x0a\x02\x08\x00\x10\x01\x22\x05\x10\x00\x18\x80\x08"),
+                    reply(547, b"\x0a\x02\x08\x00\x12\x04\x10\x00\x18\x00"),
+                    reply(548, b"\x0a\x02\x08\x00\x12\x06\x10\x01\x1a\x02hi"),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            seen_paths: Mutex::new(Vec::new()),
+            seen_packets: Mutex::new(Vec::new()),
+        });
+        let transport = crate::transport::ProtocolTransport::new(
+            Arc::new(UnusedStreamTransport),
+            http.clone(),
+            Arc::new(MockClock(AtomicU64::new(100))),
+        );
+        let client = NativeClient::from_account_with_transport(
+            initial.clone(),
+            NativeOptions::default(),
+            transport,
+        )
+        .unwrap();
+        client
+            .owned_account()
+            .unwrap()
+            .short_link
+            .put_at_ms("long.weixin.qq.com", session, 100);
+        let mut note = VoiceTransInput {
+            voice_id: "v1".into(),
+            msg_id: 1,
+            new_msg_id: 2,
+            from_user: "a".into(),
+            to_user: "b".into(),
+            scene: VoiceTransScene::Direct,
+            audio: b"\x02#!SILK_V3abc".as_slice().into(),
+        };
+        let check = client.check_voice_trans(&note).await.unwrap();
+        assert_eq!(
+            check.upload,
+            Some(VoiceTransUpload {
+                start: 0,
+                chunk_len: 1024
+            })
+        );
+        let sent = client.upload_voice_for_trans(&note, 0, 13).await.unwrap();
+        assert_eq!((sent.next_start_pos, sent.next_len), (Some(0), Some(0)));
+        let text = client.get_voice_trans_result("v1").await.unwrap();
+        assert_eq!(text.result.text, "hi");
+        assert_eq!(
+            *http.seen_paths.lock().unwrap(),
+            [
+                CHECK_VOICE_TRANS_PATH,
+                UPLOAD_VOICE_FOR_TRANS_PATH,
+                GET_VOICE_TRANS_RES_PATH
+            ]
+        );
+        for (packet, cgi) in http
+            .seen_packets
+            .lock()
+            .unwrap()
+            .iter()
+            .zip([546, 547, 548])
+        {
+            assert_eq!(crate::business::split(packet).unwrap().cgi, cgi);
+        }
+        // Audio WeChat doesn't take is refused before anything is sent.
+        note.audio = b"RIFF".as_slice().into();
+        let error = client.check_voice_trans(&note).await.unwrap_err();
+        assert!(error
+            .downcast_ref::<crate::NativeRequestNotSubmitted>()
+            .is_some());
+    }
+}

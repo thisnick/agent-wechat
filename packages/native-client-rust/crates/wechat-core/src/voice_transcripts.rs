@@ -6,14 +6,22 @@
 //! pieces when it asks for it, and polled until the text is final. The text is
 //! returned and not stored: nothing here writes to the profile or a sidecar.
 use super::*;
+use crate::downloads::MSG_TYPE_VOICE;
 use anyhow::ensure;
-use wechat_protocol::voice_trans::{VoiceTransInput, VoiceTransScene};
+use std::future::Future;
+use wechat_error::ErrorCode;
+use wechat_protocol::voice_trans::{VoiceTransInput, VoiceTransScene, MAX_VOICE_TRANS_CHUNK_BYTES};
 
-/// Stored type of a voice note.
-const VOICE_MESSAGE: i64 = 34;
-/// How long to wait for the text after the audio was sent. WeChat answered
-/// within one poll for notes of up to a minute.
+/// How long sending the audio may take, counting WeChat's replies.
+const UPLOAD_WAIT: Duration = Duration::from_secs(60);
+/// The most pieces to send. WeChat asks for 16 KiB each, so a note of a minute
+/// takes a few.
+const MAX_PIECES: u32 = 512;
+/// How long to wait for the text after the audio was sent, counting WeChat's
+/// replies. It answered within one poll for notes of up to a minute.
 const RESULT_WAIT: Duration = Duration::from_secs(60);
+/// How soon a pause notices that the daemon is stopping.
+const STOP_CHECK: Duration = Duration::from_millis(250);
 
 /// The text of a voice note.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
@@ -32,54 +40,88 @@ enum Call {
     Result,
 }
 
-/// What a step returned: the transcription protocol without its transport.
+/// What a step returned.
 enum Reply {
     Check(wechat_protocol::voice_trans::CheckVoiceReply),
     Upload(wechat_protocol::voice_trans::UploadVoiceTransReply),
     Result(wechat_protocol::voice_trans::VoiceTransResult),
 }
 
-/// Run a transcription over `call`, pausing with `pause`.
-///
-/// The upload ends when every byte was sent: after the last piece WeChat names
-/// 0 as the next byte, so that answer is not a place to continue from.
-fn transcribe(
+/// What a transcription needs besides the protocol: its requests and a clock.
+trait Steps {
+    fn call(&mut self, call: Call) -> impl Future<Output = Result<Reply>> + Send;
+    fn pause(&mut self, length: Duration) -> impl Future<Output = Result<()>> + Send;
+    /// Time since any fixed moment.
+    fn clock(&self) -> Duration;
+}
+
+/// Where the upload continues after the piece from `start` to `sent`, or
+/// `None` when WeChat has every byte. It may have kept less than was sent, but
+/// never nothing.
+fn next_piece(
+    reply: &wechat_protocol::voice_trans::UploadVoiceTransReply,
+    start: u32,
+    sent: u32,
     total: u32,
-    mut call: impl FnMut(Call) -> Result<Reply>,
-    mut pause: impl FnMut(Duration) -> Result<()>,
-) -> Result<String> {
-    let Reply::Check(check) = call(Call::Check)? else {
+) -> Result<Option<u32>> {
+    let next = match reply.next_start_pos {
+        // After the last piece WeChat names 0 as the next byte, and no length.
+        Some(0) if sent == total && reply.next_len.unwrap_or(0) == 0 => total,
+        Some(next) => next,
+        None => sent,
+    };
+    ensure!(
+        next > start && next <= sent,
+        codes::VOICE_TRANSCRIPTION_FAILED
+    );
+    Ok((next < total).then_some(next))
+}
+
+/// Send WeChat the pieces of the audio it asks for.
+async fn upload(
+    total: u32,
+    wanted: wechat_protocol::voice_trans::VoiceTransUpload,
+    steps: &mut impl Steps,
+) -> Result<()> {
+    ensure!(wanted.start <= total, codes::VOICE_TRANSCRIPTION_FAILED);
+    let (began, mut pieces, mut chunk) = (steps.clock(), 0, wanted.chunk_len);
+    let mut position = (wanted.start < total).then_some(wanted.start);
+    while let Some(start) = position {
+        ensure!(pieces < MAX_PIECES, codes::VOICE_TRANSCRIPTION_FAILED);
+        ensure!(
+            steps.clock() - began < UPLOAD_WAIT,
+            codes::VOICE_TRANSCRIPTION_TIMEOUT
+        );
+        pieces += 1;
+        let len = chunk.min(total - start);
+        let Reply::Upload(reply) = steps.call(Call::Upload { start, len }).await? else {
+            bail!(codes::VOICE_TRANSCRIPTION_FAILED);
+        };
+        position = next_piece(&reply, start, start + len, total)?;
+        chunk = reply
+            .next_len
+            .filter(|len| (1..=MAX_VOICE_TRANS_CHUNK_BYTES as u32).contains(len))
+            .unwrap_or(chunk);
+    }
+    Ok(())
+}
+
+/// Ask for the text of a note of `total` bytes, send the audio if WeChat wants
+/// it, and poll until the text is final.
+async fn transcribe(total: u32, steps: &mut impl Steps) -> Result<String> {
+    let Reply::Check(check) = steps.call(Call::Check).await? else {
         bail!(codes::VOICE_TRANSCRIPTION_FAILED);
     };
     if check.result.finished {
         return Ok(check.result.text);
     }
-    if let Some(upload) = check.upload {
-        let mut start = upload.start;
-        while start < total {
-            let len = upload.chunk_len.min(total - start);
-            let Reply::Upload(reply) = call(Call::Upload { start, len })? else {
-                bail!(codes::VOICE_TRANSCRIPTION_FAILED);
-            };
-            let sent = start + len;
-            if sent == total {
-                break;
-            }
-            // WeChat may have kept less than was sent, but never nothing.
-            let next = reply.next_start_pos.unwrap_or(sent);
-            ensure!(
-                next > start && next <= sent,
-                codes::VOICE_TRANSCRIPTION_FAILED
-            );
-            start = next;
-        }
+    if let Some(wanted) = check.upload {
+        upload(total, wanted, steps).await?;
     }
-    let (mut wait, mut waited) = (check.poll_interval_secs, Duration::ZERO);
-    while waited < RESULT_WAIT {
-        let step = Duration::from_secs(wait.max(1).into());
-        pause(step)?;
-        waited += step;
-        let Reply::Result(polled) = call(Call::Result)? else {
+    let (began, mut wait) = (steps.clock(), check.poll_interval_secs);
+    while steps.clock() - began < RESULT_WAIT {
+        steps.pause(Duration::from_secs(wait.max(1).into())).await?;
+        let Reply::Result(polled) = steps.call(Call::Result).await? else {
             bail!(codes::VOICE_TRANSCRIPTION_FAILED);
         };
         if polled.result.finished {
@@ -95,10 +137,10 @@ fn transcribe(
 fn voice_note(
     message: &wechat_profile::Message,
     own: &str,
-    audio: Vec<u8>,
+    audio: Arc<[u8]>,
 ) -> Result<VoiceTransInput> {
     ensure!(
-        message.message_type == VOICE_MESSAGE,
+        message.message_type == MSG_TYPE_VOICE,
         codes::VOICE_MESSAGE_REQUIRED
     );
     let peer = message
@@ -141,149 +183,225 @@ impl Core {
         account: &str,
         message_id: &str,
     ) -> Result<VoiceTranscript> {
-        if self.stopping.load(Ordering::Acquire) {
-            bail!(codes::SERVICE_STOPPING);
-        }
+        self.ensure_running()?;
         crate::source_message_id(message_id)?;
-        if self.account_status(account)?["authenticated"] != true {
-            bail!(codes::AUTH_REQUIRED);
-        }
+        let (core, name) = (self.clone(), account.to_owned());
+        let status = blocking(move || core.account_status(&name)).await?;
+        ensure!(status["authenticated"] == true, codes::AUTH_REQUIRED);
         // Refuse another kind of message before looking for its audio.
+        let (owned, id) = (account.to_owned(), message_id.to_owned());
+        let format = self
+            .read(account, move |core| {
+                let own = core.account_state(&owned)?.own_username.clone();
+                let message = core.unrecalled_message(&owned, &id, &own)?;
+                voice_note(&message, &own, Arc::default())?;
+                let xml = message.content.text.as_deref().unwrap_or_default();
+                Ok(
+                    crate::media::voice::parse_voice_xml(xml, message.peer.as_deref())
+                        .and_then(|meta| meta.voice_format),
+                )
+            })
+            .await?;
+        let audio = self.voice_audio(account, message_id, format).await?;
+        let text = self
+            .session_request(account, "voice_transcription", |fence| async move {
+                self.request_transcript(account, message_id, audio, fence)
+                    .await
+            })
+            .await?;
+        // It may have been recalled meanwhile.
         let (owned, id) = (account.to_owned(), message_id.to_owned());
         self.read(account, move |core| {
             let own = core.account_state(&owned)?.own_username.clone();
-            voice_note(&core.saved_message(&owned, &id, &own)?, &own, Vec::new())
+            core.unrecalled_message(&owned, &id, &own).map(drop)
         })
         .await?;
-        let audio = self.voice_audio(account, message_id).await?;
-        self.session_request(account, "voice_transcription", |fence| async move {
-            let guard = self.lock_account(account).await?;
-            let (core, account) = (self.clone(), account.to_owned());
-            let message_id = message_id.to_owned();
-            blocking(move || {
-                let permit = crate::account_network::AccountNetworkPermit {
-                    guard: Some(guard),
-                    runtime: tokio::runtime::Handle::current(),
-                };
-                let text = core.request_transcript(&account, &message_id, audio, &fence, permit)?;
-                Ok(VoiceTranscript { message_id, text })
-            })
-            .await
+        Ok(VoiceTranscript {
+            message_id: message_id.to_owned(),
+            text,
         })
-        .await
     }
 
-    fn saved_message(
-        &self,
+    /// The note's encoded audio in a form WeChat transcribes. `format` is the
+    /// one the message names.
+    async fn voice_audio(
+        self: &Arc<Self>,
         account: &str,
         message_id: &str,
-        own: &str,
-    ) -> Result<wechat_profile::Message> {
-        Ok(self
-            .profile_reader_owned(account)?
-            .message(&crate::source_message_id(message_id)?, Some(own))?)
-    }
-
-    /// The note's encoded audio in a format WeChat transcribes.
-    async fn voice_audio(self: &Arc<Self>, account: &str, message_id: &str) -> Result<Vec<u8>> {
-        let (core, owned, id) = (self.clone(), account.to_owned(), message_id.to_owned());
-        let asset = blocking(move || core.media_assets(&owned, &id))
+        format: Option<u32>,
+    ) -> Result<Arc<[u8]>> {
+        let (_, assets) = self
+            .media(account)
+            .assets(vec![message_id.to_owned()])
             .await?
+            .pop()
+            .context(codes::VOICE_AUDIO_UNAVAILABLE)?;
+        let asset = assets
+            .map_err(unusable_audio)?
             .into_iter()
             .find(|asset| asset.variant == crate::MediaVariant::Encoded)
             .context(codes::VOICE_AUDIO_UNAVAILABLE)?;
         let asset = if asset.state == "available" {
             asset
         } else {
-            self.download_source_asset(account, message_id, &asset, &AtomicBool::new(false))
-                .await?
-                .context(codes::VOICE_AUDIO_UNAVAILABLE)?
+            let downloaded = self
+                .download_source_asset(account, message_id, &asset, &AtomicBool::new(false))
+                .await;
+            self.ensure_running()?;
+            downloaded?.context(codes::VOICE_AUDIO_UNAVAILABLE)?
         };
-        let (core, owned) = (self.clone(), account.to_owned());
+        let owned = account.to_owned();
+        let bytes = self
+            .read(account, move |core| core.media_content(&owned, &asset.id))
+            .await
+            .map_err(unusable_audio)?
+            .bytes;
+        let core = self.clone();
         blocking(move || {
-            let bytes = core
-                .media_content(&owned, &asset.id)
-                .context(codes::VOICE_AUDIO_UNAVAILABLE)?
-                .bytes;
-            crate::media::voice::transcription_audio(bytes, || {
-                ensure!(
-                    !core.stopping.load(Ordering::Acquire),
-                    codes::SERVICE_STOPPING
-                );
-                Ok(())
-            })
+            crate::media::voice::transcription_audio(bytes, format, || core.ensure_running())
+                .map_err(unusable_audio)
         })
         .await
+        .map(Into::into)
     }
 
-    /// Ask WeChat for the text. The account lock is released during every
-    /// request and pause, and a sign-out in between ends the transcription.
-    fn request_transcript(
-        &self,
+    fn ensure_running(&self) -> Result<()> {
+        ensure!(
+            !self.stopping.load(Ordering::Acquire),
+            codes::SERVICE_STOPPING
+        );
+        Ok(())
+    }
+
+    /// Ask WeChat for the text. Each request holds a blocking thread only
+    /// while it is out, so a caller that goes away ends the transcription.
+    async fn request_transcript(
+        self: &Arc<Self>,
         account: &str,
         message_id: &str,
-        audio: Vec<u8>,
-        fence: &SessionFence,
-        permit: crate::account_network::AccountNetworkPermit,
+        audio: Arc<[u8]>,
+        fence: SessionFence,
     ) -> Result<String> {
+        let (total, owned, id) = (
+            u32::try_from(audio.len())?,
+            account.to_owned(),
+            message_id.to_owned(),
+        );
+        let note = self
+            .read(account, move |core| {
+                let own = core.account_state(&owned)?.own_username.clone();
+                voice_note(&core.unrecalled_message(&owned, &id, &own)?, &own, audio)
+            })
+            .await?;
+        let mut steps = Live {
+            core: self,
+            account,
+            fence,
+            note: Arc::new(note),
+            began: Instant::now(),
+        };
+        transcribe(total, &mut steps).await
+    }
+
+    /// One request of a transcription, with the account lock released while it
+    /// is out. A reply on a session that ended meanwhile is not returned.
+    fn transcription_step(
+        &self,
+        account: &str,
+        fence: &SessionFence,
+        note: &VoiceTransInput,
+        call: Call,
+        guard: tokio::sync::OwnedMutexGuard<()>,
+    ) -> Result<Reply> {
+        self.ensure_running()?;
         let mut state = self.session_state(account, fence)?;
-        let own = state.own_username.clone();
-        let note = voice_note(&self.saved_message(account, message_id, &own)?, &own, audio)?;
         let expected = self
             .store
             .runtime(account, "account-state")?
             .context(codes::AUTH_REQUIRED)?;
         let desired = self.store.runtime(account, "desired")?;
-        let permit = std::cell::RefCell::new(permit);
-        let text = transcribe(
-            u32::try_from(note.audio.len())?,
-            |call| {
-                self.session_state(account, fence)?;
-                permit
-                    .borrow_mut()
-                    .transfer(self, account, || {
-                        let upstream = self.account_upstream(account)?;
-                        Ok(match call {
-                            Call::Check => {
-                                Reply::Check(upstream.check_voice_trans(&mut state, &note)?)
-                            }
-                            Call::Upload { start, len } => Reply::Upload(
-                                upstream.upload_voice_for_trans(&mut state, &note, start, len)?,
-                            ),
-                            Call::Result => Reply::Result(
-                                upstream.get_voice_trans_result(&mut state, &note.voice_id)?,
-                            ),
-                        })
-                    })
-                    .map_err(refused)
-            },
-            |step| {
-                if self.stopping.load(Ordering::Acquire) {
-                    bail!(codes::SERVICE_STOPPING);
-                }
-                permit.borrow_mut().transfer(self, account, || {
-                    std::thread::sleep(step);
-                    Ok(())
+        let mut permit = crate::account_network::AccountNetworkPermit {
+            guard: Some(guard),
+            runtime: tokio::runtime::Handle::current(),
+        };
+        let reply = permit
+            .transfer(self, account, || {
+                let upstream = self.account_upstream(account)?;
+                Ok(match call {
+                    Call::Check => Reply::Check(upstream.check_voice_trans(&mut state, note)?),
+                    Call::Upload { start, len } => Reply::Upload(
+                        upstream.upload_voice_for_trans(&mut state, note, start, len)?,
+                    ),
+                    Call::Result => {
+                        Reply::Result(upstream.get_voice_trans_result(&mut state, &note.voice_id)?)
+                    }
                 })
-            },
-        );
-        let _ = self.save_network_state(account, &state, &expected, fence, desired.as_deref());
-        text
+            })
+            .map_err(|error| failed(self.interrupted_request_error(account, fence, error)));
+        let saved = self.save_network_state(account, &state, &expected, fence, desired.as_deref());
+        let reply = reply?;
+        self.ensure_running()?;
+        saved?;
+        Ok(reply)
     }
 }
 
-/// Give a refusal by the transcription service its own code. A sign-in problem
-/// keeps the one it has.
-fn refused(error: anyhow::Error) -> anyhow::Error {
-    match wechat_protocol::ServiceRejected::find(&error) {
-        Some(rejected)
-            if rejected.service == wechat_protocol::Service::VoiceTranscription
-                && !wechat_protocol::is_session_rejected(&error) =>
-        {
-            error.context(codes::VOICE_TRANSCRIPTION_FAILED)
-        }
-        _ => error,
+/// The account's own requests.
+struct Live<'a> {
+    core: &'a Arc<Core>,
+    account: &'a str,
+    fence: SessionFence,
+    note: Arc<VoiceTransInput>,
+    began: Instant,
+}
+
+impl Steps for Live<'_> {
+    async fn call(&mut self, call: Call) -> Result<Reply> {
+        let guard = self.core.lock_account(self.account).await?;
+        let (core, account) = (self.core.clone(), self.account.to_owned());
+        let (fence, note) = (self.fence.clone(), self.note.clone());
+        blocking(move || core.transcription_step(&account, &fence, &note, call, guard)).await
     }
+    async fn pause(&mut self, length: Duration) -> Result<()> {
+        let end = Instant::now() + length;
+        loop {
+            self.core.ensure_running()?;
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(());
+            }
+            tokio::time::sleep(left.min(STOP_CHECK)).await;
+        }
+    }
+    fn clock(&self) -> Duration {
+        self.began.elapsed()
+    }
+}
+
+/// Give audio that can't be had or read its own code. What isn't about the
+/// audio keeps its code.
+fn unusable_audio(error: anyhow::Error) -> anyhow::Error {
+    const KEPT: [ErrorCode; 6] = [
+        codes::AUTH_REQUIRED,
+        codes::MEDIA_ENCODER_UNAVAILABLE,
+        codes::MESSAGE_NOT_FOUND,
+        codes::MESSAGE_RECALLED,
+        codes::PROFILE_BUSY,
+        codes::SERVICE_STOPPING,
+    ];
+    if ErrorCode::of(&error).is_some_and(|code| KEPT.contains(&code)) {
+        return error;
+    }
+    error.context(codes::VOICE_AUDIO_UNAVAILABLE)
+}
+
+/// Give a refusal, a reply that can't be read or a failed connection its own
+/// code. A sign-in problem and an error that has a code keep the one they have.
+fn failed(error: anyhow::Error) -> anyhow::Error {
+    if ErrorCode::of(&error).is_some() || wechat_protocol::is_session_rejected(&error) {
+        return error;
+    }
+    error.context(codes::VOICE_TRANSCRIPTION_FAILED)
 }
 
 #[cfg(test)]

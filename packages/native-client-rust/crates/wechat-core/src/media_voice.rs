@@ -446,15 +446,18 @@ pub(crate) fn decode_voice_to_wav(
 }
 
 /// The audio to send for transcription: a SILK or AMR note as it is, and any
-/// other note WeChat stores (such as Opus) converted to SILK.
+/// other note WeChat stores (such as Opus) converted to SILK. The official
+/// client keeps AMR notes without their file header, which is put back.
 pub(crate) fn transcription_audio(
     bytes: Vec<u8>,
+    voice_format_hint: Option<u32>,
     mut cancelled: impl FnMut() -> Result<()>,
 ) -> Result<Vec<u8>> {
+    let bytes = normalize_encoded_voice(bytes, voice_format_hint);
     if wechat_protocol::voice_trans::supported_voice_trans_audio(&bytes) {
         return Ok(bytes);
     }
-    let wav = decode_voice_to_wav(&bytes, None, &mut cancelled)?;
+    let wav = decode_voice_to_wav(&bytes, voice_format_hint, &mut cancelled)?;
     wechat_protocol::silk::encode(&super::audio_pcm(&wav, cancelled)?)
 }
 

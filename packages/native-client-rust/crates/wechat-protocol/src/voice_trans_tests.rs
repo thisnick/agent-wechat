@@ -34,7 +34,7 @@ fn note(audio: &[u8], scene: VoiceTransScene) -> VoiceTransInput {
         from_user: "a".into(),
         to_user: "b".into(),
         scene,
-        audio: audio.to_vec(),
+        audio: audio.into(),
     }
 }
 
@@ -47,6 +47,8 @@ fn after_base(request: &[u8]) -> &[u8] {
         len |= usize::from(byte & 0x7f) << shift;
         (at, shift) = (at + 1, shift + 7);
         if byte & 0x80 == 0 {
+            // The base request ends with scene 0.
+            assert_eq!(request[at + len - 2..at + len], [0x30, 0x00]);
             return &request[at + len..];
         }
     }
@@ -136,15 +138,19 @@ fn a_check_reply_with_status_1_asks_for_the_audio() {
 fn an_upload_reply_names_the_next_byte_and_0_after_the_last_piece() {
     let middle = hex::decode("0a0408001200120b089b900110808001189b10").unwrap();
     assert_eq!(
-        decode_upload_voice_for_trans(&middle)
-            .unwrap()
-            .next_start_pos,
-        Some(16_384)
+        decode_upload_voice_for_trans(&middle).unwrap(),
+        UploadVoiceTransReply {
+            next_start_pos: Some(16_384),
+            next_len: Some(2_075),
+        }
     );
     let last = hex::decode("0a04080012001206080010001800").unwrap();
     assert_eq!(
-        decode_upload_voice_for_trans(&last).unwrap().next_start_pos,
-        Some(0)
+        decode_upload_voice_for_trans(&last).unwrap(),
+        UploadVoiceTransReply {
+            next_start_pos: Some(0),
+            next_len: Some(0),
+        }
     );
 }
 
@@ -169,4 +175,29 @@ fn a_refusal_keeps_the_service_code() {
     let rejected = ServiceRejected::find(&error).unwrap();
     assert_eq!(rejected.service, Service::VoiceTranscription);
     assert_eq!(rejected.code, -2);
+}
+
+#[test]
+fn a_reply_that_cannot_be_read_is_an_error_and_not_an_empty_text() {
+    for bad in [
+        // The text isn't UTF-8, or is a number; the end flag is a text.
+        b"\x0a\x04\x08\x00\x12\x00\x12\x05\x10\x01\x1a\x01\xff".as_slice(),
+        b"\x0a\x04\x08\x00\x12\x00\x12\x04\x10\x01\x18\x01",
+        b"\x0a\x04\x08\x00\x12\x00\x12\x03\x12\x01a",
+    ] {
+        assert!(decode_get_voice_trans_res(bad).is_err(), "{bad:x?}");
+    }
+    // Spaces alone are no text.
+    let blank = b"\x0a\x04\x08\x00\x12\x00\x12\x05\x10\x01\x1a\x01 ";
+    let blank = decode_get_voice_trans_res(blank).unwrap().result;
+    assert_eq!((blank.text.as_str(), blank.finished), ("", true));
+    // More than 64 KiB: 70,000 bytes is the varint f0 a2 04.
+    let mut long = b"\x0a\x04\x08\x00\x12\x00\x12\xf6\xa2\x04\x10\x01\x1a\xf0\xa2\x04".to_vec();
+    long.extend([b'x'; 70_000]);
+    let long = decode_get_voice_trans_res(&long).unwrap();
+    assert_eq!(long.result.text.len(), 70_000);
+    // An upload that starts at -1.
+    let mut negative = b"\x0a\x04\x08\x00\x12\x00\x10\x01\x22\x0b\x10".to_vec();
+    negative.extend(b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01");
+    assert!(decode_check_voice_trans(&negative).is_err());
 }
