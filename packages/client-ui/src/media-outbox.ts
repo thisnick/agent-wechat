@@ -12,10 +12,20 @@ import {
   type QuoteSendReference,
   type VideoSendQuality,
 } from "@agent-wechat/shared";
-import { isDefiniteAdmissionRefusal } from "./admission-errors.ts";
-import { pause, readableError } from "./session.ts";
+import { isDefiniteAdmissionRefusal, isDefiniteRetrySubmissionRefusal, isUnreceivedSendNotFound, isUploadedSourceMissing } from "./admission-errors.ts";
 import { validateAttachmentSource } from "./composer-attachments.ts";
 import { t } from "./i18n.ts";
+import {
+  buildBatchMediaRequest,
+  buildSingleMediaRequest,
+  canRetryMediaSubmission,
+  clearedUploadPatch,
+  hasUploadedSources,
+  uploadGoneError,
+} from "./media-retry.ts";
+import { pause, readableError } from "./session.ts";
+
+export { canRetryMediaSubmission };
 
 export type PendingBatchItem = {
   id?: string;
@@ -53,6 +63,8 @@ export type PendingMedia = {
   job?: MediaJob;
   batch?: PendingMediaBatch;
   uncertain?: boolean;
+  /** True after a `404 not_found` status check confirmed the hub has no record for this key. */
+  retrySubmission?: boolean;
   /** Accepted, but its message still can't be loaded after several attempts. */
   unloaded?: boolean;
   error?: string;
@@ -166,7 +178,8 @@ export function validPendingMediaBatch(value: unknown): value is PendingMediaBat
         typeof item === "object" &&
         typeof item.name === "string" &&
         (item.kind === "image" || item.kind === "video") &&
-        typeof item.size === "number",
+        typeof item.size === "number" &&
+        (item.sourceId === undefined || typeof item.sourceId === "string"),
     )
   );
 }
@@ -188,6 +201,8 @@ export class MediaOutbox {
   private controller = new AbortController();
   private uploads = new Map<string, AbortController>();
   private watching = new Set<string>();
+  private retrying = new Set<string>();
+  private retryEpoch = new Map<string, number>();
   /** Object URLs of picked files. They stay in memory and never reach storage. */
   private files = new Map<string, string>();
   /** Object URLs of picked files for `send_batch` entries, indexed by batch item position. */
@@ -242,9 +257,11 @@ export class MediaOutbox {
     this.files.clear();
     this.batchFiles.clear();
     this.sent.clear();
+    this.retryEpoch.clear();
   }
   dismiss(key: string): void {
     if (this.controller.signal.aborted) return;
+    this.retryEpoch.delete(key);
     const existing = this.value.find((item) => item.key === key);
     if (existing?.batch && existing.job && (existing.job.state === "partial" || existing.job.state === "needs_review")) {
       this.rememberBatchSentPreviews(key, existing.job);
@@ -350,6 +367,7 @@ export class MediaOutbox {
       this.update(key, {
         stage: uncertain ? "checking" : "failed",
         uncertain,
+        retrySubmission: undefined,
         ...(definiteRefusal ? { sourceId: undefined } : {}),
         error: readableError(error),
       });
@@ -457,6 +475,7 @@ export class MediaOutbox {
       this.update(key, {
         stage: uncertain ? "checking" : "failed",
         uncertain,
+        retrySubmission: undefined,
         ...(definiteRefusal ? { sourceId: undefined } : {}),
         error: readableError(error),
       });
@@ -496,6 +515,7 @@ export class MediaOutbox {
       job,
       stage: "job",
       uncertain: job.state === "needs_review",
+      retrySubmission: undefined,
       error: job.state === "failed" ? batchItemFailureText(job.reason) : undefined,
     });
   }
@@ -512,10 +532,14 @@ export class MediaOutbox {
     void this.watch(key);
   }
   async check(key: string): Promise<void> {
-    const item = this.value.find((item) => item.key === key);
-    if (!item || this.controller.signal.aborted) return;
+    const item = this.value.find((entry) => entry.key === key);
+    if (!item || this.controller.signal.aborted || this.retrying.has(key)) return;
+    const epoch = this.retryEpoch.get(key) ?? 0;
+    const hadJob = item.job;
     try {
-      const job = item.job ? await this.client.job(this.account, item.job.id, this.controller.signal) : await this.client.sendByKey(this.account, key);
+      const job = hadJob ? await this.client.job(this.account, hadJob.id, this.controller.signal) : await this.client.sendByKey(this.account, key);
+      if (this.controller.signal.aborted || this.retrying.has(key) || (this.retryEpoch.get(key) ?? 0) !== epoch) return;
+      if (!this.value.some((entry) => entry.key === key)) return;
       if (!("phase" in job)) throw new Error("Expected an attachment receipt.");
       this.accept(key, job);
       // A watch may be pausing between attempts; a check tries again at once.
@@ -523,10 +547,36 @@ export class MediaOutbox {
       if (this.watching.has(key) && current?.job?.state === "accepted") await this.settle(current);
       else void this.watch(key);
     } catch (error) {
+      if (this.controller.signal.aborted || this.retrying.has(key) || (this.retryEpoch.get(key) ?? 0) !== epoch) return;
+      const latest = this.value.find((entry) => entry.key === key);
+      if (!latest || (latest.job && !hadJob)) return;
       // An accepted send stays accepted, and the hub keeps working on an unfinished one.
-      const unfinished = item.job && !ended.has(item.job.state);
-      if (item.job?.state === "accepted" || (unfinished && !refused(error))) void this.watch(key);
-      else this.update(key, { error: readableError(error) });
+      const unfinished = latest.job && !ended.has(latest.job.state);
+      if (latest.job?.state === "accepted" || (unfinished && !refused(error))) {
+        void this.watch(key);
+        return;
+      }
+      if (!latest.job) {
+        if (isUnreceivedSendNotFound(error)) {
+          if (latest.stage === "failed" && !latest.uncertain && !latest.retrySubmission) return;
+          const retryable = hasUploadedSources(latest);
+          this.update(key, {
+            stage: "failed",
+            uncertain: false,
+            retrySubmission: retryable ? true : undefined,
+            error: retryable ? t("session.sendNotReceivedTryAgain") : uploadGoneError(latest),
+          });
+          return;
+        }
+        this.update(key, {
+          stage: "checking",
+          uncertain: true,
+          retrySubmission: undefined,
+          error: readableError(error),
+        });
+        return;
+      }
+      this.update(key, { error: readableError(error) });
     }
   }
   private async watch(key: string): Promise<void> {
@@ -600,18 +650,102 @@ export class MediaOutbox {
     }
   }
   async retry(key: string): Promise<void> {
-    const item = this.value.find((item) => item.key === key);
-    if (!item?.job?.retryable || item.uncertain || item.job.state === "needs_review") return;
+    const item = this.value.find((entry) => entry.key === key);
+    if (!item || this.controller.signal.aborted || this.retrying.has(key)) return;
+    if (item.job) {
+      if (!item.job.retryable || item.uncertain || item.job.state === "needs_review") return;
+      try {
+        this.accept(key, await this.client.retryJob(this.account, item.job.id));
+        void this.watch(key);
+      } catch (error) {
+        // The hub may have started it and the answer was lost; asking never resends.
+        await this.check(key);
+        const current = this.value.find((entry) => entry.key === key);
+        if (refused(error) && (current?.job?.state === "failed" || current?.job?.state === "partial")) {
+          this.update(key, { error: readableError(error) });
+        }
+      }
+      return;
+    }
+    if (!canRetryMediaSubmission(item)) return;
+    const batchRequest = item.batch ? buildBatchMediaRequest(item) : null;
+    const singleRequest = item.batch ? null : buildSingleMediaRequest(item);
+    if (!batchRequest && !singleRequest) return;
+    this.retryEpoch.set(key, (this.retryEpoch.get(key) ?? 0) + 1);
+    this.retrying.add(key);
+    this.update(key, {
+      stage: "submitting",
+      uncertain: false,
+      retrySubmission: undefined,
+      error: undefined,
+    });
     try {
-      this.accept(key, await this.client.retryJob(this.account, item.job.id));
+      const job = batchRequest
+        ? await this.client.sendMediaBatch(this.account, batchRequest, key)
+        : singleRequest
+          ? await this.client.sendMedia(this.account, singleRequest, key)
+          : undefined;
+      if (!job || this.controller.signal.aborted || !this.value.some((entry) => entry.key === key)) return;
+      this.accept(key, job);
       void this.watch(key);
     } catch (error) {
-      // The hub may have started it and the answer was lost; asking never resends.
-      await this.check(key);
-      const current = this.value.find((entry) => entry.key === key);
-      if (refused(error) && (current?.job?.state === "failed" || current?.job?.state === "partial")) {
-        this.update(key, { error: readableError(error) });
+      if (this.controller.signal.aborted) return;
+      const latest = this.value.find((entry) => entry.key === key);
+      if (!latest || latest.job) return;
+      if (isUploadedSourceMissing(error)) {
+        await this.resolveMissingUploadOnRetry(key, error);
+        return;
       }
+      const definiteRefusal = isDefiniteRetrySubmissionRefusal(error, "media");
+      const uncertain = !definiteRefusal;
+      this.update(key, {
+        stage: uncertain ? "checking" : "failed",
+        uncertain,
+        retrySubmission: undefined,
+        ...(definiteRefusal ? clearedUploadPatch(latest) : {}),
+        error: readableError(error),
+      });
+    } finally {
+      this.retrying.delete(key);
+    }
+  }
+  private async resolveMissingUploadOnRetry(key: string, submitError: unknown): Promise<void> {
+    try {
+      const existing = await this.client.sendByKey(this.account, key);
+      if (this.controller.signal.aborted) return;
+      const current = this.value.find((entry) => entry.key === key);
+      if (!current || current.job) return;
+      if ("phase" in existing) {
+        this.accept(key, existing);
+        void this.watch(key);
+        return;
+      }
+      this.update(key, {
+        stage: "checking",
+        uncertain: true,
+        retrySubmission: undefined,
+        error: readableError(submitError),
+      });
+    } catch (checkError) {
+      if (this.controller.signal.aborted) return;
+      const current = this.value.find((entry) => entry.key === key);
+      if (!current || current.job) return;
+      if (isUnreceivedSendNotFound(checkError)) {
+        this.update(key, {
+          stage: "failed",
+          uncertain: false,
+          retrySubmission: undefined,
+          ...clearedUploadPatch(current),
+          error: uploadGoneError(current),
+        });
+        return;
+      }
+      this.update(key, {
+        stage: "checking",
+        uncertain: true,
+        retrySubmission: undefined,
+        error: readableError(checkError),
+      });
     }
   }
 }

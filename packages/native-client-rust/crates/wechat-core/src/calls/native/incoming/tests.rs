@@ -581,16 +581,18 @@ async fn incoming_call_can_answer_then_exit_without_media() {
     )
     .await
     .unwrap();
-    assert_eq!(
-        f.core
-            .store
-            .call_action_records("one", &offer.call_id)
-            .unwrap()
-            .iter()
-            .filter(|action| action.outcome == "not_submitted")
-            .count(),
-        1
-    );
+    assert!(!f
+        .host
+        .seen()
+        .iter()
+        .any(|(route, _)| *route == CallHostRoute::LiveSync));
+    assert!(!f
+        .core
+        .store
+        .call_action_records("one", &offer.call_id)
+        .unwrap()
+        .iter()
+        .any(|action| action.route == CallHostRoute::LiveSync.command()));
     assert!(f.snapshot().await.availability.busy);
     assert!(f
         .backend
@@ -647,16 +649,15 @@ async fn incoming_call_can_answer_then_exit_without_media() {
         .store
         .call_action_records("one", &offer.call_id)
         .unwrap();
-    let unsent = actions
-        .iter()
-        .filter(|action| action.outcome == "not_submitted")
-        .collect::<Vec<_>>();
     assert_eq!(f.host.exits.lock().unwrap()[0][2], 1, "no media exchanged");
-    assert_eq!(unsent.len(), 2);
-    assert_ne!(unsent[0].action_id, unsent[1].action_id);
-    assert!(unsent.iter().all(|action| action.route == 9262
+    assert!(!seen
+        .iter()
+        .any(|(route, _)| *route == CallHostRoute::LiveSync));
+    assert_eq!(actions.len(), 4);
+    assert!(actions.iter().all(|action| action.route != 9262
+        && action.outcome == "received"
         && action.encrypted_request.is_some()
-        && action.encrypted_reply.is_none()));
+        && action.encrypted_reply.is_some()));
 }
 
 #[tokio::test]
@@ -696,11 +697,12 @@ async fn incoming_answer_interrupts_submitted_poll_and_joins_once() {
         .store
         .call_action_records("one", &offer.call_id)
         .unwrap();
-    assert_eq!(records[2].route, CallHostRoute::LiveSync.command());
-    assert_eq!(records[2].outcome, "needs_review");
-    assert!(records[2].encrypted_request.is_some() && records[2].encrypted_reply.is_none());
-    assert_eq!(records[3].route, CallHostRoute::Transfer.command());
-    assert_eq!(records[3].outcome, "received");
+    assert_eq!(records.len(), 3);
+    assert!(!records
+        .iter()
+        .any(|record| record.route == CallHostRoute::LiveSync.command()));
+    assert_eq!(records[2].route, CallHostRoute::Transfer.command());
+    assert_eq!(records[2].outcome, "received");
     assert_eq!(
         f.host
             .seen()
@@ -850,14 +852,13 @@ async fn explicit_reject_preserves_lost_reply_without_retry_or_a_live_session() 
                 .count(),
             polls_before_reject
         );
-        assert!(f
+        assert!(!f
             .core
             .store
             .call_action_records("one", &offer.call_id)
             .unwrap()
             .iter()
-            .any(|record| record.route == CallHostRoute::LiveSync.command()
-                && record.outcome == "not_submitted"));
+            .any(|record| record.route == CallHostRoute::LiveSync.command()));
         let snapshot = f.snapshot().await;
         assert!(!snapshot.availability.busy);
         if matches!(case, Case::LostReject) {
@@ -1003,14 +1004,13 @@ async fn held_owner_action_with_cancel(case: Case, member: u32) {
         usize::from(member != 0 && !rejecting)
     );
     if matches!(case, Case::HoldJoinAndPoll) {
-        assert!(f
+        assert!(!f
             .core
             .store
             .call_action_records("one", &offer.call_id)
             .unwrap()
             .iter()
-            .any(|record| record.route == CallHostRoute::LiveSync.command()
-                && record.outcome == "not_submitted"));
+            .any(|record| record.route == CallHostRoute::LiveSync.command()));
         assert_eq!(
             f.host
                 .seen()
