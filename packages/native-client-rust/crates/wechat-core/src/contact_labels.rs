@@ -121,9 +121,10 @@ impl Core {
         }
     }
 
-    /// Refresh due labels, then check that the session is still `fence`'s: the
-    /// account lock is free during the request, so a sign-out can come then.
-    /// Only that is an error; a refresh that failed is retried later.
+    /// Refresh due labels, then check for a sign-out since `fence`: the account
+    /// lock is free during the request, so one can come then. Only that is an
+    /// error. A refresh that failed is retried later, and one that renewed the
+    /// session goes on.
     pub(super) fn refresh_labels_in_session(
         &self,
         account: &str,
@@ -136,7 +137,10 @@ impl Core {
             return Ok(());
         }
         let _ = self.refresh_due_contact_labels(account, Some(permit));
-        self.session_state(account, fence).map(|_| ())
+        if self.store.runtime(account, "logout-epoch")? != fence.logout_epoch {
+            bail!(codes::SESSION_SUPERSEDED);
+        }
+        Ok(())
     }
 
     /// Replace (or with `None`, remove) the account's job if it is still job `id`.
