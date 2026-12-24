@@ -31,6 +31,8 @@ pub const MAX_VOICE_TRANS_CHUNK_BYTES: usize = 16 * 1024;
 const MAX_VOICE_ID_BYTES: usize = 256;
 /// `status` of a `checkvoicetrans` reply that asks for the audio.
 const CHECK_STATUS_UPLOAD: u64 = 1;
+/// The code in place of a text when the service recognised none in the audio.
+const NO_SPEECH: i32 = -104;
 
 /// The kind of chat a voice note was sent in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,6 +176,23 @@ fn decode_text(bytes: Option<&[u8]>) -> Result<VoiceTransText> {
     })
 }
 
+/// The final answer for audio without speech.
+const NOTHING_HEARD: VoiceTransText = VoiceTransText {
+    text: String::new(),
+    finished: true,
+};
+
+/// Whether the service recognised no text in the audio, which is an answer.
+/// Any other code but success is an error.
+fn no_speech(reply: &[p::Field]) -> Result<bool> {
+    let code = p::base_code(reply)?;
+    if code == NO_SPEECH {
+        return Ok(true);
+    }
+    ServiceRejected::check(Service::VoiceTranscription, code)?;
+    Ok(false)
+}
+
 fn decode_interval(bytes: Option<&[u8]>) -> Result<u32> {
     let seconds = match bytes {
         Some(b) => opt_u32(&p::decode(b)?, 1)?.unwrap_or(1),
@@ -218,7 +237,13 @@ pub fn decode_check_voice_trans(raw: &[u8]) -> Result<CheckVoiceReply> {
         "voice_trans_response_too_large"
     );
     let f = p::decode(raw)?;
-    ServiceRejected::check(Service::VoiceTranscription, p::base_code(&f)?)?;
+    if no_speech(&f)? {
+        return Ok(CheckVoiceReply {
+            upload: None,
+            result: NOTHING_HEARD,
+            poll_interval_secs: 1,
+        });
+    }
     let status = p::optional(&f, 2)?.map(|_| p::scalar(&f, 2)).transpose()?;
     let upload = if status == Some(CHECK_STATUS_UPLOAD) {
         let range = p::decode(p::optional_data(&f, 4)?.unwrap_or_default())?;
@@ -305,7 +330,12 @@ pub fn decode_get_voice_trans_res(raw: &[u8]) -> Result<VoiceTransResult> {
         "voice_trans_response_too_large"
     );
     let f = p::decode(raw)?;
-    ServiceRejected::check(Service::VoiceTranscription, p::base_code(&f)?)?;
+    if no_speech(&f)? {
+        return Ok(VoiceTransResult {
+            result: NOTHING_HEARD,
+            poll_interval_secs: 1,
+        });
+    }
     Ok(VoiceTransResult {
         result: decode_text(p::optional_data(&f, 2)?)?,
         poll_interval_secs: decode_interval(p::optional_data(&f, 3)?)?,
