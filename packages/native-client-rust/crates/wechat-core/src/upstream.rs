@@ -780,6 +780,15 @@ pub trait Upstream: Send + Sync {
     ) -> Result<()> {
         bail!(unavailable(self.kind()))
     }
+    /// Tell other devices of this account that a conversation was marked
+    /// unread, or read without naming a message (`statusnotify`, CGI 251).
+    fn notify_session_mark(
+        &self,
+        _state: &mut AccountState,
+        _notification: &wechat_protocol::SessionMarkNotification,
+    ) -> Result<wechat_protocol::SessionReadReply> {
+        bail!(unavailable(self.kind()))
+    }
     /// Tell other devices of this account that Moments notices were read
     /// (`statusnotify`, CGI 251, opcode 7).
     fn notify_moment_notices_read(

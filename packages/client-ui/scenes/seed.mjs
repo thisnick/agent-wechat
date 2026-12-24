@@ -294,6 +294,20 @@ export function seeder(stack, { templates } = {}) {
         (items) => items.length >= minimum,
       );
     },
+    /** Marks a conversation read on the hub, at the state the hub shows now. */
+    async markRead(thread) {
+      const { readStateVersion } = await client.thread(ACCOUNT.id, thread);
+      await client.markRead(ACCOUNT.id, thread, readStateVersion);
+    },
+    /** Marks a conversation unread on another device of the account and waits for the hub to show it. */
+    async markUnreadElsewhere(thread) {
+      await stack.control({ op: "thread_unread", account: ACCOUNT.id, peer: thread });
+      return until(
+        `${thread} to be marked unread`,
+        () => client.thread(ACCOUNT.id, thread),
+        (current) => current.markedUnread === true,
+      );
+    },
     /** Messages of a conversation, oldest first. */
     async messages(thread) {
       const page = await client.messages(ACCOUNT.id, thread, { limit: 100 });
