@@ -107,6 +107,7 @@ export async function connect(
     getItem(key: string): string | null {
       const value = persistent.readState<string>(account, key);
       if (typeof value === "string") return value;
+      if (persistent.removedState(account, key)) return null;
       try {
         return globalThis.sessionStorage.getItem(key);
       } catch {
@@ -126,8 +127,11 @@ export async function connect(
       } catch {}
     },
   });
-  /** The sends as the cache has them. Another tab may have changed the ones this tab didn't. */
-  const savedSends = new Map<string, Map<string, PendingSend>>();
+  /**
+   * The sends as the cache has them, or `undefined` for one it failed to save. Only the
+   * others are written: another tab may have changed the sends this tab didn't.
+   */
+  const savedSends = new Map<string, Map<string, PendingSend | undefined>>();
   const prefix = `agentwechat-receipts:${status.serverId}:`;
   const session = new HubSession(
     client,
@@ -140,7 +144,7 @@ export async function connect(
           } catch {}
           const saved = persistent.states<PendingSend>(account, "send:");
           savedSends.set(account, new Map(saved.map((send) => [send.key, send])));
-          const parsed = [...(Array.isArray(legacy) ? legacy : []), ...saved];
+          const parsed = [...(Array.isArray(legacy) ? legacy : []).filter((item) => !persistent.removedState(account, `send:${item?.key}`)), ...saved];
           const unique = [...new Map(parsed.filter((item) => item && typeof item.key === "string").map((item) => [item.key, item])).values()];
           return Array.isArray(unique)
             ? unique
@@ -164,8 +168,10 @@ export async function connect(
       write(account, sends) {
         const keys = new Set(sends.map((send) => send.key));
         const saved = savedSends.get(account);
-        for (const key of saved?.keys() ?? []) if (!keys.has(key)) persistent.writeState(account, `send:${key}`, null);
-        for (const send of sends) if (saved?.get(send.key) !== send) persistent.writeState(account, `send:${send.key}`, send);
+        const save = (key: string, send: PendingSend | null) =>
+          persistent.writeState(account, `send:${key}`, send, "receipts", () => savedSends.get(account)?.set(key, undefined));
+        for (const key of saved?.keys() ?? []) if (!keys.has(key)) save(key, null);
+        for (const send of sends) if (saved?.get(send.key) !== send) save(send.key, send);
         savedSends.set(account, new Map(sends.map((send) => [send.key, send])));
         try {
           globalThis.sessionStorage.setItem(prefix + account, JSON.stringify(sends.slice(-50)));

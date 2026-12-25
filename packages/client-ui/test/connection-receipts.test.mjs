@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { connect } from "../src/connection.ts";
-import { IDBFactory } from "fake-indexeddb";
+import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 
 // Exercise the receipt filter used by an actual reopened connection. The
 // transport is synthetic, and recovery is allowed to inspect receipts only.
@@ -99,6 +99,7 @@ function tabStorage(t) {
       getItem: (key) => values.get(key) ?? null,
       setItem: (key, value) => values.set(key, String(value)),
       removeItem: (key) => values.delete(key),
+      clear: () => values.clear(),
     },
   });
   t.after(() => (prior ? Object.defineProperty(globalThis, "sessionStorage", prior) : delete globalThis.sessionStorage));
@@ -168,4 +169,41 @@ test("a tab doesn't undo another tab's change to a send that it didn't change", 
   const reloaded = await open();
   await reloaded.session.activate("a");
   assert.deepEqual(dismissals(reloaded), [["key-1", true]]);
+});
+
+test("a send that another tab removed doesn't come back from this tab's own list", async (t) => {
+  const open = await unconfirmedSend(t);
+  const first = await open();
+  await first.session.activate("a");
+  first.session.dismissSend("no-such-send");
+  assert.match(sessionStorage.getItem("agentwechat-receipts:fixture-hub:a"), /key-1/);
+  const other = await open();
+  other.cache.writeState("a", "send:key-1", null);
+  await other.cache.flush();
+
+  const reloaded = await open();
+  await reloaded.session.activate("a");
+  assert.deepEqual(dismissals(reloaded), []);
+});
+
+test("a send that IndexedDB didn't take is saved with the next change", async (t) => {
+  const open = await unconfirmedSend(t);
+  const tab = await open();
+  await tab.session.activate("a");
+  await tab.cache.flush();
+  const { put } = IDBObjectStore.prototype;
+  t.after(() => (IDBObjectStore.prototype.put = put));
+  IDBObjectStore.prototype.put = () => {
+    throw new DOMException("full", "QuotaExceededError");
+  };
+  tab.session.dismissSend("key-1");
+  await tab.cache.flush();
+  IDBObjectStore.prototype.put = put;
+  tab.session.dismissSend("no-such-send");
+  await tab.cache.flush();
+
+  sessionStorage.clear();
+  const other = await open();
+  await other.session.activate("a");
+  assert.deepEqual(dismissals(other), [["key-1", true]]);
 });

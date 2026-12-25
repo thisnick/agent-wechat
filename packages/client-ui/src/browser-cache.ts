@@ -71,12 +71,16 @@ const request = <T>(value: IDBRequest<T>): Promise<T> =>
 const decimal = (value: string) => /^\d+$/.test(value);
 const older = (a: string, b: string) => decimal(a) && decimal(b) && BigInt(a) < BigInt(b);
 
+/** How long a removed draft or receipt is remembered, so that an older copy in another tab can't bring it back. */
+const REMOVED_FOR = 30 * 24 * 60 * 60 * 1000;
+
 /** Optional browser replica. Credentials never enter this database. */
 export class BrowserCache {
   readonly namespace: string[];
   readonly mediaBudget: number;
   private database: Promise<IDBDatabase | null>;
   private tail: Promise<unknown> = Promise.resolve();
+  /** Drafts and receipts. `null` stands for a removed one. */
   private recovery = new Map<string, unknown>();
   private unsaved: UnsavedState;
   private lastChange = 0;
@@ -390,10 +394,15 @@ export class BrowserCache {
   async primeRecovery(accounts: string[]) {
     await this.flush();
     const savedAt = new Map<string, number>();
-    await this.transaction(["receipts", "drafts"], "readonly", async (tx) => {
+    const forgetBefore = this.now() - REMOVED_FOR;
+    await this.transaction(["receipts", "drafts"], "readwrite", async (tx) => {
       for (const account of accounts)
         for (const name of ["receipts", "drafts"] as const)
           for (const row of await this.rows(tx, name, account)) {
+            if (row.data === null && row.lastUsed < forgetBefore) {
+              tx.objectStore(name).delete(row.key);
+              continue;
+            }
             const key = JSON.stringify([name, ...row.key]);
             this.recovery.set(key, row.data);
             savedAt.set(key, row.lastUsed);
@@ -413,30 +422,39 @@ export class BrowserCache {
     }
   }
   readState<T>(account: string, id: string, kind: "receipts" | "drafts" = "receipts"): T | undefined {
-    return this.recovery.get(JSON.stringify([kind, ...this.key(account, id)])) as T | undefined;
+    return (this.recovery.get(JSON.stringify([kind, ...this.key(account, id)])) ?? undefined) as T | undefined;
+  }
+  /** Whether this receipt was removed, rather than never stored. */
+  removedState(account: string, id: string): boolean {
+    return this.recovery.get(JSON.stringify(["receipts", ...this.key(account, id)])) === null;
   }
   states<T>(account: string, prefix: string): T[] {
     const root = `${JSON.stringify(["receipts", ...this.namespace, account]).slice(0, -1)},`;
-    return [...this.recovery].filter(([key]) => key.startsWith(root) && (JSON.parse(key) as string[])[4].startsWith(prefix)).map(([, value]) => value as T);
+    return [...this.recovery]
+      .filter(([key, value]) => value !== null && key.startsWith(root) && (JSON.parse(key) as string[])[4].startsWith(prefix))
+      .map(([, value]) => value as T);
   }
-  writeState(account: string, id: string, data: unknown, kind: "receipts" | "drafts" = "receipts") {
+  /** Keeps a draft or receipt, or removes it with `null`. `onUnsaved` is called if IndexedDB doesn't take the change. */
+  writeState(account: string, id: string, data: unknown, kind: "receipts" | "drafts" = "receipts", onUnsaved?: () => void) {
     // Later than the change before it, even within one millisecond.
     this.lastChange = Math.max(this.now(), this.lastChange + 1);
-    this.saveState(kind, account, id, data ?? null, this.lastChange);
+    this.saveState(kind, account, id, data ?? null, this.lastChange, onUnsaved);
   }
-  private saveState(kind: "receipts" | "drafts", account: string, id: string, data: unknown, at: number) {
+  private saveState(kind: "receipts" | "drafts", account: string, id: string, data: unknown, at: number, onUnsaved?: () => void) {
     const key = JSON.stringify([kind, ...this.key(account, id)]);
-    if (data === null) this.recovery.delete(key);
-    else this.recovery.set(key, structuredClone(data));
-    const row = { ...this.row(account, id, data === null ? null : this.recovery.get(key)), lastUsed: at };
+    this.recovery.set(key, structuredClone(data));
+    const row = { ...this.row(account, id, this.recovery.get(key)), lastUsed: at };
     this.unsaved.note(key, { at, data });
     void this.enqueue(async () => {
-      const saved = await this.transaction([kind], "readwrite", (tx) => {
-        if (data === null) tx.objectStore(kind).delete(row.key);
-        else tx.objectStore(kind).put(row);
+      const saved = await this.transaction([kind], "readwrite", async (tx) => {
+        const store = tx.objectStore(kind);
+        const stored = await request<Row | undefined>(store.get(row.key));
+        // This write may have waited while another tab saved a later change.
+        if (!stored || stored.lastUsed <= at) store.put(row);
         return true;
       });
       if (saved) this.unsaved.saved(key, at);
+      else onUnsaved?.();
     });
   }
   async blob(kind: BlobStore, account: string, id: string): Promise<SavedBlob | undefined> {

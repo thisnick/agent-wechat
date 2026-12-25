@@ -15,49 +15,51 @@ type Entry = UnsavedChange & { name: string };
 export class UnsavedState {
   private storage?: Storage;
   private prefix: string;
-  /** The latest change of each record that this page has noted. */
-  private noted = new Map<string, number>();
   constructor(storage: Storage | undefined, namespace: readonly string[]) {
     this.storage = storage;
     this.prefix = `agentwechat-unsaved:${JSON.stringify(namespace)}:`;
   }
   note(name: string, change: UnsavedChange) {
-    this.noted.set(name, change.at);
     try {
       this.storage?.setItem(this.prefix + name, JSON.stringify(change));
     } catch {
       // Storage can be full. An older note must not stand for this change.
-      this.remove(name);
+      this.discard(name);
     }
   }
   /** Drops the note of the change made at `at`, unless a later change replaced it. */
   saved(name: string, at: number) {
-    if (this.noted.get(name) !== at) return;
-    this.discard(name);
+    if (this.read(name)?.at === at) this.discard(name);
   }
   /** The changes that an earlier page of this tab couldn't save. */
   entries(): Entry[] {
-    const found: Entry[] = [];
-    try {
-      for (let index = 0; index < (this.storage?.length ?? 0); index++) {
-        const key = this.storage?.key(index);
-        if (!key?.startsWith(this.prefix)) continue;
-        const change = JSON.parse(this.storage?.getItem(key) ?? "null") as UnsavedChange | null;
-        if (typeof change?.at === "number") found.push({ name: key.slice(this.prefix.length), at: change.at, data: change.data ?? null });
-      }
-    } catch {
-      // Storage can be disabled.
-    }
-    return found;
+    return this.names().flatMap((name) => {
+      const change = this.read(name);
+      if (change) return [{ name, ...change }];
+      this.discard(name);
+      return [];
+    });
   }
   /** Drops a note that a later stored record replaces. */
   discard(name: string) {
-    this.noted.delete(name);
-    this.remove(name);
-  }
-  private remove(name: string) {
     try {
       this.storage?.removeItem(this.prefix + name);
     } catch {}
+  }
+  private names(): string[] {
+    try {
+      const keys = Array.from({ length: this.storage?.length ?? 0 }, (_, index) => this.storage?.key(index) ?? "");
+      return keys.filter((key) => key.startsWith(this.prefix)).map((key) => key.slice(this.prefix.length));
+    } catch {
+      return []; // Storage can be disabled.
+    }
+  }
+  private read(name: string): UnsavedChange | undefined {
+    try {
+      const change = JSON.parse(this.storage?.getItem(this.prefix + name) ?? "null") as UnsavedChange | null;
+      return typeof change?.at === "number" ? { at: change.at, data: change.data ?? null } : undefined;
+    } catch {
+      return undefined;
+    }
   }
 }

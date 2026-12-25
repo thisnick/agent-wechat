@@ -33,7 +33,7 @@ function browser(t) {
   };
   /** Holds up every write queued after this, as a slow avatar save does. */
   const blockWrites = (cache) => cache.saveBlob("avatars", "a", "slow", { blob: { size: 1, type: "image/png", arrayBuffer: () => slowBytes }, checkedAt: 0 });
-  return { open, blockWrites, wait: (ms) => (time += ms) };
+  return { open, blockWrites, release, wait: (ms) => (time += ms) };
 }
 
 test("a reload keeps changes, removals and drafts that IndexedDB doesn't have yet, and saves them", async (t) => {
@@ -105,4 +105,76 @@ test("a full tab storage drops the older note instead of restoring it", async (t
   before.writeState("a", "send:one", "newer");
   assert.equal(mine.length, 0);
   assert.equal(before.readState("a", "send:one"), "newer");
+});
+
+test("an unsaved change doesn't bring back what another tab removed later", async (t) => {
+  const { open, blockWrites, wait } = browser(t);
+  const mine = tab();
+  const before = await open(mine);
+  const other = await open(tab());
+  blockWrites(before);
+  before.writeState("a", "peer", { text: "hello" }, "drafts");
+  wait(5);
+  other.writeState("a", "peer", null, "drafts");
+  await other.flush();
+
+  assert.equal((await open(mine)).readState("a", "peer", "drafts"), undefined);
+  assert.equal(mine.length, 0);
+});
+
+test("a write that waited doesn't replace a later change", async (t) => {
+  const { open, blockWrites, wait, release } = browser(t);
+  // Both pages are in one tab, as while the app reconnects to the same hub.
+  const mine = tab();
+  const old = await open(mine);
+  blockWrites(old);
+  old.writeState("a", "send:one", "old");
+  const current = await open(mine);
+  wait(5);
+  current.writeState("a", "send:one", "new");
+  assert.equal(mine.length, 1);
+  await current.flush();
+  release();
+  await old.flush();
+  assert.equal((await open(tab())).readState("a", "send:one"), "new");
+});
+
+test("an older page's saved write keeps the note of a later change", async (t) => {
+  const { open, blockWrites, wait, release } = browser(t);
+  const mine = tab();
+  const old = await open(mine);
+  const current = await open(mine);
+  old.writeState("a", "send:one", "old");
+  blockWrites(current);
+  wait(5);
+  current.writeState("a", "send:one", "new");
+  await old.flush();
+  assert.equal(mine.length, 1);
+  assert.equal((await open(mine)).readState("a", "send:one"), "new");
+  release();
+});
+
+test("an unreadable note is dropped and doesn't hide the others", async (t) => {
+  const { open, blockWrites } = browser(t);
+  const mine = tab();
+  const before = await open(mine);
+  blockWrites(before);
+  before.writeState("a", "send:one", "one");
+  const [name] = mine.values.keys();
+  before.writeState("a", "send:two", "two");
+  mine.setItem(name, "{");
+  const after = await open(mine);
+  assert.equal(after.readState("a", "send:two"), "two");
+  await after.flush();
+  assert.equal(mine.length, 0);
+});
+
+test("a removed record is forgotten after 30 days", async (t) => {
+  const { open, wait } = browser(t);
+  const first = await open(tab());
+  first.writeState("a", "send:one", null);
+  await first.flush();
+  assert.equal((await open(tab())).removedState("a", "send:one"), true);
+  wait(31 * 24 * 60 * 60 * 1000);
+  assert.equal((await open(tab())).removedState("a", "send:one"), false);
 });
