@@ -230,7 +230,7 @@ export function ConversationRow({
             ref={moreTrigger}
             type="button"
             className="thread-row-more icon-btn"
-            aria-label={t("conversationRow.actions", { name })}
+            aria-label={t("conversationRow.moreActions")}
             title={t("conversationRow.moreActions")}
             aria-haspopup="menu"
             aria-expanded={open}

@@ -56,7 +56,7 @@ export const markedUnreadScenes = [
     actions: async ({ page, expect }) => {
       const meiRow = page.locator('.thread-list-item[data-thread-id="sim_mei"]');
       await meiRow.hover();
-      await meiRow.getByRole("button", { name: "Actions for Mei Chen", exact: true }).click();
+      await meiRow.getByRole("button", { name: "More actions", exact: true }).click();
       const menu = page.getByRole("menu", { name: "Actions for Mei Chen" });
       await expect(menu).toBeVisible();
       await expect(menu.getByRole("menuitem", { name: "Mark as unread", exact: true })).toBeVisible();
@@ -81,11 +81,11 @@ export const markedUnreadScenes = [
     actions: async ({ page, expect }) => {
       const meiItem = page.locator('.thread-list-item[data-thread-id="sim_mei"]');
       await meiItem.hover();
-      await meiItem.getByRole("button", { name: "Actions for Mei Chen", exact: true }).click();
+      await meiItem.getByRole("button", { name: "More actions", exact: true }).click();
       await page.getByRole("menuitem", { name: "Mark as unread", exact: true }).click();
       await expect(row(page, "Mei Chen").locator(".count")).toHaveText("1");
       await meiItem.hover();
-      await meiItem.getByRole("button", { name: "Actions for Mei Chen", exact: true }).click();
+      await meiItem.getByRole("button", { name: "More actions", exact: true }).click();
       await expect(page.getByRole("menuitem", { name: "Mark as read", exact: true })).toBeVisible();
       await page.getByRole("menuitem", { name: "Mark as read", exact: true }).click();
       await expect(row(page, "Mei Chen").locator(".count")).toHaveCount(0);
@@ -116,7 +116,7 @@ export const markedUnreadScenes = [
     actions: async ({ page, expect }) => {
       const meiItem = page.locator('.thread-list-item[data-thread-id="sim_mei"]');
       await meiItem.hover();
-      await meiItem.getByRole("button", { name: "Actions for Mei Chen", exact: true }).click();
+      await meiItem.getByRole("button", { name: "More actions", exact: true }).click();
       await page.getByRole("menuitem", { name: "Mark as unread", exact: true }).click();
       await expect(row(page, "Mei Chen").locator(".count")).toHaveText("1");
       await expect(meiItem.getByRole("alert")).toContainText("Marked unread here, but could not notify other devices.");
