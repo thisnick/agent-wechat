@@ -6,7 +6,9 @@ use crate::{
     account_network::AccountNetworkPermit,
     blocking,
     contact_requests::ContactMutation,
-    official_account_types::{parse_menu_items, OfficialAccountMenuItem},
+    official_account_types::{
+        parse_menu_items, OfficialAccountMenuItem, OfficialAccountMenuItemKind,
+    },
     official_accounts::validate_official_account_id,
     Core,
 };
@@ -108,6 +110,22 @@ fn validate_menu_key(key: &str) -> Result<String> {
     Ok(trimmed.to_owned())
 }
 
+fn menu_has_click_button(buttons: &[OfficialAccountMenuItem], button_id: u32, key: &str) -> bool {
+    let matches_click =
+        |kind: OfficialAccountMenuItemKind, id: Option<&str>, item_key: Option<&str>| {
+            kind == OfficialAccountMenuItemKind::Click
+                && id.and_then(|raw| raw.parse::<u32>().ok()) == Some(button_id)
+                && item_key == Some(key)
+        };
+    buttons.iter().any(|button| {
+        matches_click(button.kind, button.id.as_deref(), button.key.as_deref())
+            || button
+                .sub_items
+                .iter()
+                .any(|sub| matches_click(sub.kind, sub.id.as_deref(), sub.key.as_deref()))
+    })
+}
+
 fn notices_from_reply(account_id: String, reply: SubscribeMsgReply) -> OfficialAccountNotices {
     OfficialAccountNotices {
         account_id,
@@ -194,6 +212,11 @@ impl Core {
             .official_account(username)?
             .context(codes::OFFICIAL_ACCOUNT_NOT_FOUND)?;
         ensure!((row.flag & 1) != 0, codes::OFFICIAL_ACCOUNT_NOT_FOUND);
+        let buttons = parse_menu_items(row.external_info.as_deref());
+        ensure!(
+            menu_has_click_button(&buttons, button_id, &key),
+            codes::INVALID_REQUEST
+        );
         click_official_account_menu_request(state, username, button_id, &key)
     }
 

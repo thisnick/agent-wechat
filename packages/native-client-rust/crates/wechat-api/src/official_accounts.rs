@@ -593,7 +593,7 @@ mod tests {
             child_type: 0,
             brand_flag: 0,
             home_url: String::new(),
-            external_info: r#"{"ServiceType":0}"#.into(),
+            external_info: r#"{"ServiceType":0,"MMBizMenu":{"button_list":[{"id":"10","name":"Help","type":1,"key":"k_help"}]}}"#.into(),
             brand_info: String::new(),
             brand_icon_url: String::new(),
             brand_list: String::new(),

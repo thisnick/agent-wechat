@@ -1195,6 +1195,30 @@ async fn official_account_menu_click_and_notices_error_paths() {
         .unwrap_err();
     assert!(codes::OFFICIAL_ACCOUNT_NOT_FOUND.is_in(&unfollowed_err));
 
+    // Clicking a non-existent button ID, mismatched key, or non-click (view) button fails with INVALID_REQUEST.
+    for (bad_id, bad_key, idem) in [
+        (999, "k_help", "click-missing-id"),
+        (10, "wrong_key", "click-wrong-key"),
+        (21, "k_help", "click-view-button"),
+    ] {
+        let err = core
+            .click_official_account_menu(
+                "one",
+                "gh_news",
+                crate::OfficialAccountMenuClickRequest {
+                    button_id: bad_id,
+                    key: bad_key.into(),
+                },
+                idem,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            codes::INVALID_REQUEST.is_in(&err),
+            "expected INVALID_REQUEST for ({bad_id}, {bad_key}): {err}"
+        );
+    }
+
     // Malformed CGI 359 wire reply transitions operation to needs_review (never silently succeeds).
     mock.contact_rpc_replies
         .lock()
