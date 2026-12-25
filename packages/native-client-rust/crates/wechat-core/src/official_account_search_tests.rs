@@ -303,17 +303,23 @@ fn official_accounts_list_matches_pinyin_fullwidth_and_query_aliases() {
     assert_eq!(service_only.total, 1);
     assert_eq!(service_only.items[0].id, "gh_news");
 
-    for bad in ["bad\nquery".to_owned(), "a".repeat(257)] {
-        let err = core
-            .official_accounts(
-                "one",
-                &OfficialAccountsQuery {
-                    q: Some(bad.clone()),
-                    ..Default::default()
-                },
-            )
-            .unwrap_err();
-        assert!(codes::INVALID_REQUEST.is(&err), "bad={bad:?}");
+    // Existing list route stays lenient: accepts >256-byte Chinese queries (within
+    // OpenClaw's 512-character limit) and treats tabs/newlines as term separators.
+    let long_cn_nomatch = "少".repeat(100); // 100 Chinese chars = 300 UTF-8 bytes
+    assert!(long_cn_nomatch.len() > MAX_SEARCH_QUERY_BYTES);
+    assert!(find(&long_cn_nomatch).is_empty());
+
+    let long_cn_match = "少数派 ".repeat(30); // 300 UTF-8 bytes, all matching gh_sspai
+    assert!(long_cn_match.len() > MAX_SEARCH_QUERY_BYTES);
+    assert_eq!(find(&long_cn_match), vec!["gh_sspai"]);
+
+    for sep_query in ["sspai\t效率笔记\n少数派", "sspai\r\n效率笔记", "\t\n  "] {
+        let res = find(sep_query);
+        if sep_query.trim().is_empty() {
+            assert_eq!(res.len(), 4, "whitespace-only must return all OAs");
+        } else {
+            assert_eq!(res, vec!["gh_sspai"], "sep_query={sep_query:?}");
+        }
     }
 }
 
@@ -892,4 +898,142 @@ fn feed_search_validates_query_and_accepts_aliases() {
     assert!(empty_res.items.is_empty());
     assert!(empty_res.next_cursor.is_none());
     assert_eq!(empty_res.scan_complete, Some(true));
+}
+
+#[test]
+#[ignore = "Manual timing benchmark for 2,500-push large-profile scan; never asserts duration"]
+fn feed_search_large_profile_timing_benchmark() {
+    use md5::{Digest as _, Md5};
+    use std::time::Instant;
+
+    let (_dir, core, _mock) = fixture_with_oas();
+    let oas = ["gh_sspai", "gh_keji", "gh_poly", "gh_news"];
+    for (idx, oa) in oas.iter().enumerate() {
+        let seed_xml = SSPAI_MULTI_ARTICLE_XML.replace("gh_sspai", oa);
+        core.apply_sync_command(
+            "one",
+            &add_msg_cmd(
+                49,
+                oa,
+                "synthetic_self",
+                &seed_xml,
+                100_000 + idx as u64,
+                1_700_000_000 + idx as u32,
+            ),
+            &format!("oa-bench-seed-{idx}"),
+            "live",
+        )
+        .unwrap();
+    }
+
+    let (location, _) = core.profile_location_keys("one").unwrap();
+    let mut conn = open_encrypted_db(
+        &location.root().join("db_storage/message/biz_message_0.db"),
+        &[7; 32],
+    );
+    let filler_xml = SSPAI_MULTI_ARTICLE_XML.replace("手冲咖啡入门指南", "常规每日精选文章");
+    let filler_zstd = zstd::bulk::compress(filler_xml.as_bytes(), 3).unwrap();
+    let rare_xml = SSPAI_MULTI_ARTICLE_XML.replace("手冲咖啡入门指南", "稀缺长尾关键词文章");
+    let rare_zstd = zstd::bulk::compress(rare_xml.as_bytes(), 3).unwrap();
+
+    // Populate 2,600 Zstd-compressed 3-article pushes across 4 Official Account tables:
+    // - push #2500 (from newest) carries the rare term (so a rare-term scan inspects the full
+    //   2,500-push budget and parses XML once);
+    // - 100 even older pushes remain behind it so scanComplete=false & nextCursor are exercised;
+    // - all filler rows carry "常规每日精选" so a common-term search fills limit=20 immediately.
+    let total_pushes = 2_600usize;
+    let tx = conn.transaction().unwrap();
+    for i in 0..total_pushes {
+        let oa = oas[i % oas.len()];
+        let table = format!("Msg_{:x}", Md5::digest(oa.as_bytes()));
+        let create_time = 1_700_010_000i64 + (i as i64) * 60;
+        let server_id = 200_000i64 + i as i64;
+        let sort_seq = create_time * 1_000;
+        let blob: &[u8] = if i == total_pushes - MAX_FEED_SEARCH_SCAN_PUSHES {
+            &rare_zstd
+        } else {
+            &filler_zstd
+        };
+        tx.execute(
+            &format!(
+                "INSERT INTO \"{table}\"(server_id,local_type,sort_seq,real_sender_id,\
+                 create_time,status,upload_status,download_status,server_seq,origin_source,\
+                 source,message_content,compress_content,packed_info_data,\
+                 WCDB_CT_message_content,WCDB_CT_source) \
+                 SELECT ?1,local_type,?2,real_sender_id,?3,status,upload_status,\
+                 download_status,?4,origin_source,source,?5,compress_content,\
+                 packed_info_data,4,WCDB_CT_source FROM \"{table}\" LIMIT 1"
+            ),
+            rusqlite::params![server_id, sort_seq, create_time, server_id, blob],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    drop(conn);
+
+    // Warm up once, then collect 5 timed runs for each workload.
+    let run_query = |q: &str| {
+        core.official_accounts_feed_scan(
+            "one",
+            &OfficialAccountFeedQuery {
+                search: Some(q.into()),
+                limit: Some(20),
+                ..Default::default()
+            },
+            MAX_FEED_SEARCH_SCAN_PUSHES,
+            200,
+        )
+        .unwrap()
+    };
+    let _ = run_query("绝无仅有的缺失词");
+
+    for (
+        label,
+        query,
+        expected_hits,
+        expected_scanned,
+        expected_batches,
+        expected_parsed,
+        expected_complete,
+    ) in [
+        ("full_2500_miss", "绝无仅有的缺失词", 0, 2_500, 13, 0, false),
+        (
+            "full_2500_rare_hit",
+            "稀缺长尾关键词",
+            1,
+            2_500,
+            13,
+            1,
+            false,
+        ),
+        ("common_limit_20", "常规每日精选", 20, 21, 1, 21, true),
+    ] {
+        let mut samples_ms = Vec::with_capacity(5);
+        for _ in 0..5 {
+            let start = Instant::now();
+            let outcome = run_query(query);
+            let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+            assert_eq!(outcome.feed.items.len(), expected_hits, "{label}");
+            assert_eq!(outcome.scanned_pushes, expected_scanned, "{label}");
+            assert_eq!(outcome.batches, expected_batches, "{label}");
+            assert_eq!(outcome.xml_parsed, expected_parsed, "{label}");
+            assert_eq!(
+                outcome.feed.scan_complete,
+                Some(expected_complete),
+                "{label}"
+            );
+            samples_ms.push(elapsed_ms);
+        }
+        samples_ms.sort_by(f64::total_cmp);
+        println!(
+            "oa_feed_bench label={label} total_pushes={total_pushes} scanned={expected_scanned} \
+             batches={expected_batches} xml_parsed={expected_parsed} zstd_blob_bytes={} \
+             raw_xml_bytes={} min_ms={:.2} median_ms={:.2} max_ms={:.2}",
+            filler_zstd.len(),
+            filler_xml.len(),
+            samples_ms[0],
+            samples_ms[2],
+            samples_ms[4],
+        );
+    }
 }
