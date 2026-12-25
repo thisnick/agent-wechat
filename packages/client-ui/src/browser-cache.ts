@@ -1,6 +1,7 @@
 import type { NativeContact, NativeMessage, NativeThread } from "@agent-wechat/shared";
 import type { CachedHistory } from "./history-cache.ts";
 import type { ConversationCategory } from "./conversation-filters.ts";
+import { UnsavedState } from "./unsaved-state.ts";
 
 const stores = ["threads", "contacts", "messages", "chatState", "syncState", "avatars", "avatarMeta", "media", "mediaMeta", "drafts", "receipts"] as const;
 type Store = (typeof stores)[number];
@@ -77,6 +78,8 @@ export class BrowserCache {
   private database: Promise<IDBDatabase | null>;
   private tail: Promise<unknown> = Promise.resolve();
   private recovery = new Map<string, unknown>();
+  private unsaved: UnsavedState;
+  private lastChange = 0;
   private storage?: Storage;
   private now: () => number;
   private channel?: BroadcastChannel;
@@ -92,6 +95,8 @@ export class BrowserCache {
     options: {
       factory?: IDBFactory;
       storage?: Storage;
+      /** Storage of this tab that a reload keeps, for changes IndexedDB doesn't have yet. */
+      tabStorage?: Storage;
       name?: string;
       now?: () => number;
       mediaBudget?: number;
@@ -101,6 +106,7 @@ export class BrowserCache {
   ) {
     this.namespace = [new URL(origin).origin, hubId];
     this.storage = options.storage;
+    this.unsaved = new UnsavedState(options.tabStorage, this.namespace);
     this.now = options.now ?? Date.now;
     this.mediaBudget = options.mediaBudget ?? 256 * 1024 * 1024;
     const factory = options.factory ?? globalThis.indexedDB;
@@ -383,11 +389,28 @@ export class BrowserCache {
   }
   async primeRecovery(accounts: string[]) {
     await this.flush();
+    const savedAt = new Map<string, number>();
     await this.transaction(["receipts", "drafts"], "readonly", async (tx) => {
       for (const account of accounts)
         for (const name of ["receipts", "drafts"] as const)
-          for (const row of await this.rows(tx, name, account)) this.recovery.set(JSON.stringify([name, ...row.key]), row.data);
+          for (const row of await this.rows(tx, name, account)) {
+            const key = JSON.stringify([name, ...row.key]);
+            this.recovery.set(key, row.data);
+            savedAt.set(key, row.lastUsed);
+            this.lastChange = Math.max(this.lastChange, row.lastUsed);
+          }
     });
+    this.restoreUnsaved(accounts, savedAt);
+  }
+  /** Applies what this tab changed before a reload, unless another tab changed the record later. */
+  private restoreUnsaved(accounts: string[], savedAt: ReadonlyMap<string, number>) {
+    for (const { name, at, data } of this.unsaved.entries()) {
+      const [kind, , , account, id] = JSON.parse(name) as ["receipts" | "drafts", string, string, string, string];
+      if (!accounts.includes(account)) continue;
+      this.lastChange = Math.max(this.lastChange, at);
+      if (at > (savedAt.get(name) ?? 0)) this.saveState(kind, account, id, data, at);
+      else this.unsaved.discard(name);
+    }
   }
   readState<T>(account: string, id: string, kind: "receipts" | "drafts" = "receipts"): T | undefined {
     return this.recovery.get(JSON.stringify([kind, ...this.key(account, id)])) as T | undefined;
@@ -397,16 +420,24 @@ export class BrowserCache {
     return [...this.recovery].filter(([key]) => key.startsWith(root) && (JSON.parse(key) as string[])[4].startsWith(prefix)).map(([, value]) => value as T);
   }
   writeState(account: string, id: string, data: unknown, kind: "receipts" | "drafts" = "receipts") {
+    // Later than the change before it, even within one millisecond.
+    this.lastChange = Math.max(this.now(), this.lastChange + 1);
+    this.saveState(kind, account, id, data ?? null, this.lastChange);
+  }
+  private saveState(kind: "receipts" | "drafts", account: string, id: string, data: unknown, at: number) {
     const key = JSON.stringify([kind, ...this.key(account, id)]);
-    if (data == null) this.recovery.delete(key);
+    if (data === null) this.recovery.delete(key);
     else this.recovery.set(key, structuredClone(data));
-    const row = this.row(account, id, data == null ? null : this.recovery.get(key));
-    void this.enqueue(() =>
-      this.transaction([kind], "readwrite", (tx) => {
-        if (data == null) tx.objectStore(kind).delete(row.key);
+    const row = { ...this.row(account, id, data === null ? null : this.recovery.get(key)), lastUsed: at };
+    this.unsaved.note(key, { at, data });
+    void this.enqueue(async () => {
+      const saved = await this.transaction([kind], "readwrite", (tx) => {
+        if (data === null) tx.objectStore(kind).delete(row.key);
         else tx.objectStore(kind).put(row);
-      }),
-    );
+        return true;
+      });
+      if (saved) this.unsaved.saved(key, at);
+    });
   }
   async blob(kind: BlobStore, account: string, id: string): Promise<SavedBlob | undefined> {
     await this.flush();

@@ -92,8 +92,13 @@ export async function connect(
   try {
     preferences = globalThis.localStorage;
   } catch {}
+  let tabStorage: Storage | undefined;
+  try {
+    tabStorage = globalThis.sessionStorage;
+  } catch {}
   cache = new BrowserCache(client.baseUrl.origin, status.serverId, {
     storage: preferences,
+    tabStorage,
   });
   const persistent = cache;
   const accounts = await client.accounts();
@@ -121,7 +126,8 @@ export async function connect(
       } catch {}
     },
   });
-  const knownSends = new Map<string, Set<string>>();
+  /** The sends as the cache has them. Another tab may have changed the ones this tab didn't. */
+  const savedSends = new Map<string, Map<string, PendingSend>>();
   const prefix = `agentwechat-receipts:${status.serverId}:`;
   const session = new HubSession(
     client,
@@ -132,9 +138,10 @@ export async function connect(
           try {
             legacy = JSON.parse(globalThis.sessionStorage?.getItem(prefix + account) ?? "[]");
           } catch {}
-          const parsed = [...(Array.isArray(legacy) ? legacy : []), ...persistent.states<PendingSend>(account, "send:")];
+          const saved = persistent.states<PendingSend>(account, "send:");
+          savedSends.set(account, new Map(saved.map((send) => [send.key, send])));
+          const parsed = [...(Array.isArray(legacy) ? legacy : []), ...saved];
           const unique = [...new Map(parsed.filter((item) => item && typeof item.key === "string").map((item) => [item.key, item])).values()];
-          knownSends.set(account, new Set(unique.map((item) => item.key)));
           return Array.isArray(unique)
             ? unique
                 .filter(
@@ -156,9 +163,10 @@ export async function connect(
       },
       write(account, sends) {
         const keys = new Set(sends.map((send) => send.key));
-        for (const key of knownSends.get(account) ?? []) if (!keys.has(key)) persistent.writeState(account, `send:${key}`, null);
-        for (const send of sends) persistent.writeState(account, `send:${send.key}`, send);
-        knownSends.set(account, keys);
+        const saved = savedSends.get(account);
+        for (const key of saved?.keys() ?? []) if (!keys.has(key)) persistent.writeState(account, `send:${key}`, null);
+        for (const send of sends) if (saved?.get(send.key) !== send) persistent.writeState(account, `send:${send.key}`, send);
+        savedSends.set(account, new Map(sends.map((send) => [send.key, send])));
         try {
           globalThis.sessionStorage.setItem(prefix + account, JSON.stringify(sends.slice(-50)));
         } catch {

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { connect } from "../src/connection.ts";
+import { IDBFactory } from "fake-indexeddb";
 
 // Exercise the receipt filter used by an actual reopened connection. The
 // transport is synthetic, and recovery is allowed to inspect receipts only.
@@ -82,4 +83,89 @@ test("connection reload filters media outbox receipts by valid quote reference",
   assert.equal(items.length, 1);
   assert.equal(items[0].key, "media-ok");
   assert.deepEqual(items[0].quote, quote);
+});
+
+/** A `sessionStorage` that outlives one page, as it does over a reload. */
+function tabStorage(t) {
+  const values = new Map();
+  const prior = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: {
+      get length() {
+        return values.size;
+      },
+      key: (index) => [...values.keys()][index] ?? null,
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, String(value)),
+      removeItem: (key) => values.delete(key),
+    },
+  });
+  t.after(() => (prior ? Object.defineProperty(globalThis, "sessionStorage", prior) : delete globalThis.sessionStorage));
+}
+
+/** Holds up every IndexedDB write queued after this, as a slow avatar save does. */
+function blockWrites(t, cache) {
+  const bytes = new Promise((resolve) => t.after(() => resolve(new ArrayBuffer(1))));
+  cache.saveBlob("avatars", "a", "slow", { blob: { size: 1, type: "image/png", arrayBuffer: () => bytes }, checkedAt: 0 });
+}
+
+/** Opens pages of one browser on a hub with one unconfirmed send. */
+async function unconfirmedSend(t) {
+  tabStorage(t);
+  const priorFactory = globalThis.indexedDB;
+  globalThis.indexedDB = new IDBFactory();
+  t.after(() => (globalThis.indexedDB = priorFactory));
+  const page = { items: [], nextCursor: null, asOfEventCursor: "0", sourceGeneration: "1", coverage: {} };
+  const transport = async (input, init) => {
+    const url = new URL(input);
+    assert.ok(!init?.method || init.method === "GET", "reload never resubmits text");
+    if (url.pathname === "/v1/accounts") return Response.json({ items: [{ id: "a", authenticated: true }] });
+    if (url.pathname.endsWith("/capabilities")) return Response.json({});
+    if (url.pathname.endsWith("/sends/by-idempotency-key")) return Response.json({ id: "send1", accountId: "a", destination: "peer", state: "needs_review" });
+    if (url.pathname.endsWith("/events/stream")) return new Response("");
+    return Response.json(page);
+  };
+  const open = async () => {
+    const connection = await connect("http://127.0.0.1:6174", "synthetic-token", false, transport, { serverId: "fixture-hub" });
+    t.after(() => connection.close());
+    return connection;
+  };
+  const seeded = await open();
+  seeded.cache.writeState("a", "send:key-1", { key: "key-1", text: "Hi", threadId: "peer", uncertain: true });
+  await seeded.close();
+
+  return open;
+}
+
+const dismissals = (connection) => connection.session.snapshot().sends.map((send) => [send.key, send.dismissed]);
+
+test("a dismissed send stays dismissed when the page reloads before IndexedDB has it", async (t) => {
+  const open = await unconfirmedSend(t);
+  const before = await open();
+  await before.session.activate("a");
+  assert.deepEqual(dismissals(before), [["key-1", undefined]]);
+  blockWrites(t, before.cache);
+  before.session.dismissSend("key-1");
+
+  const after = await open();
+  await after.session.activate("a");
+  assert.deepEqual(dismissals(after), [["key-1", true]]);
+});
+
+test("a tab doesn't undo another tab's change to a send that it didn't change", async (t) => {
+  const open = await unconfirmedSend(t);
+  const first = await open();
+  const second = await open();
+  await first.session.activate("a");
+  await second.session.activate("a");
+  first.session.dismissSend("key-1");
+  await first.cache.flush();
+  // Publishes the second tab's own copy of the list.
+  second.session.dismissSend("no-such-send");
+  await second.cache.flush();
+
+  const reloaded = await open();
+  await reloaded.session.activate("a");
+  assert.deepEqual(dismissals(reloaded), [["key-1", true]]);
 });
