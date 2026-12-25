@@ -1,6 +1,7 @@
 import { isRemindableMessage, NativeApiError, type MessageReminder, type NativeMessage, type NativeWeChatClient } from "@agent-wechat/shared";
 import { formatLocale, t } from "./i18n.ts";
 import { readableError } from "./readable-error.ts";
+import type { MessageRevealOutcome } from "./session-reveal.ts";
 
 /** WeChat requires reminders to be strictly more than five minutes ahead. */
 export const MIN_REMINDER_LEAD_SECONDS = 300;
@@ -386,5 +387,87 @@ export class MessageRemindersStore {
     for (const item of this.refreshControllers.values()) item.controller.abort();
     this.refreshControllers.clear();
     this.states.clear();
+  }
+}
+
+/** Maximum number of older history pages a reminder jump will fetch before reporting not found. */
+export const MAX_REMINDER_JUMP_PAGES = 20;
+
+/** Route fields used to confirm a reminder jump is still on its target chat view. */
+export type ReminderJumpRoute = {
+  name: string;
+  account?: string;
+  thread?: string;
+};
+
+/** Whether `route` is currently showing the target account's chat or message view for `threadId`. */
+export function isOnReminderChatRoute(route: ReminderJumpRoute | null | undefined, accountId: string, threadId: string): boolean {
+  if (!route) return false;
+  return (route.name === "chat" || route.name === "message") && route.account === accountId && route.thread === threadId;
+}
+
+/**
+ * Owns one in-flight reminder jump so leaving the chat view, switching chat or account,
+ * starting another jump, or unmounting cancels paging and suppresses completion callbacks.
+ */
+export class ReminderJumpController {
+  private active: { controller: AbortController; accountId: string; threadId: string } | null = null;
+
+  /** Cancel any in-flight jump immediately. */
+  cancel(): void {
+    const prev = this.active;
+    if (!prev) return;
+    this.active = null;
+    prev.controller.abort();
+  }
+
+  /** Cancel the active jump whenever the user leaves its account, chat, or chat view. */
+  syncContext(accountId: string | null, route: ReminderJumpRoute | null | undefined): void {
+    const active = this.active;
+    if (!active) return;
+    if (!accountId || accountId !== active.accountId || !isOnReminderChatRoute(route, active.accountId, active.threadId)) {
+      this.cancel();
+    }
+  }
+
+  /** Start a bounded jump to `reminder`, cancelling any previous jump first. */
+  start({
+    accountId,
+    reminder,
+    select,
+    reveal,
+    getRoute,
+    onFound,
+    onNotFound,
+    maxPages = MAX_REMINDER_JUMP_PAGES,
+  }: {
+    accountId: string;
+    reminder: MessageReminder;
+    select: (threadId: string) => void;
+    reveal: (serverId: string, signal: AbortSignal, maxPages: number) => Promise<MessageRevealOutcome>;
+    getRoute: () => ReminderJumpRoute | null | undefined;
+    onFound: (threadId: string, messageId: string) => void;
+    onNotFound?: (threadId: string) => void;
+    maxPages?: number;
+  }): Promise<void> {
+    this.cancel();
+    const controller = new AbortController();
+    const entry = { controller, accountId, threadId: reminder.threadId };
+    this.active = entry;
+    select(reminder.threadId);
+    return reveal(reminder.serverId, controller.signal, maxPages)
+      .then((outcome) => {
+        if (this.active !== entry || controller.signal.aborted) return;
+        this.active = null;
+        if (!isOnReminderChatRoute(getRoute(), accountId, reminder.threadId)) return;
+        if (outcome.status === "found") {
+          onFound(reminder.threadId, outcome.message.id);
+        } else if (outcome.status === "not_found") {
+          onNotFound?.(reminder.threadId);
+        }
+      })
+      .catch(() => {
+        if (this.active === entry) this.active = null;
+      });
   }
 }
