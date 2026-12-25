@@ -112,6 +112,7 @@ pub(crate) fn official_account_pinyin_keys(
 
 /// Pre-folded searchable text fields for one Official Account.
 pub(crate) struct OaSearchFields {
+    exact_id: Option<String>,
     fields: Vec<String>,
 }
 
@@ -136,18 +137,22 @@ impl OaSearchFields {
         .map(fold_search_text)
         .collect();
         fields.extend(official_account_pinyin_keys(row, pinyin));
-        Self { fields }
+        Self {
+            exact_id: None,
+            fields,
+        }
     }
 
     /// Fields consulted for the publisher portion of `GET /official-accounts/feed`
-    /// text search: ID, display name, nickname, alias, and pinyin keys.
+    /// text search: display name, nickname, alias, pinyin keys, and exact
+    /// whole-ID equality on `oa.id` (so short substrings such as `"gh"` do not
+    /// match every `gh_*` publisher's articles).
     pub(crate) fn for_feed(
         oa: &OfficialAccount,
         row: &OfficialAccountRow,
         pinyin: Option<&ContactPinyin>,
     ) -> Self {
         let mut fields: Vec<String> = [
-            Some(oa.id.as_str()),
             Some(oa.display_name.as_str()),
             oa.nickname.as_deref(),
             oa.alias.as_deref(),
@@ -157,11 +162,15 @@ impl OaSearchFields {
         .map(fold_search_text)
         .collect();
         fields.extend(official_account_pinyin_keys(row, pinyin));
-        Self { fields }
+        Self {
+            exact_id: Some(fold_search_text(&oa.id)),
+            fields,
+        }
     }
 
     fn matches_term(&self, term: &str) -> bool {
-        self.fields.iter().any(|field| field.contains(term))
+        self.exact_id.as_deref() == Some(term)
+            || self.fields.iter().any(|field| field.contains(term))
     }
 
     /// True when every folded term matches at least one field of this account.

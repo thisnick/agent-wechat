@@ -666,13 +666,15 @@ fn feed_search_excludes_recalls_templates_and_xml_tag_names() {
     assert_eq!(coffee.items.len(), 1);
     assert_eq!(coffee.items[0].articles[0].title, "手冲咖啡入门指南");
 
-    // XML tag names and cover URLs NEVER match.
+    // XML tag names, cover URLs, and raw `gh_` publisher ID substrings NEVER match.
     for xml_token in [
         "mmreader",
         "category",
         "appmsg",
         "publisher",
         "mmbiz.qpic.cn",
+        "gh",
+        "gh_",
     ] {
         let res = core
             .official_accounts_feed(
@@ -683,12 +685,22 @@ fn feed_search_excludes_recalls_templates_and_xml_tag_names() {
                 },
             )
             .unwrap();
-        assert!(
-            res.items.is_empty(),
-            "XML token `{xml_token}` must not match"
-        );
+        assert!(res.items.is_empty(), "token `{xml_token}` must not match");
         assert_eq!(res.scan_complete, Some(true));
     }
+
+    // Exact whole publisher ID still matches its articles.
+    let exact_id = core
+        .official_accounts_feed(
+            "one",
+            &OfficialAccountFeedQuery {
+                search: Some("gh_sspai".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(exact_id.items.len(), 1);
+    assert_eq!(exact_id.items[0].account_id, "gh_sspai");
 
     // Unfiltered feed omits `scanComplete` from JSON.
     let unfiltered = core
