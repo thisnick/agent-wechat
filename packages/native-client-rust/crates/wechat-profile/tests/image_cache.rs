@@ -330,8 +330,14 @@ fn cached_image_resolves_original_across_multiple_hardlink_rows_and_rejects_mism
     ));
     drop(r);
 
-    // Deleting one copy leaves the other copy readable (stale hardlink row is skipped).
-    fs::remove_file(location.root().join(&w1.relative_path)).unwrap();
+    // Corrupting or deleting one copy (in either ordering) does not hide the other verified copy.
+    let w1_path = location.root().join(&w1.relative_path);
+    let w2_path = location.root().join(&w2.relative_path);
+    let orig_w1_dat = fs::read(&w1_path).unwrap();
+    let bad_dat = encode_dat_v2(&tampered, keys.image_dat.as_ref().unwrap(), None).unwrap();
+
+    // Missing file on disk for copy 1 -> copy 2 still resolves Original.
+    fs::remove_file(&w1_path).unwrap();
     assert_eq!(
         open_reader(&location, &keys)
             .cached_image(&msg3, ImageQuality::Original)
@@ -341,11 +347,50 @@ fn cached_image_resolves_original_across_multiple_hardlink_rows_and_rejects_mism
         original
     );
 
-    // Tampering with the remaining hardlink file so its plaintext disagrees with md5 fails closed.
-    let bad_dat = encode_dat_v2(&tampered, keys.image_dat.as_ref().unwrap(), None).unwrap();
-    fs::write(location.root().join(&w2.relative_path), bad_dat).unwrap();
+    // Truncated/corrupt DAT in copy 1 -> copy 2 still resolves Original.
+    fs::write(&w1_path, b"not-a-valid-dat").unwrap();
+    assert_eq!(
+        open_reader(&location, &keys)
+            .cached_image(&msg3, ImageQuality::Original)
+            .unwrap()
+            .media
+            .bytes,
+        original
+    );
+
+    // Tampered valid DAT (wrong MD5) in copy 2 with copy 1 restored -> copy 1 still resolves.
+    fs::write(&w1_path, &orig_w1_dat).unwrap();
+    fs::write(&w2_path, &bad_dat).unwrap();
+    assert_eq!(
+        open_reader(&location, &keys)
+            .cached_image(&msg3, ImageQuality::Original)
+            .unwrap()
+            .media
+            .bytes,
+        original
+    );
+
+    // Deleting copy 1 leaves only tampered copy 2: Original fails closed with InvalidMetadata,
+    // while Best falls back to Message 3's own verified Standard copy.
+    fs::remove_file(&w1_path).unwrap();
+    let r = open_reader(&location, &keys);
     assert!(matches!(
-        open_reader(&location, &keys).cached_image(&msg3, ImageQuality::Original),
+        r.cached_image(&msg3, ImageQuality::Original),
         Err(ProfileError::InvalidMetadata)
     ));
+    let best_after_tamper = r.cached_image(&msg3, ImageQuality::Best).unwrap();
+    assert_eq!(best_after_tamper.quality, VerifiedImageQuality::Standard);
+    assert_eq!(best_after_tamper.media.bytes, standard);
+    drop(r);
+
+    // Truncating copy 2 (InvalidDat) also fails Original closed while Best still returns Standard.
+    fs::write(&w2_path, b"truncated").unwrap();
+    let r = open_reader(&location, &keys);
+    assert!(matches!(
+        r.cached_image(&msg3, ImageQuality::Original),
+        Err(ProfileError::InvalidDat)
+    ));
+    let best_after_corrupt = r.cached_image(&msg3, ImageQuality::Best).unwrap();
+    assert_eq!(best_after_corrupt.quality, VerifiedImageQuality::Standard);
+    assert_eq!(best_after_corrupt.media.bytes, standard);
 }

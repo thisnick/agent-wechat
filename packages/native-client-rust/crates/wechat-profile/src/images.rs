@@ -238,12 +238,14 @@ impl ProfileReader {
         }))
     }
     /// Resolve one exact local message through its message-resource binding or
-    /// advertised original hash and hardlink namespace. Ambiguous groups are
-    /// rejected. Standard and Thumbnail require the exact resource
-    /// basename/type/status/encoded-size join; Original accepts either that
-    /// exact resource join (type 65537, including server-transcoded JPEG
-    /// copies) or the XML content MD5. A filename suffix alone is not a quality
-    /// proof.
+    /// advertised original hash and hardlink namespace. Ambiguous
+    /// message-resource groups are rejected. Standard and Thumbnail require the
+    /// exact resource basename/type/status/encoded-size join; Original and Best
+    /// accept either that exact resource join (type 65537, including
+    /// server-transcoded JPEG copies) or an XML content MD5 match across
+    /// `image_hardlink_info_v4` when the message's own copy is missing,
+    /// returning the first verified copy (and falling back to the message's own
+    /// verified copy for Best). A filename suffix alone is not a quality proof.
     pub fn cached_image(&self, id: &SourceMessageId, quality: ImageQuality) -> Result<CachedImage> {
         if !crate::schema::message_table(&id.table) {
             return Err(ProfileError::InvalidQuery);
@@ -315,8 +317,8 @@ impl ProfileReader {
                 Some(Ok(fallback)) => match hash.as_deref() {
                     Some(expected) => match self.cached_original_by_md5(id, &hardlink, expected) {
                         Ok(orig) => Ok(orig),
-                        Err(ProfileError::NotCached) => Ok(fallback),
-                        Err(err) => Err(err),
+                        Err(err @ ProfileError::Io(_)) => Err(err),
+                        Err(_) => Ok(fallback),
                     },
                     None => Ok(fallback),
                 },
@@ -525,8 +527,9 @@ impl ProfileReader {
     }
 
     /// Resolve a message's advertised original by content MD5 across `image_hardlink_info_v4`.
-    /// Missing files on disk are skipped; every existing candidate is decoded, image-validated,
-    /// checked against `expected`, and required to hold identical plaintext bytes.
+    /// Missing, malformed, or mismatched candidates are skipped so the first verified copy is
+    /// returned without reading further files; if no copy verifies, the remembered error
+    /// (preferring local I/O errors) is returned, or `NotCached` when none exist on disk.
     fn cached_original_by_md5(
         &self,
         id: &SourceMessageId,
@@ -551,61 +554,74 @@ impl ProfileReader {
         if rows.len() > 200 {
             return Err(ProfileError::ResourceLimit);
         }
+        let mut first_error: Option<ProfileError> = None;
+        let mut record_error = |err: ProfileError| {
+            let keep_existing_io = matches!(first_error, Some(ProfileError::Io(_)));
+            if !keep_existing_io && (first_error.is_none() || matches!(err, ProfileError::Io(_))) {
+                first_error = Some(err);
+            }
+        };
         let mut candidates = BTreeSet::new();
         for (d1, d2, file) in rows {
             let (Some(d1), Some(d2), Some(file)) = (d1, d2, file) else {
-                return Err(ProfileError::InvalidMetadata);
+                record_error(ProfileError::InvalidMetadata);
+                continue;
             };
             if !component(&d1) || !component(&d2) || !component(&file) {
-                return Err(ProfileError::InvalidMetadata);
+                record_error(ProfileError::InvalidMetadata);
+                continue;
             }
-            if cache_variant_suffix(&file).is_some() {
-                candidates.insert((d1, d2, file));
+            if let Some(suffix) = cache_variant_suffix(&file) {
+                // Check `_h.dat` copies before other suffixes so the reported
+                // cache_variant reflects an original-slot file when one verifies.
+                candidates.insert((suffix != "_h", d1, d2, file));
             }
         }
-        let mut found: Option<CachedImage> = None;
-        for (d1, d2, file) in candidates {
+        for (_, d1, d2, file) in candidates {
             let Some(suffix) = cache_variant_suffix(&file) else {
                 continue;
             };
-            let Some(directory) = self.open_attach_img_dir(&d1, &d2)? else {
-                continue;
+            let directory = match self.open_attach_img_dir(&d1, &d2) {
+                Ok(Some(directory)) => directory,
+                Ok(None) => continue,
+                Err(err) => {
+                    record_error(err);
+                    continue;
+                }
             };
-            let Some(DecodedDatImage {
+            let DecodedDatImage {
                 plain,
                 mime,
                 width,
                 height,
                 ..
-            }) = self.read_cached_dat_image(&directory.join(&file))?
-            else {
-                continue;
+            } = match self.read_cached_dat_image(&directory.join(&file)) {
+                Ok(Some(decoded)) => decoded,
+                Ok(None) => continue,
+                Err(err) => {
+                    record_error(err);
+                    continue;
+                }
             };
             if format!("{:x}", Md5::digest(&plain)) != expected {
-                return Err(ProfileError::InvalidMetadata);
+                record_error(ProfileError::InvalidMetadata);
+                continue;
             }
-            if found.as_ref().is_some_and(|old| old.media.bytes != plain) {
-                return Err(ProfileError::InvalidMetadata);
-            }
-            if found.is_none()
-                || (found.as_ref().is_some_and(|old| old.cache_variant != "_h") && suffix == "_h")
-            {
-                found = Some(CachedImage {
-                    media: CachedBytes {
-                        media_type: mime,
-                        sha256: hex::encode(Sha256::digest(&plain)),
-                        bytes: plain,
-                        source_database: id.database.clone(),
-                        source_table: id.table.clone(),
-                    },
-                    quality: VerifiedImageQuality::Original,
-                    width,
-                    height,
-                    cache_variant: suffix.into(),
-                });
-            }
+            return Ok(CachedImage {
+                media: CachedBytes {
+                    media_type: mime,
+                    sha256: hex::encode(Sha256::digest(&plain)),
+                    bytes: plain,
+                    source_database: id.database.clone(),
+                    source_table: id.table.clone(),
+                },
+                quality: VerifiedImageQuality::Original,
+                width,
+                height,
+                cache_variant: suffix.into(),
+            });
         }
-        found.ok_or(ProfileError::NotCached)
+        Err(first_error.unwrap_or(ProfileError::NotCached))
     }
 }
 
