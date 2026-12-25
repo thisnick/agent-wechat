@@ -1,16 +1,20 @@
 import type { ChannelAgentTool } from "openclaw/plugin-sdk/channel-contract";
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from "openclaw/plugin-sdk/core";
 import { ensureNativeHost } from "./native-host.ts";
-import { createOwnerPrivateSessionGate, type RouteResolver, type SessionReader } from "./native-owner-session.ts";
+import { createOwnerSessionGate, type OwnerRouteResolver, type OwnerSessionReader } from "./owner-session-guard.ts";
+
 const names = ["wechat_contacts", "wechat_contact_request"];
 /** Account-wide contact tools require live owner authority in the owner's private chat. */
 export function createNativeContactTools(
   context: OpenClawPluginToolContext,
-  dependencies: { host?: typeof ensureNativeHost; sessions?: SessionReader; routing?: RouteResolver } = {},
+  dependencies: { host?: typeof ensureNativeHost; sessions?: OwnerSessionReader; routing?: OwnerRouteResolver } = {},
 ): ChannelAgentTool[] {
-  const gate = createOwnerPrivateSessionGate(context, dependencies);
+  const gate = createOwnerSessionGate(context, {
+    sessions: dependencies.sessions,
+    routing: dependencies.routing,
+  });
   if (!gate) return [];
-  const { accountId, ownerSessionCurrent } = gate;
+  const { accountId, guard, ownerSessionCurrent, recheckAfterCall } = gate;
   const text = (description: string, maxLength = 8192) => ({
     type: "string",
     minLength: 1,
@@ -122,14 +126,13 @@ export function createNativeContactTools(
           new Set(args.ids).size !== args.ids.length)
       )
         throw Error("Invalid lookup identities");
-      const guard = () => gate.guard(signal);
-      guard();
+      guard(signal);
       await ownerSessionCurrent(false);
-      const native = guard();
+      const native = guard(signal);
       const { client } = await (dependencies.host ?? ensureNativeHost)(native);
-      guard();
+      guard(signal);
       await ownerSessionCurrent(false);
-      guard();
+      guard(signal);
       const id = args.id as string,
         key = args.idempotencyKey as string;
       let result: unknown;
@@ -188,7 +191,7 @@ export function createNativeContactTools(
             break;
           case "status": {
             const op = await client.operation(accountId, args.operationId as string, signal);
-            guard();
+            guard(signal);
             if (op.accountId !== accountId || op.kind !== "contact_mutation" || op.id !== args.operationId)
               throw Error("Contact operation identity is invalid");
             result = op;
@@ -197,7 +200,7 @@ export function createNativeContactTools(
         }
       // Only a change may have done something by now; a read just fails with the
       // plain owner-session error.
-      await gate.recheckAfterCall(CHANGE_ACTIONS.has(action), undefined, signal);
+      await recheckAfterCall(CHANGE_ACTIONS.has(action), undefined, signal);
       const details = { accountId, result };
       return { content: [{ type: "text" as const, text: JSON.stringify(details) }], details };
     },

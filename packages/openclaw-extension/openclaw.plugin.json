@@ -21,6 +21,7 @@
       "wechat_call",
       "wechat_contacts",
       "wechat_contact_request",
+      "wechat_text_status",
       "wechat_official_accounts"
     ],
     "trustedToolPolicies": [
@@ -50,6 +51,9 @@
       "optional": true
     },
     "wechat_contact_request": {
+      "optional": true
+    },
+    "wechat_text_status": {
       "optional": true
     },
     "wechat_official_accounts": {

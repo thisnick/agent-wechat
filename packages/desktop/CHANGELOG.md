@@ -1,5 +1,13 @@
 # @agent-wechat/desktop
 
+## 4.16.0
+
+### Patch Changes
+
+- [#1488](https://github.com/thisnick/agent-wechat/pull/1488) [`f39f7f4`](https://github.com/thisnick/agent-wechat/commit/f39f7f416d83672be7230f82a5b6128d9ede161e) Thanks [@thisnick](https://github.com/thisnick)! - Write new official-account, service, notification and enterprise messages to `message/biz_message_0.db` instead of `message/message_0.db`, matching the official Linux client's message database routing. Existing profiles without `biz_message_0.db` initialize it on demand, and chats with earlier messages in `message_0.db` continue to read, search, page, recall and repair across both databases without duplicates. `wechat-profile` adds `BIZ_MESSAGE_DATABASE`, `is_business_message_peer`, `is_classified_account` and `apply_initialize_biz_messages`.
+
+- [#1485](https://github.com/thisnick/agent-wechat/pull/1485) [`87c4b36`](https://github.com/thisnick/agent-wechat/commit/87c4b36a2f77b592724ec82b20fefc043afe64a8) Thanks [@thisnick](https://github.com/thisnick)! - A dismissed send no longer comes back when the page is reloaded right after dismissing it. Other changes to drafts and unfinished sends made just before a reload are kept too.
+
 ## 4.15.0
 
 ### Minor Changes

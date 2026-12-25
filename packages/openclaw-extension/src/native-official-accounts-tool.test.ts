@@ -18,7 +18,7 @@ import {
   type OfficialAccountsQuery,
 } from "@agent-wechat/shared";
 import type { ensureNativeHost } from "./native-host.ts";
-import type { RouteResolver, SessionReader, StoredSession } from "./native-owner-session.ts";
+import type { OwnerRouteResolver, OwnerSessionReader, StoredSession } from "./owner-session-guard.ts";
 import { createNativeOfficialAccountsTools, registerNativeOfficialAccountsTools } from "./native-official-accounts-tool.ts";
 
 interface MutableFixtureConfig {
@@ -49,7 +49,7 @@ function detailsOf(output: { details?: unknown }): ToolDetailsShape {
 
 function fixture(
   extra: Record<string, unknown> = {},
-  deps: { sessions?: SessionReader; routing?: RouteResolver; operationWaitMs?: number; operationPollMs?: number } = {},
+  deps: { sessions?: OwnerSessionReader; routing?: OwnerRouteResolver; operationWaitMs?: number; operationPollMs?: number } = {},
 ) {
   const cfg: MutableFixtureConfig = {
     channels: {
@@ -563,7 +563,7 @@ test("CLI bridge rechecks stored owner session before host, before call, and bef
           agentId: "main",
           sessionKey: `agent:main:${input.channel}:direct:${String(input.peer?.id ?? "").toLowerCase()}`,
           dmScope: "per-channel-peer",
-        })) as unknown as RouteResolver["resolveAgentRoute"],
+        })) as unknown as OwnerRouteResolver["resolveAgentRoute"],
       },
     },
   );

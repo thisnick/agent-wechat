@@ -9,7 +9,7 @@ import {
   type OfficialAccountKind,
 } from "@agent-wechat/shared";
 import { ensureNativeHost } from "./native-host.ts";
-import { createOwnerPrivateSessionGate, type RouteResolver, type SessionReader } from "./native-owner-session.ts";
+import { createOwnerSessionGate, type OwnerRouteResolver, type OwnerSessionReader } from "./owner-session-guard.ts";
 
 const TOOL_NAME = "wechat_official_accounts";
 const MAX_ARTICLE_MARKDOWN_CHARS = 40_000;
@@ -248,13 +248,13 @@ export function createNativeOfficialAccountsTools(
   context: OpenClawPluginToolContext,
   dependencies: {
     host?: typeof ensureNativeHost;
-    sessions?: SessionReader;
-    routing?: RouteResolver;
+    sessions?: OwnerSessionReader;
+    routing?: OwnerRouteResolver;
     operationWaitMs?: number;
     operationPollMs?: number;
   } = {},
 ): ChannelAgentTool[] {
-  const gate = createOwnerPrivateSessionGate(context, dependencies);
+  const gate = createOwnerSessionGate(context, dependencies);
   if (!gate) return [];
   const { accountId, ownerSessionCurrent } = gate;
   const operationWaitMs = dependencies.operationWaitMs ?? DEFAULT_OPERATION_WAIT_MS;

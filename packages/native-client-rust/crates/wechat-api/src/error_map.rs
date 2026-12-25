@@ -59,9 +59,11 @@ impl ApiError {
 /// Server errors (5xx) that say so in `retryable`, because a client takes any
 /// other 5xx as safe to send again: a refused change, and one that may have
 /// been made and would then be made twice.
-const NOT_RETRYABLE: [wechat_error::ErrorCode; 2] = [
+const NOT_RETRYABLE: [wechat_error::ErrorCode; 4] = [
     wechat_error::codes::REMINDER_REFUSED,
     wechat_error::codes::REMINDER_UNCERTAIN,
+    wechat_error::codes::TEXT_STATUS_REJECTED,
+    wechat_error::codes::TEXT_STATUS_UNCERTAIN,
 ];
 
 impl IntoResponse for ApiError {
@@ -275,6 +277,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_moments_request", StatusCode::BAD_REQUEST),
     ("invalid_own_profile_field", StatusCode::BAD_REQUEST),
     ("invalid_own_profile_image", StatusCode::BAD_REQUEST),
+    ("invalid_text_status", StatusCode::BAD_REQUEST),
     ("invalid_pat_request", StatusCode::BAD_REQUEST),
     ("invalid_recipient_reference", StatusCode::BAD_REQUEST),
     ("invalid_sticker_download", StatusCode::BAD_REQUEST),
@@ -440,6 +443,8 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("reminder_message_unsupported", StatusCode::CONFLICT),
     ("reminder_refused", StatusCode::BAD_GATEWAY),
     ("reminder_uncertain", StatusCode::BAD_GATEWAY),
+    ("text_status_rejected", StatusCode::BAD_GATEWAY),
+    ("text_status_uncertain", StatusCode::BAD_GATEWAY),
     // Message translation: a bad language name, a message without text to
     // translate or with too much, a voice note without a saved transcript, a
     // text that already is in the wanted language, or WeChat didn't translate it.
