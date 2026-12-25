@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
+import { OfficialAccountActionError, shouldResetFollowAttemptKey } from "../src/official-accounts/official-account-error.ts";
 import { useOfficialAccounts } from "../src/official-accounts/use-official-accounts.ts";
 
 class FakeNode {
@@ -361,6 +362,72 @@ test("useOfficialAccounts ignores unrelated chat events, preserves paged tail on
   assert.equal(latest.feedNextCursor, "c_burst");
   client.officialAccountsFeed = prevFeedFn;
 
+  // 2c. A silent refresh that replaces the list and cursor clears any prior feedLoadMoreError
+  // (both when unpaged after a failed page-2 load and when a non-overlapping refresh resets a paged list).
+  const prevFeedForErr = client.officialAccountsFeed;
+  client.officialAccountsFeed = async (_account, query) => {
+    if (query.cursor === "c_burst") throw new Error("page 2 failed");
+    return prevFeedForErr(_account, query);
+  };
+  await act(async () => {
+    await latest.loadMoreFeed();
+  });
+  assert.ok(latest.feedLoadMoreError, "expected feedLoadMoreError after failed page 2");
+  const clearUnpagedSilent = deferred();
+  silentDeferred = clearUnpagedSilent;
+  await act(async () => {
+    connection.emitEvent({
+      kind: "message.committed",
+      data: { threadId: "gh_alpha", messageId: "m_burst_32", direction: "inbound", origin: "live" },
+    });
+  });
+  await act(async () => {
+    clearUnpagedSilent.resolve({
+      items: [makeFeedItem("m_burst_32", "gh_alpha", "Burst 32"), makeFeedItem("m_burst_31", "gh_alpha", "Burst 31")],
+      nextCursor: "c_burst_2",
+    });
+  });
+  assert.equal(latest.feedLoadMoreError, null);
+  assert.equal(latest.feedNextCursor, "c_burst_2");
+
+  // Page to page 2, fail page 3, then receive a non-overlapping silent refresh and verify feedLoadMoreError clears.
+  client.officialAccountsFeed = async (_account, query) => {
+    if (query.cursor === "c_burst_2") {
+      return { items: [makeFeedItem("m_burst_29", "gh_alpha", "Burst 29")], nextCursor: "c_burst_3" };
+    }
+    if (query.cursor === "c_burst_3") throw new Error("page 3 failed");
+    return prevFeedForErr(_account, query);
+  };
+  await act(async () => {
+    await latest.loadMoreFeed();
+  });
+  assert.equal(latest.feedNextCursor, "c_burst_3");
+  await act(async () => {
+    await latest.loadMoreFeed();
+  });
+  assert.ok(latest.feedLoadMoreError, "expected feedLoadMoreError after failed page 3");
+  const clearPagedSilent = deferred();
+  silentDeferred = clearPagedSilent;
+  await act(async () => {
+    connection.emitEvent({
+      kind: "message.committed",
+      data: { threadId: "gh_alpha", messageId: "m_burst_40", direction: "inbound", origin: "live" },
+    });
+  });
+  await act(async () => {
+    clearPagedSilent.resolve({
+      items: [makeFeedItem("m_burst_40", "gh_alpha", "Burst 40"), makeFeedItem("m_burst_39", "gh_alpha", "Burst 39")],
+      nextCursor: "c_burst_40",
+    });
+  });
+  assert.equal(latest.feedLoadMoreError, null);
+  assert.equal(latest.feedNextCursor, "c_burst_40");
+  assert.deepEqual(
+    latest.feedItems.map((item) => item.messageId),
+    ["m_burst_40", "m_burst_39"],
+  );
+  client.officialAccountsFeed = prevFeedForErr;
+
   // 3. A failed silent refresh must keep the already-loaded feed visible instead of replacing it with feedError.
   failNextSilent = true;
   await act(async () => {
@@ -372,7 +439,7 @@ test("useOfficialAccounts ignores unrelated chat events, preserves paged tail on
   assert.equal(latest.feedError, null);
   assert.deepEqual(
     latest.feedItems.map((item) => item.messageId),
-    ["m_burst_31", "m_burst_30"],
+    ["m_burst_40", "m_burst_39"],
   );
 
   // 4. Switching selectedId clears previous feedItems before the new selection resolves.
@@ -491,21 +558,39 @@ test("useOfficialAccounts handles follow, unfollow, star, rejected serviceCode, 
   assert.deepEqual(followKeys, ["stable-follow-key"]);
   assert.ok(latest.accounts.some((a) => a.id === "gh_new"));
 
-  // 2. Rejected follow reports translated message with serviceCode instead of bare "failed".
+  // 2. Rejected follow reports translated message with serviceCode and marks
+  // definitive failed state so a subsequent retry generates a fresh key.
   nextOpResult = { state: "failed", result: { remoteOutcome: "rejected", serviceCode: -44 } };
-  await assert.rejects(async () => {
+  let rejectedError = null;
+  try {
     await act(async () => {
       await latest.followAccount({ targetRef: "ref-new-1" }, "stable-follow-key");
     });
-  }, /code -44/i);
+  } catch (err) {
+    rejectedError = err;
+  }
+  assert.ok(rejectedError instanceof OfficialAccountActionError);
+  assert.match(rejectedError.message, /code -44/i);
+  assert.equal(rejectedError.operationState, "failed");
+  assert.equal(shouldResetFollowAttemptKey(rejectedError), true);
 
-  // 3. Uncertain follow (needs_review) explains the change may have already gone through.
+  // 3. Uncertain follow (needs_review) explains the change may have already gone through
+  // and keeps the retained key (as do timeouts and dropped network errors).
   nextOpResult = { state: "needs_review", result: {} };
-  await assert.rejects(async () => {
+  let uncertainError = null;
+  try {
     await act(async () => {
       await latest.followAccount({ id: "gh_other" });
     });
-  }, /may already have gone through/i);
+  } catch (err) {
+    uncertainError = err;
+  }
+  assert.ok(uncertainError instanceof OfficialAccountActionError);
+  assert.match(uncertainError.message, /may already have gone through/i);
+  assert.equal(uncertainError.operationState, "needs_review");
+  assert.equal(shouldResetFollowAttemptKey(uncertainError), false);
+  assert.equal(shouldResetFollowAttemptKey(new OfficialAccountActionError("Timed out")), false);
+  assert.equal(shouldResetFollowAttemptKey(new Error("network drop")), false);
 
   // 4. Star & unstar succeed and update account list.
   nextOpResult = { state: "succeeded", result: {} };
