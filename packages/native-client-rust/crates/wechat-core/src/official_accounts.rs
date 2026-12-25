@@ -3,6 +3,10 @@
 
 use crate::account_network::AccountNetworkPermit;
 use crate::message_summary::MessageSummary;
+use crate::official_account_search::{
+    filter_matching_articles, parse_feed_search_terms, parse_list_search_terms,
+    raw_content_may_match, FeedScanOutcome, OaSearchFields, MAX_FEED_SEARCH_SCAN_PUSHES,
+};
 use crate::official_account_types::{
     build_attribute_update, official_account_from_row, official_account_with_update,
 };
@@ -110,37 +114,30 @@ impl Core {
     ) -> Result<OfficialAccountList> {
         let limit = checked_limit(query.limit)?;
         let offset = decode_offset_cursor(query.cursor.as_deref())?;
+        let terms = parse_list_search_terms(query.q.as_deref())?;
         let reader = self.profile_reader_owned(account)?;
         let rows = reader.official_accounts()?;
-        let terms: Vec<String> = query
-            .q
-            .as_deref()
-            .map(|q| {
-                q.split_whitespace()
-                    .map(str::to_lowercase)
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let pinyin_map = if terms.is_empty() {
+            BTreeMap::new()
+        } else {
+            reader.contact_pinyin()?
+        };
         let mut items: Vec<OfficialAccount> = rows
             .iter()
-            .map(official_account_from_row)
-            .filter(|oa| query.kind.is_none_or(|kind| oa.kind == kind))
-            .filter(|oa| query.starred.is_none_or(|starred| oa.starred == starred))
-            .filter(|oa| {
-                terms.iter().all(|term| {
-                    [
-                        Some(oa.id.as_str()),
-                        Some(oa.display_name.as_str()),
-                        oa.nickname.as_deref(),
-                        oa.alias.as_deref(),
-                        oa.signature.as_deref(),
-                        oa.verify_info.as_deref(),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .any(|field| field.to_lowercase().contains(term))
-                })
+            .filter_map(|row| {
+                let oa = official_account_from_row(row);
+                if query.kind.is_some_and(|kind| oa.kind != kind)
+                    || query.starred.is_some_and(|starred| oa.starred != starred)
+                {
+                    return None;
+                }
+                if !terms.is_empty() {
+                    let fields = OaSearchFields::for_list(&oa, row, pinyin_map.get(&row.username));
+                    if !fields.matches_all(&terms) {
+                        return None;
+                    }
+                }
+                Some(oa)
             })
             .collect();
         items.sort_by(|a, b| {
@@ -281,112 +278,238 @@ impl Core {
 
     /// Chronological feed of Official Account article pushes across all followed
     /// Official Accounts, or restricted to one account when `account_id` is set.
+    /// When `search` is provided, filters locally across saved pushes with a
+    /// deterministic push-count scan bound.
     pub fn official_accounts_feed(
         &self,
         account: &str,
         query: &OfficialAccountFeedQuery,
     ) -> Result<OfficialAccountFeed> {
+        Ok(self
+            .official_accounts_feed_scan(
+                account,
+                query,
+                MAX_FEED_SEARCH_SCAN_PUSHES,
+                FEED_SCAN_BATCH,
+            )?
+            .feed)
+    }
+
+    pub(crate) fn official_accounts_feed_scan(
+        &self,
+        account: &str,
+        query: &OfficialAccountFeedQuery,
+        max_search_scan_pushes: usize,
+        scan_batch_size: usize,
+    ) -> Result<FeedScanOutcome> {
         let limit = checked_limit(query.limit)?;
+        let search_terms = parse_feed_search_terms(query.search.as_deref())?;
+        let searching = search_terms.is_some();
         let mut scan_cursor = decode_feed_cursor(query.cursor.as_deref())?;
         let reader = self.profile_reader_owned(account)?;
         let own = self.profile_username(account)?;
 
-        let accounts: BTreeMap<String, OfficialAccount> =
-            if let Some(id) = query.account_id.as_deref() {
-                validate_official_account_id(id)?;
-                let row = reader
-                    .official_account(id)?
-                    .context(codes::OFFICIAL_ACCOUNT_NOT_FOUND)?;
-                let oa = official_account_from_row(&row);
-                BTreeMap::from([(oa.id.clone(), oa)])
-            } else {
-                reader
-                    .official_accounts()?
-                    .iter()
-                    .map(|row| {
-                        let oa = official_account_from_row(row);
-                        (oa.id.clone(), oa)
-                    })
-                    .collect()
-            };
+        let rows = if let Some(id) = query.account_id.as_deref() {
+            validate_official_account_id(id)?;
+            let row = reader
+                .official_account(id)?
+                .context(codes::OFFICIAL_ACCOUNT_NOT_FOUND)?;
+            vec![row]
+        } else {
+            reader.official_accounts()?
+        };
 
-        if accounts.is_empty() {
-            return Ok(OfficialAccountFeed {
-                items: Vec::new(),
-                next_cursor: None,
+        if rows.is_empty() {
+            return Ok(FeedScanOutcome {
+                feed: OfficialAccountFeed {
+                    items: Vec::new(),
+                    next_cursor: None,
+                    scan_complete: searching.then_some(true),
+                },
+                #[cfg(test)]
+                scanned_pushes: 0,
+                #[cfg(test)]
+                batches: 0,
+                #[cfg(test)]
+                xml_parsed: 0,
             });
         }
 
+        let pinyin_map = if searching {
+            reader.contact_pinyin()?
+        } else {
+            BTreeMap::new()
+        };
+        let accounts: BTreeMap<String, (OfficialAccount, Option<OaSearchFields>)> = rows
+            .iter()
+            .map(|row| {
+                let oa = official_account_from_row(row);
+                let fields = searching
+                    .then(|| OaSearchFields::for_feed(&oa, row, pinyin_map.get(&row.username)));
+                (oa.id.clone(), (oa, fields))
+            })
+            .collect();
+
         let chat_ids: Vec<String> = accounts.keys().cloned().collect();
+        let max_scan_pushes = if searching {
+            max_search_scan_pushes
+        } else {
+            MAX_FEED_SCAN_PAGES.saturating_mul(scan_batch_size)
+        };
         let mut items = Vec::with_capacity(limit);
         let mut last_returned_cursor: Option<OfficialAccountMessageCursor> = None;
+        let mut scanned_pushes = 0usize;
+        let mut batches = 0usize;
+        let mut xml_parsed = 0usize;
 
-        for _ in 0..MAX_FEED_SCAN_PAGES {
+        while scanned_pushes < max_scan_pushes {
+            let batch_limit = scan_batch_size.min(max_scan_pushes - scanned_pushes);
             let batch = reader.official_account_messages(
                 &chat_ids,
                 own.as_deref(),
                 Some(crate::app_subtypes::MESSAGE_TYPE),
                 scan_cursor.as_ref(),
-                FEED_SCAN_BATCH,
+                batch_limit,
             )?;
+            batches += 1;
             let batch_len = batch.len();
             for msg in batch {
+                scanned_pushes += 1;
+                let prev_cursor = scan_cursor.clone();
                 let cursor_here = message_cursor(&msg);
-                scan_cursor = cursor_here.clone();
-                let Some(peer) = msg.peer.as_deref() else {
-                    continue;
-                };
-                let Some(oa) = accounts.get(peer) else {
-                    continue;
-                };
-                if self.observe_profile_recall(account, &msg)?.is_some() {
-                    continue;
+                let matched = self.evaluate_feed_message(
+                    account,
+                    &msg,
+                    &accounts,
+                    search_terms.as_deref(),
+                    &mut xml_parsed,
+                )?;
+                if let Some(item) = matched {
+                    if items.len() == limit {
+                        let next_cursor = prev_cursor
+                            .as_ref()
+                            .or(last_returned_cursor.as_ref())
+                            .map(encode_feed_cursor);
+                        return Ok(FeedScanOutcome {
+                            feed: OfficialAccountFeed {
+                                items,
+                                next_cursor,
+                                scan_complete: searching.then_some(true),
+                            },
+                            #[cfg(test)]
+                            scanned_pushes,
+                            #[cfg(test)]
+                            batches,
+                            #[cfg(test)]
+                            xml_parsed,
+                        });
+                    }
+                    items.push(item);
+                    last_returned_cursor = cursor_here.clone();
                 }
-                let message_id = crate::message_id(&msg.id)?;
-                let Some(app) = crate::quotes::message_app(&msg) else {
-                    continue;
-                };
-                let Some(MessageSummary::OfficialAccountArticles {
-                    account_name,
-                    items: articles,
-                    ..
-                }) = app.summary
-                else {
-                    continue;
-                };
-                if articles.is_empty() {
-                    continue;
+                if cursor_here.is_some() {
+                    scan_cursor = cursor_here;
                 }
-                if items.len() == limit {
-                    let next_cursor = last_returned_cursor.as_ref().map(encode_feed_cursor);
-                    return Ok(OfficialAccountFeed { items, next_cursor });
-                }
-                let created_at = (msg.create_time > 0)
-                    .then(|| chrono::DateTime::from_timestamp(msg.create_time, 0))
-                    .flatten()
-                    .map(|dt| dt.to_rfc3339());
-                items.push(OfficialAccountFeedItem {
-                    message_id,
-                    account_id: oa.id.clone(),
-                    account_name: account_name.unwrap_or_else(|| oa.display_name.clone()),
-                    account_kind: oa.kind,
-                    created_at,
-                    articles,
-                });
-                last_returned_cursor = cursor_here;
             }
-            if batch_len < FEED_SCAN_BATCH {
-                return Ok(OfficialAccountFeed {
-                    items,
-                    next_cursor: None,
+            if batch_len < batch_limit {
+                return Ok(FeedScanOutcome {
+                    feed: OfficialAccountFeed {
+                        items,
+                        next_cursor: None,
+                        scan_complete: searching.then_some(true),
+                    },
+                    #[cfg(test)]
+                    scanned_pushes,
+                    #[cfg(test)]
+                    batches,
+                    #[cfg(test)]
+                    xml_parsed,
                 });
             }
         }
-        let next_cursor = last_returned_cursor
+        let scan_complete = searching.then_some(items.len() == limit);
+        let next_cursor = scan_cursor
             .as_ref()
-            .or(scan_cursor.as_ref())
+            .or(last_returned_cursor.as_ref())
             .map(encode_feed_cursor);
-        Ok(OfficialAccountFeed { items, next_cursor })
+        let _ = (batches, xml_parsed);
+        Ok(FeedScanOutcome {
+            feed: OfficialAccountFeed {
+                items,
+                next_cursor,
+                scan_complete,
+            },
+            #[cfg(test)]
+            scanned_pushes,
+            #[cfg(test)]
+            batches,
+            #[cfg(test)]
+            xml_parsed,
+        })
+    }
+
+    fn evaluate_feed_message(
+        &self,
+        account: &str,
+        msg: &wechat_profile::Message,
+        accounts: &BTreeMap<String, (OfficialAccount, Option<OaSearchFields>)>,
+        search_terms: Option<&[String]>,
+        xml_parsed: &mut usize,
+    ) -> Result<Option<OfficialAccountFeedItem>> {
+        let Some(peer) = msg.peer.as_deref() else {
+            return Ok(None);
+        };
+        let Some((oa, oa_search)) = accounts.get(peer) else {
+            return Ok(None);
+        };
+        if self.observe_profile_recall(account, msg)?.is_some() {
+            return Ok(None);
+        }
+        let remaining_terms: Vec<&str> = match (search_terms, oa_search) {
+            (Some(terms), Some(fields)) => fields.unmatched_terms(terms),
+            _ => Vec::new(),
+        };
+        if search_terms.is_some() {
+            let Some(raw) = msg.content.text.as_deref() else {
+                return Ok(None);
+            };
+            if !raw_content_may_match(raw, &remaining_terms) {
+                return Ok(None);
+            }
+        }
+        *xml_parsed += 1;
+        let Some(app) = crate::quotes::message_app(msg) else {
+            return Ok(None);
+        };
+        let Some(MessageSummary::OfficialAccountArticles {
+            account_name,
+            items: articles,
+            ..
+        }) = app.summary
+        else {
+            return Ok(None);
+        };
+        let articles = if search_terms.is_some() {
+            filter_matching_articles(articles, &remaining_terms, account_name.as_deref())
+        } else {
+            articles
+        };
+        if articles.is_empty() {
+            return Ok(None);
+        }
+        let message_id = crate::message_id(&msg.id)?;
+        let created_at = (msg.create_time > 0)
+            .then(|| chrono::DateTime::from_timestamp(msg.create_time, 0))
+            .flatten()
+            .map(|dt| dt.to_rfc3339());
+        Ok(Some(OfficialAccountFeedItem {
+            message_id,
+            account_id: oa.id.clone(),
+            account_name: account_name.unwrap_or_else(|| oa.display_name.clone()),
+            account_kind: oa.kind,
+            created_at,
+            articles,
+        }))
     }
 }
 

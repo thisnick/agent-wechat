@@ -105,6 +105,7 @@ mod moments_view;
 mod official_account_manage;
 mod official_account_menus;
 mod official_account_messages;
+mod official_account_search;
 mod official_account_types;
 mod official_accounts;
 pub use mention_send::{TextMentionPosition, TextMentions};

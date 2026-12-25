@@ -9,6 +9,8 @@ mod inbound_quote_tests;
 #[cfg(test)]
 mod media_reply_tests;
 mod miniprogram_fixture;
+#[cfg(test)]
+mod official_accounts_search_tests;
 pub mod service;
 #[cfg(test)]
 pub(crate) mod test_hub;

@@ -12045,6 +12045,13 @@
               "string",
               "null"
             ]
+          },
+          "scanComplete": {
+            "description": "Populated when `search` is set: `true` if every saved push was scanned or\nthe page filled cleanly, `false` if the per-request scan limit was reached\nbefore filling `limit` so `nextCursor` continues scanning older pushes.\nOmitted when `search` is absent.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -12122,6 +12129,14 @@
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "search": {
+            "default": null,
+            "description": "Optional local text filter matched case-insensitively (with full-width\nfolding and publisher pinyin matching) against saved article titles,\ndigests, URLs and publisher metadata. Whitespace-separated terms use AND\nsemantics. Also accepts `q` and `query` as aliases.",
+            "type": [
+              "string",
               "null"
             ]
           }
@@ -12600,7 +12615,7 @@
           },
           "q": {
             "default": null,
-            "description": "Optional case-insensitive text filter matched against name, alias, ID, signature and verification text.",
+            "description": "Optional local text filter matched case-insensitively (with full-width\nfolding and Chinese pinyin matching) against name, remark, alias, ID,\nsignature and verification text. Also accepts `search` and `query` as\naliases.",
             "type": [
               "string",
               "null"
@@ -25262,7 +25277,7 @@
             ]
           }
         ],
-        "summary": "Read saved Official Account article pushes in newest-first order, expanding every article item in multi-article pushes.",
+        "summary": "Read saved Official Account article pushes in newest-first order, with optional local text search and per-item expansion for multi-article pushes.",
         "tags": [
           "official-accounts"
         ],

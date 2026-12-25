@@ -66,7 +66,7 @@ pub(crate) const ROUTES: &[Route] = &[
         response: Payload::Type("OfficialAccountFeed"),
         status: 200,
         sdk: &[("response", "OfficialAccountFeed")],
-        summary: "Read saved Official Account article pushes in newest-first order, expanding every article item in multi-article pushes.",
+        summary: "Read saved Official Account article pushes in newest-first order, with optional local text search and per-item expansion for multi-article pushes.",
     },
     Route {
         method: "GET",
@@ -646,6 +646,42 @@ mod tests {
         let (status, feed) = send(&app, "GET", "/v1/accounts/one/official-accounts/feed").await;
         assert_eq!(status, StatusCode::OK, "{feed}");
         assert_eq!(feed["items"].as_array().unwrap().len(), 0);
+        assert!(feed.get("scanComplete").is_none());
+
+        // `search`, `query`, and `q` aliases all work on GET /official-accounts.
+        for uri in [
+            "/v1/accounts/one/official-accounts?q=demo",
+            "/v1/accounts/one/official-accounts?search=demo",
+            "/v1/accounts/one/official-accounts?query=demo",
+        ] {
+            let (status, matched) = send(&app, "GET", uri).await;
+            assert_eq!(status, StatusCode::OK, "{uri}: {matched}");
+            assert_eq!(matched["total"], 1, "{uri}");
+            assert_eq!(matched["items"][0]["id"], "gh_demo", "{uri}");
+        }
+
+        // `search`, `q`, and `query` aliases work on GET /official-accounts/feed and return scanComplete.
+        for uri in [
+            "/v1/accounts/one/official-accounts/feed?search=demo",
+            "/v1/accounts/one/official-accounts/feed?q=demo",
+            "/v1/accounts/one/official-accounts/feed?query=demo",
+        ] {
+            let (status, searched_feed) = send(&app, "GET", uri).await;
+            assert_eq!(status, StatusCode::OK, "{uri}: {searched_feed}");
+            assert_eq!(searched_feed["scanComplete"], true, "{uri}");
+        }
+
+        // Empty, whitespace-only, and control-character feed searches fail with 400 invalid_request.
+        for bad_uri in [
+            "/v1/accounts/one/official-accounts/feed?search=",
+            "/v1/accounts/one/official-accounts/feed?search=%20%20",
+            "/v1/accounts/one/official-accounts/feed?q=%20",
+            "/v1/accounts/one/official-accounts/feed?search=a%0ab",
+        ] {
+            let (status, err) = send(&app, "GET", bad_uri).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{bad_uri}: {err}");
+            assert_eq!(err["error"]["code"], "invalid_request", "{bad_uri}");
+        }
     }
 
     #[tokio::test]
