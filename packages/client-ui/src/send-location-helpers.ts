@@ -77,7 +77,6 @@ export function validateLocationDraft(draft: LocationFormDraft): { ok: true; val
 }
 
 /** Whether retrying a failed location send should keep the current idempotency key and check status. */
-export function isUncertainLocationSendError(error: unknown, hadSendId: boolean): boolean {
-  if (error instanceof DOMException && error.name === "AbortError") return false;
-  return !shouldResetContactCardSendKey(error, hadSendId);
+export function isUncertainLocationSendError(error: unknown, hasAdmittedOrPriorSubmit: boolean): boolean {
+  return !shouldResetContactCardSendKey(error, hasAdmittedOrPriorSubmit);
 }

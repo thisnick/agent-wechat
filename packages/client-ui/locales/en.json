@@ -2832,6 +2832,7 @@
     "fieldName": "Name",
     "fieldUsername": "Username",
     "fieldVersion": "Version",
+    "hubUpdateRequired": "Update the agent-wechat hub to inspect Mini Program cards.",
     "inspect": "Inspect",
     "loading": "Loading Mini Program info…",
     "missingAppId": "This Mini Program card doesn’t include a public AppID to inspect.",

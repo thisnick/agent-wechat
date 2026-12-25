@@ -146,9 +146,11 @@ test("location draft validation enforces bounds, single-line text, UTF-8 byte li
 
   assert.equal(isUncertainLocationSendError(new NativeApiError(400, "invalid_location_request", false), false), false);
   assert.equal(isUncertainLocationSendError(new NativeApiError(403, "forbidden", false), false), false);
+  assert.equal(isUncertainLocationSendError(new NativeApiError(403, "forbidden", false), true), true);
+  assert.equal(isUncertainLocationSendError(new NativeApiError(404, "not_found", false), true), true);
   assert.equal(isUncertainLocationSendError(new NativeApiError(502, "request_failed", true), false), true);
   assert.equal(isUncertainLocationSendError(new TypeError("network lost"), false), true);
-  assert.equal(isUncertainLocationSendError(new DOMException("Aborted", "AbortError"), false), false);
+  assert.equal(isUncertainLocationSendError(new DOMException("Timed out", "AbortError"), false), true);
 
   assert.match(readableError(new NativeApiError(400, "invalid_location_request", false)), /place name/i);
 });
@@ -394,6 +396,77 @@ test("SendLocationDialog handles 403 refusal, validation errors, terminal failed
     assert.equal(sendCalls, sendsBefore + 1);
     assert.equal(pollCalls, 1);
     assert.equal(closed, 1);
+  } finally {
+    await harness.unmount();
+  }
+});
+
+test("SendLocationDialog preserves key and sendId and locks inputs when the first status poll throws 403 after queued admission", async () => {
+  const sendKeys = [];
+  let sendCalls = 0;
+  let sendByKeyCalls = 0;
+  let pollCalls = 0;
+  let closed = 0;
+  let refreshed = 0;
+
+  const connection = {
+    session: {
+      client: {
+        async sendLocation(_account, _request, key) {
+          sendCalls += 1;
+          sendKeys.push(key);
+          return { id: "send-admitted-1", clientId: "c-admitted-1", state: "queued" };
+        },
+        async sendByKey() {
+          sendByKeyCalls += 1;
+          throw new Error("should poll by sendId instead of sendByKey");
+        },
+        async send(_account, sendId) {
+          pollCalls += 1;
+          assert.equal(sendId, "send-admitted-1");
+          if (pollCalls === 1) throw new NativeApiError(403, "forbidden", false);
+          return { id: sendId, clientId: "c-admitted-1", state: "accepted" };
+        },
+      },
+      async refresh() {
+        refreshed += 1;
+      },
+    },
+  };
+
+  const harness = mountDialog(connection, { close: () => (closed += 1) });
+  try {
+    await harness.render();
+    const { inputs, form } = harness.getControls();
+    await act(async () => {
+      reactProps(inputs[0]).onChange({ target: { value: "Harbour Pier" } });
+      reactProps(inputs[2]).onChange({ target: { value: "37.7955" } });
+      reactProps(inputs[3]).onChange({ target: { value: "-122.3937" } });
+    });
+
+    // sendLocation admits the send (`queued`), then the first poll throws 403 -> must lock form & keep sendId/key.
+    await act(async () => {
+      reactProps(form).onSubmit({ preventDefault() {} });
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    assert.equal(sendCalls, 1);
+    assert.equal(pollCalls, 1);
+    assert.equal(sendByKeyCalls, 0);
+    assert.equal(closed, 0);
+    assert.match(textContent(harness.doc.body), /Check status/);
+    assert.match(textContent(harness.doc.body), /send permission/i);
+    assert.notEqual(harness.getControls().inputs[0].getAttribute("disabled"), null, "inputs must stay locked after admitted send poll fails");
+
+    // Submitting again checks status via client.send(account, sendId) and never posts a second pin under a new key.
+    await act(async () => {
+      reactProps(form).onSubmit({ preventDefault() {} });
+    });
+    assert.equal(sendCalls, 1, "must never re-POST sendLocation after admission");
+    assert.equal(sendKeys.length, 1);
+    assert.equal(sendByKeyCalls, 0);
+    assert.equal(pollCalls, 2);
+    assert.equal(closed, 1);
+    assert.equal(refreshed, 1);
   } finally {
     await harness.unmount();
   }

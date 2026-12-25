@@ -9,7 +9,7 @@ import {
   formatMiniProgramArchive,
   formatMiniProgramVersion,
   miniProgramFilename,
-  readMiniProgramAppId,
+  resolveMiniProgramAppId,
   saveMiniProgramPackage,
 } from "./mini-program-helpers.ts";
 import { Dialog } from "./primitives/dialog.tsx";
@@ -45,7 +45,7 @@ export function MiniProgramDialog({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [loadPermissionDenied, setLoadPermissionDenied] = useState(false);
-  const [missingAppId, setMissingAppId] = useState(false);
+  const [unavailableReason, setUnavailableReason] = useState<"missing_app_id" | "hub_update_required" | null>(null);
   const [staleRelease, setStaleRelease] = useState(false);
 
   const [downloading, setDownloading] = useState(false);
@@ -65,17 +65,18 @@ export function MiniProgramDialog({
       setLoading(true);
       setLoadError("");
       setLoadPermissionDenied(false);
-      setMissingAppId(false);
+      setUnavailableReason(null);
       try {
         let appId = resolvedAppIdRef.current;
         if (!appId) {
           const message = await connection.session.client.message(account, messageId);
           if (controller.signal.aborted) return;
-          appId = readMiniProgramAppId(message);
-          if (!appId) {
-            setMissingAppId(true);
+          const resolved = resolveMiniProgramAppId(message);
+          if (resolved.status !== "found") {
+            setUnavailableReason(resolved.status);
             return;
           }
+          appId = resolved.appId;
           resolvedAppIdRef.current = appId;
         }
         const result = await connection.session.client.miniProgram(account, appId, controller.signal);
@@ -105,7 +106,7 @@ export function MiniProgramDialog({
     downloadAbortRef.current?.abort();
     resolvedAppIdRef.current = null;
     setInfo(null);
-    setMissingAppId(false);
+    setUnavailableReason(null);
     setStaleRelease(false);
     setDownloading(false);
     setDownloadError("");
@@ -178,9 +179,9 @@ export function MiniProgramDialog({
           <Spinner size="xs" tone="accent" />
           <span>{t("miniProgram.loading")}</span>
         </div>
-      ) : missingAppId ? (
+      ) : unavailableReason ? (
         <div className="mp-empty-box" role="status">
-          <p>{t("miniProgram.missingAppId")}</p>
+          <p>{unavailableReason === "hub_update_required" ? t("miniProgram.hubUpdateRequired") : t("miniProgram.missingAppId")}</p>
         </div>
       ) : loadError && !info ? (
         <div className="mp-error-box" role="alert">

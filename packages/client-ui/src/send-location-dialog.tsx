@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { CircleAlert } from "lucide-react";
 import { NativeApiError, type LocationCoordinateSystem, type LocationSendRequest, type NativeSendIntent } from "@agent-wechat/shared";
-import { isDefiniteAdmissionRefusal, isUnreceivedSendNotFound } from "./admission-errors.ts";
+import { isUnreceivedSendNotFound } from "./admission-errors.ts";
 import type { Connection } from "./connection.ts";
 import { ContactCardSendError, waitContactCardSend } from "./contact-card-helpers.ts";
 import { t } from "./i18n.ts";
@@ -10,7 +10,7 @@ import { Dialog } from "./primitives/dialog.tsx";
 import { ModalHeader } from "./primitives/modal-header.tsx";
 import { Spinner } from "./primitives/spinner.tsx";
 import { readableError } from "./readable-error.ts";
-import { validateLocationDraft } from "./send-location-helpers.ts";
+import { isUncertainLocationSendError, validateLocationDraft } from "./send-location-helpers.ts";
 import { pause } from "./session.ts";
 import { Button } from "./ui.tsx";
 import "./send-location-dialog.css";
@@ -87,7 +87,7 @@ export function SendLocationDialog({ connection, account, threadId, close }: { c
     };
 
     const wasPreviouslySubmitted = attemptRef.current.submitted;
-    const hadSendId = Boolean(attemptRef.current.sendId);
+    let hadSendId = Boolean(attemptRef.current.sendId);
     const checkingUncertain = uncertain || wasPreviouslySubmitted;
 
     try {
@@ -109,6 +109,7 @@ export function SendLocationDialog({ connection, account, threadId, close }: { c
       }
       if (controller.signal.aborted) return;
       attemptRef.current.sendId = intent.id;
+      hadSendId = true;
       await waitContactCardSend(client, account, intent, {
         signal: controller.signal,
         pause,
@@ -127,14 +128,16 @@ export function SendLocationDialog({ connection, account, threadId, close }: { c
         attemptRef.current = { key: crypto.randomUUID(), submitted: false };
         setUncertain(false);
         setError(t("sendLocation.notReceived"));
-      } else if (cause instanceof ContactCardSendError && cause.retryable) {
+      } else if (!isUncertainLocationSendError(cause, hadSendId || wasPreviouslySubmitted)) {
         attemptRef.current = { key: crypto.randomUUID(), submitted: false };
         setUncertain(false);
-        setError(cause.message);
-      } else if (!wasPreviouslySubmitted && !hadSendId && isDefiniteAdmissionRefusal(cause)) {
-        attemptRef.current = { key: crypto.randomUUID(), submitted: false };
-        setUncertain(false);
-        setError(cause instanceof NativeApiError && cause.status === 403 ? t("sendLocation.permissionDenied") : readableError(cause));
+        setError(
+          cause instanceof ContactCardSendError
+            ? cause.message
+            : cause instanceof NativeApiError && cause.status === 403
+              ? t("sendLocation.permissionDenied")
+              : readableError(cause),
+        );
       } else {
         setUncertain(true);
         setError(formatUncertainLocationError(cause));

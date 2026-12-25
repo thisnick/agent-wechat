@@ -30,7 +30,7 @@ registerHooks({
   },
 });
 
-const { formatMiniProgramArchive, formatMiniProgramVersion, isValidMiniProgramAppId, miniProgramFilename, readMiniProgramAppId, saveMiniProgramPackage } =
+const { formatMiniProgramArchive, formatMiniProgramVersion, isValidMiniProgramAppId, miniProgramFilename, resolveMiniProgramAppId, saveMiniProgramPackage } =
   await import("../src/mini-program-helpers.ts");
 const { MiniProgramCard, MiniProgramDialog } = await import("../src/mini-program-dialog.tsx");
 const { readableError } = await import("../src/readable-error.ts");
@@ -72,13 +72,19 @@ test("Mini Program helpers validate public AppIDs, read single-message miniProgr
   assert.equal(isValidMiniProgramAppId("gh_0123456789ab@app"), false);
   assert.equal(isValidMiniProgramAppId(undefined), false);
 
-  assert.equal(
-    readMiniProgramAppId(messageWithMiniProgram("m1", { appId: "wx0123456789abcdef", appUsername: "gh_0123456789ab@app", hasShareToken: false })),
-    "wx0123456789abcdef",
+  assert.deepEqual(
+    resolveMiniProgramAppId(messageWithMiniProgram("m1", { appId: "wx0123456789abcdef", appUsername: "gh_0123456789ab@app", hasShareToken: false })),
+    { status: "found", appId: "wx0123456789abcdef" },
   );
-  assert.equal(readMiniProgramAppId(messageWithMiniProgram("m2", { appUsername: "gh_0123456789ab@app", hasShareToken: false })), null);
-  assert.equal(readMiniProgramAppId(messageWithMiniProgram("m3", { appId: "wx-not-valid", hasShareToken: false })), null);
-  assert.equal(readMiniProgramAppId(messageWithMiniProgram("m4", undefined)), null);
+  assert.deepEqual(resolveMiniProgramAppId(messageWithMiniProgram("m2", { appUsername: "gh_0123456789ab@app", hasShareToken: false })), {
+    status: "missing_app_id",
+  });
+  assert.deepEqual(resolveMiniProgramAppId(messageWithMiniProgram("m3", { appId: "wx-not-valid", hasShareToken: false })), {
+    status: "missing_app_id",
+  });
+  assert.deepEqual(resolveMiniProgramAppId(messageWithMiniProgram("m4", undefined)), {
+    status: "hub_update_required",
+  });
 
   assert.equal(miniProgramFilename("wx0123456789abcdef", 7), "wx0123456789abcdef-7.wxapkg");
   assert.equal(formatMiniProgramVersion({ version: 7, label: "1.2.0" }), "7 (1.2.0)");
@@ -277,6 +283,39 @@ test("MiniProgramDialog shows a clear message when single-message read lacks a p
     });
     assert.equal(lookupCalls, 0);
     assert.match(textContent(doc.body), /doesn’t include a public AppID/i);
+    assert.equal(findButton("Try again"), null);
+    assert.equal(findButton("Download .wxapkg"), null);
+
+    // 1b) Older hub (pre-#1515) omitting message.miniProgram altogether says the hub needs updating instead of missing AppID.
+    let olderHubLookupCalls = 0;
+    await act(async () => {
+      root.render(
+        createElement(MiniProgramDialog, {
+          connection: {
+            session: {
+              client: {
+                async message(_a, id) {
+                  return messageWithMiniProgram(id, undefined);
+                },
+                async miniProgram() {
+                  olderHubLookupCalls += 1;
+                  throw new Error("should not run");
+                },
+                async miniProgramPackage() {
+                  throw new Error("should not run");
+                },
+              },
+            },
+          },
+          account: "alex",
+          messageId: "msg-older-hub",
+          onClose: () => {},
+        }),
+      );
+    });
+    assert.equal(olderHubLookupCalls, 0);
+    assert.match(textContent(doc.body), /Update the agent-wechat hub to inspect Mini Program cards\./);
+    assert.doesNotMatch(textContent(doc.body), /doesn’t include a public AppID/i);
     assert.equal(findButton("Try again"), null);
     assert.equal(findButton("Download .wxapkg"), null);
 
