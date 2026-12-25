@@ -252,8 +252,8 @@ fn adopt(directory: &Path) -> Result<()> {
             // Take over only an existing directory this user owns. A link, a
             // missing path or another owner's directory keeps the original
             // refusal instead of being rewritten.
-            let takeable = wechat_platform::owned_path(directory).unwrap_or(false)
-                && directory.is_dir();
+            let takeable =
+                wechat_platform::owned_path(directory).unwrap_or(false) && directory.is_dir();
             if !takeable {
                 return Err(error.into());
             }
@@ -263,4 +263,3 @@ fn adopt(directory: &Path) -> Result<()> {
         }
     }
 }
-

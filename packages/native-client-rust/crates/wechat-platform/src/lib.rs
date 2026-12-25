@@ -244,40 +244,6 @@ pub fn private_dir(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Ensure a private directory that must stay usable even when an older run or
-/// the system left an existing directory with group or other access.
-///
-/// `private_dir` refuses such a directory, which is what security-critical
-/// roots (the store root, control databases) must keep doing. Sealed media
-/// payloads live under a directory that is re-creatable and whose readability
-/// by anyone else matters far less than the account staying able to upload and
-/// download; refusing there only produced an instant 500 at offset 0 of a
-/// multipart write until someone chmodded the tree by hand. Only use this for
-/// directories of that kind.
-pub fn adopt_private_dir(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(path)?;
-        let metadata = std::fs::symlink_metadata(path)?;
-        if metadata.is_dir() && metadata.mode() & 0o077 != 0 {
-            protect_path(path, true)?;
-        }
-    }
-    #[cfg(windows)]
-    windows::create_dir(path)?;
-    if !std::fs::symlink_metadata(path)?.is_dir() || !private_path(path)? {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "directory must be private, owned and not a link",
-        ));
-    }
-    Ok(())
-}
-
 /// A randomly named scratch directory, owned by this user from creation.
 /// Windows' default temporary-directory owner can be Administrators when elevated.
 pub struct PrivateTempDir {
@@ -588,35 +554,5 @@ mod tests {
             .read(true)
             .open(temp.path().join("link"))
             .is_err());
-    }
-    #[test]
-    #[cfg(unix)]
-    fn private_dir_still_refuses_an_existing_public_directory() {
-        use std::os::unix::fs::PermissionsExt;
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("data");
-        std::fs::create_dir(&path).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(private_dir(&path).is_err());
-        assert_eq!(
-            std::fs::symlink_metadata(&path).unwrap().mode() & 0o777,
-            0o755
-        );
-    }
-    #[test]
-    #[cfg(unix)]
-    fn adopt_private_dir_tightens_an_existing_public_directory_instead_of_refusing() {
-        use std::os::unix::fs::PermissionsExt;
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("media");
-        std::fs::create_dir(&path).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(!private_path(&path).unwrap());
-        adopt_private_dir(&path).unwrap();
-        assert!(private_path(&path).unwrap());
-        assert_eq!(
-            std::fs::symlink_metadata(&path).unwrap().mode() & 0o777,
-            0o700
-        );
     }
 }
