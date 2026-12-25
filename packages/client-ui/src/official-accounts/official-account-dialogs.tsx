@@ -7,6 +7,7 @@ import { Dialog } from "../primitives/dialog.tsx";
 import { ModalHeader } from "../primitives/modal-header.tsx";
 import { readableError } from "../session.ts";
 import { Notice, NoticeDescription, NoticeTitle } from "../ui.tsx";
+import { shouldResetFollowAttemptKey } from "./official-account-error.ts";
 import { officialAccountKindLabel } from "./official-accounts-sidebar.tsx";
 
 /** Dialog to look up an Official Account by exact WeChat ID (or follow a direct gh_ ID). */
@@ -66,6 +67,9 @@ export function FollowOfficialAccountDialog({
       onClose();
       if (canonical) onOpenExisting(canonical);
     } catch (err) {
+      if (shouldResetFollowAttemptKey(err)) {
+        followAttemptKeyRef.current = null;
+      }
       setFollowError(readableError(err));
     } finally {
       setFollowing(false);

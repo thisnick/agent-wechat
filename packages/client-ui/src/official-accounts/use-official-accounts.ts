@@ -258,6 +258,7 @@ export function useOfficialAccounts({
             }
             setFeedItems(reply.items);
             setFeedNextCursor(reply.nextCursor ?? null);
+            setFeedLoadMoreError(null);
           } else {
             const incomingIds = new Set(reply.items.map((item) => item.messageId));
             setFeedItems((prev) => [...reply.items, ...prev.filter((item) => !incomingIds.has(item.messageId))]);
@@ -460,7 +461,7 @@ export function useOfficialAccounts({
       const done = await waitForContactOperation(session.client, account, op.id, isStale);
       if (!done || isStale()) return null;
       if (done.state !== "succeeded") {
-        throw new OfficialAccountActionError(describeOperationFailure(done));
+        throw new OfficialAccountActionError(describeOperationFailure(done), done.state);
       }
       const canonical = opStringField(done.result, "accountId") ?? opStringField(done.result, "peerId") ?? input.id ?? null;
       void session.client.sync(account).catch(() => {});
@@ -499,7 +500,7 @@ export function useOfficialAccounts({
         const done = await waitForContactOperation(session.client, account, op.id, isStale);
         if (!done || isStale()) return false;
         if (done.state !== "succeeded") {
-          throw new OfficialAccountActionError(describeOperationFailure(done));
+          throw new OfficialAccountActionError(describeOperationFailure(done), done.state);
         }
         void session.client.sync(account).catch(() => {});
         // Poll the single account record until followed becomes false or the row disappears.
@@ -544,7 +545,7 @@ export function useOfficialAccounts({
         const done = await waitForContactOperation(session.client, account, op.id, isStale);
         if (!done || isStale()) return;
         if (done.state !== "succeeded") {
-          throw new OfficialAccountActionError(describeOperationFailure(done));
+          throw new OfficialAccountActionError(describeOperationFailure(done), done.state);
         }
         await fetchAccounts(account, generation, true);
         if (!isStale()) {
