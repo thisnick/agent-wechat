@@ -80,5 +80,48 @@ mod tests {
         let aliases = reader.contact_aliases().unwrap();
         assert_eq!(aliases.len(), 1);
         assert_eq!(aliases.get("wx_a").map(String::as_str), Some("alice_alias"));
+
+        // An older layout whose `contact` table omits `alias` returns an empty map cleanly.
+        let no_alias_root = temp.path().join("no_alias");
+        let no_alias_dir = no_alias_root.join("db_storage/contact");
+        std::fs::create_dir_all(&no_alias_dir).unwrap();
+        let db2 = Connection::open(no_alias_dir.join("contact.db")).unwrap();
+        db2.execute_batch(
+            "CREATE TABLE contact(id INTEGER PRIMARY KEY, username TEXT, nick_name TEXT);
+             INSERT INTO contact(id,username,nick_name) VALUES(1,'wx_a','Alice');",
+        )
+        .unwrap();
+        drop(db2);
+        let reader2 = ProfileReader::open(
+            ProfileLocation::new(&no_alias_root).unwrap(),
+            KeyFile::empty("no_alias"),
+            ReadOptions {
+                allow_plaintext: true,
+                stopped_or_consistent_snapshot: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(reader2.contact_aliases().unwrap().is_empty());
+
+        // A valid profile without `contact.db` also returns an empty map cleanly.
+        let empty_root = temp.path().join("no_contact_db");
+        let sess_dir = empty_root.join("db_storage/session");
+        std::fs::create_dir_all(&sess_dir).unwrap();
+        let db3 = Connection::open(sess_dir.join("session.db")).unwrap();
+        db3.execute_batch("CREATE TABLE SessionTable(username TEXT PRIMARY KEY);")
+            .unwrap();
+        drop(db3);
+        let reader3 = ProfileReader::open(
+            ProfileLocation::new(&empty_root).unwrap(),
+            KeyFile::empty("no_contact_db"),
+            ReadOptions {
+                allow_plaintext: true,
+                stopped_or_consistent_snapshot: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(reader3.contact_aliases().unwrap().is_empty());
     }
 }

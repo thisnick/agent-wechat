@@ -2882,7 +2882,7 @@
             ]
           },
           "pendingDetailsCount": {
-            "description": "Set on `search` responses: count of stored favorites whose details are still\npending from WeChat (`sync_status` 1 or 2) and cannot yet be matched by body\ncontent. Omitted on unfiltered listings.",
+            "description": "Set on `search` responses: count of stored favorites whose details are still\npending from WeChat (`sync_status` 1 has no body yet; `sync_status` 2 awaits\nrefreshed details while its previously stored body remains searchable). Omitted\non unfiltered listings.",
             "format": "uint64",
             "minimum": 0,
             "type": [

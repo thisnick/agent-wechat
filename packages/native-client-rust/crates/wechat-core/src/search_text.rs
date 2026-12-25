@@ -58,21 +58,73 @@ pub(crate) fn term_has_xml_special(term: &str) -> bool {
         .any(|b| matches!(b, b'&' | b'<' | b'>' | b'"' | b'\''))
 }
 
+/// True when `raw_xml` has adjacent CDATA boundaries or CDATA embedded inside
+/// sibling text (such as `foo<![CDATA[bar]]>` or `]]><![CDATA[`), where
+/// `roxmltree` merges adjacent text/CDATA segments that do not appear
+/// contiguously in the raw XML string. Ordinary `<tag><![CDATA[...]]></tag>`
+/// elements return `false` so the fast raw pre-check still applies.
+fn has_split_cdata(raw_xml: &str) -> bool {
+    let bytes = raw_xml.as_bytes();
+    let mut offset = 0;
+    while let Some(rel) = raw_xml[offset..].find("<![CDATA[") {
+        let start = offset + rel;
+        if start > 0 && bytes[start - 1] != b'>' {
+            return true;
+        }
+        let body_start = start + "<![CDATA[".len();
+        let Some(end_rel) = raw_xml[body_start..].find("]]>") else {
+            return true;
+        };
+        let end = body_start + end_rel + "]]>".len();
+        if end < bytes.len() && bytes[end] != b'<' {
+            return true;
+        }
+        if raw_xml[end..].starts_with("<![CDATA[") {
+            return true;
+        }
+        offset = end;
+    }
+    false
+}
+
+/// True when `term` can be affected by `public_article` URL normalization
+/// (`http://` upgraded to `https://`, private query parameters stripped, or
+/// query percent-encoding canonicalized by `url::Url`).
+fn term_sensitive_to_article_url_normalization(term: &str) -> bool {
+    "https://".contains(term)
+        || term.contains("https")
+        || term.contains("s://")
+        || term.contains('?')
+        || term.contains('+')
+        || term.contains('%')
+}
+
 /// Fast normalized raw-UTF8 pre-check over raw XML content before invoking
-/// `roxmltree`. Terms containing XML-special characters (or an `https://`
-/// prefix that article URL normalization may upgrade from `http://`) bypass the
-/// pre-check so no false negatives can occur.
+/// `roxmltree`. Falls through to Stage 2 whenever raw XML contains numeric
+/// character references (`&#`), XML comments (`<!--`), split CDATA sections,
+/// XML-special characters in a query term, or `mp.weixin.qq.com` URLs whose
+/// normalized form can differ from the raw XML string.
 pub(crate) fn raw_xml_precheck_passes(raw_xml: &str, remaining_terms: &[&str]) -> bool {
-    let precheck: Vec<&str> = remaining_terms
+    if raw_xml.contains("&#") || raw_xml.contains("<!--") || has_split_cdata(raw_xml) {
+        return true;
+    }
+    let non_special: Vec<&str> = remaining_terms
         .iter()
         .copied()
-        .filter(|term| !term_has_xml_special(term) && !term.contains("https://"))
+        .filter(|term| !term_has_xml_special(term))
         .collect();
-    if precheck.is_empty() {
+    if non_special.is_empty() {
         return true;
     }
     let normalized = normalize_text(raw_xml);
-    precheck.iter().all(|term| normalized.contains(term))
+    let has_article_url = normalized.contains("mp.weixin.qq.com");
+    if has_article_url && normalized.contains('%') {
+        return true;
+    }
+    non_special
+        .iter()
+        .filter(|term| !(has_article_url && term_sensitive_to_article_url_normalization(term)))
+        .all(|term| normalized.contains(term))
 }
 
 /// Pre-resolved `contact.db` matches per search term, mapping each term index

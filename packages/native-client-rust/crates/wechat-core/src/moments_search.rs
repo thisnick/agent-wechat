@@ -1,9 +1,9 @@
 //! Strictly local-only text search over stored Moments in `sns/sns.db`.
 //!
 //! Scans `SnsTimeLine` newest-first by unsigned 64-bit `tid` with a
-//! deterministic per-page row budget (never elapsed time), excludes ignored
-//! posts and locally deleted own posts, never contacts WeChat, and builds no
-//! parallel index or sidecar copy.
+//! deterministic per-page row budget (never elapsed time), excludes locally
+//! deleted own posts, never contacts WeChat, and builds no parallel index or
+//! sidecar copy.
 use super::*;
 use crate::search_text::{
     all_terms_match_fields, push_opt_field, raw_xml_precheck_passes, ContactTermMatches,
@@ -42,6 +42,7 @@ fn moment_searchable_fields(post: &MomentPost, share: Option<&crate::MomentShare
         push_opt_field(&mut fields, Some(share.title.as_str()));
         push_opt_field(&mut fields, share.subtitle.as_deref());
         push_opt_field(&mut fields, share.source.as_deref());
+        push_opt_field(&mut fields, share.album.as_deref());
         push_opt_field(&mut fields, share.url.as_deref());
     }
     if let Some(location) = &post.location {
@@ -85,7 +86,7 @@ fn match_moment_candidate(
     if row.content.is_empty() {
         return Ok(None);
     }
-    if !remaining.is_empty() {
+    if !remaining.is_empty() && !row.user_name.is_empty() {
         let remaining_strs: Vec<&str> = remaining.iter().map(|(_, t)| *t).collect();
         if !raw_xml_precheck_passes(&row.content, &remaining_strs) {
             return Ok(None);
@@ -209,10 +210,10 @@ impl Core {
         };
         let own = self.profile_username(account)?;
         let reader = self.profile_reader_owned(account)?;
-        let coverage = reader.stored_moments_coverage(author)?;
-        let partial = !coverage.has_database
-            || coverage.has_gaps
-            || self.album_end(account, timeline).is_none();
+        let album_end = self.album_end(account, timeline);
+        let terminal_tid = album_end.as_ref().map(|end| end.below);
+        let coverage = reader.stored_moments_coverage(author, terminal_tid)?;
+        let partial = !coverage.has_database || coverage.has_gaps || album_end.is_none();
         if !coverage.has_database {
             return Ok((
                 MomentPage {

@@ -1,6 +1,6 @@
 //! Tests for strictly local-only Moments text search: field matching,
 //! Chinese/full-width/pinyin resolution, XML tag/CDN/deleted-comment exclusion,
-//! deleted own post and SnsIgnoredDataItem exclusion, zero WeChat RPC guarantee,
+//! deleted own post exclusion, notice-muted retention, zero WeChat RPC guarantee,
 //! unsigned 64-bit tid ordering across 2^63, deterministic row-bounded scanning,
 //! and coverage/partial honesty metadata.
 use super::*;
@@ -191,12 +191,12 @@ fn seed_rich_moments(f: &MomentsFixture) {
         ..Default::default()
     };
 
-    // 2: Shared Official Account article (http -> https, private pass_ticket stripped)
+    // 2: Shared Official Account article (http -> https, private pass_ticket before __biz stripped)
     let xml2 = "<TimelineObject><username>wxid_chen</username>\
                 <sourceNickName>技术周刊</sourceNickName>\
-                <contentDesc>Good read</contentDesc>\
+                <contentDesc>Good read &#x53D1;&#x7968;</contentDesc>\
                 <ContentObject><type>3</type><title>SQLite &amp; WAL Internals</title>\
-                <contentUrl>http://mp.weixin.qq.com/s?__biz=abc&amp;pass_ticket=secret_ticket&amp;sn=99</contentUrl>\
+                <contentUrl>http://mp.weixin.qq.com/s?pass_ticket=secret_ticket&amp;__biz=abc&amp;sn=99</contentUrl>\
                 </ContentObject></TimelineObject>";
     let post2 = MomentObject {
         id: BIG + 50,
@@ -206,12 +206,14 @@ fn seed_rich_moments(f: &MomentsFixture) {
         ..Default::default()
     };
 
-    // 3: Music share card with subtitle/source
+    // 3: Music share card with subtitle, album and source
     let xml3 = "<TimelineObject><username>wxid_other</username>\
                 <appInfo><appName>QQ Music</appName></appInfo>\
                 <musicInfo><singer>Jay Chou</singer></musicInfo>\
                 <ContentObject><contentStyle>4</contentStyle><title>Nocturne</title>\
-                <contentUrl>https://music.invalid/nocturne</contentUrl></ContentObject></TimelineObject>";
+                <contentUrl>https://music.invalid/nocturne</contentUrl>\
+                <musicShareItem><mvAlbumName>November Chopin</mvAlbumName></musicShareItem>\
+                </ContentObject></TimelineObject>";
     let post3 = MomentObject {
         id: 500,
         nickname: "Melody".into(),
@@ -222,10 +224,15 @@ fn seed_rich_moments(f: &MomentsFixture) {
 
     // 4: Own post with local deletion receipt (MUST be excluded)
     let own_deleted = text_post(BIG + 200, "wxid_self", "Me", "unique_deleted_own_post");
-    // 5: Ignored post in SnsIgnoredDataItem (MUST be excluded)
-    let ignored_post = text_post(BIG + 150, "wxid_haogang", "昊罡", "unique_ignored_post");
+    // 5: Notice-muted post in SnsIgnoredDataItem (stays visible and searchable like GET /moments)
+    let muted_post = text_post(
+        BIG + 150,
+        "wxid_haogang",
+        "昊罡",
+        "unique_notice_muted_post",
+    );
 
-    f.store_feed(vec![own_deleted, ignored_post, post1, post2, post3]);
+    f.store_feed(vec![own_deleted, muted_post, post1, post2, post3]);
     f.core
         .store
         .put_runtime(
@@ -247,10 +254,11 @@ fn seed_rich_moments(f: &MomentsFixture) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn moments_search_matches_all_fields_excludes_deleted_ignored_and_never_calls_wechat() {
+async fn moments_search_matches_all_fields_excludes_deleted_and_never_calls_wechat() {
     let f = MomentsFixture::new();
     seed_rich_moments(&f);
 
+    let p_muted = (BIG + 150).to_string();
     let p1 = (BIG + 100).to_string();
     let p2 = (BIG + 50).to_string();
     let p3 = "500".to_string();
@@ -263,27 +271,50 @@ async fn moments_search_matches_all_fields_excludes_deleted_ignored_and_never_ca
     assert_eq!(ids(&f.search(None, "林小雅 咖啡").await), [p1.as_str()]);
     assert_eq!(ids(&f.search(None, "wxid_commenter").await), [p1.as_str()]);
 
+    // Notice-muted post (SnsIgnoredDataItem) remains visible and searchable
+    assert_eq!(
+        ids(&f.search(None, "unique_notice_muted_post").await),
+        [p_muted.as_str()]
+    );
+
     // Author contact resolution: remark, alias, stored pinyin/initials, derived pinyin
     for q in ["张伟", "zw", "zhangwei", "hg_id", "hg", "haogang"] {
-        assert_eq!(ids(&f.search(None, q).await), [p1.as_str()], "author {q}");
+        assert_eq!(
+            ids(&f.search(None, q).await),
+            [p_muted.as_str(), p1.as_str()],
+            "author {q}"
+        );
     }
     for q in ["陈明", "cm", "chenming"] {
         assert_eq!(ids(&f.search(None, q).await), [p2.as_str()], "derived {q}");
     }
-    // Share card: article title/source/url (with &amp; and http->https upgrade) and music card
+    // Share card: article title/source/url (with &amp;, numeric refs, http->https upgrade,
+    // and stripped pass_ticket before __biz) and music card including album
     assert_eq!(ids(&f.search(None, "sqlite & wal").await), [p2.as_str()]);
     assert_eq!(ids(&f.search(None, "技术周刊").await), [p2.as_str()]);
+    assert_eq!(ids(&f.search(None, "发票").await), [p2.as_str()]);
+    for (url_q, expected) in [
+        ("https://mp.weixin.qq.com", vec![p2.as_str()]),
+        ("https", vec![p2.as_str(), p3.as_str()]),
+        ("https:", vec![p2.as_str(), p3.as_str()]),
+        ("s://mp.weixin.qq.com", vec![p2.as_str()]),
+        ("/s?__biz=abc", vec![p2.as_str()]),
+    ] {
+        assert_eq!(
+            ids(&f.search(None, url_q).await),
+            expected,
+            "article url {url_q}"
+        );
+    }
     assert_eq!(
-        ids(&f.search(None, "https://mp.weixin.qq.com").await),
-        [p2.as_str()]
+        ids(&f.search(None, "nocturne jay chopin qq").await),
+        [p3.as_str()]
     );
-    assert_eq!(ids(&f.search(None, "nocturne jay qq").await), [p3.as_str()]);
 
-    // Excludes deleted own posts, SnsIgnoredDataItem posts, deleted comments, XML tags,
-    // CDN URLs, and stripped private article query params.
+    // Excludes deleted own posts, deleted comments, XML tags, CDN URLs, and stripped
+    // private article query params.
     for excluded in [
         "unique_deleted_own_post",
-        "unique_ignored_post",
         "deleted_secret_comment",
         "TimelineObject",
         "ContentObject",
@@ -297,12 +328,35 @@ async fn moments_search_matches_all_fields_excludes_deleted_ignored_and_never_ca
         );
     }
 
-    // Coverage metadata: 4 visible rows in SnsTimeLine (own_deleted still in SnsTimeLine,
-    // ignored_post excluded by SnsIgnoredDataItem).
+    // Coverage metadata: all 5 SnsTimeLine rows counted.
     let res = f.search(None, "西湖").await;
     assert_eq!(res.scan_complete, Some(true));
-    assert_eq!(res.saved_count, Some(4));
+    assert_eq!(res.saved_count, Some(5));
     assert_eq!(res.partial, Some(true));
+
+    // Row with NULL `SnsTimeLine.user_name` still falls back to parsed `post.username`
+    // for contact remark/pinyin matching without raw pre-check false negatives.
+    let db = rusqlite::Connection::open(f.location.root().join("db_storage/sns/sns.db")).unwrap();
+    assert_eq!(
+        unsafe { rusqlite::ffi::sqlite3_key(db.handle(), f.password.as_ptr().cast(), 32) },
+        0
+    );
+    db.execute_batch(
+        "PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;\
+         UPDATE SnsTimeLine SET user_name=NULL WHERE tid=(SELECT tid FROM SnsTimeLine WHERE content LIKE '%湖滨银泰%');",
+    )
+    .unwrap();
+    drop(db);
+    assert_eq!(
+        ids(&f.search(None, "张伟 咖啡").await),
+        [p1.as_str()],
+        "NULL user_name row must still match contact remark"
+    );
+    assert_eq!(
+        ids(&f.search(None, "zw 咖啡").await),
+        [p1.as_str()],
+        "NULL user_name row must still match contact remark pinyin"
+    );
 
     // ZERO WeChat upstream calls across every search above!
     assert_eq!(f.upstream.calls.load(Ordering::SeqCst), 0);
@@ -396,18 +450,8 @@ async fn moments_search_reports_partial_false_only_for_complete_gapless_album_an
     assert_eq!(album_gap.saved_count, Some(1));
     assert_eq!(album_gap.partial, Some(true));
 
-    // Clear break_flag to 0 AND record album_end -> partial becomes false!
-    let db = rusqlite::Connection::open(f.location.root().join("db_storage/sns/sns.db")).unwrap();
-    assert_eq!(
-        unsafe { rusqlite::ffi::sqlite3_key(db.handle(), f.password.as_ptr().cast(), 32) },
-        0
-    );
-    db.execute_batch(
-        "PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;\
-         UPDATE SnsUserTimeLineBreakFlagV2 SET break_flag=0 WHERE user_name='wxid_alice';",
-    )
-    .unwrap();
-    drop(db);
+    // Recording album_end at the oldest row (10) turns partial=false even though
+    // apply_moments_page keeps break_flag=1 on that terminal row as the official client does.
     f.core.remember_moments("one", |m| {
         m.ends.insert(
             "wxid_alice".into(),

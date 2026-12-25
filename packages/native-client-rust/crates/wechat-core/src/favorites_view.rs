@@ -265,8 +265,9 @@ pub struct FavoriteList {
     #[ts(optional)]
     pub scan_complete: Option<bool>,
     /// Set on `search` responses: count of stored favorites whose details are still
-    /// pending from WeChat (`sync_status` 1 or 2) and cannot yet be matched by body
-    /// content. Omitted on unfiltered listings.
+    /// pending from WeChat (`sync_status` 1 has no body yet; `sync_status` 2 awaits
+    /// refreshed details while its previously stored body remains searchable). Omitted
+    /// on unfiltered listings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub pending_details_count: Option<u64>,
