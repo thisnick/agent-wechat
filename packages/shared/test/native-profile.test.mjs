@@ -84,3 +84,48 @@ test("personal profile SDK routes send no idempotency key and decode UTF-8 QR co
   assert.equal(calls[3].contentType, "image/png");
   assert.equal(calls[5].contentType, "image/jpeg");
 });
+
+test("personal text-status SDK routes send Idempotency-Key only on PUT", async () => {
+  const calls = [];
+  const client = new NativeWeChatClient({
+    ...options,
+    fetch: async (url, init) => {
+      const parsed = new URL(url);
+      calls.push({
+        method: init?.method ?? "GET",
+        path: parsed.pathname + parsed.search,
+        key: new Headers(init?.headers).get("Idempotency-Key"),
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      });
+      return Response.json({});
+    },
+  });
+
+  await client.textStatusIcons("a");
+  await client.ownTextStatus("a");
+  await client.setOwnTextStatus(
+    "a",
+    { iconId: "1011", text: "Coffee break", visibility: { kind: "visible_to", users: ["wxid_peer1"], labelIds: [] } },
+    "status-key-1",
+  );
+  await client.clearOwnTextStatus("a");
+
+  assert.deepEqual(
+    calls.map((c) => `${c.method} ${c.path}`),
+    [
+      "GET /v1/accounts/a/profile/status/icons",
+      "GET /v1/accounts/a/profile/status",
+      "PUT /v1/accounts/a/profile/status",
+      "DELETE /v1/accounts/a/profile/status",
+    ],
+  );
+  assert.deepEqual(
+    calls.map((c) => c.key),
+    [null, null, "status-key-1", null],
+  );
+  assert.deepEqual(calls[2].body, {
+    iconId: "1011",
+    text: "Coffee break",
+    visibility: { kind: "visible_to", users: ["wxid_peer1"], labelIds: [] },
+  });
+});

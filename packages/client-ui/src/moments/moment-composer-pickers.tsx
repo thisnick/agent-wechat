@@ -33,44 +33,48 @@ function contactLabel(contact: NativeContact): string {
   return contact.displayName?.trim() || contact.nickname?.trim() || contact.username || contact.id;
 }
 
-/** Visibility pill trigger (`everyone`, `only_me`, `visible_to`, `hidden_from`). */
+/** Visibility pill trigger (`everyone`, `only_me`, `visible_to`, `hidden_from`, or unset `null`). */
 export function MomentVisibilityTrigger({
   kind,
   users,
   labelIds,
   open,
   disabled,
+  placeholderLabel,
   onToggle,
 }: {
-  kind: MomentVisibilityKind;
+  kind: MomentVisibilityKind | null;
   users: readonly string[];
   labelIds: readonly number[];
   open: boolean;
   disabled?: boolean;
+  placeholderLabel?: string;
   onToggle: () => void;
 }) {
   const audienceCount = users.length + labelIds.length;
   const triggerLabel =
-    kind === "everyone"
-      ? t("moments.visibilityEveryone")
-      : kind === "only_me"
-        ? t("moments.visibilityOnlyMe")
-        : kind === "visible_to"
-          ? audienceCount > 0
-            ? t("moments.visibilityVisibleToCount", { count: audienceCount })
-            : t("moments.visibilityVisibleTo")
-          : audienceCount > 0
-            ? t("moments.visibilityHiddenFromCount", { count: audienceCount })
-            : t("moments.visibilityHiddenFrom");
+    kind === null
+      ? (placeholderLabel ?? t("moments.visibilityLabel"))
+      : kind === "everyone"
+        ? t("moments.visibilityEveryone")
+        : kind === "only_me"
+          ? t("moments.visibilityOnlyMe")
+          : kind === "visible_to"
+            ? audienceCount > 0
+              ? t("moments.visibilityVisibleToCount", { count: audienceCount })
+              : t("moments.visibilityVisibleTo")
+            : audienceCount > 0
+              ? t("moments.visibilityHiddenFromCount", { count: audienceCount })
+              : t("moments.visibilityHiddenFrom");
 
-  const TriggerIcon = kind === "everyone" ? Globe : kind === "only_me" ? Lock : kind === "visible_to" ? Users : EyeOff;
-  const needsAudience = (kind === "visible_to" || kind === "hidden_from") && audienceCount === 0;
+  const TriggerIcon = kind === "everyone" ? Globe : kind === "only_me" ? Lock : kind === "hidden_from" ? EyeOff : Users;
+  const needsAudience = kind === null || ((kind === "visible_to" || kind === "hidden_from") && audienceCount === 0);
 
   return (
     <div className="moments-picker-wrap">
       <button
         type="button"
-        className={`moments-option-pill${kind !== "everyone" ? " is-active" : ""}${needsAudience ? " is-warning" : ""}${open ? " is-open" : ""}`}
+        className={`moments-option-pill${kind !== null && kind !== "everyone" ? " is-active" : ""}${needsAudience ? " is-warning" : ""}${open ? " is-open" : ""}`}
         aria-expanded={open}
         aria-label={`${t("moments.visibilityLabel")}: ${triggerLabel}`}
         disabled={disabled}
@@ -100,7 +104,7 @@ export function MomentVisibilityPanel({
 }: {
   connection: Connection;
   accountId: string;
-  kind: MomentVisibilityKind;
+  kind: MomentVisibilityKind | null;
   users: readonly string[];
   labelIds: readonly number[];
   labels: readonly NativeContactLabel[];

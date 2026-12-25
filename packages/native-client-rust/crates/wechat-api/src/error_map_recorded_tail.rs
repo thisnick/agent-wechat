@@ -582,6 +582,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (codes::TEXT_SEND_ADMISSION_REVOKED, 500, "operation_failed"),
+    (codes::TEXT_STATUS_REJECTED, 502, "text_status_rejected"),
+    (codes::TEXT_STATUS_UNCERTAIN, 502, "text_status_uncertain"),
     (
         codes::THREAD_FOLDING_UNAVAILABLE,
         409,

@@ -209,6 +209,19 @@ const wechat_protocol::silk::MAX_STREAM_BYTES | usize | Largest encoded stream b
 const wechat_protocol::silk::SAMPLE_RATE | u32 | MISSING DOC
 const wechat_protocol::sticker_send::STICKER_SEND_CHUNK | usize | Default continuation size for short links and the original push API. Probes carry an empty buffer.
 const wechat_protocol::sticker_upload::STICKER_UPLOAD_CHUNK_BYTES | usize | Maximum plaintext bytes carried by one direct sticker upload request.
+const wechat_protocol::text_status::DEFAULT_BACKGROUND_ID | &str | Default status background identifier used when publishing a plain text status.
+const wechat_protocol::text_status::DELETE_SCENE_END_ACTIVE | u32 | Delete scene value (`1`) that ends the currently active status immediately.
+const wechat_protocol::text_status::MAX_TEXT_STATUS_AUDIENCE | usize | Maximum number of contacts or labels in an allow-list or block-list.
+const wechat_protocol::text_status::MAX_TEXT_STATUS_UNITS | usize | Maximum status text length in WeChat half-width units (ASCII = 1, non-ASCII = 2).
+const wechat_protocol::text_status::MOD_TEXT_STATUS_CGI | u16 | CGI number for `modtextstatus` (5293).
+const wechat_protocol::text_status::MOD_TEXT_STATUS_PATH | &str | Short-link path for `modtextstatus`.
+const wechat_protocol::text_status::TEXT_STATUS_DELETE_CGI | u16 | CGI number for `textstatusdeleteselfhistory` (5967).
+const wechat_protocol::text_status::TEXT_STATUS_DELETE_PATH | &str | Short-link path for `textstatusdeleteselfhistory`.
+const wechat_protocol::text_status::TEXT_STATUS_DURATION_SECS | u32 | Fixed duration of a WeChat 24-hour status in seconds.
+const wechat_protocol::text_status::TEXT_STATUS_HISTORIES_CGI | u16 | CGI number for `textstatusgetselfhistories` (4245).
+const wechat_protocol::text_status::TEXT_STATUS_HISTORIES_PATH | &str | Short-link path for `textstatusgetselfhistories`.
+const wechat_protocol::text_status::TEXT_STATUS_ICON_CONFIG_CGI | u16 | CGI number for `textstatusgeticonconfig` (4255).
+const wechat_protocol::text_status::TEXT_STATUS_ICON_CONFIG_PATH | &str | Short-link path for `textstatusgeticonconfig`.
 const wechat_protocol::typing::FUNC_ID | u32 | Four-byte big-endian function identifier prefix on typing envelopes.
 const wechat_protocol::typing::RECEIVE_COMMAND | u32 | Persistent long-link command ID for inbound typing push frames.
 const wechat_protocol::typing::SEND_COMMAND | u32 | Persistent long-link command ID for one-way outbound typing frames.
@@ -310,6 +323,7 @@ enum wechat_protocol::payments::TransferState | enum | A transfer's status in a 
 enum wechat_protocol::protobuf::Value | enum | MISSING DOC
 enum wechat_protocol::sticker_packs::StickerPackFeed | enum | Feed selected by the supported Linux pack-list producer.
 enum wechat_protocol::sticker_send::StickerChunkSize | #[non_exhaustive] enum | Per-request limit shared by sticker encoding and acknowledgement validation.
+enum wechat_protocol::text_status::TextStatusVisibility | enum | Who may see a 24-hour status.
 enum wechat_protocol::transport::DestinationPolicy | #[non_exhaustive] enum | Which network addresses a [`NativeHttpTransport`] may connect to.
 enum wechat_protocol::transport::HttpMethod | enum | HTTP request method supported by protocol and media exchanges.
 enum wechat_protocol::transport::ReadOutcome | enum | Result of a bounded [`AsyncByteStream::read`] call.
@@ -2216,6 +2230,34 @@ field wechat_protocol::sticker_send::StickerSendChunk::source | &'a [u8] | Compl
 field wechat_protocol::sticker_upload::StickerUploadAcknowledgement::next_offset | u32 | First byte not yet acknowledged by the service.
 field wechat_protocol::sticker_upload::StickerUploadAcknowledgement::raw | alloc::vec::Vec<u8> | Original response, including unassigned optional fields. Protect at rest.
 field wechat_protocol::sticker_upload::StickerUploadAcknowledgement::total_bytes | u32 | Source size echoed by the service.
+field wechat_protocol::text_status::PublishTextStatusInput::background_id | core::option::Option<alloc::string::String> | Optional background template identifier; defaults to [`DEFAULT_BACKGROUND_ID`].
+field wechat_protocol::text_status::PublishTextStatusInput::client_msg_id | core::option::Option<alloc::string::String> | Optional deterministic client message ID (defaults to `aw_<now_unix>`).
+field wechat_protocol::text_status::PublishTextStatusInput::existing_id | core::option::Option<alloc::string::String> | Optional existing status ID when replacing an active status.
+field wechat_protocol::text_status::PublishTextStatusInput::icon_id | alloc::string::String | Icon identifier string (required, non-empty).
+field wechat_protocol::text_status::PublishTextStatusInput::icon_label | alloc::string::String | Display label for the icon (for example `"Coffee"`).
+field wechat_protocol::text_status::PublishTextStatusInput::now_unix | u32 | Client timestamp in Unix seconds for create/expire times and client message ID.
+field wechat_protocol::text_status::PublishTextStatusInput::text | alloc::string::String | Optional status text (normalized and checked against [`MAX_TEXT_STATUS_UNITS`]).
+field wechat_protocol::text_status::PublishTextStatusInput::visibility | wechat_protocol::text_status::TextStatusVisibility | Required visibility controlling who may see the status.
+field wechat_protocol::text_status::TextStatusEntry::background_id | alloc::string::String | Background template identifier.
+field wechat_protocol::text_status::TextStatusEntry::create_time | u32 | Creation timestamp in Unix seconds.
+field wechat_protocol::text_status::TextStatusEntry::expire_time | u32 | Expiration timestamp in Unix seconds.
+field wechat_protocol::text_status::TextStatusEntry::icon_id | alloc::string::String | Icon identifier string.
+field wechat_protocol::text_status::TextStatusEntry::icon_label | alloc::string::String | Topic or icon display label.
+field wechat_protocol::text_status::TextStatusEntry::status_id | alloc::string::String | Server-assigned status ID.
+field wechat_protocol::text_status::TextStatusEntry::text | alloc::string::String | Status text (empty for an icon-only status).
+field wechat_protocol::text_status::TextStatusEntry::visibility | wechat_protocol::text_status::TextStatusVisibility | Stored audience visibility.
+field wechat_protocol::text_status::TextStatusIcon::group_id | alloc::string::String | Identifier of the category group this icon belongs to.
+field wechat_protocol::text_status::TextStatusIcon::group_name | alloc::string::String | Display name of the category group (for example `"Activities"`).
+field wechat_protocol::text_status::TextStatusIcon::id | alloc::string::String | Icon identifier string (for example `"1011"`).
+field wechat_protocol::text_status::TextStatusIcon::label | alloc::string::String | Display label for the icon (for example `"Coffee"`).
+field wechat_protocol::text_status::TextStatusIconCatalog::groups | alloc::vec::Vec<wechat_protocol::text_status::TextStatusIconGroup> | Non-empty icon groups in display order.
+field wechat_protocol::text_status::TextStatusIconGroup::icons | alloc::vec::Vec<wechat_protocol::text_status::TextStatusIcon> | Active icons in display order.
+field wechat_protocol::text_status::TextStatusIconGroup::id | alloc::string::String | Category group identifier.
+field wechat_protocol::text_status::TextStatusIconGroup::name | alloc::string::String | Display name of the category group.
+field wechat_protocol::text_status::TextStatusVisibility::HiddenFrom::label_ids | alloc::vec::Vec<u32> | Excluded contact label IDs.
+field wechat_protocol::text_status::TextStatusVisibility::HiddenFrom::users | alloc::vec::Vec<alloc::string::String> | Excluded contact WeChat IDs.
+field wechat_protocol::text_status::TextStatusVisibility::VisibleTo::label_ids | alloc::vec::Vec<u32> | Allowed contact label IDs.
+field wechat_protocol::text_status::TextStatusVisibility::VisibleTo::users | alloc::vec::Vec<alloc::string::String> | Allowed contact WeChat IDs.
 field wechat_protocol::transport::CertificateNameMismatch::host | alloc::string::String | The host name or address requested.
 field wechat_protocol::transport::CertificateNameMismatch::presented | alloc::vec::Vec<alloc::string::String> | The DNS names and IP addresses the certificate is valid for, as it lists them, wildcards included.
 field wechat_protocol::transport::HttpRequest::body | alloc::vec::Vec<u8> | Request body bytes (empty for `GET`).
@@ -2378,6 +2420,7 @@ fn wechat_protocol::AsyncAccountRequest::channels_media | async fn(&mut self, po
 fn wechat_protocol::AsyncAccountRequest::channels_page | async fn(&mut self, post: &wechat_protocol::client::channels::ChannelsPost) -> anyhow::Result<wechat_protocol::client::channels::ChannelsPage> | Request the authenticated page address for a Channels post. Submitted once.
 fn wechat_protocol::AsyncAccountRequest::channels_ticket | async fn(&mut self) -> anyhow::Result<wechat_protocol::client::channels::ChannelsTicket> | Request a new H5 ticket for Channels post lookups. Submitted once.
 fn wechat_protocol::AsyncAccountRequest::check_voice_trans | async fn(&mut self, input: &wechat_protocol::voice_trans::VoiceTransInput) -> anyhow::Result<wechat_protocol::voice_trans::CheckVoiceReply> | Ask whether the service has the text of a voice note or wants its audio.
+fn wechat_protocol::AsyncAccountRequest::clear_text_status | async fn(&mut self, status_id: &str) -> anyhow::Result<()> | End the currently active 24-hour status (`textstatusdeleteselfhistory`, CGI 5967).
 fn wechat_protocol::AsyncAccountRequest::contact_rpc_raw | async fn(&mut self, request: &wechat_protocol::client::contact_requests::ContactRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Return protected authenticated contact reply bytes before interpretation.
 fn wechat_protocol::AsyncAccountRequest::create_message_reminder | async fn(&mut self, input: &wechat_protocol::message_reminders::MessageReminderInput) -> anyhow::Result<alloc::string::String> | Create a reminder for one chat message and return its ID.
 fn wechat_protocol::AsyncAccountRequest::custom_stickers_raw | async fn(&mut self, request: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Return one custom-list or metadata reply for caller-owned receipt retention.
@@ -2397,6 +2440,8 @@ fn wechat_protocol::AsyncAccountRequest::favorites_rename_tags | async fn(&mut s
 fn wechat_protocol::AsyncAccountRequest::favorites_star | async fn(&mut self, id: u32, starred: bool) -> anyhow::Result<wechat_protocol::favorites::writes::FavoriteChangeReply> | Star one Favorites item, or take its star away. Sent once.
 fn wechat_protocol::AsyncAccountRequest::favorites_sync_page | async fn(&mut self, selector: wechat_protocol::favorites::FavoriteSyncSelector, key: &[u8], scene: wechat_protocol::favorites::FavoriteSyncScene) -> anyhow::Result<wechat_protocol::favorites::FavoriteSyncPage> | Read one page of a Favorites sync stream from `key`.
 fn wechat_protocol::AsyncAccountRequest::favorites_touch | async fn(&mut self, id: u32, update_time: u32) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteTouchReply> | Move a Favorites item's time to `update_time`, as adding it again does. Sent once.
+fn wechat_protocol::AsyncAccountRequest::fetch_text_status_histories | async fn(&mut self, limit: u32) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::text_status::TextStatusEntry>> | Fetch recent own TextStatus records (`textstatusgetselfhistories`, CGI 4245).
+fn wechat_protocol::AsyncAccountRequest::fetch_text_status_icons | async fn(&mut self, active_at: core::option::Option<u32>) -> anyhow::Result<wechat_protocol::text_status::TextStatusIconCatalog> | Fetch active TextStatus icons (`textstatusgeticonconfig`, CGI 4255).
 fn wechat_protocol::AsyncAccountRequest::get_voice_trans_result | async fn(&mut self, voice_id: &str) -> anyhow::Result<wechat_protocol::voice_trans::VoiceTransResult> | Read the text recognised so far for a voice note.
 fn wechat_protocol::AsyncAccountRequest::group_detail_raw | async fn(&mut self, group: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Read one group's detail as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::group_inventory | async fn(&mut self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::client::group_inventory::GroupMetadataPage> | Read one group inventory page.
@@ -2437,6 +2482,7 @@ fn wechat_protocol::AsyncAccountRequest::open_red_packet | async fn(&mut self, r
 fn wechat_protocol::AsyncAccountRequest::own_profile_oplog_raw | async fn(&mut self, ops: &[wechat_protocol::own_profile::OwnProfileOplog]) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one or more self-profile oplog mutations (`oplog`, CGI 681) as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::own_profile_raw | async fn(&mut self) -> anyhow::Result<alloc::vec::Vec<u8>> | Fetch the logged-in account's own profile (`getprofile`, CGI 302) as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::own_qr_code_raw | async fn(&mut self, style: wechat_protocol::own_profile::OwnQrCodeStyle, reset: bool, current_url: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Fetch or reset the logged-in account's personal QR code (`getqrcode`, CGI 168) as raw reply bytes.
+fn wechat_protocol::AsyncAccountRequest::publish_text_status | async fn(&mut self, input: &wechat_protocol::text_status::PublishTextStatusInput) -> anyhow::Result<wechat_protocol::text_status::TextStatusEntry> | Publish or update the account's own 24-hour status (`modtextstatus`, CGI 5293).
 fn wechat_protocol::AsyncAccountRequest::query_red_packet_detail | async fn(&mut self, request: &wechat_protocol::red_packets::RedPacketDetailRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketDetailReply> | Query a red packet's receipt totals and claim records (`qrydetailwxhb`).
 fn wechat_protocol::AsyncAccountRequest::query_transfer | async fn(&mut self, transfer: &wechat_protocol::payments::TransferRef) -> anyhow::Result<wechat_protocol::payments::TransferQuery> | Ask for a received transfer's status. It moves no money.
 fn wechat_protocol::AsyncAccountRequest::recall_message | async fn(&mut self, request: &wechat_protocol::client::revoke::MessageRecall) -> anyhow::Result<wechat_protocol::client::revoke::MessageRecallReply> | Recall one sent message.
@@ -2528,6 +2574,7 @@ fn wechat_protocol::NativeClient::channels_media | async fn(&self, post: &wechat
 fn wechat_protocol::NativeClient::channels_page | async fn(&self, post: &wechat_protocol::client::channels::ChannelsPost) -> anyhow::Result<wechat_protocol::client::channels::ChannelsPage> | Request the authenticated page address for a Channels post. Submitted once.
 fn wechat_protocol::NativeClient::channels_ticket | async fn(&self) -> anyhow::Result<wechat_protocol::client::channels::ChannelsTicket> | Request a new H5 ticket for Channels post lookups. Submitted once, without renewal or retry.
 fn wechat_protocol::NativeClient::check_voice_trans | async fn(&self, input: &wechat_protocol::voice_trans::VoiceTransInput) -> anyhow::Result<wechat_protocol::voice_trans::CheckVoiceReply> | Ask whether the service has the text of a voice note or wants its audio (`checkvoicetrans`).
+fn wechat_protocol::NativeClient::clear_text_status | async fn(&self, status_id: &str) -> anyhow::Result<()> | End the currently active 24-hour status (`textstatusdeleteselfhistory`, CGI 5967, `scene = 1`).
 fn wechat_protocol::NativeClient::complete_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::AccountState> | Asynchronously exchange an approved challenge for secret account credentials once using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::contact_rpc_raw | async fn(&self, request: &wechat_protocol::client::contact_requests::ContactRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Return authenticated contact reply bytes for protected caller-owned receipt storage.
 fn wechat_protocol::NativeClient::create_message_reminder | async fn(&self, input: &wechat_protocol::message_reminders::MessageReminderInput) -> anyhow::Result<alloc::string::String> | Create a reminder for one chat message (`setmsgremind`) and return its ID. Each call creates another reminder.
@@ -2549,6 +2596,8 @@ fn wechat_protocol::NativeClient::favorites_rename_tags | async fn(&self, rename
 fn wechat_protocol::NativeClient::favorites_star | async fn(&self, id: u32, starred: bool) -> anyhow::Result<wechat_protocol::favorites::writes::FavoriteChangeReply> | Star one item, or take its star away. The reply has one zero result when WeChat made the change; a refused request is a [`crate::ServiceRejected`] with [`crate::Service::Favorites`]. The item's XML then has `<startype>` 1, or 0 without a star, and the item stream announces the change.
 fn wechat_protocol::NativeClient::favorites_sync_page | async fn(&self, selector: wechat_protocol::favorites::FavoriteSyncSelector, key: &[u8], scene: wechat_protocol::favorites::FavoriteSyncScene) -> anyhow::Result<wechat_protocol::favorites::FavoriteSyncPage> | Read one page of the `selector` stream, starting from `key` (empty on the first sync). Store the page's changes and, when [`fav::FavoriteSyncPage::stores_key`] is true, its next key together, and read on while [`fav::FavoriteSyncPage::continues`] is true. Skipped commands come back with their raw bytes; the page still applies.
 fn wechat_protocol::NativeClient::favorites_touch | async fn(&self, id: u32, update_time: u32) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteTouchReply> | Move one Favorites item's time to `update_time` (Unix seconds), as the official client does when a message already in Favorites is added again. A non-zero result comes back in [`fav::FavoriteTouchReply::ret`].
+fn wechat_protocol::NativeClient::fetch_text_status_histories | async fn(&self, limit: u32) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::text_status::TextStatusEntry>> | Fetch recent own TextStatus records (`textstatusgetselfhistories`, CGI 4245).
+fn wechat_protocol::NativeClient::fetch_text_status_icons | async fn(&self, active_at: core::option::Option<u32>) -> anyhow::Result<wechat_protocol::text_status::TextStatusIconCatalog> | Fetch active TextStatus icons (`textstatusgeticonconfig`, CGI 4255).
 fn wechat_protocol::NativeClient::from_account_with_transport | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Bind an accepted account to a client backed by a pluggable [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::from_account_with_transport_and_persistence | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport, persistence: alloc::sync::Arc<dyn wechat_protocol::client::account::AccountPersistence>) -> anyhow::Result<Self> | Bind an accepted account with both a pluggable [`crate::transport::ProtocolTransport`] and a data-only persistence callback. Construction performs no network operation or initial write.
 fn wechat_protocol::NativeClient::get_voice_trans_result | async fn(&self, voice_id: &str) -> anyhow::Result<wechat_protocol::voice_trans::VoiceTransResult> | Read the text recognised so far for `voice_id` (`getvoicetransres`).
@@ -2598,6 +2647,7 @@ fn wechat_protocol::NativeClient::own_qr_code_raw | async fn(&self, style: wecha
 fn wechat_protocol::NativeClient::poll_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::LoginStatus> | Asynchronously poll an issued login challenge using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::poll_login_guarded_async | #[cfg(not(target_arch = \"wasm32\"))] async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt, deadline: std::time::Instant, cancelled: impl core::ops::function::Fn() -> bool + core::marker::Send + core::marker::Sync + 'static) -> anyhow::Result<wechat_protocol::client::LoginStatus> | As [`Self::poll_login_async`], with a bound on any LAN risk-challenge listener: it closes at `deadline` (or the attempt's 15-minute limit, whichever is first) or as soon as `cancelled` returns true. The guard is polled while the listener runs; it must not block.
 fn wechat_protocol::NativeClient::prepare_logout | fn(&self) -> anyhow::Result<wechat_protocol::client::account::PendingLogout> | Reserve one terminal operation before the embedding application commits its own local inhibition. No network work is started by reservation.
+fn wechat_protocol::NativeClient::publish_text_status | async fn(&self, input: &wechat_protocol::text_status::PublishTextStatusInput) -> anyhow::Result<wechat_protocol::text_status::TextStatusEntry> | Publish or update the account's own 24-hour status (`modtextstatus`, CGI 5293).
 fn wechat_protocol::NativeClient::query_red_packet_detail | async fn(&self, request: &wechat_protocol::red_packets::RedPacketDetailRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketDetailReply> | Query a red packet's receipt totals and claim records (`qrydetailwxhb`, CGI 1585). It moves no money and may be repeated.
 fn wechat_protocol::NativeClient::query_transfer | async fn(&self, transfer: &wechat_protocol::payments::TransferRef) -> anyhow::Result<wechat_protocol::payments::TransferQuery> | Ask the service for a received transfer's status (command 84). It moves no money and may be repeated.
 fn wechat_protocol::NativeClient::quiesce_and_export | async fn(&self) -> anyhow::Result<wechat_protocol::client::AccountState> | Stop and drain the client, then move its credentials out exactly once. All cloned handles remain stopped and cannot export the transferred state.
@@ -3471,6 +3521,16 @@ fn wechat_protocol::sticker_send::sticker_send_request | fn(state: &wechat_proto
 fn wechat_protocol::sticker_send::sticker_wire_type | fn(bytes: &[u8]) -> i32 | Official CGI 175 (`sendemoji`) and `<emoji type="...">` format code derived from verified sticker bytes: PNG is `1`, JPEG is `5`, and GIF, WXGF or any other fallback is `2`.
 fn wechat_protocol::sticker_upload::decode_sticker_upload | fn(raw: &[u8], offset: u32, total: u32, expected_md5: &str) -> anyhow::Result<wechat_protocol::sticker_upload::StickerUploadAcknowledgement> | Validate chunk progress or identity-bound completion of an existing upload. Rejected, stale, nonadvancing and mismatched replies never grant a resend.
 fn wechat_protocol::sticker_upload::sticker_upload_request | fn(source: &[u8], offset: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode one direct upload chunk from an owned source. Unlike chat sticker sends this request carries raw bytes immediately, without a BaseRequest or a nested builtin buffer. Offsets are bounded signed-32-bit wire scalars.
+fn wechat_protocol::text_status::decode_clear_text_status_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode `TextStatusDeleteSelfHistoryResponse` (CGI 5967).
+fn wechat_protocol::text_status::decode_mod_text_status_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::text_status::TextStatusEntry> | Decode `ModTextStatusResponse` (CGI 5293).
+fn wechat_protocol::text_status::decode_text_status_histories_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::text_status::TextStatusEntry>> | Decode `TextStatusGetSelfHistoriesResponse` (CGI 4245).
+fn wechat_protocol::text_status::decode_text_status_icon_config_response | fn(raw: &[u8], active_at: core::option::Option<u32>) -> anyhow::Result<wechat_protocol::text_status::TextStatusIconCatalog> | Decode `TextStatusGetIconConfigResponse` (CGI 4255). When `active_at` is `Some(now_unix)`, filters out expired or future icon windows and ungrouped entries to match the active Android icon picker.
+fn wechat_protocol::text_status::encode_clear_text_status_request | fn(account: &wechat_protocol::client::AccountState, status_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `TextStatusDeleteSelfHistoryRequest` (CGI 5967, `scene = 1`) to end the currently active status.
+fn wechat_protocol::text_status::encode_mod_text_status_request | fn(account: &wechat_protocol::client::AccountState, input: &wechat_protocol::text_status::PublishTextStatusInput) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `ModTextStatusRequest` (CGI 5293) to publish or update the account's own 24-hour status.
+fn wechat_protocol::text_status::encode_text_status_histories_request | fn(account: &wechat_protocol::client::AccountState, limit: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `TextStatusGetSelfHistoriesRequest` (CGI 4245).
+fn wechat_protocol::text_status::encode_text_status_icon_config_request | fn(account: &wechat_protocol::client::AccountState) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `TextStatusGetIconConfigRequest` (CGI 4255).
+fn wechat_protocol::text_status::normalize_text_status_text | fn(raw: &str) -> anyhow::Result<alloc::string::String> | Normalize and validate status text according to Android's status composer: reject control characters other than tab and newline, collapse repeated blank lines to a single blank line, trim leading and trailing newlines, and enforce [`MAX_TEXT_STATUS_UNITS`]. Blank text normalizes to an empty string.
+fn wechat_protocol::text_status::text_status_units | fn(text: &str) -> usize | Count half-width units matching WeChat's `MODE_CHINESE_AS_2` text limit: ASCII characters count as 1 unit and non-ASCII Unicode scalars count as 2.
 fn wechat_protocol::transport::AsyncByteStream::close | required fn<'a>(&'a mut self) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Best-effort prompt teardown of the underlying stream.
 fn wechat_protocol::transport::AsyncByteStream::read | required fn<'a>(&'a mut self, buf: &'a mut [u8], timeout: core::time::Duration) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<wechat_protocol::transport::ReadOutcome>> | Read at least one byte (up to `buf.len()`) before `timeout` elapses.
 fn wechat_protocol::transport::AsyncByteStream::write_all | required fn<'a>(&'a mut self, buf: &'a [u8], timeout: core::time::Duration) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Write every byte in `buf` before `timeout` elapses.
@@ -3936,6 +3996,12 @@ impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackPage | im
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackSummary | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_upload::StickerUploadAcknowledgement | impl | -
+impl core::clone::Clone for wechat_protocol::text_status::PublishTextStatusInput | impl | -
+impl core::clone::Clone for wechat_protocol::text_status::TextStatusEntry | impl | -
+impl core::clone::Clone for wechat_protocol::text_status::TextStatusIcon | impl | -
+impl core::clone::Clone for wechat_protocol::text_status::TextStatusIconCatalog | impl | -
+impl core::clone::Clone for wechat_protocol::text_status::TextStatusIconGroup | impl | -
+impl core::clone::Clone for wechat_protocol::text_status::TextStatusVisibility | impl | -
 impl core::clone::Clone for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::clone::Clone for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::clone::Clone for wechat_protocol::transport::HttpMethod | impl | -
@@ -4251,6 +4317,12 @@ impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketRealNameInfo | imp
 impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketRef | impl | -
 impl core::cmp::Eq for wechat_protocol::sticker_send::StickerChunkSize | impl | -
+impl core::cmp::Eq for wechat_protocol::text_status::PublishTextStatusInput | impl | -
+impl core::cmp::Eq for wechat_protocol::text_status::TextStatusEntry | impl | -
+impl core::cmp::Eq for wechat_protocol::text_status::TextStatusIcon | impl | -
+impl core::cmp::Eq for wechat_protocol::text_status::TextStatusIconCatalog | impl | -
+impl core::cmp::Eq for wechat_protocol::text_status::TextStatusIconGroup | impl | -
+impl core::cmp::Eq for wechat_protocol::text_status::TextStatusVisibility | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::HttpMethod | impl | -
@@ -4554,6 +4626,12 @@ impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketRealNameInf
 impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketRef | impl | -
 impl core::cmp::PartialEq for wechat_protocol::sticker_send::StickerChunkSize | impl | -
+impl core::cmp::PartialEq for wechat_protocol::text_status::PublishTextStatusInput | impl | -
+impl core::cmp::PartialEq for wechat_protocol::text_status::TextStatusEntry | impl | -
+impl core::cmp::PartialEq for wechat_protocol::text_status::TextStatusIcon | impl | -
+impl core::cmp::PartialEq for wechat_protocol::text_status::TextStatusIconCatalog | impl | -
+impl core::cmp::PartialEq for wechat_protocol::text_status::TextStatusIconGroup | impl | -
+impl core::cmp::PartialEq for wechat_protocol::text_status::TextStatusVisibility | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::HttpMethod | impl | -
@@ -4663,6 +4741,7 @@ impl core::default::Default for wechat_protocol::red_packets::RedPacketOpenReply
 impl core::default::Default for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
 impl core::default::Default for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::default::Default for wechat_protocol::sticker_send::StickerChunkSize | impl | -
+impl core::default::Default for wechat_protocol::text_status::TextStatusIconCatalog | impl | -
 impl core::default::Default for wechat_protocol::transport::SystemClock | impl | -
 impl core::default::Default for wechat_protocol::transport::TokioStreamTransport | impl | -
 impl core::default::Default for wechat_protocol::voice_trans::VoiceTransText | impl | -
@@ -4986,6 +5065,12 @@ impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketRef | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_packs::StickerPackFeed | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_upload::StickerUploadAcknowledgement | impl | -
+impl core::fmt::Debug for wechat_protocol::text_status::PublishTextStatusInput | impl | -
+impl core::fmt::Debug for wechat_protocol::text_status::TextStatusEntry | impl | -
+impl core::fmt::Debug for wechat_protocol::text_status::TextStatusIcon | impl | -
+impl core::fmt::Debug for wechat_protocol::text_status::TextStatusIconCatalog | impl | -
+impl core::fmt::Debug for wechat_protocol::text_status::TextStatusIconGroup | impl | -
+impl core::fmt::Debug for wechat_protocol::text_status::TextStatusVisibility | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::HttpMethod | impl | -
@@ -5440,6 +5525,12 @@ impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPack
 impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketRef | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::sticker_send::StickerChunkSize | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::text_status::PublishTextStatusInput | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::text_status::TextStatusEntry | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::text_status::TextStatusIcon | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::text_status::TextStatusIconCatalog | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::text_status::TextStatusIconGroup | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::text_status::TextStatusVisibility | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::HttpMethod | impl | -
@@ -5669,6 +5760,12 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::Sticke
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackPage | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackSummary | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::text_status::PublishTextStatusInput | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::text_status::TextStatusEntry | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::text_status::TextStatusIcon | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::text_status::TextStatusIconCatalog | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::text_status::TextStatusIconGroup | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::text_status::TextStatusVisibility | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::typing::TypingStatus | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::typing::TypingStatusPush | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::typing::TypingTicketItem | impl<'de> | -
@@ -5875,6 +5972,12 @@ impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackD
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackPage | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackSummary | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::text_status::PublishTextStatusInput | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::text_status::TextStatusEntry | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::text_status::TextStatusIcon | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::text_status::TextStatusIconCatalog | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::text_status::TextStatusIconGroup | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::text_status::TextStatusVisibility | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::typing::TypingStatus | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::typing::TypingStatusPush | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::typing::TypingTicketItem | impl | -
@@ -5960,6 +6063,7 @@ mod wechat_protocol::silk | - | Bounded independent SILK SDK wrapper. Public sou
 mod wechat_protocol::sticker_packs | - | Official pack metadata reads and membership requests. Media acquisition and profile installation are separate operations; these records contain private URLs.
 mod wechat_protocol::sticker_send | - | Single-intent sticker sends with a probe and bounded byte continuations.
 mod wechat_protocol::sticker_upload | - | Direct custom-sticker upload chunks. This operation does not send a chat message.
+mod wechat_protocol::text_status | - | Codecs for own 24-hour TextStatus (`modtextstatus`, icon catalog, self history readback, and ending an active status).
 mod wechat_protocol::transport | - | Pluggable async stream, HTTP, and clock abstractions for native and WebAssembly (`wasm32-unknown-unknown`) hosts.
 mod wechat_protocol::typing | - | Wire codecs for WeChat's native typing and voice-recording indicators.
 mod wechat_protocol::voice_trans | - | Voice-to-text transcription wire codecs (`checkvoicetrans` CGI 546, `uploadvoicefortrans` CGI 547, and `getvoicetransres` CGI 548).
@@ -6323,6 +6427,11 @@ struct wechat_protocol::sticker_packs::StickerPackSummary | struct { public fiel
 struct wechat_protocol::sticker_send::StickerSendAcknowledgement | struct { public fields } | Validated progress. A server ID alone does not establish final acceptance.
 struct wechat_protocol::sticker_send::StickerSendChunk | struct<'a> { public fields } | Journaled request identity and bytes, shared by the probe and all continuations.
 struct wechat_protocol::sticker_upload::StickerUploadAcknowledgement | struct { public fields } | A validated acknowledgement for one direct upload chunk.
+struct wechat_protocol::text_status::PublishTextStatusInput | struct { public fields } | Parameters for publishing an own 24-hour TextStatus via `modtextstatus` (CGI 5293).
+struct wechat_protocol::text_status::TextStatusEntry | struct { public fields } | One decoded own-status entry from `modtextstatus` (CGI 5293) or `textstatusgetselfhistories` (CGI 4245).
+struct wechat_protocol::text_status::TextStatusIcon | struct { public fields } | One status icon entry from `textstatusgeticonconfig` (CGI 4255).
+struct wechat_protocol::text_status::TextStatusIconCatalog | struct { public fields } | Catalog of active status icons grouped by category.
+struct wechat_protocol::text_status::TextStatusIconGroup | struct { public fields } | One category of status icons from `textstatusgeticonconfig` (CGI 4255).
 struct wechat_protocol::transport::CertificateNameMismatch | #[non_exhaustive] struct { public fields } | The server's certificate chain is trusted, but the certificate is not valid for the host requested, so the connection closed before anything was sent.
 struct wechat_protocol::transport::HttpOverStream | struct<S> { private fields } | Strict plaintext HTTP/1.1 client layered on top of a [`StreamTransport`].
 struct wechat_protocol::transport::HttpRequest | struct { public fields } | Bounded HTTP request prepared by `wechat-protocol` after host, route, and payload validation.
@@ -6444,6 +6553,7 @@ variant wechat_protocol::Service::QrLogin | - | QR challenge creation.
 variant wechat_protocol::Service::Room | - | Group member roster.
 variant wechat_protocol::Service::SavedDeviceLogin | - | Confirmation push for a saved device.
 variant wechat_protocol::Service::Sync | - | Message sync.
+variant wechat_protocol::Service::TextStatus | - | Own 24-hour text status service (`modtextstatus`, icon catalog, self history, clear).
 variant wechat_protocol::Service::Translation | - | Message translation and language detection (`gettranstext`, `textlangdetect`).
 variant wechat_protocol::Service::TypingTicketSync | - | Per-contact typing ticket sync (`bypinfosynctypingcontactticket`).
 variant wechat_protocol::Service::UploadAvatar | - | Logged-in account's avatar upload (`uploadhdheadimg`).
@@ -6750,6 +6860,10 @@ variant wechat_protocol::sticker_packs::StickerPackFeed::Added | - | Complete ac
 variant wechat_protocol::sticker_packs::StickerPackFeed::Catalog | - | Available public feed; reaching its end does not imply a global inventory.
 variant wechat_protocol::sticker_send::StickerChunkSize::LongLink | - | 128 KiB on a persistent connection, split across MMTLS records as needed.
 variant wechat_protocol::sticker_send::StickerChunkSize::Standard | - | 8 KiB, used by short links and the default push method.
+variant wechat_protocol::text_status::TextStatusVisibility::Everyone | - | Visible to all contacts (subject to per-contact privacy settings).
+variant wechat_protocol::text_status::TextStatusVisibility::HiddenFrom | { public fields } | Visible to all contacts except these contacts and contact labels.
+variant wechat_protocol::text_status::TextStatusVisibility::OnlyMe | - | Visible only to this account.
+variant wechat_protocol::text_status::TextStatusVisibility::VisibleTo | { public fields } | Visible only to these contacts and contact labels.
 variant wechat_protocol::transport::DestinationPolicy::PublicOnly | - | Require every address a host resolves to, and any IP address written in the URL, to be a public unicast address, and connect only to those checked addresses. A refused destination fails with [`TransportError::DestinationNotAllowed`] before any connection is made. Use this for media URLs carried in messages: avatars, stickers, link thumbnails, Enterprise WeChat media and Channels videos.
 variant wechat_protocol::transport::DestinationPolicy::System | - | Connect to whatever the system resolver returns. Use this for WeChat service endpoints that `wechat-protocol` validates itself: MMTLS short links on allowlisted hosts and CDN addresses from a server-signed configuration.
 variant wechat_protocol::transport::HttpMethod::Get | - | HTTP `GET`.

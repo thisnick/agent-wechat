@@ -135,9 +135,15 @@ mod native_compat_tests;
 mod own_profile;
 mod own_profile_types;
 mod pagination;
+mod text_status_types;
 pub use own_profile::{
     OwnCoverImage, OwnProfileCover, OwnProfileGender, OwnProfilePatchInput, OwnProfileRegion,
     OwnProfileView, OwnQrCodeStyle, OwnQrImage,
+};
+pub use text_status_types::{
+    OwnTextStatus, OwnTextStatusClearResult, OwnTextStatusView, SetOwnTextStatusInput,
+    TextStatusIcon, TextStatusIconCatalog, TextStatusIconGroup, TextStatusVisibility,
+    CUSTOM_TEXT_STATUS_ICON_ID, MAX_CUSTOM_ICON_LABEL_UNITS,
 };
 /// Prepared Moments cover thumbnail and full-resolution image pair.
 pub use wechat_media::PreparedMomentsCover;

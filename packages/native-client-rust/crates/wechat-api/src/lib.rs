@@ -43,6 +43,7 @@ mod send_route;
 mod stickers;
 #[cfg(test)]
 mod test_accounts;
+mod text_status;
 pub(crate) mod tokens;
 mod transfers;
 mod typing;
@@ -63,15 +64,11 @@ use routing::ApiRoute;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+#[cfg(test)]
+use std::fs;
 #[cfg(all(unix, test))]
 use std::os::unix::fs::PermissionsExt;
-use std::{
-    fs::{self},
-    io::{Read, Write},
-    path::Path as FsPath,
-    sync::Arc,
-    time::Duration,
-};
+use std::{io::Read, sync::Arc, time::Duration};
 use subtle::ConstantTimeEq;
 use wechat_core::{Core, LoginRequest};
 use wechat_store::{AccessToken, Store};
@@ -975,6 +972,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(moments::routes())
         .merge(contact_remark_image::routes())
         .merge(own_profile::routes())
+        .merge(text_status::routes())
         .merge(article::routes())
         .merge(mini_programs::routes())
         .merge(official_accounts::routes())
@@ -988,62 +986,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .fallback_service(routes)
         .layer(middleware::from_fn_with_state(app, authorize))
 }
-pub fn read_token(path: &FsPath) -> Result<String> {
-    let file = wechat_platform::OpenOptions::new()
-        .read(true)
-        .custom_flags(wechat_platform::NOFOLLOW)
-        .open(path)
-        .context("cannot open API token file")?;
-    let meta = file.metadata().context("cannot read API token metadata")?;
-    if !meta.is_file() || !wechat_platform::private_file(&file)? || meta.len() > 1024 {
-        bail!("API token must be an owner-only regular file of at most 1024 bytes");
-    }
-    let mut token = String::new();
-    file.take(1025)
-        .read_to_string(&mut token)
-        .context("cannot read API token file")?;
-    if token.len() > 1024 {
-        bail!("API token file is too large");
-    }
-    let token = token.trim();
-    if token.len() < 32 || !token.bytes().all(|b| b.is_ascii_graphic()) {
-        bail!("invalid API token file");
-    }
-    Ok(token.into())
-}
-/// A new random owner token: 32 bytes from the OS, as 64 hex characters.
-pub fn generate_token() -> String {
-    use rand::RngCore;
-    let mut bytes = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-pub fn provision_token(path: &FsPath, allow_create: bool) -> Result<String> {
-    if fs::symlink_metadata(path).is_ok() {
-        return read_token(path);
-    }
-    if !allow_create {
-        bail!("explicit API token file is missing");
-    }
-    let parent = path.parent().context("token file needs a parent")?;
-    wechat_store::private_dir(parent)?;
-    let token = generate_token();
-    match wechat_platform::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-    {
-        Ok(mut file) => {
-            writeln!(file, "{token}")?;
-            file.sync_all()?;
-            wechat_platform::sync_dir(parent)?;
-            Ok(token)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => read_token(path),
-        Err(e) => Err(e).context("cannot provision API token"),
-    }
-}
+pub use tokens::{generate_token, provision_token, read_token};
 
 #[cfg(test)]
 mod tests {

@@ -1,5 +1,6 @@
+import type { NativeContactLabel } from "@agent-wechat/shared";
 import { AlertCircle, Plus, QrCode, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
 import { useMomentComposer } from "../moments/moment-composer-context.tsx";
@@ -9,9 +10,12 @@ import type { Account, SessionState } from "../session.ts";
 import { ImageCropDialog } from "./image-crop-dialog.tsx";
 import { MeMomentsPanel } from "./me-moments-panel.tsx";
 import { MeProfileRows } from "./me-profile-rows.tsx";
+import { MeStatusCard } from "./me-status-card.tsx";
 import { OwnProfileHero } from "./own-profile-hero.tsx";
 import { OwnQrDialog } from "./own-qr-dialog.tsx";
+import { OwnStatusDialog } from "./own-status-dialog.tsx";
 import { useOwnProfile } from "./use-own-profile.ts";
+import { useOwnStatus } from "./use-own-status.ts";
 import "./me-workspace.css";
 
 type MeTab = "profile" | "moments";
@@ -30,16 +34,36 @@ export function MeWorkspace({
 }) {
   const accountId = state.account;
   const ownProfile = useOwnProfile(connection, accountId, account?.ownUsername);
+  const ownStatus = useOwnStatus(connection, accountId);
   const composer = useMomentComposer();
   const [activeTab, setActiveTab] = useState<MeTab>("profile");
   const [qrOpen, setQrOpen] = useState(false);
+  const [statusDialogOpen, setStatusDialogOpen] = useState(false);
+  const [contactLabels, setContactLabels] = useState<NativeContactLabel[]>([]);
   const [rowCropMode, setRowCropMode] = useState<"avatar" | "cover" | null>(null);
+
+  useEffect(() => {
+    setStatusDialogOpen(false);
+    if (!accountId) {
+      setContactLabels([]);
+      return;
+    }
+    const controller = new AbortController();
+    void connection.session.client
+      .contactLabels(accountId, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setContactLabels(res.items);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [accountId, connection.session.client]);
 
   if (!accountId) return null;
 
   const ownUsername = ownProfile.profile?.username || account?.ownUsername || "";
   const displayName = ownProfile.profile?.nickname || account?.alias || accountId;
   const currentAvatarUrl = ownUsername ? connection.avatars.get(accountId, ownUsername) : "";
+  const isRefreshing = ownProfile.refreshing || ownStatus.refreshing;
 
   return (
     <main className="workspace me-workspace moments-workspace">
@@ -56,10 +80,13 @@ export function MeWorkspace({
           )}
           <button
             type="button"
-            className={`me-icon-btn${ownProfile.refreshing ? " is-spinning" : ""}`}
+            className={`me-icon-btn${isRefreshing ? " is-spinning" : ""}`}
             aria-label={t("me.refresh")}
-            disabled={ownProfile.refreshing}
-            onClick={() => void ownProfile.refresh()}
+            disabled={isRefreshing}
+            onClick={() => {
+              void ownProfile.refresh();
+              void ownStatus.refresh();
+            }}
           >
             <RefreshCw size={16} strokeWidth={1.8} />
           </button>
@@ -117,21 +144,24 @@ export function MeWorkspace({
           )}
 
           {activeTab === "profile" ? (
-            ownProfile.loading && !ownProfile.profile ? (
-              <div className="me-skeleton" role="status" aria-label={t("me.loadingProfile")} />
-            ) : ownProfile.profile ? (
-              <MeProfileRows
-                connection={connection}
-                accountId={accountId}
-                profile={ownProfile.profile}
-                coverUrl={ownProfile.coverUrl}
-                saving={ownProfile.saving}
-                onSave={ownProfile.updateProfile}
-                onOpenAvatar={() => setRowCropMode("avatar")}
-                onOpenCover={() => setRowCropMode("cover")}
-                onOpenQr={() => setQrOpen(true)}
-              />
-            ) : null
+            <>
+              <MeStatusCard ownStatus={ownStatus} contacts={state.contacts} labels={contactLabels} onOpenEditor={() => setStatusDialogOpen(true)} />
+              {ownProfile.loading && !ownProfile.profile ? (
+                <div className="me-skeleton" role="status" aria-label={t("me.loadingProfile")} />
+              ) : ownProfile.profile ? (
+                <MeProfileRows
+                  connection={connection}
+                  accountId={accountId}
+                  profile={ownProfile.profile}
+                  coverUrl={ownProfile.coverUrl}
+                  saving={ownProfile.saving}
+                  onSave={ownProfile.updateProfile}
+                  onOpenAvatar={() => setRowCropMode("avatar")}
+                  onOpenCover={() => setRowCropMode("cover")}
+                  onOpenQr={() => setQrOpen(true)}
+                />
+              ) : null}
+            </>
           ) : ownUsername ? (
             <MeMomentsPanel
               connection={connection}
@@ -147,6 +177,22 @@ export function MeWorkspace({
       </div>
 
       {qrOpen && <OwnQrDialog connection={connection} accountId={accountId} displayName={displayName} onClose={() => setQrOpen(false)} />}
+
+      {statusDialogOpen && (
+        <OwnStatusDialog
+          key={accountId}
+          connection={connection}
+          accountId={accountId}
+          ownUsername={ownUsername}
+          currentStatus={ownStatus.status}
+          contacts={state.contacts}
+          labels={contactLabels}
+          onSave={ownStatus.setStatus}
+          onClear={ownStatus.clearStatus}
+          onRefresh={ownStatus.refresh}
+          onClose={() => setStatusDialogOpen(false)}
+        />
+      )}
 
       {rowCropMode && (
         <ImageCropDialog
