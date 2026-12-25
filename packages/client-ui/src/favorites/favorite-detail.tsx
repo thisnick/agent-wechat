@@ -154,16 +154,23 @@ export function FavoriteDetail({
             <button
               type="button"
               className={`fav-action-btn fav-star-btn${!starBusy && detail.starred === true ? " is-starred" : ""}`}
+              aria-label={starBusy ? t("favorites.savingStar") : detail.starred === true ? t("favorites.starred") : t("favorites.star")}
               aria-pressed={detail.starred === true}
               disabled={starBusy || starPermissionDenied}
-              title={starPermissionDenied ? t("favorites.starPermissionDenied") : undefined}
+              title={starPermissionDenied ? t("favorites.starPermissionDenied") : detail.starred === true ? t("favorites.starred") : t("favorites.star")}
               onClick={() => void toggleStar()}
             >
               {starBusy ? <Spinner size="xs" tone="accent" /> : <Star size={14} strokeWidth={1.8} aria-hidden="true" />}
               <span>{starBusy ? t("favorites.savingStar") : detail.starred === true ? t("favorites.starred") : t("favorites.star")}</span>
             </button>
             {momentPrefill && momentComposer && (
-              <button type="button" className="fav-action-btn" onClick={() => momentComposer.openComposer(momentPrefill)}>
+              <button
+                type="button"
+                className="fav-action-btn"
+                aria-label={t("moments.shareToMoments")}
+                title={t("moments.shareToMoments")}
+                onClick={() => momentComposer.openComposer(momentPrefill)}
+              >
                 <Share2 size={14} aria-hidden="true" />
                 <span>{t("moments.shareToMoments")}</span>
               </button>
@@ -172,6 +179,8 @@ export function FavoriteDetail({
               <button
                 type="button"
                 className="fav-action-btn"
+                aria-label={t("favorites.edit")}
+                title={t("favorites.edit")}
                 onClick={() => {
                   setActionStatus("");
                   favorites.clearNotice();
@@ -186,6 +195,8 @@ export function FavoriteDetail({
               <button
                 type="button"
                 className="fav-action-btn"
+                aria-label={copied ? t("messageActions.copied") : t("favorites.copy")}
+                title={copied ? t("messageActions.copied") : t("favorites.copy")}
                 onClick={() => {
                   void navigator.clipboard
                     .writeText(copyText)
@@ -200,7 +211,13 @@ export function FavoriteDetail({
                 <span>{copied ? t("messageActions.copied") : t("favorites.copy")}</span>
               </button>
             )}
-            <button type="button" className="fav-action-btn danger" aria-label={t("favorites.deleteItem")} onClick={() => setConfirmDelete(true)}>
+            <button
+              type="button"
+              className="fav-action-btn danger"
+              aria-label={t("favorites.deleteItem")}
+              title={t("favorites.delete")}
+              onClick={() => setConfirmDelete(true)}
+            >
               <Trash2 size={14} aria-hidden="true" />
               <span>{t("favorites.delete")}</span>
             </button>

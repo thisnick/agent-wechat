@@ -196,7 +196,7 @@ test("FavoriteDetail handles starred: null honestly, toggles star separately, an
       retry: () => {},
       setFavoriteStarred: async (id, next) => {
         calls.push([id, next]);
-        if (mode === "uncertain") throw new NativeApiError(504, "favorite_change_uncertain");
+        if (mode === "uncertain") throw new NativeApiError(502, "favorite_change_uncertain");
         if (mode === "forbidden") throw new NativeApiError(403, "forbidden");
         return { id, starred: next, tags: [], profileError: null };
       },

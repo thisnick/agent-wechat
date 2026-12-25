@@ -1085,16 +1085,44 @@ async fn stored_favorites_filters_by_starred_with_cursor_pagination() {
     assert_eq!(ids2, [10]);
     assert_eq!(page2.next_cursor, None);
 
-    // Reusing a starred=true cursor with starred=false is rejected.
-    let wrong = core.stored_favorites(
+    // Reusing a starred=true cursor with starred=false or unfiltered list is rejected,
+    // and an unfiltered cursor is rejected by starred=true.
+    for starred in [Some(false), None] {
+        let wrong = core.stored_favorites(
+            "one",
+            &FavoriteFilter {
+                starred,
+                cursor: Some(cursor.clone()),
+                ..FavoriteFilter::default()
+            },
+        );
+        assert!(
+            wrong.is_err(),
+            "starred={starred:?} must reject starred=true cursor"
+        );
+    }
+    let unfiltered_page = core
+        .stored_favorites(
+            "one",
+            &FavoriteFilter {
+                limit: Some(2),
+                ..FavoriteFilter::default()
+            },
+        )
+        .unwrap();
+    let unfiltered_cursor = unfiltered_page.next_cursor.expect("unfiltered cursor");
+    let cross_wrong = core.stored_favorites(
         "one",
         &FavoriteFilter {
-            starred: Some(false),
-            cursor: Some(cursor),
+            starred: Some(true),
+            cursor: Some(unfiltered_cursor),
             ..FavoriteFilter::default()
         },
     );
-    assert!(wrong.is_err());
+    assert!(
+        cross_wrong.is_err(),
+        "starred=true must reject unfiltered cursor"
+    );
 
     // starred=false returns only explicitly unstarred item 11 (excludes unknown 13 and pending 15).
     let unstarred = core

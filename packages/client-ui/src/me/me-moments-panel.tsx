@@ -1,5 +1,5 @@
 import type { Moment, NativeContact } from "@agent-wechat/shared";
-import { AlertCircle, Camera, Images, Play } from "lucide-react";
+import { AlertCircle, Camera, Images, Pin, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Connection } from "../connection.ts";
 import { emojiText } from "../emoji-text.ts";
@@ -7,7 +7,7 @@ import { t } from "../i18n.ts";
 import { InfiniteScrollSentinel } from "../infinite-scroll.tsx";
 import type { Account } from "../session.ts";
 import { useMomentComposer } from "../moments/moment-composer-context.tsx";
-import { formatMomentDuration, groupMomentsByMonth } from "../moments/moment-helpers.ts";
+import { formatMomentDuration, groupMomentsByMonth, splitAlbumMoments } from "../moments/moment-helpers.ts";
 import { MomentMediaTile } from "../moments/moment-media.tsx";
 import { MomentPostCard } from "../moments/moment-post-card.tsx";
 import { useMomentsList } from "../moments/use-moments-data.ts";
@@ -55,13 +55,18 @@ export function MeMomentsPanel({
     };
   }, [composer]);
 
-  const monthGroups = viewMode === "grid" ? groupMomentsByMonth(list.items) : [];
+  const { pinned: pinnedPosts, unpinned: unpinnedPosts } = splitAlbumMoments(list.items);
+  const monthGroups = viewMode === "grid" ? groupMomentsByMonth(unpinnedPosts) : [];
 
   return (
     <div>
       <div className="me-moments-bar">
         <span className="me-moments-count">
-          {list.loading && list.items.length === 0 ? t("moments.loading") : t("moments.albumPostCount", { count: list.items.length })}
+          {list.loading && list.items.length === 0
+            ? t("moments.loading")
+            : pinnedPosts.length > 0
+              ? t("moments.albumPostCountWithPinned", { count: list.items.length, pinned: pinnedPosts.length })
+              : t("moments.albumPostCount", { count: list.items.length })}
         </span>
         <fieldset className="own-hero-segmented" aria-label={t("moments.albumViewMode")}>
           <button
@@ -104,6 +109,19 @@ export function MeMomentsPanel({
         </div>
       ) : viewMode === "grid" ? (
         <div className="moments-album-months">
+          {pinnedPosts.length > 0 && (
+            <section className="moments-month-group moments-pinned-group">
+              <h3 className="moments-month-heading moments-pinned-heading">
+                <Pin size={12} strokeWidth={1.9} aria-hidden="true" />
+                <span>{t("moments.pinned")}</span>
+              </h3>
+              <div className="moments-album-grid">
+                {pinnedPosts.map((post) => (
+                  <MeMomentTile key={post.id} connection={connection} accountId={accountId} post={post} onOpenDetail={onOpenDetail} />
+                ))}
+              </div>
+            </section>
+          )}
           {monthGroups.map((group) => (
             <section key={group.key} className="moments-month-group">
               <h3 className="moments-month-heading">{group.label}</h3>
@@ -170,10 +188,16 @@ function MeMomentTile({
   return (
     <button
       type="button"
-      className={`moments-grid-tile${cover ? "" : " is-text"}`}
+      className={`moments-grid-tile${cover ? "" : " is-text"}${post.pinned === true ? " is-pinned" : ""}`}
       aria-label={t("moments.openPostLabel")}
       onClick={() => onOpenDetail(post.id)}
     >
+      {post.pinned === true && (
+        <span className="moments-grid-pin-badge">
+          <Pin size={10} strokeWidth={1.9} aria-hidden="true" />
+          <span>{t("moments.pinned")}</span>
+        </span>
+      )}
       {cover ? (
         <>
           <MomentMediaTile connection={connection} account={accountId} postId={post.id} index={cover.index} variant="thumb" alt="" />

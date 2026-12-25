@@ -516,7 +516,7 @@ export const favoritesScenes = [
     prepare: async ({ page, world }) => {
       await page.route(new RegExp(`/v1/accounts/[^/]+/favorites/${world.chatHistoryFavoriteId}$`), async (route) => {
         if (route.request().method() !== "PATCH") return route.fallback();
-        return route.fulfill({ status: 504, json: { error: { code: "favorite_change_uncertain" } } });
+        return route.fulfill({ status: 502, json: { error: { code: "favorite_change_uncertain" } } });
       });
     },
     ready: async ({ page, expect }) => {

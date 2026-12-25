@@ -20,7 +20,8 @@ struct StarredCursor {
 }
 
 fn query_hash(item_type: Option<i32>, tag: Option<u32>, starred: bool) -> String {
-    let filters = format!("{item_type:?}|{tag:?}|{starred}");
+    // Prefix with "starred|" so hashes never collide with wechat-profile's unfiltered cursors.
+    let filters = format!("starred|{item_type:?}|{tag:?}|{starred}");
     let digest = Sha256::digest(filters.as_bytes());
     format!("{digest:x}")[..32].to_owned()
 }

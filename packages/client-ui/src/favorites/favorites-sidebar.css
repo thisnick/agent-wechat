@@ -328,13 +328,13 @@
   fill: currentColor;
 }
 
-.fav-filter-chip-starred {
+.filter-chip.fav-filter-chip-starred {
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
 
-.fav-filter-chip-starred[aria-pressed="true"] svg {
+.filter-chip.fav-filter-chip-starred[aria-pressed="true"] svg {
   fill: currentColor;
 }
 
