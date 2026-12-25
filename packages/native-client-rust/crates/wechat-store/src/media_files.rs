@@ -177,6 +177,33 @@ pub(crate) fn count_ours(directory: &Path) -> Result<usize> {
     Ok(count)
 }
 
+/// Make the payload directory exist and be private.
+///
+/// `private_dir` refuses a directory that already exists with group or other
+/// access, and that refusal must stay: it is what protects the store root and
+/// the control databases. Payload files are re-creatable and only this account
+/// reads them, so a directory an older build or the system left public is
+/// tightened here instead. Refusing it surfaced as an instant HTTP 500 at
+/// offset 0 of every multipart write until someone chmodded the tree by hand.
+fn adopt(directory: &Path) -> Result<()> {
+    match wechat_platform::private_dir(directory) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            // Take over only an existing directory this user owns. A link, a
+            // missing path or another owner's directory keeps the original
+            // refusal instead of being rewritten.
+            let takeable =
+                wechat_platform::owned_path(directory).unwrap_or(false) && directory.is_dir();
+            if !takeable {
+                return Err(error.into());
+            }
+            wechat_platform::protect_path(directory, true)?;
+            wechat_platform::private_dir(directory)?;
+            Ok(())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,31 +262,5 @@ mod tests {
         symlink(&outside, &directory).unwrap();
         assert!(write(&directory, b"sealed").is_err());
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
-    }
-}
-/// Make the payload directory exist and be private.
-///
-/// `private_dir` refuses a directory that already exists with group or other
-/// access, and that refusal must stay: it is what protects the store root and
-/// the control databases. Payload files are re-creatable and only this account
-/// reads them, so a directory an older build or the system left public is
-/// tightened here instead. Refusing it surfaced as an instant HTTP 500 at
-/// offset 0 of every multipart write until someone chmodded the tree by hand.
-fn adopt(directory: &Path) -> Result<()> {
-    match wechat_platform::private_dir(directory) {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            // Take over only an existing directory this user owns. A link, a
-            // missing path or another owner's directory keeps the original
-            // refusal instead of being rewritten.
-            let takeable =
-                wechat_platform::owned_path(directory).unwrap_or(false) && directory.is_dir();
-            if !takeable {
-                return Err(error.into());
-            }
-            wechat_platform::protect_path(directory, true)?;
-            wechat_platform::private_dir(directory)?;
-            Ok(())
-        }
     }
 }
