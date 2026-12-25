@@ -81,6 +81,7 @@ export async function captureCallReportTarget(
     void resolving.catch(() => {});
     parent = await boundedCapture(resolving, options?.timeoutMs ?? CAPTURE_TARGET_TIMEOUT_MS, options?.signal);
   } catch {
+    if (!options?.signal?.aborted) warn("could not capture originating session target");
     return undefined;
   }
   if (options?.signal?.aborted || !parent) return undefined;

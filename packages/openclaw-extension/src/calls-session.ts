@@ -1,6 +1,34 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { OpenClawConfig, PluginRuntime } from "openclaw/plugin-sdk/core";
 import type { CallSessionScope } from "./calls-config.ts";
+import { restrictCallPolicy, type CallPolicyReason, type CallToolPolicy } from "./calls-permissions.ts";
+
+export type CallConsultScope = { isOwner: boolean; sessionKey: string };
+
+export function raceAbort<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return pending;
+  if (signal.aborted) {
+    void pending.catch(() => {});
+    return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      signal.removeEventListener("abort", onAbort);
+      reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    pending.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
 
 export const CALL_SESSION_KEY_PATTERN = "^agent:[a-z0-9][a-z0-9_-]{0,63}:[^:\\s][^\\s]*$";
 export const MAX_CALL_SESSION_KEY_LENGTH = 1024;
@@ -74,6 +102,84 @@ export function callSessionKey(
     return `agent:${agentId}:wechat-call:${contactId.toLowerCase()}${owner ? "" : ":read-only"}`;
   }
   return `agent:${agentId}:wechat-call:${randomUUID()}`;
+}
+
+export function buildCallConsultScope(params: {
+  agentId: string;
+  sessionScope: CallSessionScope;
+  senderId: string;
+  isOwner: boolean;
+  conference?: { accountId: string; nativeAccountId?: string; groupId: string };
+  noTools: boolean;
+}): CallConsultScope {
+  return {
+    isOwner: params.isOwner,
+    sessionKey: callSessionKey(params.agentId, params.sessionScope, params.senderId, params.isOwner, params.conference) + (params.noTools ? ":no-tools" : ""),
+  };
+}
+
+/** Resolve a call's initial consultation scope, permission, policy reason and
+ * session existence, rechecking authority whenever the async session lookup
+ * yields. Permission and owner status can only decrease, so the loop finishes
+ * in at most three passes. */
+export async function resolveCallConsultScope(params: {
+  cfg: OpenClawConfig;
+  runtime: PluginRuntime;
+  agentId: string;
+  sessionScope: CallSessionScope;
+  senderId: string;
+  conference?: { accountId: string; nativeAccountId?: string; groupId: string };
+  agentMode: boolean;
+  initialOwner: boolean;
+  permission: CallToolPolicy;
+  policyReason?: CallPolicyReason;
+  signal: AbortSignal;
+  currentAccess: () => { owner: boolean; toolPolicy: CallToolPolicy; cfg?: OpenClawConfig };
+}): Promise<{
+  scope: CallConsultScope;
+  owner: boolean;
+  permission: CallToolPolicy;
+  policyReason?: CallPolicyReason;
+  sessionExists: boolean;
+}> {
+  let permission = params.permission;
+  let policyReason = params.policyReason;
+  const restrictByAccess = Boolean(params.conference || params.agentMode);
+  const applyAccess = (access: { toolPolicy: CallToolPolicy }) => {
+    if (!restrictByAccess) return;
+    const reduced = restrictCallPolicy(permission, access.toolPolicy);
+    if (reduced !== permission) policyReason = "permission_reduced";
+    permission = reduced;
+  };
+  const afterContext = params.currentAccess();
+  applyAccess(afterContext);
+  let resolvedOwner = params.initialOwner && afterContext.owner && (!restrictByAccess || permission === "owner");
+  let sessionCfg = afterContext.cfg ?? params.cfg;
+  const makeScope = (isOwner: boolean) =>
+    buildCallConsultScope({
+      agentId: params.agentId,
+      sessionScope: params.sessionScope,
+      senderId: params.senderId,
+      isOwner,
+      conference: params.conference,
+      noTools: params.agentMode && permission === "none",
+    });
+  let scope = makeScope(resolvedOwner);
+  let sessionExists = false;
+  for (;;) {
+    const beforeOwner = resolvedOwner;
+    const beforeNoTools = params.agentMode && permission === "none";
+    sessionExists = await raceAbort(callSessionExists(sessionCfg, params.runtime, params.agentId, scope.sessionKey), params.signal);
+    params.signal.throwIfAborted();
+    const afterSessionLookup = params.currentAccess();
+    applyAccess(afterSessionLookup);
+    sessionCfg = afterSessionLookup.cfg ?? params.cfg;
+    resolvedOwner = resolvedOwner && afterSessionLookup.owner && (!restrictByAccess || permission === "owner");
+    const afterNoTools = params.agentMode && permission === "none";
+    if (resolvedOwner === beforeOwner && afterNoTools === beforeNoTools) break;
+    scope = makeScope(resolvedOwner);
+  }
+  return { scope, owner: resolvedOwner, permission, policyReason, sessionExists };
 }
 
 /** The session the caller's direct WeChat messages route to, for a note about their call. */

@@ -9,10 +9,11 @@ import type {
   ResolvedRealtimeVoiceProvider,
 } from "openclaw/plugin-sdk/realtime-voice";
 import { resolveWeChatCallsConfig } from "./calls-config.ts";
+import { consultCallSession } from "./calls-consult-session.ts";
 import { captureCallReportTarget } from "./calls-report.ts";
 import { NativeCallService } from "./calls-service.ts";
 import { configuration, Control } from "./calls-service.test-helpers.ts";
-import { callSessionExists, currentCallParentKey, resolveCallParentSession } from "./calls-session.ts";
+import { callSessionExists, currentCallParentKey, resolveCallConsultScope, resolveCallParentSession } from "./calls-session.ts";
 import { prepareOpenClawCallVoice, type RealtimeVoiceAudioSdk, type RealtimeVoiceSdk, type VoiceCallbacks } from "./calls-voice.ts";
 import { resolveWeChatAccount } from "./types.ts";
 
@@ -327,7 +328,7 @@ test("session lookups prefer getSessionEntryAsync, work without getSessionEntry,
   assert.equal(await callSessionExists(cfg, legacyRuntime, "agent", key), true);
   assert.equal(syncCalls, 1);
 
-  // Aborting captureCallReportTarget while getSessionEntryAsync is pending unwinds immediately without throwing.
+  // Aborting captureCallReportTarget while getSessionEntryAsync is pending unwinds immediately without warning.
   const hangingLookup = deferred<{ sessionId: string } | undefined>();
   const hangingLookupStarted = deferred<void>();
   const hangingRuntime = {
@@ -341,12 +342,38 @@ test("session lookups prefer getSessionEntryAsync, work without getSessionEntry,
       },
     },
   } as unknown as PluginRuntime;
+  const abortWarnings: string[] = [];
   const captureAbort = new AbortController();
-  const capturing = captureCallReportTarget(cfg, hangingRuntime, { key }, () => {}, { signal: captureAbort.signal, timeoutMs: 5000 });
+  const capturing = captureCallReportTarget(cfg, hangingRuntime, { key }, (line) => abortWarnings.push(line), { signal: captureAbort.signal, timeoutMs: 5000 });
   await hangingLookupStarted.promise;
   captureAbort.abort(Error("tool-cancelled"));
   assert.equal(await capturing, undefined);
+  assert.deepEqual(abortWarnings, []);
   hangingLookup.resolve({ sessionId: "late-session" });
+  await Promise.resolve();
+
+  // Timing out while getSessionEntryAsync is pending logs a fixed warning with no session contents.
+  const slowLookup = deferred<{ sessionId: string } | undefined>();
+  const slowRuntime = {
+    agent: {
+      session: {
+        resolveStorePath: () => "/synthetic/store",
+        getSessionEntryAsync: () => slowLookup.promise,
+      },
+    },
+  } as unknown as PluginRuntime;
+  const timeoutWarnings: string[] = [];
+  const timedOut = await captureCallReportTarget(
+    cfg,
+    slowRuntime,
+    { key: "agent:agent:private-session-secret", expectedSessionId: "private-session-id" },
+    (line) => timeoutWarnings.push(line),
+    { timeoutMs: 20 },
+  );
+  assert.equal(timedOut, undefined);
+  assert.deepEqual(timeoutWarnings, ["could not capture originating session target"]);
+  assert.ok(timeoutWarnings.every((line) => !line.includes("private-session")));
+  slowLookup.resolve(undefined);
   await Promise.resolve();
 });
 
@@ -555,5 +582,259 @@ test("ending a call, revoking owner authority, or cancelling consultation during
     await Promise.resolve();
     assert.equal(dispatches.length, 0);
     await second.close();
+  }
+});
+
+test("resolveCallConsultScope rechecks monotonic permission reductions, stops in one pass for per-call, and honors abort", async () => {
+  const cfg = {} as OpenClawConfig;
+  const queried: string[] = [];
+  let accessState: { owner: boolean; toolPolicy: "owner" | "safe-read-only" | "none" } = { owner: true, toolPolicy: "owner" };
+  let pass = 0;
+  const runtime = {
+    agent: {
+      session: {
+        resolveStorePath: () => "/synthetic/store",
+        getSessionEntryAsync: async ({ sessionKey }: { sessionKey: string }) => {
+          queried.push(sessionKey);
+          pass++;
+          if (pass === 1) accessState = { owner: false, toolPolicy: "safe-read-only" };
+          else if (pass === 2) accessState = { owner: false, toolPolicy: "none" };
+          return pass === 3 ? { sessionId: "existing-no-tools" } : undefined;
+        },
+      },
+    },
+  } as unknown as PluginRuntime;
+
+  const downgraded = await resolveCallConsultScope({
+    cfg,
+    runtime,
+    agentId: "agent",
+    sessionScope: "per-contact",
+    senderId: "peer-1",
+    agentMode: true,
+    initialOwner: true,
+    permission: "owner",
+    signal: new AbortController().signal,
+    currentAccess: () => ({ ...accessState, cfg }),
+  });
+  assert.equal(downgraded.owner, false);
+  assert.equal(downgraded.permission, "none");
+  assert.equal(downgraded.policyReason, "permission_reduced");
+  assert.equal(downgraded.sessionExists, true);
+  assert.equal(queried.length, 3);
+  assert.equal(queried[0], "agent:agent:wechat-call:peer-1");
+  assert.equal(queried[1], "agent:agent:wechat-call:peer-1:read-only");
+  assert.equal(queried[2], "agent:agent:wechat-call:peer-1:read-only:no-tools");
+  assert.equal(downgraded.scope.sessionKey, queried[2]);
+
+  // per-call mode must not loop when authority stays unchanged.
+  const perCallQueries: string[] = [];
+  const perCallRuntime = {
+    agent: {
+      session: {
+        resolveStorePath: () => "/synthetic/store",
+        getSessionEntryAsync: async ({ sessionKey }: { sessionKey: string }) => {
+          perCallQueries.push(sessionKey);
+          return undefined;
+        },
+      },
+    },
+  } as unknown as PluginRuntime;
+  const perCall = await resolveCallConsultScope({
+    cfg,
+    runtime: perCallRuntime,
+    agentId: "agent",
+    sessionScope: "per-call",
+    senderId: "peer-1",
+    agentMode: false,
+    initialOwner: true,
+    permission: "owner",
+    signal: new AbortController().signal,
+    currentAccess: () => ({ owner: true, toolPolicy: "owner", cfg }),
+  });
+  assert.equal(perCallQueries.length, 1);
+  assert.equal(perCall.scope.sessionKey, perCallQueries[0]);
+  assert.equal(perCall.owner, true);
+  assert.equal(perCall.sessionExists, false);
+});
+
+test("consultCallSession falls back to onAgentRunStart on OpenClaw 2026.10.9 and fails closed when run start is unverified", async () => {
+  type LegacyDispatchParams = {
+    replyOptions: {
+      runId?: string;
+      abortSignal?: AbortSignal;
+      onPreparedAgentRunStart?: (start: { runId: string; transcriptStart: null }) => void;
+      onAgentRunStart?: (runId?: string) => void;
+      onAgentRunTerminalOutcome?: (outcome: string) => void;
+    };
+    dispatcherOptions: {
+      deliver: (payload: { text: string }, info: { kind: string }) => Promise<void>;
+    };
+  };
+
+  // 1. Legacy 2026.10.9 host (only calls onAgentRunStart): revoking owner between dispatch and run start blocks execution.
+  {
+    let ownerActive = true;
+    let agentExecuted = false;
+    let runStartedCalls = 0;
+    let capturedAbort: AbortSignal | undefined;
+    const legacyReply = {
+      finalizeInboundContext: (ctx: unknown) => ctx,
+      dispatchReplyWithBufferedBlockDispatcher: async (params: LegacyDispatchParams) => {
+        capturedAbort = params.replyOptions.abortSignal;
+        assert.equal(typeof params.replyOptions.onAgentRunStart, "function");
+        // Owner is revoked after dispatch began, before the agent run starts.
+        ownerActive = false;
+        params.replyOptions.onAgentRunStart?.(params.replyOptions.runId);
+        agentExecuted = true;
+        await params.dispatcherOptions.deliver({ text: "must not run" }, { kind: "final" });
+        params.replyOptions.onAgentRunTerminalOutcome?.("completed");
+      },
+    };
+    await assert.rejects(
+      consultCallSession({
+        cfg: {} as OpenClawConfig,
+        reply: legacyReply as unknown as PluginRuntime["channel"]["reply"],
+        runtime: { version: "2026.10.9" } as unknown as PluginRuntime,
+        sessionKey: "agent:agent:wechat-call:owner",
+        senderId: "owner",
+        accountId: "default",
+        question: "Run privileged action",
+        instructions: "Test instructions",
+        signal: new AbortController().signal,
+        assertCurrent: () => {
+          if (!ownerActive) throw Error("Calling consultation authority changed");
+        },
+        onRunStarted: () => {
+          runStartedCalls++;
+        },
+      }),
+      /Calling consultation authority changed/,
+    );
+    assert.equal(agentExecuted, false, "agent body must not run after owner revocation on a 2026.10.9 host");
+    assert.equal(runStartedCalls, 0);
+    assert.equal(capturedAbort?.aborted, true);
+  }
+
+  // 2. End-to-end through prepareOpenClawCallVoice on a 2026.10.9 SDK (no async provider resolver):
+  //    onAgentRunStart enforces authority, classifies post-start errors as agent-run, and clears consultContext.
+  {
+    const ownerPeer = "synthetic-owner";
+    let liveCfg = {
+      commands: { ownerAllowFrom: [`agent-wechat:${ownerPeer}`] },
+      channels: {
+        "agent-wechat": {
+          enabled: true,
+          native: {
+            mode: "external",
+            accountId: "native-account",
+            endpoint: "http://127.0.0.1:1",
+            token: "synthetic-token-".repeat(4),
+            consumerStateDir: "/synthetic/consumer",
+          },
+          calls: {
+            voice: {
+              enabled: true,
+              agentId: "agent",
+              toolPolicy: "owner",
+              allowConsultSessionPersistence: true,
+              realtime: { provider: "openai" },
+            },
+          },
+        },
+      },
+    } as unknown as OpenClawConfig;
+    const bodies: string[] = [];
+    const traces: string[] = [];
+    let mode: "ok" | "fail-after-start" | "revoke-before-start" = "ok";
+    let executedAfterRevoke = false;
+    const legacyReply = {
+      finalizeInboundContext: (ctx: unknown) => ctx,
+      dispatchReplyWithBufferedBlockDispatcher: async (params: LegacyDispatchParams & { ctx: { BodyForAgent?: string } }) => {
+        bodies.push(params.ctx.BodyForAgent ?? "");
+        assert.equal(typeof params.replyOptions.onAgentRunStart, "function");
+        if (mode === "revoke-before-start") {
+          liveCfg = { ...liveCfg, commands: { ownerAllowFrom: [] } };
+          params.replyOptions.onAgentRunStart?.(params.replyOptions.runId);
+          executedAfterRevoke = true;
+          return;
+        }
+        params.replyOptions.onAgentRunStart?.(params.replyOptions.runId);
+        if (mode === "fail-after-start") throw Error("synthetic-agent-error");
+        await params.dispatcherOptions.deliver({ text: "Legacy ok" }, { kind: "final" });
+        params.replyOptions.onAgentRunTerminalOutcome?.("completed");
+      },
+    };
+    const runtime = {
+      config: { current: () => liveCfg },
+      channel: { reply: legacyReply },
+      agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntry: () => undefined } },
+    } as unknown as PluginRuntime;
+    let bridgeParams: RealtimeVoiceBridgeSessionParams | undefined;
+    const legacySdk = baseVoiceSdk({
+      resolveConfiguredRealtimeVoiceProviderAsync: undefined,
+      resolveConfiguredRealtimeVoiceProvider: () => fakeProviderResult(),
+      createRealtimeVoiceBridgeSession: (params) => {
+        bridgeParams = params;
+        return makeBridgeSession(params);
+      },
+    });
+    const prepared = await prepareOpenClawCallVoice(voiceConfig(true), liveCfg, runtime, { voiceSdk: legacySdk, audioSdk });
+    const session = await prepared.open(callbacks, {
+      senderId: ownerPeer,
+      connectedPeer: () => ownerPeer,
+      channelAccountId: "default",
+      nativeAccountId: "native-account",
+      consultContext: "ONE-TIME-CHAT-CONTEXT",
+      logAudioTrace: (line) => traces.push(line),
+      signal: new AbortController().signal,
+    });
+    assert.ok(bridgeParams?.runAgentConsult);
+
+    const first = await bridgeParams.runAgentConsult({ prompt: "First question" });
+    assert.equal(first.text, "Legacy ok");
+    assert.match(bodies[0], /ONE-TIME-CHAT-CONTEXT/);
+
+    mode = "fail-after-start";
+    await assert.rejects(bridgeParams.runAgentConsult({ prompt: "Second question" }), /synthetic-agent-error/);
+    assert.doesNotMatch(bodies[1], /ONE-TIME-CHAT-CONTEXT/);
+    assert.ok(traces.some((line) => line.includes("stage=failed category=agent-run")));
+
+    mode = "revoke-before-start";
+    await assert.rejects(bridgeParams.runAgentConsult({ prompt: "Third question" }), /Calling consultation authority changed/);
+    assert.equal(executedAfterRevoke, false);
+    await session.close();
+  }
+
+  // 3. Modern host (2026.10.10+ / 2026.12.20): does not pass onAgentRunStart, and fails closed if onPreparedAgentRunStart never fires.
+  {
+    let capturedAbort: AbortSignal | undefined;
+    const silentReply = {
+      finalizeInboundContext: (ctx: unknown) => ctx,
+      dispatchReplyWithBufferedBlockDispatcher: async (params: LegacyDispatchParams) => {
+        capturedAbort = params.replyOptions.abortSignal;
+        assert.equal(params.replyOptions.onAgentRunStart, undefined);
+        // Host omits calling onPreparedAgentRunStart before delivering.
+        await params.dispatcherOptions.deliver({ text: "Unverified answer" }, { kind: "final" });
+        params.replyOptions.onAgentRunTerminalOutcome?.("completed");
+      },
+    };
+    await assert.rejects(
+      consultCallSession({
+        cfg: {} as OpenClawConfig,
+        reply: silentReply as unknown as PluginRuntime["channel"]["reply"],
+        runtime: { version: "2026.12.20" } as unknown as PluginRuntime,
+        sessionKey: "agent:agent:wechat-call:owner",
+        senderId: "owner",
+        accountId: "default",
+        question: "Check status",
+        instructions: "Test instructions",
+        signal: new AbortController().signal,
+        assertCurrent() {},
+        onRunStarted() {},
+      }),
+      /Calling consultation run start was not verified/,
+    );
+    assert.equal(capturedAbort?.aborted, true);
   }
 });

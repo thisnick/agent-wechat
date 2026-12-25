@@ -7,11 +7,13 @@ import { resolveCallVoiceApiKey } from "./calls-secrets.ts";
 import { isCallRealtimeProvider, resolveConferenceGroupConfig, type ResolvedWeChatVoiceCallsConfig } from "./calls-config.ts";
 import { resolveCallVoiceContext } from "./calls-voice-context.ts";
 import {
-  callSessionExists,
-  callSessionKey,
+  buildCallConsultScope,
   canonicalCallSessionKey,
   currentCallParentKey,
+  raceAbort,
+  resolveCallConsultScope,
   resolveCallParentSession,
+  type CallConsultScope,
   type CallParentSession,
 } from "./calls-session.ts";
 import { createCallForcedConsult } from "./calls-forced-consult.ts";
@@ -206,31 +208,6 @@ function consultFailureCategory(error: unknown, runStarted: boolean): ConsultFai
   return runStarted ? "agent-run" : "host-admission";
 }
 
-function raceAbort<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return pending;
-  if (signal.aborted) {
-    void pending.catch(() => {});
-    return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-  }
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => {
-      signal.removeEventListener("abort", onAbort);
-      reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    pending.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (error) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      },
-    );
-  });
-}
-
 /** Check the supported public realtime entry points at runtime; never import
  * private hashed bundles to bridge differences between host versions. */
 export async function prepareOpenClawCallVoice(
@@ -256,6 +233,7 @@ export async function prepareOpenClawCallVoice(
   const resolveConsultToolsAllow = sdk?.resolveRealtimeVoiceAgentConsultToolsAllow;
   const resolveProviderAsync = sdk?.resolveConfiguredRealtimeVoiceProviderAsync;
   const resolveProviderSync = sdk?.resolveConfiguredRealtimeVoiceProvider;
+  const legacyRunStartHook = typeof resolveProviderAsync !== "function";
   const createResampler = audioSdk?.createStreamingPcmResampler;
   if (
     !sdk ||
@@ -400,50 +378,37 @@ export async function prepareOpenClawCallVoice(
         signal,
       );
       signal.throwIfAborted();
-      const applyAccess = (access: ReturnType<typeof currentOwnerAccess>) => {
-        if (context.conference || agentMode) {
-          const reduced = restrictCallPolicy(permission, access.toolPolicy);
-          if (reduced !== permission) policyReason = "permission_reduced";
-          permission = reduced;
-        }
-      };
-      const afterContext = currentOwnerAccess(runtime, config.agentId, context);
-      applyAccess(afterContext);
-      let resolvedOwner = initialOwner && afterContext.owner && (!(context.conference || agentMode) || permission === "owner");
-      let sessionCfg = afterContext.cfg ?? hostCfg;
-      const makeScope = (isOwner: boolean) => ({
-        isOwner,
-        sessionKey:
-          callSessionKey(
-            config.agentId,
-            config.sessionScope,
-            context.senderId,
-            isOwner,
-            context.conference
-              ? { ...context.conference, accountId: context.channelAccountId ?? DEFAULT_ACCOUNT_ID, nativeAccountId: context.nativeAccountId }
-              : undefined,
-          ) + (agentMode && permission === "none" ? ":no-tools" : ""),
+      const conferenceScope = context.conference
+        ? { ...context.conference, accountId: context.channelAccountId ?? DEFAULT_ACCOUNT_ID, nativeAccountId: context.nativeAccountId }
+        : undefined;
+      const resolvedScope = await resolveCallConsultScope({
+        cfg: hostCfg,
+        runtime,
+        agentId: config.agentId,
+        sessionScope: config.sessionScope,
+        senderId: context.senderId,
+        conference: conferenceScope,
+        agentMode,
+        initialOwner,
+        permission,
+        policyReason,
+        signal,
+        currentAccess: () => currentOwnerAccess(runtime, config.agentId, context),
       });
-      type ConsultScope = ReturnType<typeof makeScope>;
-      let scope = makeScope(resolvedOwner);
-      // A parent seeds a call session when it is created. A session kept from
-      // earlier calls with this contact already has its own history.
-      let sessionExists = false;
-      for (;;) {
-        const beforeOwner = resolvedOwner;
-        const beforeNoTools = agentMode && permission === "none";
-        sessionExists = await raceAbort(callSessionExists(sessionCfg, runtime, config.agentId, scope.sessionKey), signal);
-        signal.throwIfAborted();
-        const afterSessionLookup = currentOwnerAccess(runtime, config.agentId, context);
-        applyAccess(afterSessionLookup);
-        sessionCfg = afterSessionLookup.cfg ?? hostCfg;
-        resolvedOwner = resolvedOwner && afterSessionLookup.owner && (!(context.conference || agentMode) || permission === "owner");
-        const afterNoTools = agentMode && permission === "none";
-        if (resolvedOwner === beforeOwner && afterNoTools === beforeNoTools) break;
-        scope = makeScope(resolvedOwner);
-      }
-      const owner = resolvedOwner;
-      const seedable = new Set(sessionExists ? [] : [scope.sessionKey]);
+      permission = resolvedScope.permission;
+      policyReason = resolvedScope.policyReason;
+      const owner = resolvedScope.owner;
+      let scope = resolvedScope.scope;
+      const seedable = new Set(resolvedScope.sessionExists ? [] : [scope.sessionKey]);
+      const makeScope = (isOwner: boolean): CallConsultScope =>
+        buildCallConsultScope({
+          agentId: config.agentId,
+          sessionScope: config.sessionScope,
+          senderId: context.senderId,
+          isOwner,
+          conference: conferenceScope,
+          noTools: agentMode && permission === "none",
+        });
       const toolPolicy = owner ? "owner" : agentMode ? permission : consultationEnabled ? "safe-read-only" : "none";
       const toolConsult = !agentMode && consultationEnabled && !continuous;
       const tools = toolConsult ? resolveConsultTools(toolPolicy) : [];
@@ -542,7 +507,7 @@ export async function prepareOpenClawCallVoice(
       };
       signal.throwIfAborted();
       signal.addEventListener("abort", abort, { once: true });
-      const currentAccess = (): { scope: ConsultScope; cfg: OpenClawConfig; allowed: boolean } => {
+      const currentAccess = (): { scope: CallConsultScope; cfg: OpenClawConfig; allowed: boolean } => {
         const access =
           ownerMode || context.conference || agentMode
             ? currentOwnerAccess(runtime, config.agentId, context)
@@ -700,6 +665,7 @@ export async function prepareOpenClawCallVoice(
             toolsAllow: turn?.contextOnly ? [] : resolveConsultToolsAllow(mode),
             thinking: config.realtime.consultThinkingLevel,
             fastMode: config.realtime.consultFastMode,
+            legacyRunStartHook,
             signal: AbortSignal.any([
               signal,
               providerAbort.signal,
@@ -712,7 +678,6 @@ export async function prepareOpenClawCallVoice(
               consultContext = undefined;
             },
           });
-          consultContext = undefined;
           const current = currentAccess();
           if (!current.allowed || current.scope !== access.scope || closed || signal.aborted || epoch !== providerEpoch || requestSignal?.aborted)
             throw Error("Calling consultation authority changed");
@@ -725,12 +690,12 @@ export async function prepareOpenClawCallVoice(
           consulting = false;
         }
       };
-      const scopeIsCurrent = (expected: ConsultScope): boolean => {
+      const scopeIsCurrent = (expected: CallConsultScope): boolean => {
         if (!ready || closed || signal.aborted) return false;
         const current = currentAccess();
         return current.allowed && current.scope === expected;
       };
-      const createForced = (expected: ConsultScope): ReturnType<typeof createCallForcedConsult> =>
+      const createForced = (expected: CallConsultScope): ReturnType<typeof createCallForcedConsult> =>
         createCallForcedConsult(sdk as Parameters<typeof createCallForcedConsult>[0], {
           consult: (question, requestSignal) =>
             inBackground(async () => {
@@ -1038,6 +1003,7 @@ export async function prepareOpenClawCallVoice(
         toolsAllow: [],
         thinking: config.realtime.consultThinkingLevel,
         fastMode: config.realtime.consultFastMode,
+        legacyRunStartHook,
         signal: AbortSignal.any([request.signal, AbortSignal.timeout(Math.max(config.consultation.timeoutMs, 60_000))]),
         assertCurrent,
         onRunStarted: () => {},
