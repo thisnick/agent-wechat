@@ -33,6 +33,9 @@ import type {
   OfficialAccountFeed,
   OfficialAccountFeedQuery,
   OfficialAccountList,
+  OfficialAccountMenu,
+  OfficialAccountMenuClickRequest,
+  OfficialAccountNotices,
   OfficialAccountSearchRequest,
   OfficialAccountSearchResult,
   OfficialAccountStarRequest,
@@ -264,6 +267,30 @@ export class NativeSocialMethods extends NativeImageMethods {
       body: JSON.stringify(body),
       signal,
     });
+  }
+  /** Read the parsed custom menu tree for one saved Official Account from the profile. */
+  officialAccountMenu(accountId: string, officialAccountId: string, signal?: AbortSignal): Promise<OfficialAccountMenu> {
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}/menu`, { signal });
+  }
+  /** Trigger one custom menu click button on a followed Official Account. Requires an idempotency key; poll the returned operation. */
+  clickOfficialAccountMenu(
+    accountId: string,
+    officialAccountId: string,
+    input: OfficialAccountMenuClickRequest,
+    idempotencyKey: string,
+    signal?: AbortSignal,
+  ): Promise<NativeOperation> {
+    if (!/^[\x20-\x7e]{1,200}$/.test(idempotencyKey)) throw new Error("Invalid Official Account menu click idempotency key");
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}/menu-clicks`, {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(input),
+      signal,
+    });
+  }
+  /** Read live subscribe-message notification settings for one saved Official Account (read-only). */
+  officialAccountNotices(accountId: string, officialAccountId: string, signal?: AbortSignal): Promise<OfficialAccountNotices> {
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}/notices`, { signal });
   }
   /**
    * Read the Official Account article a saved link favorite points to, as Markdown and optional

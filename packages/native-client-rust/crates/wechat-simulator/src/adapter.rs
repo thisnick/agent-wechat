@@ -664,6 +664,18 @@ impl Upstream for SimulatorUpstream {
             last_attr_version: last_attr_version.to_vec(),
         })
     }
+    fn official_account_notices(
+        &self,
+        state: &mut AccountState,
+        username: &str,
+        action: wechat_protocol::official_accounts::SubscribeMsgReadAction,
+    ) -> Result<wechat_protocol::official_accounts::SubscribeMsgReply> {
+        self.rpc(&Request::OfficialAccountNotices {
+            session: self.session(state)?,
+            username: username.to_owned(),
+            action,
+        })
+    }
     fn mini_program_package_link(
         &self,
         state: &mut AccountState,

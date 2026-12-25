@@ -84,6 +84,7 @@ pub(super) fn mutate(db: &mut Connection, session: &Session, rpc: &ContactRpc) -
     let reply = match rpc.cgi {
         106 => super::official_accounts::search(&fields)?,
         137 => super::official_accounts::follow(&tx, &session.account, &fields)?,
+        359 => super::official_accounts::click_menu(&tx, &session.account, &fields)?,
         453 => openim::resource(&fields)?,
         681 => mod_contact(&tx, &session.account, &fields)?,
         575 => notes::upload(&tx, &session.account, &fields)?,

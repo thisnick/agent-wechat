@@ -21,13 +21,11 @@ const EXACT_SHORT_ROUTES: &[&str] = &[
     crate::miniprogram::INFO_PATH,
     crate::miniprogram::PACKAGE_LINK_PATH,
     crate::official_accounts::BIZ_ATTR_SYNC_PATH,
+    crate::official_accounts::SUBSCRIBE_MSG_PATH,
     "/cgi-bin/micromsg-bin/mm_ilink_cloud_app_auth",
     "/cgi-bin/mmpay-bin/receivewxhb",
     "/cgi-bin/mmpay-bin/openwxhb",
     "/cgi-bin/mmpay-bin/qrydetailwxhb",
-    crate::biz_ext::BIZ_PROFILE_V2_PATH,
-    crate::biz_ext::SUBSCRIBE_MSG_PATH,
-    crate::biz_ext::TIMELINE_RECOMMEND_FEEDS_V2_PATH,
     "/cgi-bin/spr-bin/textlangdetect",
 ];
 pub(crate) fn validate_short_route(path: &str) -> Result<()> {
@@ -73,9 +71,6 @@ mod tests {
         for path in [
             "/cgi-bin/mmbiz-bin/wxaattr/wxaattrsync",
             "/cgi-bin/mmbiz-bin/wxaapp/getwxacdndownloadurl",
-            crate::biz_ext::BIZ_PROFILE_V2_PATH,
-            crate::biz_ext::SUBSCRIBE_MSG_PATH,
-            crate::biz_ext::TIMELINE_RECOMMEND_FEEDS_V2_PATH,
         ] {
             assert!(validate_short_route(path).is_ok());
             for suffix in ["2", "/", "/extra", "?x=1", "#x", "\0"] {
@@ -119,13 +114,19 @@ mod tests {
         }
     }
     #[test]
-    fn official_account_attr_sync_route_is_allowed_only_exactly() {
-        let path = "/cgi-bin/mmbiz-bin/bizattr/bizattrsync";
-        assert!(validate_short_route(path).is_ok());
-        for suffix in ["2", "/", "/extra", "?x=1", "#x", "\0"] {
-            assert!(validate_short_route(&format!("{path}{suffix}")).is_err());
+    fn official_account_attr_sync_and_notices_routes_are_allowed_only_exactly() {
+        for path in [
+            "/cgi-bin/mmbiz-bin/bizattr/bizattrsync",
+            "/cgi-bin/mmbiz-bin/bizattr/subscribemsg",
+        ] {
+            assert!(validate_short_route(path).is_ok());
+            for suffix in ["2", "/", "/extra", "?x=1", "#x", "\0"] {
+                assert!(validate_short_route(&format!("{path}{suffix}")).is_err());
+            }
         }
         assert!(validate_short_route("/cgi-bin/mmbiz-bin/bizattr/other").is_err());
+        assert!(validate_short_route("/cgi-bin/mmbiz-bin/bizattr/bizprofilev2").is_err());
+        assert!(validate_short_route("/cgi-bin/mmbiz-bin/timeline/getrecommendfeedsv2").is_err());
     }
     #[test]
     fn language_detection_is_the_only_route_of_its_folder() {

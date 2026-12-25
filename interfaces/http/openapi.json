@@ -12178,6 +12178,232 @@
         ],
         "type": "object"
       },
+      "OfficialAccountMenu": {
+        "description": "Parsed custom menu tree for one Official Account from the saved profile.",
+        "properties": {
+          "accountId": {
+            "description": "WeChat username of the Official Account.",
+            "type": "string"
+          },
+          "buttons": {
+            "description": "Top-level custom menu buttons (and their nested child items).",
+            "items": {
+              "$ref": "#/components/schemas/OfficialAccountMenuItem"
+            },
+            "type": "array"
+          },
+          "displayName": {
+            "description": "Display name of the Official Account.",
+            "type": "string"
+          },
+          "hasMenu": {
+            "description": "True when the saved metadata advertises at least one custom menu button.",
+            "type": "boolean"
+          },
+          "syncVersion": {
+            "description": "Last attribute sync version stored in `biz_info.sync_version`, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "accountId",
+          "displayName",
+          "hasMenu",
+          "buttons"
+        ],
+        "type": "object"
+      },
+      "OfficialAccountMenuClickRequest": {
+        "additionalProperties": false,
+        "description": "Request body for clicking a custom menu button on a followed Official Account.",
+        "properties": {
+          "buttonId": {
+            "description": "Server-assigned button identifier from `GET /official-accounts/{id}/menu`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "key": {
+            "description": "Event key of the `click` button from `GET /official-accounts/{id}/menu`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "buttonId",
+          "key"
+        ],
+        "type": "object"
+      },
+      "OfficialAccountMenuItem": {
+        "description": "One top-level custom menu button advertised in an Official Account's `MMBizMenu` metadata.",
+        "properties": {
+          "id": {
+            "description": "Server-assigned menu button identifier, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "description": "Click key submitted for `click` buttons. Omitted for other kinds.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/OfficialAccountMenuItemKind",
+            "description": "Interaction kind of this button."
+          },
+          "name": {
+            "description": "Display label shown on the button.",
+            "type": "string"
+          },
+          "subItems": {
+            "description": "Child menu buttons when `kind` is `group`. Omitted when empty.",
+            "items": {
+              "$ref": "#/components/schemas/OfficialAccountSubMenuItem"
+            },
+            "type": "array"
+          },
+          "url": {
+            "description": "Target URL for `view` buttons when valid `http` or `https`. Omitted otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "OfficialAccountMenuItemKind": {
+        "description": "Interaction type of an Official Account custom menu item.",
+        "oneOf": [
+          {
+            "const": "group",
+            "description": "Parent menu group containing child buttons (`type == 0`).",
+            "type": "string"
+          },
+          {
+            "const": "click",
+            "description": "Click action sent to the Official Account backend (`type == 1`).",
+            "type": "string"
+          },
+          {
+            "const": "view",
+            "description": "Web link opened in a browser (`type == 2`).",
+            "type": "string"
+          },
+          {
+            "const": "mini_program",
+            "description": "Mini Program launch button (`type == 5`).",
+            "type": "string"
+          },
+          {
+            "const": "other",
+            "description": "Other menu button type declared by the account.",
+            "type": "string"
+          }
+        ]
+      },
+      "OfficialAccountNoticeTemplate": {
+        "description": "One authorized subscribe-message template returned by WeChat (`subscribemsg`, CGI 2920).",
+        "properties": {
+          "isBan": {
+            "description": "True when this template is banned.",
+            "type": "boolean"
+          },
+          "isOpen": {
+            "description": "True when notifications for this template are enabled.",
+            "type": "boolean"
+          },
+          "settingStatus": {
+            "description": "Raw setting status code reported by WeChat.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "templateId": {
+            "description": "Server-assigned template identifier.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Human-readable template title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "templateId",
+          "title",
+          "settingStatus",
+          "isOpen",
+          "isBan"
+        ],
+        "type": "object"
+      },
+      "OfficialAccountNotices": {
+        "description": "Read-only subscribe-message notification settings for one Official Account.",
+        "properties": {
+          "accountIconUrl": {
+            "description": "Official Account icon URL returned by WeChat, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accountId": {
+            "description": "WeChat username of the Official Account.",
+            "type": "string"
+          },
+          "accountName": {
+            "description": "Official Account display name returned by WeChat, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isOpen": {
+            "description": "Master subscribe-message open state reported by WeChat (`field 11 != 0`).",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "Authorized subscribe-message templates for this account.",
+            "items": {
+              "$ref": "#/components/schemas/OfficialAccountNoticeTemplate"
+            },
+            "type": "array"
+          },
+          "notifySwitchStatus": {
+            "description": "Raw notify switch status code reported by WeChat, when present.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "wording": {
+            "description": "Localized wording returned by WeChat, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "accountId",
+          "isOpen",
+          "items"
+        ],
+        "type": "object"
+      },
       "OfficialAccountSearchRequest": {
         "additionalProperties": false,
         "description": "Request body for searching an Official Account by exact public WeChat ID / alias.",
@@ -12296,6 +12522,45 @@
         },
         "required": [
           "starred"
+        ],
+        "type": "object"
+      },
+      "OfficialAccountSubMenuItem": {
+        "description": "One second-level menu button under an Official Account menu group.",
+        "properties": {
+          "id": {
+            "description": "Server-assigned menu button identifier, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "description": "Click key submitted for `click` buttons. Omitted for other kinds.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/OfficialAccountMenuItemKind",
+            "description": "Interaction kind of this button."
+          },
+          "name": {
+            "description": "Display label shown on the button.",
+            "type": "string"
+          },
+          "url": {
+            "description": "Target URL for `view` buttons when valid `http` or `https`. Omitted otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "kind"
         ],
         "type": "object"
       },
@@ -15593,7 +15858,7 @@
     },
     "/v1/accounts/{a}/account-operations/{id}": {
       "delete": {
-        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
+        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment, moment_post, and contact_mutation for Official Account menu clicks need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
         "operationId": "cancelAccountOperation",
         "parameters": [
           {
@@ -15650,7 +15915,7 @@
         ]
       },
       "get": {
-        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
+        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment, moment_post, and contact_mutation for Official Account menu clicks need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
         "operationId": "getAccountOperation",
         "parameters": [
           {
@@ -24786,6 +25051,209 @@
         ]
       }
     },
+    "/v1/accounts/{a}/official-accounts/{id}/menu": {
+      "get": {
+        "operationId": "officialAccountMenu",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Official Account username (for example `gh_...` or a verified service ID).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialAccountMenu"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Read the parsed custom menu tree for one saved Official Account from the profile.",
+        "tags": [
+          "official-accounts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/OfficialAccountMenu"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/official-accounts/{id}/menu-clicks": {
+      "post": {
+        "operationId": "clickOfficialAccountMenu",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Official Account username (for example `gh_...` or a verified service ID).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfficialAccountMenuClickRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeOperation"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Trigger one custom menu click button on a followed Official Account.",
+        "tags": [
+          "official-accounts"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/OfficialAccountMenuClickRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/official-accounts/{id}/notices": {
+      "get": {
+        "operationId": "officialAccountNotices",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Official Account username (for example `gh_...` or a verified service ID).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialAccountNotices"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Read subscribe-message notification settings for one saved Official Account from WeChat (read-only).",
+        "tags": [
+          "official-accounts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/OfficialAccountNotices"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/official-accounts/{id}/refresh": {
       "post": {
         "operationId": "refreshOfficialAccount",
@@ -24922,7 +25390,7 @@
     "/v1/accounts/{a}/operations/{id}": {
       "delete": {
         "deprecated": true,
-        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
+        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment, moment_post, and contact_mutation for Official Account menu clicks need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
         "operationId": "cancelOperation",
         "parameters": [
           {
@@ -24980,7 +25448,7 @@
       },
       "get": {
         "deprecated": true,
-        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
+        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment, moment_post, and contact_mutation for Official Account menu clicks need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
         "operationId": "getOperation",
         "parameters": [
           {

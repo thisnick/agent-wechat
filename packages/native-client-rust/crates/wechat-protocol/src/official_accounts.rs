@@ -1,7 +1,18 @@
-//! Official Accounts protocol operations (`bizattrsync`).
+//! Official Accounts protocol operations (`bizattrsync`, exact-ID discovery,
+//! follow, custom menu clicks, and read-only subscribe-message queries).
 //!
 //! Each request uses the signed-in account's authenticated session and returns
 //! only decoded public attributes or a typed error.
+
+#[path = "official_accounts_menus.rs"]
+mod menus;
+
+pub use menus::{
+    click_official_account_menu_request, decode_click_official_account_menu,
+    decode_official_account_notices_reply, encode_official_account_notices_request,
+    SubscribeMsgItem, SubscribeMsgReadAction, SubscribeMsgReply, CLICK_COMMAND_CGI,
+    CLICK_COMMAND_PATH, SUBSCRIBE_MSG_CGI, SUBSCRIBE_MSG_PATH,
+};
 
 use crate::{
     errors::{Service, ServiceRejected},
@@ -455,7 +466,7 @@ mod tests {
         assert_eq!(reply.get("Bin"), None);
     }
 
-    fn test_state() -> AccountState {
+    pub(super) fn test_state() -> AccountState {
         AccountState {
             schema: 1,
             device: crate::DeviceProfile {

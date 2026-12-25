@@ -473,24 +473,22 @@ async fn login(
         )?,
     ))
 }
-fn require_operation_scope(claims: &Claims, account: &str, kind: &str) -> ApiResult<()> {
-    if kind == "message_forward" {
-        claims.require(Some(account), "read")?;
-        claims.require(Some(account), "send")?;
-        return Ok(());
+fn require_operation_scope(c: &Claims, a: &str, op: &wechat_store::Operation) -> ApiResult<()> {
+    if op.kind == "message_forward" {
+        c.require(Some(a), "read")?;
+        return c.require(Some(a), "send");
     }
-    claims.require(
-        Some(account),
-        match kind {
-            "login" | "logout" | "forget_credentials" => "login",
-            "media-writeback" => "media",
-            "message_recall"
-            | wechat_store::MOMENT_COMMENT_KIND
-            | wechat_store::MOMENT_POST_KIND => "send",
-            "sync" | "metadata" => "read",
-            _ => "admin",
-        },
-    )
+    let scope = match op.kind.as_str() {
+        "login" | "logout" | "forget_credentials" => "login",
+        "media-writeback" => "media",
+        "message_recall" | wechat_store::MOMENT_COMMENT_KIND | wechat_store::MOMENT_POST_KIND => {
+            "send"
+        }
+        "sync" | "metadata" => "read",
+        _ if official_accounts::is_menu_click_operation(op) => "send",
+        _ => "admin",
+    };
+    c.require(Some(a), scope)
 }
 async fn operation(
     State(app): State<App>,
@@ -502,7 +500,7 @@ async fn operation(
         .or_else(|_| c.require(Some(&a), "media"))
         .or_else(|_| c.require(Some(&a), "send"))?;
     let op = app.core.store.operation(&a, &id)?;
-    require_operation_scope(&c, &a, &op.kind)?;
+    require_operation_scope(&c, &a, &op)?;
     checked::<contracts::NativeOperation>(serde_json::to_value(op).map_err(anyhow::Error::from)?)
 }
 async fn cancel(
@@ -515,7 +513,7 @@ async fn cancel(
         .or_else(|_| c.require(Some(&a), "media"))
         .or_else(|_| c.require(Some(&a), "send"))?;
     let current = app.core.store.operation(&a, &id)?;
-    require_operation_scope(&c, &a, &current.kind)?;
+    require_operation_scope(&c, &a, &current)?;
     checked::<contracts::NativeOperation>(
         serde_json::to_value(app.core.cancel_operation(&a, &id)?).map_err(anyhow::Error::from)?,
     )

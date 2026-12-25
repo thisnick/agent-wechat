@@ -226,6 +226,16 @@ impl Engine {
                     &last_attr_version,
                 )?)?)
             }
+            Request::OfficialAccountNotices {
+                session,
+                username,
+                action,
+            } => {
+                check_session(&db, &session)?;
+                Ok(serde_json::to_value(official_accounts::notices(
+                    &username, action,
+                )?)?)
+            }
             Request::OwnProfileOplog { session, ops } => {
                 check_session(&db, &session)?;
                 Ok(serde_json::to_value(own_profile::apply_oplogs_raw(

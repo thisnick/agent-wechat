@@ -103,6 +103,7 @@ pub use moments_types::*;
 pub mod moments_upstream;
 mod moments_view;
 mod official_account_manage;
+mod official_account_menus;
 mod official_account_messages;
 mod official_account_types;
 mod official_accounts;
@@ -110,6 +111,10 @@ pub use mention_send::{TextMentionPosition, TextMentions};
 pub use official_account_manage::{
     FollowOfficialAccountRequest, OfficialAccountSearchRequest, OfficialAccountSearchResult,
     OfficialAccountStarRequest,
+};
+pub use official_account_menus::{
+    OfficialAccountMenu, OfficialAccountMenuClickRequest, OfficialAccountNoticeTemplate,
+    OfficialAccountNotices,
 };
 pub use official_accounts::{
     OfficialAccount, OfficialAccountFeed, OfficialAccountFeedItem, OfficialAccountFeedQuery,

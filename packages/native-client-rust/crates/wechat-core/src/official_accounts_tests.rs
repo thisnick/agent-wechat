@@ -2,7 +2,9 @@ use super::*;
 use crate::upstream::{Upstream, UpstreamKind};
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use wechat_protocol::official_accounts::{BizAttrEntry, BizAttrSyncReply};
+use wechat_protocol::official_accounts::{
+    BizAttrEntry, BizAttrSyncReply, SubscribeMsgItem, SubscribeMsgReadAction, SubscribeMsgReply,
+};
 use wechat_protocol::transport::{HttpRequest, HttpResponse, HttpTransport, TransportFuture};
 use wechat_protocol::webview_a8key::{A8KeyRoute, WebA8KeyRequest, WebA8KeyResponse};
 use wechat_protocol::{protobuf as p, AccountState};
@@ -11,6 +13,7 @@ use wechat_store::Store;
 #[derive(Default)]
 struct MockState {
     attr_replies: Mutex<VecDeque<Result<BizAttrSyncReply>>>,
+    notice_replies: Mutex<VecDeque<Result<SubscribeMsgReply>>>,
     contact_rpc_replies: Mutex<VecDeque<Result<Vec<u8>>>>,
     seen_contact_rpcs: Mutex<Vec<wechat_protocol::ContactRpc>>,
     contact_lookup_replies: Mutex<VecDeque<Result<Vec<u8>>>>,
@@ -70,6 +73,19 @@ impl Upstream for MockUpstream {
             .unwrap()
             .pop_front()
             .unwrap_or_else(|| Err(anyhow::anyhow!("no mock bizattrsync queued")))
+    }
+    fn official_account_notices(
+        &self,
+        _: &mut AccountState,
+        _: &str,
+        _: SubscribeMsgReadAction,
+    ) -> Result<SubscribeMsgReply> {
+        self.0
+            .notice_replies
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Err(anyhow::anyhow!("no mock subscribemsg queued")))
     }
     fn contact_rpc_raw(
         &self,
@@ -840,4 +856,262 @@ async fn official_account_target_ref_security_and_search_errors() {
     };
     let requests = wechat_protocol::contact_pinning_requests(&oa_record, true).unwrap();
     assert!(!requests.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn official_account_menu_click_and_notices_read_only() {
+    let (_dir, core, mock) = fixture();
+    core.store
+        .put_runtime("one", "desired", b"connected")
+        .unwrap();
+    core.store
+        .put_runtime(
+            "one",
+            "validated-generation",
+            core.ownership_generation.as_bytes(),
+        )
+        .unwrap();
+
+    // 1. Read saved custom menu tree from contact.db.
+    let menu = core.official_account_menu("one", "gh_news").unwrap();
+    assert_eq!(menu.account_id, "gh_news");
+    assert!(menu.has_menu);
+    assert_eq!(menu.buttons.len(), 2);
+    assert_eq!(menu.buttons[0].name, "Help");
+    assert_eq!(menu.buttons[0].key.as_deref(), Some("k_help"));
+    assert_eq!(menu.buttons[1].sub_items.len(), 1);
+    assert_eq!(
+        menu.buttons[1].sub_items[0].url.as_deref(),
+        Some("https://example.com")
+    );
+    let err = core
+        .official_account_menu("one", "wxid_friend")
+        .unwrap_err();
+    assert!(codes::OFFICIAL_ACCOUNT_NOT_FOUND.is(&err));
+
+    // 2. Click menu button via CGI 359 with idempotency reuse & conflict detection.
+    mock.contact_rpc_replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(p::message(&[p::bytes(1, &p::int32(1, 0))]).unwrap()));
+    let op = core
+        .click_official_account_menu(
+            "one",
+            "gh_news",
+            crate::OfficialAccountMenuClickRequest {
+                button_id: 10,
+                key: "k_help".into(),
+            },
+            "click-key-1",
+        )
+        .await
+        .unwrap();
+    let done = wait_contact_op(&core, &op.id).await;
+    assert_eq!(done.state, "succeeded", "{}", done.result);
+    assert_eq!(done.result["accountId"], "gh_news");
+    assert_eq!(done.result["buttonId"], 10);
+    assert_eq!(done.result["key"], "k_help");
+    assert_eq!(done.result["profileProjection"], "not_applicable");
+    let events = core.store.events("one", 0, 100).unwrap();
+    assert!(
+        !events.iter().any(|e| e.kind == "friend_request.updated"),
+        "menu click must not emit friend_request.updated: {events:?}"
+    );
+
+    // Replaying the same idempotency key with the same body returns the original operation without a second RPC.
+    let replayed = core
+        .click_official_account_menu(
+            "one",
+            "gh_news",
+            crate::OfficialAccountMenuClickRequest {
+                button_id: 10,
+                key: "k_help".into(),
+            },
+            "click-key-1",
+        )
+        .await
+        .unwrap();
+    assert_eq!(replayed.id, op.id);
+    assert_eq!(mock.seen_contact_rpcs.lock().unwrap().len(), 1);
+
+    // Reusing the same idempotency key with a different button fails with IDEMPOTENCY_CONFLICT.
+    let conflict = core
+        .click_official_account_menu(
+            "one",
+            "gh_news",
+            crate::OfficialAccountMenuClickRequest {
+                button_id: 11,
+                key: "k_other".into(),
+            },
+            "click-key-1",
+        )
+        .await
+        .unwrap_err();
+    assert!(codes::IDEMPOTENCY_CONFLICT.is(&conflict));
+
+    // 3. Read-only notices query returns decoded templates and preserves AUTH_REQUIRED on Ret = -13.
+    mock.notice_replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(SubscribeMsgReply {
+            is_open: true,
+            wording: Some("Receive updates".into()),
+            account_name: Some("Daily News".into()),
+            account_icon_url: Some("https://img/i1".into()),
+            notify_switch_status: Some(1),
+            items: vec![SubscribeMsgItem {
+                template_id: "tpl_1".into(),
+                title: "Breaking alert".into(),
+                setting_status: 1,
+                is_open: true,
+                is_ban: false,
+            }],
+        }));
+    let notices = core
+        .official_account_notices("one", "gh_news")
+        .await
+        .unwrap();
+    assert!(notices.is_open);
+    assert_eq!(notices.wording.as_deref(), Some("Receive updates"));
+    assert_eq!(notices.items.len(), 1);
+    assert_eq!(notices.items[0].template_id, "tpl_1");
+
+    mock.notice_replies
+        .lock()
+        .unwrap()
+        .push_back(Err(anyhow::Error::new(
+            wechat_protocol::ServiceRejected::new(wechat_protocol::Service::Biz, -13),
+        )));
+    let auth_err = core
+        .official_account_notices("one", "gh_news")
+        .await
+        .unwrap_err();
+    assert!(codes::AUTH_REQUIRED.is(&auth_err));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn official_account_menu_click_and_notices_error_paths() {
+    let (_dir, core, mock) = fixture();
+    core.store
+        .put_runtime("one", "desired", b"connected")
+        .unwrap();
+    core.store
+        .put_runtime(
+            "one",
+            "validated-generation",
+            core.ownership_generation.as_bytes(),
+        )
+        .unwrap();
+
+    // Seed an unfollowed Official Account row (flag = 2, bit 1 clear) and confirm
+    // menu clicks reject it with OFFICIAL_ACCOUNT_NOT_FOUND.
+    let (location, _) = core.profile_location_keys("one").unwrap();
+    let conn =
+        rusqlite::Connection::open(location.root().join("db_storage/contact/contact.db")).unwrap();
+    assert_eq!(
+        unsafe { rusqlite::ffi::sqlite3_key(conn.handle(), [7u8; 32].as_ptr().cast(), 32) },
+        0
+    );
+    conn.execute_batch(
+        "PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;",
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO contact(id,username,local_type,alias,encrypt_username,flag,delete_flag,\
+         verify_flag,remark,remark_quan_pin,remark_pin_yin_initial,nick_name,pin_yin_initial,\
+         quan_pin,big_head_url,small_head_url,head_img_md5,chat_room_notify,is_in_chat_room,\
+         description,extra_buffer,chat_room_type) VALUES \
+         (13,'gh_unfollowed',1,'oldoa','',2,0,24,'','','','Old OA','OO','OldOA',\
+          '','','',0,0,'',X'',0)",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let unfollowed_err = core
+        .click_official_account_menu(
+            "one",
+            "gh_unfollowed",
+            crate::OfficialAccountMenuClickRequest {
+                button_id: 1,
+                key: "k_help".into(),
+            },
+            "click-unfollowed-1",
+        )
+        .await
+        .unwrap_err();
+    assert!(codes::OFFICIAL_ACCOUNT_NOT_FOUND.is_in(&unfollowed_err));
+
+    // Malformed CGI 359 wire reply transitions operation to needs_review (never silently succeeds).
+    mock.contact_rpc_replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(vec![0xff, 0xff, 0xff]));
+    let bad_op = core
+        .click_official_account_menu(
+            "one",
+            "gh_news",
+            crate::OfficialAccountMenuClickRequest {
+                button_id: 10,
+                key: "k_help".into(),
+            },
+            "click-bad-wire",
+        )
+        .await
+        .unwrap();
+    let bad_done = wait_contact_op(&core, &bad_op.id).await;
+    assert_eq!(bad_done.state, "needs_review", "{}", bad_done.result);
+
+    // Non-session CGI 359 rejection (Ret = -1) records rejected failure with serviceCode.
+    mock.contact_rpc_replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(p::message(&[p::bytes(1, &p::int32(1, -1))]).unwrap()));
+    let rej_op = core
+        .click_official_account_menu(
+            "one",
+            "gh_news",
+            crate::OfficialAccountMenuClickRequest {
+                button_id: 10,
+                key: "k_help".into(),
+            },
+            "click-rejected",
+        )
+        .await
+        .unwrap();
+    let rej_done = wait_contact_op(&core, &rej_op.id).await;
+    assert_eq!(rej_done.state, "failed", "{}", rej_done.result);
+    assert_eq!(rej_done.result["remoteOutcome"], "rejected");
+    assert_eq!(rej_done.result["serviceCode"], -1);
+
+    // Notices error mapping: wrapped BizReplyInvalid, non-session ServiceRejected, unknown OA.
+    mock.notice_replies
+        .lock()
+        .unwrap()
+        .push_back(Err(anyhow::Error::new(
+            wechat_protocol::official_accounts::BizReplyInvalid,
+        )
+        .context("wrapped_by_exchange")));
+    let invalid_err = core
+        .official_account_notices("one", "gh_news")
+        .await
+        .unwrap_err();
+    assert!(codes::OFFICIAL_ACCOUNT_REPLY_INVALID.is_in(&invalid_err));
+
+    mock.notice_replies
+        .lock()
+        .unwrap()
+        .push_back(Err(anyhow::Error::new(
+            wechat_protocol::ServiceRejected::new(wechat_protocol::Service::Biz, -4),
+        )));
+    let rejected_err = core
+        .official_account_notices("one", "gh_news")
+        .await
+        .unwrap_err();
+    assert!(codes::OFFICIAL_ACCOUNT_UPSTREAM_REJECTED.is_in(&rejected_err));
+
+    let missing_err = core
+        .official_account_notices("one", "wxid_friend")
+        .await
+        .unwrap_err();
+    assert!(codes::OFFICIAL_ACCOUNT_NOT_FOUND.is_in(&missing_err));
 }
