@@ -1,7 +1,7 @@
 ---
 title: 管理群聊
 description: 读取和刷新群聊，修改群名称、成员和通知设置，以及 @ 提醒群成员。
-sourceHash: "c833c66bb6eb"
+sourceHash: "8088a2e1b9a3"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -49,7 +49,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 ## 修改群聊 \{#edit-a-group}
 
-每次修改都会返回一个操作。其他人可以看到、且无法撤回的修改（创建群聊、修改群名称、添加或移除成员、退出群聊、发布群公告）需要 `Idempotency-Key`：响应丢失后，使用相同的键发送相同的请求，即可获得原来的操作，而不会造成第二次修改。设置类修改（备注、保存到通讯录、你在群内的昵称、消息免打扰、置顶，以及清空群公告）重复执行结果相同，因此不需要键；即使发送了键，也会被忽略。
+每次修改都会返回一个操作。其他人可以看到、且无法撤回的修改（创建群聊、修改群名称、添加或移除成员、退出群聊、发布群公告）需要 `Idempotency-Key`：响应丢失后，使用相同的键发送相同的请求，即可获得原来的操作，而不会造成第二次修改。设置类修改（备注、保存到通讯录、你在群内的昵称、消息免打扰、置顶聊天，以及清空群公告）重复执行结果相同，因此不需要键；即使发送了键，也会被忽略。
 
 <Tabs syncKey="client">
 <TabItem label="App">
@@ -118,6 +118,14 @@ wx groups qr-code '123456@chatroom' --output group-qr.png
 
 将成员设为管理员，或取消其管理员身份。无论哪种情况，他们都会留在群中。你还可以选择新成员入群前是否需要审批。微信通常只允许群主更改管理员。
 
+<Tabs syncKey="client">
+<TabItem label="App">
+
+打开群聊的**会话详情**面板。成员列表中，这些成员旁会显示**群主**和**管理员**标签；**入群审批**会显示新成员入群前是否需要审批。如果你是群主，可以切换**入群审批**，或选择**管理员**，添加或移除最多三位管理员。
+
+</TabItem>
+<TabItem label="CLI">
+
 ```bash
 wx groups admins add '123456@chatroom' MEMBER_ID
 wx groups admins remove '123456@chatroom' MEMBER_ID
@@ -126,13 +134,27 @@ wx groups join-approval '123456@chatroom' on
 
 `wx groups get` 会在 `administratorIds` 和 `joinApproval` 中显示当前状态。
 
-每次修改后，Daemon 都会重新从微信读取该群，并且只有修改生效后才报告成功。如果微信拒绝，你会收到 `group_change_rejected`。如果修改未生效，或结果未知，你会收到 `group_change_uncertain`：请再次运行同一命令。如果修改其实已经生效，该命令不会再次发送。
+</TabItem>
+<TabItem label="HTTP API">
 
-通过 HTTP 时，使用 `PUT` 和 `DELETE /accounts/$ACCOUNT/groups/GROUP_ID/administrators/MEMBER_ID`，以及 `PUT /accounts/$ACCOUNT/groups/GROUP_ID/join-approval`，请求体为 `{"required": true}` 或 `{"required": false}`。
+使用 `PUT` 和 `DELETE /accounts/$ACCOUNT/groups/GROUP_ID/administrators/MEMBER_ID`，以及 `PUT /accounts/$ACCOUNT/groups/GROUP_ID/join-approval`，请求体为 `{"required": true}` 或 `{"required": false}`。
+
+</TabItem>
+</Tabs>
+
+每次修改后，Daemon 都会重新从微信读取该群，并且只有修改生效后才报告成功。如果微信拒绝，你会收到 `group_change_rejected`。如果修改未生效，或结果未知，你会收到 `group_change_uncertain`：请再次运行同一命令。如果修改其实已经生效，该命令不会再次发送。
 
 ### 置顶消息 \{#pinned-messages}
 
 置顶一条消息，可使其在群聊顶部对所有成员保持显示。哪些成员可以置顶由微信决定，通常为群主和管理员。微信拒绝时，你会收到 `group_pin_rejected`。列表每次都会从微信实时读取。
+
+<Tabs syncKey="client">
+<TabItem label="App">
+
+置顶消息会显示在群聊标题下方一条可关闭的横条中，也会出现在**会话详情**的**置顶消息**中；如果置顶的消息在当前聊天中，选择某条置顶即可跳转到该消息。如果你是群主或管理员，可打开消息的**更多**菜单并选择**群内置顶**，也可在**置顶消息**或消息菜单中取消置顶。群内已有五条置顶时，确认后可以替换最早的一条。
+
+</TabItem>
+<TabItem label="CLI">
 
 ```bash
 wx groups pins list '123456@chatroom'
@@ -141,6 +163,14 @@ wx groups pins remove '123456@chatroom' PIN_ID
 ```
 
 从 `wx messages list` 获取 `MESSAGE_ID`，从置顶列表中的 `id` 获取 `PIN_ID`。置顶一条已经置顶的消息会返回其已有的置顶记录，因此响应丢失后，请再次运行同一命令。大多数消息都可以置顶，包括照片、语音消息、文件和链接。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+使用 `GET` 和 `POST /accounts/$ACCOUNT/groups/GROUP_ID/pins`，请求体为 `{"messageId": ..., "replaceEarliest": true}`（`replaceEarliest` 为可选项），以及 `DELETE /accounts/$ACCOUNT/groups/GROUP_ID/pins/PIN_ID`。
+
+</TabItem>
+</Tabs>
 
 每条置顶都带有一段简短文字：先是代表消息类型的表情，然后是消息自身的文字，例如 `📎 trip.pdf` 或 `🎤 3"`。这是 API 和 CLI 显示的内容，也是发送到微信群中的内容。成员的微信应用可能会改为显示其自己的标签，例如 `[文件] trip.pdf`。文本消息、引用、接龙和群公告的置顶只包含其文字。各表情的含义为：📷 照片、🎬 视频、😀 表情、🎤 语音、📍 位置、📞 语音通话、📹 视频通话、📇 账号名片、🎵 音乐、🔗 链接、📎 文件、💬 聊天记录、📝 笔记、📱 小程序、📺 视频号帖子和 🔴 视频号直播。
 
@@ -153,8 +183,6 @@ wx groups pins remove '123456@chatroom' PIN_ID
 每个群最多置顶五条消息。第六条会被拒绝，并返回 `group_pin_limit_reached`，错误中会指出最早的那条置顶。若要替换它，请添加 `--replace-earliest`。
 
 有人置顶或取消置顶消息时，群聊历史中会显示一条通知。该通知不计入未读消息。
-
-通过 HTTP 时，使用 `GET` 和 `POST /accounts/$ACCOUNT/groups/GROUP_ID/pins`，请求体为 `{"messageId": ..., "replaceEarliest": true}`（`replaceEarliest` 为可选项），以及 `DELETE /accounts/$ACCOUNT/groups/GROUP_ID/pins/PIN_ID`。
 
 ### 消息免打扰 \{#notifications}
 
