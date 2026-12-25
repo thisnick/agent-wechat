@@ -16,7 +16,7 @@ import {
   classifyWechatLookupTargets,
   LOCAL_SECTION_ORDER,
   normalizeOmniScope,
-  OmniWechatCache,
+  type OmniWechatCache,
   SCROLLABLE_OMNI_SCOPES,
   SECTION_SOURCES,
   type LocalHit,
@@ -54,6 +54,10 @@ function scopeLabel(scope: OmniScope): string {
 
 const scopeScrollStep = (viewportWidth: number) => Math.max(120, viewportWidth * 0.75);
 
+function requestKind(request: NativeContactRequest): "contacts" | "otherPeople" {
+  return request.isContact ? "contacts" : "otherPeople";
+}
+
 export function OmniSearchDialog({
   connection,
   account,
@@ -84,31 +88,31 @@ export function OmniSearchDialog({
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<OmniScope>(() => normalizeOmniScope(initialScope));
   const [composing, setComposing] = useState(false);
-  const [requestLimits, setRequestLimits] = useState({ contacts: 15, otherPeople: 15 });
+  const requestLimitsKey = `${account}\0${scope}\0${query}`;
+  const [requestLimitsState, setRequestLimitsState] = useState({ key: requestLimitsKey, contacts: 15, otherPeople: 15 });
+  const requestLimits = requestLimitsState.key === requestLimitsKey ? requestLimitsState : { key: requestLimitsKey, contacts: 15, otherPeople: 15 };
   const prevRequestsRef = useRef(requests);
 
   const trimmed = query.trim();
 
-  useEffect(() => {
-    setRequestLimits({ contacts: 15, otherPeople: 15 });
-  }, [account, query, scope]);
-
   const local = useOmniLocalSearch({ connection, account, query, scope, composing });
   const wechat = useOmniWechatLookup({ connection, account, query, cache: wechatCache });
-  const { invalidateAccountCache, cancel: cancelWechatLookup } = wechat;
+  const { invalidateAccountCache, refreshFound } = wechat;
   const personFound = wechat.entries.person.status === "found";
 
   // If contact requests changed (for example after sending or accepting a request in
-  // ContactDetailDialog), invalidate cached person lookups so stale Add contact buttons clear.
+  // ContactDetailDialog), invalidate cached person lookups and refresh any already-found
+  // person row so stale Add contact buttons update to Request sent / View.
   useEffect(() => {
     if (prevRequestsRef.current !== requests) {
       prevRequestsRef.current = requests;
-      invalidateAccountCache();
       if (personFound) {
-        cancelWechatLookup("person");
+        refreshFound("person");
+      } else {
+        invalidateAccountCache();
       }
     }
-  }, [requests, invalidateAccountCache, cancelWechatLookup, personFound]);
+  }, [requests, invalidateAccountCache, refreshFound, personFound]);
 
   const filteredRequests = useMemo(() => {
     const folded = trimmed.toLowerCase();
@@ -119,14 +123,14 @@ export function OmniSearchDialog({
     );
   }, [requests, scope, trimmed]);
 
-  const requestKind = (request: NativeContactRequest): "contacts" | "otherPeople" => (request.isContact ? "contacts" : "otherPeople");
-
+  const contactsLimit = requestLimits.contacts;
+  const otherPeopleLimit = requestLimits.otherPeople;
   const visibleRequests = useMemo(
-    () =>
-      (["contacts", "otherPeople"] as const).flatMap((kind) =>
-        filteredRequests.filter((request) => requestKind(request) === kind).slice(0, requestLimits[kind]),
-      ),
-    [filteredRequests, requestLimits],
+    () => [
+      ...filteredRequests.filter((request) => requestKind(request) === "contacts").slice(0, contactsLimit),
+      ...filteredRequests.filter((request) => requestKind(request) === "otherPeople").slice(0, otherPeopleLimit),
+    ],
+    [filteredRequests, contactsLimit, otherPeopleLimit],
   );
 
   const merged = useMemo(
@@ -155,8 +159,7 @@ export function OmniSearchDialog({
   function sectionHasMore(kind: LocalSectionKind): boolean {
     return (
       SECTION_SOURCES[kind].some((source) => Boolean(local.pages[source]?.nextCursor || local.pages[source]?.error)) ||
-      ((kind === "contacts" || kind === "otherPeople") &&
-        filteredRequests.filter((request) => requestKind(request) === kind).length > requestLimits[kind])
+      ((kind === "contacts" || kind === "otherPeople") && filteredRequests.filter((request) => requestKind(request) === kind).length > requestLimits[kind])
     );
   }
 
@@ -175,7 +178,10 @@ export function OmniSearchDialog({
       }
     }
     if (kind === "contacts" || kind === "otherPeople") {
-      setRequestLimits((current) => ({ ...current, [kind]: current[kind] + 15 }));
+      setRequestLimitsState((current) => {
+        const base = current.key === requestLimitsKey ? current : { key: requestLimitsKey, contacts: 15, otherPeople: 15 };
+        return { ...base, [kind]: base[kind] + 15 };
+      });
     }
   }
 
@@ -254,8 +260,7 @@ export function OmniSearchDialog({
   });
 
   const hasAnyError = Object.values(local.pages).some((page) => Boolean(page?.error));
-  const needsQueryForScope =
-    !trimmed && (scope === "messages" || scope === "favorites" || scope === "moments" || scope === "otherPeople");
+  const needsQueryForScope = !trimmed && (scope === "messages" || scope === "favorites" || scope === "moments" || scope === "otherPeople");
   const showLocalEmptyAboveWechat = !merged.length && !local.anyLoading && !hasAnyError && !needsQueryForScope && wechatTargets.length > 0;
   const showFullEmpty = !merged.length && !local.anyLoading && !hasAnyError && wechatTargets.length === 0;
 
@@ -287,9 +292,7 @@ export function OmniSearchDialog({
           }}
         />
         {local.anyLoading && <Spinner size="xs" />}
-        {query.length > 0 && (
-          <CloseButton size="xs" shape="circle" label={t("omniSearch.clearQuery")} title={false} onClick={() => setQuery("")} />
-        )}
+        {query.length > 0 && <CloseButton size="xs" shape="circle" label={t("omniSearch.clearQuery")} title={false} onClick={() => setQuery("")} />}
         <button type="button" className="omni-esc-btn" onClick={close} aria-label={t("contactsUi.close")}>
           Esc
         </button>
@@ -359,9 +362,7 @@ export function OmniSearchDialog({
         />
 
         {showFullEmpty && (
-          <Command.Empty>
-            {needsQueryForScope ? t("omniSearch.typeToSearchScope", { scope: scopeLabel(scope) }) : t("main.noMatches")}
-          </Command.Empty>
+          <Command.Empty>{needsQueryForScope ? t("omniSearch.typeToSearchScope", { scope: scopeLabel(scope) }) : t("main.noMatches")}</Command.Empty>
         )}
       </Command.List>
 

@@ -17,18 +17,8 @@ function KindTag({ target }: { target: WechatLookupTarget }) {
   );
 }
 
-function PersonFoundRow({
-  result,
-  onSelect,
-}: {
-  result: NativeContactSearch;
-  onSelect: (result: NativeContactSearch) => void;
-}) {
-  const statusText = result.contactId
-    ? t("omniSearch.alreadyInFriends")
-    : result.request
-      ? requestLabel(result.request)
-      : undefined;
+function PersonFoundRow({ result, onSelect }: { result: NativeContactSearch; onSelect: (result: NativeContactSearch) => void }) {
+  const statusText = result.contactId ? t("omniSearch.alreadyInFriends") : result.request ? requestLabel(result.request) : undefined;
   const actionLabel = result.contactId ? (
     <>
       <Icon name="chat" />
@@ -60,13 +50,7 @@ function PersonFoundRow({
   );
 }
 
-function OfficialAccountFoundRow({
-  result,
-  onSelect,
-}: {
-  result: OfficialAccountSearchResult;
-  onSelect: (result: OfficialAccountSearchResult) => void;
-}) {
+function OfficialAccountFoundRow({ result, onSelect }: { result: OfficialAccountSearchResult; onSelect: (result: OfficialAccountSearchResult) => void }) {
   const subtitle = result.signature?.trim() || result.alias?.trim() || undefined;
   const alreadyFollowed = Boolean(result.followed && result.existingAccountId);
 
@@ -189,9 +173,7 @@ export function OmniWechatSection({
               <div key={target} className="omni-remote-status" role="status">
                 <span className="omni-remote-status-copy">
                   <span className="omni-remote-status-title">
-                    <span>
-                      {target === "person" ? t("omniSearch.noPersonFound", { query }) : t("omniSearch.noOfficialAccountFound", { query })}
-                    </span>
+                    <span>{target === "person" ? t("omniSearch.noPersonFound", { query }) : t("omniSearch.noOfficialAccountFound", { query })}</span>
                     <KindTag target={target} />
                   </span>
                 </span>

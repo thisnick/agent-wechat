@@ -10,16 +10,7 @@ import {
 } from "@agent-wechat/shared";
 
 /** Scope pills shown in the OmniSearch bar (`all` pinned + 8 scrollable local scopes). */
-export type OmniScope =
-  | "all"
-  | "contacts"
-  | "groups"
-  | "messages"
-  | "favorites"
-  | "moments"
-  | "officialAccounts"
-  | "articles"
-  | "otherPeople";
+export type OmniScope = "all" | "contacts" | "groups" | "messages" | "favorites" | "moments" | "officialAccounts" | "articles" | "otherPeople";
 
 /** Ordered local scopes rendered inside the horizontal scroller beside pinned `all`. */
 export const SCROLLABLE_OMNI_SCOPES: readonly Exclude<OmniScope, "all">[] = [
@@ -57,16 +48,7 @@ export const ALL_SCOPE_SECTION_CAP = 3;
 export const LOCAL_SEARCH_DEBOUNCE_MS = 150;
 
 /** Backing daemon query sources for progressive local search. */
-export type LocalSearchSource =
-  | "contacts"
-  | "groups"
-  | "officialAccounts"
-  | "non_contact"
-  | "unknown"
-  | "messages"
-  | "favorites"
-  | "moments"
-  | "articles";
+export type LocalSearchSource = "contacts" | "groups" | "officialAccounts" | "non_contact" | "unknown" | "messages" | "favorites" | "moments" | "articles";
 
 export const SECTION_SOURCES: Record<LocalSectionKind, readonly LocalSearchSource[]> = {
   contacts: ["contacts"],
@@ -175,9 +157,7 @@ export function classifyWechatLookupTargets(rawQuery: string, scope: OmniScope):
   return ["person", "official_account"];
 }
 
-export type WechatLookupPayload =
-  | { target: "person"; result: NativeContactSearch }
-  | { target: "official_account"; result: OfficialAccountSearchResult };
+export type WechatLookupPayload = { target: "person"; result: NativeContactSearch } | { target: "official_account"; result: OfficialAccountSearchResult };
 
 export type WechatLookupEntryState =
   | { status: "idle" }
@@ -193,9 +173,7 @@ export const WECHAT_MIN_LOOKUP_INTERVAL_MS = 1_500;
 export const WECHAT_REJECTION_COOLDOWN_MS = 10_000;
 export const WECHAT_CACHE_MAX_ENTRIES = 32;
 
-type CacheRecord =
-  | { kind: "found"; payload: WechatLookupPayload; expiresAtMs: number }
-  | { kind: "not_found"; expiresAtMs: number };
+type CacheRecord = { kind: "found"; payload: WechatLookupPayload; expiresAtMs: number } | { kind: "not_found"; expiresAtMs: number };
 
 function cacheKey(account: string, target: WechatLookupTarget, query: string): string {
   return `${account}\0${target}\0${query.trim().toLowerCase()}`;
@@ -264,9 +242,6 @@ export function isWechatNotFoundError(error: unknown): boolean {
 export function isWechatRateLimitedError(error: unknown): boolean {
   if (!(error instanceof NativeApiError)) return false;
   return (
-    error.status === 429 ||
-    error.code === "contact_discovery_rejected" ||
-    error.code === "official_account_upstream_rejected" ||
-    error.code === "rate_limited"
+    error.status === 429 || error.code === "contact_discovery_rejected" || error.code === "official_account_upstream_rejected" || error.code === "rate_limited"
   );
 }

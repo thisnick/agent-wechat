@@ -42,7 +42,7 @@ export interface MergeableHit<TRequest> {
   id: string;
   name: string;
   subtitle?: string;
-  kind: "contacts" | "groups" | "messages" | "otherPeople" | "discovery";
+  kind: "contacts" | "groups" | "messages" | "favorites" | "moments" | "officialAccounts" | "articles" | "otherPeople" | "discovery";
   request?: TRequest;
 }
 

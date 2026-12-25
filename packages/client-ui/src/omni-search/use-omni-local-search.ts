@@ -1,10 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  isNativeTombstone,
-  type NativeContact,
-  type NativeGroup,
-  type NativeMessage,
-} from "@agent-wechat/shared";
+import { isNativeTombstone, type NativeContact, type NativeGroup, type NativeMessage } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
 import { favoriteDisplaySubtitle, favoriteDisplayTitle } from "../favorites/favorites-helpers.ts";
 import { t } from "../i18n.ts";
@@ -139,7 +134,7 @@ export function useOmniLocalSearch({
               kind: "groups",
               source,
             }));
-          nextCursor = page.nextCursor;
+          nextCursor = page.nextCursor ?? null;
         } else if (source === "officialAccounts") {
           const page = await client.officialAccounts(account, { ...(search ? { q: search } : {}), limit, cursor }, abort.signal);
           rows = page.items.map((oa) => ({
@@ -150,7 +145,7 @@ export function useOmniLocalSearch({
             source,
             officialAccount: oa,
           }));
-          nextCursor = page.nextCursor;
+          nextCursor = page.nextCursor ?? null;
         } else if (source === "messages") {
           const page = await client.searchMessages(account, { query: search, limit, cursor }, abort.signal);
           const snapshot = connection.session.snapshot();
@@ -170,7 +165,7 @@ export function useOmniLocalSearch({
               subtitle: msg.body ?? "",
               createdAt: toIsoDate(msg.createdAt),
             }));
-          nextCursor = page.nextCursor;
+          nextCursor = page.nextCursor ?? null;
           if ("scanComplete" in page && typeof page.scanComplete === "boolean") {
             scanComplete = page.scanComplete;
           }
@@ -185,7 +180,7 @@ export function useOmniLocalSearch({
             createdAt: toIsoDate(fav.updatedAt ?? fav.createdAt),
             favorite: fav,
           }));
-          nextCursor = page.nextCursor;
+          nextCursor = page.nextCursor ?? null;
           scanComplete = page.scanComplete;
           if (!abort.signal.aborted && (typeof page.synced === "boolean" || typeof page.pendingDetailsCount === "number")) {
             setFavoritesCoverage({
@@ -199,7 +194,7 @@ export function useOmniLocalSearch({
           const contacts = snapshot.account === account ? snapshot.contacts : [];
           rows = page.items.map((moment) => {
             const author = resolveMomentAuthor(moment.author, moment.authorName, contacts);
-            const firstComment = moment.comments.find((c) => !c.deleted && c.text.trim())?.text.trim();
+            const firstComment = moment.comments.find((c) => c.text.trim())?.text.trim();
             const location = formatMomentLocation(moment.location);
             const snippet = moment.text.trim() || moment.share?.title?.trim() || firstComment || location || "";
             return {
@@ -242,7 +237,7 @@ export function useOmniLocalSearch({
               };
             }),
           );
-          nextCursor = page.nextCursor;
+          nextCursor = page.nextCursor ?? null;
           scanComplete = page.scanComplete;
         } else {
           const relation = source === "contacts" ? "friend" : source;
@@ -254,15 +249,9 @@ export function useOmniLocalSearch({
               name: contact.displayName ?? contact.id,
               source,
               kind: source === "contacts" ? "contacts" : "otherPeople",
-              subtitle: t(
-                source === "contacts"
-                  ? "contactsUi.saved"
-                  : source === "non_contact"
-                    ? "contactsUi.notFriendsYet"
-                    : "contactsUi.fromLocalHistory",
-              ),
+              subtitle: t(source === "contacts" ? "contactsUi.saved" : source === "non_contact" ? "contactsUi.notFriendsYet" : "contactsUi.fromLocalHistory"),
             }));
-          nextCursor = page.nextCursor;
+          nextCursor = page.nextCursor ?? null;
         }
 
         if (abort.signal.aborted) return;

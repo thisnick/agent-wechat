@@ -25,7 +25,8 @@ export const omniSearchScenes = [
   {
     name: "omni-search-everything-local",
     route: "chats",
-    description: "OmniSearch showing grouped local results across Groups, Favorites, Moments and Saved Articles with the single-row scope strip and zero automatic WeChat requests.",
+    description:
+      "OmniSearch showing grouped local results across Groups, Favorites, Moments and Saved Articles with the single-row scope strip and zero automatic WeChat requests.",
     viewports: ["desktop", "narrow"],
     setup: searchEverythingWorld,
     target: () => ({ account: ACCOUNT.id }),
@@ -58,7 +59,8 @@ export const omniSearchScenes = [
   {
     name: "omni-search-on-wechat",
     route: "chats",
-    description: "Explicit On WeChat lookup showing clearly distinct Person and Official account tags on trigger rows and returned Official Account results below local matches.",
+    description:
+      "Explicit On WeChat lookup showing clearly distinct Person and Official account tags on trigger rows and returned Official Account results below local matches.",
     viewports: ["desktop", "narrow"],
     setup: searchEverythingWorld,
     target: () => ({ account: ACCOUNT.id }),

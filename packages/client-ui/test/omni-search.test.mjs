@@ -40,6 +40,19 @@ registerHooks({
   },
 });
 
+const { useOmniLocalSearch } = await import("../src/omni-search/use-omni-local-search.ts");
+const { useOmniWechatLookup } = await import("../src/omni-search/use-omni-wechat-lookup.ts");
+
+function LocalSearchHarness({ connection, account, query, scope, composing }) {
+  useOmniLocalSearch({ connection, account, query, scope, composing });
+  return null;
+}
+
+function WechatLookupHarness({ connection, account, query, cache, onState }) {
+  onState(useOmniWechatLookup({ connection, account, query, cache }));
+  return null;
+}
+
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 test("classifyWechatLookupTargets narrows by query shape and scope, and hides multi-word prose", () => {
@@ -144,7 +157,6 @@ test("WeChat error classification separates not-found from rate-limited failures
 
 test("useOmniLocalSearch never calls unfiltered /favorites or /moments and pauses while IME composing", async () => {
   const doc = ensureFakeDom();
-  const { useOmniLocalSearch } = await import("../src/omni-search/use-omni-local-search.ts");
   const calls = [];
   const fakeConnection = {
     session: {
@@ -185,33 +197,35 @@ test("useOmniLocalSearch never calls unfiltered /favorites or /moments and pause
   const container = doc.createElement("div");
   doc.body.appendChild(container);
   const root = createRoot(container);
-  function Harness({ query, scope, composing }) {
-    useOmniLocalSearch({ connection: fakeConnection, account: "acct1", query, scope, composing });
-    return null;
-  }
 
   try {
     // Empty query in All, Favorites, and Moments must NEVER call /favorites or /moments.
     for (const scope of ["all", "favorites", "moments"]) {
       await act(async () => {
-        root.render(createElement(Harness, { query: "", scope, composing: false }));
+        root.render(createElement(LocalSearchHarness, { connection: fakeConnection, account: "acct1", query: "", scope, composing: false }));
       });
       await settle();
     }
-    assert.equal(calls.some((c) => c.route === "favorites"), false);
-    assert.equal(calls.some((c) => c.route === "moments"), false);
+    assert.equal(
+      calls.some((c) => c.route === "favorites"),
+      false,
+    );
+    assert.equal(
+      calls.some((c) => c.route === "moments"),
+      false,
+    );
 
     // While composing IME input, no local search query fires.
     calls.length = 0;
     await act(async () => {
-      root.render(createElement(Harness, { query: "kafei", scope: "favorites", composing: true }));
+      root.render(createElement(LocalSearchHarness, { connection: fakeConnection, account: "acct1", query: "kafei", scope: "favorites", composing: true }));
     });
     await new Promise((resolve) => setTimeout(resolve, 200));
     assert.equal(calls.length, 0);
 
     // Once committed, local favorites search runs strictly with `search`.
     await act(async () => {
-      root.render(createElement(Harness, { query: "咖啡", scope: "favorites", composing: false }));
+      root.render(createElement(LocalSearchHarness, { connection: fakeConnection, account: "acct1", query: "咖啡", scope: "favorites", composing: false }));
     });
     await new Promise((resolve) => setTimeout(resolve, 200));
     assert.equal(calls.length, 1);
@@ -219,13 +233,12 @@ test("useOmniLocalSearch never calls unfiltered /favorites or /moments and pause
     assert.equal(calls[0].opts.search, "咖啡");
   } finally {
     await act(async () => root.unmount());
-    container.remove();
+    doc.body.removeChild(container);
   }
 });
 
 test("useOmniWechatLookup never auto-fires while typing and caches hits and not-found misses", async () => {
   const doc = ensureFakeDom();
-  const { useOmniWechatLookup } = await import("../src/omni-search/use-omni-wechat-lookup.ts");
   let personCalls = 0;
   let oaCalls = 0;
   const fakeConnection = {
@@ -255,14 +268,13 @@ test("useOmniWechatLookup never auto-fires while typing and caches hits and not-
   doc.body.appendChild(container);
   const root = createRoot(container);
   let latest;
-  function Harness({ query }) {
-    latest = useOmniWechatLookup({ connection: fakeConnection, account: "acct1", query, cache });
-    return null;
-  }
+  const onState = (state) => {
+    latest = state;
+  };
 
   try {
     await act(async () => {
-      root.render(createElement(Harness, { query: "avery.example" }));
+      root.render(createElement(WechatLookupHarness, { connection: fakeConnection, account: "acct1", query: "avery.example", cache, onState }));
     });
     await new Promise((resolve) => setTimeout(resolve, 700));
     // Zero automatic requests after 700 ms (old 600 ms auto-fire is gone!).
@@ -280,16 +292,16 @@ test("useOmniWechatLookup never auto-fires while typing and caches hits and not-
 
     // Changing query and returning reuses cache without repeating CGI 106.
     await act(async () => {
-      root.render(createElement(Harness, { query: "other" }));
+      root.render(createElement(WechatLookupHarness, { connection: fakeConnection, account: "acct1", query: "other", cache, onState }));
     });
     await act(async () => {
-      root.render(createElement(Harness, { query: "avery.example" }));
+      root.render(createElement(WechatLookupHarness, { connection: fakeConnection, account: "acct1", query: "avery.example", cache, onState }));
     });
     assert.equal(latest.entries.person.status, "found");
     assert.equal(personCalls, 1);
   } finally {
     await act(async () => root.unmount());
-    container.remove();
+    doc.body.removeChild(container);
   }
 });
 

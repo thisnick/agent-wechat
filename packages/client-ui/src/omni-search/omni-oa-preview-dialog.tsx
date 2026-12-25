@@ -56,14 +56,7 @@ export function OmniOfficialAccountPreviewDialog({
   }
 
   return (
-    <Dialog
-      size="md"
-      labelledBy="omni-oa-preview-title"
-      busy={following}
-      closeDisabled={following}
-      className="oa-dialog"
-      onClose={onClose}
-    >
+    <Dialog size="md" labelledBy="omni-oa-preview-title" busy={following} closeDisabled={following} className="oa-dialog" onClose={onClose}>
       <ModalHeader
         titleId="omni-oa-preview-title"
         title={emojiText(match.displayName)}

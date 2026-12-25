@@ -149,11 +149,7 @@ export function OmniLocalSections({
                   }}
                   onClick={() => onLoadMoreSection(kind)}
                 >
-                  {isLoading
-                    ? t("contactsUi.loadingResults")
-                    : scanOlder
-                      ? t("omniSearch.searchOlder")
-                      : t("contactsUi.loadMore")}
+                  {isLoading ? t("contactsUi.loadingResults") : scanOlder ? t("omniSearch.searchOlder") : t("contactsUi.loadMore")}
                 </button>
               )}
             </Command.Group>
