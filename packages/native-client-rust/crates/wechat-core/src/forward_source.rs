@@ -134,6 +134,36 @@ pub(super) fn upload_name(preferred: Option<String>, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_owned())
 }
 
+/// Result of resolving an image for a separate-mode forward. When an opportunistic
+/// `Original` upgrade (or a cached `Original`) has a usable cached `Standard` backup,
+/// `fallback` lets staging fall back to `Standard` instead of failing the step.
+pub(super) struct ResolvedSeparateImage {
+    pub(super) asset: crate::MediaAsset,
+    pub(super) fallback: Option<crate::MediaAsset>,
+}
+
+/// Whether an `Original` image asset can be sent as-is without WXGF decoding and fits
+/// the outbound image size limit.
+fn is_sendable_original_image(asset: &crate::MediaAsset) -> bool {
+    asset.actual_variant == Some(MediaVariant::Original)
+        && asset.content_type.as_deref() != Some("image/x-wxgf")
+        && asset
+            .byte_length
+            .is_none_or(|n| n > 0 && n <= MediaKind::Image.max_source_bytes() as u64)
+}
+
+fn cached_standard_image(assets: &[crate::MediaAsset]) -> Option<crate::MediaAsset> {
+    assets
+        .iter()
+        .find(|a| {
+            a.state == "available"
+                && a.variant == MediaVariant::Standard
+                && a.actual_variant == Some(MediaVariant::Standard)
+                && a.content_type.as_deref() != Some("image/x-wxgf")
+        })
+        .cloned()
+}
+
 impl Core {
     /// A non-thumbnail copy of a selected message's media: the best cached copy, else the first
     /// one that downloads. Copies larger than `max_bytes` are skipped before any download.
@@ -184,19 +214,21 @@ impl Core {
         bail!(codes::FORWARD_MEDIA_UNAVAILABLE)
     }
 
-    /// Resolve the image copy for a separate-mode forward. When a verified `Original` is already
-    /// cached, returns it immediately. When a non-original copy (such as `Standard`) is cached
-    /// and a non-expired `Original` is downloadable, tries to download the `Original` within the
-    /// remaining `original_wait` budget (deducting elapsed wait time) and falls back to the
-    /// cached copy if the download fails, expires, or times out. When nothing is cached yet,
-    /// downloads the best available copy (`Original` first, then `Standard`).
+    /// Resolve the image copy for a separate-mode forward. When a sendable `Original` is already
+    /// cached, returns it immediately (keeping any cached `Standard` as a staging fallback). When
+    /// a non-original copy (such as `Standard`) is cached and a non-expired `Original` is
+    /// downloadable, tries to download the `Original` within the remaining `original_wait` budget
+    /// (deducting elapsed wait time), accepts it only when it can be sent as-is (not WXGF), and
+    /// keeps the cached copy as fallback if the download fails, expires, times out, yields WXGF,
+    /// or fails to stage. When nothing is cached yet, downloads the best available copy
+    /// (`Original` first, then `Standard`).
     pub(super) async fn resolve_separate_image_asset(
         self: &Arc<Self>,
         account: &str,
         source_message_id: &str,
         cancel: &AtomicBool,
         original_wait: &mut Duration,
-    ) -> Result<crate::MediaAsset> {
+    ) -> Result<ResolvedSeparateImage> {
         let assets = {
             let core = self.clone();
             let account = account.to_owned();
@@ -205,7 +237,23 @@ impl Core {
         };
         if let Some(cached) = pick_forward_cached_asset(&assets) {
             if cached.actual_variant == Some(MediaVariant::Original) {
-                return Ok(cached);
+                let fallback = cached_standard_image(&assets);
+                if is_sendable_original_image(&cached) {
+                    return Ok(ResolvedSeparateImage {
+                        asset: cached,
+                        fallback,
+                    });
+                }
+                if let Some(standard) = fallback {
+                    return Ok(ResolvedSeparateImage {
+                        asset: standard,
+                        fallback: None,
+                    });
+                }
+                return Ok(ResolvedSeparateImage {
+                    asset: cached,
+                    fallback: None,
+                });
             }
             if !original_wait.is_zero() {
                 if let Some(original) = assets.iter().find(|a| {
@@ -222,10 +270,11 @@ impl Core {
                     .await;
                     *original_wait = original_wait.saturating_sub(started.elapsed());
                     match attempt {
-                        Ok(Ok(Some(asset)))
-                            if asset.actual_variant == Some(MediaVariant::Original) =>
-                        {
-                            return Ok(asset);
+                        Ok(Ok(Some(asset))) if is_sendable_original_image(&asset) => {
+                            return Ok(ResolvedSeparateImage {
+                                asset,
+                                fallback: Some(cached),
+                            });
                         }
                         Ok(Err(error))
                             if codes::CANCELLED.is(&error)
@@ -239,15 +288,108 @@ impl Core {
                     }
                 }
             }
-            return Ok(cached);
+            return Ok(ResolvedSeparateImage {
+                asset: cached,
+                fallback: None,
+            });
         }
-        self.resolve_uncached_media_asset(account, source_message_id, &assets, cancel)
+        let asset = self
+            .resolve_uncached_media_asset(account, source_message_id, &assets, cancel)
+            .await?;
+        Ok(ResolvedSeparateImage {
+            asset,
+            fallback: None,
+        })
+    }
+
+    /// Stage a resolved separate-mode image, falling back to its cached backup copy if
+    /// staging the `Original` fails or produces a non-original (e.g. decoded WXGF) upload.
+    pub(super) async fn stage_separate_image_with_fallback(
+        self: &Arc<Self>,
+        account: &str,
+        resolved: ResolvedSeparateImage,
+        filename: Option<String>,
+        cancel: &AtomicBool,
+    ) -> Result<PreparedForwardSource> {
+        let ResolvedSeparateImage { asset, fallback } = resolved;
+        match self
+            .stage_forward_media_source(account, &asset, MediaKind::Image, filename.clone())
             .await
+        {
+            Ok(prepared) => {
+                if let Some(fallback) = fallback {
+                    let staged_original = matches!(
+                        &prepared,
+                        PreparedForwardSource::Media {
+                            actual_variant: Some(MediaVariant::Original),
+                            ..
+                        }
+                    );
+                    if !staged_original {
+                        if let Some(source_id) = prepared.media_source_id() {
+                            let core = self.clone();
+                            let account_s = account.to_owned();
+                            let source_s = source_id.to_owned();
+                            let _ = blocking(move || {
+                                core.store.delete_media_source(&account_s, &source_s)
+                            })
+                            .await;
+                        }
+                        self.check_forward_running(cancel)?;
+                        return self
+                            .stage_forward_media_source(
+                                account,
+                                &fallback,
+                                MediaKind::Image,
+                                filename,
+                            )
+                            .await;
+                    }
+                }
+                Ok(prepared)
+            }
+            Err(err) => {
+                if let Some(fallback) = fallback {
+                    self.check_forward_running(cancel)?;
+                    self.stage_forward_media_source(account, &fallback, MediaKind::Image, filename)
+                        .await
+                } else {
+                    Err(err)
+                }
+            }
+        }
+    }
+
+    /// Resolve and stage one separate-mode media step.
+    pub(super) async fn prepare_forward_media_source(
+        self: &Arc<Self>,
+        account: &str,
+        source_message_id: &str,
+        kind: MediaKind,
+        filename: Option<String>,
+        cancel: &AtomicBool,
+        original_wait: &mut Duration,
+    ) -> Result<PreparedForwardSource> {
+        if kind == MediaKind::Image {
+            let resolved = self
+                .resolve_separate_image_asset(account, source_message_id, cancel, original_wait)
+                .await?;
+            self.check_forward_running(cancel)?;
+            self.stage_separate_image_with_fallback(account, resolved, filename, cancel)
+                .await
+        } else {
+            let asset = self
+                .resolve_source_media_asset(account, source_message_id, cancel, None)
+                .await?;
+            self.check_forward_running(cancel)?;
+            self.stage_forward_media_source(account, &asset, kind, filename)
+                .await
+        }
     }
 
     /// Stage a resolved source media asset as an outbound upload source, decoding WXGF images
     /// first and carrying `asset.actual_variant` so separate-mode forwards send verified image
-    /// originals as original without mislabeling standard or unverified copies.
+    /// originals as original without mislabeling standard, unverified, or decoded WXGF copies.
     pub(super) async fn stage_forward_media_source(
         self: &Arc<Self>,
         account: &str,
@@ -263,9 +405,9 @@ impl Core {
             preferred_name.or_else(|| asset.filename.clone()),
             fallback_upload_name(media_kind),
         );
-        let source_id = blocking(move || -> Result<String> {
-            let mut stream = core.media_content_stream(&account_s, &asset_id, |_, _| None)?;
-            let uploaded =
+        let (source_id, staged_variant) =
+            blocking(move || -> Result<(String, Option<MediaVariant>)> {
+                let mut stream = core.media_content_stream(&account_s, &asset_id, |_, _| None)?;
                 if media_kind == MediaKind::Image && stream.content_type == "image/x-wxgf" {
                     use std::io::Read;
                     let mut raw = Vec::new();
@@ -283,26 +425,34 @@ impl Core {
                         "image/gif" => "forwarded-image.gif",
                         _ => "forwarded-image.jpg",
                     };
-                    core.upload_source(
+                    let uploaded = core.upload_source(
                         &account_s,
                         upload_name,
                         &decoded.inspection.content_type,
                         &decoded.bytes,
-                    )?
+                    )?;
+                    // A decoded WXGF still is a lossy single-frame preview, never the original.
+                    Ok((uploaded.id, None))
                 } else {
-                    core.upload_source_stream(
+                    if media_kind == MediaKind::Image {
+                        ensure!(
+                            stream.byte_length <= MediaKind::Image.max_source_bytes() as u64,
+                            codes::SOURCE_SIZE_LIMIT
+                        );
+                    }
+                    let uploaded = core.upload_source_stream(
                         &account_s,
                         &desired_name,
                         &stream.content_type,
                         &mut stream.body,
-                    )?
-                };
-            Ok(uploaded.id)
-        })
-        .await?;
+                    )?;
+                    Ok((uploaded.id, actual_variant))
+                }
+            })
+            .await?;
         Ok(PreparedForwardSource::Media {
             source_id,
-            actual_variant,
+            actual_variant: staged_variant,
         })
     }
 

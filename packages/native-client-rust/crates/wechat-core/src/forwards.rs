@@ -1401,20 +1401,18 @@ impl Core {
                     kind,
                     filename,
                 } => {
-                    let resolved = if *kind == MediaKind::Image {
-                        self.resolve_separate_image_asset(
+                    match self
+                        .prepare_forward_media_source(
                             account,
                             source_message_id,
+                            *kind,
+                            filename.clone(),
                             &cancel,
                             &mut original_upgrade_budget,
                         )
                         .await
-                    } else {
-                        self.resolve_source_media_asset(account, source_message_id, &cancel, None)
-                            .await
-                    };
-                    let asset = match resolved {
-                        Ok(asset) => asset,
+                    {
+                        Ok(prepared) => Some(prepared),
                         Err(err) => {
                             if codes::FORWARD_OPERATION_INTERRUPTED.is(&err)
                                 || (self.stopping.load(Ordering::Acquire)
@@ -1442,38 +1440,6 @@ impl Core {
                                 overall_code = Some("forward_media_unavailable".into());
                                 stop_state = Some("failed");
                             }
-                            break;
-                        }
-                    };
-                    if cancel.load(Ordering::SeqCst) {
-                        for item in receipts.items.iter_mut().skip(idx) {
-                            if item.state == "queued" {
-                                item.state = "cancelled".into();
-                            }
-                        }
-                        overall_code = Some("cancelled".into());
-                        stop_state = Some("cancelled");
-                        break;
-                    }
-                    if self.stopping.load(Ordering::Acquire) {
-                        bail!(codes::FORWARD_OPERATION_INTERRUPTED);
-                    }
-                    match self
-                        .stage_forward_media_source(account, &asset, *kind, filename.clone())
-                        .await
-                    {
-                        Ok(prepared) => Some(prepared),
-                        Err(_) => {
-                            receipts.items[idx].state = "failed".into();
-                            receipts.items[idx].error_code =
-                                Some("forward_media_unavailable".into());
-                            for rest in receipts.items.iter_mut().skip(idx + 1) {
-                                if rest.state == "queued" {
-                                    rest.state = "cancelled".into();
-                                }
-                            }
-                            overall_code = Some("forward_media_unavailable".into());
-                            stop_state = Some("failed");
                             break;
                         }
                     }

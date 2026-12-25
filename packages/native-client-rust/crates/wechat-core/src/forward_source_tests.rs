@@ -1140,8 +1140,9 @@ async fn separate_forward_falls_back_to_cached_standard_when_original_times_out(
         started.elapsed() < Duration::from_secs(3),
         "timed-out original wait must fall back promptly"
     );
-    assert_eq!(resolved.variant, MediaVariant::Standard);
-    assert_eq!(resolved.actual_variant, Some(MediaVariant::Standard));
+    assert_eq!(resolved.asset.variant, MediaVariant::Standard);
+    assert_eq!(resolved.asset.actual_variant, Some(MediaVariant::Standard));
+    assert!(resolved.fallback.is_none());
     assert!(
         budget.is_zero(),
         "timed-out attempt must exhaust the remaining upgrade budget"
@@ -1151,7 +1152,7 @@ async fn separate_forward_falls_back_to_cached_standard_when_original_times_out(
         source_id,
         actual_variant,
     } = core
-        .stage_forward_media_source("one", &resolved, MediaKind::Image, None)
+        .stage_forward_media_source("one", &resolved.asset, MediaKind::Image, None)
         .await
         .unwrap()
     else {
@@ -1215,12 +1216,13 @@ async fn separate_forward_upgraded_from_cached_standard_preserves_original_acros
         .resolve_separate_image_asset("one", &msg_id, &cancel, &mut budget)
         .await
         .unwrap();
-    assert_eq!(resolved.actual_variant, Some(MediaVariant::Original));
+    assert_eq!(resolved.asset.actual_variant, Some(MediaVariant::Original));
+    assert!(resolved.fallback.is_some());
     let PreparedForwardSource::Media {
         source_id,
         actual_variant,
     } = core
-        .stage_forward_media_source("one", &resolved, MediaKind::Image, None)
+        .stage_forward_media_source("one", &resolved.asset, MediaKind::Image, None)
         .await
         .unwrap()
     else {
@@ -1292,4 +1294,186 @@ async fn separate_forward_upgraded_from_cached_standard_preserves_original_acros
         resumed[0].original_bytes.as_deref(),
         Some(orig_png.as_slice())
     );
+}
+
+async fn forward_separate_one(core: &Arc<Core>, key: &str, msg_id: String) -> Operation {
+    let op = core
+        .forward_messages(
+            "one",
+            key,
+            MessageForwardRequest {
+                destination: "peer".into(),
+                message_ids: vec![msg_id],
+                source_thread_id: Some("source".into()),
+                mode: MessageForwardMode::Separate,
+                title: None,
+                note: None,
+            },
+        )
+        .await
+        .unwrap();
+    wait_forward(core, &op.id).await
+}
+
+fn cache_standard_jpeg(core: &Core, msg_id: &str, std_jpeg: &[u8]) {
+    let std_asset = core
+        .media_assets("one", msg_id)
+        .unwrap()
+        .into_iter()
+        .find(|a| a.variant == MediaVariant::Standard)
+        .unwrap();
+    core.cache_asset(
+        "one",
+        &std_asset.id,
+        std_jpeg,
+        "image/jpeg",
+        Some(MediaVariant::Standard),
+        None,
+    )
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn separate_forward_wxgf_original_falls_back_to_cached_standard() {
+    let upstream = Arc::new(ForwardMediaUpstream::default());
+    let (_temp, core) = fixture(upstream.clone());
+    let decodable_wxgf = include_bytes!("../../wechat-media/tests/fixtures/static.wxgf");
+    let mut undecodable_wxgf = decodable_wxgf[..decodable_wxgf[4] as usize].to_vec();
+    undecodable_wxgf.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
+    assert_eq!(
+        wechat_media::inspect_image(&undecodable_wxgf)
+            .unwrap()
+            .content_type,
+        "image/x-wxgf"
+    );
+    assert!(wechat_media::wxgf_preview(&undecodable_wxgf).is_err());
+
+    let std_jpeg = sample_jpeg_with_comment(b"std-wxgf-fallback");
+    // 1) Cached Standard + pending decodable WXGF Original -> falls back to cached Standard.
+    upstream.store_object(
+        "src-big-81020",
+        MediaQuality::Original,
+        decodable_wxgf.to_vec(),
+    );
+    let dec_msg = seed_image_message_uncached(&core, "81020", true, decodable_wxgf, &std_jpeg);
+    cache_standard_jpeg(&core, &dec_msg, &std_jpeg);
+    let done_dec = forward_separate_one(&core, "fwd-wxgf-decodable-fallback", dec_msg).await;
+    assert_eq!(done_dec.state, "succeeded", "{done_dec:?}");
+
+    // 2) Cached Standard + pending undecodable WXGF Original -> falls back to cached Standard.
+    upstream.store_object(
+        "src-big-81021",
+        MediaQuality::Original,
+        undecodable_wxgf.clone(),
+    );
+    let bad_msg = seed_image_message_uncached(&core, "81021", true, &undecodable_wxgf, &std_jpeg);
+    cache_standard_jpeg(&core, &bad_msg, &std_jpeg);
+    let done_bad = forward_separate_one(&core, "fwd-wxgf-undecodable-fallback", bad_msg).await;
+    assert_eq!(done_bad.state, "succeeded", "{done_bad:?}");
+
+    // 3) Cached Standard + already-cached undecodable WXGF Original -> falls back to Standard.
+    let cached_bad_msg =
+        seed_image_message_uncached(&core, "81022", true, &undecodable_wxgf, &std_jpeg);
+    let cached_bad_orig = core
+        .media_assets("one", &cached_bad_msg)
+        .unwrap()
+        .into_iter()
+        .find(|a| a.variant == MediaVariant::Original)
+        .unwrap();
+    core.cache_asset(
+        "one",
+        &cached_bad_orig.id,
+        &undecodable_wxgf,
+        "image/x-wxgf",
+        Some(MediaVariant::Original),
+        None,
+    )
+    .unwrap();
+    cache_standard_jpeg(&core, &cached_bad_msg, &std_jpeg);
+    let done_cached_bad =
+        forward_separate_one(&core, "fwd-cached-wxgf-fallback", cached_bad_msg).await;
+    assert_eq!(done_cached_bad.state, "succeeded", "{done_cached_bad:?}");
+
+    let uploads = upstream.image_uploads.lock().unwrap().clone();
+    assert_eq!(uploads.len(), 3);
+    assert!(uploads.iter().all(|u| !u.with_original));
+    assert_eq!(uploads[0].standard_bytes, uploads[1].standard_bytes);
+    assert_eq!(uploads[1].standard_bytes, uploads[2].standard_bytes);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn separate_forward_decoded_wxgf_and_staging_failure_never_label_original() {
+    let upstream = Arc::new(ForwardMediaUpstream::default());
+    let (_temp, core) = fixture(upstream.clone());
+    let decodable_wxgf = include_bytes!("../../wechat-media/tests/fixtures/static.wxgf");
+    let std_jpeg = sample_jpeg_with_comment(b"std-stage-fallback");
+
+    // 1) A decoded WXGF still (when no Standard copy exists) is never labelled as Original.
+    if wechat_media::wxgf_preview(decodable_wxgf).is_ok() {
+        let wxgf_only_msg =
+            seed_image_message_uncached(&core, "81023", true, decodable_wxgf, &std_jpeg);
+        let wxgf_orig = core
+            .media_assets("one", &wxgf_only_msg)
+            .unwrap()
+            .into_iter()
+            .find(|a| a.variant == MediaVariant::Original)
+            .unwrap();
+        let cached = core
+            .cache_asset(
+                "one",
+                &wxgf_orig.id,
+                decodable_wxgf,
+                "image/x-wxgf",
+                Some(MediaVariant::Original),
+                None,
+            )
+            .unwrap();
+        let PreparedForwardSource::Media {
+            source_id,
+            actual_variant,
+        } = core
+            .stage_forward_media_source("one", &cached, MediaKind::Image, None)
+            .await
+            .unwrap()
+        else {
+            panic!("expected media prepared source");
+        };
+        assert_eq!(actual_variant, None);
+        assert_eq!(
+            forward_image_quality(MediaKind::Image, actual_variant),
+            None
+        );
+        let _ = core.store.delete_media_source("one", &source_id);
+    }
+
+    // 2) Any downloaded Original that fails to stage falls back to the cached Standard copy.
+    let orig_png = include_bytes!("../tests/fixtures/send-images/palette-banner.png");
+    upstream.store_object("src-big-81024", MediaQuality::Original, orig_png.to_vec());
+    let stage_fail_msg = seed_image_message_uncached(&core, "81024", true, orig_png, &std_jpeg);
+    cache_standard_jpeg(&core, &stage_fail_msg, &std_jpeg);
+    let cancel = AtomicBool::new(false);
+    let mut budget = ORIGINAL_UPGRADE_WAIT_LIMIT;
+    let mut resolved = core
+        .resolve_separate_image_asset("one", &stage_fail_msg, &cancel, &mut budget)
+        .await
+        .unwrap();
+    assert_eq!(resolved.asset.actual_variant, Some(MediaVariant::Original));
+    assert!(resolved.fallback.is_some());
+    resolved.asset.id = "asset_missing_for_staging_fallback".into();
+    let PreparedForwardSource::Media {
+        source_id,
+        actual_variant,
+    } = core
+        .stage_separate_image_with_fallback("one", resolved, None, &cancel)
+        .await
+        .unwrap()
+    else {
+        panic!("expected media prepared source");
+    };
+    assert_eq!(actual_variant, Some(MediaVariant::Standard));
+    assert_eq!(
+        forward_image_quality(MediaKind::Image, actual_variant),
+        None
+    );
+    let _ = core.store.delete_media_source("one", &source_id);
 }
