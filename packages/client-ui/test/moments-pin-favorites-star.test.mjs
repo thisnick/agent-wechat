@@ -4,10 +4,10 @@ import { registerHooks } from "node:module";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { NativeApiError } from "@agent-wechat/shared";
-import { act, createElement } from "react";
+import { act, createElement, useCallback, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import ts from "typescript";
-import { ensureFakeDom } from "./fixtures/react-dom-harness.mjs";
+import { ensureFakeDom, mountHook } from "./fixtures/react-dom-harness.mjs";
 
 registerHooks({
   load(url, context, nextLoad) {
@@ -31,6 +31,7 @@ registerHooks({
 });
 
 const { MomentCardMenu } = await import("../src/moments/moment-card-menu.tsx");
+const { useAlbumScrollAnchor, useMomentsList } = await import("../src/moments/use-moments-data.ts");
 const { FavoriteDetail } = await import("../src/favorites/favorite-detail.tsx");
 const { FavoriteSidebarRow } = await import("../src/favorites/favorite-sidebar-row.tsx");
 
@@ -257,4 +258,321 @@ test("FavoriteDetail handles starred: null honestly, toggles star separately, an
   });
   const afterForbidden = findAll(container, (n) => classOf(n).includes("fav-star-btn"))[0];
   assert.equal(isDisabled(afterForbidden), true);
+});
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function makePost(id, createdAt, pinned = false, text = `Post ${id}`) {
+  return {
+    id,
+    author: "wxid_self",
+    authorName: "Self",
+    createdAt,
+    kind: "text",
+    text,
+    media: [],
+    likes: [],
+    comments: [],
+    location: null,
+    share: null,
+    pinned,
+    deleted: false,
+  };
+}
+
+function makeMomentsConnection(onMoments) {
+  return {
+    momentMedia: { evictPost: () => {} },
+    session: {
+      client: {
+        moments: (account, query, signal) => onMoments(account, query, signal),
+        moment: async () => makePost("0", 0),
+      },
+      onEvent: () => () => {},
+      onEventGap: () => () => {},
+    },
+  };
+}
+
+async function waitFor(predicate, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((done) => setTimeout(done, 10));
+  }
+  assert.ok(predicate(), "condition did not settle before timeout");
+}
+
+function MomentsListHarness({ connection, account, author }) {
+  return useMomentsList(connection, account, author);
+}
+
+test("useMomentsList renders album page 1 immediately without waiting on slow or failing pinned reads", async (t) => {
+  const p5 = makePost("500", 1_700_005_000, false);
+  const p4 = makePost("400", 1_700_004_000, false);
+  const p1 = makePost("100", 1_700_001_000, true);
+
+  let pinnedGate = deferred();
+  const connection = makeMomentsConnection(async (_account, query) => {
+    if (query.pinned) return pinnedGate.promise;
+    return { items: [p5, p4], next: "cursor-p4", notice: null };
+  });
+
+  const hook = await mountHook(MomentsListHarness, { connection, account: "a", author: "wxid_self" });
+  t.after(() => hook.unmount());
+
+  // Page 1 must render immediately even while ?pinned=true has not resolved.
+  await waitFor(() => !hook.current().loading && hook.current().items.length === 2);
+  assert.deepEqual(
+    hook.current().unpinned.map((p) => p.id),
+    ["500", "400"],
+  );
+  assert.deepEqual(hook.current().pinned, []);
+  assert.equal(hook.current().error, "");
+
+  // When ?pinned=true arrives later, the Pinned section appears cleanly.
+  await hook.flush(async () => {
+    pinnedGate.resolve({ items: [p1], next: null, notice: null });
+    await Promise.resolve();
+  });
+  await waitFor(() => hook.current().pinned.length === 1);
+  assert.deepEqual(
+    hook.current().pinned.map((p) => p.id),
+    ["100"],
+  );
+  assert.deepEqual(
+    hook.current().unpinned.map((p) => p.id),
+    ["500", "400"],
+  );
+
+  // A failing initial ?pinned=true must still let the album render normally without error.
+  pinnedGate = deferred();
+  const failConnection = makeMomentsConnection(async (_account, query) => {
+    if (query.pinned) throw new NativeApiError(502, "upstream_timeout");
+    return { items: [p5, p4], next: null, notice: null };
+  });
+  const hook2 = await mountHook(MomentsListHarness, { connection: failConnection, account: "a", author: "wxid_self" });
+  t.after(() => hook2.unmount());
+  await waitFor(() => !hook2.current().loading && hook2.current().items.length === 2);
+  assert.equal(hook2.current().error, "");
+  assert.deepEqual(
+    hook2.current().unpinned.map((p) => p.id),
+    ["500", "400"],
+  );
+});
+
+test("useMomentsList refresh preserves old pinned posts on pinned failure, picks up new phone pins, and restores unpinned posts to their chronological place", async (t) => {
+  const p6 = makePost("600", 1_700_006_000, false);
+  const p5 = makePost("500", 1_700_005_000, false);
+  const p4 = makePost("400", 1_700_004_000, false);
+  const p3 = makePost("300", 1_700_003_000, false);
+  const p2 = makePost("200", 1_700_002_000, false);
+  const p1Pinned = makePost("100", 1_700_001_000, true);
+
+  let page1Items = [p5, p4];
+  let pinnedMode = "p1"; // "p1" | "fail" | "p2_and_p1" | "unpinned"
+  const connection = makeMomentsConnection(async (_account, query) => {
+    if (query.pinned) {
+      if (pinnedMode === "fail") throw new NativeApiError(502, "upstream_timeout");
+      if (pinnedMode === "p1") return { items: [p1Pinned], next: null, notice: null };
+      if (pinnedMode === "p2_and_p1") return { items: [{ ...p2, pinned: true }, p1Pinned], next: null, notice: null };
+      return { items: [], next: null, notice: null };
+    }
+    if (query.before === "cursor-p4") {
+      return { items: [p3, p2, p1Pinned], next: "cursor-p1", notice: null };
+    }
+    return { items: page1Items, next: "cursor-p4", notice: null };
+  });
+
+  const hook = await mountHook(MomentsListHarness, { connection, account: "a", author: "wxid_self" });
+  t.after(() => hook.unmount());
+  await waitFor(() => !hook.current().loading && hook.current().pinned.length === 1);
+  assert.deepEqual(
+    hook.current().pinned.map((p) => p.id),
+    ["100"],
+  );
+  assert.deepEqual(
+    hook.current().unpinned.map((p) => p.id),
+    ["500", "400"],
+  );
+
+  // 0. Before loading page 2 (100 exists ONLY in pinnedItems, older than page 1), a refresh whose ?pinned=true fails must keep 100 pinned.
+  pinnedMode = "fail";
+  await hook.flush(() => hook.current().refresh());
+  await waitFor(() => !hook.current().refreshing);
+  assert.deepEqual(
+    hook.current().pinned.map((p) => p.id),
+    ["100"],
+    "page-1-only refresh with failed ?pinned=true must never drop an older pinned post",
+  );
+  assert.deepEqual(
+    hook.current().unpinned.map((p) => p.id),
+    ["500", "400"],
+  );
+
+  // Load page 2 so datedItems holds [500, 400, 300, 200, 100] with next="cursor-p1".
+  await hook.flush(() => hook.current().loadMore());
+  await waitFor(() => !hook.current().loadingMore && hook.current().items.length === 5);
+  assert.equal(hook.current().next, "cursor-p1");
+
+  // 1. Refresh with a new page-1 post while ?pinned=true fails: old pinned post 100 must NOT be dropped.
+  page1Items = [p6, p5, p4];
+  pinnedMode = "fail";
+  await hook.flush(() => hook.current().refresh());
+  await waitFor(() => !hook.current().refreshing && hook.current().items.some((p) => p.id === "600"));
+  assert.deepEqual(
+    hook.current().pinned.map((p) => p.id),
+    ["100"],
+    "old pinned post must survive refresh when ?pinned=true fails",
+  );
+  assert.deepEqual(
+    hook.current().unpinned.map((p) => p.id),
+    ["600", "500", "400", "300", "200"],
+  );
+
+  // 2. Refresh after a new pin (200) is added on the phone: both 200 and 100 appear in pinned, deduplicated from unpinned.
+  pinnedMode = "p2_and_p1";
+  await hook.flush(() => hook.current().refresh());
+  await waitFor(() => hook.current().pinned.length === 2);
+  assert.deepEqual(
+    hook.current().pinned.map((p) => p.id),
+    ["200", "100"],
+  );
+  assert.deepEqual(
+    hook.current().unpinned.map((p) => p.id),
+    ["600", "500", "400", "300"],
+  );
+
+  // 3. Refresh after both posts are unpinned on the phone: neither is dropped; both return to chronological order with next kept.
+  pinnedMode = "unpinned";
+  await hook.flush(() => hook.current().refresh());
+  await waitFor(() => hook.current().pinned.length === 0);
+  assert.deepEqual(
+    hook.current().unpinned.map((p) => [p.id, p.pinned]),
+    [
+      ["600", false],
+      ["500", false],
+      ["400", false],
+      ["300", false],
+      ["200", false],
+      ["100", false],
+    ],
+    "unpinned older posts must stay in chronological dated list and never disappear",
+  );
+  assert.equal(hook.current().next, "cursor-p1", "pagination cursor below loaded pages must stay intact");
+});
+
+test("useMomentsList local pin/unpin cancels stale in-flight pinned reads so they cannot overwrite local changes", async (t) => {
+  const p5 = makePost("500", 1_700_005_000, false);
+  const p4 = makePost("400", 1_700_004_000, false);
+  const pinnedGate = deferred();
+  let aborted = false;
+
+  const connection = makeMomentsConnection(async (_account, query, signal) => {
+    if (query.pinned) {
+      signal?.addEventListener("abort", () => {
+        aborted = true;
+      });
+      return pinnedGate.promise;
+    }
+    return { items: [p5, p4], next: null, notice: null };
+  });
+
+  const hook = await mountHook(MomentsListHarness, { connection, account: "a", author: "wxid_self" });
+  t.after(() => hook.unmount());
+  await waitFor(() => !hook.current().loading && hook.current().items.length === 2);
+
+  // User pins post 400 locally while the initial ?pinned=true is still in flight.
+  await hook.flush(() => hook.current().updatePost({ ...p4, pinned: true }));
+  assert.equal(aborted, true, "in-flight pinned fetch must be aborted on local pin change");
+  assert.deepEqual(
+    hook.current().pinned.map((p) => p.id),
+    ["400"],
+  );
+
+  // Even if the stale pinned response resolves late with empty items, local pin stays intact.
+  await hook.flush(async () => {
+    pinnedGate.resolve({ items: [], next: null, notice: null });
+    await Promise.resolve();
+  });
+  assert.deepEqual(
+    hook.current().pinned.map((p) => p.id),
+    ["400"],
+  );
+});
+
+function ScrollAnchorHarness({ scrollEl, anchorEl, pinnedKey, resetKey }) {
+  const anchorRef = useRef(anchorEl);
+  anchorRef.current = anchorEl;
+  const getScrollContainer = useCallback(() => scrollEl, [scrollEl]);
+  useAlbumScrollAnchor({ getScrollContainer, anchorRef, pinnedKey, resetKey });
+  return null;
+}
+
+test("useAlbumScrollAnchor compensates scrollTop when Pinned section inserts above scrolled content without double-adjusting", async (t) => {
+  const scrollListeners = [];
+  let scrollTop = 0;
+  let anchorContentTop = 180;
+  const scrollEl = {
+    get scrollTop() {
+      return scrollTop;
+    },
+    set scrollTop(value) {
+      scrollTop = value;
+    },
+    getBoundingClientRect: () => ({ top: 0 }),
+    addEventListener: (_type, fn) => scrollListeners.push(fn),
+    removeEventListener: (_type, fn) => {
+      const idx = scrollListeners.indexOf(fn);
+      if (idx >= 0) scrollListeners.splice(idx, 1);
+    },
+  };
+  const anchorEl = {
+    getBoundingClientRect: () => ({ top: anchorContentTop - scrollTop }),
+  };
+
+  const doc = ensureFakeDom();
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container);
+  t.after(async () => {
+    await act(async () => root.unmount());
+    container.parentNode?.removeChild(container);
+  });
+
+  // Initial render at scrollTop=0 with no pinned posts.
+  await act(async () => root.render(createElement(ScrollAnchorHarness, { scrollEl, anchorEl, pinnedKey: "", resetKey: "a:self:grid" })));
+
+  // User scrolls down to 420px to read dated posts.
+  scrollTop = 420;
+  for (const fn of scrollListeners) fn();
+
+  // Pinned section (224px tall) inserts above anchorEl without native scroll anchoring.
+  anchorContentTop = 404;
+  await act(async () => root.render(createElement(ScrollAnchorHarness, { scrollEl, anchorEl, pinnedKey: "100", resetKey: "a:self:grid" })));
+  assert.equal(scrollTop, 644, "scrollTop shifts by exact inserted pinned height so reader position does not jump");
+  assert.equal(anchorEl.getBoundingClientRect().top, -240);
+
+  // Another pinned change where native CSS overflow-anchor ALREADY compensated scrollTop: must not double-adjust.
+  anchorContentTop = 524; // +120px
+  scrollTop = 764; // browser already added +120px before layout effect
+  await act(async () => root.render(createElement(ScrollAnchorHarness, { scrollEl, anchorEl, pinnedKey: "200,100", resetKey: "a:self:grid" })));
+  assert.equal(scrollTop, 764, "must not double-adjust when browser overflow-anchor already compensated");
+
+  // At scrollTop=0 (top of album), inserting a pinned section leaves scrollTop at 0 so the Pinned section is visible.
+  scrollTop = 0;
+  for (const fn of scrollListeners) fn();
+  anchorContentTop = 180;
+  await act(async () => root.render(createElement(ScrollAnchorHarness, { scrollEl, anchorEl, pinnedKey: "", resetKey: "a:self:grid" })));
+  anchorContentTop = 404;
+  await act(async () => root.render(createElement(ScrollAnchorHarness, { scrollEl, anchorEl, pinnedKey: "100", resetKey: "a:self:grid" })));
+  assert.equal(scrollTop, 0, "at scrollTop=0, new Pinned section remains visible at top");
 });

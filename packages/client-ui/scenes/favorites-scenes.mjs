@@ -499,11 +499,11 @@ export const favoritesScenes = [
     ready: async ({ page, expect }) => {
       await expect(page.locator(".fav-detail-card").getByRole("heading", { name: "Weekend Trail Crew" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Star", exact: true })).toHaveAttribute("aria-pressed", "false");
-      await expect(page.getByRole("button", { name: "Star status not reported yet", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Star status unknown", exact: true })).toBeVisible();
     },
     actions: async ({ page, expect }) => {
-      await page.getByRole("button", { name: "Star status not reported yet", exact: true }).click();
-      await expect(page.getByRole("tooltip")).toContainText("WeChat has not reported whether this item is starred yet.");
+      await page.getByRole("button", { name: "Star status unknown", exact: true }).click();
+      await expect(page.getByRole("tooltip")).toContainText("WeChat’s saved copy doesn’t say whether this item is starred");
     },
   },
   {

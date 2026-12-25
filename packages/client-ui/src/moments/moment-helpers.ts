@@ -128,7 +128,7 @@ export function safeMomentShareTarget(url: string | null | undefined): { href: s
 }
 
 /** Compare two Moments posts newest-first by `createdAt` and descending numeric ID. */
-function compareMomentsNewestFirst(a: Pick<Moment, "id" | "createdAt">, b: Pick<Moment, "id" | "createdAt">): number {
+export function compareMomentsNewestFirst(a: Pick<Moment, "id" | "createdAt">, b: Pick<Moment, "id" | "createdAt">): number {
   const timeDiff = momentUnixSeconds(b.createdAt) - momentUnixSeconds(a.createdAt);
   if (timeDiff !== 0) return timeDiff;
   if (/^\d+$/.test(a.id) && /^\d+$/.test(b.id)) {
@@ -140,39 +140,37 @@ function compareMomentsNewestFirst(a: Pick<Moment, "id" | "createdAt">, b: Pick<
 }
 
 /**
- * Merge optional album pinned posts with chronological album posts, deduplicating by ID
- * and floating `pinned: true` posts to the top (newest first within each group).
- * When `authoritativePinnedIds` is provided (a complete `?pinned=true` response),
- * any post not in that set has stale `pinned: true` cleared.
+ * Combine an album's chronological `datedItems` and separate `pinnedItems` strictly for display.
+ *
+ * `datedItems` remains in chronological pagination order inside `useMomentsList` so refresh merges
+ * never mistake an older pinned post for a deleted page-1 post. When `pinnedAuthoritative` is true
+ * (a complete `?pinned=true` response with no next cursor), stale `pinned: true` flags on dated
+ * posts absent from `pinnedItems` are cleared so posts unpinned on the phone return to their month.
  */
-export function orderAlbumMoments(posts: readonly Moment[], pinnedFirst: readonly Moment[] = [], authoritativePinnedIds?: ReadonlySet<string>): Moment[] {
-  const byId = new Map<string, Moment>();
-  for (const post of pinnedFirst) byId.set(post.id, post);
-  for (const post of posts) {
-    const existing = byId.get(post.id);
-    const pinned = authoritativePinnedIds ? authoritativePinnedIds.has(post.id) : existing?.pinned || post.pinned;
-    byId.set(post.id, post.pinned === pinned ? post : { ...post, pinned });
+export function combineAlbumMoments(
+  datedItems: readonly Moment[],
+  pinnedItems: readonly Moment[],
+  pinnedAuthoritative: boolean,
+): { pinned: Moment[]; unpinned: Moment[]; items: Moment[] } {
+  const pinnedById = new Map<string, Moment>();
+  for (const post of pinnedItems) {
+    pinnedById.set(post.id, post.pinned ? post : { ...post, pinned: true });
   }
-  const pinned: Moment[] = [];
-  const regular: Moment[] = [];
-  for (const post of byId.values()) {
-    if (post.pinned) pinned.push(post);
-    else regular.push(post);
+  if (!pinnedAuthoritative) {
+    for (const post of datedItems) {
+      if (post.pinned && !pinnedById.has(post.id)) {
+        pinnedById.set(post.id, post);
+      }
+    }
   }
-  pinned.sort(compareMomentsNewestFirst);
-  regular.sort(compareMomentsNewestFirst);
-  return [...pinned, ...regular];
-}
 
-/** Split an album's posts into pinned posts (shown in the top Pinned section) and unpinned posts. */
-export function splitAlbumMoments(posts: readonly Moment[]): { pinned: Moment[]; unpinned: Moment[] } {
-  const pinned: Moment[] = [];
+  const pinned = [...pinnedById.values()].sort(compareMomentsNewestFirst);
   const unpinned: Moment[] = [];
-  for (const post of posts) {
-    if (post.pinned) pinned.push(post);
-    else unpinned.push(post);
+  for (const post of datedItems) {
+    if (pinnedById.has(post.id)) continue;
+    unpinned.push(post.pinned ? { ...post, pinned: false } : post);
   }
-  return { pinned, unpinned };
+  return { pinned, unpinned, items: [...pinned, ...unpinned] };
 }
 
 /** Group album posts by year and month for the My Album grid view. */

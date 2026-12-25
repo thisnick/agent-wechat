@@ -1,6 +1,6 @@
 import type { Moment, NativeContact } from "@agent-wechat/shared";
 import { AlertCircle, Camera, Images, MessageSquare, Pencil, Pin, Play } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { HubAvatar } from "../avatars.tsx";
 import type { Connection } from "../connection.ts";
 import { emojiText } from "../emoji-text.ts";
@@ -11,11 +11,11 @@ import { useOwnProfile } from "../me/use-own-profile.ts";
 import { PullToRefreshIndicator, usePullToRefresh } from "../pull-to-refresh.tsx";
 import type { Account } from "../session.ts";
 import { useMomentComposer } from "./moment-composer-context.tsx";
-import { formatMomentDuration, groupMomentsByMonth, resolveMomentAuthor, splitAlbumMoments } from "./moment-helpers.ts";
+import { formatMomentDuration, groupMomentsByMonth, resolveMomentAuthor } from "./moment-helpers.ts";
 import { MomentMediaTile } from "./moment-media.tsx";
 import { MomentPostCard } from "./moment-post-card.tsx";
 import { MomentsTopbar } from "./moments-topbar.tsx";
-import { useMomentsList } from "./use-moments-data.ts";
+import { useAlbumScrollAnchor, useMomentsList } from "./use-moments-data.ts";
 
 /** Own Album (with Grid/Feed toggle) and Friend Album (with Message button and server notice). */
 export function MomentsAlbum({
@@ -90,7 +90,8 @@ export function MomentsAlbum({
 
   const contact = contacts.find((item) => item.id === username || item.username === username);
   const authorName = resolveMomentAuthor(username, list.items[0]?.authorName, contacts, account);
-  const { pinned: pinnedPosts, unpinned: unpinnedPosts } = splitAlbumMoments(list.items);
+  const pinnedPosts = list.pinned;
+  const unpinnedPosts = list.unpinned;
   const ownSubtitle =
     list.loading && list.items.length === 0
       ? ""
@@ -106,6 +107,15 @@ export function MomentsAlbum({
 
   const effectiveMode = isOwnAlbum ? viewMode : "feed";
   const monthGroups = effectiveMode === "grid" ? groupMomentsByMonth(unpinnedPosts) : [];
+  const datedAnchorRef = useRef<HTMLDivElement | null>(null);
+  const getScrollContainer = useCallback(() => scrollRef.current, []);
+  const pinnedKey = pinnedPosts.map((post) => post.id).join(",");
+  useAlbumScrollAnchor({
+    getScrollContainer,
+    anchorRef: datedAnchorRef,
+    pinnedKey,
+    resetKey: `${accountId}:${username}:${effectiveMode}`,
+  });
 
   return (
     <div className="moments-view">
@@ -238,38 +248,69 @@ export function MomentsAlbum({
                   </div>
                 </section>
               )}
-              {monthGroups.map((group) => (
-                <section key={group.key} className="moments-month-group">
-                  <h3 className="moments-month-heading">{group.label}</h3>
-                  <div className="moments-album-grid">
-                    {group.items.map((post) => (
-                      <AlbumGridTile key={post.id} connection={connection} accountId={accountId} post={post} onOpenDetail={onOpenDetail} />
-                    ))}
-                  </div>
-                </section>
-              ))}
+              {monthGroups.length > 0 && (
+                <div ref={datedAnchorRef} className="moments-album-months">
+                  {monthGroups.map((group) => (
+                    <section key={group.key} className="moments-month-group">
+                      <h3 className="moments-month-heading">{group.label}</h3>
+                      <div className="moments-album-grid">
+                        {group.items.map((post) => (
+                          <AlbumGridTile key={post.id} connection={connection} accountId={accountId} post={post} onOpenDetail={onOpenDetail} />
+                        ))}
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              )}
             </div>
           ) : (
             <div className="moments-feed-list">
-              {list.items.map((post) => (
-                <MomentPostCard
-                  key={post.id}
-                  connection={connection}
-                  accountId={accountId}
-                  post={post}
-                  contacts={contacts}
-                  account={account}
-                  mode="feed"
-                  onOpenAlbum={onOpenAlbum}
-                  onOpenDetail={onOpenDetail}
-                  onPostUpdated={list.updatePost}
-                  onReloadPost={() => void list.refreshPost(post.id)}
-                  onPostDeleted={(postId, profileError) => {
-                    list.removePost(postId);
-                    composer?.notifyDeleted(postId, profileError);
-                  }}
-                />
-              ))}
+              {pinnedPosts.length > 0 && (
+                <div className="moments-feed-list">
+                  {pinnedPosts.map((post) => (
+                    <MomentPostCard
+                      key={post.id}
+                      connection={connection}
+                      accountId={accountId}
+                      post={post}
+                      contacts={contacts}
+                      account={account}
+                      mode="feed"
+                      onOpenAlbum={onOpenAlbum}
+                      onOpenDetail={onOpenDetail}
+                      onPostUpdated={list.updatePost}
+                      onReloadPost={() => void list.refreshPost(post.id)}
+                      onPostDeleted={(postId, profileError) => {
+                        list.removePost(postId);
+                        composer?.notifyDeleted(postId, profileError);
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+              {unpinnedPosts.length > 0 && (
+                <div ref={datedAnchorRef} className="moments-feed-list">
+                  {unpinnedPosts.map((post) => (
+                    <MomentPostCard
+                      key={post.id}
+                      connection={connection}
+                      accountId={accountId}
+                      post={post}
+                      contacts={contacts}
+                      account={account}
+                      mode="feed"
+                      onOpenAlbum={onOpenAlbum}
+                      onOpenDetail={onOpenDetail}
+                      onPostUpdated={list.updatePost}
+                      onReloadPost={() => void list.refreshPost(post.id)}
+                      onPostDeleted={(postId, profileError) => {
+                        list.removePost(postId);
+                        composer?.notifyDeleted(postId, profileError);
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
