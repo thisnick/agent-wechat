@@ -1,6 +1,7 @@
 import type { NativeContact, NativeMessage, NativeThread } from "@agent-wechat/shared";
 import type { CachedHistory } from "./history-cache.ts";
 import type { ConversationCategory } from "./conversation-filters.ts";
+import { keepDismissal, type PendingSend } from "./pending-send-state.ts";
 import { UnsavedState } from "./unsaved-state.ts";
 
 const stores = ["threads", "contacts", "messages", "chatState", "syncState", "avatars", "avatarMeta", "media", "mediaMeta", "drafts", "receipts"] as const;
@@ -451,6 +452,9 @@ export class BrowserCache {
   }
   private saveState(kind: "receipts" | "drafts", account: string, id: string, data: unknown, at: number, onUnsaved?: () => void) {
     const key = JSON.stringify([kind, ...this.key(account, id)]);
+    const merge = (stored: unknown, value: unknown) =>
+      kind === "receipts" && id.startsWith("send:") ? keepDismissal(stored as PendingSend | null | undefined, value as PendingSend | null) : value;
+    data = merge(this.recovery.get(key), data);
     this.recovery.set(key, structuredClone(data));
     const row = { ...this.row(account, id, this.recovery.get(key)), lastUsed: at };
     this.unsaved.note(key, { at, data });
@@ -459,7 +463,7 @@ export class BrowserCache {
         const store = tx.objectStore(kind);
         const stored = await request<Row | undefined>(store.get(row.key));
         // This write may have waited while another tab saved a later change.
-        if (!this.changedAfter(stored?.lastUsed, at)) store.put(row);
+        if (!this.changedAfter(stored?.lastUsed, at)) store.put({ ...row, data: merge(stored?.data, row.data) });
         return true;
       });
       if (saved) this.unsaved.saved(key, at);

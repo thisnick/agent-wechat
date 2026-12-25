@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { connect } from "../src/connection.ts";
+import { markSendRetrying } from "../src/pending-send-state.ts";
 import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 
 // Exercise the receipt filter used by an actual reopened connection. The
@@ -123,7 +124,8 @@ async function unconfirmedSend(t) {
     assert.ok(!init?.method || init.method === "GET", "reload never resubmits text");
     if (url.pathname === "/v1/accounts") return Response.json({ items: [{ id: "a", authenticated: true }] });
     if (url.pathname.endsWith("/capabilities")) return Response.json({});
-    if (url.pathname.endsWith("/sends/by-idempotency-key")) return Response.json({ id: "send1", accountId: "a", destination: "peer", state: "needs_review" });
+    if (url.pathname.endsWith("/sends/by-idempotency-key"))
+      return Response.json({ id: "send1", accountId: "a", clientId: "ui", destination: "peer", state: "needs_review" });
     if (url.pathname.endsWith("/events/stream")) return new Response("");
     return Response.json(page);
   };
@@ -217,4 +219,31 @@ test("a file send that another tab removed doesn't come back from this tab's sto
   other.cache.writeState("a", key, null);
   await other.cache.flush();
   assert.equal((await open()).mediaOutbox("a").snapshot().length, 0);
+});
+
+test("a status check in one tab doesn't undo another tab's dismissal", async (t) => {
+  const open = await unconfirmedSend(t);
+  const first = await open();
+  const second = await open();
+  await first.session.activate("a");
+  await second.session.activate("a");
+  first.session.dismissSend("key-1");
+  await first.cache.flush();
+  await second.session.checkSend("key-1");
+  await second.cache.flush();
+
+  const reloaded = await open();
+  await reloaded.session.activate("a");
+  const [send] = reloaded.session.snapshot().sends;
+  assert.equal(send.dismissed, true);
+  assert.equal(send.intent.id, "send1");
+
+  // Submitting it again is a new attempt, which has to be visible.
+  second.cache.writeState(
+    "a",
+    "send:key-1",
+    markSendRetrying([{ key: "key-1", text: "Hi", threadId: "peer", failed: true, retrySubmission: true }], "key-1")[0],
+  );
+  await second.cache.flush();
+  assert.equal((await open()).cache.readState("a", "send:key-1").dismissed, undefined);
 });

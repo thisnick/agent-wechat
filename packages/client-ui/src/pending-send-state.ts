@@ -70,3 +70,12 @@ export function markSendRetryOutcome(sends: readonly PendingSend[], key: string,
 export function invalidatesAllMentionPermission(error: unknown): boolean {
   return error instanceof NativeApiError && ["mention_all_forbidden", "mention_all_permission_unavailable"].includes(error.code);
 }
+
+/**
+ * A changed send as it should be stored. Another tab may have dismissed it, which a status
+ * check in this tab doesn't undo. Only submitting it again does.
+ */
+export function keepDismissal(stored: PendingSend | null | undefined, send: PendingSend | null): PendingSend | null {
+  const submitting = send && !send.intent && !send.uncertain && !send.failed;
+  return send && stored?.dismissed && !submitting ? { ...send, dismissed: true } : send;
+}
