@@ -21,6 +21,7 @@ History and search read only what is stored on your computer. They never fetch o
 | Read a group's details and members | `wechat_group_info` | On, for you as owner only |
 | Check or change your WeChat login | `wechat_login` | On, needs the `login` token scope |
 | Find contacts, and send or accept friend requests | `wechat_contacts`, `wechat_contact_request` | Optional. Owner's private chat only |
+| View, set or clear your own 24-hour status | `wechat_text_status` | Optional. Owner's private chat only |
 | Place or join voice calls | `wechat_call` | Optional. Needs calling permissions |
 | Read any chat, not just this one | `wechat_archive_threads`, `wechat_archive_search`, `wechat_archive_history`, `wechat_archive_message`, `wechat_archive_media` | Optional. Off until you grant them |
 
@@ -106,7 +107,11 @@ An agent-level `alsoAllow` replaces the global list, so copy any global entries 
 
 `wechat_contacts` and `wechat_contact_request` are optional too. They work only in your own private chat with the agent. Add them the same way as `wechat_call`. Accepting a friend never changes OpenClaw's allowlists or owner permissions. The daemon token needs `read` for lookups and `admin` for changes. See [Manage contacts](/use/contacts/).
 
-With a CLI backend, each person needs their own direct-chat session: set `session.dmScope` to `per-peer`, `per-channel-peer` or `per-account-channel-peer`. With the default `main`, all direct chats share one session, so the plugin can't tell the chat is yours alone and the contact tools stay unavailable.
+With a CLI backend, each person needs their own direct-chat session: set `session.dmScope` to `per-peer`, `per-channel-peer` or `per-account-channel-peer`. With the default `main`, all direct chats share one session, so the plugin can't tell the chat is yours alone and the contact and text-status tools stay unavailable.
+
+## Text status
+
+`wechat_text_status` is optional and off by default, and works only in your own private chat with the agent (using the same `tools.alsoAllow` grant and per-person `session.dmScope` rule as `wechat_contacts` above). It reads your active 24-hour status and active icons live from WeChat without storing a local copy, clears an active status without an idempotency key, and requires an explicit `visibility` (`everyone`, `only_me`, `visible_to`, or `hidden_from`) and `idempotencyKey` whenever setting a status. The daemon token needs `read` for `get` and `icons` and `admin` for `set` and `clear`. See [Personal profile](/use/settings/#personal-profile).
 
 ## Log in through your agent
 

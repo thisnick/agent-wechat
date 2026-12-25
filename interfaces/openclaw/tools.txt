@@ -113,3 +113,12 @@ tool wechat_stickers.revision | string | Collection revision returned by list; r
 tool wechat_stickers.sourceId | string | Existing daemon-owned upload instead of a workspace file.
 tool wechat_stickers.startMs | integer, min 0, max 4294967295 | Explicit segment start in milliseconds; requires durationMs.
 tool wechat_stickers.stickerId | string | Stable Saved sticker identity for get, preview, download, move, or remove.
+tool wechat_text_status | optional | View, set, clear, or list active icons for your own 24-hour WeChat personal text status. Optional and owner-only in a private owner session. Status reads are live from WeChat without storing a local copy. Setting a status requires an explicit visibility (everyone, only_me, visible_to, or hidden_from) and an idempotencyKey; always tell the owner who can see the status. Clearing ends any active status and takes no key.
+tool wechat_text_status.action | string, required, values get|icons|set|clear | Exact text-status action: get current active status, list active icons, set/replace status, or clear active status.
+tool wechat_text_status.contactIds | array, max items 1000, unique items | Distinct contact WeChat IDs for visible_to or hidden_from. Omit for everyone or only_me.
+tool wechat_text_status.iconId | string, min length 1, max length 64 | Active status icon ID from action icons (for example 1011 or userdefine). Required for set.
+tool wechat_text_status.iconLabel | string, min length 1, max length 128 | Display label for the icon. Required (up to 32 half-width units) when iconId is userdefine; optional otherwise.
+tool wechat_text_status.idempotencyKey | string, min length 1, max length 200 | Required stable non-blank ASCII key for set so retries never publish twice; retain the same key after uncertain outcomes.
+tool wechat_text_status.labelIds | array, max items 1000, unique items | Distinct contact label IDs for visible_to or hidden_from. Omit for everyone or only_me.
+tool wechat_text_status.text | string, max length 2000 | Optional status text up to 2000 half-width units (ASCII counts as 1, non-ASCII as 2). Omit or leave empty for an icon-only status.
+tool wechat_text_status.visibility | string, values everyone|only_me|visible_to|hidden_from | Required explicit audience for set: everyone, only_me, visible_to (allow-list), or hidden_from (block-list). Never omitted.
