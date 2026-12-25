@@ -254,7 +254,8 @@ export function OmniSearchDialog({
   });
 
   const hasAnyError = Object.values(local.pages).some((page) => Boolean(page?.error));
-  const needsQueryForScope = !trimmed && (scope === "messages" || scope === "favorites" || scope === "moments");
+  const needsQueryForScope =
+    !trimmed && (scope === "messages" || scope === "favorites" || scope === "moments" || scope === "otherPeople");
   const showLocalEmptyAboveWechat = !merged.length && !local.anyLoading && !hasAnyError && !needsQueryForScope && wechatTargets.length > 0;
   const showFullEmpty = !merged.length && !local.anyLoading && !hasAnyError && wechatTargets.length === 0;
 
