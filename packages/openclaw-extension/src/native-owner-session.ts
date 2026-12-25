@@ -58,6 +58,7 @@ export interface OwnerPrivateSessionGate {
   accountId: string;
   guard: (signal?: AbortSignal) => NativeConnectionConfig;
   ownerSessionCurrent: (afterChange: boolean, afterChangeHint?: string) => Promise<void>;
+  recheckAfterCall: (afterChange: boolean, afterChangeHint?: string, signal?: AbortSignal) => Promise<void>;
 }
 
 const DEFAULT_AFTER_CHANGE_HINT = "Check it with status and the same idempotency key.";
@@ -176,5 +177,22 @@ export function createOwnerPrivateSessionGate(
       );
   };
 
-  return { accountId, guard, ownerSessionCurrent };
+  const recheckAfterCall = async (afterChange: boolean, afterChangeHint = DEFAULT_AFTER_CHANGE_HINT, signal?: AbortSignal) => {
+    const runGuard = () => {
+      try {
+        guard(signal);
+      } catch (error) {
+        if (afterChange && !signal?.aborted) {
+          const base = error instanceof Error ? error.message : "Could not verify the OpenClaw owner session before returning";
+          throw Error(`${base}; a change may already have been made. ${afterChangeHint}`);
+        }
+        throw error;
+      }
+    };
+    runGuard();
+    await ownerSessionCurrent(afterChange, afterChangeHint);
+    runGuard();
+  };
+
+  return { accountId, guard, ownerSessionCurrent, recheckAfterCall };
 }

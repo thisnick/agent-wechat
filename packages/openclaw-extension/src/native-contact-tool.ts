@@ -195,11 +195,9 @@ export function createNativeContactTools(
             break;
           }
         }
-      guard();
       // Only a change may have done something by now; a read just fails with the
       // plain owner-session error.
-      await ownerSessionCurrent(CHANGE_ACTIONS.has(action));
-      guard();
+      await gate.recheckAfterCall(CHANGE_ACTIONS.has(action), undefined, signal);
       const details = { accountId, result };
       return { content: [{ type: "text" as const, text: JSON.stringify(details) }], details };
     },

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from "openclaw/plugin-sdk/core";
 import {
   NativeApiError,
+  type ArticleMedia,
   type FollowOfficialAccountRequest,
   type MessageArticle,
   type NativeOperation,
@@ -46,7 +47,10 @@ function detailsOf(output: { details?: unknown }): ToolDetailsShape {
   return output.details as ToolDetailsShape;
 }
 
-function fixture(extra: Record<string, unknown> = {}, deps: { sessions?: SessionReader; routing?: RouteResolver } = {}) {
+function fixture(
+  extra: Record<string, unknown> = {},
+  deps: { sessions?: SessionReader; routing?: RouteResolver; operationWaitMs?: number; operationPollMs?: number } = {},
+) {
   const cfg: MutableFixtureConfig = {
     channels: {
       "agent-wechat": {
@@ -73,6 +77,8 @@ function fixture(extra: Record<string, unknown> = {}, deps: { sessions?: Session
   let onMenu: (() => void) | null = null;
   let menuError: Error | null = null;
   let articleMarkdown = "# Article\n\nBody text.";
+  let articleMedia: ArticleMedia[] | undefined;
+  let pollReplies: Array<Partial<NativeOperation>> = [];
   const hostStarts = { count: 0 };
 
   const client: Pick<
@@ -86,6 +92,7 @@ function fixture(extra: Record<string, unknown> = {}, deps: { sessions?: Session
     | "followOfficialAccount"
     | "unfollowOfficialAccount"
     | "clickOfficialAccountMenu"
+    | "operation"
   > = {
     officialAccounts: async (accountId: string, query?: OfficialAccountsQuery, signal?: AbortSignal): Promise<OfficialAccountList> => {
       calls.push(["list", accountId, query, signal]);
@@ -159,6 +166,7 @@ function fixture(extra: Record<string, unknown> = {}, deps: { sessions?: Session
         url: "https://mp.weixin.qq.com/s/demo",
         title: "Lead",
         markdown: articleMarkdown,
+        ...(articleMedia ? { media: articleMedia } : {}),
       };
     },
     searchOfficialAccounts: async (accountId: string, query: string, signal?: AbortSignal): Promise<OfficialAccountSearchResult> => {
@@ -226,6 +234,20 @@ function fixture(extra: Record<string, unknown> = {}, deps: { sessions?: Session
         result: {},
       };
     },
+    operation: async (accountId: string, operationId: string, signal?: AbortSignal): Promise<NativeOperation> => {
+      calls.push(["operation", accountId, operationId, signal]);
+      const next = pollReplies.shift() ?? { state: "queued", result: {} };
+      return {
+        id: operationId,
+        accountId,
+        kind: "contact_mutation",
+        state: "queued",
+        createdAt: "2026-12-25T00:00:00Z",
+        updatedAt: "2026-12-25T00:00:00Z",
+        result: {},
+        ...next,
+      };
+    },
   };
 
   const host: typeof ensureNativeHost = async () => {
@@ -233,7 +255,12 @@ function fixture(extra: Record<string, unknown> = {}, deps: { sessions?: Session
     return { client: client as NativeWeChatClient } as Awaited<ReturnType<typeof ensureNativeHost>>;
   };
 
-  const tools = createNativeOfficialAccountsTools(context, { ...deps, host });
+  const tools = createNativeOfficialAccountsTools(context, {
+    operationWaitMs: 0,
+    operationPollMs: 1,
+    ...deps,
+    host,
+  });
   return {
     tools,
     context,
@@ -248,6 +275,12 @@ function fixture(extra: Record<string, unknown> = {}, deps: { sessions?: Session
     },
     setArticleMarkdown: (value: string) => {
       articleMarkdown = value;
+    },
+    setArticleMedia: (value: ArticleMedia[] | undefined) => {
+      articleMedia = value;
+    },
+    setPollReplies: (replies: Array<Partial<NativeOperation>>) => {
+      pollReplies = [...replies];
     },
     after: (fn: () => void) => {
       after = fn;
@@ -394,14 +427,56 @@ test("all eight approved actions forward clean arguments and mark third-party da
   assert.deepEqual(f.calls.at(-1), ["menu_click", "a", "gh_with_menu", { buttonId: 101, key: "k_help" }, "k-click-1", undefined]);
 });
 
-test("read truncates oversized article Markdown cleanly without splitting surrogate pairs", async () => {
+test("read truncates oversized article Markdown cleanly and deduplicates/caps article media", async () => {
   const f = fixture();
   f.setArticleMarkdown(`${"a".repeat(39_999)}😀tail`);
   const res = detailsOf(await f.run({ action: "read", messageId: "m_long" }));
   assert.equal(res.result.markdownTruncated, true);
+  assert.equal(res.result.mediaTruncated, false);
   const markdown = res.result.markdown as string;
   assert.equal(markdown.length, 39_999);
   assert.equal(markdown.endsWith("a"), true);
+
+  // Direct image already present in Markdown is omitted; remaining media is capped at 30 items.
+  f.setArticleMarkdown("Intro\n\n![](https://img.example/inline.png)");
+  const manyMedia: ArticleMedia[] = [
+    { kind: "image", sourceKind: "direct", url: "https://img.example/inline.png" },
+    ...Array.from({ length: 35 }, (_, idx) => ({
+      kind: "video" as const,
+      sourceKind: "direct" as const,
+      url: `https://video.example/clip-${idx}.mp4`,
+    })),
+  ];
+  f.setArticleMedia(manyMedia);
+  const capped = detailsOf(await f.run({ action: "read", messageId: "m_media" }));
+  assert.equal(capped.result.mediaTruncated, true);
+  const returnedMedia = capped.result.media as ArticleMedia[];
+  assert.equal(returnedMedia.length, 30);
+  assert.equal(
+    returnedMedia.some((m) => m.url === "https://img.example/inline.png"),
+    false,
+  );
+  f.setArticleMedia(undefined);
+});
+
+test("changing actions poll briefly to surface terminal success or WeChat rejection", async () => {
+  const f = fixture({}, { operationWaitMs: 500, operationPollMs: 1 });
+
+  f.setPollReplies([{ state: "running" }, { state: "succeeded", result: { accountId: "gh_demo", relationship: "followed" } }]);
+  const ok = detailsOf(await f.run({ action: "follow", id: "gh_demo", idempotencyKey: "k-poll-ok" }));
+  assert.equal(ok.result.state, "succeeded");
+  assert.equal((ok.result.result as Record<string, unknown>).relationship, "followed");
+
+  f.setPollReplies([{ state: "failed", result: { remoteOutcome: "rejected", serviceCode: -44 } }]);
+  const rejected = detailsOf(await f.run({ action: "menu_click", id: "gh_demo", buttonId: 101, key: "k_help", idempotencyKey: "k-poll-rej" }));
+  assert.equal(rejected.result.state, "failed");
+  assert.equal((rejected.result.result as Record<string, unknown>).serviceCode, -44);
+
+  // If still queued after waitMs, returns queued cleanly so the caller knows not to claim success.
+  const slow = fixture({}, { operationWaitMs: 5, operationPollMs: 10 });
+  slow.setPollReplies([{ state: "queued" }]);
+  const stillQueued = detailsOf(await slow.run({ action: "unfollow", id: "gh_demo" }));
+  assert.equal(stillQueued.result.state, "queued");
 });
 
 test("rejects unknown actions, commenting, account spoofing, bad ids, and missing or disallowed idempotency keys", async () => {
@@ -497,4 +572,15 @@ test("CLI bridge rechecks stored owner session before host, before call, and bef
     configChanged.cfg.channels["agent-wechat"].native.accountId = "other";
   });
   await assert.rejects(configChanged.run({ action: "list" }), /configuration changed/);
+
+  // With host memoryAudience, a post-mutation guard failure (e.g. config change after follow)
+  // still warns that the change may already have been made and to reuse the idempotency key.
+  const followConfigChanged = fixture();
+  followConfigChanged.after(() => {
+    followConfigChanged.cfg.channels["agent-wechat"].native.accountId = "other";
+  });
+  await assert.rejects(
+    followConfigChanged.run({ action: "follow", id: "gh_demo", idempotencyKey: "k-cfg" }),
+    /configuration changed.*a change may already have been made.*same idempotency key/,
+  );
 });
