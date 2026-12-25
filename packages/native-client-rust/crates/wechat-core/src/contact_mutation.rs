@@ -107,6 +107,22 @@ pub enum ContactMutation {
         /// Contact version returned with the contact.
         expected_version: String,
     },
+    /// Follow an Official Account via direct ID (`Scene = 33`) or a sealed search handle (`Scene = 3`).
+    FollowOfficialAccount {
+        /// Direct Official Account username (`gh_…`), mutually exclusive with `target_ref`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        /// Sealed target handle from Official Account search, mutually exclusive with `id`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_ref: Option<String>,
+    },
+    /// Star or unstar a followed Official Account (`contact.flag` bit `0x40`).
+    SetOfficialAccountStar {
+        /// Exact followed Official Account username.
+        username: String,
+        /// Desired starred state.
+        starred: bool,
+    },
 }
 impl ContactMutation {
     pub(super) fn name(&self) -> &'static str {
@@ -122,6 +138,8 @@ impl ContactMutation {
             Self::RenameLabel { .. } => "rename_label",
             Self::DeleteLabel { .. } => "delete_label",
             Self::SetLabels { .. } => "set_labels",
+            Self::FollowOfficialAccount { .. } => "follow_official_account",
+            Self::SetOfficialAccountStar { .. } => "star_official_account",
             // The thread routes' action names, so their clients see the
             // same operation for a WeCom chat as for any other chat.
             Self::SetContactFlag { flag, .. } => match flag {
@@ -389,47 +407,10 @@ impl Core {
                 id,
                 expected_version,
             } => {
-                let row = self
-                    .profile_reader_owned(account)?
-                    .contact_request(&request_username(id)?)?;
-                ensure!(
-                    &row.version == expected_version,
-                    codes::STALE_CONTACT_REQUEST
-                );
-                if matches!(action, ContactMutation::AcceptRequest { .. }) {
-                    let privacy = match action {
-                        ContactMutation::AcceptRequest { privacy, .. } => *privacy,
-                        _ => None,
-                    };
-                    if privacy.is_some() {
-                        self.ensure_no_pending_contact_privacy(account, &row.username)?;
-                        self.ensure_no_active_contact_privacy(account, &row.username, None)?;
-                    }
-                    ensure!(
-                        self.request_view(account, &row)?["actionable"] == true,
-                        codes::CONTACT_REQUEST_NOT_ACTIONABLE
-                    );
-                    let t = ContactRequestTarget {
-                        username: row.username,
-                        ticket: row.ticket,
-                        scene: row.scene,
-                    };
-                    let rpc = if super::wecom::is_wecom(&t.username) {
-                        super::wecom::wecom_accept_rpc(&t, privacy.as_ref())?
-                    } else {
-                        wechat_protocol::accept_contact_request_rpc(
-                            state,
-                            &AcceptContactRequest {
-                                target: t.clone(),
-                                privacy,
-                            },
-                        )?
-                    };
-                    target = Some(t);
-                    Some(rpc)
-                } else {
-                    None
-                }
+                let (rpc, resolved) =
+                    self.request_row_mutation_rpc(account, action, id, expected_version, state)?;
+                target = resolved;
+                rpc
             }
             ContactMutation::RemoveContact { username } if super::wecom::is_wecom(username) => {
                 self.wecom_remove_rpc(account, username)?
@@ -491,6 +472,19 @@ impl Core {
             | ContactMutation::SetLabels { .. } => {
                 self.label_mutation_rpc(account, action, state)?
             }
+            ContactMutation::FollowOfficialAccount { id, target_ref } => {
+                let (rpc, resolved) = self.follow_official_account_rpc(
+                    account,
+                    id.as_deref(),
+                    target_ref.as_deref(),
+                    state,
+                )?;
+                target = resolved;
+                rpc
+            }
+            ContactMutation::SetOfficialAccountStar { username, starred } => {
+                self.official_account_star_rpc(account, username, *starred)?
+            }
         };
         Ok((rpc, target))
     }
@@ -515,7 +509,7 @@ impl Core {
     /// WeChat's current copy of an ordinary contact, for a write that copies
     /// the whole record, flags included, rather than the saved row. Refuses
     /// a signed-out or stopped account before contacting WeChat.
-    pub(super) fn current_wechat_record(
+    pub(crate) fn current_wechat_record(
         &self,
         account: &str,
         username: &str,

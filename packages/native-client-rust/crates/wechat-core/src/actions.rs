@@ -1,6 +1,43 @@
 use super::*;
 use wechat_error::codes;
 impl Core {
+    /// Save the results WeChat accepted earlier that are not in the profile
+    /// yet. Local work only: nothing is sent.
+    pub(super) fn save_accepted_results(&self, account: &str) {
+        let _ = self.recover_outgoing_recall_projections(account);
+        let _ = self.repair_group_mutations(account);
+        let _ = self.repair_contact_mutations(account);
+        let _ = self.repair_message_forwards(account);
+        let _ = self.repair_sticker_sends(account, None);
+    }
+    /// Prepare the profile of an account that just signed in, then finish in
+    /// the background the local saves that an earlier sign-out refused.
+    pub(crate) async fn profile_after_sign_in(
+        self: &Arc<Self>,
+        account: &str,
+        state: &AccountState,
+    ) -> Result<Value> {
+        let (core, owned, state) = (self.clone(), account.to_owned(), state.clone());
+        let profile = blocking(move || core.ensure_managed_profile(&owned, &state)).await?;
+        let (core, owned) = (self.clone(), account.to_owned());
+        tokio::spawn(async move { core.finish_refused_saves(&owned).await });
+        Ok(profile)
+    }
+    /// Finish the saves that `write_options` refused while the account was
+    /// signed out and that no later pass of the worker picks up by itself.
+    pub(crate) async fn finish_refused_saves(self: &Arc<Self>, account: &str) -> Result<()> {
+        let replay = self.lock_sync_replay(account).await?;
+        let guard = self.lock_account(account).await?;
+        let (core, account) = (self.clone(), account.to_owned());
+        blocking(move || {
+            let _held = (replay, guard);
+            // Sticker lists left pending would hold back the sync position.
+            let _ = core.recover_metadata(&account);
+            core.save_accepted_results(&account);
+            Ok(())
+        })
+        .await
+    }
     pub(super) async fn recover_read_projections(self: &Arc<Self>, account: &str) -> Result<usize> {
         let mut completed = 0;
         for (thread, intent) in self.store.pending_read_intents(account)? {

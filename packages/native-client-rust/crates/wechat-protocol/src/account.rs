@@ -961,20 +961,30 @@ mod app_msg;
 mod biz_operations;
 #[path = "account_favorites.rs"]
 mod favorites_operations;
+#[path = "account_message_reminders.rs"]
+mod message_reminder_operations;
 #[path = "account_miniprogram.rs"]
 mod miniprogram_operations;
 #[path = "account_moments.rs"]
 mod moments_operations;
+#[path = "account_official_accounts.rs"]
+mod official_account_operations;
 #[path = "account_own_profile.rs"]
 mod own_profile_operations;
 #[path = "account_pat.rs"]
 mod pat_operations;
 #[path = "account_payments.rs"]
 mod payment_operations;
+#[path = "account_recalls.rs"]
+mod recall_operations;
 #[path = "account_status_notify.rs"]
 mod status_notify_operations;
+#[path = "account_translate.rs"]
+mod translate_operations;
 #[path = "account_voice.rs"]
 mod voice_operations;
+#[path = "account_voice_trans.rs"]
+mod voice_trans_operations;
 #[path = "account_webview.rs"]
 mod webview_operations;
 

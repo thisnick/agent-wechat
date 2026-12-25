@@ -228,6 +228,40 @@ The token needs `send` scope. Use `GET /messages/{id}/card-avatar` (with `media`
 </TabItem>
 </Tabs>
 
+## Send a location
+
+Send a pin with a place name. It is a fixed point, not a live location.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages send CHAT_ID --location 37.7955,-122.3937 --title "Ferry Building" \
+  --address "1 Ferry Building, San Francisco"
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: location-001" \
+  -d '{"kind": "location", "threadId": "CHAT_ID", "latitude": 37.7955, "longitude": -122.3937,
+       "name": "Ferry Building", "address": "1 Ferry Building, San Francisco"}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+The token needs `send` scope.
+
+</TabItem>
+</Tabs>
+
+The coordinates are latitude, then longitude, in degrees. Give them in WGS-84, the system GPS and most tools use. Maps in mainland China use another one, GCJ-02, so a WGS-84 point there is converted before it is sent and the pin lands on the same spot. If you copied the numbers from WeChat, Tencent Maps or Amap, add `--coordinate-system gcj02` (`"coordinateSystem": "gcj02"`) to send them unchanged.
+
+Points in Hong Kong, Macau, Taiwan and the rest of the world are sent as you give them. A point within 1 or 2 km of the mainland border can be taken for the wrong side and end up a few hundred meters off. See [Locations](/how-it-works/message-types/#locations).
+
+The name isn't checked against a map. Without an address, the place name is shown on the address line too.
+
 ## Pat someone
 
 Pat (拍一拍) a member of a chat, as WeChat's "Tickle" does. In the desktop app, right-click a member's avatar and choose **Pat**. The chat shows a centred line such as "I tickled Mei Chen", worded by WeChat in your account's language.
@@ -255,7 +289,7 @@ The token needs `send` scope.
 </TabItem>
 </Tabs>
 
-WeChat ties a pat to one of the member's messages, as if you clicked that message's avatar. Without `--pat-message` (`referenceMessageId`), their latest message in the chat is used; a member with no saved message there can't be patted. You can recall your own pat for two minutes, like any message.
+WeChat ties a pat to one of the member's messages, as if you clicked that message's avatar. Without `--pat-message` (`referenceMessageId`), their latest message in the chat is used; a member with no saved message there can't be patted. You can recall your own pat for two minutes, like most messages.
 
 ## Forward messages
 
@@ -405,6 +439,38 @@ The token needs `send` scope. The request returns `202` with an operation to pol
 </TabItem>
 </Tabs>
 
+To recall several messages of one chat together, up to 100 at once, give each message's ID and server ID in the same order:
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages recall MESSAGE_1 MESSAGE_2 --server-id SERVER_1 --server-id SERVER_2
+```
+
+`items` in the result has one entry per message. `wx` exits with 9 when WeChat refused some of them and 8 when an outcome is unknown.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: recall-002" \
+  -d '{"messages": [{"messageId": "MESSAGE_1", "serverId": "SERVER_1"}, {"messageId": "MESSAGE_2", "serverId": "SERVER_2"}]}' \
+  "$WX/accounts/$ACCOUNT/messages/recall"
+```
+
+The request returns `202` with one operation per message in `items`, in the same order. Poll each one, because messages of the same batch can end differently.
+
+</TabItem>
+</Tabs>
+
+If any of the messages can't be found, has another server ID, is in another chat or is too old, nothing is recalled. The error lists the messages that are too old, so you can leave them out. A message you didn't send, a call record, a transfer or a red packet fails on its own, and the others are recalled. The limit of 100 is the daemon's own. WeChat may refuse a smaller batch, because its limit isn't known.
+
+Most messages can be recalled within 2 minutes of sending, and files within 3 hours. Later requests are refused with `recall_window_expired`, and nothing changes on either side. The time is measured with this computer's clock, so keep it accurate.
+
+You can't recall call records, transfers or red packets, or messages to official accounts and built-in chats such as File Transfer.
+
 <Aside title="Good to know">
 - **A lost response doesn't mean a lost send.** Before sending, `wx` saves a receipt with the idempotency key. If the network drops, look the send up with `wx messages sends lookup --idempotency-key KEY` instead of sending again. Over HTTP, use `GET /sends/by-idempotency-key?key=`. See [Sends and recovery](/how-it-works/sends/).
 - **Quoted replies are experimental.** Server acceptance and how the phone shows them haven't been fully verified. Text is limited to 16 KiB, mention names included. Quoting a media message doesn't guarantee it can be downloaded later.
@@ -438,6 +504,8 @@ wx moments post --video clip.mp4 --hidden-from WXID --mention FRIEND_WXID
 wx moments post --link https://example.com/post --title "A good read" --cover cover.jpg
 wx moments post --article ARTICLE_URL --title "Weekly notes" --account-name "Example"
 wx moments post --card channels.json --text "Watch this"
+wx moments pin POST_ID
+wx moments unpin POST_ID
 wx moments delete POST_ID
 ```
 
@@ -458,6 +526,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
   -d '{"content": {"kind": "link", "title": "A good read", "url": "https://example.com/post",
                    "cover": {"url": "https://example.com/cover.jpg"}}}' \
   "$WX/accounts/$ACCOUNT/moments"
+curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"pinned": true}' "$WX/accounts/$ACCOUNT/moments/POST_ID"
 curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments/POST_ID"
 ```
 
@@ -466,7 +536,7 @@ The token needs `send` scope. Posting returns `202` with a `moment_post` job to 
 </TabItem>
 </Tabs>
 
-Visibility is `everyone` (the default), `only_me`, `visible_to` or `hidden_from`, the last two with WeChat IDs and contact label IDs. A post can mention up to 10 people, but not when only you can see it. You can only delete your own posts.
+Visibility is `everyone` (the default), `only_me`, `visible_to` or `hidden_from`, the last two with WeChat IDs and contact label IDs. A post can mention up to 10 people, but not when only you can see it. You can only pin or delete your own posts. A pinned post stays at the top of your album until you unpin it (`{"pinned": false}` over HTTP).
 
 <Aside title="Good to know">
 - **A post is never sent twice.** If its result is lost or an upload's reply never arrives, the job ends as `needs_review`; check your album before posting again. To find a post job after a lost response, read it with `GET /account-operations/{id}`, or send the same request again with the same `Idempotency-Key`; `wx moments post` keeps a receipt and returns the same job when run again with the same `--idempotency-key`. Deleting a post again is harmless.

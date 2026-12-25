@@ -140,7 +140,7 @@ pub fn cache_voice_projection(
 /// Update an existing type-34 voice message row's `message_content` in place when a
 /// streaming voice upload (`endflag="0"`) settles with its finalized `<voicemsg>` XML.
 ///
-/// Touches only a matching `local_type = 34` row in `message_0.db`, so recalled or
+/// Touches only a matching `local_type = 34` row in the peer's message shard, so recalled or
 /// unrelated rows are never overwritten. Returns `Ok(None)` when no matching type-34
 /// row exists. Replaying the same `content` against the same row is idempotent and
 /// keeps `create_time`, `sort_seq`, and `local_id` unchanged.
@@ -178,15 +178,7 @@ pub fn apply_voice_message_update(
         crate::writer::MESSAGE_COLUMNS,
     )?;
     let table = crate::schema::quote_identifier(&source.table);
-    let compressed = match compressed_profile_field(content.as_bytes())? {
-        SqlValue::Blob(encoded) => {
-            use base64::Engine;
-            base64::engine::general_purpose::STANDARD
-                .decode(encoded)
-                .map_err(|_| ProfileError::InvalidMetadata)?
-        }
-        _ => return Err(ProfileError::InvalidMetadata),
-    };
+    let compressed = crate::compression::compress(content.as_bytes())?;
     let tx = messages.transaction()?;
     let updated = tx.execute(
         &format!(
@@ -619,7 +611,14 @@ pub fn apply_media_resource_variants(
         )),
     );
     complete_fields(&tx, "MessageResourceInfo", &["message_id"], &fields)?;
-    let ids=tx.prepare("SELECT message_id FROM MessageResourceInfo WHERE chat_id=?1 AND message_create_time=?2 AND message_local_id=?3 LIMIT 3")?.query_map(params![chat,binding.time,binding.local],|r|r.get::<_,i64>(0))?.collect::<std::result::Result<Vec<_>,_>>()?;
+    let sql = "SELECT message_id FROM MessageResourceInfo WHERE chat_id=?1 AND message_create_time=?2 AND message_local_id=?3 AND message_svr_id=?4 LIMIT 3";
+    let ids = tx
+        .prepare(sql)?
+        .query_map(
+            params![chat, binding.time, binding.local, binding.server],
+            |r| r.get::<_, i64>(0),
+        )?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
     if ids.len() > 2 {
         return Err(ProfileError::InvalidMetadata);
     }

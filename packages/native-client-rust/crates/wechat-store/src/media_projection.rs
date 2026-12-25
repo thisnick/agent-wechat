@@ -1,0 +1,576 @@
+//! Projection-only updates and monotonic lifecycle timestamps for media jobs.
+//!
+//! Projection writes run in one transaction, check that the job's lifecycle
+//! fields and timestamp have not changed since projection began, and update
+//! only `data_json` (`result.profileProjection`, `result.messageIds`,
+//! `result.officialMediaWriteback`) plus `updated_at`. They never overwrite
+//! `state`, `phase`, `attempts`, `retryable`, `error_code`, `cancel_requested`,
+//! or `payload`.
+use super::batch::JobState;
+use super::*;
+use wechat_error::codes;
+
+/// Kind of a durable media job stored in `media_jobs`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobKind {
+    /// One outgoing attachment or voice send.
+    Send,
+    /// Multi-item batch send coordinating per-item `send` jobs.
+    SendBatch,
+    /// Incoming or favorite attachment download.
+    Download,
+    /// Local sticker preparation before sending.
+    StickerPrepare,
+    /// Saved-sticker collection mutation.
+    StickerSaved,
+    /// Sticker-pack membership mutation.
+    StickerPack,
+    /// Sticker-pack archive acquisition.
+    StickerAcquire,
+    /// Outgoing sticker send.
+    StickerSend,
+}
+
+impl JobKind {
+    /// Parse a stored `media_jobs.kind` value, or return `None` if unrecognized.
+    pub fn of(kind: &str) -> Option<Self> {
+        serde_json::from_value(Value::String(kind.to_owned())).ok()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum JobPhase {
+    Queued,
+    Preparing,
+    Downloading,
+    Reserving,
+    Uploading,
+    Submitting,
+    Readback,
+    Projecting,
+    Rejected,
+    Completed,
+}
+
+impl JobPhase {
+    fn of(phase: &str) -> Option<Self> {
+        serde_json::from_value(Value::String(phase.to_owned())).ok()
+    }
+}
+
+/// Projection outcome fields written onto a `send` media job after projection.
+pub struct MediaJobProjection<'a> {
+    pub profile_projection: &'a str,
+    pub message_ids: &'a [String],
+    pub official_media_writeback: &'a str,
+}
+
+/// Return an RFC 3339 UTC timestamp strictly greater than `previous` when
+/// `previous` parses as RFC 3339, so rapid transitions on the same row never
+/// reuse the same `updated_at` token within one clock tick.
+pub(crate) fn monotonic_now(previous: &str) -> String {
+    monotonic_now_after([previous])
+}
+
+/// Return an RFC 3339 UTC timestamp strictly greater than every parseable RFC
+/// 3339 timestamp in `previous`.
+pub(crate) fn monotonic_now_after<'a>(previous: impl IntoIterator<Item = &'a str>) -> String {
+    let now = chrono::Utc::now();
+    let latest = previous
+        .into_iter()
+        .filter_map(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
+        .map(|stamp| stamp.with_timezone(&chrono::Utc))
+        .max();
+    let next = match latest {
+        Some(prev) if now <= prev => prev + chrono::Duration::nanoseconds(1),
+        _ => now,
+    };
+    next.to_rfc3339()
+}
+
+/// Clear stale projection markers when a `send` job is queued for another
+/// attempt so a subsequent recovery or export cannot treat the new attempt as
+/// already projected (`not_applicable` / `complete`) from an earlier attempt.
+pub(crate) fn clear_profile_projection(data: &mut Value) {
+    if let Some(result) = data.get_mut("result").and_then(Value::as_object_mut) {
+        result.remove("profileProjection");
+        result.remove("officialMediaWriteback");
+    }
+}
+
+fn same_job_lifecycle(current: &MediaJobRecord, expected: &MediaJobRecord) -> bool {
+    current.kind == expected.kind
+        && current.state == expected.state
+        && current.phase == expected.phase
+        && current.attempts == expected.attempts
+        && current.cancel_requested == expected.cancel_requested
+        && current.retryable == expected.retryable
+        && current.error_code == expected.error_code
+        && current.updated_at == expected.updated_at
+}
+
+fn ensure_result_object(data: &mut Value) -> Result<&mut serde_json::Map<String, Value>> {
+    if data.is_null() {
+        *data = json!({});
+    }
+    let root = data
+        .as_object_mut()
+        .context("media job data must be a JSON object")?;
+    let entry = root.entry("result").or_insert_with(|| json!({}));
+    if entry.is_null() {
+        *entry = json!({});
+    }
+    entry
+        .as_object_mut()
+        .context("media job result must be a JSON object")
+}
+
+pub(crate) fn cancel_queued_media_for_logout(tx: &Connection, account: &str) -> Result<usize> {
+    let rows = {
+        let mut q = tx.prepare("SELECT id,updated_at FROM media_jobs WHERE state='queued'")?;
+        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let now = monotonic_now_after(rows.iter().map(|(_, u)| u.as_str()));
+    tx.execute(
+        "UPDATE media_jobs \
+         SET state='cancelled',error_code='logout_before_submission',\
+             retryable=0,cancel_requested=1,updated_at=?1 \
+         WHERE state='queued'",
+        [&now],
+    )?;
+    for (id, _) in &rows {
+        job_event(tx, account, &read_job(tx, id)?)?;
+    }
+    batch::clear_retryable_batches_for_logout(tx, account, &now)?;
+    Ok(rows.len())
+}
+
+impl Store {
+    pub fn claim_media_job(&self, account: &str, id: &str) -> Result<bool> {
+        self.control(account, |db| {
+            let tx = db.transaction()?;
+            let prev: Option<String> = tx
+                .query_row(
+                    "SELECT updated_at FROM media_jobs \
+                     WHERE id=?1 AND state='queued' AND cancel_requested=0",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(prev) = prev else {
+                return Ok(false);
+            };
+            let now = monotonic_now(&prev);
+            let changed = tx.execute(
+                "UPDATE media_jobs \
+                 SET state='running',\
+                     phase=CASE WHEN phase='queued' THEN 'preparing' ELSE phase END,\
+                     attempts=attempts+1,updated_at=?2 \
+                 WHERE id=?1 AND state='queued' AND cancel_requested=0",
+                params![id, now],
+            )? == 1;
+            if changed {
+                job_event(&tx, account, &read_job(&tx, id)?)?;
+            }
+            tx.commit()?;
+            Ok(changed)
+        })
+    }
+
+    pub fn save_media_job(&self, account: &str, row: &MediaJobRecord) -> Result<MediaJobRecord> {
+        self.control(account, |db| {
+            let tx = db.transaction()?;
+            let old = read_job(&tx, &row.id)?;
+            let now = monotonic_now(&old.updated_at);
+            tx.execute(
+                "UPDATE media_jobs \
+                 SET state=?2,phase=?3,retryable=?4,error_code=?5,data_json=?6,\
+                     payload=?7,cancel_requested=MAX(cancel_requested,?8),updated_at=?9 \
+                 WHERE id=?1",
+                params![
+                    row.id,
+                    row.state,
+                    row.phase,
+                    row.retryable,
+                    row.error_code,
+                    serde_json::to_string(&row.data)?,
+                    row.payload,
+                    row.cancel_requested,
+                    now
+                ],
+            )?;
+            let saved = read_job(&tx, &row.id)?;
+            if job_changed(&old, &saved) {
+                job_event(&tx, account, &saved)?;
+            }
+            tx.commit()?;
+            Ok(saved)
+        })
+    }
+
+    pub fn cancel_media_job(&self, account: &str, id: &str) -> Result<MediaJobRecord> {
+        self.control(account, |db| {
+            let tx = db.transaction()?;
+            let old = read_job(&tx, id)?;
+            if JobKind::of(&old.kind) == Some(JobKind::SendBatch) {
+                let row = batch::cancel_media_batch(&tx, account, &old)?;
+                tx.commit()?;
+                return Ok(row);
+            }
+            if !matches!(
+                JobState::of(&old.state),
+                Some(
+                    JobState::Available
+                        | JobState::Accepted
+                        | JobState::Partial
+                        | JobState::Expired
+                        | JobState::Unsupported
+                        | JobState::NeedsReview
+                )
+            ) {
+                let now = monotonic_now(&old.updated_at);
+                tx.execute(
+                    "UPDATE media_jobs \
+                     SET cancel_requested=1,\
+                         state=CASE WHEN state='queued' THEN 'cancelled' ELSE state END,\
+                         retryable=CASE WHEN kind IN ('download','sticker_prepare') \
+                           THEN 1 ELSE retryable END,\
+                         updated_at=?2 \
+                     WHERE id=?1",
+                    params![id, now],
+                )?;
+            }
+            let row = read_job(&tx, id)?;
+            if job_changed(&old, &row) {
+                job_event(&tx, account, &row)?;
+            }
+            tx.commit()?;
+            Ok(row)
+        })
+    }
+
+    pub fn retry_media_job(&self, account: &str, id: &str) -> Result<MediaJobRecord> {
+        self.control(account, |db| {
+            let tx = db.transaction()?;
+            let old = read_job(&tx, id)?;
+            if !old.retryable
+                || !matches!(
+                    JobState::of(&old.state),
+                    Some(JobState::Failed | JobState::Cancelled)
+                )
+                || old.attempts >= 3
+                || matches!(
+                    JobPhase::of(&old.phase),
+                    Some(
+                        JobPhase::Reserving
+                            | JobPhase::Uploading
+                            | JobPhase::Submitting
+                            | JobPhase::Rejected
+                    )
+                )
+            {
+                bail!(codes::MEDIA_JOB_NOT_RETRYABLE);
+            }
+            let queued: u32 = tx.query_row(
+                "SELECT count(*) FROM media_jobs WHERE state IN ('queued','running')",
+                [],
+                |r| r.get(0),
+            )?;
+            if queued >= 100 {
+                return Err(crate::MediaQueueFullError.into());
+            }
+            let mut data = old.data.clone();
+            if JobKind::of(&old.kind) == Some(JobKind::Send) {
+                clear_profile_projection(&mut data);
+            }
+            let now = monotonic_now(&old.updated_at);
+            tx.execute(
+                "UPDATE media_jobs \
+                 SET state='queued',cancel_requested=0,error_code=NULL,retryable=0,\
+                     data_json=?2,updated_at=?3 \
+                 WHERE id=?1",
+                params![id, serde_json::to_string(&data)?, now],
+            )?;
+            let row = read_job(&tx, id)?;
+            job_event(&tx, account, &row)?;
+            tx.commit()?;
+            Ok(row)
+        })
+    }
+
+    /// Sticker sends WeChat accepted that aren't in the profile yet, oldest
+    /// first. A job a worker still holds or will pick up isn't listed, and one
+    /// that is `available` is already saved. With
+    /// `expiring_at`, only those whose record cleanup at that time would drop.
+    pub fn unsaved_sticker_sends(
+        &self,
+        account: &str,
+        expiring_at: Option<i64>,
+    ) -> Result<Vec<String>> {
+        let before = expiring_at.map(|now| crate::retention::cutoff(now, crate::REVIEW_DAYS));
+        self.control(account, |db| {
+            let mut query = db.prepare(
+                "SELECT id FROM media_jobs \
+                 WHERE kind='sticker_send' \
+                   AND state IN ('needs_review','failed','cancelled','expired','unsupported') \
+                   AND length(payload)>0 \
+                   AND json_extract(data_json,'$.serverAcceptance')='accepted' \
+                   AND coalesce(json_extract(data_json,'$.profileWriteback'),'')!='complete' \
+                   AND (?1 IS NULL OR updated_at<=?1) \
+                 ORDER BY created_at,id LIMIT 100",
+            )?;
+            let rows = query.query_map([before], |r| r.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    pub fn recover_media_jobs(&self, account: &str) -> Result<usize> {
+        self.control(account, |db| {
+            let tx = db.transaction()?;
+            let rows = {
+                let mut q =
+                    tx.prepare("SELECT id,updated_at FROM media_jobs WHERE state='running'")?;
+                let rows =
+                    q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            // With no running job, the transaction only reads (#988).
+            let running = !rows.is_empty();
+            let now = monotonic_now_after(rows.iter().map(|(_, u)| u.as_str()));
+            let ids: Vec<String> = rows.into_iter().map(|(id, _)| id).collect();
+            if running {
+                tx.execute(
+                    "UPDATE media_jobs \
+                     SET state='needs_review',\
+                         error_code=CASE WHEN phase='reserving' \
+                           THEN 'restart_during_reservation' \
+                           ELSE 'restart_after_submission' END,\
+                         retryable=0,updated_at=?1 \
+                     WHERE state='running' \
+                       AND kind IN ('send','sticker_saved','sticker_pack',\
+                                    'sticker_acquire','sticker_send') \
+                       AND phase IN ('reserving','uploading','submitting')",
+                    [&now],
+                )?;
+            }
+            // A batch only waits on its items' own jobs, so it always resumes.
+            if running {
+                tx.execute(
+                    "UPDATE media_jobs \
+                     SET state=CASE WHEN cancel_requested=1 THEN 'cancelled' \
+                           WHEN attempts<3 OR kind='send_batch' THEN 'queued' ELSE 'failed' END,\
+                         retryable=CASE WHEN attempts<3 OR kind='send_batch' THEN 1 ELSE 0 END,\
+                         error_code='worker_interrupted',updated_at=?1 \
+                     WHERE state='running'",
+                    [&now],
+                )?;
+                batch::cancel_recovered_batch_children(&tx, account, &ids, &now)?;
+            }
+            for id in &ids {
+                job_event(&tx, account, &read_job(&tx, id)?)?;
+            }
+            tx.commit()?;
+            Ok(ids.len())
+        })
+    }
+
+    /// Save only projection result fields onto `expected.id` in one
+    /// transaction. Returns `Ok(false)` without modifying the row if the job's
+    /// lifecycle or `updated_at` changed since `expected` was read.
+    pub fn save_media_job_projection(
+        &self,
+        account: &str,
+        expected: &MediaJobRecord,
+        projection: MediaJobProjection<'_>,
+    ) -> Result<bool> {
+        self.control(account, |db| {
+            let tx = db.transaction()?;
+            let old = read_job(&tx, &expected.id)?;
+            if !same_job_lifecycle(&old, expected) {
+                return Ok(false);
+            }
+            let mut data = old.data.clone();
+            let result = ensure_result_object(&mut data)?;
+            result.insert(
+                "profileProjection".into(),
+                Value::String(projection.profile_projection.into()),
+            );
+            result.insert(
+                "messageIds".into(),
+                serde_json::to_value(projection.message_ids)?,
+            );
+            result.insert(
+                "officialMediaWriteback".into(),
+                Value::String(projection.official_media_writeback.into()),
+            );
+            if data == old.data {
+                return Ok(true);
+            }
+            let now = monotonic_now(&old.updated_at);
+            tx.execute(
+                "UPDATE media_jobs SET data_json=?2,updated_at=?3 WHERE id=?1",
+                params![expected.id, serde_json::to_string(&data)?, now],
+            )?;
+            let saved = read_job(&tx, &expected.id)?;
+            if job_changed(&old, &saved) {
+                job_event(&tx, account, &saved)?;
+            }
+            tx.commit()?;
+            Ok(true)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::query_plan_guard::{check_query_plans, ObservedQuery};
+
+    #[test]
+    fn monotonic_now_strictly_advances_same_or_future_timestamp() {
+        let future = "2099-01-01T00:00:00+00:00";
+        let first = monotonic_now(future);
+        let second = monotonic_now(&first);
+        assert!(first.as_str() > future);
+        assert!(second > first);
+        let after = monotonic_now_after([future, second.as_str()]);
+        assert!(after > second);
+    }
+
+    #[test]
+    fn save_media_job_projection_writes_only_projection_fields_and_discards_stale_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("data")).unwrap();
+        store.create_account("a").unwrap();
+        let hash = "1".repeat(64);
+        store
+            .create_media_job(
+                "a",
+                "job_send",
+                "send:proj-1",
+                &hash,
+                "send",
+                &json!({"sourceId": "src_1", "result": {"existing": true}}),
+                b"sealed-plan",
+            )
+            .unwrap();
+        assert!(store.claim_media_job("a", "job_send").unwrap());
+        let mut row = store.media_job("a", "job_send").unwrap();
+        row.state = "cancelled".into();
+        row.retryable = true;
+        row.cancel_requested = true;
+        row.error_code = Some("media_cancelled".into());
+        let snapshot = store.save_media_job("a", &row).unwrap();
+
+        // Retry changes lifecycle and advances updated_at; stale projection must be discarded.
+        let retried = store.retry_media_job("a", "job_send").unwrap();
+        assert_eq!(retried.state, "queued");
+        assert!(!retried.cancel_requested);
+        assert_ne!(retried.updated_at, snapshot.updated_at);
+        let applied = store
+            .save_media_job_projection(
+                "a",
+                &snapshot,
+                MediaJobProjection {
+                    profile_projection: "not_applicable",
+                    message_ids: &[],
+                    official_media_writeback: "unsupported",
+                },
+            )
+            .unwrap();
+        assert!(!applied);
+        let current = store.media_job("a", "job_send").unwrap();
+        assert_eq!(current.state, "queued");
+        assert!(!current.cancel_requested);
+        assert_eq!(current.payload, b"sealed-plan");
+        assert!(current.data["result"].get("profileProjection").is_none());
+
+        // Matching snapshot writes only projection fields and preserves existing keys & payload.
+        let accepted_row = {
+            let mut r = current;
+            r.state = "accepted".into();
+            r.phase = "completed".into();
+            store.save_media_job("a", &r).unwrap()
+        };
+        let ids = vec!["msg_1".to_owned()];
+        assert!(store
+            .save_media_job_projection(
+                "a",
+                &accepted_row,
+                MediaJobProjection {
+                    profile_projection: "complete",
+                    message_ids: &ids,
+                    official_media_writeback: "complete",
+                },
+            )
+            .unwrap());
+        let projected = store.media_job("a", "job_send").unwrap();
+        assert_eq!(projected.state, "accepted");
+        assert_eq!(projected.phase, "completed");
+        assert_eq!(projected.payload, b"sealed-plan");
+        assert_eq!(projected.data["sourceId"], "src_1");
+        assert_eq!(projected.data["result"]["existing"], true);
+        assert_eq!(projected.data["result"]["profileProjection"], "complete");
+        assert_eq!(projected.data["result"]["messageIds"], json!(["msg_1"]));
+        assert_eq!(
+            projected.data["result"]["officialMediaWriteback"],
+            "complete"
+        );
+        // Replaying identical projection fields is a read-only no-op that does not bump updated_at.
+        assert!(store
+            .save_media_job_projection(
+                "a",
+                &projected,
+                MediaJobProjection {
+                    profile_projection: "complete",
+                    message_ids: &ids,
+                    official_media_writeback: "complete",
+                },
+            )
+            .unwrap());
+        assert_eq!(
+            store.media_job("a", "job_send").unwrap().updated_at,
+            projected.updated_at
+        );
+    }
+
+    #[test]
+    fn projection_store_queries_pass_query_plan_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("data")).unwrap();
+        store.create_account("a").unwrap();
+        let hash = "2".repeat(64);
+        store
+            .create_media_job("a", "j1", "send:qpg-1", &hash, "send", &json!({}), b"p")
+            .unwrap();
+        assert!(store.claim_media_job("a", "j1").unwrap());
+        store.cancel_media_job("a", "j1").unwrap();
+        store.recover_media_jobs("a").unwrap();
+        let cancelled = store.media_job("a", "j1").unwrap();
+        assert!(store
+            .save_media_job_projection(
+                "a",
+                &cancelled,
+                MediaJobProjection {
+                    profile_projection: "not_applicable",
+                    message_ids: &[],
+                    official_media_writeback: "unsupported",
+                },
+            )
+            .unwrap());
+        assert!(store.unsaved_sticker_sends("a", None).unwrap().is_empty());
+        let retried = store.retry_media_job("a", "j1").unwrap();
+        assert_eq!(retried.state, "queued");
+        assert!(retried.data["result"].get("profileProjection").is_none());
+        let queries: Vec<_> = store
+            .executed_sql()
+            .iter()
+            .map(ObservedQuery::from)
+            .collect();
+        let findings = check_query_plans(&queries).unwrap();
+        assert!(findings.is_empty(), "disallowed query plans: {findings:?}");
+    }
+}

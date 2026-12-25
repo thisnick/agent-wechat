@@ -29,7 +29,7 @@ struct MessageShard<'a> {
 /// SQL for a row's order key. In one chat it is the row's sort sequence, or
 /// its time in milliseconds when it has none; across chats it is its time.
 /// [`position`] computes the same key from a decoded row.
-fn order_sql(in_chat: bool, table: &crate::TableSchema) -> &'static str {
+pub(super) fn order_sql(in_chat: bool, table: &crate::TableSchema) -> &'static str {
     if !in_chat {
         "create_time"
     } else if table.columns.iter().any(|c| c.name == "sort_seq") {
@@ -37,6 +37,20 @@ fn order_sql(in_chat: bool, table: &crate::TableSchema) -> &'static str {
     } else {
         "create_time*1000"
     }
+}
+
+/// Tie-breaking key for [`ProfileReader::latest_messages`]: prefers the newer
+/// `create_time`, then `sort_seq` (avoiding lexicographical database-path ties
+/// across `biz_message_0.db` and `message_0.db` within the same second).
+pub(super) fn latest_message_order(m: &Message) -> (i64, i64, &str, &str, i64) {
+    let sort = num(&m.raw_fields, "sort_seq").unwrap_or_else(|| m.create_time.saturating_mul(1000));
+    (
+        m.create_time,
+        sort,
+        &m.id.database,
+        &m.id.table,
+        m.id.local_id.parse().unwrap_or(0),
+    )
 }
 
 fn position(m: &Message, in_chat: bool) -> (i64, &str, &str, i64) {
@@ -73,10 +87,7 @@ fn group_tail(items: &[Message], n: usize) -> usize {
         .iter()
         .take(MAX_MEDIA_GROUP_TAIL)
         .take_while(|m| {
-            m.id.database == last.id.database
-                && m.id.table == last.id.table
-                && m.create_time == last.create_time
-                && group_member(m)
+            m.id.table == last.id.table && m.create_time == last.create_time && group_member(m)
         })
         .count()
 }
@@ -254,29 +265,26 @@ impl ProfileReader {
         if following.len() > MAX_MEDIA_GROUP_TAIL || !message_table(&last.table) {
             return Err(ProfileError::InvalidQuery);
         }
-        // A table this snapshot can't read holds no group to extend; reading
-        // its messages reports why.
-        let Some(table) = self
-            .schemas
-            .iter()
-            .find(|s| s.database == last.database && shard(&s.database))
-            .and_then(|s| s.tables.iter().find(|t| t.name == last.table))
-        else {
-            return Ok(0);
-        };
-        if !["local_id", "local_type", "create_time", "packed_info_data"]
-            .iter()
-            .all(|name| table.columns.iter().any(|c| c.name == *name))
-        {
-            return Ok(0);
-        }
-        let c = self.snapshot.open(&last.database)?;
-        let mut statement = c.prepare(&format!(
-            "SELECT local_type,create_time,packed_info_data FROM {} WHERE local_id=?1",
-            quote_identifier(&last.table)
-        ))?;
-        // The time of a message that is a group member, or `None`.
-        let mut member_time = |id: &SourceMessageId| -> Result<Option<i64>> {
+        let member_time = |id: &SourceMessageId| -> Result<Option<i64>> {
+            let Some(table) = self
+                .schemas
+                .iter()
+                .find(|s| s.database == id.database && shard(&s.database))
+                .and_then(|s| s.tables.iter().find(|t| t.name == id.table))
+            else {
+                return Ok(None);
+            };
+            if !["local_id", "local_type", "create_time", "packed_info_data"]
+                .iter()
+                .all(|name| table.columns.iter().any(|c| c.name == *name))
+            {
+                return Ok(None);
+            }
+            let c = self.snapshot.open(&id.database)?;
+            let mut statement = c.prepare(&format!(
+                "SELECT local_type,create_time,packed_info_data FROM {} WHERE local_id=?1",
+                quote_identifier(&id.table)
+            ))?;
             let local = id
                 .local_id
                 .parse::<i64>()
@@ -303,10 +311,7 @@ impl ProfileReader {
         };
         let mut count = 0;
         for id in following {
-            if id.database != last.database
-                || id.table != last.table
-                || member_time(id)? != Some(time)
-            {
+            if id.table != last.table || member_time(id)? != Some(time) {
                 break;
             }
             count += 1;

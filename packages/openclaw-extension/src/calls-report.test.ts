@@ -59,7 +59,7 @@ function makeSessionEventRuntime(params: {
     agent: {
       session: {
         resolveStorePath: (_store: unknown, { agentId }: { agentId: string }) => `/synthetic/${agentId}`,
-        getSessionEntry: ({ sessionKey }: { sessionKey: string }) => {
+        getSessionEntryAsync: async ({ sessionKey }: { sessionKey: string }) => {
           const id = params.sessions[sessionKey];
           return id ? { sessionId: id } : undefined;
         },
@@ -529,7 +529,7 @@ test("failed target capture never re-captures in background, and reset/rejected/
       agent: {
         session: {
           resolveStorePath: () => "/synthetic/main",
-          getSessionEntry: ({ sessionKey }: { sessionKey: string }) => (sessionKey === parentKey ? { sessionId: "s3" } : undefined),
+          getSessionEntryAsync: async ({ sessionKey }: { sessionKey: string }) => (sessionKey === parentKey ? { sessionId: "s3" } : undefined),
         },
       },
     } as unknown as PluginRuntime;

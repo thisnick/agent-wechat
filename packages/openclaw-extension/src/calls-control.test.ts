@@ -223,7 +223,7 @@ test("a Google Live owner conference hangs up and invites through its own tools 
   const runtime = {
     config: { current: () => cfg },
     channel: { reply: { finalizeInboundContext: (ctx: unknown) => ctx, dispatchReplyWithBufferedBlockDispatcher: async () => {} } },
-    agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntry: () => undefined } },
+    agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntryAsync: async () => undefined } },
   } as unknown as PluginRuntime;
   installCallConsultAuthority({ runtime, registerTrustedToolPolicy() {} } as unknown as OpenClawPluginApi);
   type Bridge = {
@@ -244,7 +244,7 @@ test("a Google Live owner conference hangs up and invites through its own tools 
   const prepared = await prepareOpenClawCallVoice(config, cfg, runtime, {
     voiceSdk: {
       ...sdk,
-      resolveConfiguredRealtimeVoiceProvider: () => ({
+      resolveConfiguredRealtimeVoiceProviderAsync: async () => ({
         provider: { id: "google", createBridge() {} },
         providerConfig: {},
         capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true, handlesInputAudioBargeIn: true, supportsToolCalls: true },
@@ -266,7 +266,7 @@ test("a Google Live owner conference hangs up and invites through its own tools 
         };
       },
     },
-    audioSdk: { createStreamingPcmResampler() {} },
+    audioSdk: { createStreamingPcmResampler: () => ({ process: (chunk: Buffer) => chunk, flush: () => Buffer.alloc(0) }) },
   });
   const { state, value } = port();
   const callbacks: VoiceCallbacks = { audio() {}, clear() {}, failed: () => assert.fail("Unexpected provider failure"), control: value };

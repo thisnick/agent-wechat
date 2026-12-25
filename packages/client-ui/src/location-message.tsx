@@ -8,6 +8,8 @@ import "./location-message.css";
 export function LocationMessage({ location }: { location: LocationCard }) {
   const [copyState, setCopyState] = useState("");
   const coordinates = `${location.latitude}, ${location.longitude}`;
+  // Messages cached by an older version, or read from one, have WeChat's own numbers here.
+  const converted = location.coordinateSystem === "wgs84";
   const target = googleMapsLocationTarget(location);
   const pinTarget = googleMapsCoordinateTarget(location);
   async function copy() {
@@ -68,8 +70,8 @@ export function LocationMessage({ location }: { location: LocationCard }) {
           {copyState === t("locationMessage.copied") ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
         </button>
       </div>
-      <span className="location-footnote" role="status" title={t("locationMessage.coordinateSystemSuppliedWechatUnspecified")}>
-        {copyState || t("locationMessage.coordinatesShared")}
+      <span className="location-footnote" role="status" title={converted ? t("locationMessage.positionConvertedWgs84") : undefined}>
+        {copyState || (converted ? t("locationMessage.wgs84Coordinates") : "")}
       </span>
     </div>
   );

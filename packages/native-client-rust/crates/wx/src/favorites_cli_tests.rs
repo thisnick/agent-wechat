@@ -147,6 +147,7 @@ fn set_note_parses_ordered_blocks_and_conflicts_with_tag_flags() {
                     note_args,
                     add_tags,
                     remove_tags,
+                    starred: None,
                 },
         } => {
             assert_eq!(id, 7);
@@ -281,6 +282,7 @@ async fn set_note_calls_put_note_route_and_sets_outcome_exit_codes() {
                 },
                 add_tags: vec![],
                 remove_tags: vec![],
+                starred: None,
             },
         )
         .await
@@ -683,6 +685,7 @@ async fn set_media_note_releases_staged_uploads_on_success_put_failure_and_stagi
             },
             add_tags: vec![],
             remove_tags: vec![],
+            starred: None,
         },
     )
     .await
@@ -711,6 +714,7 @@ async fn set_media_note_releases_staged_uploads_on_success_put_failure_and_stagi
             },
             add_tags: vec![],
             remove_tags: vec![],
+            starred: None,
         },
     )
     .await
@@ -733,6 +737,7 @@ async fn set_media_note_releases_staged_uploads_on_success_put_failure_and_stagi
             },
             add_tags: vec![],
             remove_tags: vec![],
+            starred: None,
         },
     )
     .await
@@ -791,6 +796,7 @@ async fn note_refuses_files_over_200_mib_before_staging_any_upload() {
             },
             add_tags: vec![],
             remove_tags: vec![],
+            starred: None,
         },
     )
     .await
@@ -810,6 +816,7 @@ async fn note_refuses_files_over_200_mib_before_staging_any_upload() {
             },
             add_tags: vec![],
             remove_tags: vec![],
+            starred: None,
         },
     )
     .await
@@ -817,4 +824,54 @@ async fn note_refuses_files_over_200_mib_before_staging_any_upload() {
     assert_eq!(state.next_upload.load(Ordering::SeqCst), 0);
 
     server.abort();
+}
+
+#[tokio::test]
+async fn set_starred_patches_the_favorite_and_takes_no_other_change() {
+    use clap::Parser;
+    #[derive(Parser)]
+    struct Cli {
+        #[command(subcommand)]
+        command: FavoriteCommand,
+    }
+    let parse = |args: &[&str]| Cli::try_parse_from([&["favorites", "set", "42"], args].concat());
+    for other in [
+        ["--add-tag", "a"],
+        ["--remove-tag", "a"],
+        ["--note", "a"],
+        ["--keep", "d"],
+    ] {
+        assert!(parse(&[&["--starred", "true"][..], &other].concat()).is_err());
+    }
+    assert!(parse(&["--starred"]).is_err());
+
+    let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let seen = bodies.clone();
+    let app = axum::Router::new().route(
+        "/v1/accounts/one/favorites/42",
+        axum::routing::patch(move |axum::Json(body): axum::Json<Value>| async move {
+            let starred = body["starred"].clone();
+            seen.lock().unwrap().push(body);
+            axum::Json(json!({"id":42,"starred":starred,"tags":[],"profileError":null}))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let remote = Remote::from_parts(
+        reqwest::Client::new(),
+        reqwest::Url::parse(&format!("http://{address}/")).unwrap(),
+        "test-token",
+        Some("one".into()),
+    );
+    for (value, expected) in [("true", true), ("false", false)] {
+        let command = parse(&["--starred", value]).ok().unwrap().command;
+        let reply = run(&remote, command).await.unwrap();
+        assert_eq!(reply["starred"], expected);
+    }
+    server.abort();
+    assert_eq!(
+        *bodies.lock().unwrap(),
+        [json!({"starred":true}), json!({"starred":false})]
+    );
 }

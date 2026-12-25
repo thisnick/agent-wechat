@@ -103,6 +103,165 @@ pub(crate) fn finish_projection_in_transaction(
     Ok(())
 }
 
+/// One recall request to store under its idempotency key.
+pub struct RecallAdmission<'a> {
+    pub key: &'a str,
+    pub request_hash: &'a str,
+    pub recall: AdmittedRecall<'a>,
+}
+
+pub enum AdmittedRecall<'a> {
+    /// A recall that is already stored; only the key is added.
+    Existing { operation_id: &'a str },
+    New {
+        operation: &'a Operation,
+        target_key: &'a str,
+        source_key: &'a str,
+        encrypted: &'a [u8],
+    },
+}
+
+impl RecallAdmission<'_> {
+    fn valid(&self, account: &str) -> bool {
+        let recall = match &self.recall {
+            AdmittedRecall::Existing { operation_id } => !operation_id.is_empty(),
+            AdmittedRecall::New {
+                operation: op,
+                target_key,
+                source_key,
+                encrypted,
+            } => {
+                op.account_id == account
+                    && op.kind == "message_recall"
+                    && matches!(op.state.as_str(), "queued" | "failed" | "succeeded")
+                    && valid_hash(target_key)
+                    && valid_hash(source_key)
+                    && !encrypted.is_empty()
+                    && encrypted.len() <= 64 * 1024
+            }
+        };
+        recall && !self.key.is_empty() && self.key.len() <= 200 && valid_hash(self.request_hash)
+    }
+}
+
+fn admit(
+    tx: &rusqlite::Transaction<'_>,
+    account: &str,
+    admission: &RecallAdmission<'_>,
+) -> Result<(StoredMessageRecall, bool)> {
+    let key_hash = digest(admission.key);
+    let prior_key: Option<(String, String)> = tx
+        .query_row(
+            "SELECT operation_id,request_hash FROM recall_keys WHERE key_hash=?1",
+            [&key_hash],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((id, hash)) = prior_key {
+        if hash != admission.request_hash {
+            bail!(codes::IDEMPOTENCY_CONFLICT);
+        }
+        return Ok((read(tx, account, &id)?, false));
+    }
+    crate::retention::ensure_key_live(tx, crate::retention::RECALL_KEY, &key_hash)?;
+    let (id, created) = match &admission.recall {
+        AdmittedRecall::Existing { operation_id } => ((*operation_id).to_owned(), false),
+        AdmittedRecall::New {
+            operation: op,
+            target_key,
+            source_key,
+            encrypted,
+        } => {
+            let prior: Option<String> = tx
+                .query_row(
+                    "SELECT operation_id FROM outgoing_recalls WHERE target_key=?1 OR source_key=?2",
+                    params![target_key, source_key],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(id) = prior {
+                (id, false)
+            } else {
+                tx.execute(
+                    "INSERT INTO operations(id,kind,state,result_json,created_at,updated_at) \
+                     VALUES(?1,?2,?3,?4,?5,?6)",
+                    params![
+                        op.id,
+                        op.kind,
+                        op.state,
+                        serde_json::to_string(&op.result)?,
+                        op.created_at,
+                        op.updated_at
+                    ],
+                )?;
+                tx.execute(
+                    "INSERT INTO outgoing_recalls\
+                     (operation_id,target_key,source_key,phase,encrypted_request) \
+                     VALUES(?1,?2,?3,?4,?5)",
+                    params![op.id, target_key, source_key, op.state, encrypted],
+                )?;
+                event(tx, op)?;
+                (op.id.clone(), true)
+            }
+        }
+    };
+    tx.execute(
+        "INSERT INTO recall_keys(key_hash,request_hash,operation_id) VALUES(?1,?2,?3)",
+        params![key_hash, admission.request_hash, id],
+    )?;
+    Ok((read(tx, account, &id)?, created))
+}
+
+fn claim(
+    tx: &rusqlite::Transaction<'_>,
+    account: &str,
+    id: &str,
+    expected_state: &[u8],
+    epoch: Option<&[u8]>,
+    owner: &str,
+) -> Result<bool> {
+    let record = read(tx, account, id)?;
+    if record.phase != "queued" {
+        return Ok(false);
+    }
+    let value = |key: &str| -> Result<Option<Vec<u8>>> {
+        Ok(tx
+            .query_row("SELECT value FROM runtime WHERE key=?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    };
+    let accepted = format!("{:x}", Sha256::digest(expected_state));
+    if value("logged-out")?.is_some()
+        || value("desired")?.as_deref() != Some(b"connected")
+        || value("validated-generation")?.as_deref() != Some(owner.as_bytes())
+        || value("account-state")?.as_deref() != Some(expected_state)
+        || value("saved-login-accepted-state-generation")?.as_deref() != Some(accepted.as_bytes())
+        || value("logout-epoch")?.as_deref() != epoch
+    {
+        bail!(codes::AUTHORIZATION_GENERATION_CHANGED);
+    }
+    let mut op = record.operation;
+    op.state = "running".into();
+    op.updated_at = chrono::Utc::now().to_rfc3339();
+    op.result["remoteOutcome"] = serde_json::json!("unknown");
+    tx.execute(
+        "UPDATE outgoing_recalls SET phase='submitting' WHERE operation_id=?1",
+        [id],
+    )?;
+    tx.execute(
+        "UPDATE operations SET state=?2,result_json=?3,updated_at=?4 WHERE id=?1",
+        params![
+            id,
+            op.state,
+            serde_json::to_string(&op.result)?,
+            op.updated_at
+        ],
+    )?;
+    event(tx, &op)?;
+    Ok(true)
+}
+
 impl Store {
     pub fn message_recall_by_key(
         &self,
@@ -131,43 +290,47 @@ impl Store {
             Ok(Some(read(db, account, &id)?))
         })
     }
-    pub fn create_message_recall(
+    /// Store several recalls and their keys together, or none of them. Returns
+    /// each stored recall, in order, and whether this call created it.
+    pub fn admit_message_recalls(
         &self,
-        op: &Operation,
-        key: &str,
-        request_hash: &str,
-        target_key: &str,
-        source_key: &str,
-        encrypted: &[u8],
-    ) -> Result<(StoredMessageRecall, bool)> {
-        if op.kind != "message_recall"
-            || !matches!(op.state.as_str(), "queued" | "failed" | "succeeded")
-            || key.is_empty()
-            || key.len() > 200
-            || ![request_hash, target_key, source_key]
-                .into_iter()
-                .all(valid_hash)
-            || encrypted.is_empty()
-            || encrypted.len() > 64 * 1024
-        {
+        account: &str,
+        admissions: &[RecallAdmission<'_>],
+    ) -> Result<Vec<(StoredMessageRecall, bool)>> {
+        if !admissions.iter().all(|admission| admission.valid(account)) {
             bail!(codes::INVALID_RECALL_REQUEST);
         }
-        self.control(&op.account_id,|db|{
-            let tx=db.transaction()?;
-            let prior_key:Option<(String,String)>=tx.query_row("SELECT operation_id,request_hash FROM recall_keys WHERE key_hash=?1",[digest(key)],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-            if let Some((id,hash))=prior_key {if hash!=request_hash {bail!(codes::IDEMPOTENCY_CONFLICT);}return Ok((read(&tx,&op.account_id,&id)?,false));}
-            crate::retention::ensure_key_live(&tx, crate::retention::RECALL_KEY, &digest(key))?;
-            let prior:Option<String>=tx.query_row("SELECT operation_id FROM outgoing_recalls WHERE target_key=?1 OR source_key=?2",params![target_key,source_key],|r|r.get(0)).optional()?;
-            let (id,created)=if let Some(id)=prior {(id,false)} else {
-                let phase=if op.state=="queued" {"queued"}else{op.state.as_str()};
-                tx.execute("INSERT INTO operations VALUES(?1,?2,?3,?4,?5,?6)",params![op.id,op.kind,op.state,serde_json::to_string(&op.result)?,op.created_at,op.updated_at])?;
-                tx.execute("INSERT INTO outgoing_recalls VALUES(?1,?2,?3,?4,?5)",params![op.id,target_key,source_key,phase,encrypted])?;
-                event(&tx,op)?;(op.id.clone(),true)
-            };
-            tx.execute("INSERT INTO recall_keys VALUES(?1,?2,?3)",params![digest(key),request_hash,id])?;
-            let record=read(&tx,&op.account_id,&id)?;tx.commit()?;Ok((record,created))
+        self.control(account, |db| {
+            let tx = db.transaction()?;
+            let stored = admissions
+                .iter()
+                .map(|admission| admit(&tx, account, admission))
+                .collect::<Result<Vec<_>>>()?;
+            tx.commit()?;
+            Ok(stored)
         })
     }
+
+    /// The recall a saved message already has, found by its frozen
+    /// source/server pair. Unlike [`Store::message_recall_by_source`] it stores
+    /// no key, so a caller can still refuse the request.
+    pub fn message_recall_of_source(
+        &self,
+        account: &str,
+        source_key: &str,
+    ) -> Result<Option<StoredMessageRecall>> {
+        self.control(account, |db| {
+            db.query_row(
+                "SELECT operation_id FROM outgoing_recalls WHERE source_key=?1",
+                [source_key],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .map(|id| read(db, account, &id))
+            .transpose()
+        })
+    }
+
     /// Replay by the frozen source/server pair before re-reading a row which
     /// may since have been recalled, moved, or removed from the profile.
     pub fn message_recall_by_source(
@@ -220,60 +383,25 @@ impl Store {
         self.control(account, |db| read(db, account, id))
     }
 
-    /// This transaction is the network admission boundary. The caller holds
-    /// its account mutation guard; an independently committed logout still wins.
-    pub fn claim_message_recall(
+    /// This transaction is the network admission boundary: the queued recalls
+    /// among `recalls`, each with its logout epoch, are claimed together or not
+    /// at all. Returns which ones this call claimed. The caller holds its
+    /// account mutation guard; an independently committed logout still wins.
+    pub fn claim_message_recalls(
         &self,
         account: &str,
-        id: &str,
+        recalls: &[(&str, Option<&[u8]>)],
         expected_state: &[u8],
-        epoch: Option<&[u8]>,
         owner: &str,
-    ) -> Result<bool> {
+    ) -> Result<Vec<bool>> {
         self.control(account, |db| {
             let tx = db.transaction()?;
-            let record = read(&tx, account, id)?;
-            if record.phase != "queued" {
-                return Ok(false);
-            }
-            let value = |key: &str| -> Result<Option<Vec<u8>>> {
-                Ok(tx
-                    .query_row("SELECT value FROM runtime WHERE key=?1", [key], |r| {
-                        r.get(0)
-                    })
-                    .optional()?)
-            };
-            let accepted = format!("{:x}", Sha256::digest(expected_state));
-            if value("logged-out")?.is_some()
-                || value("desired")?.as_deref() != Some(b"connected")
-                || value("validated-generation")?.as_deref() != Some(owner.as_bytes())
-                || value("account-state")?.as_deref() != Some(expected_state)
-                || value("saved-login-accepted-state-generation")?.as_deref()
-                    != Some(accepted.as_bytes())
-                || value("logout-epoch")?.as_deref() != epoch
-            {
-                bail!(codes::AUTHORIZATION_GENERATION_CHANGED);
-            }
-            let mut op = record.operation;
-            op.state = "running".into();
-            op.updated_at = chrono::Utc::now().to_rfc3339();
-            op.result["remoteOutcome"] = serde_json::json!("unknown");
-            tx.execute(
-                "UPDATE outgoing_recalls SET phase='submitting' WHERE operation_id=?1",
-                [id],
-            )?;
-            tx.execute(
-                "UPDATE operations SET state=?2,result_json=?3,updated_at=?4 WHERE id=?1",
-                params![
-                    id,
-                    op.state,
-                    serde_json::to_string(&op.result)?,
-                    op.updated_at
-                ],
-            )?;
-            event(&tx, &op)?;
+            let claimed = recalls
+                .iter()
+                .map(|(id, epoch)| claim(&tx, account, id, expected_state, *epoch, owner))
+                .collect::<Result<Vec<_>>>()?;
             tx.commit()?;
-            Ok(true)
+            Ok(claimed)
         })
     }
     /// Retain remote acceptance before any independently committed projection.
@@ -355,41 +483,64 @@ mod tests {
             updated_at: "2026-10-21T00:00:00Z".into(),
         }
     }
+    /// Store one recall for `key`, or return the one its message already has.
+    fn admit_one(
+        store: &Store,
+        op: &Operation,
+        key: &str,
+        request_hash: &str,
+        target_key: &str,
+        source_key: &str,
+        encrypted: &[u8],
+    ) -> Result<(StoredMessageRecall, bool)> {
+        let admission = RecallAdmission {
+            key,
+            request_hash,
+            recall: AdmittedRecall::New {
+                operation: op,
+                target_key,
+                source_key,
+                encrypted,
+            },
+        };
+        let mut stored = store.admit_message_recalls(&op.account_id, &[admission])?;
+        Ok(stored.pop().unwrap())
+    }
     fn create(store: &Store, account: &str, id: &str, key: &str, target: &str) -> Operation {
         let op = op(account, id);
-        let (saved, created) = store
-            .create_message_recall(
-                &op,
-                key,
-                &digest(&format!("request:{target}")),
-                &digest(&format!("target:{target}")),
-                &digest(&format!("source:{target}")),
-                b"encrypted-synthetic-request",
-            )
-            .unwrap();
+        let (saved, created) = admit_one(
+            store,
+            &op,
+            key,
+            &digest(&format!("request:{target}")),
+            &digest(&format!("target:{target}")),
+            &digest(&format!("source:{target}")),
+            b"encrypted-synthetic-request",
+        )
+        .unwrap();
         assert!(created);
         saved.operation
     }
     fn claim(store: &Store, account: &str, id: &str) -> bool {
         store
-            .claim_message_recall(account, id, b"cipher", None, "owner")
-            .unwrap()
+            .claim_message_recalls(account, &[(id, None)], b"cipher", "owner")
+            .unwrap()[0]
     }
 
     #[test]
     fn all_keys_share_one_canonical_target_and_conflicting_reuse_is_rejected() {
         let (_temporary, store) = fixture();
         let first = create(&store, "a", "first", "key1", "one");
-        let (same, created) = store
-            .create_message_recall(
-                &op("a", "second"),
-                "key2",
-                &digest("another-payload-alias"),
-                &digest("target:one"),
-                &digest("another-source"),
-                b"encrypted-alias",
-            )
-            .unwrap();
+        let (same, created) = admit_one(
+            &store,
+            &op("a", "second"),
+            "key2",
+            &digest("another-payload-alias"),
+            &digest("target:one"),
+            &digest("another-source"),
+            b"encrypted-alias",
+        )
+        .unwrap();
         assert!(!created);
         assert_eq!(same.operation.id, first.id);
         assert_eq!(
@@ -404,16 +555,16 @@ mod tests {
         assert!(store
             .message_recall_by_key("a", "key2", &digest("different-payload"))
             .is_err());
-        assert!(store
-            .create_message_recall(
-                &op("a", "third"),
-                "key1",
-                &digest("different-payload"),
-                &digest("target:two"),
-                &digest("source:two"),
-                b"encrypted"
-            )
-            .is_err());
+        assert!(admit_one(
+            &store,
+            &op("a", "third"),
+            "key1",
+            &digest("different-payload"),
+            &digest("target:two"),
+            &digest("source:two"),
+            b"encrypted"
+        )
+        .is_err());
         assert!(claim(&store, "a", "first"));
         assert!(!claim(&store, "a", "first"));
         assert_eq!(
@@ -480,12 +631,62 @@ mod tests {
             store.put_runtime("a", key, value).unwrap();
             assert!(
                 store
-                    .claim_message_recall("a", "first", b"cipher", None, "owner")
+                    .claim_message_recalls("a", &[("first", None)], b"cipher", "owner")
                     .is_err(),
                 "fence {key}"
             );
             assert_eq!(store.message_recall("a", "first").unwrap().phase, "queued");
         }
+    }
+    #[test]
+    fn several_recalls_are_stored_together_or_not_at_all() {
+        let (_temporary, store) = fixture();
+        create(&store, "a", "taken", "used", "taken");
+        let (first, second) = (op("a", "first"), op("a", "second"));
+        let hashes = ["one", "two"].map(|name| {
+            ["request", "target", "source"].map(|part| digest(&format!("{part}:{name}")))
+        });
+        let admit = |second_key: &str| {
+            let admissions = [
+                (&first, "key1", &hashes[0]),
+                (&second, second_key, &hashes[1]),
+            ]
+            .map(
+                |(operation, key, [request, target, source])| RecallAdmission {
+                    key,
+                    request_hash: request,
+                    recall: AdmittedRecall::New {
+                        operation,
+                        target_key: target,
+                        source_key: source,
+                        encrypted: b"encrypted",
+                    },
+                },
+            );
+            store.admit_message_recalls("a", &admissions)
+        };
+        assert!(codes::IDEMPOTENCY_CONFLICT.is(&admit("used").err().unwrap()));
+        assert!(store.message_recall("a", "first").is_err());
+        assert!(store
+            .message_recall_by_key("a", "key1", &hashes[0][0])
+            .unwrap()
+            .is_none());
+        let stored = admit("key2").unwrap();
+        assert!(stored.iter().all(|(_, created)| *created));
+    }
+    #[test]
+    fn several_recalls_are_claimed_together_or_not_at_all() {
+        let (_temporary, store) = fixture();
+        create(&store, "a", "first", "key1", "one");
+        create(&store, "a", "second", "key2", "two");
+        let claim = |epoch: Option<&[u8]>| {
+            let recalls = [("first", None), ("second", epoch)];
+            store.claim_message_recalls("a", &recalls, b"cipher", "owner")
+        };
+        assert!(claim(Some(b"older")).is_err());
+        assert_eq!(store.message_recall("a", "first").unwrap().phase, "queued");
+        assert_eq!(claim(None).unwrap(), [true, true]);
+        assert_eq!(claim(None).unwrap(), [false, false]);
     }
     #[test]
     fn uncertain_claim_cannot_succeed_without_exact_target_confirmation() {

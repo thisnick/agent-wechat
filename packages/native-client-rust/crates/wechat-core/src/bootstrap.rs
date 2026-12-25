@@ -68,6 +68,9 @@ impl Core {
                 {
                     let state = self.state_unfenced(&account.id)?;
                     self.ensure_managed_profile(&account.id, &state)?;
+                } else if self.store.runtime(&account.id, "logged-out")?.is_some() {
+                    // Another program may have the profile now. Its repairs
+                    // run on the next start with the account signed in.
                 } else if self.store.native_profile_creation_receipt(&account.id)? {
                     self.convert_created_profile_to_wal(&account.id);
                     if let Some(binding) = self.identity_binding(&account.id)? {
@@ -318,6 +321,8 @@ impl Core {
         {
             bail!(codes::PROFILE_SYNC_STORE_MISSING);
         }
+        // Before anything is created, so a sign-out leaves no empty folder.
+        let options = self.write_options(account, purpose)?;
         let iv = match self.store.runtime(account, purpose)? {
             Some(sealed) => self.vault.open_record(account, purpose, &sealed)?.to_vec(),
             None => {
@@ -339,7 +344,7 @@ impl Core {
         }
         let key = wechat_profile::account_mmkv_key(&identity.username)?;
         let pair = wechat_profile::create_mmkv_v4(&key, iv, 65536)?;
-        wechat_profile::publish_mmkv_create(path, &pair, &self.write_options(account, purpose)?)?;
+        wechat_profile::publish_mmkv_create(path, &pair, &options)?;
         self.store.clear_runtime(account, purpose)?;
         Ok(())
     }
@@ -437,6 +442,22 @@ mod tests {
         assert_eq!(wal_count(&core, crate::SyncWork::ProfileWalConverted), 1);
         assert!(modes(&location, &keys).iter().all(|m| m == "wal"));
         assert!(store.events("one", 0, 200).unwrap().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn startup_leaves_a_signed_out_profile_alone_until_it_is_signed_in() {
+        let (_temp, core, store) = created_profile().await;
+        let (location, keys) = core.profile_location_keys("one").unwrap();
+        set_mode(&location, &keys, "DELETE");
+        core.logout_local("one").unwrap();
+        core.recover_managed_profiles().unwrap();
+        assert!(modes(&location, &keys).iter().all(|m| m == "delete"));
+        // Not reported as a profile that needs attention.
+        let pending = store.runtime("one", "profile-recovery-pending").unwrap();
+        assert!(pending.is_none());
+        store.clear_runtime("one", "logged-out").unwrap();
+        core.recover_managed_profiles().unwrap();
+        assert!(modes(&location, &keys).iter().all(|m| m == "wal"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

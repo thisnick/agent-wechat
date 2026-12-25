@@ -91,6 +91,7 @@ fn pending_publication(result: Result<Value>) -> Result<Value> {
                         | codes::SAVED_LOGIN_GENERATION_CHANGED
                         | codes::SAVED_LOGIN_ACCEPTANCE_UNPROVEN
                         | codes::AUTH_REQUIRED
+                        | codes::SESSION_SUPERSEDED
                 )
             ) =>
         {

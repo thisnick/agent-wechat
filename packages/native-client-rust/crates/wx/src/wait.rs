@@ -38,7 +38,7 @@ fn is_active_resource(value: &Value) -> bool {
     )
 }
 
-fn is_active_operation(op: &Value) -> bool {
+pub(crate) fn is_active_operation(op: &Value) -> bool {
     matches!(
         op["state"].as_str(),
         Some(

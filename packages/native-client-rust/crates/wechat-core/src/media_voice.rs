@@ -428,6 +428,9 @@ pub(crate) fn decode_voice_to_wav(
         )
         .map_err(|error| {
             let classified = super::classify_error(&error);
+            if local_file_failed(&error) {
+                return error;
+            }
             if matches!(
                 classified.as_str(),
                 "media_cancelled"
@@ -443,6 +446,33 @@ pub(crate) fn decode_voice_to_wav(
             }
         }),
     }
+}
+
+/// Whether a conversion failed on its temporary files, for example because the
+/// disk is full, which says nothing about the audio. A decoder reports damaged
+/// audio with the two excluded kinds.
+pub(crate) fn local_file_failed(error: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{InvalidData, UnexpectedEof};
+    error
+        .chain()
+        .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
+        .any(|cause| !matches!(cause.kind(), InvalidData | UnexpectedEof))
+}
+
+/// The audio to send for transcription: a SILK or AMR note as it is, and any
+/// other note WeChat stores (such as Opus) converted to SILK. The official
+/// client keeps AMR notes without their file header, which is put back.
+pub(crate) fn transcription_audio(
+    bytes: Vec<u8>,
+    voice_format_hint: Option<u32>,
+    mut cancelled: impl FnMut() -> Result<()>,
+) -> Result<Vec<u8>> {
+    let bytes = normalize_encoded_voice(bytes, voice_format_hint);
+    if wechat_protocol::voice_trans::supported_voice_trans_audio(&bytes) {
+        return Ok(bytes);
+    }
+    let wav = decode_voice_to_wav(&bytes, voice_format_hint, &mut cancelled)?;
+    wechat_protocol::silk::encode(&super::audio_pcm(&wav, cancelled)?)
 }
 
 /// Serialize structured voice failure facts into `media_jobs.data.result.voiceDownloadFailure`.

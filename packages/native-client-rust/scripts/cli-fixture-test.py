@@ -80,12 +80,35 @@ with tempfile.TemporaryDirectory(prefix="native-cli-fixture-") as temporary:
             if path.endswith("/read-state"):
                 assert body == {"expectedVersion":"fixture-version"}
                 return self.reply({"readScope":"thread","phoneNotification":{"state":"accepted"}})
+            if path.endswith("/transcript"):
+                assert body == {} and self.headers.get("Idempotency-Key") is None
+                return self.reply(state["transcript"])
+            if path.endswith("/messages/m/translation"):
+                assert body == {"to": "zh_CN"} and self.headers.get("Idempotency-Key") is None
+                return self.reply({"text": "六点见\x1b[31m", "provider": "wechat", "to": "zh_CN"})
+            if path.endswith("/messages/recall"):
+                key=self.headers.get("Idempotency-Key");assert key
+                receipts=[json.loads(p.read_text()) for p in (root/"receipts").glob("*.json")]
+                assert any(r["kind"]=="message_recall_batch" and r["idempotencyKey"]==key and r["state"]=="submitting" for r in receipts),"batch recall receipt was not durable before submission"
+                state["recall_batch_posts"]=state.get("recall_batch_posts",0)+1
+                if state.pop("recall_batch_expired",False):return self.reply({"error":{"code":"recall_window_expired","expired":[{"messageId":"b2","limit":"within_3_hours"}]}},409)
+                items=[]
+                for index,target in enumerate(body["messages"]):
+                    assert set(target)=={"messageId","serverId"} and isinstance(target["serverId"],str)
+                    outcome=state["recall_batch_states"][index]
+                    operation_id=f"recall-{key}-{index}"
+                    state["recall_operations"][operation_id]={"id":operation_id,"accountId":"a","kind":"message_recall","state":outcome,"result":{**target,"status":outcome}}
+                    items.append({**state["recall_operations"][operation_id],"state":"queued"})
+                if state["recall_drop"]:
+                    state["recall_drop"]=False;self.close_connection=True;return
+                return self.reply({"items":items},202)
             if path.endswith("/recall"):
                 assert set(body)=={"serverId"} and isinstance(body["serverId"],str)
                 key=self.headers.get("Idempotency-Key");assert key
                 receipts=[json.loads(p.read_text()) for p in (root/"receipts").glob("*.json")]
                 assert any(r["kind"]=="message_recall" and r["idempotencyKey"]==key and r["state"]=="submitting" for r in receipts),"recall receipt was not durable before submission"
                 state["recall_posts"]+=1
+                if state["recall_mode"]=="expired":return self.reply({"error":{"code":"recall_window_expired","reason":"within_2_minutes"}},409)
                 operation_id="recall-"+hashlib.sha256(key.encode()).hexdigest()[:16]
                 operation=state["recall_operations"].setdefault(operation_id,{"id":operation_id,"accountId":"a","kind":"message_recall","state":state["recall_mode"],"result":{"messageId":path.split("/")[-2],"serverId":body["serverId"],"status":"needs_review" if state["recall_mode"]=="needs_review" else "recalled"}})
                 if state["recall_drop"]:
@@ -109,7 +132,11 @@ with tempfile.TemporaryDirectory(prefix="native-cli-fixture-") as temporary:
                 return self.reply({"id":"login-fixture","state":"awaiting_scan","result":{"qrAvailable":True,"qrGeneration":1}},202)
             self.reply({"error":{"code":"fixture_not_found"}},404)
         def do_DELETE(self):
-            self.authenticated();assert self.path.endswith("/account-operations/login-fixture");state["cancelled"]+=1;self.reply({"id":"login-fixture","state":"cancelled","result":{}})
+            self.authenticated()
+            if self.path == "/v1/accounts/a/messages/m/translation":
+                state["translations_removed"] = state.get("translations_removed", 0) + 1
+                return self.reply({"messageId": "m"})
+            assert self.path.endswith("/account-operations/login-fixture");state["cancelled"]+=1;self.reply({"id":"login-fixture","state":"cancelled","result":{}})
     server=ThreadingHTTPServer(("127.0.0.1",0),Fixture);threading.Thread(target=server.serve_forever,daemon=True).start()
     env={k:v for k,v in os.environ.items() if not k.startswith("AGENT_WECHAT_")};env.update(HOME=str(root),XDG_CONFIG_HOME=str(root/"config"))
     args=[binary,"--json","--config",str(config),"--server",f"http://127.0.0.1:{server.server_port}","--token-file",str(token)]
@@ -132,6 +159,15 @@ with tempfile.TemporaryDirectory(prefix="native-cli-fixture-") as temporary:
             assert run(*command) == chat_page
         assert human("chats", "find", "missing") == "No chats found.\n"
         assert human("messages", "get", "m") == "ID: m\nThread ID: filehelper\n"
+        state["transcript"] = {"text": "Meet at six\x1b[31m", "provider": "wechat", "status": "done"}
+        assert run("messages", "transcribe", "voice") == state["transcript"]
+        assert human("messages", "transcribe", "voice").startswith("Meet at six") and "\x1b" not in human("messages", "transcribe", "voice")
+        state["transcript"] = {"text": "", "provider": "wechat", "status": "failed"}
+        assert human("messages", "transcribe", "voice") == ""
+        assert run("messages", "translate", "m", "--to", "zh_CN")["to"] == "zh_CN"
+        translated = human("messages", "translate", "m", "--to", "zh_CN")
+        assert translated.startswith("六点见") and "\x1b" not in translated
+        assert human("messages", "translate", "m", "--clear") == "Translation removed.\n" and state["translations_removed"] == 1
         history = human("messages", "list", "filehelper")
         header, first, second, *_ = history.splitlines()
         assert header.split() == ["Sender", "Message", "Timestamp", "ID"]
@@ -185,6 +221,12 @@ with tempfile.TemporaryDirectory(prefix="native-cli-fixture-") as temporary:
             run("messages","recall","m","--server-id",server_id,code=2)
         assert state["recall_posts"]==1
         missing_server=subprocess.run(args+["messages","recall","m"],env=env,capture_output=True,timeout=10);assert missing_server.returncode==2 and state["recall_posts"]==1
+        state["recall_mode"]="expired"
+        late=subprocess.run(args+["messages","recall","m-late","--server-id","23","--idempotency-key","fixture-recall-late"],env=env,capture_output=True,text=True,timeout=10)
+        assert late.returncode==9 and "within 2 minutes" in late.stderr and "response unavailable" not in late.stderr,late.stderr
+        state["recall_mode"]="succeeded"
+        run("messages","recall","m-other","--server-id","24","--idempotency-key","fixture-recall-late");assert state["recall_posts"]==3,"a refused recall must leave its key free"
+        state["recall_posts"]=1
         state["recall_mode"]="needs_review"
         run("messages","recall","m2","--server-id","9007199254740993","--idempotency-key","fixture-recall-uncertain",code=8);assert state["recall_posts"]==2
         run("messages","recall","m2","--server-id","9007199254740993","--idempotency-key","fixture-recall-uncertain",code=8);assert state["recall_posts"]==2
@@ -197,6 +239,27 @@ with tempfile.TemporaryDirectory(prefix="native-cli-fixture-") as temporary:
         run("messages","recall","m5","--server-id","23","--idempotency-key","fixture-recall-wrong-poll",code=8);assert state["recall_posts"]==6
         run("messages","recall","m","--server-id","18446744073709551615","--idempotency-key","fixture-recall",code=8);assert state["recall_posts"]==6
         state["recall_wrong_get"]=False
+        batch=["messages","recall","b1","b2","--server-id","31","--server-id","32"]
+        state["recall_batch_states"]=["succeeded","succeeded"]
+        both=run(*batch,"--idempotency-key","batch");assert both["state"]=="succeeded" and [item["result"]["messageId"] for item in both["items"]]==["b1","b2"]
+        batch_receipt=json.loads(pathlib.Path(both["receiptPath"]).read_text());assert batch_receipt["operationIds"]==[item["id"] for item in both["items"]]
+        run(*batch,"--idempotency-key","batch");assert state["recall_batch_posts"]==1,"a finished batch must not be posted again"
+        state["recall_wrong_get"]=True;run(*batch,"--idempotency-key","batch",code=8);state["recall_wrong_get"]=False;assert state["recall_batch_posts"]==1
+        run("messages","recall","b1","b3","--server-id","31","--server-id","33","--idempotency-key","batch",code=2);assert state["recall_batch_posts"]==1
+        run("messages","recall","b1","b2","--server-id","31",code=2);assert state["recall_batch_posts"]==1
+        for outcome,code in [("failed",9),("needs_review",8)]:
+            state["recall_batch_states"]=["succeeded",outcome]
+            mixed=run(*batch,"--idempotency-key",f"batch-{outcome}",code=code);assert [item["state"] for item in mixed["items"]]==["succeeded",outcome]
+        assert state["recall_batch_posts"]==3
+        state["recall_batch_states"]=["running","running"]
+        slow=run(*batch,"--idempotency-key","batch-slow","--wait","1",code=7);assert slow["state"]=="running" and slow["clientWaitExpired"] is True and "clientWaitExpired" not in slow["items"][1]
+        assert state["recall_batch_posts"]==4
+        state["recall_batch_states"]=["succeeded","succeeded"];state["recall_drop"]=True
+        run(*batch,"--idempotency-key","batch-lost",code=3);assert state["recall_batch_posts"]==5,"lost response must not cause automatic resubmission"
+        state["recall_batch_expired"]=True
+        late=subprocess.run(args+batch+["--idempotency-key","batch-late"],env=env,capture_output=True,text=True,timeout=10)
+        assert late.returncode==9 and "b2 " in late.stderr and "within 3 hours" in late.stderr and "response unavailable" not in late.stderr,late.stderr
+        run(*batch,"--idempotency-key","batch-late");assert state["recall_batch_posts"]==7,"a refused batch must leave its key free"
         image=root/"image";result=run("messages","media","filehelper","m","--quality","best","--output",str(image));assert result["actualVariant"]=="original" and image.read_bytes()==content["original"]
         assert run("messages","media","filehelper","m","--quality","standard","--cached-only",code=9)["state"]=="not_cached"
         state["recalled_message"]=True

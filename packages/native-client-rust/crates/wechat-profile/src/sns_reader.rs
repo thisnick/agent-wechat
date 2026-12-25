@@ -62,6 +62,28 @@ impl ProfileReader {
         before: Option<u64>,
         limit: usize,
     ) -> Result<Vec<MomentRow>> {
+        self.listed_moments(timeline, before, limit, "LEFT JOIN")
+    }
+
+    /// [`Self::moments`] for a list whose gaps are never filled from the
+    /// server, such as [`MomentTimeline::pinned`]: a listed post with no
+    /// `SnsTimeLine` row is left out and the list goes on below it.
+    pub fn stored_moments(
+        &self,
+        timeline: &MomentTimeline,
+        before: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<MomentRow>> {
+        self.listed_moments(timeline, before, limit, "JOIN")
+    }
+
+    fn listed_moments(
+        &self,
+        timeline: &MomentTimeline,
+        before: Option<u64>,
+        limit: usize,
+        join: &str,
+    ) -> Result<Vec<MomentRow>> {
         if limit == 0 || limit > MAX_MOMENT_ROWS {
             return Err(ProfileError::InvalidQuery);
         }
@@ -90,7 +112,7 @@ impl ProfileReader {
         values.push(Value::Integer(limit as i64 + 1));
         let sql = format!(
             "SELECT b.tid,b.tid_heigh_bit,b.tid_low_bit,b.break_flag,t.content,t.tid IS NULL \
-             FROM {table} b LEFT JOIN SnsTimeLine t ON t.tid=b.tid WHERE {} \
+             FROM {table} b {join} SnsTimeLine t ON t.tid=b.tid WHERE {} \
              ORDER BY b.tid_heigh_bit DESC,b.tid_low_bit DESC LIMIT ?{}",
             conditions.join(" AND "),
             values.len()
@@ -262,6 +284,51 @@ impl ProfileReader {
         Ok(out)
     }
 
+    /// Which of these stored posts (at most [`MAX_MOMENT_ROWS`]) their authors
+    /// pinned to the top of their albums, as last read. WeChat marks a pin in
+    /// the post itself (`isTop`) only for its author, so a post of anyone but
+    /// `own` also counts when its author's stored pinned list
+    /// ([`MomentTimeline::pinned`]) has it. Posts that are not stored or are
+    /// unreadable are left out.
+    pub fn pinned_moments(&self, own: Option<&str>, tids: &[u64]) -> Result<Vec<u64>> {
+        if tids.len() > MAX_MOMENT_ROWS {
+            return Err(ProfileError::InvalidQuery);
+        }
+        if tids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(db) = self.sns()? else {
+            return Ok(Vec::new());
+        };
+        let mut query = db.prepare("SELECT user_name,content FROM SnsTimeLine WHERE tid=?1")?;
+        let mut listed = db.prepare(
+            "SELECT 1 FROM SnsUserTimeLineBreakFlagV2 \
+             WHERE tid_heigh_bit=?1 AND tid_low_bit=?2 AND user_name=?3",
+        )?;
+        let mut out = Vec::new();
+        for &tid in tids {
+            let (key, high, low) = tid_parts(tid);
+            let row: Option<(Option<String>, Option<String>)> = query
+                .query_row([key], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            let Some((author, Some(content))) = row else {
+                continue;
+            };
+            let in_list = match author.filter(|author| own != Some(author)) {
+                Some(author) => listed.exists(rusqlite::params![
+                    high,
+                    low,
+                    super::pins::list_name(&author)
+                ])?,
+                None => false,
+            };
+            if in_list || super::pins::is_pinned(&content) {
+                out.push(tid);
+            }
+        }
+        Ok(out)
+    }
+
     /// The Channels media and playback metadata of these stored posts (at most
     /// [`MAX_MOMENT_ROWS`]), as [`MomentChannelsPost::parse`] reads them,
     /// paired with their post IDs. Posts that are not stored, are unreadable
@@ -288,6 +355,31 @@ impl ProfileReader {
             if let Some(channels) = channels {
                 out.push((tid, channels));
             }
+        }
+        Ok(out)
+    }
+
+    /// The place IDs of these stored posts (at most [`MAX_MOMENT_ROWS`]),
+    /// paired with their post IDs. Posts that are not stored, are unreadable
+    /// or name no place are left out.
+    pub fn moment_place_ids(&self, tids: &[u64]) -> Result<Vec<(u64, String)>> {
+        if tids.len() > MAX_MOMENT_ROWS {
+            return Err(ProfileError::InvalidQuery);
+        }
+        if tids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(db) = self.sns()? else {
+            return Ok(Vec::new());
+        };
+        let mut query = db.prepare("SELECT content FROM SnsTimeLine WHERE tid=?1")?;
+        let mut out = Vec::new();
+        for &tid in tids {
+            let content: Option<Option<String>> = query
+                .query_row([tid_parts(tid).0], |r| r.get(0))
+                .optional()?;
+            let id = content.flatten().and_then(|c| super::place_id(&c).ok());
+            out.extend(id.filter(|id| !id.is_empty()).map(|id| (tid, id)));
         }
         Ok(out)
     }

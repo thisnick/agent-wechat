@@ -278,7 +278,22 @@ impl Core {
                 "{:x}",
                 sha2::Sha256::digest(serde_json::to_vec(&(&marker.thread_id, &marker.server_id))?)
             );
-            self.project_recall_marker(account, &marker, &format!("recall-reconcile:{hash}"))?;
+            match self.project_recall_marker(account, &marker, &format!("recall-reconcile:{hash}"))
+            {
+                Ok(()) => {}
+                Err(error)
+                    if error.chain().any(|cause| {
+                        matches!(
+                            cause.downcast_ref::<wechat_profile::ProfileError>(),
+                            Some(wechat_profile::ProfileError::WritesUnsupported)
+                        )
+                    }) =>
+                {
+                    // A rotated shard family (e.g. `biz_message_1.db`) leaves this
+                    // marker pending so other chats' recalls and sync batches proceed.
+                }
+                Err(error) => return Err(error),
+            }
         }
         Ok(())
     }
@@ -368,6 +383,7 @@ impl Core {
         ensure!(!marker.awaits_sync_command(), codes::RECALL_SYNC_PENDING);
         source?;
         self.project_recall_with_notice(account, &marker, receipt, replacement_text)?;
+        self.refresh_pins_after_recall(account, thread, server, receipt, origin)?;
         self.store
             .recall_marker(account, thread, server)?
             .context(codes::RECALL_MARKER_MISSING)
@@ -414,7 +430,37 @@ impl Core {
         thread: &str,
         server: &str,
     ) -> Result<Option<(String, i64)>> {
-        Self::recall_source_in(&self.profile_reader(account)?, thread, server)
+        let reader = self.profile_reader_owned(account)?;
+        Self::recall_source_in(&reader, thread, server)
+    }
+
+    /// Resolve a server-ID lookup to one recall target. When a business peer
+    /// holds one copy in `biz_message_0.db` and an older duplicate in
+    /// `message_0.db`, prefer the canonical `biz_message_0.db` row (matching
+    /// `wechat_profile::find_projected_message`); any other duplicate stays
+    /// `RECALL_TARGET_AMBIGUOUS`.
+    fn select_recall_target(
+        thread: &str,
+        messages: Vec<wechat_profile::Message>,
+    ) -> Result<Option<wechat_profile::Message>> {
+        if messages.len() <= 1 {
+            return Ok(messages.into_iter().next());
+        }
+        if messages.len() == 2 && wechat_profile::is_business_message_peer(thread) {
+            let mut biz = None;
+            let mut ordinary = None;
+            for message in messages {
+                match message.id.database.rsplit('/').next() {
+                    Some("biz_message_0.db") if biz.is_none() => biz = Some(message),
+                    Some("message_0.db") if ordinary.is_none() => ordinary = Some(message),
+                    _ => bail!(codes::RECALL_TARGET_AMBIGUOUS),
+                }
+            }
+            if let (Some(biz), Some(_)) = (biz, ordinary) {
+                return Ok(Some(biz));
+            }
+        }
+        bail!(codes::RECALL_TARGET_AMBIGUOUS)
     }
 
     fn recall_source_in(
@@ -423,10 +469,7 @@ impl Core {
         server: &str,
     ) -> Result<Option<(String, i64)>> {
         let messages = reader.messages_by_server_id(thread, server, None)?;
-        ensure!(messages.len() <= 1, codes::RECALL_TARGET_AMBIGUOUS);
-        messages
-            .into_iter()
-            .next()
+        Self::select_recall_target(thread, messages)?
             .map(|message| Ok((message_id(&message.id)?, message.create_time)))
             .transpose()
     }
@@ -466,7 +509,8 @@ impl Core {
         account: &str,
         marker: &RecallMarker,
     ) -> Result<Option<String>> {
-        self.recall_projection_notice_in(account, marker, &self.profile_reader(account)?)
+        let reader = self.profile_reader_owned(account)?;
+        self.recall_projection_notice_in(account, marker, &reader)
     }
 
     fn recall_projection_notice_in(
@@ -476,15 +520,12 @@ impl Core {
         reader: &ProfileReader,
     ) -> Result<Option<String>> {
         let messages = reader.messages_by_server_id(&marker.thread_id, &marker.server_id, None)?;
-        ensure!(messages.len() <= 1, codes::RECALL_TARGET_AMBIGUOUS);
+        let target = Self::select_recall_target(&marker.thread_id, messages)?;
         // Settled text is read from the official message. A receipt is only a
         // recovery input while that row is missing or unfinished.
-        if let Some(message) = messages
-            .first()
-            .filter(|message| official_recall(message).is_some())
-        {
+        if let Some(message) = target.filter(|message| official_recall(message).is_some()) {
             return Ok(Some(
-                official_notice(message).unwrap_or_else(|| RECALLED_BODY.into()),
+                official_notice(&message).unwrap_or_else(|| RECALLED_BODY.into()),
             ));
         }
         self.retained_recall_notice(account, marker)
@@ -559,7 +600,7 @@ impl Core {
         if let Some(source) = source {
             let id = message_id(&source)?;
             let created = self
-                .profile_reader(account)?
+                .profile_reader_owned(account)?
                 .message(&source, None)?
                 .create_time;
             self.store.record_recall(
@@ -655,6 +696,22 @@ impl Core {
             )?));
         }
         Ok(None)
+    }
+    /// The saved message, or `message_recalled` when it was recalled. A quote
+    /// of a recalled message still has its own text.
+    pub(crate) fn unrecalled_message(
+        &self,
+        account: &str,
+        message_id: &str,
+        own: &str,
+    ) -> Result<wechat_profile::Message> {
+        let reader = self.profile_reader_owned(account)?;
+        let message = Self::saved_message(&reader, message_id, Some(own))?;
+        ensure!(
+            self.observe_profile_recall(account, &message)?.is_none(),
+            codes::MESSAGE_RECALLED
+        );
+        Ok(message)
     }
     pub(crate) fn ensure_message_not_recalled(&self, account: &str, id: &str) -> Result<()> {
         let reader = self.profile_reader_owned(account)?;
@@ -916,6 +973,9 @@ impl Core {
                 object.remove("location");
                 object.remove("summary");
                 object.remove("chatHistory");
+                for field in crate::runtime::message_results::RESULT_FIELDS {
+                    object.remove(field);
+                }
             }
             value["appMessageType"] = Value::Null;
             value["mentions"] =

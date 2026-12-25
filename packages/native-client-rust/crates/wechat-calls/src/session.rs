@@ -21,6 +21,8 @@ use zeroize::Zeroizing;
 mod parameters;
 pub use parameters::{independent_video_parameters, independent_voice_parameters};
 
+mod av;
+use av::av;
 mod conference;
 pub use conference::{
     ConferenceCreateTarget, ConferenceMember, ConferenceSession, ConferenceTarget,
@@ -166,10 +168,13 @@ struct ActiveRoom {
     unbound_peer_openid: Option<Vec<u8>>,
     member_sequence: u32,
     cap_sequence: u32,
+    awaiting_cap: bool,
     engine: Vec<u8>,
     channel: Vec<u8>,
     av_sequence: u32,
+    av_for_joined_peer: bool,
     av: AvSnapshot,
+    pending_unbound_av: Option<av::PendingUnboundAv>,
     video_mode: bool,
     media_taken: bool,
 }
@@ -308,7 +313,14 @@ impl NativePersonalSession {
         if member.status != 1 {
             return None;
         }
-        let status = room.av.get(&member.member)?.0;
+        // WeChat's replacement AV snapshot omits members whose mic (and camera,
+        // for video calls) are off; treat an absent joined peer as status 0
+        // only once an AV snapshot has arrived for the joined peer.
+        let status = match room.av.get(&member.member) {
+            Some(&(status, _)) => status,
+            None if room.av_for_joined_peer => 0,
+            None => return None,
+        };
         if room.video_mode {
             (status <= 3).then_some(status & 1 == 0)
         } else {
@@ -333,7 +345,11 @@ impl NativePersonalSession {
         if member.status != 1 {
             return None;
         }
-        let status = room.av.get(&member.member)?.0;
+        let status = match room.av.get(&member.member) {
+            Some(&(status, _)) => status,
+            None if room.av_for_joined_peer => 0,
+            None => return None,
+        };
         (status <= 3).then_some(status & 2 != 0)
     }
 
@@ -596,6 +612,23 @@ impl NativePersonalSession {
         } else {
             PersonalPhase::Ringing
         };
+        self.active = Some(self.build_invited_room(&wrapper, peer, members, member_sequence)?);
+        let _ = ready(
+            self.active.as_ref().expect("accepted room"),
+            &self.own_username,
+        )?;
+        Ok(())
+    }
+
+    fn build_invited_room(
+        &self,
+        wrapper: &personal::InviteResponse,
+        peer: &str,
+        members: BTreeMap<String, Member>,
+        member_sequence: u32,
+    ) -> Result<ActiveRoom> {
+        let own_member = u16::try_from(wrapper.own_member)?;
+        let peer_joined = members[peer].status == 1;
         let client_response = personal::JoinClientResponse::decode(&wrapper.client_response)?;
         let strategy = fields(&client_response.strategy)?;
         ensure!(
@@ -603,6 +636,7 @@ impl NativePersonalSession {
             "Alternate caller sync unsupported"
         );
         let (cap_sequence, engine, channel) = cap(data(&strategy, 13)?)?;
+        let awaiting_cap = profile_shape(&engine, &channel)?[0] == 0;
         let (av_sequence, av) = av(
             client_response
                 .av_status
@@ -611,7 +645,7 @@ impl NativePersonalSession {
             own_member,
             members[peer].member,
         )?;
-        let active = ActiveRoom {
+        Ok(ActiveRoom {
             identity: VoiceRoom {
                 room: wrapper.room,
                 room_key: wrapper.room_key,
@@ -626,19 +660,16 @@ impl NativePersonalSession {
             members,
             member_sequence,
             cap_sequence,
+            awaiting_cap,
             engine,
             channel,
             av_sequence,
+            av_for_joined_peer: peer_joined,
             av,
+            pending_unbound_av: None,
             video_mode: self.video_mode,
             media_taken: false,
-        };
-        self.active = Some(active);
-        let _ = ready(
-            self.active.as_ref().expect("accepted room"),
-            &self.own_username,
-        )?;
-        Ok(())
+        })
     }
     /// One caller LiveSync with source-selected timeout. Install all supported
     /// effects atomically, then cookies. Unknown or post-media reconfiguration
@@ -726,6 +757,7 @@ impl NativePersonalSession {
         let mut pending_recipients = control.pending_recipients.clone();
         let mut terminal = None;
         let mut next = self.active.as_ref().expect("active room").clone();
+        let prev_av_sequence = next.av_sequence;
         'notifications: for item in response.items {
             self.ignored_controls = self
                 .ignored_controls
@@ -784,6 +816,7 @@ impl NativePersonalSession {
                                 );
                                 next.original_members.insert(name.clone(), member.clone());
                                 next.unbound_peer_openid = None;
+                                av::promote_pending_unbound_av(&mut next, member.member)?;
                             }
                         }
                         if members
@@ -828,29 +861,20 @@ impl NativePersonalSession {
                             "Post-start call capability reconfiguration unsupported"
                         );
                         next.cap_sequence = sequence;
+                        next.awaiting_cap =
+                            !next.media_taken && profile_shape(&engine, &channel)?[0] == 0;
                         next.engine = engine;
                         next.channel = channel;
                     }
                     12 => {
-                        let (sequence, av) = av(
+                        av::apply_live_sync_av(
+                            &mut next,
                             bytes,
-                            next.identity.own_member as u16,
-                            next.original_members
-                                .get(&next.peer)
-                                .context("Call AV arrived before caller member binding")?
-                                .member,
+                            &self.own_username,
+                            origin,
+                            local_status,
+                            terminal.is_some(),
                         )?;
-                        if sequence <= next.av_sequence {
-                            continue;
-                        }
-                        ensure!(
-                            !next.media_taken
-                                || terminal.is_some()
-                                || av_update_allowed(&next, &av, &self.own_username),
-                            "Post-start call AV reconfiguration unsupported"
-                        );
-                        next.av_sequence = sequence;
-                        next.av = av;
                     }
                     17 if matches!(origin, termination::Origin::Callee) => {
                         ensure!(
@@ -866,6 +890,11 @@ impl NativePersonalSession {
                     }
                 }
             }
+        }
+        if next.av_sequence > prev_av_sequence
+            && next.members.get(&next.peer).is_some_and(|m| m.status == 1)
+        {
+            next.av_for_joined_peer = true;
         }
         if let Some(action) = terminal {
             next.cookies = response.cookies.unwrap_or_default();
@@ -1090,6 +1119,9 @@ impl NativePersonalSession {
                 if sequence > room.av_sequence {
                     room.av_sequence = sequence;
                     room.av = parsed;
+                    if room.members.get(&room.peer).is_some_and(|m| m.status == 1) {
+                        room.av_for_joined_peer = true;
+                    }
                 }
             }
         }
@@ -1464,57 +1496,6 @@ fn cap(raw: &[u8]) -> Result<(u32, Vec<u8>, Vec<u8>)> {
     profile_shape(&engine, &channel)?;
     Ok((sequence, engine, channel))
 }
-fn av(raw: &[u8], own: u16, peer: u16) -> Result<(u32, AvSnapshot)> {
-    let values = fields(raw)?;
-    only(&values, &[1, 2, 3, 4])?;
-    for field in values.iter().filter(|f| matches!(f.number, 1 | 2)) {
-        match &field.value {
-            Value::Varint(v) => {
-                u32::try_from(*v)?;
-            }
-            Value::Bytes(packed) => {
-                ensure!(packed.len() <= 256, "AV member list too large");
-            }
-            _ => bail!("Invalid AV member list wire type"),
-        }
-    }
-    let sequence = u32::try_from(number(&values, 3, Some(0))?)?;
-    let mut members = BTreeMap::new();
-    for raw in repeated(&values, 4, 2)? {
-        let values = fields(raw)?;
-        only(&values, &[1, 2, 3, 4, 5])?;
-        // Proto3 omits zero-valued scalar fields (`member_id == 0` or `status == 0`
-        // when both microphone and camera are off).
-        let member = u16::try_from(number(&values, 1, Some(0))?)?;
-        ensure!(
-            [own, peer].contains(&member) && !members.contains_key(&member),
-            "Unexpected AV member"
-        );
-        // Newer direct-call answers can carry an opaque length-delimited field 4
-        // instead of the scalar value accepted on older paths.
-        match p::optional(&values, 4)? {
-            None | Some(Value::Bytes(_)) => {}
-            Some(Value::Varint(value)) => {
-                u32::try_from(*value)?;
-            }
-            Some(_) => bail!("Invalid AV member field 4 wire type"),
-        }
-        u32::try_from(number(&values, 5, Some(0))?)?;
-        members.insert(
-            member,
-            (
-                u32::try_from(number(&values, 2, Some(0))?)?,
-                p::optional_data(&values, 3)?
-                    .map(|info| {
-                        ensure!(info.len() <= 1024, "Microphone metadata too large");
-                        Ok(info.to_vec())
-                    })
-                    .transpose()?,
-            ),
-        );
-    }
-    Ok((sequence, members))
-}
 fn profile_shape(engine: &[u8], channel: &[u8]) -> Result<[u64; 6]> {
     let ef = fields(engine)?;
     let cf = fields(channel)?;
@@ -1597,57 +1578,19 @@ fn profile_for_mode(engine: &[u8], channel: &[u8], video_mode: bool) -> Result<(
     }
     Ok(())
 }
-/// A microphone (or video-call camera) change does not replace the already
-/// admitted media context. Keep metadata opaque: it cannot reset codec, crypto or counters.
-fn av_update_allowed(room: &ActiveRoom, av: &AvSnapshot, own: &str) -> bool {
-    let Some(local) = room.members.get(own) else {
-        return false;
-    };
-    let Some(peer) = room.members.get(&room.peer) else {
-        return false;
-    };
-    if room.video_mode {
-        av.len() == 2
-            && av
-                .get(&local.member)
-                .is_some_and(|(status, _)| *status <= 3)
-            && av.get(&peer.member).is_some_and(|(status, _)| *status <= 3)
-    } else {
-        av.len() == 2
-            && av
-                .get(&local.member)
-                .is_some_and(|(status, _)| *status <= 1)
-            && av.get(&peer.member).is_some_and(|(status, _)| *status <= 1)
-    }
-}
 fn ready(room: &ActiveRoom, own: &str) -> Result<bool> {
     // Current capability bytes are validated even while a peer/AV stream is
     // pending. Codec0 is then unselected data, never decoder permission.
     profile_shape(&room.engine, &room.channel)?;
-    let own_id = room
+    let _ = room
         .members
         .get(own)
-        .context("Missing current own member")?
-        .member;
+        .context("Missing current own member")?;
     let peer = room
         .members
         .get(&room.peer)
         .context("Missing current peer member")?;
-    let av_ok = if room.video_mode {
-        room.av.len() == 2
-            && [own_id, peer.member]
-                .iter()
-                .all(|id| room.av.get(id).is_some_and(|(status, _)| *status <= 3))
-    } else {
-        room.av.len() == 2
-            && (room.media_taken && av_update_allowed(room, &room.av, own)
-                || [own_id, peer.member].iter().all(|id| {
-                    room.av
-                        .get(id)
-                        .is_some_and(|(status, info)| *status == 1 && info.is_none())
-                }))
-    };
-    if peer.status != 1 || !av_ok {
+    if peer.status != 1 || room.awaiting_cap || !av::av_update_allowed(room, &room.av, own) {
         return Ok(false);
     }
     profile_for_mode(&room.engine, &room.channel, room.video_mode)?;
@@ -2313,7 +2256,7 @@ mod tests {
         let active = session.active.as_ref().unwrap();
         let mut unsupported = active.av.clone();
         unsupported.get_mut(&1).unwrap().0 = 4;
-        assert!(!av_update_allowed(
+        assert!(!av::av_update_allowed(
             active,
             &unsupported,
             &state.own_username

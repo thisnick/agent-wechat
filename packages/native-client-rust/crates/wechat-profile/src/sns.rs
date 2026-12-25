@@ -14,6 +14,9 @@
 //! - A post this account published keeps its `<publish_data>` in
 //!   `SnsPendingDraftDeletionTable` (see [`apply_moment_published`]), and
 //!   deleting it removes its feed row (see [`apply_moment_deleted`]).
+//! - A post's `isTop` says whether its author pinned it, and
+//!   `SnsUserTimeLineBreakFlagV2` rows named `<author>_user_top` list an
+//!   album's pinned posts (see [`apply_pinned_moments`]).
 //! - A Moments sync reply writes the feed's red-dot row, the interaction
 //!   notices and the muted posts (see [`apply_moments_sync`]); a like,
 //!   comment, unlike or comment deletion rewrites the post's row (see
@@ -47,6 +50,11 @@ mod model;
 mod notice_tests;
 #[path = "sns_notices.rs"]
 mod notices;
+#[path = "sns_pins.rs"]
+mod pins;
+#[cfg(test)]
+#[path = "sns_pins_tests.rs"]
+mod pins_tests;
 #[path = "sns_post.rs"]
 mod post;
 #[path = "sns_post_cards.rs"]
@@ -79,6 +87,7 @@ pub use media::*;
 pub use media_files::*;
 pub use model::*;
 pub use notices::*;
+pub use pins::*;
 pub use post::*;
 pub use post_cards::*;
 pub use post_channels::*;
@@ -228,7 +237,7 @@ pub enum MomentEdit {
 /// `<TimelineObject>` row, which the reader reads without likes or comments,
 /// is always left as it is. Content that is neither is refused.
 pub fn stage_moment_edit(content: &str, edit: &MomentEdit) -> Result<Option<StagedMoment>> {
-    restage(content, |extra| {
+    restage(content, |_, extra| {
         let before = (extra.likes.len(), extra.comments.len());
         match edit {
             MomentEdit::RemoveLike(username) => extra.likes.retain(|l| &l.username != username),
@@ -248,11 +257,12 @@ pub fn stage_moment_edit(content: &str, edit: &MomentEdit) -> Result<Option<Stag
     })
 }
 
-/// Write a stored row again with `edit` applied to its `<LocalExtraInfo>`;
-/// `None` when `edit` reports no change.
+/// Write a stored row again with `edit` applied to the values its
+/// `<TimelineObject>` overrides and to its `<LocalExtraInfo>`; `None` when
+/// `edit` reports no change.
 fn restage(
     content: &str,
-    edit: impl FnOnce(&mut MomentLocalExtra) -> bool,
+    edit: impl FnOnce(&mut TimelineOverlay, &mut MomentLocalExtra) -> bool,
 ) -> Result<Option<StagedMoment>> {
     if content.len() > MAX_MOMENT_CONTENT_BYTES {
         return Err(ProfileError::ResourceLimit);
@@ -260,12 +270,12 @@ fn restage(
     let (content, controls) = sns_xml::parseable(content, true);
     let doc = roxmltree::Document::parse(&content).map_err(|_| ProfileError::InvalidMetadata)?;
     let (timeline, local) = split_item(&doc)?;
-    let overlay = TimelineOverlay::from_stored(timeline);
+    let mut overlay = TimelineOverlay::from_stored(timeline);
     if overlay.id == 0 {
         return Err(ProfileError::InvalidMetadata);
     }
     let mut extra = MomentLocalExtra::parse(local);
-    if !edit(&mut extra) {
+    if !edit(&mut overlay, &mut extra) {
         return Ok(None);
     }
     let written = write_item(timeline, &overlay, &extra, controls, controls);
@@ -288,7 +298,7 @@ fn restage(
 /// when it rewrites a row it already holds.
 #[cfg(test)]
 fn restage_stored(content: &str) -> Result<String> {
-    Ok(restage(content, |_| true)?
+    Ok(restage(content, |_, _| true)?
         .and_then(|row| row.content)
         .unwrap_or_default())
 }

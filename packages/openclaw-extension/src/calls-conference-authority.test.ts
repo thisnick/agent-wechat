@@ -9,6 +9,9 @@ import { callSessionKey } from "./calls-session.ts";
 
 const groupId = "synthetic-group@chatroom";
 const pcm = { encoding: "pcm16", sampleRateHz: 24000, channels: 1 };
+const fakeAudioSdk = {
+  createStreamingPcmResampler: () => ({ process: (chunk: Buffer) => chunk, flush: () => Buffer.alloc(0) }),
+};
 async function until(predicate: () => boolean) {
   for (let i = 0; i < 200; i++) {
     if (predicate()) return;
@@ -124,19 +127,20 @@ test("Live conference consultation uses the wildcard rule and stops after an exa
         finalizeInboundContext: (ctx: any) => ctx,
         dispatchReplyWithBufferedBlockDispatcher: async (params: any) => {
           dispatches.push(params);
-          params.replyOptions.onAgentRunStart();
+          assert.equal(params.replyOptions.onAgentRunStart, undefined);
+          params.replyOptions.onPreparedAgentRunStart?.({ runId: params.replyOptions.runId ?? "run", transcriptStart: null });
           await params.dispatcherOptions.deliver({ text: "synthetic wildcard answer" }, { kind: "final" });
           params.replyOptions.onAgentRunTerminalOutcome("completed");
         },
       },
     },
-    agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntry: () => undefined } },
+    agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntryAsync: async () => undefined } },
   } as unknown as PluginRuntime;
   installCallConsultAuthority({ runtime, registerTrustedToolPolicy() {} } as unknown as OpenClawPluginApi);
   const prepared = await prepareOpenClawCallVoice(resolveWeChatCallsConfig({ voice })!.voice!, cfg, runtime, {
     voiceSdk: {
       ...sdk,
-      resolveConfiguredRealtimeVoiceProvider: () => ({
+      resolveConfiguredRealtimeVoiceProviderAsync: async () => ({
         provider: { id: "openai", createBridge() {} },
         providerConfig: {},
         capabilities: {
@@ -161,7 +165,7 @@ test("Live conference consultation uses the wildcard rule and stops after an exa
         };
       },
     },
-    audioSdk: { createStreamingPcmResampler() {} },
+    audioSdk: fakeAudioSdk,
   });
   const session = await prepared.open(
     {
@@ -236,20 +240,21 @@ test("group consultation needs both exact grants, uses the group principal and i
         finalizeInboundContext: (ctx: any) => ctx,
         dispatchReplyWithBufferedBlockDispatcher: async (params: any) => {
           dispatches.push(params);
-          params.replyOptions.onAgentRunStart();
+          assert.equal(params.replyOptions.onAgentRunStart, undefined);
+          params.replyOptions.onPreparedAgentRunStart?.({ runId: params.replyOptions.runId ?? "run", transcriptStart: null });
           await hold;
           await params.dispatcherOptions.deliver({ text: "synthetic group answer" }, { kind: "final" });
           params.replyOptions.onAgentRunTerminalOutcome("completed");
         },
       },
     },
-    agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntry: () => undefined } },
+    agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntryAsync: async () => undefined } },
   } as unknown as PluginRuntime;
   installCallConsultAuthority({ runtime, registerTrustedToolPolicy() {} } as unknown as OpenClawPluginApi);
   const prepared = await prepareOpenClawCallVoice(resolveWeChatCallsConfig({ voice })!.voice!, cfg, runtime, {
     voiceSdk: {
       ...sdk,
-      resolveConfiguredRealtimeVoiceProvider: () => ({
+      resolveConfiguredRealtimeVoiceProviderAsync: async () => ({
         provider: { id: "openai", createBridge() {} },
         providerConfig: {},
         capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true, supportsToolCalls: true },
@@ -272,7 +277,7 @@ test("group consultation needs both exact grants, uses the group principal and i
         };
       },
     },
-    audioSdk: { createStreamingPcmResampler() {} },
+    audioSdk: fakeAudioSdk,
   });
   const open = () =>
     prepared.open(
@@ -369,14 +374,15 @@ test("owner inviter policy binds to the invitation, rechecks revocation and cann
         finalizeInboundContext: (ctx: any) => ctx,
         dispatchReplyWithBufferedBlockDispatcher: async (params: any) => {
           dispatches.push(params);
-          params.replyOptions.onAgentRunStart();
+          assert.equal(params.replyOptions.onAgentRunStart, undefined);
+          params.replyOptions.onPreparedAgentRunStart?.({ runId: params.replyOptions.runId ?? "run", transcriptStart: null });
           await hold;
           await params.dispatcherOptions.deliver({ text: "synthetic result" }, { kind: "final" });
           params.replyOptions.onAgentRunTerminalOutcome("completed");
         },
       },
     },
-    agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntry: () => undefined } },
+    agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntryAsync: async () => undefined } },
   } as unknown as PluginRuntime;
   installCallConsultAuthority({
     runtime,
@@ -387,7 +393,7 @@ test("owner inviter policy binds to the invitation, rechecks revocation and cann
   const prepared = await prepareOpenClawCallVoice(resolveWeChatCallsConfig({ voice })!.voice!, cfg, runtime, {
     voiceSdk: {
       ...sdk,
-      resolveConfiguredRealtimeVoiceProvider: () => ({
+      resolveConfiguredRealtimeVoiceProviderAsync: async () => ({
         provider: { id: "openai", createBridge() {} },
         providerConfig: {},
         capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true, supportsToolCalls: true },
@@ -406,7 +412,7 @@ test("owner inviter policy binds to the invitation, rechecks revocation and cann
         };
       },
     },
-    audioSdk: { createStreamingPcmResampler() {} },
+    audioSdk: fakeAudioSdk,
   });
   const open = (inviterId?: string) =>
     prepared.open(

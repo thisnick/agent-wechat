@@ -347,24 +347,6 @@ impl NativeClient {
         .await
     }
 
-    pub async fn recall_message(
-        &self,
-        request: &crate::MessageRecall,
-    ) -> Result<crate::MessageRecallReply> {
-        let request = request.clone();
-        self.account_single_rpc(
-            move |state| {
-                Ok((
-                    super::super::revoke::CGI,
-                    Cow::Borrowed(super::super::revoke::PATH),
-                    super::super::revoke::request(state, &request)?,
-                ))
-            },
-            |_, raw| super::super::revoke::response(&raw),
-        )
-        .await
-    }
-
     /// Sync per-contact typing tickets (CGI 17849, `bypinfosynctypingcontactticket`).
     pub async fn sync_typing_tickets(
         &self,

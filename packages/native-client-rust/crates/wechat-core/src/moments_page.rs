@@ -3,7 +3,8 @@
 use super::*;
 
 /// The stored page of `timeline` below `before`, at most `limit` posts,
-/// ending where `end` says the list ends.
+/// ending where `end` says the list ends. With `past_gaps`, a gap ends
+/// neither the page nor the list, as nothing is read there from the server.
 pub(super) fn stored_page(
     core: &Core,
     account: &str,
@@ -11,16 +12,24 @@ pub(super) fn stored_page(
     before: Option<u64>,
     limit: usize,
     end: Option<ListEnd>,
+    past_gaps: bool,
 ) -> Result<MomentPage> {
     let own = core.profile_username(account)?;
     let reader = core.profile_reader_owned(account)?;
-    let rows = reader.moments(timeline, before, limit)?;
+    let rows = if past_gaps {
+        reader.stored_moments(timeline, before, limit)?
+    } else {
+        reader.moments(timeline, before, limit)?
+    };
+    let tids: Vec<u64> = rows.iter().map(|r| r.tid).collect();
+    let pinned = moments_view::pinned(&reader, own.as_deref(), &tids)?;
     let posts: Vec<_> = rows
         .iter()
         .filter_map(|r| Some((r.tid, r.post.as_ref()?)))
         .collect();
     let cards = moments_view::cards(&reader, posts.iter().copied())?;
     let channels = moments_view::channels_posts(&reader, posts.iter().copied())?;
+    let places = moments_view::place_ids(&reader, posts.iter().copied())?;
     let files = moments_view::media_files(&reader, posts)?;
     let full = rows.len() == limit;
     let mut items = Vec::new();
@@ -36,16 +45,19 @@ pub(super) fn stored_page(
                 let card = cards.get(&row.tid);
                 let channels_post = channels.get(&row.tid);
                 let offered = files.get(&row.tid);
-                items.push(moments_view::moment(
+                let mut moment = moments_view::moment(
                     post,
                     card,
                     channels_post,
                     offered,
+                    places.get(&row.tid).map(String::as_str),
                     own.as_deref(),
-                ));
+                );
+                moment.pinned = pinned.contains(&row.tid);
+                items.push(moment);
             }
         }
-        let gap = row.break_flag != 0;
+        let gap = row.break_flag != 0 && !past_gaps;
         last = Some((row.tid, gap));
         // The server said the list ends at this post.
         ended = end.as_ref().is_some_and(|end| end.below == row.tid);

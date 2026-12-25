@@ -524,7 +524,7 @@ impl crate::upstream::Upstream for MomentsServer {
                 return Ok(MomentsReply::Timeline(page))
             }
             (MomentsRequest::UserPage(_), _, Some(page), _) => {
-                return Ok(MomentsReply::UserPage(page))
+                return Ok(MomentsReply::UserPage(page, Default::default()))
             }
             (MomentsRequest::ObjectDetail(_), _, _, Some(object)) => {
                 return Ok(MomentsReply::ObjectDetail(Some(Box::new(object))))
@@ -1162,4 +1162,51 @@ async fn channels_media_serves_cover_and_video_on_demand_without_writing_officia
     // Neither cover nor video writes unknown files into official `cache/Sns/`.
     let (location, _) = core.profile_location_keys("one").unwrap();
     assert!(!location.root().join("cache").exists());
+}
+
+/// A user's own place has the device's position; WeChat's places are shifted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_stored_place_id_decides_whether_a_position_is_converted() {
+    let (_temporary, core) = fixture();
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "moments-fixture").unwrap();
+    let rows = [
+        (BIG + 3, "qqmap_1"),
+        (BIG + 2, "qqmap_1"),
+        (BIG + 1, "UgcPoiEx_1"),
+    ]
+    .map(|(id, place)| {
+        let xml = format!(
+            "<TimelineObject><username>wxid_friend</username><contentDesc>x</contentDesc>\
+             <location poiClassifyId=\"{place}\" poiName=\"Place\" city=\"City\" \
+             latitude=\"39.913345\" longitude=\"116.38405\"/>\
+             <ContentObject><type>2</type></ContentObject></TimelineObject>"
+        );
+        let object = MomentObject {
+            id,
+            create_time: 1_790_000_000,
+            object_desc: xml.into_bytes(),
+            ..Default::default()
+        };
+        wechat_profile::stage_moment(&object, true).unwrap()
+    });
+    wechat_profile::apply_moments_page(&location, &keys, &MomentTimeline::Feed, 0, &rows, &options)
+        .unwrap();
+    let query = MomentQuery {
+        timeline: MomentTimeline::Feed,
+        before: Some(BIG + 3),
+        limit: 10,
+        refresh: false,
+        pinned: false,
+    };
+    let page = core.moments_page("one", query).await.unwrap();
+    assert_eq!(page.items.len(), 2);
+    for listed in page.items {
+        let read = core.moment("one", &listed.id, false).await.unwrap();
+        for place in [listed.location, read.location] {
+            let place = place.unwrap();
+            let own = listed.id == (BIG + 1).to_string();
+            assert_eq!(place.latitude == place.wechat_latitude, own, "{place:?}");
+        }
+    }
 }

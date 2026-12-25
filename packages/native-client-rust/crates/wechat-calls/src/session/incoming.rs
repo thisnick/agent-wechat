@@ -462,10 +462,13 @@ impl NativeIncomingSession {
                 .then(|| self.invite.caller_openid.clone()),
             member_sequence: sequence,
             cap_sequence: 0,
+            awaiting_cap: false,
             engine: vec![],
             channel: vec![],
             av_sequence: 0,
+            av_for_joined_peer: false,
             av: BTreeMap::new(),
+            pending_unbound_av: None,
             video_mode: self.invite.video_mode,
             media_taken: false,
         });
@@ -645,10 +648,14 @@ impl NativeIncomingSession {
             members,
             member_sequence,
             cap_sequence,
+            awaiting_cap: false,
             engine,
             channel,
             av_sequence,
+            av_for_joined_peer: true,
             av,
+            // Authoritative Join tag 13/9 supersedes any pre-Join ringing AV staging.
+            pending_unbound_av: None,
             video_mode: self.invite.video_mode,
             media_taken: false,
         });

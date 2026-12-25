@@ -10,7 +10,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-const FFMPEG_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long the runs of one probe may take together. They normally take well under a
+/// second, but a first start on a busy machine can take several.
+const FFMPEG_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long FFmpeg may take to list the cameras.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+const FFMPEG_TEXT_TIMEOUT: Duration = Duration::from_secs(3);
 /// How many times to start FFmpeg while Linux reports its file busy, and the first wait.
 /// The waits double, about 0.6 s in all.
 const BUSY_ATTEMPTS: u32 = 8;
@@ -85,7 +90,7 @@ pub fn probe_ffmpeg_capabilities(override_path: Option<&Path>) -> FfmpegVideoCap
         }
     }
     let (probed, complete) = match &resolved {
-        Some(ffmpeg) => probe(ffmpeg),
+        Some(ffmpeg) => probe(ffmpeg, FFMPEG_PROBE_TIMEOUT),
         None => (FfmpegVideoCapabilities::default(), true),
     };
     // Only a complete answer is cached. A run that didn't start, was killed at the time
@@ -103,19 +108,30 @@ pub fn probe_ffmpeg_capabilities(override_path: Option<&Path>) -> FfmpegVideoCap
 }
 
 /// Asks FFmpeg for its encoders and options. The flag says whether the answer is complete:
-/// both runs started and exited with status 0 within the time limit.
-fn probe(ffmpeg: &Path) -> (FfmpegVideoCapabilities, bool) {
+/// every run started and exited with status 0, all within `limit`.
+fn probe(ffmpeg: &Path, limit: Duration) -> (FfmpegVideoCapabilities, bool) {
+    let deadline = Instant::now() + limit;
+    let ask = |args: &[&str]| {
+        if Instant::now() < deadline {
+            return run_ffmpeg(ffmpeg, args, deadline);
+        }
+        // Another run would only be killed. What the earlier ones said still counts.
+        Some(FfmpegOutput {
+            text: String::new(),
+            succeeded: false,
+        })
+    };
     let unknown = FfmpegVideoCapabilities {
         ffmpeg_path: Some(ffmpeg.to_path_buf()),
         ..FfmpegVideoCapabilities::default()
     };
-    let Some(encoders) = run_ffmpeg(ffmpeg, &["-hide_banner", "-encoders"]) else {
+    let Some(encoders) = ask(&["-hide_banner", "-encoders"]) else {
         return (unknown, false);
     };
-    let Some(decoders) = run_ffmpeg(ffmpeg, &["-hide_banner", "-decoders"]) else {
+    let Some(decoders) = ask(&["-hide_banner", "-decoders"]) else {
         return (unknown, false);
     };
-    let Some(help) = run_ffmpeg(ffmpeg, &["-hide_banner", "-h", "long"]) else {
+    let Some(help) = ask(&["-hide_banner", "-h", "long"]) else {
         return (unknown, false);
     };
     let caps = FfmpegVideoCapabilities {
@@ -139,17 +155,17 @@ fn probe(ffmpeg: &Path) -> (FfmpegVideoCapabilities, bool) {
 /// Camera listing uses it on macOS and Windows.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) fn run_ffmpeg_text(ffmpeg: &Path, args: &[&str]) -> Option<String> {
-    run_ffmpeg(ffmpeg, args).map(|output| output.text)
+    run_ffmpeg(ffmpeg, args, Instant::now() + FFMPEG_TEXT_TIMEOUT).map(|output| output.text)
 }
 
 struct FfmpegOutput {
     /// Stdout, then stderr.
     text: String,
-    /// FFmpeg exited by itself, with status 0, within the time limit.
+    /// FFmpeg exited by itself, with status 0, before the deadline.
     succeeded: bool,
 }
 
-fn run_ffmpeg(ffmpeg: &Path, args: &[&str]) -> Option<FfmpegOutput> {
+fn run_ffmpeg(ffmpeg: &Path, args: &[&str], deadline: Instant) -> Option<FfmpegOutput> {
     let mut cmd = Command::new(ffmpeg);
     cmd.args(args)
         .stdin(Stdio::null())
@@ -182,7 +198,6 @@ fn run_ffmpeg(ffmpeg: &Path, args: &[&str]) -> Option<FfmpegOutput> {
             .take()
             .map(|s| Box::new(s) as Box<dyn Read + Send>),
     );
-    let deadline = Instant::now() + FFMPEG_PROBE_TIMEOUT;
     let succeeded = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status.success(),

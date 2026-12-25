@@ -376,8 +376,14 @@ impl Core {
     /// Run retention one small step at a time under the account's mutation
     /// guard, so other work for the account interleaves, then give freed
     /// pages back to the file system.
-    async fn guarded_retention(self: &Arc<Self>, account: &str) {
-        let now = chrono::Utc::now().timestamp();
+    pub(super) async fn guarded_retention(self: &Arc<Self>, account: &str, now: i64) {
+        // A sign-in and this pass can meet: give a sticker WeChat accepted a
+        // last chance to reach the chat before its record is dropped.
+        let _ = self
+            .guarded_storage_step(account, move |core, id| {
+                core.repair_sticker_sends(id, Some(now))
+            })
+            .await;
         let mut after = 0;
         for _ in 0..RETENTION_STEPS {
             let Some(step) = self
@@ -517,7 +523,8 @@ impl Core {
                     .await;
                 core.retry_blocked_projection(&id).await;
                 core.guarded_plan_compaction(&id).await;
-                core.guarded_retention(&id).await;
+                core.guarded_retention(&id, chrono::Utc::now().timestamp())
+                    .await;
             }
             // Release finished uploads and expired preparations and run
             // retention every hour, so nothing waits for the next restart.
@@ -543,7 +550,8 @@ impl Core {
                         })
                         .await;
                     core.guarded_plan_compaction(&account.id).await;
-                    core.guarded_retention(&account.id).await;
+                    core.guarded_retention(&account.id, chrono::Utc::now().timestamp())
+                        .await;
                 }
             }
         });

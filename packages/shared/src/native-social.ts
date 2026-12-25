@@ -1,5 +1,7 @@
 import type {
+  FollowOfficialAccountRequest,
   MessageArticle,
+  MessageTranscript,
   MiniProgram,
   Moment,
   MomentCommentBody,
@@ -18,8 +20,23 @@ import type {
   MomentQuery,
   MomentsQuery,
   MomentsStatus,
+  MomentUpdate,
   NativeContactLabelList,
   NativeOperation,
+  MessageReminder,
+  MessageReminderList,
+  MessageReminderRemoval,
+  MessageReminderRequest,
+  MessageTranslation,
+  MessageTranslationRemoval,
+  OfficialAccount,
+  OfficialAccountFeed,
+  OfficialAccountFeedQuery,
+  OfficialAccountList,
+  OfficialAccountSearchRequest,
+  OfficialAccountSearchResult,
+  OfficialAccountStarRequest,
+  OfficialAccountsQuery,
   RedPacketOpenResult,
   RedPacketQuery,
   RedPacketView,
@@ -31,8 +48,11 @@ import { id } from "./native-transport.ts";
 
 /** How long an article read may take: up to four page loads, each authorized by WeChat first. */
 const ARTICLE_TIMEOUT_MS = 180_000;
+const TRANSLATION_TIMEOUT_MS = 120_000;
 /** How long a red packet open may take across receive, open and detail/reconcile round trips. */
 const RED_PACKET_OPEN_TIMEOUT_MS = 400_000;
+/** How long a transcription may take: a download, then up to a minute of waiting for the text. */
+const TRANSCRIBE_TIMEOUT_MS = 180_000;
 /** How long a Mini Program package may take: two WeChat requests, then a download of up to 32 MiB. */
 const MINI_PROGRAM_PACKAGE_TIMEOUT_MS = 240_000;
 const MINI_PROGRAM_PACKAGE_MAX_BYTES = 32 * 1024 * 1024;
@@ -109,6 +129,11 @@ export class NativeSocialMethods extends NativeImageMethods {
   deleteMoment(accountId: string, postId: string): Promise<MomentDeletion> {
     return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}`, { method: "DELETE" });
   }
+  /** Pin this account's own Moments post to the top of its album, or take its pin away. Returns the post; repeating it leaves the same state. */
+  setMomentPinned(accountId: string, postId: string, pinned: boolean): Promise<Moment> {
+    const body: MomentUpdate = { pinned };
+    return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}`, { method: "PATCH", body: JSON.stringify(body) });
+  }
   /** Read the local Moments feed indicator and unread interaction notice count from sns.db without querying WeChat. */
   momentsStatus(accountId: string, signal?: AbortSignal): Promise<MomentsStatus> {
     return this.request(`v1/accounts/${id(accountId)}/moments/status`, { signal });
@@ -166,14 +191,79 @@ export class NativeSocialMethods extends NativeImageMethods {
   }
   /**
    * Read the Official Account article a saved message links to, as Markdown and optional structured
-   * `media` metadata. The daemon fetches the page with the account's web session and stores nothing.
-   * A message without an `mp.weixin.qq.com` link fails with `article_link_required`; a page that
-   * cannot be read fails with `article_unavailable` (with a factual `reason` and, for non-200 HTTP
-   * responses, `upstreamStatus`),
-   * or with `article_blocked` when WeChat shows its blocked-page notice instead.
+   * `media` metadata. Pass `{ item }` (zero-based, default `0`) to read a secondary article from a
+   * multi-article Official Account push. The daemon fetches the page with the account's web session
+   * and stores nothing. A message without an `mp.weixin.qq.com` link fails with
+   * `article_link_required`; an out-of-range `item` fails with `article_item_not_found`; a page
+   * that cannot be read fails with `article_unavailable` (with a factual `reason` and, for non-200
+   * HTTP responses, `upstreamStatus`), or with `article_blocked` when WeChat shows its blocked-page
+   * notice instead.
    */
-  messageArticle(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageArticle> {
-    return this.readArticle(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/article`, signal);
+  messageArticle(accountId: string, messageId: string, options?: AbortSignal | { item?: number; signal?: AbortSignal }): Promise<MessageArticle> {
+    const opts = options instanceof AbortSignal ? { signal: options } : (options ?? {});
+    if (opts.item !== undefined && (!Number.isInteger(opts.item) || opts.item < 0 || opts.item > 0xffffffff)) {
+      throw new Error("Invalid article item index");
+    }
+    const query = opts.item !== undefined ? `?item=${opts.item}` : "";
+    return this.readArticle(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/article${query}`, opts.signal);
+  }
+  /** List followed Official Accounts from the saved profile, with optional kind, star and search filters. */
+  officialAccounts(accountId: string, query: OfficialAccountsQuery = {}, signal?: AbortSignal): Promise<OfficialAccountList> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts${params.size ? `?${params}` : ""}`, { signal });
+  }
+  /** Show one followed Official Account's profile, flags and menu summary from the saved profile. */
+  officialAccount(accountId: string, officialAccountId: string, signal?: AbortSignal): Promise<OfficialAccount> {
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}`, { signal });
+  }
+  /** Fetch the latest public attributes and menu metadata for one Official Account from WeChat and update the saved profile. */
+  refreshOfficialAccount(accountId: string, officialAccountId: string, signal?: AbortSignal): Promise<OfficialAccount> {
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}/refresh`, { method: "POST", signal });
+  }
+  /** Read saved Official Account article pushes in newest-first order, expanding every article item in multi-article pushes. */
+  officialAccountsFeed(accountId: string, query: OfficialAccountFeedQuery = {}, signal?: AbortSignal): Promise<OfficialAccountFeed> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/feed${params.size ? `?${params}` : ""}`, { signal });
+  }
+  /** Look up one Official Account by exact public WeChat ID or alias and return a session-bound follow handle. */
+  searchOfficialAccounts(accountId: string, query: string, signal?: AbortSignal): Promise<OfficialAccountSearchResult> {
+    const body: OfficialAccountSearchRequest = { query };
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/search`, {
+      method: "POST",
+      body: JSON.stringify(body),
+      signal,
+    });
+  }
+  /**
+   * Follow an Official Account using either an opaque search `targetRef` or a direct Official Account username (`gh_…`).
+   * Requires a stable `idempotencyKey`; poll the returned operation until it completes.
+   */
+  followOfficialAccount(accountId: string, input: FollowOfficialAccountRequest, idempotencyKey: string, signal?: AbortSignal): Promise<NativeOperation> {
+    if (!/^[\x20-\x7e]{1,200}$/.test(idempotencyKey)) throw new Error("Invalid Official Account follow idempotency key");
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts`, {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(input),
+      signal,
+    });
+  }
+  /** Unfollow a saved Official Account while retaining its local chat history. Poll the returned operation. */
+  unfollowOfficialAccount(accountId: string, officialAccountId: string, signal?: AbortSignal): Promise<NativeOperation> {
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}`, {
+      method: "DELETE",
+      signal,
+    });
+  }
+  /** Star or unstar a followed Official Account. Repeating the request leaves the same state. Poll the returned operation. */
+  setOfficialAccountStarred(accountId: string, officialAccountId: string, starred: boolean, signal?: AbortSignal): Promise<NativeOperation> {
+    const body: OfficialAccountStarRequest = { starred };
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}/star`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+      signal,
+    });
   }
   /**
    * Read the Official Account article a saved link favorite points to, as Markdown and optional
@@ -214,6 +304,65 @@ export class NativeSocialMethods extends NativeImageMethods {
     // The daemon asks WeChat and fetches the page once per redirect, so this can outlast an ordinary request.
     const response = await this.response(path, { signal }, false, Math.max(this.timeoutMs, ARTICLE_TIMEOUT_MS));
     return JSON.parse(new TextDecoder().decode(await this.readBounded(response))) as MessageArticle;
+  }
+  /** Ask WeChat for the message reminders that haven't fired yet, set from any device, soonest first. */
+  messageReminders(accountId: string, signal?: AbortSignal): Promise<MessageReminderList> {
+    return this.request(`v1/accounts/${id(accountId)}/message-reminders`, { signal });
+  }
+  /**
+   * Set a reminder for a saved message, more than five minutes ahead. Only this account sees it. Each call
+   * sets another reminder, so after `reminder_uncertain`, a timeout, or a `request_failed` with a 5xx
+   * status (a proxy that gave up waiting) call `messageReminders` before trying again. A message WeChat
+   * offers no reminder for fails with `reminder_message_unsupported`.
+   */
+  addMessageReminder(accountId: string, input: MessageReminderRequest, signal?: AbortSignal): Promise<MessageReminder> {
+    return this.request(`v1/accounts/${id(accountId)}/message-reminders`, {
+      method: "POST",
+      body: JSON.stringify(input),
+      signal,
+    });
+  }
+  /** Remove one message reminder by its ID. */
+  removeMessageReminder(accountId: string, reminderId: string, signal?: AbortSignal): Promise<MessageReminderRemoval> {
+    return this.request(`v1/accounts/${id(accountId)}/message-reminders/${id(reminderId)}`, { method: "DELETE", signal });
+  }
+  /**
+   * Translate a text message, the reply text of a quote, or the saved transcript of a voice note
+   * with WeChat's own translation. `to` is one of the languages WeChat
+   * translates to, such as `en`, `zh_CN` or `ja`; another fails with `invalid_translation_language`.
+   * The translation is saved with the message in place of the one it had, and one already saved in
+   * that language is returned without asking WeChat. `provider` says who made it: accept values you
+   * don't know. A text already in that language fails with `translation_not_needed`, a voice note
+   * without a transcript with `voice_transcript_required`, a message without text to translate with
+   * `translation_text_required`, one over 16 KiB with `translation_text_too_long`, and one WeChat
+   * didn't translate with `translation_failed`.
+   */
+  async translateMessage(accountId: string, messageId: string, to: string, signal?: AbortSignal): Promise<MessageTranslation> {
+    // The daemon may ask WeChat twice, so this can outlast an ordinary request.
+    const response = await this.response(
+      `v1/accounts/${id(accountId)}/messages/${id(messageId)}/translation`,
+      { method: "POST", body: JSON.stringify({ to }), signal },
+      false,
+      Math.max(this.timeoutMs, TRANSLATION_TIMEOUT_MS),
+    );
+    return JSON.parse(new TextDecoder().decode(await this.readBounded(response))) as MessageTranslation;
+  }
+  /** Remove the translation saved with a message. Removing none is no error. */
+  clearMessageTranslation(accountId: string, messageId: string): Promise<MessageTranslationRemoval> {
+    return this.request(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/translation`, { method: "DELETE" });
+  }
+  /**
+   * Turn a voice note into text with WeChat's own transcription. The daemon downloads the note if
+   * needed, sends its audio to WeChat and saves the text with the message; a text that is already
+   * saved is returned without asking WeChat. `provider` says who made it: accept values you don't
+   * know. The `status` is `failed`, with an empty text, when no speech was heard. Another kind of
+   * message fails with `voice_message_required`, a refusal with `voice_transcription_failed`, and
+   * no text within a minute with `voice_transcription_timeout`.
+   */
+  async transcribeMessage(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageTranscript> {
+    const path = `v1/accounts/${id(accountId)}/messages/${id(messageId)}/transcript`;
+    const response = await this.response(path, { method: "POST", signal }, false, Math.max(this.timeoutMs, TRANSCRIBE_TIMEOUT_MS));
+    return JSON.parse(new TextDecoder().decode(await this.readBounded(response, 1024 * 1024))) as MessageTranscript;
   }
   /**
    * Look up a Mini Program by its public AppID. The daemon asks WeChat each time and stores

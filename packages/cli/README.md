@@ -70,6 +70,10 @@ wx --account example messages recall MESSAGE_ID --server-id SERVER_ID
 wx --account example operations get OPERATION_ID
 ```
 
+To recall up to 100 messages of one chat together, list their IDs and repeat
+`--server-id` once per message in the same order. The result has one item per
+message.
+
 Use `--detach` to return the durable operation immediately. A private receipt is
 written before submission; the same target uses a stable default idempotency
 key. An uncertain result exits8 and must be inspected rather than automatically

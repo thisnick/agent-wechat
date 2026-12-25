@@ -437,3 +437,105 @@ async fn expired_conference_invitation_broadcasts_empty_list_on_maintenance() {
     let expired = next_conference_event(&mut client.events).await;
     assert!(expired.is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn conference_invitation_survives_listener_disconnect_and_reconnect_and_can_join() {
+    let host = Arc::new(JoinBoundaryHost {
+        routes: Mutex::new(vec![]),
+    });
+    let f = InviteFixture::new(Some(host.clone()));
+    let service = f.core.call_service("one").unwrap();
+    let mut client1 = service
+        .connect_with_protocol("one", "conf-c1", true, 3)
+        .await
+        .unwrap();
+    service
+        .command(
+            &client1.client_id,
+            CallCommand::Ready {
+                request_id: "ready-1".into(),
+                ready: true,
+                format: CallAudioFormat::default(),
+                video: None,
+                scope: Some(CallReadyScope::All),
+            },
+        )
+        .await
+        .unwrap();
+
+    let carrier = mobile_invite_carrier("reconnect@chatroom", 77, 2, "caller");
+    f.stage_add_msg("caller", &mobile_invite_xml("voipmt", &carrier), 3001, 2);
+    let emitted = next_conference_event(&mut client1.events).await;
+    assert_eq!(emitted.len(), 1);
+
+    // Conference invitations live in Inner.conferences without a pre-answer
+    // actor or listener-readiness check, so dropping the sole listener keeps
+    // the invitation available for a reconnecting client to join.
+    service.disconnect(&client1.client_id).await;
+    drop(client1);
+
+    let between = service.current("one", "between").await.unwrap();
+    assert_eq!(between.conference_invitations, emitted);
+
+    let mut client2 = service
+        .connect_with_protocol("one", "conf-c2", true, 3)
+        .await
+        .unwrap();
+    let hello_invitations = match client2.events.recv().await {
+        Some(CallEvent::Hello {
+            conference_invitations,
+            ..
+        }) => conference_invitations,
+        _ => panic!("expected Hello on reconnect"),
+    };
+    assert_eq!(hello_invitations, emitted);
+
+    service
+        .command(
+            &client2.client_id,
+            CallCommand::Ready {
+                request_id: "ready-2".into(),
+                ready: true,
+                format: CallAudioFormat::default(),
+                video: None,
+                scope: Some(CallReadyScope::All),
+            },
+        )
+        .await
+        .unwrap();
+    service
+        .command(
+            &client2.client_id,
+            CallCommand::Join {
+                request_id: "join-after-reconnect".into(),
+                invitation_id: emitted[0].invitation_id.clone(),
+                invitation_revision: emitted[0].revision,
+                camera_enabled: None,
+                muted: None,
+            },
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let done = f
+                .backend
+                .inner
+                .active
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|worker| worker.done.lock().unwrap().is_some());
+            if done {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        *host.routes.lock().unwrap(),
+        [CallHostRoute::AppAuth, CallHostRoute::ConferenceJoin]
+    );
+}

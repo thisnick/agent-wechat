@@ -3,6 +3,15 @@
 use super::*;
 use wechat_core::{ArticleMedia, ArticleMediaKind, ArticleMediaSourceKind, MessageArticle};
 
+#[derive(Args)]
+pub(crate) struct MessageArticleArgs {
+    /// Message ID from wx messages list (the id field).
+    pub(crate) id: String,
+    /// Zero-based article index within a multi-article Official Account push (0 is the cover article).
+    #[arg(long, default_value_t = 0)]
+    pub(crate) item: u32,
+}
+
 /// Fetch the article at account-relative `path`.
 pub(crate) async fn fetch_path(r: &Remote, path: &str) -> Result<MessageArticle> {
     // The daemon asks WeChat to authorize the page and then fetches it, per redirect.
@@ -33,16 +42,21 @@ pub(crate) async fn run_path(r: &Remote, path: &str, output: Output) -> Result<(
 
 /// Fetch the article a message links to and print it: the whole result with `--json`,
 /// otherwise a Markdown document with the title as its heading.
-pub(crate) async fn run(r: &Remote, id: &str, output: Output) -> Result<()> {
+pub(crate) async fn run(r: &Remote, id: &str, item: u32, output: Output) -> Result<()> {
     if id.is_empty() || id.len() > 8192 {
         bail!("invalid message ID");
     }
-    run_path(r, &format!("messages/{}/article", encode(id)), output).await
+    let path = if item == 0 {
+        format!("messages/{}/article", encode(id))
+    } else {
+        format!("messages/{}/article?item={item}", encode(id))
+    };
+    run_path(r, &path, output).await
 }
 
 /// Text from a web page, safe to print: control characters other than a new line are
 /// shown escaped, so a page cannot send commands to the terminal.
-fn printable(text: &str) -> String {
+pub(crate) fn printable(text: &str) -> String {
     let mut safe = String::with_capacity(text.len());
     for c in text.chars() {
         if c != '\n' && (c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {

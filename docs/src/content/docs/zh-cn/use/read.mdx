@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
-description: 列出和搜索聊天与消息，阅读分享的文章，置顶和折叠聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈及其通知。
-sourceHash: "2f5c28e5d6b8"
+description: 列出和搜索聊天与消息，阅读分享的文章，查找小程序，置顶和折叠聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈及其通知。
+sourceHash: "bbbd529bf965"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -139,6 +139,113 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_I
 - **每次读取都会向微信请求每个页面一次**，与你在应用中点击链接时发出的请求相同。
 - **在应用中，图片会直接通过 HTTPS 从微信的图片服务器（`mmbiz.qpic.cn`、`mmbiz.qlogo.cn`）加载**，且不发送 Referer。桌面应用中其他服务器的图片，或任何无法加载的图片，会显示为可在浏览器中打开的链接。
 </Aside>
+
+## 查找小程序 \{#look-up-a-mini-program}
+
+使用小程序的 AppID（`wx` 加 16 位数字或 `a` 到 `f` 的字母），你可以查看其公开信息，并下载微信会运行的程序包。这不会打开该小程序，也不会运行其代码。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx miniprogram info APP_ID
+wx miniprogram fetch APP_ID --output demo.wxapkg
+wx miniprogram fetch APP_ID --unpack ./demo
+```
+
+`info` 会显示名称、简介、图标、已发布的版本，以及该小程序可能连接的地址。`fetch` 会将程序包保存为一个文件，或将其中的文件解压到一个新目录。同时传入两个选项，即可两者都获得。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/mini-programs/APP_ID"
+curl -H "Authorization: Bearer $TOKEN" -o demo.wxapkg \
+  "$WX/accounts/$ACCOUNT/mini-programs/APP_ID/packages/VERSION/whole"
+```
+
+`VERSION` 是第一个响应中的 `release.version`。第一个请求需要 `read` 权限范围，程序包则需要 `media`。
+
+</TabItem>
+</Tabs>
+
+<Aside title="使用提示">
+- **只能下载已发布的版本**，且最大为 32 MiB。如果两次请求之间发布了新版本，第二次请求会返回 `mini_program_package_changed`（HTTP 409）。
+- **程序包是他人的代码。** 守护进程会用微信的 MD5 校验它，这只能说明文件完整到达，并不代表可以安全运行。
+- **守护进程不保存任何内容。** 每次请求都会再次向微信获取。
+</Aside>
+
+## 设置消息提醒 \{#set-a-reminder-about-a-message}
+
+微信可以在稍后提醒你某条消息。提醒只有你自己能看到。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages reminders add MESSAGE_ID --at 2026-12-24T09:00:00+08:00
+wx messages reminders list
+wx messages reminders remove REMINDER_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"messageId":"MESSAGE_ID","remindAt":"2026-12-24T09:00:00+08:00"}' \
+  "$WX/accounts/$ACCOUNT/message-reminders"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/message-reminders"
+curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/message-reminders/REMINDER_ID"
+```
+
+列出提醒需要 `read` 权限范围；添加和删除需要 `admin`。
+
+</TabItem>
+</Tabs>
+
+提醒时间必须比现在晚五分钟以上。提醒由微信保存，因此列表中也包括你在手机上设置的提醒，并且只显示尚未触发的提醒。每次 `add` 都会设置一个新的提醒：如果返回了 `reminder_uncertain`（表示微信的回复丢失），请先查看列表，再重试。微信不为通话、红包和系统通知等消息提供提醒，这些消息会返回 `reminder_message_unsupported`。
+
+## 翻译消息 \{#translate-a-message}
+
+微信可以翻译文字消息、引用回复中的文字，或已[转为文字](/use/media/#turn-a-voice-note-into-text)的语音消息。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages translate MESSAGE_ID --to en
+wx messages translate MESSAGE_ID --clear
+```
+
+命令会输出译文，并在标准错误输出中显示译文的生成者。`--clear` 会删除已保存的译文，此操作需要账号已登录。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"to":"en"}' "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/translation"
+curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/translation"
+```
+
+响应包含 `text`、其语言 `to`，以及生成译文的 `provider`。`DELETE` 会删除已保存的译文。令牌需要 `read` 权限范围。
+
+</TabItem>
+</Tabs>
+
+可用语言与官方应用相同：`zh_CN`、`zh_TW`、`zh_HK`、`en`、`id`、`ms`、`es`、`ko`、`it`、`ja`、`pt`、`ru`、`th`、`vi`、`ar`、`tr`、`de` 和 `fr`。为此，消息的文字会发送给微信。
+
+译文会像官方应用一样随消息保存，消息之后会以 `translation` 包含它。每条消息只有一个译文：选择另一种语言会替换它；再次请求已保存的语言时，会直接返回已保存的译文，而不再向微信请求。撤回消息会删除译文。`provider` 说明译文由谁生成。保存在微信 Profile 中的文字会标记为 `wechat`，因为目前那里保存的只有微信自己的译文。请接受你不认识的值。
+
+| 错误 | 含义 |
+| --- | --- |
+| `invalid_translation_language` | 微信不会翻译为该语言。 |
+| `translation_not_needed` | 消息已经是该语言。 |
+| `voice_transcript_required` | 请先将语音消息转为文字。 |
+| `translation_text_required` | 消息没有可翻译的文字。 |
+| `translation_text_too_long` | 消息的文字超过 16 KiB。 |
+| `translation_failed` | 微信未能翻译。你可以重试，之前保存的译文会保留。 |
 
 ## 置顶聊天 \{#pin-chats}
 
@@ -348,6 +455,7 @@ wx favorites set FAVORITE_ID --note $'Packing list\nTent\nStove\nLamp'
 wx favorites set FAVORITE_ID --note "Updated trip" --keep DATA_ID --image ./view.jpg
 wx favorites remove FAVORITE_ID
 wx favorites set FAVORITE_ID --add-tag Recipes --remove-tag Work
+wx favorites set FAVORITE_ID --starred true
 wx favorites tags rename TAG_ID Office
 wx favorites tags remove TAG_ID
 ```
@@ -369,6 +477,8 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorite
 curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"addTags":["Recipes"],"removeTags":["Work"]}' \
   "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
+curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"starred":true}' "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
 curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"text":"Packing list\nTent\nStove\nLamp"}' \
   "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID/note"
@@ -387,6 +497,8 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json
 要创建笔记，请传入 `note`：纯文字使用 `text`；若要按顺序混合文字、图片、视频和文件，则使用 `blocks`（CLI 中为 `--note`、`--image`、`--video`、`--file`、`--from-message`；参数会按它们在命令行中的顺序保留）。HTTP API 的本地媒体需先通过 `POST /v1/accounts/{account}/uploads` 上传，再以 `sourceId` 传入；聊天中的图片、视频和文件可以通过 `messageId` 引用。一条笔记最多可包含 100,000 个字符的文字（每行 10,000 个字符）和 30 个媒体附件，单个文件遵循微信官方 200 MiB 的上限（超过 25 MiB 的文件会以分块方式上传到收藏）。添加或编辑包含大文件的收藏时，`POST .../favorites` 和 `PUT .../favorites/FAVORITE_ID/note` 可能需要几分钟才能完成媒体上传，因此直接调用 API 时请设置较长的 HTTP 客户端超时（`wx` 和 SDK 使用一小时的上传超时）。与消息或 `text` 不同，每次添加都会创建一条新笔记，即使内容相同。
 
 要修改笔记，请发送 `PUT .../favorites/FAVORITE_ID/note`，并传入 `text` 或 `blocks`（CLI 中为 `wx favorites set FAVORITE_ID`，配合 `--note`、`--keep`、`--image`、`--video`、`--file`、`--from-message`）。发送 `text` 会替换笔记的文字，并保留其后已保存的图片、视频和文件；发送 `blocks` 则按顺序设置文字和媒体，用 `existing`（CLI 中为 `--keep DATA_ID`，其中的 `dataId` 来自 `GET .../favorites/FAVORITE_ID`）保留已保存的项目，省略的项目会被删除。笔记保留原来的 ID、创建时间和标签，并移到列表最前面。上传前，守护进程会先从微信刷新该笔记，使其标签和版本保持最新；如果笔记的详情仍不完整，请求会以 `favorite_details_incomplete` 被拒绝。只有无标题、内容为文字、图片、视频和文件的笔记可以编辑；带有标题（包括下文所述的冲突副本）的笔记，或包含语音、位置、Markdown 正文或其他未支持内容的笔记，会以 `unsupported_favorite_note` 被拒绝；其他收藏则以 `favorite_not_a_note` 被拒绝。如果笔记在守护进程上次读取后又在其他地方被修改（例如在你的手机上，此时微信返回 `-435`），守护进程会与官方客户端保持一致：原笔记保持不变，你的版本会另存为一条新的冲突副本笔记，标题为 `Conflicting edit(YYYY-M-D)`，并返回 `outcome: "conflict_copy"` 和 `conflictCopyId`。若副本完全无法保存，修改会以 `favorite_note_conflict_unsaved` 失败：笔记已在其他地方被修改，且没有保存任何内容，因此请重新读取后再重试。副本建立后，再次发送相同的修改会完成或返回该副本。使用 `wx` 时，退出状态 0 也包括 `conflict_copy`，因此请检查 `outcome`。在临时重试窗口内（副本确认后 1 小时，或副本待定期间最长 24 小时），以相同内容重复发送冲突的修改，会返回同一副本（若仍待定则重新发送），而不会覆盖原笔记或再创建一份副本；之后以不同内容修改原笔记、删除冲突副本后，或重试窗口过期后，修改即可正常进行。
+
+要为收藏加星标或取消星标，请将 `starred` 设为 `true` 或 `false`；标签需要通过单独的请求修改。列表和每个收藏都会显示 `starred`。当收藏仍为 `pending` 状态，或官方 Linux 客户端保存了该收藏（该客户端不保存星标）时，`starred` 为 `null`（在 CLI 的文本输出中显示为 `unknown`），表示未知。
 
 令牌需要 `admin` 权限范围。每个结果会说明微信是否 `applied`（已应用）该修改、是否保存了 `conflict_copy`（冲突副本，仅适用于笔记修改，附带 `conflictCopyId`）、是否 `refused`（已拒绝，并附带微信的错误码），或因回复中未提及该收藏或标签而为 `unconfirmed`（未确认）。守护进程会在修改后立即重新读取收藏，该次同步即可显示修改是否生效。为收藏添加一个尚不存在的标签名称会创建该标签（最多 28 个字符）；从最后一个使用该标签的收藏中移除它，标签就会被删除。收藏的标签列表会在稍后更新，即守护进程从微信读回修改之后。
 

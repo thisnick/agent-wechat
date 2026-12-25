@@ -1,5 +1,18 @@
 # @agent-wechat/client-ui
 
+## 0.20.0
+
+### Minor Changes
+
+- [#1410](https://github.com/thisnick/agent-wechat/pull/1410) [`4667130`](https://github.com/thisnick/agent-wechat/commit/4667130183f4181818ef511debac2badc8d0c3e0) Thanks [@thisnick](https://github.com/thisnick)! - Mark a chat unread with `wx chats unread`, `PUT /threads/{thread}/unread-mark` or `markUnread()` in the TypeScript SDK. The mark is saved in the WeChat profile and sent to your other devices, and a mark made on another device arrives here. Chats now report `markedUnread` and `badgeCount`, and marking a chat read also removes the mark. Opening a chat on your phone now also marks it read here when the phone's notice doesn't name its last message; before, such a notice was skipped. `wechat-protocol` adds `NativeClient::notify_session_mark` and `parse_remote_thread_unread`; `wechat-profile` adds `apply_thread_unread_mark`. Thanks to @teest114514.
+
+### Patch Changes
+
+- [#1426](https://github.com/thisnick/agent-wechat/pull/1426) [`3d25403`](https://github.com/thisnick/agent-wechat/commit/3d25403db058aff7ff24e9a11c2035a62b33a1c4) Thanks [@thisnick](https://github.com/thisnick)! - Keep `idempotency_key_expired` and other store errors intact on `GET /v1/accounts/{account}/sends/by-idempotency-key` instead of masking them as `not_found`, and allow retrying unreceived single-media, batch, and text sends with their original idempotency key and uploaded sources after Check status confirms `404 not_found`.
+
+- Updated dependencies [[`55d341b`](https://github.com/thisnick/agent-wechat/commit/55d341bdf46ed3909e5337d000f38fcaca4f3503), [`4667130`](https://github.com/thisnick/agent-wechat/commit/4667130183f4181818ef511debac2badc8d0c3e0), [`1f3abb6`](https://github.com/thisnick/agent-wechat/commit/1f3abb60d8e1b3aadd9bbbbb67049b90f1749d6c), [`304ce3f`](https://github.com/thisnick/agent-wechat/commit/304ce3fbef5e3426fd59db89640fc426496fcc51), [`9a14a0e`](https://github.com/thisnick/agent-wechat/commit/9a14a0e11be9dd73b67588fc3e1bf6458b3d3afe), [`ca5f539`](https://github.com/thisnick/agent-wechat/commit/ca5f5395b0f5b061b46690fa2d95923a9443a21a), [`7251e52`](https://github.com/thisnick/agent-wechat/commit/7251e528494a6db6ab45faa6bc4a84c8834214d4), [`e055972`](https://github.com/thisnick/agent-wechat/commit/e055972d9202cfedae78e853dd3fbf86eb959703)]:
+  - @agent-wechat/shared@3.13.0
+
 ## 0.19.3
 
 ### Patch Changes

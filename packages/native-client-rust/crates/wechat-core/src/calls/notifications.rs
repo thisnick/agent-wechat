@@ -190,8 +190,9 @@ pub enum IncomingPreparation {
 pub enum IncomingRing {
     /// Nobody owns it, its ring limit has not passed and a listener is ready.
     Ringing,
-    /// As `Ringing`, but no listener is ready right now. Readiness is checked
-    /// only between polls, so a brief reconnect does not end the offer.
+    /// As `Ringing`, but no listener is ready right now. The actor keeps the
+    /// offer alive for a short reconnect grace window (bounded by the ring
+    /// limit) before ending locally without sending Reject, Exit or VoipShutDown.
     Unready,
     /// An owner's accepted Answer or Reject can still reach the actor, so the
     /// ring limit no longer applies.

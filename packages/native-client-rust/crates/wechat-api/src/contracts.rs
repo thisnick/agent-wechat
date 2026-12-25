@@ -83,6 +83,16 @@ pub struct NativeMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub chat_history: Option<wechat_core::ChatHistory>,
+    /// The text of a voice note, once it was turned into text in WeChat or with
+    /// `POST /v1/accounts/{account}/messages/{id}/transcript`. Omitted for other messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub transcript: Option<wechat_core::MessageTranscript>,
+    /// The message in another language, once it was translated in WeChat or with
+    /// `POST /v1/accounts/{account}/messages/{id}/translation`. Omitted when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub translation: Option<wechat_core::MessageTranslation>,
     /// Recall details. Present only when the message was recalled, in which case `body` is
     /// `[Message recalled]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -376,6 +386,12 @@ pub struct NativeGroup {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub administrator_ids: Option<Vec<String>>,
+    /// Whether new members need approval from the owner or an administrator. Only reading a single
+    /// group returns it. Null in a list of groups or when the saved data does not say, and older
+    /// servers omit the field.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub join_approval: Option<bool>,
     /// Whether this account may mention everyone: true for the owner and administrators and false
     /// for other members. Null means permission is not established, and older servers omit the
     /// field.
@@ -852,6 +868,11 @@ pub fn typescript() -> String {
         wechat_core::StickerSendSource::decl(),
         wechat_core::StickerSendRequest::decl(),
         wechat_core::GroupNoteSendRequest::decl(),
+        wechat_core::GroupAdministrators::decl(),
+        wechat_core::GroupJoinApproval::decl(),
+        wechat_core::GroupPin::decl(),
+        wechat_core::GroupPinList::decl(),
+        wechat_core::GroupPinRequest::decl(),
         wechat_core::StickerSyncRequest::decl(),
         wechat_core::StickerSyncScope::decl(),
         wechat_core::FavoriteType::decl(),
@@ -948,6 +969,8 @@ pub fn typescript() -> String {
         wechat_core::RedPacketStatus::decl(),
         wechat_core::SplitBillInvolvement::decl(),
         wechat_core::GroupNoteEntry::decl(),
+        wechat_core::OfficialAccountArticleItem::decl(),
+        wechat_core::TemplateNotificationField::decl(),
         wechat_core::MessageSummary::decl(),
         NativeRecallInfo::decl(),
         NativeMediaGroup::decl(),
@@ -1034,6 +1057,7 @@ pub fn typescript() -> String {
         wechat_core::ShareSendRequest::decl(),
         wechat_core::MusicSendRequest::decl(),
         wechat_core::ContactCardSendRequest::decl(),
+        wechat_core::LocationSendRequest::decl(),
         wechat_core::PatSendRequest::decl(),
         wechat_core::MessageForwardMode::decl(),
         wechat_core::MessageForwardRequest::decl(),
@@ -1055,6 +1079,9 @@ pub fn typescript() -> String {
         wechat_core::MessageDownloadPreview::decl(),
         wechat_core::MessageDownload::decl(),
         NativeRecallRequest::decl(),
+        wechat_core::RecallTarget::decl(),
+        crate::recalls::NativeRecallBatchRequest::decl(),
+        crate::recalls::NativeRecallBatch::decl(),
         wechat_core::TransferActionOutcome::decl(),
         wechat_core::TransferActionResult::decl(),
         wechat_core::TransferRefusal::decl(),
@@ -1066,6 +1093,15 @@ pub fn typescript() -> String {
         wechat_core::RedPacketDetail::decl(),
         wechat_core::RedPacketView::decl(),
         wechat_core::RedPacketOpenResult::decl(),
+        wechat_core::MessageReminder::decl(),
+        wechat_core::MessageReminderList::decl(),
+        wechat_core::MessageReminderRemoval::decl(),
+        wechat_core::MessageReminderRequest::decl(),
+        wechat_core::MessageTranslationRequest::decl(),
+        wechat_core::MessageTranslation::decl(),
+        wechat_core::MessageTranslationRemoval::decl(),
+        wechat_core::TranscriptStatus::decl(),
+        wechat_core::MessageTranscript::decl(),
         NativeTransferQuery::decl(),
         NativeTransfer::decl(),
         NativeTransferPage::decl(),
@@ -1113,12 +1149,14 @@ pub fn typescript() -> String {
     let moments = crate::moments::declarations();
     let article = crate::article::declarations();
     let mini_programs = crate::mini_programs::declarations();
+    let official_accounts = crate::official_accounts::declarations();
     let events = crate::event_catalogue::declarations();
     for declaration in declarations
         .into_iter()
         .chain(moments)
         .chain(article)
         .chain(mini_programs)
+        .chain(official_accounts)
         .chain(events)
     {
         output.push_str("export ");
@@ -1359,19 +1397,19 @@ mod tests {
 mod read_contract_tests {
     use super::*;
     #[test]
-    fn location_is_additive_and_keeps_coordinate_system_unknown() {
+    fn location_is_additive_and_names_its_coordinate_system() {
         let mut value = serde_json::json!({"id":"pin","accountId":"a","threadId":"t","serverId":"42",
             "senderId":"u","type":48,"direction":"incoming","body":"[Location]",
             "createdAt":null,"mentions":{"state":"unknown","userIds":[],"self":null,"all":null,"source":null},"version":"v","media":[]});
         let old: NativeMessage = serde_json::from_value(value.clone()).unwrap();
         assert!(old.location.is_none());
-        value["location"] = serde_json::json!({"latitude":12.5,"longitude":-45.25,"name":"Example park","address":null,"scale":-2,"mapType":"supplied","poiId":null,"coordinateSystem":"unknown"});
+        value["location"] = serde_json::json!({"latitude":12.5,"longitude":-45.25,"wechatLatitude":12.5,"wechatLongitude":-45.25,"name":"Example park","address":null,"scale":-2,"mapType":"supplied","poiId":null,"coordinateSystem":"wgs84"});
         let parsed: NativeMessage = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(
             serde_json::to_value(parsed).unwrap()["location"],
             value["location"]
         );
-        value["location"]["coordinateSystem"] = serde_json::json!("wgs84");
+        value["location"]["coordinateSystem"] = serde_json::json!("unknown");
         assert!(serde_json::from_value::<NativeMessage>(value).is_err());
     }
     #[test]

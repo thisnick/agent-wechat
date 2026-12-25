@@ -167,6 +167,13 @@ pub(super) fn read_item<T>(
     Ok(read(t, l))
 }
 
+/// The ID of the place a stored post names. Empty when it names none.
+pub(super) fn place_id(content: &str) -> crate::Result<String> {
+    read_item(content, |t, _| {
+        t.child("location").attr("poiClassifyId").to_owned()
+    })
+}
+
 impl MomentPost {
     /// Read a stored `<SnsDataItem>` (or a bare `<TimelineObject>`).
     pub fn parse(content: &str) -> crate::Result<Self> {

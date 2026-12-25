@@ -26,6 +26,10 @@ pub(crate) struct ApiError {
     pub(crate) code: &'static str,
     pub(crate) reason: Option<&'static str>,
     pub(crate) upstream_status: Option<u16>,
+    /// The pin that `group_pin_limit_reached` is about.
+    pub(crate) pin: Option<Box<wechat_core::GroupPin>>,
+    /// The messages that made a batch recall too late.
+    pub(crate) expired: Vec<wechat_core::ExpiredRecall>,
 }
 
 impl ApiError {
@@ -35,6 +39,8 @@ impl ApiError {
             code,
             reason: None,
             upstream_status: None,
+            pin: None,
+            expired: Vec::new(),
         }
     }
 
@@ -44,9 +50,19 @@ impl ApiError {
             code: wechat_error::codes::ARTICLE_UNAVAILABLE.as_str(),
             reason: Some(error.reason().as_str()),
             upstream_status: error.upstream_status(),
+            pin: None,
+            expired: Vec::new(),
         }
     }
 }
+
+/// Server errors (5xx) that say so in `retryable`, because a client takes any
+/// other 5xx as safe to send again: a refused change, and one that may have
+/// been made and would then be made twice.
+const NOT_RETRYABLE: [wechat_error::ErrorCode; 2] = [
+    wechat_error::codes::REMINDER_REFUSED,
+    wechat_error::codes::REMINDER_UNCERTAIN,
+];
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
@@ -58,6 +74,19 @@ impl IntoResponse for ApiError {
         if let Some(upstream_status) = self.upstream_status {
             body.insert("upstreamStatus".into(), json!(upstream_status));
         }
+        if NOT_RETRYABLE.iter().any(|code| code.as_str() == self.code) {
+            body.insert("retryable".into(), json!(false));
+        }
+        if let Some(pin) = self.pin {
+            body.insert("pin".into(), json!(pin));
+        }
+        if !self.expired.is_empty() {
+            let expired = self
+                .expired
+                .iter()
+                .map(|late| json!({ "messageId": late.message_id, "limit": late.limit.as_str() }));
+            body.insert("expired".into(), expired.collect());
+        }
         (self.status, Json(json!({ "error": body }))).into_response()
     }
 }
@@ -68,6 +97,25 @@ impl From<anyhow::Error> for ApiError {
             return Self::article_unavailable(*unavailable);
         }
         let (status, code) = classify(&error);
+        if let Some(limit) = error.downcast_ref::<wechat_core::GroupPinLimit>() {
+            return Self {
+                pin: Some(Box::new(limit.earliest.clone())),
+                ..Self::new(status, code)
+            };
+        }
+        if let Some(late) = error.downcast_ref::<wechat_core::RecallsExpired>() {
+            return Self {
+                expired: late.messages.clone(),
+                ..Self::new(status, code)
+            };
+        }
+        if code == wechat_error::codes::RECALL_WINDOW_EXPIRED.as_str() {
+            return Self {
+                reason: wechat_core::RecallExpired::find(&error)
+                    .map(|expired| expired.limit().as_str()),
+                ..Self::new(status, code)
+            };
+        }
         if code == wechat_error::codes::ARTICLE_UNAVAILABLE.as_str() {
             if let Some(unavailable) = wechat_core::ArticleUnavailable::find(&error) {
                 return Self::article_unavailable(unavailable);
@@ -90,17 +138,34 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // page could not be fetched or has no article; WeChat refused to authorize the page, or
     // sent the read to its blocked-page notice.
     ("article_blocked", StatusCode::BAD_GATEWAY),
+    ("article_item_not_found", StatusCode::NOT_FOUND),
     ("article_link_required", StatusCode::CONFLICT),
     ("article_unavailable", StatusCode::BAD_GATEWAY),
     ("article_upstream_rejected", StatusCode::BAD_GATEWAY),
     ("chat_history_item_not_found", StatusCode::NOT_FOUND),
     ("contact_card_avatar_unavailable", StatusCode::NOT_FOUND),
     ("contact_discovery_rejected", StatusCode::BAD_GATEWAY),
+    // WeChat refused to change the group's administrators or join approval; nothing changed.
+    ("group_change_rejected", StatusCode::BAD_GATEWAY),
+    // The change was or may have been sent, but the group does not show its result.
+    ("group_change_uncertain", StatusCode::BAD_GATEWAY),
+    ("group_member_not_found", StatusCode::NOT_FOUND),
+    ("group_pin_id_invalid", StatusCode::BAD_REQUEST),
+    // The group is full, and the request didn't allow replacing the earliest pin.
+    ("group_pin_limit_reached", StatusCode::CONFLICT),
+    ("group_pin_not_found", StatusCode::NOT_FOUND),
+    // WeChat refused to pin or unpin the message; nothing changed.
+    ("group_pin_rejected", StatusCode::BAD_GATEWAY),
+    // The change was or may have been sent, but the group's list does not show its result.
+    ("group_pin_uncertain", StatusCode::BAD_GATEWAY),
+    ("group_pin_unsupported_message", StatusCode::BAD_REQUEST),
+    ("group_pins_unavailable", StatusCode::BAD_GATEWAY),
     ("group_qr_code_unavailable", StatusCode::BAD_GATEWAY),
     // The AppID is malformed. Then, in order: the download failed; another version was
     // released since; the file is damaged or not a package; it is over the size limit;
     // nothing is released, or no such package; WeChat refused or sent an unreadable reply.
     ("invalid_mini_program_app", StatusCode::BAD_REQUEST),
+    ("invalid_official_account", StatusCode::BAD_REQUEST),
     ("mini_program_download_failed", StatusCode::BAD_GATEWAY),
     ("mini_program_package_changed", StatusCode::CONFLICT),
     ("mini_program_package_invalid", StatusCode::BAD_GATEWAY),
@@ -108,6 +173,14 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("mini_program_package_unavailable", StatusCode::NOT_FOUND),
     ("mini_program_rejected", StatusCode::BAD_GATEWAY),
     ("no_own_profile_change", StatusCode::BAD_REQUEST),
+    ("official_account_not_found", StatusCode::NOT_FOUND),
+    ("official_account_reply_invalid", StatusCode::BAD_GATEWAY),
+    ("official_account_target_invalid", StatusCode::BAD_REQUEST),
+    ("official_account_target_stale", StatusCode::CONFLICT),
+    (
+        "official_account_upstream_rejected",
+        StatusCode::BAD_GATEWAY,
+    ),
     ("own_avatar_not_set", StatusCode::NOT_FOUND),
     ("own_avatar_upload_failed", StatusCode::BAD_GATEWAY),
     ("own_cover_not_set", StatusCode::NOT_FOUND),
@@ -182,6 +255,8 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("group_note_unavailable", StatusCode::NOT_FOUND),
     ("image_size_limit", StatusCode::PAYLOAD_TOO_LARGE),
     ("invalid_contact_card_request", StatusCode::BAD_REQUEST),
+    ("invalid_location_request", StatusCode::BAD_REQUEST),
+    ("recall_batch_mixed_chats", StatusCode::BAD_REQUEST),
     ("invalid_contact_idempotency_key", StatusCode::BAD_REQUEST),
     ("invalid_contact_input", StatusCode::BAD_REQUEST),
     ("invalid_contact_remark_image", StatusCode::BAD_REQUEST),
@@ -349,6 +424,8 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("push_session_superseded", StatusCode::SERVICE_UNAVAILABLE),
     ("service_stopping", StatusCode::SERVICE_UNAVAILABLE),
     ("session_superseded", StatusCode::SERVICE_UNAVAILABLE),
+    // Recalling a message past its time limit: nothing was stored or sent.
+    ("recall_window_expired", StatusCode::CONFLICT),
     // Accepting or refusing a transfer: WeChat not answering the status check
     // (nothing was sent), or a message that isn't a pending transfer this
     // account received.
@@ -358,6 +435,26 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // detail query, or a message that isn't an eligible ordinary red packet.
     ("red_packet_status_unavailable", StatusCode::BAD_GATEWAY),
     ("red_packet_target_unavailable", StatusCode::CONFLICT),
+    ("invalid_reminder_id", StatusCode::BAD_REQUEST),
+    ("invalid_reminder_time", StatusCode::BAD_REQUEST),
+    ("reminder_message_unsupported", StatusCode::CONFLICT),
+    ("reminder_refused", StatusCode::BAD_GATEWAY),
+    ("reminder_uncertain", StatusCode::BAD_GATEWAY),
+    // Message translation: a bad language name, a message without text to
+    // translate or with too much, a voice note without a saved transcript, a
+    // text that already is in the wanted language, or WeChat didn't translate it.
+    ("invalid_translation_language", StatusCode::BAD_REQUEST),
+    ("translation_text_required", StatusCode::BAD_REQUEST),
+    ("translation_text_too_long", StatusCode::BAD_REQUEST),
+    ("voice_transcript_required", StatusCode::CONFLICT),
+    ("translation_not_needed", StatusCode::CONFLICT),
+    ("translation_failed", StatusCode::BAD_GATEWAY),
+    // Voice-to-text: not a voice note, its audio can't be had, or WeChat
+    // refused it or didn't answer in time.
+    ("voice_message_required", StatusCode::BAD_REQUEST),
+    ("voice_audio_unavailable", StatusCode::CONFLICT),
+    ("voice_transcription_failed", StatusCode::BAD_GATEWAY),
+    ("voice_transcription_timeout", StatusCode::GATEWAY_TIMEOUT),
 ];
 
 /// Any cause in the chain is exactly this code. Remote message metadata
@@ -770,6 +867,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_late_batch_recall_names_the_late_messages() {
+        use wechat_core::{ExpiredRecall, RecallLimit, RecallsExpired};
+        let late = |message_id: &str, limit| ExpiredRecall {
+            message_id: message_id.into(),
+            limit,
+        };
+        let error = ApiError::from(anyhow::Error::new(RecallsExpired {
+            messages: vec![
+                late("text", RecallLimit::TwoMinutes),
+                late("file", RecallLimit::ThreeHours),
+            ],
+        }));
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+            json!({ "error": {
+                "code": "recall_window_expired",
+                "expired": [
+                    { "messageId": "text", "limit": "within_2_minutes" },
+                    { "messageId": "file", "limit": "within_3_hours" },
+                ],
+            } })
+        );
+    }
+
+    #[test]
+    fn a_late_recall_names_its_limit() {
+        use wechat_core::{RecallExpired, RecallLimit};
+        let error = ApiError::from(anyhow::Error::new(RecallExpired::new(
+            RecallLimit::ThreeHours,
+        )));
+        assert_eq!(error.status, StatusCode::CONFLICT);
+        assert_eq!(error.code, "recall_window_expired");
+        assert_eq!(error.reason, Some("within_3_hours"));
+    }
+
+    #[tokio::test]
     async fn article_unavailable_serializes_factual_reason_and_optional_upstream_status() {
         use axum::body::to_bytes;
         use wechat_core::{ArticleUnavailable, ArticleUnavailableReason as Reason};
@@ -815,5 +953,64 @@ mod tests {
         let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
         let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(body, json!({ "error": { "code": "article_unavailable" } }));
+    }
+    #[tokio::test]
+    async fn a_reminder_that_failed_after_sending_says_it_is_not_retryable() {
+        use wechat_error::codes;
+        for (code, retryable) in [
+            (codes::REMINDER_UNCERTAIN, Some(false)),
+            (codes::REMINDER_REFUSED, Some(false)),
+            (codes::ARTICLE_UNAVAILABLE, None),
+        ] {
+            let error = anyhow!("synthetic connection reset").context(code);
+            let response = ApiError::from(error).into_response();
+            assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+            let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let expected = retryable.map(|retryable| json!(retryable));
+            assert_eq!(
+                body["error"].get("retryable"),
+                expected.as_ref(),
+                "{code:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_full_group_names_the_pin_another_one_would_replace() {
+        let limit = wechat_core::GroupPinLimit {
+            earliest: wechat_core::GroupPin {
+                id: 4,
+                message_id: None,
+                server_id: "900".into(),
+                message_type: 1,
+                summary: "hello".into(),
+                sender_id: None,
+                pinned_by_id: "ada".into(),
+            },
+        };
+        let response = ApiError::from(anyhow::Error::new(limit)).into_response();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            body,
+            json!({"error": {
+                "code": "group_pin_limit_reached",
+                "pin": {
+                    "id": 4,
+                    "messageId": null,
+                    "serverId": "900",
+                    "messageType": 1,
+                    "summary": "hello",
+                    "senderId": null,
+                    "pinnedById": "ada",
+                },
+            }})
+        );
     }
 }

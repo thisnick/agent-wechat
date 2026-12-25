@@ -95,9 +95,41 @@ pub fn apply_recall_projection_with_notice(
     {
         return Err(ProfileError::InvalidMetadata);
     }
-    let Some(source) = find_projected_message(location, keys, peer, server_id, options)? else {
+    let sources = crate::projection::shards::find_projected_messages(
+        location, keys, peer, server_id, options,
+    )?;
+    let Some(primary) = sources.first().cloned() else {
         return Ok(None);
     };
+    // Recall any older duplicate copy in `message_0.db` before the canonical
+    // `biz_message_0.db` copy so interrupted work stays retryable and recalled
+    // text does not remain readable in either shard.
+    for source in sources.iter().rev() {
+        recall_single_row(
+            location,
+            keys,
+            peer,
+            server_id,
+            source,
+            recalled_at,
+            notice,
+            options,
+        )?;
+    }
+    Ok(Some(primary))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn recall_single_row(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    peer: &str,
+    server_id: &str,
+    source: &SourceMessageId,
+    recalled_at: Option<i64>,
+    notice: &str,
+    options: &WriteOptions,
+) -> Result<()> {
     let sid = server_id
         .parse::<u64>()
         .map_err(|_| ProfileError::InvalidMetadata)?;
@@ -125,17 +157,28 @@ pub fn apply_recall_projection_with_notice(
         check_known_table(&resources, table)?;
     }
     let table = quote_identifier(&source.table);
-    let created: i64 = messages.query_row(
-        &format!("SELECT create_time FROM {table} WHERE local_id=?1 AND server_id=?2"),
+    let (created, sort): (i64, i64) = messages.query_row(
+        &format!("SELECT create_time,sort_seq FROM {table} WHERE local_id=?1 AND server_id=?2"),
         params![local, sid as i64],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     // The caller retains the operation receipt for recovery. Clean search in
     // its own transaction before clearing this row; either phase can be replayed.
     let group = crate::media_groups::row_media_group(&messages, &source.table, local)?;
-    remove_recalled_search(location, keys, peer, server_id, &source, created, options)?;
+    remove_recalled_search(location, keys, peer, server_id, source, created, options)?;
     let xml = build_recall_xml(notice, recalled_at.unwrap_or(0), group.as_ref());
-    let tx = messages.transaction()?;
+    let tx = messages.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let packed: rusqlite::types::Value = tx.query_row(
+        &format!("SELECT packed_info_data FROM {table} WHERE local_id=?1 AND server_id=?2"),
+        params![local, sid as i64],
+        |r| r.get(0),
+    )?;
+    // The official client drops the message's transcript and translation too.
+    // A column that can't be read doesn't hold up the recall.
+    let stripped = crate::message_results::packed_bytes(packed.clone())
+        .filter(|bytes| !bytes.is_empty())
+        .and_then(|bytes| crate::message_results::without_results(&bytes).ok());
+    let packed = stripped.map_or(packed, rusqlite::types::Value::Blob);
     tx.execute(
         "INSERT INTO Name2Id(user_name,is_session) VALUES('',0) ON CONFLICT(user_name) DO NOTHING",
         [],
@@ -143,7 +186,14 @@ pub fn apply_recall_projection_with_notice(
     let sender: i64 = tx.query_row("SELECT rowid FROM Name2Id WHERE user_name=''", [], |r| {
         r.get(0)
     })?;
-    tx.execute(&format!("UPDATE {table} SET local_type=10000,status=4,real_sender_id=?3,message_content=?4,compress_content=NULL,WCDB_CT_message_content=0 WHERE local_id=?1 AND server_id=?2"),params![local,sid as i64,sender,xml])?;
+    tx.execute(
+        &format!(
+            "UPDATE {table} SET local_type=10000,status=4,real_sender_id=?3,message_content=?4,\
+             compress_content=NULL,WCDB_CT_message_content=0,packed_info_data=?5 \
+             WHERE local_id=?1 AND server_id=?2"
+        ),
+        params![local, sid as i64, sender, xml, packed],
+    )?;
     tx.commit()?;
     // Each database has its own transaction. The caller's durable marker and
     // projection journal permit retry after any intermediate commit.
@@ -151,10 +201,14 @@ pub fn apply_recall_projection_with_notice(
     tx.execute("DELETE FROM MessageResourceDetail WHERE message_id IN (SELECT message_id FROM MessageResourceInfo WHERE chat_id=(SELECT rowid FROM ChatName2Id WHERE user_name=?1) AND message_svr_id=?2 AND message_local_id=?3 AND message_create_time=?4)",params![peer,sid as i64,local,created])?;
     tx.execute("DELETE FROM MessageResourceInfo WHERE chat_id=(SELECT rowid FROM ChatName2Id WHERE user_name=?1) AND message_svr_id=?2 AND message_local_id=?3 AND message_create_time=?4",params![peer,sid as i64,local,created])?;
     tx.commit()?;
-    let tx = sessions.transaction()?;
-    tx.execute("UPDATE SessionTable SET summary=?4,last_msg_type=10000,last_msg_sub_type=0,last_msg_sender='',last_sender_display_name='' WHERE username=?1 AND last_msg_locald_id=?2 AND last_timestamp=?3",params![peer,local,created,notice])?;
-    tx.commit()?;
-    Ok(Some(source))
+    if !crate::projection::shards::paired_shard_has_newer_row(
+        location, keys, peer, source, local, created, sort, options,
+    )? {
+        let tx = sessions.transaction()?;
+        tx.execute("UPDATE SessionTable SET summary=?4,last_msg_type=10000,last_msg_sub_type=0,last_msg_sender='',last_sender_display_name='' WHERE username=?1 AND last_msg_locald_id=?2 AND last_timestamp=?3",params![peer,local,created,notice])?;
+        tx.commit()?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -180,6 +180,13 @@ pub const QUERY_PLAN_EXCEPTIONS: &[QueryPlanException] = &[
     },
     QueryPlanException {
         database: "control.sqlite",
+        function: "unsaved_sticker_sends",
+        issue: "USE_TEMP_BTREE",
+        sql_contains: "FROM media_jobs WHERE kind='sticker_send'",
+        reason: "seeks media_jobs_queue by unfinished end states and sorts the few accepted stickers not saved yet",
+    },
+    QueryPlanException {
+        database: "control.sqlite",
         function: "pending_reliable_sync",
         issue: "USE_TEMP_BTREE",
         sql_contains: "stream IN ('contact','openim')",

@@ -129,4 +129,11 @@ Using Agent WeChat? [Share what you're building](https://github.com/thisnick/age
 
 ## License
 
-MIT License ([LICENSE](LICENSE)). Third-party notices are in [THIRD_PARTY_NOTICES.txt](packages/cli/THIRD_PARTY_NOTICES.txt) and [OFL.txt](docs/demo/video/fonts/OFL.txt).
+Agent WeChat is released under the [MIT License](LICENSE). You can use, change, share and sell it, including in commercial products, as long as you keep the copyright and license notice. It comes with no warranty, and the authors aren't liable for problems that come from using it.
+
+The license covers this code, not WeChat itself:
+
+- Agent WeChat is an independent project. It isn't made or endorsed by Tencent.
+- WeChat's own terms still apply to your account, and WeChat may restrict accounts that use unofficial clients.
+
+Third-party notices are in [THIRD_PARTY_NOTICES.txt](packages/cli/THIRD_PARTY_NOTICES.txt) and [OFL.txt](docs/demo/video/fonts/OFL.txt).

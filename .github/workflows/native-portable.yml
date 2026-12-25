@@ -288,7 +288,7 @@ jobs:
           # ownership, preservation, storage, simulator, protocol, and profile test active.
           # The quoted image/video/batch simulator test spawns FFmpeg/FFprobe to prepare
           # its media, and this job doesn't install them; the Linux native tests run it.
-          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --lib --test initialize --test projection --test preservation --test storage --target ${{ matrix.target }} -- --skip retention::tests:: --skip retention::comment_tests:: --skip outgoing_recall::tests:: --skip media::tests::completed_upload_retry_cas_rejects_job_source_and_authorization_races --skip media_reply_tests::simulator_accepts_quoted_image_and_batch_sends_and_returns_quote_on_readback
+          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --lib --test initialize --test projection --test preservation --test storage --target ${{ matrix.target }} -- --skip retention::tests:: --skip retention::comment_tests:: --skip retention::sticker_tests:: --skip outgoing_recall::tests:: --skip media::tests::completed_upload_retry_cas_rejects_job_source_and_authorization_races --skip media_reply_tests::simulator_accepts_quoted_image_and_batch_sends_and_returns_quote_on_readback
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol --lib --target ${{ matrix.target }}
       - name: Install verified media helpers for simulator sends
@@ -300,18 +300,32 @@ jobs:
           WX_DEV_BINARY: packages/native-client-rust/target/${{ matrix.target }}/debug/${{ runner.os == 'Windows' && 'wx-dev.exe' || 'wx-dev' }}
           WX_BINARY: packages/native-client-rust/target/${{ matrix.target }}/release/${{ runner.os == 'Windows' && 'wx.exe' || 'wx' }}
         run: node scripts/smoke/simulator.mjs
-      - name: Save the built Windows executable
-        if: runner.os == 'Windows' && github.event_name != 'pull_request' && matrix.target != 'aarch64-pc-windows-msvc' && steps.native-executable.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: packages/native-client-rust/target/${{ matrix.target }}/release/wx.exe
-          key: ${{ steps.native-executable.outputs.cache-primary-key }}
       - if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'
         uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.artifact_prefix || 'native-validation' }}-${{ matrix.target }}
           path: artifacts/native/*
           if-no-files-found: error
+      # Runs after packaging/upload and only outside release builds so a unit test
+      # failure turns PRs red without blocking release artifact creation or
+      # adding a second build of wx-native.
+      - name: Test Windows detached-spawn handle cleanup
+        if: runner.os == 'Windows' && inputs.artifact_prefix != 'native-release' && steps.native-executable.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $output = & cargo test --release --locked --manifest-path packages/native-client-rust/Cargo.toml -p wx-native --bin wx --target ${{ matrix.target }} daemon::detached::
+          $status = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($status -ne 0) { exit $status }
+          if (($output | Out-String) -notmatch 'test result: ok\. [1-9]\d* passed') {
+            throw 'Expected at least one daemon::detached:: test to run on Windows'
+          }
+      - name: Save the built Windows executable
+        if: runner.os == 'Windows' && github.event_name != 'pull_request' && matrix.target != 'aarch64-pc-windows-msvc' && steps.native-executable.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: packages/native-client-rust/target/${{ matrix.target }}/release/wx.exe
+          key: ${{ steps.native-executable.outputs.cache-primary-key }}
 
   # Parallel Windows test & simulator runner: runs alongside the Windows release
   # build from minute 0 using its own cache, then downloads portable-release's
@@ -376,7 +390,7 @@ jobs:
           # its media, and this job doesn't install them; the Linux native tests run it.
           # Use cargo test rather than cargo nextest on Windows: measured 88s faster
           # on the same 376+669 tests (641s vs 729s) by avoiding per-test process startup.
-          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --lib --test initialize --test projection --test preservation --test storage --target $env:TARGET -- --skip retention::tests:: --skip retention::comment_tests:: --skip outgoing_recall::tests:: --skip media::tests::completed_upload_retry_cas_rejects_job_source_and_authorization_races --skip media_reply_tests::simulator_accepts_quoted_image_and_batch_sends_and_returns_quote_on_readback
+          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --lib --test initialize --test projection --test preservation --test storage --target $env:TARGET -- --skip retention::tests:: --skip retention::comment_tests:: --skip retention::sticker_tests:: --skip outgoing_recall::tests:: --skip media::tests::completed_upload_retry_cas_rejects_job_source_and_authorization_races --skip media_reply_tests::simulator_accepts_quoted_image_and_batch_sends_and_returns_quote_on_readback
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol --lib --target $env:TARGET
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

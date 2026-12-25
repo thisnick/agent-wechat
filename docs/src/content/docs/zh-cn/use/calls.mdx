@@ -1,7 +1,7 @@
 ---
 title: 拨打和接听通话
 description: 检查通话可用性，拨打和接听单人或会议通话，并使用通话中的控制功能。
-sourceHash: "8095f78f498e"
+sourceHash: "98be8145bf09"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -143,7 +143,7 @@ wx calls session watch on --session bot
 添加 `--track ID` 可以更改某位参与者的视频。所有会话命令见 [CLI 参考](/reference/cli/calls/)，socket 消息见 [通话 API](/api/calls/)。
 
 <Aside title="使用提示">
-- 在此版本中，原生通话限制为 20 分钟。
+- 在此版本中，通话限制为 24 小时。超过 23 分钟的通话尚未经过实际测试。
 - 暂不支持把单人通话升级为会议，也不支持屏幕共享。
 - 外发摄像头采集和视频转码需要 `PATH` 中有 `ffmpeg`（或设置 `WX_FFMPEG_BIN`）。在 macOS 上，当 `ffmpeg` 列出 `hevc_videotoolbox` 或 `h264_videotoolbox` 时，采集默认使用硬件编码；如果硬件编码无法启动，则回退到软件编码。设置 `WX_CALL_SW_ENCODE=1` 可强制使用软件编码。
 - Linux 本地音频需要 PulseAudio 或 PipeWire-Pulse。`wx calls --help` 命令不会连接守护进程。

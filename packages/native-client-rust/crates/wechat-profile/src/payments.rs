@@ -573,23 +573,31 @@ pub fn apply_payment_notice_update(
         &format!("UPDATE {table} SET message_content=?2,WCDB_CT_message_content=0,server_seq=?3 WHERE local_id=?1 AND local_type=10000 AND server_seq<?3"),
         params![local, content, server_seq],
     )?;
-    let created: Option<Option<i64>> = tx
+    let row: Option<(Option<i64>, Option<i64>)> = tx
         .query_row(
-            &format!("SELECT create_time FROM {table} WHERE local_id=?1 AND local_type=10000 AND server_seq=?2 AND message_content=?3 AND WCDB_CT_message_content=0"),
+            &format!("SELECT create_time,sort_seq FROM {table} WHERE local_id=?1 AND local_type=10000 AND server_seq=?2 AND message_content=?3 AND WCDB_CT_message_content=0"),
             params![local, server_seq, content],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
     tx.commit()?;
-    let Some(created) = created else {
+    let Some((created, sort)) = row else {
         return Ok(false);
     };
-    let tx = sessions.transaction()?;
-    tx.execute(
-        "UPDATE SessionTable SET summary=?4 WHERE username=?1 AND last_msg_locald_id=?2 AND last_timestamp=?3 AND last_msg_type=10000",
-        params![peer, local, created, summary],
-    )?;
-    tx.commit()?;
+    let superseded = match (created, sort) {
+        (Some(created), Some(sort)) => crate::projection::shards::paired_shard_has_newer_row(
+            location, keys, peer, source, local, created, sort, options,
+        )?,
+        _ => false,
+    };
+    if !superseded {
+        let tx = sessions.transaction()?;
+        tx.execute(
+            "UPDATE SessionTable SET summary=?4 WHERE username=?1 AND last_msg_locald_id=?2 AND last_timestamp=?3 AND last_msg_type=10000",
+            params![peer, local, created, summary],
+        )?;
+        tx.commit()?;
+    }
     Ok(true)
 }
 

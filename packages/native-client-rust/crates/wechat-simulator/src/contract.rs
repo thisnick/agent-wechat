@@ -157,6 +157,11 @@ pub enum Request {
         session: Session,
         room: String,
     },
+    GroupPinChange {
+        session: Session,
+        room: String,
+        change: wechat_protocol::GroupPinChange,
+    },
     GroupQrCode {
         session: Session,
         room: String,
@@ -211,6 +216,12 @@ pub enum Request {
         receiver: String,
         status: wechat_protocol::typing::TypingStatus,
     },
+    /// Refresh an Official Account's public attributes (`bizattrsync`, CGI 1075).
+    SyncOfficialAccountAttributes {
+        session: Session,
+        username: String,
+        last_attr_version: Vec<u8>,
+    },
 }
 impl Request {
     /// The request's `op` tag, for counting what the hub asked for.
@@ -243,6 +254,7 @@ impl Request {
             Self::GroupMutation { .. } => "group_mutation",
             Self::ContactMutation { .. } => "contact_mutation",
             Self::GroupDetail { .. } => "group_detail",
+            Self::GroupPinChange { .. } => "group_pin_change",
             Self::GroupQrCode { .. } => "group_qr_code",
             Self::OwnProfile { .. } => "own_profile",
             Self::OwnProfileOplog { .. } => "own_profile_oplog",
@@ -255,6 +267,7 @@ impl Request {
             Self::Favorites { request, .. } => request.op(),
             Self::SyncTypingTickets { .. } => "sync_typing_tickets",
             Self::SendTyping { .. } => "send_typing",
+            Self::SyncOfficialAccountAttributes { .. } => "sync_official_account_attributes",
         }
     }
 }
@@ -321,6 +334,10 @@ pub enum MomentsRpc {
         create_time: u32,
         xml: String,
     },
+    /// Pin this account's own post, or take its pin away (CGI 11969).
+    Pin { id: u64, pinned: bool },
+    /// The posts a person pinned (CGI 7678), in one page.
+    PinnedPosts { username: String },
     /// Delete this account's own post (CGI 218); deleting a post that is
     /// gone is harmless, as on WeChat.
     DeletePost { id: u64 },
@@ -347,6 +364,8 @@ impl MomentsRpc {
             Self::ObjectOp { comment: None, .. } => "moments_unlike",
             Self::ObjectOp { .. } => "moments_delete_comment",
             Self::Publish { .. } => "moments_publish",
+            Self::Pin { .. } => "moments_pin",
+            Self::PinnedPosts { .. } => "moments_pinned",
             Self::DeletePost { .. } => "moments_delete",
             Self::Feed { .. } => "moments_feed",
             Self::Album { .. } => "moments_album",
@@ -381,6 +400,8 @@ pub enum FavoritesRpc {
     },
     /// Delete tags by ID (CGI 6919).
     DeleteTags { ids: Vec<u32> },
+    /// Star an item or take its star away (CGI 14387).
+    Star { id: u32, starred: bool },
     /// Add a favorite item (CGI 401).
     Add {
         request: wechat_protocol::favorites::FavoriteAddRequest,
@@ -416,6 +437,7 @@ impl FavoritesRpc {
             Self::BindTags { .. } => "favorites_bind_tags",
             Self::RenameTags { .. } => "favorites_rename_tags",
             Self::DeleteTags { .. } => "favorites_delete_tags",
+            Self::Star { .. } => "favorites_star",
             Self::Add { .. } => "favorites_add",
             Self::CheckFastUpload { .. } => "favorites_check_fast_upload",
             Self::Upload { .. } => "favorites_upload",
@@ -588,6 +610,11 @@ pub enum Control {
     /// Seed a synthetic WeCom (`@openim`) friend (`sim_wecom@openim`) with
     /// company wording and custom profile fields via OpenIM sync (CGI 810).
     SeedWecom {
+        account: String,
+    },
+    /// Seed two synthetic followed Official Accounts (`gh_sim_harbour` and
+    /// `gh_sim_transit`) along with a multi-article push and a template card.
+    SeedOfficialAccounts {
         account: String,
     },
     /// The account's next `count` valid lookups of one metadata kind, for any

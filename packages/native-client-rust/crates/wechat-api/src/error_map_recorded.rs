@@ -67,6 +67,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::AMBIGUOUS_APP_MESSAGE_TITLE, 500, "operation_failed"),
     (codes::ARTICLE_BLOCKED, 502, "article_blocked"),
+    (codes::ARTICLE_ITEM_NOT_FOUND, 404, "article_item_not_found"),
     (codes::ARTICLE_LINK_REQUIRED, 409, "article_link_required"),
     (codes::ARTICLE_UNAVAILABLE, 502, "article_unavailable"),
     (
@@ -409,6 +410,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         400,
         "gender_cannot_be_cleared",
     ),
+    (codes::GROUP_CHANGE_REJECTED, 502, "group_change_rejected"),
+    (codes::GROUP_CHANGE_UNCERTAIN, 502, "group_change_uncertain"),
     (
         codes::GROUP_CONTACT_UNAVAILABLE,
         409,
@@ -420,6 +423,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         500,
         "operation_failed",
     ),
+    (codes::GROUP_MEMBER_NOT_FOUND, 404, "group_member_not_found"),
     (
         codes::GROUP_NOTE_SEND_PENDING,
         409,
@@ -431,6 +435,21 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         500,
         "operation_failed",
     ),
+    (codes::GROUP_PIN_ID_INVALID, 400, "group_pin_id_invalid"),
+    (
+        codes::GROUP_PIN_LIMIT_REACHED,
+        409,
+        "group_pin_limit_reached",
+    ),
+    (codes::GROUP_PIN_NOT_FOUND, 404, "group_pin_not_found"),
+    (codes::GROUP_PIN_REJECTED, 502, "group_pin_rejected"),
+    (codes::GROUP_PIN_UNCERTAIN, 502, "group_pin_uncertain"),
+    (
+        codes::GROUP_PIN_UNSUPPORTED_MESSAGE,
+        400,
+        "group_pin_unsupported_message",
+    ),
+    (codes::GROUP_PINS_UNAVAILABLE, 502, "group_pins_unavailable"),
     (codes::GROUP_PROJECTION_SUPERSEDED, 500, "operation_failed"),
     (
         codes::GROUP_QR_CODE_UNAVAILABLE,
@@ -556,6 +575,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::INVALID_LANGUAGE, 400, "invalid_language"),
     (codes::INVALID_LIMIT, 400, "invalid_request"),
     (codes::INVALID_LOCATION_METADATA, 400, "invalid_request"),
+    (
+        codes::INVALID_LOCATION_REQUEST,
+        400,
+        "invalid_location_request",
+    ),
     (codes::INVALID_MEDIA_BATCH, 400, "invalid_media_batch"),
     (codes::INVALID_MEDIA_IDEMPOTENCY_KEY, 400, "invalid_request"),
     (codes::INVALID_MEDIA_RANGE, 400, "invalid_request"),
@@ -595,6 +619,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         codes::INVALID_MOMENTS_REQUEST,
         400,
         "invalid_moments_request",
+    ),
+    (
+        codes::INVALID_OFFICIAL_ACCOUNT,
+        400,
+        "invalid_official_account",
     ),
     (
         codes::INVALID_OWN_PROFILE_FIELD,
@@ -643,6 +672,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         400,
         "invalid_recipient_reference",
     ),
+    (codes::INVALID_REMINDER_ID, 400, "invalid_reminder_id"),
+    (codes::INVALID_REMINDER_TIME, 400, "invalid_reminder_time"),
     (codes::INVALID_REQUEST, 400, "invalid_request"),
     (codes::INVALID_RUNTIME_QUERY, 400, "invalid_request"),
     (codes::INVALID_SEND_DESTINATION, 400, "invalid_request"),
@@ -676,6 +707,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::INVALID_TOKEN_EXPIRY, 400, "invalid_token_expiry"),
     (codes::INVALID_TOKEN_NAME, 400, "invalid_token_name"),
     (codes::INVALID_TOKEN_SCOPES, 400, "invalid_token_scopes"),
+    (
+        codes::INVALID_TRANSLATION_LANGUAGE,
+        400,
+        "invalid_translation_language",
+    ),
     (codes::INVALID_UPLOAD_FILENAME, 400, "invalid_request"),
     (codes::INVALID_VIDEO_DURATION, 400, "invalid_request"),
     (codes::INVALID_VIDEO_QUALITY, 400, "invalid_request"),

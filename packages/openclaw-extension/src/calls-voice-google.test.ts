@@ -9,7 +9,12 @@ import { prepareOpenClawCallVoice, type VoiceCallbacks } from "./calls-voice.ts"
 const pcm = { encoding: "pcm16", sampleRateHz: 24000, channels: 1 };
 const callbacks: VoiceCallbacks = { audio() {}, clear() {}, failed() {} };
 type Dispatch = {
-  replyOptions: { onAgentRunStart(): void; onAgentRunTerminalOutcome(outcome: string): void };
+  replyOptions: {
+    runId?: string;
+    onPreparedAgentRunStart?(start: { runId: string; transcriptStart: null }): void;
+    onAgentRunStart?: unknown;
+    onAgentRunTerminalOutcome(outcome: string): void;
+  };
   dispatcherOptions: { deliver(payload: { text: string }, info: { kind: string }): Promise<void> };
 };
 /** Stands in for OpenClaw's normal session runner: the agent answers with `text`. */
@@ -19,7 +24,8 @@ function fakeReply(text: string) {
     finalizeInboundContext: (ctx: unknown) => ctx,
     async dispatchReplyWithBufferedBlockDispatcher(params: Dispatch) {
       dispatches.push(params);
-      params.replyOptions.onAgentRunStart();
+      assert.equal(params.replyOptions.onAgentRunStart, undefined);
+      params.replyOptions.onPreparedAgentRunStart?.({ runId: params.replyOptions.runId ?? "run", transcriptStart: null });
       await params.dispatcherOptions.deliver({ text }, { kind: "final" });
       params.replyOptions.onAgentRunTerminalOutcome("completed");
     },
@@ -96,7 +102,7 @@ test("Google Live calls take their own key, label unlabeled reply audio and cons
         onToolCall = params.onToolCall;
         return host.createRealtimeVoiceBridgeSession(params);
       },
-      resolveConfiguredRealtimeVoiceProvider: (params: typeof selection) => {
+      resolveConfiguredRealtimeVoiceProviderAsync: async (params: typeof selection) => {
         selection = params;
         return {
           provider,
@@ -159,7 +165,7 @@ test("a call runs only on the configured provider, never a fallback to another s
     prepareOpenClawCallVoice(calls.voice, {}, {} as PluginRuntime, {
       voiceSdk: {
         ...host,
-        resolveConfiguredRealtimeVoiceProvider: () => ({ provider: { id: "google", createBridge() {} }, providerConfig: {}, capabilities }),
+        resolveConfiguredRealtimeVoiceProviderAsync: async () => ({ provider: { id: "google", createBridge() {} }, providerConfig: {}, capabilities }),
       },
       audioSdk: audio,
     }),

@@ -297,7 +297,7 @@ pub(crate) fn decode(r: &RawFields, column: &str, flag: &str, max: usize) -> Res
         }),
     }
 }
-fn name_map(c: &Connection) -> Result<BTreeMap<i64, String>> {
+pub(crate) fn name_map(c: &Connection) -> Result<BTreeMap<i64, String>> {
     let present: bool = c.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='Name2Id')",
         [],
@@ -735,7 +735,12 @@ impl ProfileReader {
                         format!("NULL AS {}", quote_identifier(column))
                     }
                 }).collect::<Vec<_>>().join(",");
-                format!("SELECT {index} AS {},{projection} FROM (SELECT * FROM {} ORDER BY create_time DESC,local_id DESC LIMIT 1)", quote_identifier(&discriminator), quote_identifier(&table.name))
+                format!(
+                    "SELECT {index} AS {},{projection} FROM (SELECT * FROM {} ORDER BY create_time DESC,{} DESC,local_id DESC LIMIT 1)",
+                    quote_identifier(&discriminator),
+                    quote_identifier(&table.name),
+                    messages::order_sql(true, table),
+                )
             }).collect::<Vec<_>>().join(" UNION ALL ");
             #[cfg(test)]
             batch_lookup_tests::record_batch_query();
@@ -761,10 +766,9 @@ impl ProfileReader {
                     &names,
                     Some(chat),
                 )?;
-                if result
-                    .get(*chat)
-                    .is_none_or(|old| message_order(&message) > message_order(old))
-                {
+                if result.get(*chat).is_none_or(|old| {
+                    messages::latest_message_order(&message) > messages::latest_message_order(old)
+                }) {
                     result.insert((*chat).clone(), message);
                 }
             }
@@ -1101,7 +1105,7 @@ impl ProfileReader {
     }
 
     /// Build a message from its row, its chat and the shard's sender names.
-    fn message_record(
+    pub(crate) fn message_record(
         &self,
         r: RawFields,
         id: &SourceMessageId,
@@ -1361,14 +1365,6 @@ impl ProfileReader {
                 .ok_or(ProfileError::ImageKeyUnavailable)?,
         )
     }
-}
-fn message_order(m: &Message) -> (i64, &str, &str, i64) {
-    (
-        m.create_time,
-        &m.id.database,
-        &m.id.table,
-        m.id.local_id.parse().unwrap_or(0),
-    )
 }
 fn require_message_columns(table: &crate::TableSchema, database: &str) -> Result<()> {
     let required = [

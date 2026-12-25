@@ -19,7 +19,7 @@ WeChat has many kinds of message. The daemon handles each one in one of three wa
 | Quote reply | Your reply's text, plus the quoted message | Reply text and a labeled quote |
 | Forwarded chat | A readable list of who said what, and each forwarded message as an item with its own ID | Same text |
 | Link card (article, music, video) | Title, description, link, source and thumbnail when available | Card text and thumbnail |
-| Static location | Coordinates, name and address when shared, and a readable description | Location text |
+| Static location | Coordinates, name and address when shared, and a readable description; send via CLI or HTTP API | Location text |
 | Live location notice | The sender's title for the share | A notice only. It doesn't start live tracking |
 | Contact card | Card type (person, Official Account, WeCom, Channels account), display name, and organization or verification when present; send via CLI, HTTP API or desktop app (not Channels cards) | Delivered as a contact card summary; send with `wechat_send_contact_card` |
 | Call record | Voice or video, the outcome and the duration | Read-only text. Doesn't start a turn |
@@ -58,7 +58,11 @@ The apps show recognized WeChat face names, such as `[Lol]`, as emoji. Sending, 
 
 ## Locations
 
-A static location pin keeps the coordinates as they were sent. They are not converted to another coordinate system, and no map service is contacted automatically.
+The position of a static location pin, or of a location in Favorites, is given in WGS-84, the system GPS uses. WeChat stores places in mainland China in another system, GCJ-02, so those are converted when they are read. The stored message isn't changed, and `wechatLatitude` and `wechatLongitude` give its own numbers for use with WeChat, Tencent Maps or Amap. Forwarding, quoting and saving to Favorites use the stored numbers. The place of a Moments post is given in the same way. A place that someone added themselves, or a city alone, comes with the phone's own position, which is WGS-84 already and stays as it is. Some Moments posts are saved with latitude and longitude exchanged. When the saved latitude is beyond 90 degrees and the longitude isn't, the two are put back in order before the conversion, in `wechatLatitude` and `wechatLongitude` too. Other exchanged pairs look like a valid position, so they can't be recognized and are given as saved.
+
+The conversion happens on your computer, and no map service is contacted. It applies inside an outline of mainland China that comes with the program: the Natural Earth land shape and about 20 km of sea next to it, without Hong Kong, Macau and Taiwan. How WeChat itself treats Hong Kong and Macau hasn't been tested.
+
+The outline is only right to 1 or 2 km, so near the border a position can be a few hundred meters off. The same goes for a pin up to about 700 meters outside the border: its numbers also fit a point just inside, and it is read as that one.
 
 ## Voice notes
 
@@ -91,7 +95,7 @@ Shared text, Channels cards and announcements can be quoted and recalled. You ca
 
 ## Recalls
 
-When someone recalls a message, the daemon replaces its stored text with a recall notice and keeps the message's place in the chat. Its media can't be fetched any more, even if a copy was cached. You can recall your own messages, but WeChat decides whether a given message is still recallable.
+When someone recalls a message, the daemon replaces its stored text with a recall notice and keeps the message's place in the chat. Its media can't be fetched any more, even if a copy was cached. You can recall your own messages [for a limited time](/use/send/#recall-a-message).
 
 A pat never counts as unread. When a pat is recalled, its line is removed from the chat instead of becoming a notice, as in WeChat. You can recall your own pat for two minutes.
 

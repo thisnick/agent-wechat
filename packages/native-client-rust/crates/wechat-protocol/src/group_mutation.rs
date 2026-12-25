@@ -2,6 +2,9 @@
 //! must journal request admission and retain raw replies before decoding them.
 use super::*;
 use std::collections::HashSet;
+#[path = "group_administration.rs"]
+mod administration;
+pub use administration::*;
 #[path = "thread_fold.rs"]
 mod thread_fold;
 pub use thread_fold::contact_folding_requests;
@@ -333,7 +336,7 @@ pub fn contact_notification_request(record: &ContactRecord, muted: bool) -> Resu
 /// 0x800, and sends ModContact through oplog2. The secondary mask is a uint64.
 /// A folded group is removed from its message box in a preceding oplog74 step.
 pub fn contact_pinning_requests(record: &ContactRecord, pinned: bool) -> Result<Vec<GroupRpc>> {
-    let words = thread_fold::FlagWords::read(record)?;
+    let words = thread_fold::FlagWords::read(record, false)?;
     let folded = words.folded();
     let mut new_flag = (words.flag & !0x800) | if pinned { 0x800 } else { 0 };
     if pinned && folded {
@@ -747,14 +750,16 @@ pub fn decode_group_member_pinyin(
 }
 pub(crate) fn validate_group_rpc(request: &GroupRpc) -> Result<()> {
     ensure!(
-        matches!(request.cgi, 119 | 120 | 179 | 681 | 993),
+        matches!(request.cgi, 119 | 120 | 179 | 259 | 681 | 889 | 993),
         "invalid_group_rpc"
     );
     let expected = match request.cgi {
         119 => "createchatroom",
         120 => "addchatroommember",
         179 => "delchatroommember",
+        259 => "delchatroomadmin",
         681 => "oplog",
+        889 => "addchatroomadmin",
         _ => "setchatroomannouncement",
     };
     ensure!(

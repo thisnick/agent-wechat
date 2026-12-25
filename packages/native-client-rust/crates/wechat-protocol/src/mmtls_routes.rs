@@ -14,11 +14,13 @@ impl std::fmt::Display for UnsupportedNativeRoute {
 impl std::error::Error for UnsupportedNativeRoute {}
 /// Routes outside `/cgi-bin/micromsg-bin/` or with other characters, allowed
 /// only by exact match: the call app-auth route, the two Mini Program lookups
-/// under `/cgi-bin/mmbiz-bin/`, and the WeChat Pay red packet routes (receive,
-/// open and detail) under `/cgi-bin/mmpay-bin/`.
+/// under `/cgi-bin/mmbiz-bin/`, the WeChat Pay red packet routes (receive,
+/// open and detail) under `/cgi-bin/mmpay-bin/`, and language detection under
+/// `/cgi-bin/spr-bin/`.
 const EXACT_SHORT_ROUTES: &[&str] = &[
     crate::miniprogram::INFO_PATH,
     crate::miniprogram::PACKAGE_LINK_PATH,
+    crate::official_accounts::BIZ_ATTR_SYNC_PATH,
     "/cgi-bin/micromsg-bin/mm_ilink_cloud_app_auth",
     "/cgi-bin/mmpay-bin/receivewxhb",
     "/cgi-bin/mmpay-bin/openwxhb",
@@ -26,6 +28,7 @@ const EXACT_SHORT_ROUTES: &[&str] = &[
     crate::biz_ext::BIZ_PROFILE_V2_PATH,
     crate::biz_ext::SUBSCRIBE_MSG_PATH,
     crate::biz_ext::TIMELINE_RECOMMEND_FEEDS_V2_PATH,
+    "/cgi-bin/spr-bin/textlangdetect",
 ];
 pub(crate) fn validate_short_route(path: &str) -> Result<()> {
     let ordinary = path.starts_with("/cgi-bin/micromsg-bin/")
@@ -111,6 +114,33 @@ mod tests {
             "/cgi-bin/mmpay-bin/receivewxhb/../openwxhb",
         ] {
             assert!(validate_short_route(bad)
+                .unwrap_err()
+                .is::<UnsupportedNativeRoute>());
+        }
+    }
+    #[test]
+    fn official_account_attr_sync_route_is_allowed_only_exactly() {
+        let path = "/cgi-bin/mmbiz-bin/bizattr/bizattrsync";
+        assert!(validate_short_route(path).is_ok());
+        for suffix in ["2", "/", "/extra", "?x=1", "#x", "\0"] {
+            assert!(validate_short_route(&format!("{path}{suffix}")).is_err());
+        }
+        assert!(validate_short_route("/cgi-bin/mmbiz-bin/bizattr/other").is_err());
+    }
+    #[test]
+    fn language_detection_is_the_only_route_of_its_folder() {
+        let path = "/cgi-bin/spr-bin/textlangdetect";
+        assert!(validate_short_route(path).is_ok());
+        let mut bad: Vec<String> = ["2", "/", "/extra", "?x=1", "#x", "\0"]
+            .iter()
+            .map(|suffix| format!("{path}{suffix}"))
+            .collect();
+        bad.extend(
+            ["", "other", "webtranslationh5", "../x"]
+                .map(|name| format!("/cgi-bin/spr-bin/{name}")),
+        );
+        for path in bad {
+            assert!(validate_short_route(&path)
                 .unwrap_err()
                 .is::<UnsupportedNativeRoute>());
         }

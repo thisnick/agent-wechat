@@ -38,24 +38,29 @@ impl Store {
             Ok(pending || unpublished(contact) || unpublished(openim))
         })
     }
-    /// Retire the contact publication with the exact received-generation receipt.
+    /// Retire the contact publication with the exact received-generation
+    /// receipt. With `journal`, that journal must be the one waiting, and
+    /// `received` is the generation it saved, which can be older than the
+    /// current one. Without, `received` must be the current generation.
     pub fn finish_contact_cursor_projection(
         &self,
         account: &str,
-        expected_received: &[u8],
+        received: &[u8],
         projected: &[u8],
+        journal: Option<&[u8]>,
     ) -> Result<()> {
-        self.finish_stream_cursor_projection(account, "contact", expected_received, projected)
+        self.finish_stream_cursor_projection(account, "contact", received, projected, journal)
     }
     /// Retire the WeCom reliable-sync (`sync_12`) publication, as
     /// [`Self::finish_contact_cursor_projection`] does for the contact drain.
     pub fn finish_openim_cursor_projection(
         &self,
         account: &str,
-        expected_received: &[u8],
+        received: &[u8],
         projected: &[u8],
+        journal: Option<&[u8]>,
     ) -> Result<()> {
-        self.finish_stream_cursor_projection(account, "openim", expected_received, projected)
+        self.finish_stream_cursor_projection(account, "openim", received, projected, journal)
     }
     /// `stream` is both the `apply_intents` stream and the prefix of its
     /// runtime keys (`{stream}-received-cursor` and the rest).
@@ -65,6 +70,7 @@ impl Store {
         stream: &str,
         expected_received: &[u8],
         projected: &[u8],
+        journal: Option<&[u8]>,
     ) -> Result<()> {
         anyhow::ensure!(
             !expected_received.is_empty() && !projected.is_empty(),
@@ -72,12 +78,16 @@ impl Store {
         );
         self.control(account, |db| {
             let tx = db.transaction()?;
-            let received: Option<Vec<u8>> = tx
-                .query_row(
-                    "SELECT value FROM runtime WHERE key=?1",
-                    [format!("{stream}-received-cursor")],
-                    |row| row.get(0),
-                )
+            // What must not have changed: the journal, or without one the
+            // received generation.
+            let (key, expected) = match journal {
+                Some(journal) => (format!("{stream}-cursor-publication"), journal),
+                None => (format!("{stream}-received-cursor"), expected_received),
+            };
+            let current: Option<Vec<u8>> = tx
+                .query_row("SELECT value FROM runtime WHERE key=?1", [key], |row| {
+                    row.get(0)
+                })
                 .optional()?;
             let pending: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM apply_intents WHERE stream=?1 AND state!='projected')",
@@ -85,7 +95,7 @@ impl Store {
                 |row| row.get(0),
             )?;
             anyhow::ensure!(
-                !pending && received.as_deref() == Some(expected_received),
+                !pending && current.as_deref() == Some(expected),
                 "{stream} cursor generation changed or commands remain pending"
             );
             let generation = format!("{:x}", Sha256::digest(expected_received));
@@ -245,7 +255,7 @@ mod tests {
             .unwrap();
         assert!(store.pending_cursor_projection("one").unwrap());
         assert!(store
-            .finish_contact_cursor_projection("one", b"received", b"projected")
+            .finish_contact_cursor_projection("one", b"received", b"projected", None)
             .is_err());
         store.finish_sync("one", "contact:first").unwrap();
         assert!(store.pending_cursor_projection("one").unwrap());
@@ -253,10 +263,10 @@ mod tests {
             .put_runtime("one", "contact-cursor-publication", b"journal")
             .unwrap();
         assert!(store
-            .finish_contact_cursor_projection("one", b"wrong generation", b"projected")
+            .finish_contact_cursor_projection("one", b"wrong generation", b"projected", None)
             .is_err());
         store
-            .finish_contact_cursor_projection("one", b"received", b"projected")
+            .finish_contact_cursor_projection("one", b"received", b"projected", None)
             .unwrap();
         assert!(!store.pending_cursor_projection("one").unwrap());
         // A legacy or interrupted received generation cannot borrow an old receipt.
@@ -265,6 +275,19 @@ mod tests {
             .unwrap();
         drop(store);
         let store = Store::open_existing(&dir.path().join("data")).unwrap();
+        assert!(store.pending_cursor_projection("one").unwrap());
+        // A save of the older generation retires its own journal only, and
+        // leaves the newer generation to be saved.
+        store
+            .put_runtime("one", "contact-cursor-publication", b"journal")
+            .unwrap();
+        let finish = |journal: &[u8]| {
+            store.finish_contact_cursor_projection("one", b"received", b"older", Some(journal))
+        };
+        assert!(finish(b"another journal").is_err());
+        finish(b"journal").unwrap();
+        let left = store.runtime("one", "contact-cursor-publication").unwrap();
+        assert!(left.is_none());
         assert!(store.pending_cursor_projection("one").unwrap());
     }
     #[test]

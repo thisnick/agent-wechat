@@ -145,6 +145,7 @@ impl Core {
             ..
         } = step;
         let options = self.write_options(account, receipt)?;
+        self.ensure_biz_message_database_for_peer(account, receipt, &message.peer)?;
         let (location, keys) = self.profile_location_keys(account)?;
         let phase = format!("{receipt}:message-started");
         let existing = wechat_profile::find_projected_message(

@@ -38,9 +38,11 @@ import { favoritesScenes } from "./favorites-scenes.mjs";
 import { markedUnreadScenes } from "./marked-unread-scenes.mjs";
 import { mediaGroupScenes } from "./media-group-scenes.mjs";
 import { mediaReplyScenes } from "./media-reply-scenes.mjs";
+import { locationScenes } from "./location-scenes.mjs";
 import { partialQuoteScenes } from "./partial-quote-scenes.mjs";
 import { meScenes } from "./me-scenes.mjs";
 import { momentsScenes } from "./moments-scenes.mjs";
+import { officialAccountsScenes } from "./official-accounts-scenes.mjs";
 import { FIXED_TIME, assertLightboxCentered, expectDirectHeaderLayout, row, standardWorld, viewports } from "./shared.mjs";
 import { patScenes } from "./pat-scenes.mjs";
 import { sendRetryScenes } from "./send-retry-scenes.mjs";
@@ -1435,12 +1437,14 @@ export const scenes = [
   ...appMessageScenes,
   ...articleScenes,
   ...momentsScenes,
+  ...officialAccountsScenes,
   ...patScenes,
   ...contactDetailsScenes,
   ...favoritesScenes,
   ...redPacketScenes,
   ...mediaGroupScenes,
   ...mediaReplyScenes,
+  ...locationScenes,
   ...partialQuoteScenes,
   ...meScenes,
   ...accessKeysScenes,

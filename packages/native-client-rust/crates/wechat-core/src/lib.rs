@@ -34,12 +34,18 @@ mod format;
 mod forward_handle;
 pub use forward_handle::ForwardAccount;
 mod forwarded;
+mod group_administration_types;
+pub use group_administration_types::{GroupAdministrators, GroupJoinApproval};
 mod group_administrators;
 mod group_handle;
 mod group_note_send;
 pub use group_note_send::GroupNoteSendRequest;
 mod group_notes;
+mod group_pin_notices;
+mod group_pin_summary;
+mod group_pin_types;
 pub use group_handle::{group_change_is_repeatable, GroupAccount};
+pub use group_pin_types::{GroupPin, GroupPinLimit, GroupPinList, GroupPinRequest};
 mod loop_counts;
 mod qr_image;
 pub use loop_counts::{
@@ -51,8 +57,9 @@ mod links;
 pub use links::{LinkCard, ShareSendRequest};
 mod music_cards;
 pub use music_cards::{LinkMusic, MusicSendRequest, SUBTYPE_MUSIC_VIDEO};
+mod coordinates;
 mod locations;
-pub use locations::{LocationCard, LocationCoordinateSystem};
+pub use locations::{LocationCard, LocationCoordinateSystem, LocationSendRequest};
 mod media;
 pub use media::{preview_account_trim_offline, trim_account_store_offline};
 mod media_handle;
@@ -62,7 +69,8 @@ mod message_summary;
 mod message_summary_text;
 pub use message_summary::{
     CallMedia, CallOutcome, ChannelsLiveStatus, ContactCardKind, GroupNoteEntry, MessageSummary,
-    RedPacketScene, RedPacketStatus, SplitBillInvolvement, TransferStatus,
+    OfficialAccountArticleItem, RedPacketScene, RedPacketStatus, SplitBillInvolvement,
+    TemplateNotificationField, TransferStatus,
 };
 mod mention_send;
 mod mini_programs;
@@ -94,7 +102,20 @@ pub use moments_post_types::*;
 pub use moments_types::*;
 pub mod moments_upstream;
 mod moments_view;
+mod official_account_manage;
+mod official_account_messages;
+mod official_account_types;
+mod official_accounts;
 pub use mention_send::{TextMentionPosition, TextMentions};
+pub use official_account_manage::{
+    FollowOfficialAccountRequest, OfficialAccountSearchRequest, OfficialAccountSearchResult,
+    OfficialAccountStarRequest,
+};
+pub use official_accounts::{
+    OfficialAccount, OfficialAccountFeed, OfficialAccountFeedItem, OfficialAccountFeedQuery,
+    OfficialAccountKind, OfficialAccountList, OfficialAccountMenuItem, OfficialAccountMenuItemKind,
+    OfficialAccountSubMenuItem, OfficialAccountsQuery,
+};
 /// Official `htmlid` value marking a Favorites note's HTML/Markdown body entry.
 pub use wechat_protocol::favorites::NOTE_BODY_HTML_ID as FAVORITE_NOTE_BODY_HTML_ID;
 /// Official per-file size limit for Favorites notes (200 MiB).
@@ -124,7 +145,9 @@ pub use wechat_media::PreparedMomentsCover;
 pub use wechat_media::MAX_PROFILE_IMAGE_INPUT_BYTES;
 pub use wechat_protocol::validate_contact_description;
 mod pats;
+mod recall_window;
 pub use pats::PatSendRequest;
+pub use recall_window::{RecallExpired, RecallLimit};
 mod payments;
 mod peer_classification;
 #[cfg(test)]
@@ -172,6 +195,8 @@ pub(crate) async fn blocking<T: Send + 'static>(
         .await
         .context("account worker stopped")?
 }
+#[cfg(test)]
+mod test_network_guard;
 mod upload_notices;
 pub use media_types::*;
 mod runtime;

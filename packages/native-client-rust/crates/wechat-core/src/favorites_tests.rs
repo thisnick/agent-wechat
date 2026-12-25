@@ -890,9 +890,17 @@ fn the_view_reads_the_fields_of_each_type() {
     .location
     .unwrap();
     assert_eq!(
-        (place.poi_name.as_deref(), place.latitude, place.longitude),
+        (
+            place.poi_name.as_deref(),
+            place.wechat_latitude,
+            place.wechat_longitude
+        ),
         (Some("Cafe"), Some(31.5), Some(121.25))
     );
+    // The position is given in WGS-84, a few hundred metres from the saved numbers here.
+    let moved = 121.25 - place.longitude.unwrap();
+    assert!((0.003..0.006).contains(&moved), "{moved}");
+    assert_ne!(place.latitude, Some(31.5));
     let file = view::favorite(
         &stored(
             8,
@@ -933,6 +941,20 @@ fn the_view_reads_the_fields_of_each_type() {
     );
     assert_eq!(messages[1].data_type, FavoriteDataType::Image);
     assert!(record.data_items.is_empty());
+    // The star is in the copy WeChat sends, in the shape a lab run read.
+    let starred = |field: &str| {
+        let xml = format!("<favitem type=\"1\"><desc>startype 1</desc>{field}</favitem>");
+        view::favorite(&stored(1, &xml), &tags).summary.starred
+    };
+    assert_eq!(
+        starred("<startype>1</startype><starbizkey></starbizkey>"),
+        Some(true)
+    );
+    assert_eq!(
+        starred("<startype>0</startype><starbizkey></starbizkey>"),
+        Some(false)
+    );
+    assert_eq!(starred(""), None);
     // Unknown types keep their number; unreadable XML gives no fields.
     let other = view::favorite(&stored(77, "<favitem><desc>"), &tags);
     assert_eq!(

@@ -167,6 +167,8 @@ const KNOWN_SUMMARY_KINDS = new Set<string>([
   "file_upload",
   "group_announcement",
   "group_note",
+  "official_account_articles",
+  "template_notification",
 ]);
 
 export function isKnownSummaryKind(summary: MessageSummary | null | undefined): summary is MessageSummary {
@@ -207,6 +209,18 @@ export function formatSummaryPreview(summary: MessageSummary, direction?: string
       return bracket(t("messageSummary.groupAnnouncement"), summary.text);
     case "group_note":
       return bracket(t("messageSummary.groupNote"), summary.title);
+    case "official_account_articles": {
+      const firstTitle = summary.items[0]?.title?.trim();
+      const label = summary.accountName?.trim() || t("messageSummary.officialAccountArticles");
+      const total = Math.max(summary.items.length, summary.totalCount ?? summary.items.length);
+      if (total > 1) {
+        const detail = firstTitle ? `${firstTitle} (+${total - 1})` : t("messageSummary.articleCount", { count: total });
+        return bracket(label, detail);
+      }
+      return bracket(label, firstTitle);
+    }
+    case "template_notification":
+      return bracket(summary.accountName?.trim() || t("messageSummary.templateNotification"), summary.title || summary.subtitle);
     default:
       return t("threadPreview.unsupportedMessage");
   }
