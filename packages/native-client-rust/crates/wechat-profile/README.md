@@ -135,8 +135,8 @@ message-resource groups and validating decoded bytes. Standard and Thumbnail
 require the exact resource join; Original and Best accept either that exact
 resource join (type 65537, including server-transcoded JPEG copies) or an XML
 MD5 match across `image_hardlink_info_v4` when the message's own copy is
-missing, returning the first verified copy; a filename suffix alone is
-insufficient.
+missing or can't be verified, returning the first verified copy; a filename
+suffix alone is insufficient.
 `cached_voice` retains encoded voice bytes. `cached_hardlink_file` checks the
 requested file/video MD5 and rejects ambiguous bindings. Network downloads and
 sticker CDN jobs belong to the daemon, not this crate.
