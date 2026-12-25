@@ -40,25 +40,30 @@ impl ZstdScratch {
         })
     }
 
-    pub(super) fn decompress(&mut self, input: &[u8], max_bytes: usize) -> Option<&[u8]> {
+    pub(super) fn decompress(&mut self, input: &[u8], max_bytes: usize) -> (Option<&[u8]>, usize) {
         if input.len() > max_bytes || !input.starts_with(&ZSTD_MAGIC) {
-            return None;
+            return (None, input.len());
         }
         if self.out.capacity() > ZSTD_RETAIN_CAP {
             self.out = Vec::with_capacity(4096);
         } else {
             self.out.clear();
         }
-        self.decoder.reinit().ok()?;
+        if self.decoder.reinit().is_err() {
+            return (None, input.len());
+        }
         let mut in_pos = 0usize;
         let mut last_status = 1usize;
         while in_pos < input.len() || last_status != 0 {
             let mut in_buf = zstd::stream::raw::InBuffer::around(&input[in_pos..]);
             let mut out_buf = zstd::stream::raw::OutBuffer::around(self.chunk.as_mut_slice());
-            let status = self.decoder.run(&mut in_buf, &mut out_buf).ok()?;
+            let Ok(status) = self.decoder.run(&mut in_buf, &mut out_buf) else {
+                return (None, self.out.len().max(input.len()));
+            };
             let produced = out_buf.as_slice();
-            if self.out.len().saturating_add(produced.len()) > max_bytes {
-                return None;
+            let next_len = self.out.len().saturating_add(produced.len());
+            if next_len > max_bytes {
+                return (None, next_len.max(input.len()));
             }
             self.out.extend_from_slice(produced);
             let consumed = in_buf.pos();
@@ -68,10 +73,11 @@ impl ZstdScratch {
                 if status == 0 && in_pos == input.len() {
                     break;
                 }
-                return None;
+                return (None, self.out.len().max(input.len()));
             }
         }
-        Some(&self.out)
+        let charged = self.out.len();
+        (Some(&self.out), charged)
     }
 }
 
@@ -170,6 +176,8 @@ pub(super) fn discover_shards_and_cursors<'a>(
             .collect();
         if !tables.is_empty() {
             any_shard_table = true;
+        } else if in_chat {
+            continue;
         }
         let conn = reader.snapshot.open(&db.relative_path)?;
         let names = name_map(&conn)?;

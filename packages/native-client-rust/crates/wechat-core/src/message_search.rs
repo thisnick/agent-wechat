@@ -20,6 +20,7 @@ use anyhow::{bail, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use wechat_error::codes;
 use wechat_profile::{MessageScanPosition, MessageScanQuery, MessageScanRow, PAT_LOCAL_TYPE};
 
@@ -50,6 +51,49 @@ const MSG_TYPE_CALL: i64 = 50;
 const MSG_TYPE_WECOM_CARD: i64 = 66;
 const MSG_TYPE_OPENIM_CARD: i64 = 67;
 const MSG_TYPE_SYSTEM: i64 = 10_000;
+/// `status` integer matching `recalls::PENDING_OWN_STATUS` for provisional own
+/// rows whose recall marker may be keyed by source identity.
+const PENDING_OWN_STATUS_CODE: i64 = 7;
+
+#[derive(Default)]
+struct RecallCandidateIndex {
+    by_peer_server: HashSet<(String, String)>,
+    by_source: HashSet<(String, i64)>,
+}
+
+impl RecallCandidateIndex {
+    fn load(core: &Core, account: &str) -> Result<Self> {
+        let mut index = Self::default();
+        for marker in core.store.recall_markers(account)? {
+            index
+                .by_peer_server
+                .insert((marker.thread_id, marker.server_id));
+            if let (Some(id), Some(created)) = (marker.message_id, marker.source_created_at) {
+                index.by_source.insert((id, created));
+            }
+        }
+        Ok(index)
+    }
+
+    fn matches_row(&self, row: &MessageScanRow<'_>, raw_id: &str) -> bool {
+        if self.by_peer_server.is_empty() && self.by_source.is_empty() {
+            return false;
+        }
+        if let (Some(peer), Some(server)) = (row.peer(), row.server_message_id()) {
+            if self.by_peer_server.contains(&(peer.to_owned(), server)) {
+                return true;
+            }
+        }
+        let pending_own =
+            row.outgoing() == Some(true) && row.status() == Some(PENDING_OWN_STATUS_CODE);
+        if row.peer().is_none() || pending_own {
+            return self
+                .by_source
+                .contains(&(raw_id.to_owned(), row.create_time()));
+        }
+        false
+    }
+}
 
 /// Exhaustive lowercase vocabulary of synthetic ASCII labels that
 /// `normalized_message`, `MessageSummary::fallback_body`, `LinkCard`, and
@@ -101,12 +145,19 @@ fn term_cannot_be_synthetic(term: &str) -> bool {
 /// Returns `true` only when it is mathematically impossible for
 /// `normalized_message().body` to contain every term in `unmatched`.
 fn can_skip_rich_xml(raw: &str, unmatched: &[&str]) -> bool {
-    if raw.contains("&#") {
+    if raw.contains("&#")
+        || raw.contains("amp;#")
+        || raw.contains("]]><![CDATA[")
+        || raw.contains("<!--")
+    {
         return false;
     }
     let has_amp = raw.contains('&');
     let mut folded: Option<String> = None;
     for &term in unmatched {
+        if term.ends_with(':') || term.contains('…') {
+            continue;
+        }
         if has_amp
             && term
                 .chars()
@@ -133,10 +184,13 @@ fn prefilter_message_row(
     row: &mut MessageScanRow<'_>,
     terms: &[String],
     recalled_body_folded: &str,
+    recall_index: Option<&RecallCandidateIndex>,
 ) -> wechat_profile::Result<bool> {
-    let id = crate::message_id(&row.id())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_default();
+    if terms.is_empty() {
+        return Ok(true);
+    }
+    let raw_id = crate::message_id(&row.id()).unwrap_or_default();
+    let id = raw_id.to_ascii_lowercase();
     let unmatched: Vec<&str> = terms
         .iter()
         .map(String::as_str)
@@ -148,6 +202,8 @@ fn prefilter_message_row(
     let all_in_recalled = unmatched
         .iter()
         .all(|term| recalled_body_folded.contains(*term));
+    let can_match_recalled =
+        all_in_recalled && recall_index.is_some_and(|idx| idx.matches_row(row, &raw_id));
     match row.message_type() {
         MSG_TYPE_TEXT => {
             let content = row.decode_content()?;
@@ -157,12 +213,12 @@ fn prefilter_message_row(
                     return Ok(true);
                 }
             }
-            Ok(all_in_recalled)
+            Ok(can_match_recalled)
         }
         MSG_TYPE_APP | MSG_TYPE_CONTACT_CARD | MSG_TYPE_WECOM_CARD | MSG_TYPE_OPENIM_CARD => {
             let is_pat = row.local_type() as u64 == PAT_LOCAL_TYPE;
             let content = row.decode_content()?;
-            if is_pat || all_in_recalled {
+            if is_pat || can_match_recalled {
                 return Ok(true);
             }
             let Some(text) = content else {
@@ -174,7 +230,7 @@ fn prefilter_message_row(
             let _ = row.decode_content()?;
             Ok(true)
         }
-        _ => Ok(all_in_recalled),
+        _ => Ok(can_match_recalled),
     }
 }
 
@@ -288,6 +344,14 @@ impl Core {
             })?;
 
         let recalled_body_folded = fold_search_text(RECALLED_BODY);
+        let recall_index = if terms
+            .iter()
+            .any(|term| recalled_body_folded.contains(term.as_str()))
+        {
+            Some(RecallCandidateIndex::load(self, account)?)
+        } else {
+            None
+        };
         let mut items: Vec<Value> = Vec::with_capacity(limit);
         let mut cursor_position: Option<MessageScanPosition> = None;
         let mut has_more = false;
@@ -302,7 +366,7 @@ impl Core {
                 .saturating_add(CANDIDATE_BATCH_CUSHION)
                 .min(MAX_CANDIDATE_BATCH);
             let batch = scanner.next_batch(max_candidates, |row| {
-                prefilter_message_row(row, &terms, &recalled_body_folded)
+                prefilter_message_row(row, &terms, &recalled_body_folded, recall_index.as_ref())
             })?;
             counters.scanned_rows = batch.scanned_rows;
             counters.scanned_bytes = batch.scanned_bytes;
@@ -322,10 +386,14 @@ impl Core {
                     if catalog_item_matches(&value, &[], &terms) {
                         items.push(value);
                         if items.len() == limit {
-                            let more_in_batch = idx + 1 < candidate_count
-                                || batch_last_pos.as_ref().is_some_and(|last| last != &pos);
-                            has_more = more_in_batch || batch_has_more;
-                            cursor_position = has_more.then_some(pos);
+                            if idx + 1 < candidate_count {
+                                has_more = true;
+                                cursor_position = Some(pos);
+                            } else {
+                                has_more = batch_has_more;
+                                cursor_position =
+                                    batch_has_more.then_some(batch_last_pos.clone()).flatten();
+                            }
                             break;
                         }
                     }

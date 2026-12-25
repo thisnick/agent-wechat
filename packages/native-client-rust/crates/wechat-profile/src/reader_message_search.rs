@@ -64,6 +64,7 @@ pub struct MessageScanQuery {
 
 /// One batch of hydrated candidate messages and cumulative scan progress from
 /// [`MessageScanner::next_batch`].
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct MessageScanBatch {
     /// Hydrated candidate messages accepted by the pre-filter, in strict
@@ -183,20 +184,12 @@ impl<'a> MessageScanRow<'a> {
                 return Ok(None);
             }
             if raw.starts_with(&ZSTD_MAGIC) {
-                let raw_len = raw.len();
-                match self.zstd.decompress(raw, self.max_blob_bytes) {
-                    Some(decoded) => {
-                        *self.scanned_bytes = self.scanned_bytes.saturating_add(decoded.len());
-                        if std::str::from_utf8(decoded).is_ok() {
-                            self.decoded_state = DecodedContentState::InScratch;
-                        } else {
-                            self.decoded_state = DecodedContentState::None;
-                        }
-                    }
-                    None => {
-                        *self.scanned_bytes = self.scanned_bytes.saturating_add(raw_len);
-                        self.decoded_state = DecodedContentState::None;
-                    }
+                let (decoded, charged) = self.zstd.decompress(raw, self.max_blob_bytes);
+                *self.scanned_bytes = self.scanned_bytes.saturating_add(charged);
+                if decoded.is_some_and(|bytes| std::str::from_utf8(bytes).is_ok()) {
+                    self.decoded_state = DecodedContentState::InScratch;
+                } else {
+                    self.decoded_state = DecodedContentState::None;
                 }
             } else {
                 *self.scanned_bytes = self.scanned_bytes.saturating_add(raw.len());

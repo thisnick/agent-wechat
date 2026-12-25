@@ -52,14 +52,14 @@ fn zstd_scratch_reuses_decoder_across_external_streaming_and_corrupt_frames() {
     let external = hex::decode(EXTERNAL_ZSTD_FRAME_HEX).unwrap();
     let expected = "synthetic message ".repeat(20);
     assert_eq!(
-        scratch.decompress(&external, 4096).unwrap(),
+        scratch.decompress(&external, 4096).0.unwrap(),
         expected.as_bytes()
     );
 
     // Streaming frame without content size in header.
     let no_size = crate::compression::tests::frame_without_size(b"no content size payload");
     assert_eq!(
-        scratch.decompress(&no_size, 4096).unwrap(),
+        scratch.decompress(&no_size, 4096).0.unwrap(),
         b"no content size payload"
     );
 
@@ -67,23 +67,26 @@ fn zstd_scratch_reuses_decoder_across_external_streaming_and_corrupt_frames() {
     let big = "hello world! ".repeat(2500);
     let big_zstd = zstd::bulk::compress(big.as_bytes(), 3).unwrap();
     assert_eq!(
-        scratch.decompress(&big_zstd, 64 * 1024).unwrap(),
+        scratch.decompress(&big_zstd, 64 * 1024).0.unwrap(),
         big.as_bytes()
     );
-    // Rejects when uncompressed payload exceeds max_bytes.
-    assert!(scratch.decompress(&big_zstd, 1024).is_none());
+    // Rejects when uncompressed payload exceeds max_bytes, charging expanded bytes.
+    let (rejected, charged) = scratch.decompress(&big_zstd, 1024);
+    assert!(rejected.is_none());
+    assert!(charged > 1024);
 
     // Rejects truncated frame and trailing garbage.
     assert!(scratch
         .decompress(&external[..external.len() - 4], 4096)
+        .0
         .is_none());
     let mut trailing = external.clone();
     trailing.extend_from_slice(b"junk");
-    assert!(scratch.decompress(&trailing, 4096).is_none());
+    assert!(scratch.decompress(&trailing, 4096).0.is_none());
 
     // Still works cleanly after errors (reinit recovers state).
     assert_eq!(
-        scratch.decompress(&external, 4096).unwrap(),
+        scratch.decompress(&external, 4096).0.unwrap(),
         expected.as_bytes()
     );
 }
@@ -351,4 +354,71 @@ fn mid_batch_candidate_cap_preserves_unvisited_rows_in_staged_queue() {
     let expected: Vec<i64> = (1..=25).rev().collect();
     assert_eq!(seen, expected);
     assert_eq!(scanner.scanned_rows(), 25);
+}
+
+#[test]
+fn zstd_expansion_over_blob_limit_charges_decompressed_bytes_and_exhausts_budget() {
+    let temp = tempfile::tempdir().unwrap();
+    let msg_dir = temp.path().join("account/db_storage/message");
+    std::fs::create_dir_all(&msg_dir).unwrap();
+    let db = Connection::open(msg_dir.join("message_0.db")).unwrap();
+    db.execute_batch("CREATE TABLE Name2Id(user_name TEXT PRIMARY KEY, is_session INTEGER)")
+        .unwrap();
+    db.execute(
+        "INSERT INTO Name2Id(user_name,is_session) VALUES('peer', 1)",
+        [],
+    )
+    .unwrap();
+    let table = create_msg_table(&db, "peer", false);
+    let cols = "local_id,server_id,local_type,create_time,real_sender_id,\
+                message_content,source,WCDB_CT_message_content,WCDB_CT_source";
+    // Tiny compressed payload (~100 bytes) that expands to 256 KiB (> max_blob_bytes=64 KiB).
+    let bomb = zstd::bulk::compress(&vec![b'A'; 256 * 1024], 3).unwrap();
+    assert!(bomb.len() < 1024);
+    for local in 1..=3i64 {
+        db.execute(
+            &format!("INSERT INTO {table}({cols}) VALUES(?1,?1,1,?1,1,?2,'',4,0)"),
+            params![local, bomb],
+        )
+        .unwrap();
+    }
+    drop(db);
+
+    let reader = ProfileReader::open(
+        ProfileLocation::new(temp.path().join("account")).unwrap(),
+        KeyFile::empty("account"),
+        ReadOptions {
+            allow_plaintext: true,
+            stopped_or_consistent_snapshot: true,
+            max_blob_bytes: 64 * 1024,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut scanner = reader
+        .message_scanner(
+            &MessageScanQuery {
+                chat: Some("peer".into()),
+                own_username: None,
+                after: None,
+                max_rows: 100,
+                max_bytes: 64 * 1024,
+            },
+            |_| true,
+        )
+        .unwrap();
+    let batch = scanner
+        .next_batch(10, |row| {
+            assert!(row.decode_content()?.is_none());
+            Ok(false)
+        })
+        .unwrap();
+    assert_eq!(batch.scanned_rows, 1);
+    assert!(
+        batch.scanned_bytes > 64 * 1024,
+        "expected expanded bytes charged, got {}",
+        batch.scanned_bytes
+    );
+    assert!(batch.budget_exhausted);
+    assert!(batch.has_more);
 }

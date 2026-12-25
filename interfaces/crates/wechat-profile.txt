@@ -2364,7 +2364,7 @@ struct wechat_profile::Message | struct { public fields } | MISSING DOC
 struct wechat_profile::MessageProjection | struct { public fields } | Exact stored columns supplied by a protocol/build adapter, excluding fields allocated/transformed by this destination (local_id, sender id, packed endpoints).
 struct wechat_profile::MessageQuery | struct { public fields } | MISSING DOC
 struct wechat_profile::MessageReference | struct { public fields } | Membership for a history view, without reading or decoding message bodies.
-struct wechat_profile::MessageScanBatch | struct { public fields } | One batch of hydrated candidate messages and cumulative scan progress from [`MessageScanner::next_batch`].
+struct wechat_profile::MessageScanBatch | #[non_exhaustive] struct { public fields } | One batch of hydrated candidate messages and cumulative scan progress from [`MessageScanner::next_batch`].
 struct wechat_profile::MessageScanPosition | struct { public fields } | Keyset position for streaming message scans across shards and tables.
 struct wechat_profile::MessageScanQuery | struct { public fields } | Deterministic scan-budget and scope parameters for [`ProfileReader::message_scanner`].
 struct wechat_profile::MessageScanRow | struct<'a> { private fields } | Lightweight metadata and lazy payload decoder for one message row visited by [`MessageScanner::next_batch`].

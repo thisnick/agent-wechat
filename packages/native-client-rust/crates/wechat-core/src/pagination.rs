@@ -188,7 +188,10 @@ impl Core {
         if !(1..=200).contains(&limit) {
             bail!(codes::INVALID_REQUEST);
         }
-        if kind == "messages" && !catalog_search_terms(q.search.as_deref()).is_empty() {
+        if kind == "messages"
+            && (!catalog_search_terms(q.search.as_deref()).is_empty()
+                || (subject.is_none() && q.thread_kind.is_some()))
+        {
             return self.search_messages_page(account, subject, q, &query, limit);
         }
         let continuation = match q.cursor.as_deref() {
@@ -377,10 +380,12 @@ impl Core {
                 };
                 let extra = search_keys.get(id).map_or(&[][..], Vec::as_slice);
                 let matches_search = catalog_item_matches(item, extra, &terms);
-                let matches_kind = q
-                    .thread_kind
-                    .as_ref()
-                    .is_none_or(|k| item["kind"].as_str() == Some(k.as_str()));
+                let matches_kind = q.thread_kind.as_ref().is_none_or(|k| {
+                    item["kind"]
+                        .as_str()
+                        .or_else(|| item["threadId"].as_str().map(catalog_thread_kind))
+                        == Some(k.as_str())
+                });
                 if matches_search && matches_kind && seen.insert(id.to_owned()) {
                     ids.push(id.to_owned());
                 }

@@ -181,4 +181,9 @@ fn messages_list_accepts_optional_thread_search_and_kind_flags() {
         }
         _ => panic!("expected account-wide messages list"),
     }
+
+    let conflict = command()
+        .try_get_matches_from(["wx", "messages", "list", "filehelper", "--kind", "group"])
+        .unwrap_err();
+    assert_eq!(conflict.kind(), clap::error::ErrorKind::ArgumentConflict);
 }

@@ -108,7 +108,7 @@ pub(crate) fn search_keys(
 fn contact_search_keys(reader: &ProfileReader) -> Result<SearchKeys> {
     let label_names: HashMap<u32, String> = saved_label_names(reader)
         .into_iter()
-        .map(|(id, name)| (id, name.to_lowercase()))
+        .map(|(id, name)| (id, fold_search_text(&name)))
         .collect();
     let mut keys = SearchKeys::new();
     let mut cursor = None;
@@ -130,7 +130,7 @@ fn contact_search_keys(reader: &ProfileReader) -> Result<SearchKeys> {
                 raw_text(fields, "remark_quan_pin"),
                 raw_text(fields, "remark_pin_yin_initial"),
             ));
-            own.extend(non_empty(raw_text(fields, "description")).map(str::to_lowercase));
+            own.extend(non_empty(raw_text(fields, "description")).map(fold_search_text));
             let ids = saved_label_ids(contact);
             own.extend(ids.iter().filter_map(|id| label_names.get(id)).cloned());
             if !own.is_empty() {
@@ -161,8 +161,8 @@ fn group_search_keys(reader: &ProfileReader) -> Result<SearchKeys> {
                 row.remark_quan_pin.as_deref(),
                 row.remark_pin_yin_initial.as_deref(),
             ));
-            own.extend(non_empty(row.nick_name.as_deref()).map(str::to_lowercase));
-            own.extend(non_empty(row.remark.as_deref()).map(str::to_lowercase));
+            own.extend(non_empty(row.nick_name.as_deref()).map(fold_search_text));
+            own.extend(non_empty(row.remark.as_deref()).map(fold_search_text));
             (!own.is_empty()).then_some((username, own))
         })
         .collect())
@@ -199,10 +199,9 @@ fn name_keys(name: Option<&str>, full: Option<&str>, initials: Option<&str>) -> 
 }
 
 fn pinyin_key(value: &str) -> String {
-    value
+    fold_search_text(value)
         .chars()
         .filter(|ch| !ch.is_whitespace())
-        .flat_map(char::to_lowercase)
         .collect()
 }
 

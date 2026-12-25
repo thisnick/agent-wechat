@@ -159,6 +159,13 @@ async fn streaming_message_search_routes_support_search_query_alias_kind_and_cur
     assert_eq!(group_only["items"][0]["threadId"], "team@chatroom");
     assert_eq!(group_only["scanComplete"], true);
 
+    // `kind=group` without `search` also streams matching group messages.
+    let (status, group_unfiltered) = get_json(&app, "/v1/accounts/one/messages?kind=group").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(group_unfiltered["items"].as_array().unwrap().len(), 1);
+    assert_eq!(group_unfiltered["items"][0]["serverId"], "40");
+    assert_eq!(group_unfiltered["scanComplete"], true);
+
     // Single-chat search uses `/threads/{thread}/messages?search=...`.
     let (status, chat_search) =
         get_json(&app, "/v1/accounts/one/threads/alice/messages?search=pdf").await;

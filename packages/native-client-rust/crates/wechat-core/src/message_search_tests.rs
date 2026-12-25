@@ -714,3 +714,199 @@ async fn single_chat_sort_seq_order_thread_kind_filter_cursor_binding_and_parall
     }
     assert!(!core.store.pagination_views_exist().unwrap());
 }
+
+#[test]
+fn rich_xml_prefilter_preserves_double_escaped_entities_split_cdata_comments_and_synthetic_punct() {
+    let (_temp, profile, core) = setup_profile();
+    let db = open_encrypted(&profile.join("db_storage/message/message_0.db"));
+    db.execute(
+        "INSERT INTO Name2Id(rowid,user_name,is_session) VALUES(1,'alice',1)",
+        [],
+    )
+    .unwrap();
+    let table = create_msg_table(&db, "alice");
+    let app_type = (19i64 << 32) | 49;
+    let record_xml = concat!(
+        "<msg><appmsg><title>Forwarded</title><type>19</type><recorditem>",
+        "&lt;recordinfo&gt;&lt;datalist&gt;&lt;dataitem datatype=&quot;1&quot;&gt;",
+        "&lt;sourcename&gt;Alice&lt;/sourcename&gt;",
+        "&lt;datadesc&gt;&amp;#x4e2d;国计划&lt;/datadesc&gt;",
+        "&lt;/dataitem&gt;&lt;/datalist&gt;&lt;/recordinfo&gt;",
+        "</recorditem></appmsg></msg>"
+    );
+    let split_cdata_xml = concat!(
+        "<msg><appmsg><title><![CDATA[alpha]]]]><![CDATA[>beta]]>",
+        "<!--note-->gamma</title><type>5</type><url>https://example.invalid/a</url></appmsg></msg>"
+    );
+    let long_title = "q".repeat(600);
+    let truncated_xml = format!(
+        "<msg><appmsg><title>{long_title}</title><type>33</type>\
+         <sourcedisplayname>Shop</sourcedisplayname>\
+         <weappinfo><appid>wx123456</appid></weappinfo></appmsg></msg>"
+    );
+    for (local, local_type, xml) in [
+        (1i64, app_type, record_xml),
+        (2, (5i64 << 32) | 49, split_cdata_xml),
+        (3, (33i64 << 32) | 49, truncated_xml.as_str()),
+    ] {
+        db.execute(
+            &format!("INSERT INTO {table}({MSG_COLS}) VALUES(?1,?2,?3,?4,?5,1,?6,'',0,0)"),
+            rusqlite::params![local, local * 10, local_type, local * 100, local * 100, xml],
+        )
+        .unwrap();
+    }
+    drop(db);
+
+    for (query, expected_server) in [
+        ("中国计划", "10"),
+        ("Alice:", "10"),
+        ("alpha]]>beta", "20"),
+        ("betagamma", "20"),
+        ("…", "30"),
+    ] {
+        let page = core
+            .catalog_page(
+                "a",
+                "messages",
+                None,
+                &CatalogQuery {
+                    search: Some(query.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let servers: Vec<&str> = page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["serverId"].as_str().unwrap())
+            .collect();
+        assert!(
+            servers.contains(&expected_server),
+            "query={query:?} expected server {expected_server}, got {servers:?}"
+        );
+    }
+}
+
+#[test]
+fn recalled_word_query_skips_unrecalled_media_and_exact_batch_end_sets_scan_complete() {
+    let (_temp, profile, core) = setup_profile();
+    let db = open_encrypted(&profile.join("db_storage/message/message_0.db"));
+    db.execute(
+        "INSERT INTO Name2Id(rowid,user_name,is_session) \
+         VALUES(1,'alice',1),(2,'team@chatroom',1),(3,'bob',1)",
+        [],
+    )
+    .unwrap();
+    let alice = create_msg_table(&db, "alice");
+    let group = create_msg_table(&db, "team@chatroom");
+    let bob = create_msg_table(&db, "bob");
+    for local in 1..=40i64 {
+        db.execute(
+            &format!("INSERT INTO {alice}({MSG_COLS}) VALUES(?1,?2,3,?3,?4,1,?5,'',0,0)"),
+            rusqlite::params![local, local, local * 100, local * 100, "<msg><img/></msg>"],
+        )
+        .unwrap();
+    }
+    // Row 41: plain text containing "message", plus row 42: media recalled via sidecar marker.
+    db.execute(
+        &format!(
+            "INSERT INTO {alice}({MSG_COLS}) VALUES(41,41,1,4100,4100,1,'plain message','',0,0)"
+        ),
+        [],
+    )
+    .unwrap();
+    db.execute(
+        &format!(
+            "INSERT INTO {alice}({MSG_COLS}) VALUES(42,42,3,4200,4200,1,'<msg><img/></msg>','',0,0)"
+        ),
+        [],
+    )
+    .unwrap();
+    db.execute(
+        &format!(
+            "INSERT INTO {group}({MSG_COLS}) VALUES(1,100,1,5000,5000,1,'alice:\nhello team','',0,0)"
+        ),
+        [],
+    )
+    .unwrap();
+    for local in 1..=5i64 {
+        db.execute(
+            &format!("INSERT INTO {bob}({MSG_COLS}) VALUES(?1,?2,1,?3,?4,3,'noise','',0,0)"),
+            rusqlite::params![local, 200 + local, local * 100, local * 100],
+        )
+        .unwrap();
+    }
+    db.execute(
+        &format!("INSERT INTO {bob}({MSG_COLS}) VALUES(6,206,1,600,600,3,'only bob hit','',0,0)"),
+        [],
+    )
+    .unwrap();
+    drop(db);
+
+    core.store
+        .record_recall("a", "alice", "42", None, None, Some(4201), "sync")
+        .unwrap();
+
+    // Searching "message" (substring of "[message recalled]") must skip the 40 unrecalled image rows.
+    let q = CatalogQuery {
+        limit: Some(10),
+        search: Some("message".into()),
+        ..Default::default()
+    };
+    let (page, stats) = core
+        .search_messages_page_with_budget(
+            "a",
+            None,
+            &q,
+            &query_hash_for(None, &q),
+            10,
+            200,
+            1024 * 1024,
+        )
+        .unwrap();
+    let servers: Vec<&str> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["serverId"].as_str().unwrap())
+        .collect();
+    assert_eq!(servers, vec!["42", "41"]);
+    assert_eq!(stats.hydrated_rows, 2);
+    assert_eq!(page["scanComplete"], true);
+    assert!(page["nextCursor"].is_null());
+
+    // Account-wide kind=group without search streams matching group messages instead of returning [].
+    let group_only = core
+        .catalog_page(
+            "a",
+            "messages",
+            None,
+            &CatalogQuery {
+                thread_kind: Some("group".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(group_only["items"].as_array().unwrap().len(), 1);
+    assert_eq!(group_only["items"][0]["serverId"], "100");
+    assert_eq!(group_only["scanComplete"], true);
+
+    // Exact match filling limit=1 when all older rows in the batch were rejected sets scanComplete=true.
+    let exact = core
+        .catalog_page(
+            "a",
+            "messages",
+            Some("bob"),
+            &CatalogQuery {
+                limit: Some(1),
+                search: Some("only bob hit".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(exact["items"].as_array().unwrap().len(), 1);
+    assert_eq!(exact["items"][0]["serverId"], "206");
+    assert_eq!(exact["scanComplete"], true);
+    assert!(exact["nextCursor"].is_null());
+}
