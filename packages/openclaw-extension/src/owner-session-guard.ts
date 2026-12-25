@@ -10,7 +10,7 @@ export type OwnerSessionReader = Pick<PluginRuntime["agent"]["session"], "resolv
   getSessionEntryAsync?: SessionEntryReadAsync;
 };
 export type OwnerRouteResolver = Pick<PluginRuntime["channel"]["routing"], "resolveAgentRoute">;
-type StoredSession = Awaited<ReturnType<SessionEntryReadAsync>>;
+export type StoredSession = Awaited<ReturnType<SessionEntryReadAsync>>;
 
 const PER_PERSON_DM_SCOPES = new Set(["per-peer", "per-channel-peer", "per-account-channel-peer"]);
 const INTERNAL_DELIVERY_CHANNELS = new Set(["webchat", "heartbeat", "cron", "webhook", "voice", "sessions_send"]);
@@ -108,12 +108,13 @@ function isOwnerChatContext(context: OpenClawPluginToolContext, owner: { cfg: un
 export type OwnerSessionGate = {
   accountId: string;
   guard: (signal?: AbortSignal) => NativeConnectionConfig;
-  ownerSessionCurrent: (afterChange: boolean) => Promise<void>;
+  ownerSessionCurrent: (afterChange: boolean, afterChangeHint?: string) => Promise<void>;
+  recheckAfterCall: (afterChange: boolean, afterChangeHint?: string, signal?: AbortSignal) => Promise<void>;
 };
 
 /**
  * Enforces live owner authority in the owner's private chat for account-wide
- * optional OpenClaw tools (such as contacts and personal text status).
+ * optional OpenClaw tools (contacts, personal text status, Official Accounts).
  * Returns `null` when the tool must remain hidden from this session.
  */
 export function createOwnerSessionGate(
@@ -196,8 +197,9 @@ export function createOwnerSessionGate(
   const afterHint = dependencies.afterChangeHint ?? "Check it with status and the same idempotency key.";
   const privateOwner = () => ownerAuthority() && (viaAudience ? audienceOwner() : noAudience());
 
-  const ownerSessionCurrent = async (afterChange: boolean) => {
+  const ownerSessionCurrent = async (afterChange: boolean, afterChangeHint?: string) => {
     if (viaAudience) return;
+    const hint = afterChangeHint ?? afterHint;
     const sessions = dependencies.sessions;
     let entry: StoredSession;
     try {
@@ -205,14 +207,14 @@ export function createOwnerSessionGate(
     } catch {
       throw Error(
         afterChange
-          ? `Could not reread the OpenClaw session before returning; a change may already have been made. ${afterHint}`
+          ? `Could not reread the OpenClaw session before returning; a change may already have been made. ${hint}`
           : "Could not read the OpenClaw session to confirm the private owner chat",
       );
     }
     if (!ownerChat(entry))
       throw Error(
         afterChange
-          ? `A private OpenClaw owner session is required to return this result; a change may already have been made. ${afterHint}`
+          ? `A private OpenClaw owner session is required to return this result; a change may already have been made. ${hint}`
           : "A private OpenClaw owner session is required",
       );
   };
@@ -236,5 +238,23 @@ export function createOwnerSessionGate(
     return current.native;
   };
 
-  return { accountId, guard, ownerSessionCurrent };
+  const recheckAfterCall = async (afterChange: boolean, afterChangeHint?: string, signal?: AbortSignal) => {
+    const hint = afterChangeHint ?? afterHint;
+    const runGuard = () => {
+      try {
+        guard(signal);
+      } catch (error) {
+        if (afterChange && !signal?.aborted) {
+          const base = error instanceof Error ? error.message : "Could not verify the OpenClaw owner session before returning";
+          throw Error(`${base}; a change may already have been made. ${hint}`);
+        }
+        throw error;
+      }
+    };
+    runGuard();
+    await ownerSessionCurrent(afterChange, hint);
+    runGuard();
+  };
+
+  return { accountId, guard, ownerSessionCurrent, recheckAfterCall };
 }

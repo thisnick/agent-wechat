@@ -294,6 +294,41 @@ test("wechat_text_status rejects mid-turn authority revocation and account confi
     drifted.cfg.channels["agent-wechat"].native.accountId = "b";
   });
   await assert.rejects(drifted.run({ action: "get" }), /configuration changed/i);
+
+  // Under host memoryAudience "owner-private", changing actions warn that the
+  // change may already have been made and point back to `get` before retrying,
+  // while reads omit the after-change warning.
+  const setDrifted = fixture();
+  setDrifted.after(() => {
+    setDrifted.cfg.channels["agent-wechat"].native.accountId = "b";
+  });
+  await assert.rejects(
+    setDrifted.run({ action: "set", iconId: "1011", text: "Coffee", visibility: "only_me", idempotencyKey: "k-owner-private" }),
+    /configuration changed.*a change may already have been made.*action get before retrying/i,
+  );
+  assert.equal(setDrifted.calls.length, 1);
+
+  const clearRevoked = fixture();
+  clearRevoked.after(() => {
+    clearRevoked.context.assertMemoryAudienceCurrent = () => {
+      throw Error("audience expired");
+    };
+  });
+  await assert.rejects(clearRevoked.run({ action: "clear" }), /audience expired.*a change may already have been made.*action get before retrying/i);
+  assert.equal(clearRevoked.calls.length, 1);
+
+  const readRevoked = fixture();
+  readRevoked.after(() => {
+    readRevoked.context.assertMemoryAudienceCurrent = () => {
+      throw Error("audience expired");
+    };
+  });
+  await assert.rejects(readRevoked.run({ action: "get" }), (err: unknown) => {
+    assert.ok(err instanceof Error);
+    assert.match(err.message, /audience expired/i);
+    assert.doesNotMatch(err.message, /a change may already have been made/i);
+    return true;
+  });
 });
 
 test("wechat_text_status enforces Claude CLI stored-session privacy without sync reads on async hosts", async () => {
