@@ -33,6 +33,8 @@ pub(crate) use runs::FavoritesMemory;
 #[path = "favorites_view.rs"]
 mod view;
 pub use view::*;
+#[path = "favorites_search.rs"]
+mod search;
 #[path = "favorites_writes.rs"]
 mod writes;
 pub use writes::*;
@@ -193,6 +195,8 @@ pub struct FavoriteFilter {
     pub favorite_type: Option<FavoriteType>,
     /// Only favorites with this tag ID.
     pub tag: Option<u32>,
+    /// Strictly local text search over saved favorites (never starts WeChat sync).
+    pub search: Option<String>,
     /// Page size, 1 to 200; 50 when unset.
     pub limit: Option<usize>,
     /// `nextCursor` of the previous page of the same filters.
@@ -704,6 +708,10 @@ impl Core {
         account: &str,
         filter: &FavoriteFilter,
     ) -> Result<FavoriteList> {
+        if filter.search.is_some() {
+            // Strictly local-only search: never starts WeChat Favorites sync.
+            return self.search_favorites(account, filter).await;
+        }
         let (owned, query) = (account.to_owned(), filter.clone());
         let list = self
             .read(account, move |view| view.stored_favorites(&owned, &query))
@@ -736,6 +744,9 @@ impl Core {
                 .collect(),
             next_cursor: page.next_cursor,
             usage: self.favorites_usage(account),
+            scan_complete: None,
+            pending_details_count: None,
+            synced: None,
         })
     }
 

@@ -75,5 +75,8 @@ pub(super) fn stored_page(
         items,
         next,
         notice,
+        scan_complete: None,
+        saved_count: None,
+        partial: None,
     })
 }

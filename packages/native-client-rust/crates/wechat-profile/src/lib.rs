@@ -42,6 +42,7 @@ mod big_xml;
 pub use big_xml::*;
 mod compression;
 pub use compression::compressed_profile_field;
+mod contact_aliases;
 mod contact_labels;
 pub use contact_labels::*;
 mod contact_record;
