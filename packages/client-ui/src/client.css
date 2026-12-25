@@ -961,7 +961,10 @@ dialog.ui-dialog.group-edit {
   line-height: 1.55;
   margin: 8px 0 16px;
 }
-.group-settings button:not(.text-button):not(.group-toggle):not(.ui-switch):not(.member-button):not(.group-qr-row) {
+.group-settings
+  button:not(.text-button):not(.group-toggle):not(.ui-switch):not(.member-button):not(.group-qr-row):not(.icon-btn):not(.info-popover-trigger):not(
+    .group-pin-item-main
+  ):not(.group-admins-row):not(.group-pins-error-action):not(.group-admin-error-action) {
   border: 1px solid var(--line);
   border-radius: 7px;
   padding: 7px 10px;
@@ -1491,8 +1494,7 @@ dialog.ui-dialog.group-edit {
   opacity: 1;
   pointer-events: auto;
 }
-.message-actions .icon-btn,
-.message-menu summary {
+.message-actions .icon-btn {
   display: grid;
   place-items: center;
   padding: 0;
@@ -1503,38 +1505,6 @@ dialog.ui-dialog.group-edit {
 .message-actions .icon {
   width: 17px;
   height: 17px;
-}
-.message-menu summary {
-  cursor: pointer;
-  list-style: none;
-}
-.message-menu summary::-webkit-details-marker {
-  display: none;
-}
-.message-menu[open] summary {
-  background: var(--bubble);
-}
-.message-menu-items {
-  position: absolute;
-  top: calc(100% + 5px);
-  right: 0;
-  display: grid;
-  min-width: 154px;
-  padding: 5px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-  box-shadow: 0 5px 16px #0003;
-}
-.message-menu-items button {
-  padding: 9px 10px;
-  text-align: left;
-  font-size: 12px;
-  border-radius: 4px;
-  white-space: nowrap;
-}
-.message-menu-items button:hover {
-  background: var(--bubble);
 }
 .message-action-status {
   position: absolute;
