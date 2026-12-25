@@ -1,6 +1,7 @@
 //! The verified bytes of a selected message's media, for a forward: a cached copy, or one
 //! downloaded through the message's media jobs.
 use super::*;
+use crate::ImageSendQuality;
 
 const MEDIA_JOB_POLL_STEP: Duration = Duration::from_millis(50);
 const ACCEPTED_PROJECTION_WAIT_LIMIT: Duration = Duration::from_secs(5);
@@ -13,10 +14,18 @@ pub(super) fn pick_forward_cached_asset(assets: &[crate::MediaAsset]) -> Option<
         MediaVariant::Best,
     ];
     for variant in preferred {
-        if let Some(asset) = assets
-            .iter()
-            .find(|a| a.state == "available" && a.variant == variant)
-        {
+        if let Some(asset) = assets.iter().find(|a| {
+            a.state == "available" && a.variant == variant && a.actual_variant == Some(variant)
+        }) {
+            return Some(asset.clone());
+        }
+    }
+    for variant in preferred {
+        if let Some(asset) = assets.iter().find(|a| {
+            a.state == "available"
+                && a.variant == variant
+                && a.actual_variant != Some(MediaVariant::Thumbnail)
+        }) {
             return Some(asset.clone());
         }
     }
@@ -33,12 +42,47 @@ pub(super) fn pick_forward_download_candidates(
         MediaVariant::Normal,
     ] {
         for asset in assets.iter().filter(|a| {
-            a.variant == variant && !matches!(a.state.as_str(), "expired" | "unsupported")
+            a.variant == variant
+                && !matches!(a.state.as_str(), "expired" | "unsupported")
+                && a.actual_variant != Some(MediaVariant::Thumbnail)
         }) {
             out.push(asset.clone());
         }
     }
     out
+}
+
+/// Staged source upload or prepared sticker ready for one separate-mode forward step.
+pub(super) enum PreparedForwardSource {
+    Media {
+        source_id: String,
+        /// Verified variant actually resolved from the source message (`asset.actual_variant`).
+        actual_variant: Option<MediaVariant>,
+    },
+    Sticker {
+        preparation_id: String,
+    },
+}
+
+impl PreparedForwardSource {
+    pub(super) fn media_source_id(&self) -> Option<&str> {
+        match self {
+            Self::Media { source_id, .. } if !source_id.is_empty() => Some(source_id.as_str()),
+            _ => None,
+        }
+    }
+}
+
+/// Image send quality for a separate-mode media forward: preserve the original only when the
+/// resolved source asset is a verified `Original` image copy. Videos stay on `Normal`
+/// (`video_quality: None`) because original video sends allow up to 512 MiB with full readback
+/// and neither the official forward path nor `--mode combine` re-uploads raw video originals.
+pub(super) fn forward_image_quality(
+    kind: MediaKind,
+    actual_variant: Option<MediaVariant>,
+) -> Option<ImageSendQuality> {
+    (kind == MediaKind::Image && actual_variant == Some(MediaVariant::Original))
+        .then_some(ImageSendQuality::Original)
 }
 
 /// The assets whose known size is at most `max_bytes`: the stored length of a cached copy, else
@@ -115,11 +159,75 @@ impl Core {
             let downloaded = self
                 .download_source_asset(account, source_message_id, &candidate, cancel)
                 .await?;
-            if let Some(asset) = downloaded.filter(|a| a.variant != MediaVariant::Thumbnail) {
+            if let Some(asset) = downloaded.filter(|a| {
+                a.variant != MediaVariant::Thumbnail
+                    && a.actual_variant != Some(MediaVariant::Thumbnail)
+            }) {
                 return Ok(asset);
             }
         }
         bail!(codes::FORWARD_MEDIA_UNAVAILABLE)
+    }
+
+    /// Stage a resolved source media asset as an outbound upload source, decoding WXGF images
+    /// first and carrying `asset.actual_variant` so separate-mode forwards send verified image
+    /// originals as original without mislabeling standard or unverified copies.
+    pub(super) async fn stage_forward_media_source(
+        self: &Arc<Self>,
+        account: &str,
+        asset: &crate::MediaAsset,
+        media_kind: MediaKind,
+        preferred_name: Option<String>,
+    ) -> Result<PreparedForwardSource> {
+        let core = self.clone();
+        let account_s = account.to_owned();
+        let asset_id = asset.id.clone();
+        let actual_variant = asset.actual_variant;
+        let desired_name = upload_name(
+            preferred_name.or_else(|| asset.filename.clone()),
+            fallback_upload_name(media_kind),
+        );
+        let source_id = blocking(move || -> Result<String> {
+            let mut stream = core.media_content_stream(&account_s, &asset_id, |_, _| None)?;
+            let uploaded =
+                if media_kind == MediaKind::Image && stream.content_type == "image/x-wxgf" {
+                    use std::io::Read;
+                    let mut raw = Vec::new();
+                    stream
+                        .body
+                        .take(crate::MAX_ORDINARY_SOURCE_BYTES as u64 + 1)
+                        .read_to_end(&mut raw)?;
+                    ensure!(
+                        raw.len() <= crate::MAX_ORDINARY_SOURCE_BYTES,
+                        codes::FORWARD_MEDIA_UNAVAILABLE
+                    );
+                    let decoded = wechat_media::wxgf_preview(&raw)?;
+                    let upload_name = match decoded.inspection.content_type.as_str() {
+                        "image/png" => "forwarded-image.png",
+                        "image/gif" => "forwarded-image.gif",
+                        _ => "forwarded-image.jpg",
+                    };
+                    core.upload_source(
+                        &account_s,
+                        upload_name,
+                        &decoded.inspection.content_type,
+                        &decoded.bytes,
+                    )?
+                } else {
+                    core.upload_source_stream(
+                        &account_s,
+                        &desired_name,
+                        &stream.content_type,
+                        &mut stream.body,
+                    )?
+                };
+            Ok(uploaded.id)
+        })
+        .await?;
+        Ok(PreparedForwardSource::Media {
+            source_id,
+            actual_variant,
+        })
     }
 
     /// The thumbnail copy of a selected message's media, cached or downloaded, or `None` when it
@@ -293,3 +401,7 @@ impl Core {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "forward_source_tests.rs"]
+mod tests;

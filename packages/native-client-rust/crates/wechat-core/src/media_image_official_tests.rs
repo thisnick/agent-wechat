@@ -243,3 +243,272 @@ fn on_white_blends_partial_alpha() {
     assert_eq!(pixel([0, 0, 0, 128]), [127, 127, 127]);
     assert_eq!(pixel([200, 100, 0, 255]), [200, 100, 0]);
 }
+
+/// Insert an arbitrary PNG chunk before `IEND`.
+fn with_png_chunk(png: &[u8], kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let body = [kind.as_slice(), data].concat();
+    let mut chunk = (data.len() as u32).to_be_bytes().to_vec();
+    chunk.extend_from_slice(&body);
+    chunk.extend_from_slice(&crc32fast::hash(&body).to_be_bytes());
+    let end = png.len() - 12;
+    [&png[..end], &chunk, &png[end..]].concat()
+}
+
+#[test]
+fn external_palette_png_is_not_replaced_by_a_larger_jpeg_and_strips_metadata() {
+    // Generated externally with Pillow (822x109 8-bit indexed color type 3 with PLTE).
+    let palette_png = include_bytes!("../tests/fixtures/send-images/palette-banner.png");
+    assert_eq!(palette_png[25], 3, "fixture must be indexed palette PNG");
+    let flat = on_white(&decode(palette_png));
+    let jpeg = encode_jpeg(&flat, STANDARD_QUALITY).unwrap();
+    let reencoded = clean_png(decode(palette_png)).unwrap();
+    // Confirm the fixture triggers the exact bug: JPEG is larger than the source palette PNG,
+    // yet >10% smaller than the 24-bit RGB re-encode from `clean_png`.
+    assert!(jpeg.len() > palette_png.len());
+    assert!(reencoded.len().saturating_sub(jpeg.len()) * 100 >= 10 * reencoded.len());
+
+    // Without metadata: standard copy stays PNG and is smaller than the lossy JPEG.
+    let copies = official_image_copies(palette_png, None, None, false).unwrap();
+    assert!(copies.original.is_none());
+    assert_eq!(
+        image::guess_format(&copies.standard).unwrap(),
+        ImageFormat::Png,
+        "small palette PNG ({} B) must not be replaced by a larger JPEG ({} B)",
+        palette_png.len(),
+        jpeg.len()
+    );
+    assert!(copies.standard.len() <= palette_png.len());
+    assert!(copies.standard.len() < jpeg.len());
+    assert_eq!(
+        decode(&copies.standard).to_rgba8(),
+        decode(palette_png).to_rgba8()
+    );
+
+    // With metadata chunks and trailing bytes: metadata is removed, original keeps source bytes,
+    // and standard copy stays a compact PNG without any metadata.
+    let mut with_meta = with_png_text(palette_png, b"secret-comment");
+    with_meta = with_png_chunk(&with_meta, b"tIME", &[0x07, 0xea, 12, 25, 8, 0, 0]);
+    with_meta = with_png_chunk(
+        &with_meta,
+        b"iTXt",
+        b"Author\0\0\0\0\0secret-author-profile",
+    );
+    with_meta.extend_from_slice(b"trailing-secret-bytes");
+    assert!(contains(&with_meta, b"secret-comment"));
+    assert!(contains(&with_meta, b"secret-author-profile"));
+    assert!(contains(&with_meta, b"trailing-secret-bytes"));
+
+    let copies_with_meta = official_image_copies(&with_meta, None, None, true).unwrap();
+    assert_eq!(
+        copies_with_meta.original.as_deref(),
+        Some(with_meta.as_slice())
+    );
+    assert_eq!(
+        image::guess_format(&copies_with_meta.standard).unwrap(),
+        ImageFormat::Png
+    );
+    assert_ne!(copies_with_meta.standard, with_meta);
+    assert!(!contains(&copies_with_meta.standard, b"secret-comment"));
+    assert!(!contains(
+        &copies_with_meta.standard,
+        b"secret-author-profile"
+    ));
+    assert!(!contains(
+        &copies_with_meta.standard,
+        b"trailing-secret-bytes"
+    ));
+    assert!(copies_with_meta.standard.len() <= palette_png.len());
+    assert_eq!(
+        decode(&copies_with_meta.standard).to_rgba8(),
+        decode(palette_png).to_rgba8()
+    );
+
+    // Transparent indexed palette PNG (PLTE + tRNS) generated externally with Pillow keeps
+    // its alpha in the PNG standard copy, removes metadata, and fills white in the thumbnail.
+    let alpha_png = include_bytes!("../tests/fixtures/send-images/palette-alpha.png");
+    assert_eq!(
+        alpha_png[25], 3,
+        "alpha fixture must be indexed palette PNG"
+    );
+    let alpha_with_meta = with_png_text(alpha_png, b"alpha-secret");
+    let alpha_copies = official_image_copies(&alpha_with_meta, None, None, false).unwrap();
+    assert_eq!(
+        image::guess_format(&alpha_copies.standard).unwrap(),
+        ImageFormat::Png
+    );
+    assert!(!contains(&alpha_copies.standard, b"alpha-secret"));
+    assert!(alpha_copies.standard.len() <= alpha_png.len());
+    assert_eq!(
+        decode(&alpha_copies.standard).to_rgba8(),
+        decode(alpha_png).to_rgba8()
+    );
+    assert!(corner(&alpha_copies.thumbnail).iter().all(|&c| c >= 250));
+}
+
+/// Insert an arbitrary PNG chunk immediately after `IHDR` (before `PLTE`/`IDAT`).
+fn with_png_chunk_before_idat(png: &[u8], kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let body = [kind.as_slice(), data].concat();
+    let mut chunk = (data.len() as u32).to_be_bytes().to_vec();
+    chunk.extend_from_slice(&body);
+    chunk.extend_from_slice(&crc32fast::hash(&body).to_be_bytes());
+    let after_ihdr = 8 + 25;
+    [&png[..after_ihdr], &chunk, &png[after_ihdr..]].concat()
+}
+
+/// Raw TIFF payload (little-endian) whose only tag is Orientation = `orientation`.
+fn exif_orientation_tiff(orientation: u16) -> Vec<u8> {
+    let mut tiff = b"II*\0\x08\0\0\0\x01\0".to_vec();
+    tiff.extend([0x12, 0x01, 3, 0, 1, 0, 0, 0]);
+    tiff.extend(orientation.to_le_bytes());
+    tiff.extend([0, 0, 0, 0, 0, 0]);
+    tiff
+}
+
+#[test]
+fn png_metadata_stripping_handles_orientation_16bit_oversized_and_malformed_inputs() {
+    let palette_png = include_bytes!("../tests/fixtures/send-images/palette-banner.png");
+
+    // 1. Upright eXIf (Orientation = 1) on a palette PNG still takes the lossless strip path.
+    let upright_exif = with_png_chunk_before_idat(palette_png, b"eXIf", &exif_orientation_tiff(1));
+    assert_eq!(source_orientation(&upright_exif), Orientation::NoTransforms);
+    assert!(contains(&upright_exif, b"eXIf"));
+    let upright_copies = official_image_copies(&upright_exif, None, None, false).unwrap();
+    assert_eq!(
+        image::guess_format(&upright_copies.standard).unwrap(),
+        ImageFormat::Png
+    );
+    assert!(!contains(&upright_copies.standard, b"eXIf"));
+    assert!(upright_copies.standard.len() <= palette_png.len());
+
+    // 2. Rotated PNG (eXIf Orientation = 6) falls back to re-encoding upright with no eXIf.
+    let flat_rect =
+        DynamicImage::ImageRgb8(RgbImage::from_pixel(120, 60, image::Rgb([10, 90, 200])));
+    let rotated_png = with_png_chunk_before_idat(
+        &encode(&flat_rect, ImageFormat::Png),
+        b"eXIf",
+        &exif_orientation_tiff(6),
+    );
+    assert_eq!(source_orientation(&rotated_png), Orientation::Rotate90);
+    let rotated_copies = official_image_copies(&rotated_png, None, None, true).unwrap();
+    assert_eq!(
+        rotated_copies.original.as_deref(),
+        Some(rotated_png.as_slice())
+    );
+    assert_eq!(
+        image::guess_format(&rotated_copies.standard).unwrap(),
+        ImageFormat::Png
+    );
+    assert!(!contains(&rotated_copies.standard, b"eXIf"));
+    assert_eq!(dimensions(&rotated_copies.standard), (60, 120));
+    assert_eq!(dimensions(&rotated_copies.thumbnail), (60, 120));
+
+    // 3. A small palette PNG carrying > KEEP_PNG_MAX_BYTES of metadata strips metadata and stays PNG.
+    let huge_text = vec![b'x'; KEEP_PNG_MAX_BYTES + 4096];
+    let bloated_png = with_png_text(palette_png, &huge_text);
+    assert!(bloated_png.len() > KEEP_PNG_MAX_BYTES);
+    let bloated_copies = official_image_copies(&bloated_png, None, None, false).unwrap();
+    assert_eq!(
+        image::guess_format(&bloated_copies.standard).unwrap(),
+        ImageFormat::Png
+    );
+    assert!(bloated_copies.standard.len() <= palette_png.len());
+    assert!(!contains(&bloated_copies.standard, b"Comment"));
+
+    // 4. Optional PLTE on a truecolor RGB PNG (color type 2) is dropped by metadata stripping.
+    let flat_rgb = encode(
+        &DynamicImage::ImageRgb8(RgbImage::from_pixel(64, 64, image::Rgb([30, 60, 90]))),
+        ImageFormat::Png,
+    );
+    // Insert optional PLTE immediately after IHDR (byte offset 8 + 25 = 33).
+    let plte_body = [b"PLTE".as_slice(), b"SECRET"].concat();
+    let mut plte_chunk = 6u32.to_be_bytes().to_vec();
+    plte_chunk.extend_from_slice(&plte_body);
+    plte_chunk.extend_from_slice(&crc32fast::hash(&plte_body).to_be_bytes());
+    let rgb_with_plte = [&flat_rgb[..33], &plte_chunk, &flat_rgb[33..]].concat();
+    assert!(contains(&rgb_with_plte, b"SECRET"));
+    let stripped_rgb = match strip_png_metadata(&rgb_with_plte) {
+        StrippedPng::Clean(out) => out,
+        _ => panic!("expected clean strip for truecolor RGB PNG with optional PLTE"),
+    };
+    assert!(!contains(&stripped_rgb, b"PLTE"));
+    assert!(!contains(&stripped_rgb, b"SECRET"));
+    assert_eq!(decode(&stripped_rgb).to_rgb8(), decode(&flat_rgb).to_rgb8());
+
+    // 5. 16-bit PNG falls back to 8-bit `clean_png` without metadata.
+    let img16 = DynamicImage::ImageRgb16(image::ImageBuffer::from_pixel(
+        64,
+        64,
+        image::Rgb([1000, 20_000, 50_000]),
+    ));
+    let png16 = with_png_text(&encode(&img16, ImageFormat::Png), b"meta16");
+    assert!(matches!(strip_png_metadata(&png16), StrippedPng::Fallback));
+    let copies16 = official_image_copies(&png16, None, None, false).unwrap();
+    assert_eq!(
+        image::guess_format(&copies16.standard).unwrap(),
+        ImageFormat::Png
+    );
+    assert_eq!(
+        copies16.standard[24], 8,
+        "fallback must normalize to 8-bit PNG"
+    );
+    assert!(!contains(&copies16.standard, b"meta16"));
+
+    // 6. Malformed CRC, unknown critical chunk, and oversized IDAT fail safe.
+    let mut bad_crc = palette_png.to_vec();
+    let last_byte = bad_crc.len() - 1;
+    bad_crc[last_byte] ^= 0xff;
+    assert!(matches!(
+        strip_png_metadata(&bad_crc),
+        StrippedPng::Fallback
+    ));
+
+    let unknown_critical = with_png_chunk(palette_png, b"CrIt", b"payload");
+    assert!(matches!(
+        strip_png_metadata(&unknown_critical),
+        StrippedPng::Fallback
+    ));
+
+    // A PNG whose kept IDAT alone exceeds KEEP_PNG_MAX_BYTES triggers TooLarge immediately.
+    let big_idat = with_png_chunk(&flat_rgb, b"IDAT", &vec![0u8; KEEP_PNG_MAX_BYTES]);
+    assert!(matches!(
+        strip_png_metadata(&big_idat),
+        StrippedPng::TooLarge
+    ));
+}
+
+#[test]
+fn legacy_official_sizing_keeps_pre_upgrade_bytes_while_strip_png_preserves_palette_png() {
+    use crate::media::{image_variants, ImageVariantSizing};
+    use crate::media_types::ImageSendQuality;
+
+    let palette_png = include_bytes!("../tests/fixtures/send-images/palette-banner.png");
+    let legacy = image_variants(
+        palette_png,
+        None,
+        None,
+        ImageVariantSizing::Official,
+        ImageSendQuality::Standard,
+    )
+    .unwrap();
+    assert_eq!(
+        image::guess_format(&legacy.standard).unwrap(),
+        ImageFormat::Jpeg,
+        "ImageVariantSizing::Official must reproduce pre-upgrade bytes for in-flight jobs"
+    );
+
+    let updated = image_variants(
+        palette_png,
+        None,
+        None,
+        ImageVariantSizing::OfficialStripPng,
+        ImageSendQuality::Standard,
+    )
+    .unwrap();
+    assert_eq!(
+        image::guess_format(&updated.standard).unwrap(),
+        ImageFormat::Png,
+        "ImageVariantSizing::OfficialStripPng must keep the compact palette PNG"
+    );
+    assert!(updated.standard.len() <= palette_png.len());
+    assert!(updated.standard.len() < legacy.standard.len());
+}
