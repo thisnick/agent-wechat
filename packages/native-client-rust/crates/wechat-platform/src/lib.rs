@@ -227,7 +227,6 @@ pub fn protect_path(path: &Path, directory: bool) -> io::Result<()> {
 pub fn private_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new()
             .recursive(true)
