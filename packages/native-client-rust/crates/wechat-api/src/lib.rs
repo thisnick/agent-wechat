@@ -42,6 +42,7 @@ mod send_route;
 mod stickers;
 #[cfg(test)]
 mod test_accounts;
+mod text_status;
 pub(crate) mod tokens;
 mod transfers;
 mod typing;
@@ -974,6 +975,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(moments::routes())
         .merge(contact_remark_image::routes())
         .merge(own_profile::routes())
+        .merge(text_status::routes())
         .merge(article::routes())
         .merge(mini_programs::routes())
         .merge(contact_labels::routes())

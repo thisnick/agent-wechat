@@ -439,6 +439,16 @@ request RoomQuery | object, rejects unknown fields | Options for looking up one 
 request RoomQuery.version | integer, min 0, format uint32, default 0 | The member-list version you already know. Defaults to 0.
 request SendKeyQuery | object, rejects unknown fields | Options for finding a send by its idempotency key.
 request SendKeyQuery.key | string, required | The `Idempotency-Key` the send was submitted with, up to 200 characters.
+request SetOwnTextStatusInput | object, rejects unknown fields | Request to publish or replace the logged-in account's 24-hour personal status.
+request SetOwnTextStatusInput.iconId | string, required | Active icon ID from `GET /profile/status/icons`, such as `1011` or `userdefine`.
+request SetOwnTextStatusInput.iconLabel | string, nullable | Optional icon display label. Required when `iconId` is `userdefine`; when omitted for a standard catalog icon, the icon's official catalog label is used.
+request SetOwnTextStatusInput.text | string, default  | Status text, up to 2000 half-width units (ASCII counts as 1, non-ASCII as 2). May be omitted or empty for an icon-only status.
+request SetOwnTextStatusInput.visibility | object, required | Who can see this status. Required on every publish so visibility is always explicit.
+request SetOwnTextStatusInput.visibility.kind | string, required, values everyone|only_me|visible_to|hidden_from | everyone: Visible to all contacts allowed by your contact privacy settings; only_me: Visible only to this account; visible_to: Visible only to these contacts and contacts carrying these labels; hidden_from: Visible to all contacts except these contacts and contacts carrying these labels
+request SetOwnTextStatusInput.visibility[hidden_from].labelIds | array of integer, default [], when kind hidden_from, items min 0, items format uint32 | Contact label IDs excluded from seeing this status, from `GET /contact-labels`.
+request SetOwnTextStatusInput.visibility[hidden_from].users | array of string, default [], when kind hidden_from | WeChat IDs excluded from seeing this status.
+request SetOwnTextStatusInput.visibility[visible_to].labelIds | array of integer, default [], when kind visible_to, items min 0, items format uint32 | Contact label IDs allowed to see this status, from `GET /contact-labels`.
+request SetOwnTextStatusInput.visibility[visible_to].users | array of string, default [], when kind visible_to | WeChat IDs allowed to see this status.
 request ShareSendRequest | object | A share card to send: a link with a title, an optional description and an optional thumbnail address. Nothing is fetched from the linked page.
 request ShareSendRequest.album | string, nullable, default null, when kind music | Album name. Optional.
 request ShareSendRequest.appId | string, nullable, default null, when kind music | App ID (letters, digits, `_` and `-`). WeChat shows the icon and name registered under it below the card, and no footer without one. Optional.
@@ -2858,6 +2868,38 @@ response OwnProfileView.region.province | string, required | Province or state (
 response OwnProfileView.signature | string, required | Personal signature / "What's Up" text (empty when unset).
 response OwnProfileView.syncedAt | string, required, nullable | RFC 3339 timestamp of the last live `getprofile` sync, when known.
 response OwnProfileView.username | string, required | WeChat internal username (`wxid_...`).
+response OwnTextStatus | object | The logged-in account's currently active 24-hour personal text status.
+response OwnTextStatus.createdAt | string, required | When the status was created, as an RFC 3339 UTC timestamp.
+response OwnTextStatus.expiresAt | string, required | When the status expires (24 hours after creation), as an RFC 3339 UTC timestamp.
+response OwnTextStatus.iconId | string, required | Icon ID from WeChat's icon catalog, such as `1011` or `userdefine`.
+response OwnTextStatus.iconLabel | string, required | Display label for the icon, such as `Coffee` or a custom `userdefine` title.
+response OwnTextStatus.statusId | string, required | Server-assigned status ID.
+response OwnTextStatus.text | string, required | Status text, or empty string for an icon-only status.
+response OwnTextStatus.visibility | object, required | Who can see this status, as stored by WeChat.
+response OwnTextStatus.visibility.kind | string, required, values everyone|only_me|visible_to|hidden_from | everyone: Visible to all contacts allowed by your contact privacy settings; only_me: Visible only to this account; visible_to: Visible only to these contacts and contacts carrying these labels; hidden_from: Visible to all contacts except these contacts and contacts carrying these labels
+response OwnTextStatus.visibility[hidden_from].labelIds | array of integer, required, when kind hidden_from, items min 0, items format uint32 | Contact label IDs excluded from seeing this status, from `GET /contact-labels`.
+response OwnTextStatus.visibility[hidden_from].users | array of string, required, when kind hidden_from | WeChat IDs excluded from seeing this status.
+response OwnTextStatus.visibility[visible_to].labelIds | array of integer, required, when kind visible_to, items min 0, items format uint32 | Contact label IDs allowed to see this status, from `GET /contact-labels`.
+response OwnTextStatus.visibility[visible_to].users | array of string, required, when kind visible_to | WeChat IDs allowed to see this status.
+response OwnTextStatusClearResult | object | Outcome of clearing the logged-in account's active personal text status.
+response OwnTextStatusClearResult.accountId | string, required | ID of the account.
+response OwnTextStatusClearResult.cleared | boolean, required | True when an active status was ended; false when no status was active.
+response OwnTextStatusClearResult.clearedStatusId | string, required, nullable | Status ID that was ended, or null when no status was active.
+response OwnTextStatusView | object | Live read of the logged-in account's current personal text status.
+response OwnTextStatusView.accountId | string, required | ID of the account.
+response OwnTextStatusView.status | object, required, nullable | Currently active status, or null when no status is active.
+response OwnTextStatusView.status.createdAt | string, required | When the status was created, as an RFC 3339 UTC timestamp.
+response OwnTextStatusView.status.expiresAt | string, required | When the status expires (24 hours after creation), as an RFC 3339 UTC timestamp.
+response OwnTextStatusView.status.iconId | string, required | Icon ID from WeChat's icon catalog, such as `1011` or `userdefine`.
+response OwnTextStatusView.status.iconLabel | string, required | Display label for the icon, such as `Coffee` or a custom `userdefine` title.
+response OwnTextStatusView.status.statusId | string, required | Server-assigned status ID.
+response OwnTextStatusView.status.text | string, required | Status text, or empty string for an icon-only status.
+response OwnTextStatusView.status.visibility | object, required | Who can see this status, as stored by WeChat.
+response OwnTextStatusView.status.visibility.kind | string, required, values everyone|only_me|visible_to|hidden_from | everyone: Visible to all contacts allowed by your contact privacy settings; only_me: Visible only to this account; visible_to: Visible only to these contacts and contacts carrying these labels; hidden_from: Visible to all contacts except these contacts and contacts carrying these labels
+response OwnTextStatusView.status.visibility[hidden_from].labelIds | array of integer, required, when kind hidden_from, items min 0, items format uint32 | Contact label IDs excluded from seeing this status, from `GET /contact-labels`.
+response OwnTextStatusView.status.visibility[hidden_from].users | array of string, required, when kind hidden_from | WeChat IDs excluded from seeing this status.
+response OwnTextStatusView.status.visibility[visible_to].labelIds | array of integer, required, when kind visible_to, items min 0, items format uint32 | Contact label IDs allowed to see this status, from `GET /contact-labels`.
+response OwnTextStatusView.status.visibility[visible_to].users | array of string, required, when kind visible_to | WeChat IDs allowed to see this status.
 response OwnedMediaSource | object | A file uploaded to the daemon, ready to be sent.
 response OwnedMediaSource.byteLength | integer, required, min 0, format uint64 | Size of the file in bytes.
 response OwnedMediaSource.createdAt | string, required | When the upload was stored, as an RFC 3339 time.
@@ -3245,6 +3287,19 @@ response StorageUsage.tables[].bytes | integer, required, format int64 | Stored 
 response StorageUsage.tables[].name | string, required | Table name or runtime key family prefix.
 response StorageUsage.tables[].rows | integer, required, format int64 | Number of stored rows in this table or family.
 response StorageUsage.unresolved | object, required | Records retention keeps whole until they finish or expire.
+response TextStatusIconCatalog | object | Live catalog of active personal text-status icons returned by WeChat.
+response TextStatusIconCatalog.accountId | string, required | ID of the account.
+response TextStatusIconCatalog.groups | array of object, required | Non-empty active icon groups in display order.
+response TextStatusIconCatalog.groups[] | object | One category of active personal text-status icons.
+response TextStatusIconCatalog.groups[].icons | array of object, required | Active icons in display order.
+response TextStatusIconCatalog.groups[].icons[] | object | One active status icon selectable when setting a personal text status.
+response TextStatusIconCatalog.groups[].icons[].customLabelAllowed | boolean, required | True when this icon supports a caller-chosen custom label (`userdefine`).
+response TextStatusIconCatalog.groups[].icons[].groupId | string, required | Identifier of the category group this icon belongs to.
+response TextStatusIconCatalog.groups[].icons[].groupName | string, required | Display name of the category group.
+response TextStatusIconCatalog.groups[].icons[].id | string, required | Icon ID to pass as `iconId` when setting a status.
+response TextStatusIconCatalog.groups[].icons[].label | string, required | Localized display label returned by WeChat.
+response TextStatusIconCatalog.groups[].id | string, required | Category group identifier.
+response TextStatusIconCatalog.groups[].name | string, required | Localized display name of the category group.
 response ThreadUnreadMark | object | Result of marking a chat unread.
 response ThreadUnreadMark.markedUnread | boolean, required | True: the chat is marked unread in the profile.
 response ThreadUnreadMark.readStateVersion | string, required | The chat's new read-state version, to send when marking it read.
@@ -3286,6 +3341,7 @@ route DELETE /v1/accounts/{a}/moments/{id} | scope send, response MomentDeletion
 route DELETE /v1/accounts/{a}/moments/{id}/comments/{comment} | scope send, response Moment, sdk response Moment | Delete one of this account's comments and return the post. Takes no idempotency key: repeating it leaves the same state.
 route DELETE /v1/accounts/{a}/moments/{id}/like | scope send, response Moment, sdk response Moment | Take this account's like back and return the post. Takes no idempotency key: repeating it leaves the same state.
 route DELETE /v1/accounts/{a}/operations/{id} | deprecated alias, scope varies, response NativeOperation, sdk response NativeOperation | Deprecated alias of DELETE /v1/accounts/{a}/account-operations/{id}. Ask an account operation to stop. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
+route DELETE /v1/accounts/{a}/profile/status | scope admin, response OwnTextStatusClearResult, sdk response OwnTextStatusClearResult | End the logged-in account's currently active 24-hour personal text status. Repeating when no status is active is a harmless no-op, so it takes no Idempotency-Key.
 route DELETE /v1/accounts/{a}/sticker-packs/{id}/membership | scope send, idempotency key required, response MediaJob, status 202, sdk response MediaJob | Remove account membership and reconcile canonical pack storage asynchronously.
 route DELETE /v1/accounts/{a}/uploads/{id} | scope send, response NativeUploadRelease, sdk response NativeUploadRelease | Delete an upload you have finished with, such as the source of an added sticker. Returns `released: false` when it is already gone; an upload a pending send or preparation needs is kept (409 `upload_in_use`).
 route DELETE /v1/tokens/{id} | scope owner token, response NativeRevokedAccessToken, sdk response NativeRevokedAccessToken | Revoke an API token so it stops working.
@@ -3353,6 +3409,8 @@ route GET /v1/accounts/{a}/profile | scope read, query OwnProfileQuery, response
 route GET /v1/accounts/{a}/profile/avatar | scope media, response image/* | Read the logged-in account's own avatar image from the profile, fetching and caching it from WeChat if absent.
 route GET /v1/accounts/{a}/profile/cover | scope media, response image/* | Read the logged-in account's current Moments cover photo, or return 404 own_cover_not_set when none is set.
 route GET /v1/accounts/{a}/profile/qr-code | scope admin, query OwnQrCodeQuery, response image/* | Fetch the logged-in account's personal QR code live from WeChat without storing it. Returns the image bytes with x-qr-code-url and optional x-qr-code-footer headers.
+route GET /v1/accounts/{a}/profile/status | scope read, response OwnTextStatusView, sdk response OwnTextStatusView | Read the logged-in account's currently active 24-hour personal text status live from WeChat without keeping a stored copy.
+route GET /v1/accounts/{a}/profile/status/icons | scope read, response TextStatusIconCatalog, sdk response TextStatusIconCatalog | Fetch the live catalog of active personal text-status icons grouped by category from WeChat.
 route GET /v1/accounts/{a}/schema | scope read, response untyped | Describe the layout of the account's saved WeChat profile.
 route GET /v1/accounts/{a}/sends/by-idempotency-key | scope send, query SendKeyQuery, response untyped, sdk response NativeSendIntent|MediaJob | Find a send by the Idempotency-Key it was submitted with.
 route GET /v1/accounts/{a}/sends/{id} | scope send, response untyped, sdk response NativeSendIntent | Show the state of a send, including media sends.
@@ -3457,6 +3515,7 @@ route PUT /v1/accounts/{a}/groups/{id}/my-name | scope admin, request NativeGrou
 route PUT /v1/accounts/{a}/moments/{id}/like | scope send, response Moment, sdk response Moment | Like a post and return it. Takes no idempotency key: repeating it leaves the same state.
 route PUT /v1/accounts/{a}/profile/avatar | scope admin, request image/*, response OwnProfileView, sdk response OwnProfileView | Upload a new profile avatar image (JPEG, PNG, WebP or GIF, up to 10 MiB; prepared as metadata-free PNG or JPEG up to 2560px) and return the refreshed personal profile.
 route PUT /v1/accounts/{a}/profile/cover | scope admin, request image/*, query OwnCoverUploadQuery, response OwnProfileView, sdk response OwnProfileView | Upload a new Moments cover photo (JPEG, PNG, WebP or GIF, up to 10 MiB) with optional vertical crop offset and return the refreshed personal profile.
+route PUT /v1/accounts/{a}/profile/status | scope admin, idempotency key required, request SetOwnTextStatusInput, response OwnTextStatus, sdk request SetOwnTextStatusInput, sdk response OwnTextStatus | Publish or replace the logged-in account's 24-hour personal text status with an explicit visibility audience. Requires Idempotency-Key so retries never publish twice.
 route PUT /v1/accounts/{a}/sticker-packs/{id}/membership | scope send, idempotency key required, request StickerPackMembershipRequest, response MediaJob, status 202, sdk response MediaJob | Establish eligible-free pack membership, independently of content acquisition.
 route PUT /v1/accounts/{a}/threads/{id}/fold | scope admin, request NativeThreadFoldRequest, response NativeOperation, status 202, sdk response NativeOperation | Fold a chat into "Minimized Groups" or take it out. Only a muted chat can be folded (`fold_requires_mute`), and folding a pinned chat also unpins it. Repeating it sets the same state, so no Idempotency-Key is needed. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.
 route PUT /v1/accounts/{a}/threads/{id}/notifications | scope admin, request NativeThreadNotificationsRequest, response NativeOperation, status 202, sdk response NativeOperation | Mute or unmute notifications for a chat. Repeating it sets the same state, so no Idempotency-Key is needed. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.

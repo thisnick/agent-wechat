@@ -36,6 +36,8 @@ mod pats;
 mod red_packets;
 #[path = "session_marks_engine.rs"]
 mod session_marks;
+#[path = "text_status_engine.rs"]
+mod text_status;
 
 /// This database is synthetic remote state, never the hub's registry/profile.
 pub struct Engine {
@@ -99,6 +101,7 @@ impl Engine {
         INSERT OR IGNORE INTO groups(account,room,name,members) SELECT account,room,name,members FROM group_creations;")?;
         moments::create(&db)?;
         own_profile::create(&db)?;
+        text_status::create(&db)?;
         contacts::create(&db)?;
         favorites::create(&db)?;
         red_packets::init(&db)?;
@@ -262,6 +265,31 @@ impl Engine {
                     &session.account,
                     &cover_bytes,
                 )?)?)
+            }
+            Request::TextStatusIcons { session } => {
+                check_session(&db, &session)?;
+                Ok(serde_json::to_value(text_status::icons())?)
+            }
+            Request::TextStatusHistories { session, limit } => {
+                check_session(&db, &session)?;
+                Ok(serde_json::to_value(text_status::histories(
+                    &db,
+                    &session.account,
+                    limit,
+                )?)?)
+            }
+            Request::PublishTextStatus { session, input } => {
+                check_session(&db, &session)?;
+                Ok(serde_json::to_value(text_status::publish(
+                    &db,
+                    &session.account,
+                    &input,
+                )?)?)
+            }
+            Request::ClearTextStatus { session, status_id } => {
+                check_session(&db, &session)?;
+                text_status::clear(&db, &session.account, &status_id)?;
+                Ok(Value::Null)
             }
             Request::Room { session, room } => {
                 check_session(&db, &session)?;

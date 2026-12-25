@@ -87,7 +87,7 @@ pub enum Service {
     MiniProgram,
     /// The result for one package, carried in an accepted `getwxacdndownloadurl` reply.
     MiniProgramPackage,
-    /// WeChat TextStatus publish, history, icon config, and social service.
+    /// Own 24-hour text status service (`modtextstatus`, icon catalog, self history, clear).
     TextStatus,
 }
 

@@ -5,9 +5,11 @@ import { AvatarCache } from "../src/avatar-cache.ts";
 import {
   avatarCropEdge,
   coverOffsetPercent,
+  describeStatusVisibility,
   formatProfileRegion,
   halfWidthUnits,
   MAX_PROFILE_IMAGE_BYTES,
+  MAX_STATUS_TEXT_UNITS,
   ownQrFilename,
   ProfileImageError,
   readableProfileError,
@@ -51,6 +53,23 @@ test("readableProfileError maps personal profile API error codes", () => {
   assert.match(readableProfileError(imgErr), /10 MiB/i);
   const localErr = new ProfileImageError("Choose an image that is 10 MiB or smaller.");
   assert.equal(readableProfileError(localErr), "Choose an image that is 10 MiB or smaller.");
+  assert.match(readableProfileError(new NativeApiError(400, "invalid_text_status", "invalid_text_status")), /2000 units/i);
+  assert.match(readableProfileError(new NativeApiError(502, "text_status_rejected", "text_status_rejected")), /status change/i);
+  assert.match(readableProfileError(new NativeApiError(502, "text_status_uncertain", "text_status_uncertain")), /reply was lost/i);
+});
+
+test("describeStatusVisibility formats all four audience modes with resolved contact and label names", () => {
+  const contacts = [
+    { id: "wxid_mei", username: "wxid_mei", displayName: "Mei Chen", nickname: "Mei", labels: [] },
+    { id: "wxid_dan", username: "wxid_dan", displayName: "", nickname: "Daniel", labels: [] },
+  ];
+  const labels = [{ id: 7, name: "Close friends" }];
+
+  assert.match(describeStatusVisibility({ kind: "everyone" }, contacts, labels), /Everyone/i);
+  assert.equal(describeStatusVisibility({ kind: "only_me" }, contacts, labels), "Only me");
+  assert.equal(describeStatusVisibility({ kind: "visible_to", users: ["wxid_mei"], labelIds: [7] }, contacts, labels), "Only Mei Chen, label Close friends");
+  assert.equal(describeStatusVisibility({ kind: "hidden_from", users: ["wxid_dan"], labelIds: [] }, contacts, labels), "Everyone except Daniel");
+  assert.equal(MAX_STATUS_TEXT_UNITS, 2000);
 });
 
 test("avatarCropEdge preserves small selections without upscaling and caps at 2560 px", () => {

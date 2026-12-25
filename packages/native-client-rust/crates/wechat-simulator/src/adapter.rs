@@ -229,6 +229,41 @@ impl Upstream for SimulatorUpstream {
             cover_bytes: prepared.thumb.bytes.clone(),
         })
     }
+    fn fetch_text_status_icons(
+        &self,
+        state: &mut AccountState,
+        _active_at: Option<u32>,
+    ) -> Result<wechat_protocol::text_status::TextStatusIconCatalog> {
+        self.rpc(&Request::TextStatusIcons {
+            session: self.session(state)?,
+        })
+    }
+    fn fetch_text_status_histories(
+        &self,
+        state: &mut AccountState,
+        limit: u32,
+    ) -> Result<Vec<wechat_protocol::text_status::TextStatusEntry>> {
+        self.rpc(&Request::TextStatusHistories {
+            session: self.session(state)?,
+            limit,
+        })
+    }
+    fn publish_text_status(
+        &self,
+        state: &mut AccountState,
+        input: &wechat_protocol::text_status::PublishTextStatusInput,
+    ) -> Result<wechat_protocol::text_status::TextStatusEntry> {
+        self.rpc(&Request::PublishTextStatus {
+            session: self.session(state)?,
+            input: input.clone(),
+        })
+    }
+    fn clear_text_status(&self, state: &mut AccountState, status_id: &str) -> Result<()> {
+        self.rpc(&Request::ClearTextStatus {
+            session: self.session(state)?,
+            status_id: status_id.into(),
+        })
+    }
     fn group_detail_raw(&self, state: &mut AccountState, room: &str) -> Result<Vec<u8>> {
         self.rpc(&Request::GroupDetail {
             session: self.session(state)?,

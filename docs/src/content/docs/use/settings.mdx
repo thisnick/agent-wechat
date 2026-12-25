@@ -117,18 +117,21 @@ not affected.
 
 ## Personal profile
 
-Your account's identity — profile photo, Moments cover, name, gender, region, What's Up
-(signature), Tickle (pat suffix) and personal QR code — lives under **Me** rather than
-Settings. Changes made on your phone or another device sync into the local profile and
-live UI automatically without needing `--refresh`.
+Your account's identity — profile photo, Moments cover, 24-hour status, name, gender,
+region, What's Up (signature), Tickle (pat suffix) and personal QR code — lives under
+**Me** rather than Settings. Profile changes made on your phone or another device sync
+into the local profile and live UI automatically without needing `--refresh`; your
+24-hour status is read live from WeChat without storing a local copy.
 
 <Tabs syncKey="client">
 <TabItem label="App">
 
-Click your avatar at the top of the left rail to open **Me**. Edit profile fields inline,
-select **Change profile photo** or **Change cover** to crop and upload a new image, or
-open **My QR Code** to copy, save or reset your personal QR code. Your **My Moments**
-album shows the same live cover and avatar and lets you update both directly there.
+Click your avatar at the top of the left rail to open **Me**. Use the **Status** card to
+view, set, change or clear your 24-hour status — the editor shows who can see your status
+before you post it. Edit profile fields inline, select **Change profile photo** or
+**Change cover** to crop and upload a new image, or open **My QR Code** to copy, save or
+reset your personal QR code. Your **My Moments** album shows the same live cover and
+avatar and lets you update both directly there.
 
 </TabItem>
 <TabItem label="CLI">
@@ -136,11 +139,17 @@ album shows the same live cover and avatar and lets you update both directly the
 ```sh
 wx --account personal me get --refresh
 wx --account personal me set --nickname "Alex" --signature "Hello" --pat-suffix "hat"
+wx --account personal me status icons
+wx --account personal me status set "Coffee break" --icon 1011 --only-me
+wx --account personal me status get
+wx --account personal me status clear
 wx --account personal me avatar set ./avatar.png
 wx --account personal me cover set ./cover.jpg --offset 0
 wx --account personal me qr-code --output ./my-qr.png
 ```
 
+`wx me status set` requires you to choose who can see the status (`--everyone`, `--only-me`,
+`--visible-to`, or `--hidden-from`), and both `get` and `set` print the active audience.
 See the [`wx me` reference](/reference/cli/me/) for every subcommand and flag.
 
 </TabItem>
@@ -151,17 +160,27 @@ curl -X PATCH "$BASE/v1/accounts/$ACCOUNT/profile" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"nickname": "Alex", "signature": "Hello"}'
+
+curl -X PUT "$BASE/v1/accounts/$ACCOUNT/profile/status" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Idempotency-Key: status-1" \
+  -H "Content-Type: application/json" \
+  -d '{"iconId": "1011", "text": "Coffee break", "visibility": {"kind": "only_me"}}'
 ```
 
-Reading profile fields needs `read`, reading avatar or cover bytes needs `media`, and
-editing fields, uploading images, or reading and resetting the personal QR code needs
-`admin`. See the [profile HTTP reference](/reference/http/profile/) for every route and
-field.
+Reading profile fields, your active status, or active status icons needs `read`; reading
+avatar or cover bytes needs `media`; editing fields, publishing or clearing a status,
+uploading images, or reading and resetting the personal QR code needs `admin`. Publishing
+a status requires `Idempotency-Key`, while clearing it does not. See the
+[profile HTTP reference](/reference/http/profile/) for every route and field.
 
 </TabItem>
 </Tabs>
 
 <Aside title="Good to know">
+- Personal statuses last 24 hours, allow optional text up to 2,000 half-width units (ASCII
+  counts as 1, non-ASCII as 2), and are read live from WeChat without storing a local copy.
+  Contacts' statuses are not available to a Linux login.
 - Changing your WeChat ID requires WeChat on your phone.
 - Once gender is set to Male or Female, WeChat allows switching between them but does not
   allow clearing it back to unset.
