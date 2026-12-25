@@ -59,7 +59,10 @@ pub struct TokenRequest {
     pub name: String,
     /// Account IDs the token can use, or `["*"]` for every account.
     pub accounts: Vec<String>,
-    /// Scopes the token grants: `read`, `media`, `send`, `read-state`, `login`, `calls` or `admin`.
+    /// Scopes the token grants: `read`, `media`, `send`, `read-state`, `login`, `calls`, `admin`,
+    /// or the opt-in unsafe scopes `unsafe-rpc` and `unsafe-save`. Only the owner token may mint
+    /// tokens (including unsafe scopes), so refusing the owner token on `/unsafe/*` is an accident
+    /// guard rather than a security boundary against a holder of the owner token.
     #[ts(type = "Array<TokenScope>")]
     pub scopes: Vec<String>,
     /// Unix time in seconds when the token stops working. Omit it for no expiry.
@@ -157,7 +160,7 @@ pub(super) fn auth_context(claims: &Claims) -> NativeAuthContext {
             token_id: None,
             token_name: None,
             accounts: vec!["*".into()],
-            scopes: TokenScope::ALL.to_vec(),
+            scopes: TokenScope::STANDARD.to_vec(),
             expires_at: None,
         },
         Some(grant) => NativeAuthContext {

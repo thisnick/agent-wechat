@@ -202,6 +202,11 @@ const wechat_protocol::push::SYNC_NOTIFY_COMMAND | u32 | Push command announcing
 const wechat_protocol::push::TYPING_TICKET_NOTICE | u32 | The `command` reported for a longlink 356 ReliableNotify whose biz bitmask has bit 7 (per-contact typing ticket sync, CGI 17849). It is not a longlink command number. `selector` carries the notify sequence when one fits in 32 bits, or 0 otherwise.
 const wechat_protocol::quote_send::MAX_QUOTE_CONTENT_BYTES | usize | MISSING DOC
 const wechat_protocol::quote_send::MAX_QUOTE_XML_BYTES | usize | MISSING DOC
+const wechat_protocol::raw_rpc::MAX_RAW_RPC_PATH_BYTES | usize | Maximum byte length of a raw authenticated RPC short-link path.
+const wechat_protocol::raw_rpc::MAX_RAW_RPC_REPLY_BYTES | usize | Default maximum decoded reply body returned for a raw authenticated RPC (4 MiB).
+const wechat_protocol::raw_rpc::MAX_RAW_RPC_REQUEST_BYTES | usize | Maximum decoded request body accepted for a raw authenticated RPC (512 KiB).
+const wechat_protocol::raw_rpc::MAX_RAW_RPC_TIMEOUT | core::time::Duration | Maximum per-request timeout accepted for a raw authenticated RPC.
+const wechat_protocol::raw_rpc::MIN_RAW_RPC_TIMEOUT | core::time::Duration | Minimum per-request timeout accepted for a raw authenticated RPC.
 const wechat_protocol::red_packets::DEFAULT_DETAIL_LIMIT | u32 | The default page size official Linux sends for `qrydetailwxhb`.
 const wechat_protocol::red_packets::MAX_DETAIL_LIMIT | u32 | The largest detail page size accepted by [`RedPacketDetailRequest::validate`].
 const wechat_protocol::silk::BIT_RATE | u32 | Highest bit rate of the bundled note encoder (`silk_bridge.c`), at the top of SILK's wideband range. 16 kbit/s was audibly destructive for anything richer than speech. Notes over 32 seconds get less, down to 21 kbit/s at 60 seconds, so that WeChat's voice-to-text still takes them.
@@ -2503,6 +2508,7 @@ fn wechat_protocol::AsyncAccountRequest::own_qr_code_raw | async fn(&mut self, s
 fn wechat_protocol::AsyncAccountRequest::publish_text_status | async fn(&mut self, input: &wechat_protocol::text_status::PublishTextStatusInput) -> anyhow::Result<wechat_protocol::text_status::TextStatusEntry> | Publish or update the account's own 24-hour status (`modtextstatus`, CGI 5293).
 fn wechat_protocol::AsyncAccountRequest::query_red_packet_detail | async fn(&mut self, request: &wechat_protocol::red_packets::RedPacketDetailRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketDetailReply> | Query a red packet's receipt totals and claim records (`qrydetailwxhb`).
 fn wechat_protocol::AsyncAccountRequest::query_transfer | async fn(&mut self, transfer: &wechat_protocol::payments::TransferRef) -> anyhow::Result<wechat_protocol::payments::TransferQuery> | Ask for a received transfer's status. It moves no money.
+fn wechat_protocol::AsyncAccountRequest::raw_authenticated_rpc_guarded | async fn<F>(&mut self, request: wechat_protocol::raw_rpc::RawRpcRequest, before_submit: F) -> anyhow::Result<wechat_protocol::raw_rpc::RawRpcReply> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Execute one raw authenticated short-link request with a final check right before transport handoff.
 fn wechat_protocol::AsyncAccountRequest::recall_message | async fn(&mut self, request: &wechat_protocol::client::revoke::MessageRecall) -> anyhow::Result<wechat_protocol::client::revoke::MessageRecallReply> | Recall one sent message.
 fn wechat_protocol::AsyncAccountRequest::recall_messages | async fn(&mut self, request: &wechat_protocol::client::revoke::batch::BatchMessageRecall) -> anyhow::Result<alloc::vec::Vec<core::option::Option<wechat_protocol::client::revoke::MessageRecallReply>>> | Recall several sent messages of one chat. `None` marks an unknown outcome.
 fn wechat_protocol::AsyncAccountRequest::receive_red_packet | async fn(&mut self, red_packet: &wechat_protocol::red_packets::RedPacketRef) -> anyhow::Result<wechat_protocol::red_packets::RedPacketReceiveReply> | Inspect a red packet's cover status (`receivewxhb`). Moves no money.
@@ -2671,6 +2677,7 @@ fn wechat_protocol::NativeClient::publish_text_status | async fn(&self, input: &
 fn wechat_protocol::NativeClient::query_red_packet_detail | async fn(&self, request: &wechat_protocol::red_packets::RedPacketDetailRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketDetailReply> | Query a red packet's receipt totals and claim records (`qrydetailwxhb`, CGI 1585). It moves no money and may be repeated.
 fn wechat_protocol::NativeClient::query_transfer | async fn(&self, transfer: &wechat_protocol::payments::TransferRef) -> anyhow::Result<wechat_protocol::payments::TransferQuery> | Ask the service for a received transfer's status (command 84). It moves no money and may be repeated.
 fn wechat_protocol::NativeClient::quiesce_and_export | async fn(&self) -> anyhow::Result<wechat_protocol::client::AccountState> | Stop and drain the client, then move its credentials out exactly once. All cloned handles remain stopped and cannot export the transferred state.
+fn wechat_protocol::NativeClient::raw_authenticated_rpc_guarded | async fn<F>(&self, request: wechat_protocol::raw_rpc::RawRpcRequest, before_submit: F) -> anyhow::Result<wechat_protocol::raw_rpc::RawRpcReply> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Execute one raw authenticated short-link request with a final check right before transport handoff. Request and reply bytes are redacted from `Debug` and zeroized on drop.
 fn wechat_protocol::NativeClient::recall_message | async fn(&self, request: &wechat_protocol::client::revoke::MessageRecall) -> anyhow::Result<wechat_protocol::client::revoke::MessageRecallReply> | MISSING DOC
 fn wechat_protocol::NativeClient::recall_messages | async fn(&self, request: &wechat_protocol::client::revoke::batch::BatchMessageRecall) -> anyhow::Result<alloc::vec::Vec<core::option::Option<wechat_protocol::client::revoke::MessageRecallReply>>> | Recall several own messages of one chat (`batchrevokemsg`, CGI 24609).
 fn wechat_protocol::NativeClient::receive_red_packet | async fn(&self, red_packet: &wechat_protocol::red_packets::RedPacketRef) -> anyhow::Result<wechat_protocol::red_packets::RedPacketReceiveReply> | Inspect a red packet's cover status (`receivewxhb`, CGI 1581). It moves no money and returns the `timingIdentifier` needed to open it.
@@ -2734,6 +2741,19 @@ fn wechat_protocol::NativeClient::with_request_options | fn(&self, options: wech
 fn wechat_protocol::NativeClient::with_transport | fn(options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Validate transport options and bind a pluggable [`crate::transport::ProtocolTransport`] for asynchronous login bootstrap. Construction itself makes no network request.
 fn wechat_protocol::PendingLogout::submit | async fn(self) -> anyhow::Result<wechat_protocol::client::logout::LogoutReply> | Wait for requests admitted before the reservation, then submit the logout once on the configured transport.
 fn wechat_protocol::PendingLogout::submit_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(self, before_submit: F) -> anyhow::Result<wechat_protocol::client::logout::LogoutReply> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Recheck the embedding application's committed logout operation immediately before business handoff. This token is consumed even on failure; neither a cancelled waiter nor an uncertain response permits automatic resubmission.
+fn wechat_protocol::RawRpcReply::body | fn(&self) -> &[u8] | Decrypted reply payload bytes (redacted from `Debug` and zeroized on drop).
+fn wechat_protocol::RawRpcReply::cookie_updated | fn(&self) -> bool | True when the verified outer envelope carried a non-empty updated session cookie.
+fn wechat_protocol::RawRpcReply::new | fn(body: alloc::vec::Vec<u8>, cookie_updated: bool) -> Self | Construct a raw reply from verified decrypted bytes and whether the envelope carried a cookie.
+fn wechat_protocol::RawRpcRequest::body | fn(&self) -> &[u8] | Caller-supplied payload bytes (redacted from `Debug` and zeroized on drop).
+fn wechat_protocol::RawRpcRequest::cgi | fn(&self) -> u16 | Numeric command identifier for the authenticated short-link envelope.
+fn wechat_protocol::RawRpcRequest::max_reply_bytes | fn(&self) -> usize | Maximum reply payload length accepted for this request.
+fn wechat_protocol::RawRpcRequest::new | fn(cgi: u16, path: impl core::convert::Into<alloc::string::String>, body: alloc::vec::Vec<u8>) -> Self | Construct a raw authenticated short-link request with caller-owned payload bytes.
+fn wechat_protocol::RawRpcRequest::path | fn(&self) -> &str | Short-link request path (for example `/cgi-bin/micromsg-bin/...`).
+fn wechat_protocol::RawRpcRequest::prepend_base_request_scene | fn(&self) -> core::option::Option<u32> | Optional scene used to prepend protobuf field 1 (`BaseRequest`) from the live session.
+fn wechat_protocol::RawRpcRequest::timeout | fn(&self) -> core::option::Option<core::time::Duration> | Optional per-request transport timeout override.
+fn wechat_protocol::RawRpcRequest::validate | fn(&self) -> anyhow::Result<()> | Validate structural bounds (command ID, path syntax, body size and timeout) without inspecting or echoing payload bytes.
+fn wechat_protocol::RawRpcRequest::with_prepend_base_request_scene | fn(self, scene: u32) -> Self | Prepend protobuf field 1 (`BaseRequest`) built from the active session using `scene`.
+fn wechat_protocol::RawRpcRequest::with_timeout | fn(self, timeout: core::time::Duration) -> Self | Override the transport timeout for this request (must be within 1..=60 seconds).
 fn wechat_protocol::Service::label | fn(self) -> &'static str | Label used at the start of the error message.
 fn wechat_protocol::ServiceRejected::find | fn(error: &anyhow::Error) -> core::option::Option<&Self> | Find this error anywhere in an error and its causes.
 fn wechat_protocol::ServiceRejected::is_session_rejected | fn(&self) -> bool | True when a session boundary returned [`Self::SESSION_REJECTED`]. The account needs a new login or renewal; repeating the request cannot help. The same code from another boundary, such as the CDN, is not included.
@@ -3507,6 +3527,21 @@ fn wechat_protocol::quote_send::QuoteReference::validate | fn(&self) -> anyhow::
 fn wechat_protocol::quote_send::quote_send_request | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, created_at: u32, content: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit the persisted quote XML with the reply subtype in AppMsg.Type. Reference MsgSource inside the XML is separate from outgoing MsgSource.
 fn wechat_protocol::quote_send::quote_send_request_with_source | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, created_at: u32, content: &str, source: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Outgoing source belongs to this reply; embedded reference source stays in XML.
 fn wechat_protocol::quote_send::quote_xml | fn(sender: &str, text: &str, reference: &wechat_protocol::quote_send::QuoteReference) -> anyhow::Result<alloc::string::String> | Build an appmsg fragment, followed by fromusername, as required by the app-message carrier. Embedded source XML remains text inside content.
+fn wechat_protocol::raw_rpc::RawRpcReply::body | fn(&self) -> &[u8] | Decrypted reply payload bytes (redacted from `Debug` and zeroized on drop).
+fn wechat_protocol::raw_rpc::RawRpcReply::cookie_updated | fn(&self) -> bool | True when the verified outer envelope carried a non-empty updated session cookie.
+fn wechat_protocol::raw_rpc::RawRpcReply::new | fn(body: alloc::vec::Vec<u8>, cookie_updated: bool) -> Self | Construct a raw reply from verified decrypted bytes and whether the envelope carried a cookie.
+fn wechat_protocol::raw_rpc::RawRpcRequest::body | fn(&self) -> &[u8] | Caller-supplied payload bytes (redacted from `Debug` and zeroized on drop).
+fn wechat_protocol::raw_rpc::RawRpcRequest::cgi | fn(&self) -> u16 | Numeric command identifier for the authenticated short-link envelope.
+fn wechat_protocol::raw_rpc::RawRpcRequest::max_reply_bytes | fn(&self) -> usize | Maximum reply payload length accepted for this request.
+fn wechat_protocol::raw_rpc::RawRpcRequest::new | fn(cgi: u16, path: impl core::convert::Into<alloc::string::String>, body: alloc::vec::Vec<u8>) -> Self | Construct a raw authenticated short-link request with caller-owned payload bytes.
+fn wechat_protocol::raw_rpc::RawRpcRequest::path | fn(&self) -> &str | Short-link request path (for example `/cgi-bin/micromsg-bin/...`).
+fn wechat_protocol::raw_rpc::RawRpcRequest::prepend_base_request_scene | fn(&self) -> core::option::Option<u32> | Optional scene used to prepend protobuf field 1 (`BaseRequest`) from the live session.
+fn wechat_protocol::raw_rpc::RawRpcRequest::timeout | fn(&self) -> core::option::Option<core::time::Duration> | Optional per-request transport timeout override.
+fn wechat_protocol::raw_rpc::RawRpcRequest::validate | fn(&self) -> anyhow::Result<()> | Validate structural bounds (command ID, path syntax, body size and timeout) without inspecting or echoing payload bytes.
+fn wechat_protocol::raw_rpc::RawRpcRequest::with_prepend_base_request_scene | fn(self, scene: u32) -> Self | Prepend protobuf field 1 (`BaseRequest`) built from the active session using `scene`.
+fn wechat_protocol::raw_rpc::RawRpcRequest::with_timeout | fn(self, timeout: core::time::Duration) -> Self | Override the transport timeout for this request (must be within 1..=60 seconds).
+fn wechat_protocol::raw_rpc::validate_prepend_base_request_body | fn(body: &[u8]) -> anyhow::Result<()> | Validate that a body meant to follow a prepended field-1 `BaseRequest` is valid protobuf wire format and does not already contain a top-level field 1.
+fn wechat_protocol::raw_rpc::validate_raw_rpc_path | fn(path: &str) -> anyhow::Result<()> | Validate a short-link RPC path: leading `/`, printable ASCII, no query/fragment/`..`, <= 256 bytes.
 fn wechat_protocol::read_control::parse_remote_moment_feed_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteMomentFeedRead> | Return the Moments feed read cutoff from a self-to-self AddMsg type 51 opcode 9 control whose function name is `MomentsTimelineStatus`.
 fn wechat_protocol::read_control::parse_remote_moment_notices_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteMomentNoticesRead> | Return the Moments notice read cutoff from a self-to-self AddMsg type 51 opcode 7 control whose function name is `MomentsUnreadMsgStatus`.
 fn wechat_protocol::read_control::parse_remote_thread_entry_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Project only the shared unread component for the strict own-to-peer entry form. Linux 4.1.13.26's 0x61f92c0 -> 0x638ce60 -> 0x638dd10 uses the outer AddMsg time. Session preparation, recent handling and observers stay pending. A phone sends message ID 0 when the chat's last entry has no server ID.
@@ -3707,6 +3742,8 @@ impl core::clone::Clone for wechat_protocol::NativeClient | impl | -
 impl core::clone::Clone for wechat_protocol::NativeOptions | impl | -
 impl core::clone::Clone for wechat_protocol::OpenImContact | impl | -
 impl core::clone::Clone for wechat_protocol::OpenImServiceError | impl | -
+impl core::clone::Clone for wechat_protocol::RawRpcReplyTooLarge | impl | -
+impl core::clone::Clone for wechat_protocol::RawRpcRequest | impl | -
 impl core::clone::Clone for wechat_protocol::RoomMember | impl | -
 impl core::clone::Clone for wechat_protocol::RoomRoster | impl | -
 impl core::clone::Clone for wechat_protocol::SendContactRequest | impl | -
@@ -3997,6 +4034,8 @@ impl core::clone::Clone for wechat_protocol::push::Notification | impl | -
 impl core::clone::Clone for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::clone::Clone for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::clone::Clone for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
+impl core::clone::Clone for wechat_protocol::raw_rpc::RawRpcReplyTooLarge | impl | -
+impl core::clone::Clone for wechat_protocol::raw_rpc::RawRpcRequest | impl | -
 impl core::clone::Clone for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::clone::Clone for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::clone::Clone for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -4098,6 +4137,7 @@ impl core::cmp::Eq for wechat_protocol::MessageRecallReply | impl | -
 impl core::cmp::Eq for wechat_protocol::MomentNoticesReadNotification | impl | -
 impl core::cmp::Eq for wechat_protocol::OpenImContact | impl | -
 impl core::cmp::Eq for wechat_protocol::OpenImServiceError | impl | -
+impl core::cmp::Eq for wechat_protocol::RawRpcReplyTooLarge | impl | -
 impl core::cmp::Eq for wechat_protocol::Service | impl | -
 impl core::cmp::Eq for wechat_protocol::ServiceRejected | impl | -
 impl core::cmp::Eq for wechat_protocol::SessionMark | impl | -
@@ -4329,6 +4369,7 @@ impl core::cmp::Eq for wechat_protocol::push::Notification | impl | -
 impl core::cmp::Eq for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::cmp::Eq for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::cmp::Eq for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
+impl core::cmp::Eq for wechat_protocol::raw_rpc::RawRpcReplyTooLarge | impl | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -4405,6 +4446,7 @@ impl core::cmp::PartialEq for wechat_protocol::MessageRecallReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::MomentNoticesReadNotification | impl | -
 impl core::cmp::PartialEq for wechat_protocol::OpenImContact | impl | -
 impl core::cmp::PartialEq for wechat_protocol::OpenImServiceError | impl | -
+impl core::cmp::PartialEq for wechat_protocol::RawRpcReplyTooLarge | impl | -
 impl core::cmp::PartialEq for wechat_protocol::Service | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ServiceRejected | impl | -
 impl core::cmp::PartialEq for wechat_protocol::SessionMark | impl | -
@@ -4641,6 +4683,7 @@ impl core::cmp::PartialEq for wechat_protocol::push::Notification | impl | -
 impl core::cmp::PartialEq for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::cmp::PartialEq for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::cmp::PartialEq for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
+impl core::cmp::PartialEq for wechat_protocol::raw_rpc::RawRpcReplyTooLarge | impl | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -4787,6 +4830,7 @@ impl core::error::Error for wechat_protocol::AccountPersistenceFailed | impl | -
 impl core::error::Error for wechat_protocol::CdnHttpStatus | impl | -
 impl core::error::Error for wechat_protocol::NativeRequestNotSubmitted | impl | -
 impl core::error::Error for wechat_protocol::OpenImServiceError | impl | -
+impl core::error::Error for wechat_protocol::RawRpcReplyTooLarge | impl | -
 impl core::error::Error for wechat_protocol::ServiceRejected | impl | -
 impl core::error::Error for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::error::Error for wechat_protocol::calls::host_transport::CallHostRpcError | impl | -
@@ -4802,6 +4846,7 @@ impl core::error::Error for wechat_protocol::moments::SnsCarrierUnsupported | im
 impl core::error::Error for wechat_protocol::moments::SnsRouteStale | impl | -
 impl core::error::Error for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
 impl core::error::Error for wechat_protocol::openim::OpenImServiceError | impl | -
+impl core::error::Error for wechat_protocol::raw_rpc::RawRpcReplyTooLarge | impl | -
 impl core::error::Error for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::error::Error for wechat_protocol::transport::TransportError | impl | -
 impl core::error::Error for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
@@ -4840,6 +4885,9 @@ impl core::fmt::Debug for wechat_protocol::NativeOptions | impl | -
 impl core::fmt::Debug for wechat_protocol::NativeRequestNotSubmitted | impl | -
 impl core::fmt::Debug for wechat_protocol::OpenImContact | impl | -
 impl core::fmt::Debug for wechat_protocol::OpenImServiceError | impl | -
+impl core::fmt::Debug for wechat_protocol::RawRpcReply | impl | -
+impl core::fmt::Debug for wechat_protocol::RawRpcReplyTooLarge | impl | -
+impl core::fmt::Debug for wechat_protocol::RawRpcRequest | impl | -
 impl core::fmt::Debug for wechat_protocol::Service | impl | -
 impl core::fmt::Debug for wechat_protocol::ServiceRejected | impl | -
 impl core::fmt::Debug for wechat_protocol::SessionMark | impl | -
@@ -5084,6 +5132,9 @@ impl core::fmt::Debug for wechat_protocol::push::Notification | impl | -
 impl core::fmt::Debug for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::fmt::Debug for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::fmt::Debug for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
+impl core::fmt::Debug for wechat_protocol::raw_rpc::RawRpcReply | impl | -
+impl core::fmt::Debug for wechat_protocol::raw_rpc::RawRpcReplyTooLarge | impl | -
+impl core::fmt::Debug for wechat_protocol::raw_rpc::RawRpcRequest | impl | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -5147,6 +5198,7 @@ impl core::fmt::Display for wechat_protocol::AccountPersistenceFailed | impl | -
 impl core::fmt::Display for wechat_protocol::CdnHttpStatus | impl | -
 impl core::fmt::Display for wechat_protocol::NativeRequestNotSubmitted | impl | -
 impl core::fmt::Display for wechat_protocol::OpenImServiceError | impl | -
+impl core::fmt::Display for wechat_protocol::RawRpcReplyTooLarge | impl | -
 impl core::fmt::Display for wechat_protocol::ServiceRejected | impl | -
 impl core::fmt::Display for wechat_protocol::StickerId | impl | -
 impl core::fmt::Display for wechat_protocol::StickerPackId | impl | -
@@ -5166,6 +5218,7 @@ impl core::fmt::Display for wechat_protocol::moments::SnsCarrierUnsupported | im
 impl core::fmt::Display for wechat_protocol::moments::SnsRouteStale | impl | -
 impl core::fmt::Display for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
 impl core::fmt::Display for wechat_protocol::openim::OpenImServiceError | impl | -
+impl core::fmt::Display for wechat_protocol::raw_rpc::RawRpcReplyTooLarge | impl | -
 impl core::fmt::Display for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::fmt::Display for wechat_protocol::transport::TransportError | impl | -
 impl core::fmt::Display for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
@@ -5193,6 +5246,7 @@ impl core::marker::Copy for wechat_protocol::ContactMark | impl | -
 impl core::marker::Copy for wechat_protocol::ContactPrivacySettings | impl | -
 impl core::marker::Copy for wechat_protocol::LoginStatus | impl | -
 impl core::marker::Copy for wechat_protocol::OpenImServiceError | impl | -
+impl core::marker::Copy for wechat_protocol::RawRpcReplyTooLarge | impl | -
 impl core::marker::Copy for wechat_protocol::Service | impl | -
 impl core::marker::Copy for wechat_protocol::ServiceRejected | impl | -
 impl core::marker::Copy for wechat_protocol::SessionMark | impl | -
@@ -5275,6 +5329,7 @@ impl core::marker::Copy for wechat_protocol::own_profile::OwnQrCodeStyle | impl 
 impl core::marker::Copy for wechat_protocol::payments::TransferAction | impl | -
 impl core::marker::Copy for wechat_protocol::payments::TransferState | impl | -
 impl core::marker::Copy for wechat_protocol::push::Notification | impl | -
+impl core::marker::Copy for wechat_protocol::raw_rpc::RawRpcReplyTooLarge | impl | -
 impl core::marker::Copy for wechat_protocol::sticker_packs::StickerPackFeed | impl | -
 impl core::marker::Copy for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::marker::Copy for wechat_protocol::transport::DestinationPolicy | impl | -
@@ -5314,6 +5369,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::MessageRecallReply |
 impl core::marker::StructuralPartialEq for wechat_protocol::MomentNoticesReadNotification | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::OpenImContact | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::OpenImServiceError | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::RawRpcReplyTooLarge | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::Service | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ServiceRejected | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::SessionMark | impl | -
@@ -5550,6 +5606,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::push::Notification |
 impl core::marker::StructuralPartialEq for wechat_protocol::quote_send::PartialQuoteText | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::quote_send::ResolvedPartialQuote | impl<'a> | -
+impl core::marker::StructuralPartialEq for wechat_protocol::raw_rpc::RawRpcReplyTooLarge | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteMomentFeedRead | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
@@ -5604,6 +5661,8 @@ impl core::ops::drop::Drop for wechat_protocol::AccountState | impl | -
 impl core::ops::drop::Drop for wechat_protocol::AuthSnapshot | impl | -
 impl core::ops::drop::Drop for wechat_protocol::ChannelsMedia | impl | -
 impl core::ops::drop::Drop for wechat_protocol::LoginAttempt | impl | -
+impl core::ops::drop::Drop for wechat_protocol::RawRpcReply | impl | -
+impl core::ops::drop::Drop for wechat_protocol::RawRpcRequest | impl | -
 impl core::ops::drop::Drop for wechat_protocol::business::AuthenticatedPacket | impl | -
 impl core::ops::drop::Drop for wechat_protocol::business::Prelogin | impl | -
 impl core::ops::drop::Drop for wechat_protocol::favorites::FavoriteDownloadDescriptor | impl | -
@@ -5617,6 +5676,8 @@ impl core::ops::drop::Drop for wechat_protocol::media::PreparedUpload | impl | -
 impl core::ops::drop::Drop for wechat_protocol::media::TpMediaDescriptor | impl | -
 impl core::ops::drop::Drop for wechat_protocol::media::VoiceCdnDescriptor | impl | -
 impl core::ops::drop::Drop for wechat_protocol::mmtls::ShortSession | impl | -
+impl core::ops::drop::Drop for wechat_protocol::raw_rpc::RawRpcReply | impl | -
+impl core::ops::drop::Drop for wechat_protocol::raw_rpc::RawRpcRequest | impl | -
 impl core::ops::drop::Drop for wechat_protocol::silk::SilkFrameDecoder | impl | -
 impl core::ops::drop::Drop for wechat_protocol::silk::SilkFrameEncoder | impl | -
 impl core::str::traits::FromStr for wechat_protocol::StickerId | impl | -
@@ -6107,6 +6168,7 @@ mod wechat_protocol::payments | - | WeChat Pay transfers: query, accept and refu
 mod wechat_protocol::protobuf | - | Bounded numbered protobuf primitives. Unknown fields and full u64 values survive.
 mod wechat_protocol::push | - | Persistent authenticated incoming notifications. The outer longlink command is distinct from the encrypted business CGI: heartbeat 238/518, sync 121/138.
 mod wechat_protocol::quote_send | - | Quoted app-message metadata. Callers resolve the selected message and persist this reference and the final XML before submitting a send attempt.
+mod wechat_protocol::raw_rpc | - | Raw authenticated short-link RPC request and reply types.
 mod wechat_protocol::read_control | - | Strict parsers for the read notices another device of the same account sends as AddMsg type 51 (`statusnotify` XML): conversation reads (opcodes 1, 2 and 5, `lastMessage`), Moments notice reads (opcode 7, `MomentsUnreadMsgStatus`) and Moments feed reads (opcode 9, `MomentsTimelineStatus`). Opcode 13, a conversation another device marked unread, is parsed here too. Every other control returns `None` so the caller can keep it opaque.
 mod wechat_protocol::red_packets | - | WeChat Pay red packets (HongBao): inspect cover (`receivewxhb`), open (`openwxhb`) and query receipt details (`qrydetailwxhb`).
 mod wechat_protocol::silk | - | Bounded independent SILK SDK wrapper. Public source/license pins are under vendor/silk; no WeChat codec library is linked or loaded.
@@ -6171,6 +6233,9 @@ struct wechat_protocol::NativeRequestNotSubmitted | struct unit | The operation 
 struct wechat_protocol::OpenImContact | struct { public fields } | Supplied contact fields for one accepted OpenIM identity.
 struct wechat_protocol::OpenImServiceError | struct { public fields } | A service rejection retaining the signed OpenIM response code.
 struct wechat_protocol::PendingLogout | struct { private fields } | One reserved terminal operation. Reservation stops account admission without sending anything. An embedding daemon can commit local logout inhibition before consuming this token to submit its optional remote logout. Dropping the token leaves the account stopped and sends no request.
+struct wechat_protocol::RawRpcReply | struct { private fields } | Verified raw reply returned from an authenticated short-link request.
+struct wechat_protocol::RawRpcReplyTooLarge | struct unit | Error returned when a raw authenticated RPC reply exceeds its configured byte cap.
+struct wechat_protocol::RawRpcRequest | struct { private fields } | Raw authenticated short-link request sent on an active account session.
 struct wechat_protocol::RoomMember | struct { public fields } | MISSING DOC
 struct wechat_protocol::RoomRoster | struct { public fields } | MISSING DOC
 struct wechat_protocol::SendContactRequest | struct { public fields } | Outgoing request input, bound to the actual discovery result.
@@ -6450,6 +6515,9 @@ struct wechat_protocol::push::Notification | struct { public fields } | MISSING 
 struct wechat_protocol::quote_send::PartialQuoteText | struct { public fields } | Verified partial-text selection metadata carried inside `<refermsg><partialtext>`.
 struct wechat_protocol::quote_send::QuoteReference | struct { public fields } | A reference to the immediate selected message. App messages retain raw type 49 here; their application subtype belongs in their serialized content.
 struct wechat_protocol::quote_send::ResolvedPartialQuote | struct<'a> { public fields } | Verified excerpt resolved from a [`PartialQuoteText`] against the quoted message's full text.
+struct wechat_protocol::raw_rpc::RawRpcReply | struct { private fields } | Verified raw reply returned from an authenticated short-link request.
+struct wechat_protocol::raw_rpc::RawRpcReplyTooLarge | struct unit | Error returned when a raw authenticated RPC reply exceeds its configured byte cap.
+struct wechat_protocol::raw_rpc::RawRpcRequest | struct { private fields } | Raw authenticated short-link request sent on an active account session.
 struct wechat_protocol::read_control::RemoteMomentFeedRead | struct { public fields } | Cross-device Moments feed read notification (`AddMsg` type 51, opcode 9, function `MomentsTimelineStatus`).
 struct wechat_protocol::read_control::RemoteMomentNoticesRead | struct { public fields } | Cross-device Moments notice read notification (`AddMsg` type 51, opcode 7, function `MomentsUnreadMsgStatus`).
 struct wechat_protocol::read_control::RemoteThreadRead | struct { public fields } | A conversation another device of this account marked read.

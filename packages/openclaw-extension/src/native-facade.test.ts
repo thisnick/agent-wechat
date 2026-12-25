@@ -195,3 +195,26 @@ test("one facade restricts requests to its enabled daemon account paths", async 
     if (response.ok) assert.equal(await response.text(), path);
   }
 });
+
+test("facade blocks /unsafe/* routes even for an enabled account", async (t) => {
+  let upstreamCalls = 0;
+  const upstream = await server(t, (_req, res) => {
+    upstreamCalls++;
+    res.end("{}");
+  });
+  const handler = createNativeFacade(config, { endpoint: upstream, token: "fixture" });
+  const gateway = await server(t, async (req, res) => {
+    await handler(req, res);
+  });
+  t.after(() => handler.stop());
+  for (const sub of ["unsafe/rpc", "%75nsafe/rpc"]) {
+    const response = await fetch(`${gateway}${facadePrefix(config)}/v1/accounts/a/${sub}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": "k1" },
+      body: "{}",
+    });
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), { error: { code: "facade_route_forbidden" } });
+  }
+  assert.equal(upstreamCalls, 0);
+});

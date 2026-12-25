@@ -153,6 +153,12 @@ pub enum Request {
         session: Session,
         request: wechat_protocol::ContactRpc,
     },
+    RawRpc {
+        session: Session,
+        cgi: u16,
+        path: String,
+        body: Vec<u8>,
+    },
     GroupDetail {
         session: Session,
         room: String,
@@ -274,6 +280,7 @@ impl Request {
             Self::ContactRemarkImage { .. } => "contact_remark_image",
             Self::GroupMutation { .. } => "group_mutation",
             Self::ContactMutation { .. } => "contact_mutation",
+            Self::RawRpc { .. } => "raw_rpc",
             Self::GroupDetail { .. } => "group_detail",
             Self::GroupPinChange { .. } => "group_pin_change",
             Self::GroupQrCode { .. } => "group_qr_code",
@@ -850,6 +857,43 @@ pub enum Control {
         #[serde(default)]
         include_media: bool,
     },
+    /// Configure one scripted simulator response for `Request::RawRpc` on `(account, cgi, path)`.
+    RawRpcRule {
+        account: String,
+        cgi: u16,
+        path: String,
+        behavior: RawRpcSimBehavior,
+    },
+}
+
+/// Scripted simulator response for [`Control::RawRpcRule`].
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RawRpcSimBehavior {
+    /// Return `body` bytes, optionally rotating the session cookie generation.
+    Reply {
+        body: Vec<u8>,
+        #[serde(default)]
+        update_cookie: bool,
+    },
+    /// Fail the outer authenticated envelope with WeChat service code `code`.
+    EnvelopeRejected { code: i32 },
+    /// Accept the request on the wire and drop the reply to test uncertain handling.
+    DropAfterSubmit,
+    /// Accept a caller sign-out RPC and revoke the server session (also refusing renewal).
+    SignOutSession,
+}
+
+/// Wire reply returned by `Engine` for `Request::RawRpc`.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RawRpcSimResponse {
+    pub body: Vec<u8>,
+    pub cookie_updated: bool,
+    #[serde(default)]
+    pub envelope_error: Option<i32>,
+    #[serde(default)]
+    pub drop_after_submit: bool,
 }
 
 /// Partial-text excerpt selection for [`Control::Inbound`].

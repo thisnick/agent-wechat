@@ -4139,6 +4139,7 @@ dependencies = [
  "wechat-profile",
  "wechat-store",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]

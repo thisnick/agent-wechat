@@ -55,6 +55,8 @@ mod message_reminders;
 pub(crate) mod message_results;
 #[path = "text_status.rs"]
 mod text_status;
+#[path = "unsafe_rpc.rs"]
+mod unsafe_rpc;
 pub use message_results::{MessageResultProvider, MessageTranscript, TranscriptStatus};
 #[path = "message_translations.rs"]
 mod message_translations;
@@ -258,6 +260,7 @@ pub struct CoreShared {
     /// Scheduled session renewal's interval and the requests it waits for.
     session_renewal: session_auth::SessionRenewal,
     pub(crate) computer_name: Mutex<String>,
+    pub(crate) allow_unsafe_protocol: AtomicBool,
     pub(crate) official_profiles: AsyncMutex<()>,
     pub stopping: AtomicBool,
     pub(crate) read_pools: Mutex<BTreeMap<String, Arc<crate::read_view::ReadPool>>>,
@@ -525,6 +528,7 @@ impl Core {
                 renewed_sessions: Mutex::new(BTreeMap::new()),
                 session_renewal: session_auth::SessionRenewal::new(),
                 computer_name: Mutex::new(Self::DEFAULT_COMPUTER_NAME.into()),
+                allow_unsafe_protocol: AtomicBool::new(false),
                 call_epochs: Mutex::new(BTreeMap::new()),
                 upstream,
                 leases: Mutex::new(leases),

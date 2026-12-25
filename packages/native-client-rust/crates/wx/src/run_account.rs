@@ -249,11 +249,12 @@ pub(crate) async fn select(
             | Command::Tokens { .. }
             | Command::Config { .. }
     );
-    // Calling grants can observe/control one selected account without also
+    // Calling and unsafe grants can target one selected account without also
     // reading the account catalog. The API resolves aliases and checks scope.
-    let selected_call_account =
-        matches!(&cli.command, Command::Calls { .. }) && session.r.account.is_some();
-    if !requires_account || selected_call_account {
+    let selected_scoped_account =
+        matches!(&cli.command, Command::Calls { .. } | Command::Unsafe { .. })
+            && session.r.account.is_some();
+    if !requires_account || selected_scoped_account {
         return Ok(None);
     }
     let catalog = session.r.get("v1/accounts").await?;

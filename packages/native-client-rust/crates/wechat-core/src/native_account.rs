@@ -776,6 +776,17 @@ impl crate::upstream::Upstream for BoundUpstream {
                 .await
         })
     }
+    fn raw_authenticated_rpc_guarded(
+        &self,
+        state: &mut AccountState,
+        request: wechat_protocol::RawRpcRequest,
+        before_submit: crate::upstream::TextSendGuard,
+    ) -> Result<wechat_protocol::RawRpcReply> {
+        mirror(&self.client, state, async move |req| {
+            req.raw_authenticated_rpc_guarded(request, before_submit)
+                .await
+        })
+    }
     fn send_contact_card(
         &self,
         state: &mut AccountState,

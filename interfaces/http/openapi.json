@@ -64,6 +64,10 @@
                 "description": "Optional machine-readable factual reason narrowing `code`, such as an `ArticleUnavailableReason` for `article_unavailable`.",
                 "type": "string"
               },
+              "serviceCode": {
+                "description": "Optional integer service/envelope code returned by WeChat (set for `unsafe_rpc_envelope_rejected`).",
+                "type": "integer"
+              },
               "upstreamStatus": {
                 "description": "Optional upstream HTTP status code when the failure was a non-success HTTP response (set for `article_unavailable` with `reason: \"http_status\"`).",
                 "maximum": 599,
@@ -15619,7 +15623,7 @@
             "type": "string"
           },
           "scopes": {
-            "description": "Scopes the token grants: `read`, `media`, `send`, `read-state`, `login`, `calls` or `admin`.",
+            "description": "Scopes the token grants: `read`, `media`, `send`, `read-state`, `login`, `calls`, `admin`,\nor the opt-in unsafe scopes `unsafe-rpc` and `unsafe-save`. Only the owner token may mint\ntokens (including unsafe scopes), so refusing the owner token on `/unsafe/*` is an accident\nguard rather than a security boundary against a holder of the owner token.",
             "items": {
               "type": "string"
             },
@@ -15668,7 +15672,17 @@
           },
           {
             "const": "admin",
-            "description": "Manage accounts, profile, groups, contacts, pins and mutes. Grants all other\naccount scopes on allowed accounts, but never managing tokens or stopping the daemon.",
+            "description": "Manage accounts, profile, groups, contacts, pins and mutes. Grants all other\naccount scopes on allowed accounts, but never managing tokens, stopping the daemon,\nor calling `/unsafe/*` routes.",
+            "type": "string"
+          },
+          {
+            "const": "unsafe-rpc",
+            "description": "Opt-in unsafe scope for sending raw authenticated WeChat requests (`POST /unsafe/rpc`).\nNever implied by `send`, `admin`, or the default owner token (the owner token can mint\ntokens with this scope, so refusing it directly is an accident guard, not a boundary).",
+            "type": "string"
+          },
+          {
+            "const": "unsafe-save",
+            "description": "Opt-in unsafe scope for unsafe local save routes under `/unsafe/*` (paired with `unsafe-rpc`).\nNever implied by `admin` or the default owner token.",
             "type": "string"
           }
         ]
@@ -15947,6 +15961,136 @@
           "status"
         ],
         "type": "object"
+      },
+      "UnsafeRpcBaseRequestMode": {
+        "description": "Whether the caller supplies protobuf field 1 (`BaseRequest`) or asks the daemon to prepend it.",
+        "oneOf": [
+          {
+            "const": "caller",
+            "description": "Send the caller's decoded request bytes verbatim.",
+            "type": "string"
+          },
+          {
+            "const": "prepend_field_1",
+            "description": "Build protobuf field 1 (`BaseRequest`) from the active session's device and UIN and prepend it ahead of the caller's bytes.",
+            "type": "string"
+          }
+        ]
+      },
+      "UnsafeRpcRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /v1/accounts/{a}/unsafe/rpc`.\n\nUNSUPPORTED — ADVANCED USE ONLY. Sends raw bytes on the live signed-in WeChat session with\nno blocklist. Messages, posts, setting changes and financial requests take effect immediately,\nand sign-in, renewal or sign-out requests can desynchronize or break the daemon session.",
+        "properties": {
+          "baseRequest": {
+            "$ref": "#/components/schemas/UnsafeRpcBaseRequestMode",
+            "default": "caller",
+            "description": "Whether the caller provides protobuf field 1 (`caller`) or asks the daemon to prepend `BaseRequest` (`prepend_field_1`)."
+          },
+          "baseRequestScene": {
+            "default": null,
+            "description": "Scene number placed inside the prepended `BaseRequest` when `baseRequest` is `prepend_field_1`. Defaults to `0`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "bodyBase64": {
+            "description": "Standard base64-encoded request payload bytes (max 512 KiB decoded). Never logged or stored.",
+            "type": "string"
+          },
+          "cgi": {
+            "description": "Non-zero WeChat command number for the authenticated short-link envelope.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "description": "Short-link path starting with `/` (ASCII printable, no query, fragment or `..`, max 256 bytes).",
+            "type": "string"
+          },
+          "timeoutSeconds": {
+            "default": null,
+            "description": "Per-request transport timeout in seconds (`1..=60`, default `30`).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "transport": {
+            "$ref": "#/components/schemas/UnsafeRpcTransport",
+            "default": "short",
+            "description": "Transport to use (`short` only; `long` returns `400 unsupported_transport`)."
+          }
+        },
+        "required": [
+          "cgi",
+          "path",
+          "bodyBase64"
+        ],
+        "type": "object"
+      },
+      "UnsafeRpcResponse": {
+        "description": "Verified raw reply returned by `POST /v1/accounts/{a}/unsafe/rpc`.",
+        "properties": {
+          "cgi": {
+            "description": "Command number echoed from the request.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cookieUpdated": {
+            "description": "True when the verified outer envelope carried a non-empty updated session cookie that was saved.",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "Short-link path echoed from the request.",
+            "type": "string"
+          },
+          "replyBase64": {
+            "description": "Standard base64-encoded decrypted reply payload bytes (max 4 MiB decoded). Never logged or stored.",
+            "type": "string"
+          },
+          "replyBytes": {
+            "description": "Byte length of the decoded reply payload.",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "transport": {
+            "$ref": "#/components/schemas/UnsafeRpcTransport",
+            "description": "Transport that carried the exchange."
+          }
+        },
+        "required": [
+          "transport",
+          "cgi",
+          "path",
+          "replyBase64",
+          "replyBytes",
+          "cookieUpdated"
+        ],
+        "type": "object"
+      },
+      "UnsafeRpcTransport": {
+        "description": "Transport used to deliver a raw WeChat request.",
+        "oneOf": [
+          {
+            "const": "short",
+            "description": "Authenticated short-link HTTP-over-MMTLS exchange (the only transport supported in v1).",
+            "type": "string"
+          },
+          {
+            "const": "long",
+            "description": "Persistent long-link push socket (reserved for future use; currently rejected with `unsupported_transport`).",
+            "type": "string"
+          }
+        ]
       },
       "UpdateAccountRequest": {
         "additionalProperties": false,
@@ -28697,6 +28841,74 @@
         ]
       }
     },
+    "/v1/accounts/{a}/unsafe/rpc": {
+      "post": {
+        "operationId": "unsafeRpc",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnsafeRpcRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsafeRpcResponse"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "unsafe-rpc"
+            ]
+          }
+        ],
+        "summary": "UNSUPPORTED: Send raw bytes on the signed-in short-link session with no blocklist and return the raw reply. Disabled by default (allowUnsafeProtocol = true in server/config.toml), refuses the owner token and admin, requires scope unsafe-rpc and Idempotency-Key. Messages, posts, setting changes and financial requests take effect immediately; sign-in, renewal or sign-out requests can break the live daemon session. Never retried automatically; request and reply bytes are never logged or stored.",
+        "tags": [
+          "unsafe"
+        ],
+        "x-agent-wechat-scope": "exact scope only (owner token and admin refused; requires allowUnsafeProtocol)",
+        "x-agent-wechat-unsafe": true
+      }
+    },
     "/v1/accounts/{a}/uploads": {
       "post": {
         "operationId": "uploadSource",
@@ -29176,6 +29388,10 @@
     {
       "description": "API tokens, which only the owner token can manage.",
       "name": "tokens"
+    },
+    {
+      "description": "Opt-in unsupported advanced routes (disabled by default; require allowUnsafeProtocol = true and dedicated unsafe-* scopes; refuse the owner token and admin).",
+      "name": "unsafe"
     }
   ]
 }

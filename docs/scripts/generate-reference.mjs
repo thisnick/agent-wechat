@@ -221,11 +221,15 @@ function httpPages() {
   for (const [path, item] of Object.entries(api.paths)) {
     for (const [method, op] of Object.entries(item)) {
       if (!op || typeof op !== "object" || !op.responses) continue;
-      // Leave out the older paths of renamed routes, as the CLI pages leave out aliases.
-      if (op.deprecated) continue;
+      // Leave out the older paths of renamed routes, as the CLI pages leave out aliases,
+      // and leave out opt-in unsafe routes from the public docs site (they stay in interfaces/).
+      if (op.deprecated || op["x-agent-wechat-unsafe"]) continue;
       const tag = op.tags?.[0] ?? "system";
       byTag.get(tag)?.operations.push({ path, method: method.toUpperCase(), op });
     }
+  }
+  for (const [name, tag] of [...byTag.entries()]) {
+    if (tag.operations.length === 0) byTag.delete(name);
   }
   const pages = {};
   const title = (name) => name[0].toUpperCase() + name.slice(1);

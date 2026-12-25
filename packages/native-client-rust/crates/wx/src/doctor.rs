@@ -309,22 +309,15 @@ pub(crate) async fn diagnose(
                 .token_file
                 .clone()
                 .unwrap_or_else(|| data_dir.join("api-token"));
-            let fallback = ServerConfig {
-                schema_version: 1,
-                config_file: config_file.clone(),
-                config_present: config_file.exists(),
+            let config_present = config_file.exists();
+            let fallback = ServerConfig::fallback(
+                config_file,
+                config_present,
                 data_dir,
                 token_file,
-                token_explicit: overrides.token_file.is_some(),
-                storage_key_file: None,
-                profile_format_key_file: None,
+                overrides.token_file.is_some(),
                 listen,
-                network_listen: None,
-                tls_cert_file: None,
-                tls_key_file: None,
-                session_renewal_seconds: None,
-                computer_name: wechat_core::Core::DEFAULT_COMPUTER_NAME.to_owned(),
-            };
+            );
             (fallback, source, Some(err.to_string()))
         }
     };
@@ -374,30 +367,19 @@ pub(crate) async fn diagnose(
             continue;
         }
         let (other_checks, other_bug_report, other_trims) = if options.all {
-            let other_cfg = ServerConfig {
-                schema_version: 1,
-                config_file: item
-                    .server_config
+            let other_cfg = ServerConfig::fallback(
+                item.server_config
                     .clone()
                     .unwrap_or_else(|| item_dir.join("server.toml")),
-                config_present: item.server_config.as_ref().is_some_and(|p| p.exists()),
-                data_dir: item_dir.clone(),
-                token_file: item
-                    .token_file
+                item.server_config.as_ref().is_some_and(|p| p.exists()),
+                item_dir.clone(),
+                item.token_file
                     .clone()
                     .unwrap_or_else(|| item_dir.join("api-token")),
-                token_explicit: false,
-                storage_key_file: None,
-                profile_format_key_file: None,
-                listen: item
-                    .listen
+                false,
+                item.listen
                     .unwrap_or_else(|| "127.0.0.1:6174".parse().unwrap()),
-                network_listen: None,
-                tls_cert_file: None,
-                tls_key_file: None,
-                session_renewal_seconds: None,
-                computer_name: wechat_core::Core::DEFAULT_COMPUTER_NAME.to_owned(),
-            };
+            );
             let (_, cs, br, trims) = inspect_folder(
                 &other_cfg,
                 DataDirSource::Default,

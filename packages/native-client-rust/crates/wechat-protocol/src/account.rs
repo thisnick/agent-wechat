@@ -824,9 +824,57 @@ impl NativeClient {
     where
         F: FnOnce() -> Result<()>,
     {
-        let short =
-            Self::async_short_session(options, transport, short_link, &state.long_host).await?;
-        let packet = crate::business::AuthenticatedPacket::prepare(state, cgi, request)?;
+        let (plain, _) = Self::async_authenticated_rpc_step_observed(
+            options,
+            transport,
+            short_link,
+            exchange,
+            cancellation,
+            state,
+            prior_admission,
+            cgi,
+            path,
+            request,
+            before_submit,
+            false,
+        )
+        .await?;
+        Ok(plain)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn async_authenticated_rpc_step_observed<F>(
+        options: &NativeOptions,
+        transport: &crate::transport::ProtocolTransport,
+        short_link: &crate::mmtls::ShortLinkCache,
+        exchange: &Exchange,
+        cancellation: &AtomicBool,
+        state: &mut AccountState,
+        prior_admission: &mut bool,
+        cgi: u16,
+        path: &str,
+        request: &[u8],
+        before_submit: F,
+        mark_pre_submit: bool,
+    ) -> Result<(Vec<u8>, bool)>
+    where
+        F: FnOnce() -> Result<()>,
+    {
+        let wrap_pre_submit = |error: anyhow::Error, admitted: bool| {
+            if mark_pre_submit
+                && !admitted
+                && error.downcast_ref::<NativeRequestNotSubmitted>().is_none()
+            {
+                error.context(NativeRequestNotSubmitted)
+            } else {
+                error
+            }
+        };
+        let short = Self::async_short_session(options, transport, short_link, &state.long_host)
+            .await
+            .map_err(|error| wrap_pre_submit(error, *prior_admission))?;
+        let packet = crate::business::AuthenticatedPacket::prepare(state, cgi, request)
+            .map_err(|error| wrap_pre_submit(error, *prior_admission))?;
         let check = (|| {
             ensure!(
                 !cancellation.load(Ordering::Acquire),
@@ -841,28 +889,42 @@ impl NativeClient {
             }
             Err(error) => return Err(error),
         }
-        before_submit()?;
+        before_submit().map_err(|error| wrap_pre_submit(error, *prior_admission))?;
         *prior_admission = true;
-        let reply = crate::mmtls::short_exchange_async(
-            &short,
-            &state.short_host,
-            path,
-            &packet.packet,
-            options.timeout,
-            &*transport.http,
-            &*transport.clock,
-        )
-        .await
+        let reply = if mark_pre_submit {
+            crate::mmtls::short_exchange_raw_async(
+                &short,
+                &state.short_host,
+                path,
+                &packet.packet,
+                options.timeout,
+                &*transport.http,
+                &*transport.clock,
+            )
+            .await
+        } else {
+            crate::mmtls::short_exchange_async(
+                &short,
+                &state.short_host,
+                path,
+                &packet.packet,
+                options.timeout,
+                &*transport.http,
+                &*transport.clock,
+            )
+            .await
+        }
         .inspect_err(|_| {
             // Never retried here: the request may have reached the server.
             // The next request performs a new handshake instead.
             short_link.invalidate();
         })?;
         let (plain, cookie) = packet.decode_verified_transport_reply(&reply)?;
+        let cookie_updated = !cookie.is_empty() && cookie != state.cookie;
         if !cookie.is_empty() {
             state.cookie = cookie;
         }
-        Ok(plain)
+        Ok((plain, cookie_updated))
     }
 
     async fn account_single_rpc<T, Build, Decode>(&self, build: Build, decode: Decode) -> Result<T>
@@ -913,6 +975,58 @@ impl NativeClient {
                 )
                 .await?;
                 decode(&parts.state, reply)
+            }
+            .await;
+            (parts, result)
+        })
+        .await
+    }
+
+    pub(crate) async fn raw_authenticated_rpc_guarded_impl<Guard>(
+        &self,
+        request: crate::RawRpcRequest,
+        before_submit: Guard,
+    ) -> Result<crate::RawRpcReply>
+    where
+        Guard: FnOnce() -> Result<()> + crate::transport::MaybeSend + 'static,
+    {
+        request
+            .validate()
+            .map_err(|error| error.context(NativeRequestNotSubmitted))?;
+        let transport = self.transport.clone();
+        let mut options = self.options.clone();
+        if let Some(timeout) = request.timeout() {
+            options.timeout = timeout;
+        }
+        let runner = transport.clone();
+        self.run_account_exchange(&runner, move |mut parts| async move {
+            let result = async {
+                let encoded = request
+                    .encode_for_state(&parts.state)
+                    .map_err(|error| error.context(NativeRequestNotSubmitted))?;
+                let (plain, cookie_updated) = Self::async_authenticated_rpc_step_observed(
+                    &options,
+                    &transport,
+                    &parts.owner.short_link,
+                    &parts.exchange,
+                    &parts.cancellation,
+                    &mut parts.state,
+                    &mut parts.prior_admission,
+                    request.cgi(),
+                    request.path(),
+                    &encoded,
+                    before_submit,
+                    true,
+                )
+                .await?;
+                let mut plain = Zeroizing::new(plain);
+                if plain.len() > request.max_reply_bytes() {
+                    return Err(anyhow::Error::new(crate::RawRpcReplyTooLarge));
+                }
+                Ok(crate::RawRpcReply::new(
+                    std::mem::take(&mut *plain),
+                    cookie_updated,
+                ))
             }
             .await;
             (parts, result)
