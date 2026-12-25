@@ -2167,6 +2167,44 @@ button.video-poster:hover:not(:disabled) .video-play,
   width: 15px;
   height: 15px;
 }
+.thread-row-menu .menu-divider {
+  border: 0;
+  height: 1px;
+  background: var(--line);
+  margin: 4px 6px;
+}
+.thread-row-menu button.is-featured {
+  font-weight: 550;
+}
+.mark-unread-feedback {
+  margin: 4px 12px 6px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: color-mix(in srgb, #b42318 10%, var(--surface));
+  color: #b42318;
+  font-size: 11.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dark .mark-unread-feedback {
+  background: rgba(248, 156, 148, 0.14);
+  color: #f89c94;
+}
+.mark-unread-feedback-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.mark-unread-feedback button {
+  font-size: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  color: inherit;
+  white-space: nowrap;
+}
 .pin-detail-setting {
   display: flex;
   align-items: center;

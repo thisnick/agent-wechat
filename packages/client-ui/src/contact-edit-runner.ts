@@ -5,11 +5,11 @@ import { pause } from "./session.ts";
 import type { ContactChange, ContactDetailActions, ContactPrivacySnapshot } from "./contact-privacy.ts";
 import { contactKey, type ContactSnapshot } from "./contact-queries.ts";
 
-export type EditField = "privacy" | "remark" | "labels" | "star" | "block";
+export type EditField = "privacy" | "remark" | "description" | "labels" | "star" | "block";
 export type SaveState = "saving" | "syncing" | "unsynced" | "saved" | "failed" | "uncertain";
 export type EditChange = Extract<ContactChange, { action: EditField }>;
 
-const EDIT_ACTIONS: ReadonlySet<string> = new Set(["privacy", "remark", "labels", "star", "block"]);
+const EDIT_ACTIONS: ReadonlySet<string> = new Set(["privacy", "remark", "description", "labels", "star", "block"]);
 
 /** The submission's outcome is unknown: only Check (or Retry with the same key) may continue it. */
 export class EditUncertain extends Error {

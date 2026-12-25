@@ -20,6 +20,8 @@ export type ContactPrivacySnapshot = {
   privacy: ContactPrivacy | null;
   version: string;
   remark: string | null;
+  description: string | null;
+  remarkImageRevision: string | null;
   remarkPending: boolean;
   starred: boolean;
   blocked: boolean;
@@ -27,12 +29,17 @@ export type ContactPrivacySnapshot = {
 };
 /** The daemon's limit for a remark, in UTF-8 bytes after trimming. */
 export const MAX_CONTACT_REMARK_BYTES = 256;
+/** The daemon's limit for a private description, in UTF-8 bytes after normalizing CRLF and trimming. */
+export const MAX_CONTACT_DESCRIPTION_BYTES = 4096;
+/** The daemon's input size limit for a private remark image (10 MiB). */
+export const MAX_CONTACT_REMARK_IMAGE_BYTES = 10 * 1024 * 1024;
 /** WeChat confirms a saved remark through a separate lookup that no event announces. */
 export const REMARK_POLL_MS = 2_000;
 export const REMARK_POLL_LIMIT = 30;
-/** Friend edits save on their own: privacy after a short pause, the remark once typing stops. */
+/** Friend edits save on their own: privacy after a short pause, text once typing stops. */
 export const PRIVACY_AUTOSAVE_MS = 300;
 export const REMARK_AUTOSAVE_MS = 800;
+export const DESCRIPTION_AUTOSAVE_MS = 800;
 /** How long a field says "Saved" after its change is confirmed. */
 export const SAVED_FLASH_MS = 2_000;
 export const defaultContactPrivacy = (): ContactPrivacy => ({
@@ -70,6 +77,12 @@ export type ContactChange = { key: string; operation?: NativeOperation } & (
       contactId: string;
       /** `null` clears the remark. */
       input: { remark: string | null; expectedVersion: string };
+    }
+  | {
+      action: "description";
+      contactId: string;
+      /** `null` clears the private description. */
+      input: { description: string | null; expectedVersion: string };
     }
   | {
       action: "labels";
@@ -147,6 +160,7 @@ export const contactChangeActions = {
   remove: "remove_contact",
   privacy: "update_privacy",
   remark: "update_remark",
+  description: "update_description",
   labels: "set_labels",
   star: "star",
   block: "block",
@@ -174,6 +188,7 @@ export function contactDetailActions(connection: Connection, account: string): C
           return client.removeContact(account, change.contactId);
         case "privacy":
         case "remark":
+        case "description":
         case "labels":
         case "star":
         case "block":

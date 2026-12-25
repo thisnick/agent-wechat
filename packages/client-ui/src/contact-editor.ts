@@ -9,6 +9,7 @@ import {
   defaultContactPrivacy,
   readContactPrivacyWithPendingRetry,
   sameContactPrivacy,
+  DESCRIPTION_AUTOSAVE_MS,
   MAX_CONTACT_REMARK_BYTES,
   PRIVACY_AUTOSAVE_MS,
   REMARK_AUTOSAVE_MS,
@@ -34,6 +35,7 @@ import {
   type EditField,
   type SaveState,
 } from "./contact-edit-runner.ts";
+import { useContactDescriptionEditor } from "./contact-description-editor.ts";
 import { useContactMarksAndLabels } from "./contact-marks-editor.ts";
 
 export { EditBlocked, editReceipts, unsettled, type EditField, type SaveState };
@@ -49,13 +51,13 @@ export function shouldSkipRemarkEdit(
   return (snapshot.remark ?? null) === remark;
 }
 
-const ALL_FIELDS: readonly EditField[] = ["privacy", "remark", "labels", "star", "block"];
-const INITIAL_FLASH: Record<EditField, boolean> = { privacy: true, remark: true, labels: true, star: true, block: true };
+const ALL_FIELDS: readonly EditField[] = ["privacy", "remark", "description", "labels", "star", "block"];
+const INITIAL_FLASH: Record<EditField, boolean> = { privacy: true, remark: true, description: true, labels: true, star: true, block: true };
 
 /**
- * A friend's remark, relationship privacy, star, block, and labels on the contact card.
- * All edits share one mutation scope and receipt slot so each reads the contact's
- * current version when it starts. Works for both ordinary friends and WeCom contacts.
+ * A friend's remark, private description, relationship privacy, star, block, and labels
+ * on the contact card. All edits share one mutation scope and receipt slot so each reads
+ * the contact's current version when it starts. Works for both ordinary friends and WeCom contacts.
  */
 export function useContactEditor({
   connection,
@@ -64,6 +66,8 @@ export function useContactEditor({
   actions,
   paused,
   fallbackRemark,
+  fallbackDescription,
+  fallbackRemarkImageRevision,
   fallbackStarred,
   fallbackBlocked,
   fallbackLabels,
@@ -77,6 +81,8 @@ export function useContactEditor({
   paused: boolean;
   /** Catalog fallbacks shown until the contact snapshot has been read. */
   fallbackRemark: string | null | undefined;
+  fallbackDescription?: string | null;
+  fallbackRemarkImageRevision?: string | null;
   fallbackStarred?: boolean;
   fallbackBlocked?: boolean;
   fallbackLabels?: NativeContactLabelRef[];
@@ -116,6 +122,7 @@ export function useContactEditor({
 
   const scope = { id: `contact-edit:${account}:${id}` };
   const marksConfirmingRef = useRef<(data: ContactPrivacySnapshot | null | undefined, r: number) => boolean>(() => false);
+  const descriptionConfirmingRef = useRef<(data: ContactPrivacySnapshot | null | undefined, r: number) => boolean>(() => false);
 
   const query = useQuery(
     {
@@ -126,7 +133,10 @@ export function useContactEditor({
         const data = current.state.data;
         const done = current.state.dataUpdateCount + current.state.errorUpdateCount;
         const needsPoll =
-          data?.remarkPending || confirmingRemarkAt(data, current.state.dataUpdateCount) || marksConfirmingRef.current(data, current.state.dataUpdateCount);
+          data?.remarkPending ||
+          confirmingRemarkAt(data, current.state.dataUpdateCount) ||
+          descriptionConfirmingRef.current(data, current.state.dataUpdateCount) ||
+          marksConfirmingRef.current(data, current.state.dataUpdateCount);
         if (!needsPoll) {
           pollBase.current = null;
           return false;
@@ -165,16 +175,37 @@ export function useContactEditor({
       message: permission
         ? field === "remark"
           ? t("contactsUi.remarkPermission")
-          : field === "privacy"
-            ? t("contactsUi.privacyPermission")
-            : readableError(error)
+          : field === "description"
+            ? t("contactsUi.descriptionPermission")
+            : field === "privacy"
+              ? t("contactsUi.privacyPermission")
+              : readableError(error)
         : error instanceof EditFailed
           ? t("contactsUi.saveFailedDetail")
           : readableError(error),
-      retry: !permission && (field === "privacy" || field === "remark"),
+      retry: !permission && (field === "privacy" || field === "remark" || field === "description"),
     });
     runner.refresh();
   }
+
+  const description = useContactDescriptionEditor({
+    queryClient,
+    scope,
+    id,
+    saved,
+    fallbackDescription,
+    dataReads: currentReads.data,
+    runner,
+    failed,
+    onClearPollBase: () => {
+      pollBase.current = null;
+    },
+    setFlashDone,
+    uncertain,
+    fieldError,
+    onClearRetryError: () => setFieldError(null),
+  });
+  descriptionConfirmingRef.current = description.confirmingAt;
 
   const marks = useContactMarksAndLabels({
     queryClient,
@@ -266,6 +297,9 @@ export function useContactEditor({
         pollBase.current = null;
         setConfirm({ value: change.input.remark, after: reads().data, awaitSync: operationAwaitsContactSync(operation) });
         runner.refresh();
+      } else if (change.action === "description") {
+        description.setSync(change.input.description, reads().data, operationAwaitsContactSync(operation));
+        runner.refresh();
       } else {
         await runner.readFresh().catch(() => undefined);
         if (operationAwaitsContactSync(operation)) {
@@ -330,23 +364,28 @@ export function useContactEditor({
   const ready = !!friendId && !!saved && !query.isFetching && !uncertain && !checking && !permissionDenied && !readError && !paused;
   const privacyQueued = !!saved?.privacy && privacyEdited && !privacyMutation.isPending && fieldError?.field !== "privacy";
   const remarkQueued = remarkEdited && !remarkTooLong && !remarkMutation.isPending && fieldError?.field !== "remark";
+  const descriptionQueued = description.queued;
+  const descriptionDraft = description.draft;
+  const descriptionFlush = description.flushNow;
+  const commitDescriptionRef = useRef(description.commitDraft);
+  commitDescriptionRef.current = description.commitDraft;
   useEffect(() => {
-    if (!ready || (!privacyQueued && !remarkQueued)) return;
-    const timer = setTimeout(
-      () => {
-        setFieldError(null);
-        if (privacyQueued) {
-          setPrivacyEdits({});
-          privacyMutation.mutate(privacyEdits);
-        } else if (remarkDraft !== null) {
-          setRemarkFlush(false);
-          remarkMutation.mutate(remarkDraft.trim() || null);
-        }
-      },
-      privacyQueued ? PRIVACY_AUTOSAVE_MS : remarkFlush ? 0 : REMARK_AUTOSAVE_MS,
-    );
+    if (!ready || (!privacyQueued && !remarkQueued && !descriptionQueued)) return;
+    const delay = privacyQueued ? PRIVACY_AUTOSAVE_MS : remarkQueued ? (remarkFlush ? 0 : REMARK_AUTOSAVE_MS) : descriptionFlush ? 0 : DESCRIPTION_AUTOSAVE_MS;
+    const timer = setTimeout(() => {
+      setFieldError(null);
+      if (privacyQueued) {
+        setPrivacyEdits({});
+        privacyMutation.mutate(privacyEdits);
+      } else if (remarkQueued && remarkDraft !== null) {
+        setRemarkFlush(false);
+        remarkMutation.mutate(remarkDraft.trim() || null);
+      } else if (descriptionQueued && descriptionDraft !== null) {
+        commitDescriptionRef.current();
+      }
+    }, delay);
     return () => clearTimeout(timer);
-  }, [ready, privacyQueued, remarkQueued, privacyEdits, remarkDraft, remarkFlush, saved]);
+  }, [ready, privacyQueued, remarkQueued, descriptionQueued, privacyEdits, remarkDraft, remarkFlush, descriptionDraft, descriptionFlush, saved]);
 
   function status(field: EditField): SaveState | null {
     if (uncertain?.action === field) return "uncertain";
@@ -355,14 +394,17 @@ export function useContactEditor({
         ? privacyMutation
         : field === "remark"
           ? remarkMutation
-          : field === "labels"
-            ? marks.labelsMutation
-            : field === "star"
-              ? marks.starMutation
-              : marks.blockMutation;
+          : field === "description"
+            ? description.mutation
+            : field === "labels"
+              ? marks.labelsMutation
+              : field === "star"
+                ? marks.starMutation
+                : marks.blockMutation;
     if (mutation.isPending) return "saving";
     if (fieldError?.field === field) return "failed";
     if (field === "remark" && remarkConfirming) return pollExpired ? "unsynced" : "syncing";
+    if (field === "description" && description.confirming) return pollExpired ? "unsynced" : "syncing";
     if (field === "star" && marks.starConfirming) return pollExpired ? "unsynced" : "syncing";
     if (field === "block" && marks.blockConfirming) return pollExpired ? "unsynced" : "syncing";
     if (field === "labels" && marks.labelsConfirming) return pollExpired ? "unsynced" : "syncing";
@@ -427,6 +469,16 @@ export function useContactEditor({
       if (remarkEdited) setRemarkFlush(true);
       else if (remarkDraft !== null && savingRemark === undefined) setRemarkDraft(null);
     },
+    descriptionInput: description.inputRef,
+    descriptionValue: description.value,
+    descriptionBytes: description.bytes,
+    descriptionTooLong: description.tooLong,
+    descriptionInvalidChars: description.invalidChars,
+    setDescription: description.setDescription,
+    leaveDescription: description.leaveDescription,
+    remarkImageRevision: saved ? saved.remarkImageRevision : (fallbackRemarkImageRevision ?? null),
+    remarkPending: saved?.remarkPending === true,
+    dataReads: currentReads.data,
     starred,
     setStarred(value: boolean) {
       if (!saved || uncertain || checking || permissionDenied || readError || paused) return;
@@ -444,7 +496,9 @@ export function useContactEditor({
       marks.labelsMutation.mutate(ids);
     },
     flush() {
-      if (ready && remarkQueued && !privacyQueued && remarkDraft !== null) remarkMutation.mutate(remarkDraft.trim() || null);
+      if (!ready || privacyQueued) return;
+      if (remarkQueued && remarkDraft !== null) remarkMutation.mutate(remarkDraft.trim() || null);
+      if (descriptionQueued) description.commitDraft();
     },
     status,
     detail(field: EditField) {
