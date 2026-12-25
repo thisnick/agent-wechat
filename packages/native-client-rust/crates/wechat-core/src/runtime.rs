@@ -55,9 +55,7 @@ mod message_reminders;
 pub(crate) mod message_results;
 #[path = "text_status.rs"]
 mod text_status;
-pub use message_results::{
-    MessageResultProvider, MessageSecurityCheck, MessageTranscript, TranscriptStatus,
-};
+pub use message_results::{MessageResultProvider, MessageTranscript, TranscriptStatus};
 #[path = "message_translations.rs"]
 mod message_translations;
 #[path = "metadata.rs"]

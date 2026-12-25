@@ -7,6 +7,22 @@ use wechat_protocol::wire::AddMessage;
 /// The message type of a system notice, which the official client stores.
 pub(crate) const STORED_TYPE: i32 = 10000;
 
+/// Strip an optional `"sender:\n"` envelope before the opening `<` of a
+/// system notice. The official client writes group notices with their
+/// `room@chatroom:\n` prefix kept in `message_content`.
+pub(crate) fn strip_envelope(content: &str) -> Option<&str> {
+    let trimmed = content.trim_start();
+    if trimmed.starts_with('<') {
+        return Some(trimmed);
+    }
+    let (sender, xml) = content.split_once(":\n")?;
+    let valid_sender =
+        !sender.is_empty() && sender.len() <= 512 && !sender.chars().any(char::is_control);
+    valid_sender
+        .then(|| xml.trim_start())
+        .filter(|xml| xml.starts_with('<'))
+}
+
 /// The XML of a received system control. In a group it can follow a
 /// "sender:\n" envelope, whose sender is a member or the group itself.
 pub(crate) fn control_xml(message: &AddMessage) -> Option<&str> {
@@ -14,8 +30,9 @@ pub(crate) fn control_xml(message: &AddMessage) -> Option<&str> {
         return None;
     }
     let text = std::str::from_utf8(&message.content).ok()?;
-    if text.trim_start().starts_with('<') {
-        return Some(text);
+    let trimmed = text.trim_start();
+    if trimmed.starts_with('<') {
+        return Some(trimmed);
     }
     if !["@chatroom", "@im.chatroom"]
         .iter()
@@ -23,8 +40,7 @@ pub(crate) fn control_xml(message: &AddMessage) -> Option<&str> {
     {
         return None;
     }
-    let (sender, xml) = text.split_once(":\n")?;
-    (!sender.is_empty() && sender.len() <= 512).then_some(xml)
+    strip_envelope(text)
 }
 
 /// Whether a message is one of these notices in its stored form. They never

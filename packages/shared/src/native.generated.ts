@@ -2658,13 +2658,6 @@ threadId: string,
  */
 serverId: string | null,
 /**
- * The number WeChat gave a received message in this account's sync. Numbers grow across all
- * of the account's chats, not within one. A skipped number can be a missed message, but also
- * a message this account sent or a control that isn't shown as a message. Omitted for
- * messages sent from here and when the saved message has none.
- */
-serverSequence?: number,
-/**
  * ID of the sender. Null for system notices and when the sender cannot be determined.
  */
 senderId: string | null,
@@ -2714,11 +2707,6 @@ transcript?: MessageTranscript,
  * `POST /v1/accounts/{account}/messages/{id}/translation`. Omitted when there is none.
  */
 translation?: MessageTranslation,
-/**
- * The result of WeChat's safety check of the message, such as a shared link that WeChat wants
- * shown folded. It can arrive after the message. Omitted when WeChat sent none.
- */
-security?: MessageSecurityCheck,
 /**
  * Recall details. Present only when the message was recalled, in which case `body` is
  * `[Message recalled]`.
@@ -5002,25 +4990,6 @@ export type MessageTranslationRemoval = {
  * ID of the message.
  */
 messageId: string, };
-export type MessageSecurityCheck = {
-/**
- * WeChat's `fold-reduce` value. It is 1 for a shared link that WeChat wants shown folded.
- * Omitted when WeChat sent none.
- */
-foldReduce?: number,
-/**
- * WeChat's `block-range` value. Omitted when WeChat sent none.
- */
-blockRange?: number,
-/**
- * WeChat's `risk-file-flag` value, set for a file it considers risky. Omitted when WeChat
- * sent none.
- */
-riskFileFlag?: number,
-/**
- * Page with WeChat's warning about the message. Omitted when there is none.
- */
-riskWarningUrl?: string, };
 export type TranscriptStatus = "done" | "failed";
 export type MessageTranscript = {
 /**
@@ -5617,7 +5586,8 @@ completedBytes: number,
 totalBytes: number | null,
 /**
  * Details of the outcome. Its fields depend on the job, and it is null until there is
- * something to report. A `send_batch` job reports a `MediaBatchResult`.
+ * something to report. When WeChat refused a media or sticker send, `result.serviceCode`
+ * holds WeChat's own result code. A `send_batch` job reports a `MediaBatchResult`.
  */
 result: unknown,
 /**
@@ -7147,7 +7117,7 @@ notifySwitchStatus?: number,
 items: Array<OfficialAccountNoticeTemplate>, };
 export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "moment_notice.read" | "moment_feed.updated" | "moment_feed.read" | "moment.published" | "account.push" | "projection.blocked" | "group.refresh_blocked";
 export type MessageDirection = "incoming" | "outgoing";
-export type MessageChange = "file_upload_completed" | "file_upload_removed" | "payment_status_changed" | "voice_note_finished" | "chat_history_expanded" | "security_checked";
+export type MessageChange = "file_upload_completed" | "file_upload_removed" | "payment_status_changed" | "voice_note_finished" | "chat_history_expanded";
 export type ContactChangeSource = "remote_sync" | "openim";
 export type ThreadReadEffect = {
 /**

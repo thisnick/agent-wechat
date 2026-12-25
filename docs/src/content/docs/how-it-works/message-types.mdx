@@ -48,11 +48,9 @@ Accepting or sending back a transfer moves real money. The daemon does what the 
 
 Inspecting or opening an ordinary (non-WeCom) red packet in a one-to-one or group chat follows the same pattern as the official Linux app: the daemon checks the cover status first, sends the open request at most once when it is openable, loads receipt details when needed, and saves the resulting status in the account's profile. Opening is never retried automatically; if a reply is lost, a read-only cover check reconciles the status when possible and otherwise returns `unknown`. See [Inspect or open a red packet](/use/send/#inspect-or-open-a-red-packet).
 
-## Group notices and safety checks
+## Group notices
 
-When someone renames a group, is invited or joins, WeChat sends a sentence with placeholders and the names to put in them. The daemon saves the notice in the chat as the official Linux app does and returns the finished sentence as the message's text. It doesn't count as unread.
-
-WeChat can check a message after delivering it, for example a shared link, and ask apps to show it folded or with a warning. The daemon saves the result with the message and returns it as `security`. Clients get a `message.updated` event with `change: "security_checked"`. A result that arrives before its message waits up to seven days for it. The daemon only reports the result: it doesn't hide or block the message.
+When someone renames a group, is invited or joins, WeChat sends a template notice with placeholders and the names to put in them. The daemon saves supported notices in the chat as the official Linux app does and returns the finished sentence as the message's text. Unsupported template kinds fall back to the desktop plain-text wording when WeChat supplies one, or are skipped otherwise. Group notices don't count as unread.
 
 ## Call records
 

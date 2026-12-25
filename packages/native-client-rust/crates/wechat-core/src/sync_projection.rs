@@ -191,7 +191,6 @@ fn message_blocker(message: &AddMessage) -> ProjectionBlocked {
                         ensure!(!enveloped || member, codes::INVALID_CONTROL_XML);
                         Some("revokemsg")
                     }
-                    Some("secmsg") => Some("secmsg"),
                     Some("sysmsgtemplate") => Some("sysmsgtemplate"),
                     Some("paymsg") => Some("paymsg"),
                     Some("ilinkvoip") => Some("ilinkvoip"),
@@ -233,7 +232,9 @@ fn identity(value: &str) -> Result<()> {
     Ok(())
 }
 fn envelope(message: &AddMessage) -> Result<(String, &[u8])> {
-    if is_group_chat_id(&message.from) && !message.outgoing && message.message_type != 10000 {
+    if message.message_type == crate::system_notices::STORED_TYPE {
+        Ok((String::new(), &message.content))
+    } else if is_group_chat_id(&message.from) && !message.outgoing {
         let end = message
             .content
             .windows(2)
@@ -1096,7 +1097,7 @@ impl Core {
                 created_by_this_intent: true,
             },
         )?;
-        self.announce_local_send(account, destination, server_message_id, &source, receipt)?;
+        self.announce_local_send(account, destination, &source, receipt)?;
         Ok(source)
     }
 }
@@ -3122,7 +3123,7 @@ impl Core {
                 created_by_this_intent: true,
             },
         )?;
-        self.announce_local_send(account, destination, server_message_id, &source, receipt)?;
+        self.announce_local_send(account, destination, &source, receipt)?;
         Ok(source)
     }
 }

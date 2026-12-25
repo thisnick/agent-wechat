@@ -919,7 +919,7 @@ response MediaJob.id | string, required | Job ID.
 response MediaJob.kind | string, required | `send`, `send_batch`, `download`, `sticker_prepare`, `sticker_saved`, `sticker_pack`, `sticker_acquire` or `sticker_send`.
 response MediaJob.phase | string, required | Current step: `queued`, `preparing`, `downloading`, `reserving`, `uploading`, `submitting`, `readback`, `projecting` or `completed`.
 response MediaJob.reason | string, required, nullable | Error code of the last failure. Null when there has been none.
-response MediaJob.result | any, required | Details of the outcome. Its fields depend on the job, and it is null until there is something to report. A `send_batch` job reports a `MediaBatchResult`.
+response MediaJob.result | any, required | Details of the outcome. Its fields depend on the job, and it is null until there is something to report. When WeChat refused a media or sticker send, `result.serviceCode` holds WeChat's own result code. A `send_batch` job reports a `MediaBatchResult`.
 response MediaJob.retryable | boolean, required | True when the job can be retried.
 response MediaJob.serverMessageId | string, required, nullable | WeChat's ID of the sent message once WeChat accepted it. Null until then.
 response MediaJob.sourceId | string, required, nullable | ID of the uploaded source being sent. Null for downloads.
@@ -2005,14 +2005,8 @@ response NativeMessage.recall | object, nullable | Recall details. Present only 
 response NativeMessage.recall.observedAt | string, required | When the daemon first saw the recall, as an RFC 3339 time.
 response NativeMessage.recall.recalledAt | string, nullable | When WeChat says the message was recalled, as an RFC 3339 time. Omitted when that time is not known.
 response NativeMessage.recall.replacementText | string, nullable | The notice text WeChat saved in place of the message. Omitted or null when there is none.
-response NativeMessage.security | object, nullable | The result of WeChat's safety check of the message, such as a shared link that WeChat wants shown folded. It can arrive after the message. Omitted when WeChat sent none.
-response NativeMessage.security.blockRange | integer, nullable, min 0, format uint32 | WeChat's `block-range` value. Omitted when WeChat sent none.
-response NativeMessage.security.foldReduce | integer, nullable, min 0, format uint32 | WeChat's `fold-reduce` value. It is 1 for a shared link that WeChat wants shown folded. Omitted when WeChat sent none.
-response NativeMessage.security.riskFileFlag | integer, nullable, min 0, format uint32 | WeChat's `risk-file-flag` value, set for a file it considers risky. Omitted when WeChat sent none.
-response NativeMessage.security.riskWarningUrl | string, nullable | Page with WeChat's warning about the message. Omitted when there is none.
 response NativeMessage.senderId | string, required, nullable | ID of the sender. Null for system notices and when the sender cannot be determined.
 response NativeMessage.serverId | string, required, nullable | WeChat's own ID for the message, as a string because it can exceed the largest whole number JavaScript holds exactly. Null when the saved message has none.
-response NativeMessage.serverSequence | integer, nullable, min 0, format uint32 | The number WeChat gave a received message in this account's sync. Numbers grow across all of the account's chats, not within one. A skipped number can be a missed message, but also a message this account sent or a control that isn't shown as a message. Omitted for messages sent from here and when the saved message has none.
 response NativeMessage.summary | object, nullable | Structured read-only summary for supported rich message types: contact cards (`42`, `49/50`), passive notices (`49/17`, `49/74`, `49/87`) and group notes (`49/53`). Omitted for other messages.
 response NativeMessage.summary.accountId | string, nullable, when kind official_account_articles | Username of the Official Account that sent the push, when carried in the message.
 response NativeMessage.summary.alias | string, nullable, when kind contact_card | Public WeChat alias carried on the card. Omitted when absent.
@@ -2303,14 +2297,8 @@ response NativeMessagePage.items[]<NativeMessage>.recall | object, nullable | Re
 response NativeMessagePage.items[]<NativeMessage>.recall.observedAt | string, required | When the daemon first saw the recall, as an RFC 3339 time.
 response NativeMessagePage.items[]<NativeMessage>.recall.recalledAt | string, nullable | When WeChat says the message was recalled, as an RFC 3339 time. Omitted when that time is not known.
 response NativeMessagePage.items[]<NativeMessage>.recall.replacementText | string, nullable | The notice text WeChat saved in place of the message. Omitted or null when there is none.
-response NativeMessagePage.items[]<NativeMessage>.security | object, nullable | The result of WeChat's safety check of the message, such as a shared link that WeChat wants shown folded. It can arrive after the message. Omitted when WeChat sent none.
-response NativeMessagePage.items[]<NativeMessage>.security.blockRange | integer, nullable, min 0, format uint32 | WeChat's `block-range` value. Omitted when WeChat sent none.
-response NativeMessagePage.items[]<NativeMessage>.security.foldReduce | integer, nullable, min 0, format uint32 | WeChat's `fold-reduce` value. It is 1 for a shared link that WeChat wants shown folded. Omitted when WeChat sent none.
-response NativeMessagePage.items[]<NativeMessage>.security.riskFileFlag | integer, nullable, min 0, format uint32 | WeChat's `risk-file-flag` value, set for a file it considers risky. Omitted when WeChat sent none.
-response NativeMessagePage.items[]<NativeMessage>.security.riskWarningUrl | string, nullable | Page with WeChat's warning about the message. Omitted when there is none.
 response NativeMessagePage.items[]<NativeMessage>.senderId | string, required, nullable | ID of the sender. Null for system notices and when the sender cannot be determined.
 response NativeMessagePage.items[]<NativeMessage>.serverId | string, required, nullable | WeChat's own ID for the message, as a string because it can exceed the largest whole number JavaScript holds exactly. Null when the saved message has none.
-response NativeMessagePage.items[]<NativeMessage>.serverSequence | integer, nullable, min 0, format uint32 | The number WeChat gave a received message in this account's sync. Numbers grow across all of the account's chats, not within one. A skipped number can be a missed message, but also a message this account sent or a control that isn't shown as a message. Omitted for messages sent from here and when the saved message has none.
 response NativeMessagePage.items[]<NativeMessage>.summary | object, nullable | Structured read-only summary for supported rich message types: contact cards (`42`, `49/50`), passive notices (`49/17`, `49/74`, `49/87`) and group notes (`49/53`). Omitted for other messages.
 response NativeMessagePage.items[]<NativeMessage>.summary.accountId | string, nullable, when kind official_account_articles | Username of the Official Account that sent the push, when carried in the message.
 response NativeMessagePage.items[]<NativeMessage>.summary.alias | string, nullable, when kind contact_card | Public WeChat alias carried on the card. Omitted when absent.
@@ -2943,14 +2931,8 @@ response NativeTransferPage.items[].message.recall | object, nullable | Recall d
 response NativeTransferPage.items[].message.recall.observedAt | string, required | When the daemon first saw the recall, as an RFC 3339 time.
 response NativeTransferPage.items[].message.recall.recalledAt | string, nullable | When WeChat says the message was recalled, as an RFC 3339 time. Omitted when that time is not known.
 response NativeTransferPage.items[].message.recall.replacementText | string, nullable | The notice text WeChat saved in place of the message. Omitted or null when there is none.
-response NativeTransferPage.items[].message.security | object, nullable | The result of WeChat's safety check of the message, such as a shared link that WeChat wants shown folded. It can arrive after the message. Omitted when WeChat sent none.
-response NativeTransferPage.items[].message.security.blockRange | integer, nullable, min 0, format uint32 | WeChat's `block-range` value. Omitted when WeChat sent none.
-response NativeTransferPage.items[].message.security.foldReduce | integer, nullable, min 0, format uint32 | WeChat's `fold-reduce` value. It is 1 for a shared link that WeChat wants shown folded. Omitted when WeChat sent none.
-response NativeTransferPage.items[].message.security.riskFileFlag | integer, nullable, min 0, format uint32 | WeChat's `risk-file-flag` value, set for a file it considers risky. Omitted when WeChat sent none.
-response NativeTransferPage.items[].message.security.riskWarningUrl | string, nullable | Page with WeChat's warning about the message. Omitted when there is none.
 response NativeTransferPage.items[].message.senderId | string, required, nullable | ID of the sender. Null for system notices and when the sender cannot be determined.
 response NativeTransferPage.items[].message.serverId | string, required, nullable | WeChat's own ID for the message, as a string because it can exceed the largest whole number JavaScript holds exactly. Null when the saved message has none.
-response NativeTransferPage.items[].message.serverSequence | integer, nullable, min 0, format uint32 | The number WeChat gave a received message in this account's sync. Numbers grow across all of the account's chats, not within one. A skipped number can be a missed message, but also a message this account sent or a control that isn't shown as a message. Omitted for messages sent from here and when the saved message has none.
 response NativeTransferPage.items[].message.summary | object, nullable | Structured read-only summary for supported rich message types: contact cards (`42`, `49/50`), passive notices (`49/17`, `49/74`, `49/87`) and group notes (`49/53`). Omitted for other messages.
 response NativeTransferPage.items[].message.summary.accountId | string, nullable, when kind official_account_articles | Username of the Official Account that sent the push, when carried in the message.
 response NativeTransferPage.items[].message.summary.alias | string, nullable, when kind contact_card | Public WeChat alias carried on the card. Omitted when absent.

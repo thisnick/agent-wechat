@@ -1,14 +1,12 @@
 ---
 "@agent-wechat/cli": minor
 "@agent-wechat/desktop": minor
-"@agent-wechat/rust-crates": minor
+"@agent-wechat/rust-crates": patch
 ---
 
-Read group notices and safety checks that WeChat sends as system controls, and report more about messages and refused sends.
+Read group template notices and group-named system controls, and report WeChat's refusal code on refused text and media sends (thanks @lazyalex616).
 
-- A renamed group, an invitation and similar notices appear in the chat as system messages. They were skipped.
-- The result of WeChat's safety check of a message, such as a shared link it wants shown folded, is saved with the message and returned as `security`. A `message.updated` event reports it with `change: "security_checked"`.
-- System controls whose sender is the group itself are read. They were skipped as unreadable.
-- A message has `serverSequence`, the number WeChat gave it in the account's sync.
-- A send that WeChat refused has `serviceCode`, WeChat's own code, next to `errorCode`.
-- `wechat-profile` can read and save a message's safety check (`MessageSecurity`, `apply_message_security`).
+- Group template notices such as a renamed group, an invitation or a QR code join appear in the chat as system messages without incrementing unread counts, matching the official Linux client's supported template types and desktop plain-text fallback, and reading official-written rows that keep their group prefix.
+- Group system controls whose envelope names the group itself are handled instead of skipped as unreadable, and stored group pin notices with that prefix are read cleanly.
+- Refused text sends expose WeChat's result code in `serviceCode` alongside `errorCode`, and refused media sends also expose it at `result.serviceCode`.
+- `wechat-profile` allows an empty sender on projected system notices, matching the official client.

@@ -125,7 +125,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 
 The reply is `202` with a send. Poll `GET /sends/{id}`, or look it up by key with `GET /sends/by-idempotency-key?key=...`. Media sends are jobs: stage the bytes with `POST /uploads`, send the source ID, and poll `GET /media-jobs/{id}`. Other slow work, such as sign-in, returns an operation to poll at `GET /account-operations/{id}`. Closing your request does not cancel it. These two routes were called `/jobs/{id}` and `/operations/{id}` before, and the older paths still work.
 
-A send in state `needs_review` has an unknown outcome: WeChat may have accepted it. Check the chat; don't resend with a new key. [Sends and recovery](/how-it-works/sends/) explains the states. When WeChat refused a send (`errorCode` `service_rejected`), `serviceCode` is the code WeChat gave.
+A send in state `needs_review` has an unknown outcome: WeChat may have accepted it. Check the chat; don't resend with a new key. [Sends and recovery](/how-it-works/sends/) explains the states. When WeChat refused a send (`errorCode` `service_rejected`), `serviceCode` is the code WeChat gave; a refused media job reports it at `result.serviceCode`.
 
 ## Clients
 
@@ -140,6 +140,5 @@ A send in state `needs_review` has an unknown outcome: WeChat may have accepted 
 - **`unknown` doesn't mean a friend or a personal account.** A contact's `relation` is `friend` or `non_contact` when the saved data establishes it, and `unknown` when it can't. A peer's `classification` can be `unknown` or missing. Don't treat either as a friend, personal-account or Official Account signal.
 - **A forwarded chat history can arrive late.** Its card may show up after later messages, and when its body is fetched afterward you get a `message.updated` event. Fetch `GET /messages/{messageId}` again to read the update.
 - **A file can replace its upload notice.** While the sender uploads a file, the chat holds an upload notice (`summary.kind` `file_upload`); asking for its attachment returns `file_upload_pending`. When the file arrives, the same message ID becomes the file and you get `message.updated` with `change: "file_upload_completed"`, not a second `message.committed`. In the rare case that the file was already saved, or was recalled before it arrived, the notice is deleted instead and you get `message.updated` with `change: "file_upload_removed"`; the message no longer exists.
-- **A gap in `serverSequence` is a hint, not proof of a missed message.** WeChat numbers everything it syncs to the account, across all chats. Messages sent from here and controls that aren't shown as messages take numbers too.
 - A media `state` can be `pending`, `available`, `failed`, `cancelled`, `expired` or `unsupported`. `retryable` says whether asking again can still work: a failed image, voice note or sticker can be requested again. See [Send and download attachments](/use/media/).
 </Aside>

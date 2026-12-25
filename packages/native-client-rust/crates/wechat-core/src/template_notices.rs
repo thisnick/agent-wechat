@@ -1,22 +1,79 @@
 //! System notices worded by a template, such as a renamed group, an
 //! invitation or a member who joined by QR code.
 //!
-//! One arrives as a type-10002 `<sysmsg type="sysmsgtemplate">`. Its template
-//! holds `$name$` placeholders, and a list of links says what each stands
-//! for: members, plain text, or an action such as undoing an invitation. The
-//! official Linux 4.1.13.29 client fills the template in from that list.
+//! One arrives as a type-10002 `<sysmsg type="sysmsgtemplate">`. The official
+//! desktop client expands `<template>` and `<link_list>` only for three
+//! template types (`tmpl_type_profile`, `tmpl_type_profilewithrevoke` and
+//! `tmpl_type_profilewithrevokeqrcode`). For any other template type it uses
+//! `<pc_plain>` when present and otherwise drops the notice.
 use crate::quotes::{child, leaf};
 use std::collections::BTreeMap;
 use wechat_protocol::wire::AddMessage;
 
 const SYSMSG_TYPE: &str = "sysmsgtemplate";
-/// The template whose sentence for desktop clients is in `pc_plain`.
-const QR_CODE_TEMPLATE: &str = "tmpl_type_profilewithrevokeqrcode";
+/// The three `content_template/@type` values whose `<template>` and
+/// `<link_list>` the official desktop client expands.
+const EXPANDED_TEMPLATES: [&str; 3] = [
+    "tmpl_type_profile",
+    "tmpl_type_profilewithrevoke",
+    "tmpl_type_profilewithrevokeqrcode",
+];
 const MAX_XML_BYTES: usize = 64 * 1024;
 /// The longest sentence shown.
 const MAX_TEXT_BYTES: usize = 16 * 1024;
 
-/// The names of the members in a link, joined by its separator.
+/// Whether `name` has the form of a `$placeholder$` name inside a template.
+fn is_placeholder_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+/// Whether `text` contains an unexpanded `$placeholder$` token.
+fn contains_placeholder(text: &str) -> bool {
+    let mut rest = text;
+    while let Some(start) = rest.find('$') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('$') else {
+            return false;
+        };
+        if is_placeholder_name(&after[..end]) {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
+/// Whether `text` contains XML-like markup such as `<a ...>`, `</link>`,
+/// `<_wc_custom_link_ ...>` or `<!...>`. Plain comparisons or arrows such as
+/// `a < b` or `v1 -> v2` are not markup.
+fn contains_xml_tag(text: &str) -> bool {
+    let mut rest = text;
+    while let Some(start) = rest.find('<') {
+        let after = &rest[start + 1..];
+        if after
+            .starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '_' | '!' | '?'))
+            && after.contains('>')
+        {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
+/// Whether `text` contains raw template markup that must not leak into a
+/// readable chat notice.
+fn has_leaked_markup(text: &str) -> bool {
+    text.contains("_wc_custom_link_") || contains_xml_tag(text)
+}
+
+/// The names of the members in a `link_profile` element, joined by its
+/// `<separator>` verbatim (empty when omitted, matching the official client).
 fn members(link: roxmltree::Node<'_, '_>) -> Option<String> {
     let list = child(link, "memberlist")?;
     let names: Vec<String> = list
@@ -29,35 +86,49 @@ fn members(link: roxmltree::Node<'_, '_>) -> Option<String> {
                 .find(|name| !name.trim().is_empty())
         })
         .collect();
-    let separator = child(link, "separator").and_then(leaf);
-    Some(names.join(separator.as_deref().unwrap_or(", ")))
+    let separator = child(link, "separator").and_then(leaf).unwrap_or_default();
+    Some(names.join(&separator))
 }
 
-/// What a link's placeholder is replaced with. An action, such as undoing an
-/// invitation, has no text here.
+/// What a link's placeholder is replaced with. Interactive actions such as
+/// undoing an invitation (`link_revoke`, `link_revoke_qrcode`) and unknown
+/// link types have no non-interactive text here.
 fn link_text(link: roxmltree::Node<'_, '_>) -> String {
     match link.attribute("type") {
         Some("link_plain") => child(link, "plain").and_then(leaf),
+        Some("link_profile") => members(link),
         Some("link_history") => child(link, "title").and_then(leaf),
-        _ => members(link),
+        _ => None,
     }
     .unwrap_or_default()
 }
 
-/// Replace each `$name$` that `links` knows. Any other `$` stays. `None` when
-/// the sentence is too long to show.
+/// Replace each `$name$` from `links` in one pass. Fails with `None` if an
+/// unexpanded `$placeholder$` remains, if template or substituted text
+/// contains raw markup, or if the sentence grows past `MAX_TEXT_BYTES`.
 fn fill(template: &str, links: &BTreeMap<&str, String>) -> Option<String> {
+    if has_leaked_markup(template) || template.contains(['<', '>']) {
+        return None;
+    }
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
     while let Some(start) = rest.find('$') {
         out.push_str(&rest[..start]);
         let after = &rest[start + 1..];
-        let known = after
-            .find('$')
-            .and_then(|end| Some((links.get(&after[..end])?, &after[end + 1..])));
-        if let Some((text, next)) = known {
-            out.push_str(text);
-            rest = next;
+        if let Some(end) = after.find('$') {
+            let name = &after[..end];
+            if let Some(text) = links.get(name) {
+                if has_leaked_markup(text) {
+                    return None;
+                }
+                out.push_str(text);
+                rest = &after[end + 1..];
+            } else if is_placeholder_name(name) {
+                return None;
+            } else {
+                out.push('$');
+                rest = after;
+            }
         } else {
             out.push('$');
             rest = after;
@@ -75,7 +146,8 @@ fn parse(content: &str) -> Option<String> {
     if !content.contains(SYSMSG_TYPE) {
         return None;
     }
-    let xml = crate::readonly_summaries::strip_xml_prolog(content);
+    let xml = crate::system_notices::strip_envelope(content)?;
+    let xml = crate::readonly_summaries::strip_xml_prolog(xml);
     let doc = crate::readonly_summaries::parse_xml_bounded(xml, MAX_XML_BYTES)?;
     let root = doc.root_element();
     if root.tag_name().name() != "sysmsg"
@@ -85,25 +157,29 @@ fn parse(content: &str) -> Option<String> {
         return None;
     }
     let content = child(child(root, SYSMSG_TYPE)?, "content_template")?;
-    let desktop = (content.attribute("type") == Some(QR_CODE_TEMPLATE))
-        .then(|| child(content, "pc_plain").and_then(leaf))
-        .flatten()
-        .filter(|text| !text.trim().is_empty());
-    let text = match desktop {
-        Some(text) => text,
-        None => {
-            let links = child(content, "link_list")
-                .into_iter()
-                .flat_map(|list| list.children())
-                .filter(|node| node.is_element() && node.tag_name().name() == "link")
-                .filter_map(|link| Some((link.attribute("name")?, link_text(link))))
-                .collect();
-            fill(&child(content, "template").and_then(leaf)?, &links)?
+    let kind = content.attribute("type")?;
+    let text = if EXPANDED_TEMPLATES.contains(&kind) {
+        let links = child(content, "link_list")
+            .into_iter()
+            .flat_map(|list| list.children())
+            .filter(|node| node.is_element() && node.tag_name().name() == "link")
+            .filter_map(|link| {
+                let name = link.attribute("name")?;
+                (!name.is_empty()).then(|| (name, link_text(link)))
+            })
+            .collect();
+        fill(&child(content, "template").and_then(leaf)?, &links)?
+    } else {
+        let plain = child(content, "pc_plain").and_then(leaf)?;
+        if has_leaked_markup(&plain) || contains_placeholder(&plain) {
+            return None;
         }
+        plain
     };
     let text = text.trim();
     let readable = !text.is_empty()
         && text.len() <= MAX_TEXT_BYTES
+        && !has_leaked_markup(text)
         && !text
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'));
@@ -128,11 +204,13 @@ pub(crate) fn stored_notice(content: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+#[path = "template_notices_tests.rs"]
+mod sync_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    // The elements and link types are those of notices WeChat sent; the names
-    // and texts are made up.
     fn xml(kind: &str, template: &str, rest: &str) -> String {
         format!(
             "<sysmsg type=\"sysmsgtemplate\"><sysmsgtemplate><content_template type=\"{kind}\">\
@@ -147,49 +225,177 @@ mod tests {
         <separator><![CDATA[、]]></separator></link>";
 
     #[test]
-    fn placeholders_are_filled_in_from_the_links() {
+    fn expanded_templates_fill_known_links_and_keep_official_separator_behavior() {
         let list = format!(
             "<link_list><link name=\"username\" type=\"link_profile\"><memberlist><member>\
              <username>eve</username><nickname><![CDATA[Eve]]></nickname></member></memberlist>\
-             </link><link name=\"remark\" type=\"link_plain\"><plain><![CDATA[Book <club>]]></plain>\
+             </link><link name=\"remark\" type=\"link_plain\"><plain><![CDATA[Sprint -> Q2]]></plain>\
              </link>{MEMBERS}<link name=\"revoke\" type=\"link_revoke\" hidden=\"1\">\
-             <title><![CDATA[Undo]]></title></link></link_list>"
+             <title><![CDATA[Undo]]></title></link><link name=\"qr_revoke\" \
+             type=\"link_revoke_qrcode\" hidden=\"1\"><title><![CDATA[Undo]]></title></link>\
+             <link name=\"history\" type=\"link_history\"><title><![CDATA[Chat History]]></title>\
+             </link><link name=\"no_sep\" type=\"link_profile\"><memberlist>\
+             <member><username>u1</username><nickname><![CDATA[Ada]]></nickname></member>\
+             <member><username>u2</username><nickname><![CDATA[Bob]]></nickname></member>\
+             </memberlist></link></link_list>"
         );
-        for (template, expected) in [
+        for (kind, template, expected) in [
             (
+                "tmpl_type_profile",
                 "\"$username$\"修改群名为“$remark$”",
-                "\"Eve\"修改群名为“Book <club>”",
+                "\"Eve\"修改群名为“Sprint -> Q2”",
             ),
-            // A name is not filled in again, and an action has no text.
+            // A name is not filled in again, and an action link has no text.
             (
+                "tmpl_type_profilewithrevoke",
                 "你邀请\"$names$\"加入了群聊  $revoke$",
                 "你邀请\"Ada $x$ & co、bob\"加入了群聊",
             ),
             (
-                "$5 and $unknown$ for $username$",
-                "$5 and $unknown$ for Eve",
+                "tmpl_type_profilewithrevokeqrcode",
+                "\"$username$\" joined the group via QR code  $qr_revoke$",
+                "\"Eve\" joined the group via QR code",
             ),
+            (
+                "tmpl_type_profile",
+                "\"$username$\" shared $history$ for $5 and $10",
+                "\"Eve\" shared Chat History for $5 and $10",
+            ),
+            // No invented `, ` separator when `<separator>` is absent.
+            ("tmpl_type_profile", "Members: $no_sep$", "Members: AdaBob"),
         ] {
             assert_eq!(
-                stored_notice(&xml("tmpl_type_profile", template, &list)).as_deref(),
-                Some(expected)
+                stored_notice(&xml(kind, template, &list)).as_deref(),
+                Some(expected),
+                "{kind}: {template}"
             );
         }
     }
 
     #[test]
-    fn a_qr_code_notice_uses_its_desktop_sentence() {
-        let plain = "<pc_plain><![CDATA[\"Eve\" joined by QR code]]></pc_plain>";
+    fn non_expanded_templates_use_pc_plain_or_drop() {
+        let plain = "<pc_plain><![CDATA[View this notice on your phone.]]></pc_plain>";
         assert_eq!(
-            stored_notice(&xml(QR_CODE_TEMPLATE, "phone text", plain)).as_deref(),
-            Some("\"Eve\" joined by QR code")
+            stored_notice(&xml("tmpl_type_other_feature", "phone $action$", plain)).as_deref(),
+            Some("View this notice on your phone.")
         );
-        for (kind, rest) in [(QR_CODE_TEMPLATE, ""), ("tmpl_type_profile", plain)] {
-            assert_eq!(
-                stored_notice(&xml(kind, "phone text", rest)).as_deref(),
-                Some("phone text")
-            );
+        // Without non-empty `<pc_plain>`, unsupported template types are dropped.
+        assert_eq!(
+            stored_notice(&xml("tmpl_type_other_feature", "phone text", "")),
+            None
+        );
+        assert_eq!(
+            stored_notice(&xml(
+                "tmpl_type_other_feature",
+                "phone text",
+                "<pc_plain><![CDATA[   ]]></pc_plain>"
+            )),
+            None
+        );
+        // The three expanded types expand `<template>` rather than preferring `<pc_plain>`.
+        assert_eq!(
+            stored_notice(&xml(
+                "tmpl_type_profilewithrevokeqrcode",
+                "Template sentence",
+                plain
+            ))
+            .as_deref(),
+            Some("Template sentence")
+        );
+    }
+
+    #[test]
+    fn official_linux_prefixed_group_notice_fixture_parses() {
+        // Structure observed in WeChat Linux 4.1.13.26 `message_0.db` for a
+        // stored group-rename `sysmsgtemplate` row (synthetic room/member names).
+        let official_stored = concat!(
+            "synthetic_room@chatroom:\n",
+            "<sysmsg type=\"sysmsgtemplate\">\n",
+            "\t<sysmsgtemplate>\n",
+            "\t\t<content_template type=\"tmpl_type_profile\">\n",
+            "\t\t\t<plain><![CDATA[]]></plain>\n",
+            "\t\t\t<template><![CDATA[\"$username$\" changed the group name to \"$remark$\"]]></template>\n",
+            "\t\t\t<link_list>\n",
+            "\t\t\t\t<link name=\"username\" type=\"link_profile\">\n",
+            "\t\t\t\t\t<memberlist>\n",
+            "\t\t\t\t\t\t<member>\n",
+            "\t\t\t\t\t\t\t<username><![CDATA[wxid_synthetic_member]]></username>\n",
+            "\t\t\t\t\t\t\t<nickname><![CDATA[Synthetic Member]]></nickname>\n",
+            "\t\t\t\t\t\t</member>\n",
+            "\t\t\t\t\t</memberlist>\n",
+            "\t\t\t\t</link>\n",
+            "\t\t\t\t<link name=\"remark\" type=\"link_plain\">\n",
+            "\t\t\t\t\t<plain><![CDATA[Project Sync]]></plain>\n",
+            "\t\t\t\t</link>\n",
+            "\t\t\t</link_list>\n",
+            "\t\t</content_template>\n",
+            "\t</sysmsgtemplate>\n",
+            "</sysmsg>\n",
+        );
+        assert!(is_notice(official_stored));
+        assert_eq!(
+            stored_notice(official_stored).as_deref(),
+            Some("\"Synthetic Member\" changed the group name to \"Project Sync\"")
+        );
+    }
+
+    #[test]
+    fn leaked_placeholders_and_xml_markup_are_rejected() {
+        let list = "<link_list>\
+            <link name=\"username\" type=\"link_profile\"><memberlist>\
+            <member><username>eve</username><nickname><![CDATA[Eve]]></nickname></member>\
+            </memberlist></link>\
+            <link name=\"bad\" type=\"link_plain\"><plain><![CDATA[Book <club>]]></plain></link>\
+            <link name=\"custom\" type=\"link_plain\"><plain><![CDATA[_wc_custom_link_]]></plain></link>\
+            <link name=\"open\" type=\"link_plain\"><plain><![CDATA[<a]]></plain></link>\
+            <link name=\"close\" type=\"link_plain\"><plain><![CDATA[>]]></plain></link>\
+            <link name=\"unknown_link\" type=\"link_unknown\"><memberlist>\
+            <member><username>eve</username><nickname>Eve</nickname></member>\
+            </memberlist></link>\
+            </link_list>";
+        for case in [
+            xml("tmpl_type_profile", "$5 and $unknown$ for $username$", list),
+            xml("tmpl_type_profile", "$5$unknown$ for $username$", list),
+            xml(
+                "tmpl_type_profile",
+                "See <a href=\"https://example.invalid\">details</a>",
+                list,
+            ),
+            xml(
+                "tmpl_type_profile",
+                "<_wc_custom_link_ href=\"x\">Tap</_wc_custom_link_>",
+                list,
+            ),
+            xml(
+                "tmpl_type_profile",
+                "\"$username$\" renamed to \"$bad$\"",
+                list,
+            ),
+            xml("tmpl_type_profile", "Notice $custom$", list),
+            xml("tmpl_type_profile", "Split $open$$close$", list),
+            xml(
+                "tmpl_type_other_feature",
+                "",
+                "<pc_plain><![CDATA[Click <a href=\"x\">here</a>]]></pc_plain>",
+            ),
+            xml(
+                "tmpl_type_other_feature",
+                "",
+                "<pc_plain><![CDATA[See $missing_token$]]></pc_plain>",
+            ),
+            xml(
+                "tmpl_type_other_feature",
+                "",
+                "<pc_plain><![CDATA[_wc_custom_link_]]></pc_plain>",
+            ),
+        ] {
+            assert_eq!(stored_notice(&case), None, "{case}");
         }
+        // Unknown link type never falls back to reading `<memberlist>`.
+        assert_eq!(
+            stored_notice(&xml("tmpl_type_profile", "Hi $unknown_link$", list)).as_deref(),
+            Some("Hi")
+        );
     }
 
     #[test]

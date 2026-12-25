@@ -1,0 +1,305 @@
+//! End-to-end sync projection and profile readback tests for group-named
+//! system controls (`room@chatroom:\n`) and `sysmsgtemplate` notices.
+use crate::runtime::sync_projection::encrypted_roundtrip::{add, state};
+use crate::Core;
+use rusqlite::params;
+use std::sync::Arc;
+use wechat_profile::{ContactProjection, ListQuery, MessageProjection, RawFields, SqlValue};
+use wechat_store::Store;
+
+const ROOM: &str = "synthetic@chatroom";
+const OWN: &str = "synthetic_self";
+
+fn fixture() -> (tempfile::TempDir, Arc<Core>) {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&directory.path().join("data")).unwrap());
+    store.create_account("one").unwrap();
+    let core = Core::new(store, None).unwrap();
+    core.test_managed_profile("one", &state()).unwrap();
+    (directory, core)
+}
+
+fn joined_fixture() -> (tempfile::TempDir, Arc<Core>) {
+    let (temp, core) = fixture();
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let fields = [
+        ("local_type", "1"),
+        ("flag", "3"),
+        ("delete_flag", "0"),
+        ("is_in_chat_room", "1"),
+    ];
+    wechat_profile::apply_contact_patch(
+        &location,
+        &keys,
+        &ContactProjection {
+            username: ROOM.into(),
+            fields: fields
+                .into_iter()
+                .map(|(k, v)| (k.into(), SqlValue::Integer(v.into())))
+                .collect(),
+        },
+        &core.write_options("one", "room-fixture").unwrap(),
+    )
+    .unwrap();
+    (temp, core)
+}
+
+const RENAME_XML: &str = "<sysmsg type=\"sysmsgtemplate\"><sysmsgtemplate>\
+    <content_template type=\"tmpl_type_profile\">\
+    <plain><![CDATA[]]></plain>\
+    <template><![CDATA[\"$username$\" changed the group name to \"$remark$\"]]></template>\
+    <link_list>\
+    <link name=\"username\" type=\"link_profile\"><memberlist>\
+    <member><username>wxid_ada</username><nickname><![CDATA[Ada]]></nickname></member>\
+    </memberlist></link>\
+    <link name=\"remark\" type=\"link_plain\"><plain><![CDATA[Weekend Hike]]></plain></link>\
+    </link_list>\
+    </content_template></sysmsgtemplate></sysmsg>";
+
+#[test]
+fn group_prefixed_template_notice_projects_with_empty_sender_and_zero_unread() {
+    let (_temp, core) = joined_fixture();
+    let content = format!("{ROOM}:\n{RENAME_XML}");
+    let command = add(10002, ROOM, OWN, content.as_bytes(), 920, 400);
+    // Applying twice is idempotent and leaves a single row.
+    for _ in 0..2 {
+        core.apply_sync_command("one", &command, "projected:tmpl:0", "live")
+            .unwrap();
+    }
+    let reader = core.profile_reader("one").unwrap();
+    let rows = reader
+        .messages_by_server_id(ROOM, "920", Some(OWN))
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].local_type, "10000");
+    assert_eq!(rows[0].sender.as_deref(), Some(""));
+    assert_eq!(rows[0].content.text.as_deref(), Some(RENAME_XML));
+
+    let id = crate::message_id(&rows[0].id).unwrap();
+    let shown = core.message("one", &id).unwrap();
+    assert_eq!(shown["type"], 10000);
+    assert!(shown["senderId"].is_null());
+    assert!(shown["direction"].is_null());
+    assert_eq!(
+        shown["body"],
+        "\"Ada\" changed the group name to \"Weekend Hike\""
+    );
+
+    let threads = reader
+        .threads(&ListQuery {
+            search: Some(ROOM.into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(threads.items[0].unread_count, Some(0));
+    assert_eq!(
+        threads.items[0].raw_fields.get("last_msg_sender"),
+        Some(&SqlValue::Text(String::new()))
+    );
+    assert_eq!(
+        threads.items[0].raw_fields.get("summary"),
+        Some(&SqlValue::Text(
+            "\"Ada\" changed the group name to \"Weekend Hike\"".into()
+        ))
+    );
+}
+
+#[test]
+fn official_written_zstd_prefixed_group_notices_read_cleanly() {
+    let (_temp, core) = joined_fixture();
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "official-seed").unwrap();
+
+    let official_tmpl = format!("{ROOM}:\n{RENAME_XML}");
+    let official_pin = format!(
+        "{ROOM}:\n<sysmsg type=\"mmchatroomtopmsg\"><mmchatroomtopmsg>\
+         <op>1</op><nickname><![CDATA[Ada]]></nickname><username>wxid_ada</username>\
+         </mmchatroomtopmsg></sysmsg>"
+    );
+    for (server_id, sort_seq, create_time, raw) in [
+        ("930", 401_000, 401, official_tmpl.as_str()),
+        ("931", 402_000, 402, official_pin.as_str()),
+    ] {
+        let mut fields = RawFields::new();
+        for (k, v) in [
+            ("local_type", "10000"),
+            ("sort_seq", &sort_seq.to_string()),
+            ("create_time", &create_time.to_string()),
+            ("status", "4"),
+            ("upload_status", "0"),
+            ("download_status", "0"),
+            ("server_seq", "10"),
+            ("origin_source", "2"),
+            ("WCDB_CT_message_content", "4"),
+            ("WCDB_CT_source", "4"),
+        ] {
+            fields.insert(k.into(), SqlValue::Integer(v.into()));
+        }
+        fields.insert(
+            "message_content".into(),
+            wechat_profile::compressed_profile_field(raw.as_bytes()).unwrap(),
+        );
+        fields.insert(
+            "source".into(),
+            wechat_profile::compressed_profile_field(b"<msgsource/>").unwrap(),
+        );
+        fields.insert("compress_content".into(), SqlValue::Text(String::new()));
+        wechat_profile::apply_message_projection(
+            &location,
+            &keys,
+            &MessageProjection {
+                peer: ROOM.into(),
+                sender: String::new(),
+                from: ROOM.into(),
+                to: OWN.into(),
+                server_message_id: server_id.into(),
+                fields,
+                packed_other_fields: vec![],
+            },
+            &options,
+        )
+        .unwrap();
+    }
+
+    let listed = core.messages("one", ROOM, Some(10), None).unwrap();
+    let items = listed["items"].as_array().unwrap();
+    let by_server = |sid: &str| {
+        items
+            .iter()
+            .find(|item| item["serverId"].as_str() == Some(sid))
+            .unwrap()
+    };
+    assert_eq!(
+        by_server("930")["body"],
+        "\"Ada\" changed the group name to \"Weekend Hike\""
+    );
+    assert_eq!(by_server("931")["body"], "\"Ada\" pinned a message to top");
+}
+
+#[test]
+fn unsupported_template_without_pc_plain_is_skipped_and_with_pc_plain_is_stored() {
+    let (_temp, core) = joined_fixture();
+    let dropped = format!(
+        "{ROOM}:\n<sysmsg type=\"sysmsgtemplate\"><sysmsgtemplate>\
+         <content_template type=\"tmpl_type_mobile_only\">\
+         <template><![CDATA[Phone-only $action$]]></template>\
+         </content_template></sysmsgtemplate></sysmsg>"
+    );
+    let kept = format!(
+        "{ROOM}:\n<sysmsg type=\"sysmsgtemplate\"><sysmsgtemplate>\
+         <content_template type=\"tmpl_type_mobile_only\">\
+         <template><![CDATA[Phone-only $action$]]></template>\
+         <pc_plain><![CDATA[View this notice on your phone.]]></pc_plain>\
+         </content_template></sysmsgtemplate></sysmsg>"
+    );
+    core.apply_sync_command(
+        "one",
+        &add(10002, ROOM, OWN, dropped.as_bytes(), 940, 410),
+        "projected:tmpl:drop",
+        "live",
+    )
+    .unwrap();
+    core.apply_sync_command(
+        "one",
+        &add(10002, ROOM, OWN, kept.as_bytes(), 941, 411),
+        "projected:tmpl:keep",
+        "live",
+    )
+    .unwrap();
+
+    let reader = core.profile_reader("one").unwrap();
+    assert!(reader
+        .messages_by_server_id(ROOM, "940", Some(OWN))
+        .unwrap()
+        .is_empty());
+    assert!(core
+        .store
+        .runtime("one", "skipped-control:projected:tmpl:drop")
+        .unwrap()
+        .is_some());
+
+    let kept_rows = reader
+        .messages_by_server_id(ROOM, "941", Some(OWN))
+        .unwrap();
+    assert_eq!(kept_rows.len(), 1);
+    let shown = core
+        .message("one", &crate::message_id(&kept_rows[0].id).unwrap())
+        .unwrap();
+    assert_eq!(shown["body"], "View this notice on your phone.");
+}
+
+#[test]
+fn group_named_pin_notice_envelope_is_accepted_not_skipped() {
+    let (_temp, core) = joined_fixture();
+    let content = format!(
+        "{ROOM}:\n<sysmsg type=\"mmchatroomtopmsg\"><mmchatroomtopmsg>\
+         <op>1</op><nickname><![CDATA[Ada]]></nickname><username>wxid_ada</username>\
+         </mmchatroomtopmsg></sysmsg>"
+    );
+    core.apply_sync_command(
+        "one",
+        &add(10002, ROOM, OWN, content.as_bytes(), 950, 420),
+        "projected:pin:env",
+        "live",
+    )
+    .unwrap();
+    let rows = core
+        .profile_reader("one")
+        .unwrap()
+        .messages_by_server_id(ROOM, "950", Some(OWN))
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].sender.as_deref(), Some(""));
+    let shown = core
+        .message("one", &crate::message_id(&rows[0].id).unwrap())
+        .unwrap();
+    assert_eq!(shown["body"], "\"Ada\" pinned a message to top");
+}
+
+#[test]
+fn pre_upgrade_system_notice_with_group_sender_replays_cleanly() {
+    let (_temp, core) = joined_fixture();
+    let receipt = "projected:legacy:0";
+    let command = add(10002, ROOM, OWN, RENAME_XML.as_bytes(), 960, 430);
+    core.apply_sync_command("one", &command, receipt, "live")
+        .unwrap();
+    let rows = core
+        .profile_reader("one")
+        .unwrap()
+        .messages_by_server_id(ROOM, "960", Some(OWN))
+        .unwrap();
+    let source = &rows[0].id;
+    // Simulate a row written before this change with real_sender_id = Name2Id(ROOM)
+    // and an unfinished receipt replay.
+    let (location, _) = core.profile_location_keys("one").unwrap();
+    let db_path = location.root().join("db_storage").join(&source.database);
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let raw_key = &state().database_password;
+    assert_eq!(
+        unsafe { rusqlite::ffi::sqlite3_key(db.handle(), raw_key.as_ptr().cast(), 32) },
+        0
+    );
+    db.execute_batch(
+        "PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;",
+    )
+    .unwrap();
+    let room_id: i64 = db
+        .query_row(
+            "SELECT rowid FROM Name2Id WHERE user_name=?1",
+            [ROOM],
+            |r| r.get(0),
+        )
+        .unwrap();
+    db.execute(
+        &format!(
+            "UPDATE {} SET real_sender_id=?1 WHERE local_id=?2",
+            source.table
+        ),
+        params![room_id, source.local_id.parse::<i64>().unwrap()],
+    )
+    .unwrap();
+    drop(db);
+    core.store.clear_runtime("one", receipt).unwrap();
+    core.apply_sync_command("one", &command, receipt, "live")
+        .unwrap();
+}

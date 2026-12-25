@@ -81,91 +81,127 @@ pub(super) fn request(
             message_type,
             content,
             voice,
-        } => {
-            validate_destination(db, &session.account, &destination)?;
-            ensure!(
-                !client_id.is_empty()
-                    && client_id.len() <= 200
-                    && !client_id.chars().any(char::is_control)
-                    && created_at > 0
-                    && [3, 34, 43, 49].contains(&message_type)
-                    && !content.is_empty()
-                    && content.len() <= MAX_BODY,
-                "invalid_media_send"
-            );
-            let hash = format!(
-                "{:x}",
-                Sha256::digest(serde_json::to_vec(&(
-                    &destination,
-                    created_at,
-                    message_type,
-                    &content,
-                    &voice
-                ))?)
-            );
-            let existing: Option<(String,Option<String>,bool)> = db.query_row(
-                "SELECT hash,server_id,accepted FROM media_sends WHERE account=?1 AND client_id=?2", params![session.account,client_id],
-                |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
-            if let Some((old, server_id, accepted)) = existing {
-                ensure!(old == hash, "simulator_send_identity_conflict");
-                return Ok(serde_json::to_value(SendReply {
-                    accepted,
-                    server_id,
-                })?);
-            }
-            let encoded = voice.map(|value| STANDARD.decode(value)).transpose()?;
-            ensure!(
-                (message_type == 34) == encoded.is_some(),
-                "invalid_voice_payload"
-            );
-            if let Some(bytes) = &encoded {
-                wechat_protocol::silk::decode(bytes)?;
-            }
-            let tx = db.transaction()?;
-            let fault: String = tx.query_row(
-                "SELECT fault FROM accounts WHERE id=?1",
-                [&session.account],
-                |r| r.get(0),
-            )?;
-            tx.execute(
-                "UPDATE accounts SET fault='none' WHERE id=?1",
-                [&session.account],
-            )?;
-            let accepted = fault != "reject";
-            let server_id = if accepted {
-                let (server, _) = store_message(
-                    &tx,
-                    &session.account,
-                    message_type,
-                    &own(&session.account),
-                    &destination,
-                    (content.as_bytes(), "<msgsource/>"),
-                    created_at,
-                )?;
-                if let Some(bytes) = encoded {
-                    tx.execute(
-                        "INSERT INTO voice_objects VALUES(?1,?2,?3)",
-                        params![session.account, server, bytes],
-                    )?;
-                }
-                Some(server)
-            } else {
-                None
-            };
-            tx.execute(
-                "INSERT INTO media_sends VALUES(?1,?2,?3,?4,?5)",
-                params![session.account, client_id, hash, server_id, accepted],
-            )?;
-            tx.commit()?;
-            if fault == "lost_acknowledgment" {
-                bail!("simulated_lost_acknowledgment");
-            }
-            Ok(serde_json::to_value(SendReply {
-                accepted,
-                server_id,
-            })?)
-        }
+        } => submit_media(
+            db,
+            session,
+            MediaSubmit {
+                destination,
+                client_id,
+                created_at,
+                message_type,
+                content,
+                voice,
+            },
+        ),
     }
+}
+
+struct MediaSubmit {
+    destination: String,
+    client_id: String,
+    created_at: u32,
+    message_type: u32,
+    content: String,
+    voice: Option<String>,
+}
+
+fn submit_media(db: &mut Connection, session: &Session, submit: MediaSubmit) -> Result<Value> {
+    let MediaSubmit {
+        destination,
+        client_id,
+        created_at,
+        message_type,
+        content,
+        voice,
+    } = submit;
+    validate_destination(db, &session.account, &destination)?;
+    ensure!(
+        !client_id.is_empty()
+            && client_id.len() <= 200
+            && !client_id.chars().any(char::is_control)
+            && created_at > 0
+            && [3, 34, 43, 49].contains(&message_type)
+            && !content.is_empty()
+            && content.len() <= MAX_BODY,
+        "invalid_media_send"
+    );
+    let hash = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(
+            &destination,
+            created_at,
+            message_type,
+            &content,
+            &voice
+        ))?)
+    );
+    let existing: Option<(String, Option<String>, bool)> = db
+        .query_row(
+            "SELECT hash,server_id,accepted FROM media_sends WHERE account=?1 AND client_id=?2",
+            params![session.account, client_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    if let Some((old, server_id, accepted)) = existing {
+        ensure!(old == hash, "simulator_send_identity_conflict");
+        return Ok(serde_json::to_value(SendReply {
+            accepted,
+            server_id,
+            service_code: if accepted { 0 } else { -1 },
+        })?);
+    }
+    let encoded = voice.map(|value| STANDARD.decode(value)).transpose()?;
+    ensure!(
+        (message_type == 34) == encoded.is_some(),
+        "invalid_voice_payload"
+    );
+    if let Some(bytes) = &encoded {
+        wechat_protocol::silk::decode(bytes)?;
+    }
+    let tx = db.transaction()?;
+    let fault: String = tx.query_row(
+        "SELECT fault FROM accounts WHERE id=?1",
+        [&session.account],
+        |r| r.get(0),
+    )?;
+    tx.execute(
+        "UPDATE accounts SET fault='none' WHERE id=?1",
+        [&session.account],
+    )?;
+    let (accepted, service_code) = inbound::parse_send_fault(&fault);
+    let server_id = if accepted {
+        let (server, _) = store_message(
+            &tx,
+            &session.account,
+            message_type,
+            &own(&session.account),
+            &destination,
+            (content.as_bytes(), "<msgsource/>"),
+            created_at,
+        )?;
+        if let Some(bytes) = encoded {
+            tx.execute(
+                "INSERT INTO voice_objects VALUES(?1,?2,?3)",
+                params![session.account, server, bytes],
+            )?;
+        }
+        Some(server)
+    } else {
+        None
+    };
+    tx.execute(
+        "INSERT INTO media_sends VALUES(?1,?2,?3,?4,?5)",
+        params![session.account, client_id, hash, server_id, accepted],
+    )?;
+    tx.commit()?;
+    if fault == "lost_acknowledgment" {
+        bail!("simulated_lost_acknowledgment");
+    }
+    Ok(serde_json::to_value(SendReply {
+        accepted,
+        server_id,
+        service_code,
+    })?)
 }
 fn validate_object(metadata: &UploadedMedia, encrypted: &[u8]) -> Result<Vec<u8>> {
     ensure!(
@@ -728,6 +764,7 @@ mod tests {
             .control(Control::SendFault {
                 account: "one".into(),
                 fault: SendFault::LostAcknowledgment,
+                service_code: None,
             })
             .unwrap();
         let send = || Request::Media {

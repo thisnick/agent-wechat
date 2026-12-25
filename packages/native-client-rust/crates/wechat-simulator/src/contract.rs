@@ -491,6 +491,26 @@ pub struct Authorization {
 pub struct SendReply {
     pub accepted: bool,
     pub server_id: Option<String>,
+    /// WeChat-style result code when refused (`0` when accepted; `-1` when omitted on a refusal).
+    #[serde(default)]
+    pub service_code: i32,
+}
+
+/// Parameters for [`Control::GroupNotice`].
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupNoticeControl {
+    pub account: String,
+    pub room: String,
+    pub template_type: String,
+    #[serde(default)]
+    pub template: String,
+    #[serde(default)]
+    pub pc_plain: Option<String>,
+    #[serde(default)]
+    pub links_xml: Option<String>,
+    #[serde(default = "yes")]
+    pub notify: bool,
 }
 
 /// Reply to [`Request::SendPat`].
@@ -654,7 +674,13 @@ pub enum Control {
     SendFault {
         account: String,
         fault: SendFault,
+        /// Optional non-zero service code returned when `fault` is `reject` (defaults to `-1`).
+        #[serde(default)]
+        service_code: Option<i32>,
     },
+    /// Deliver a group-named `sysmsgtemplate` system notice (`room@chatroom:\n<sysmsg ...>`)
+    /// into a joined group's sync stream.
+    GroupNotice(GroupNoticeControl),
     /// Refuses the account's saved-device sign-ins with `code` until cleared
     /// with `null`. QR sign-ins are unaffected.
     SavedLoginFault {

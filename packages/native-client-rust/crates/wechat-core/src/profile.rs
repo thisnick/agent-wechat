@@ -654,15 +654,6 @@ pub(crate) fn plain_system_notice(text: &str) -> Option<&str> {
     .then_some(text)
 }
 
-/// The place WeChat gave a received message in the account's sync. A message
-/// this account sent from here is saved with 0, which is no place.
-fn server_sequence(message: &wechat_profile::Message) -> Option<u32> {
-    match message.raw_fields.get("server_seq")? {
-        wechat_profile::SqlValue::Integer(value) => value.parse().ok().filter(|n| *n != 0),
-        _ => None,
-    }
-}
-
 pub(crate) fn normalized_message(
     account: &str,
     msg: wechat_profile::Message,
@@ -672,7 +663,6 @@ pub(crate) fn normalized_message(
     let thread = msg.peer.clone();
     let media_group = msg.media_group();
     let results = crate::runtime::message_results::saved_results(&msg)?;
-    let server_sequence = server_sequence(&msg);
     let system = matches!(msg.message_type, 10000 | 10002);
     let mut text = if msg.message_type == 1 {
         msg.content.text.clone()
@@ -685,10 +675,12 @@ pub(crate) fn normalized_message(
     } else {
         None
     };
-    if thread.as_ref().is_some_and(|s| s.ends_with("@chatroom")) {
+    if !system && thread.as_ref().is_some_and(|s| s.ends_with("@chatroom")) {
         if let (Some(sender), Some(body)) = (&msg.sender, &text) {
-            if let Some(rest) = body.strip_prefix(&format!("{sender}:\n")) {
-                text = Some(rest.to_owned());
+            if !sender.is_empty() {
+                if let Some(rest) = body.strip_prefix(&format!("{sender}:\n")) {
+                    text = Some(rest.to_owned());
+                }
             }
         }
     }
@@ -749,9 +741,6 @@ pub(crate) fn normalized_message(
     let mut value = json!({"id":message_id(&msg.id)?,"accountId":account,"threadId":thread,"peerId":thread,"serverId":msg.server_message_id,"senderId":sender,"direction":direction,"type":msg.message_type,"appMessageType":app_type,"quote":quote,"link":link,"body":text,"createdAt":created,"mentions":mentions(msg.source.text.as_deref(),own),"media":[],"version":generation,"projection":"official-profile"});
     if let Some(fields) = value.as_object_mut() {
         fields.extend(results);
-    }
-    if let Some(sequence) = server_sequence {
-        value["serverSequence"] = json!(sequence);
     }
     if let Some(location) = location {
         value["location"] = serde_json::to_value(location)?;

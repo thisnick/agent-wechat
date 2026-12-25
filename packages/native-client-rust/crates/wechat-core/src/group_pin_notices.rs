@@ -17,7 +17,11 @@ struct PinNotice {
 }
 
 fn parse(content: &str) -> Option<PinNotice> {
-    let xml = crate::readonly_summaries::strip_xml_prolog(content);
+    if !content.contains(SYSMSG_TYPE) {
+        return None;
+    }
+    let xml = crate::system_notices::strip_envelope(content)?;
+    let xml = crate::readonly_summaries::strip_xml_prolog(xml);
     let doc = crate::readonly_summaries::parse_xml_bounded(xml, MAX_XML_BYTES)?;
     let root = doc.root_element();
     if root.tag_name().name() != "sysmsg"
@@ -112,6 +116,17 @@ mod tests {
         assert_eq!(
             stored_notice("<sysmsg type=\"paymsg\">mmchatroomtopmsg</sysmsg>", None),
             None
+        );
+        // Official Linux 4.1.13.26 keeps the `room@chatroom:\n` prefix on
+        // stored group pin rows (synthetic room ID and names).
+        let official_prefixed = format!(
+            "synthetic_room@chatroom:\n<?xml version=\"1.0\"?>\n{}",
+            xml("1")
+        );
+        assert!(is_notice(&official_prefixed));
+        assert_eq!(
+            stored_notice(&official_prefixed, Some("bob")).as_deref(),
+            Some("\"Ada & co\" pinned a message to top")
         );
     }
 }

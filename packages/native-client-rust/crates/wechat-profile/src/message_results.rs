@@ -74,7 +74,7 @@ pub enum MessageResult<'a> {
 
 /// The value of an embedded message field. Its parts are joined when it is
 /// written more than once, which is how protobuf merges them.
-pub(crate) fn embedded(data: &[u8], field: u64) -> Result<Vec<u8>> {
+fn embedded(data: &[u8], field: u64) -> Result<Vec<u8>> {
     let mut value = Vec::new();
     for chunk in proto_chunks(data)? {
         if chunk.field == field {
@@ -111,14 +111,14 @@ fn text(data: &[u8], field: u64) -> Result<String> {
     Ok(text)
 }
 
-pub(crate) fn number_field(field: u64, value: u64) -> Vec<u8> {
+fn number_field(field: u64, value: u64) -> Vec<u8> {
     let mut out = Vec::new();
     var_out(field << 3, &mut out);
     var_out(value, &mut out);
     out
 }
 
-pub(crate) fn bytes_field(field: u64, value: &[u8]) -> Vec<u8> {
+fn bytes_field(field: u64, value: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     var_out(field << 3 | 2, &mut out);
     var_out(value.len() as u64, &mut out);
@@ -128,7 +128,7 @@ pub(crate) fn bytes_field(field: u64, value: &[u8]) -> Vec<u8> {
 
 /// Put the encoded `replacement` of `field` where the field was, or in field
 /// order when it is new. Every other byte is copied.
-pub(crate) fn replace(data: &[u8], field: u64, replacement: &[u8]) -> Result<Vec<u8>> {
+fn replace(data: &[u8], field: u64, replacement: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(data.len() + replacement.len());
     let chunks = proto_chunks(data)?;
     let known = chunks.iter().any(|chunk| chunk.field == field);
@@ -291,21 +291,6 @@ pub fn apply_message_result(
     result: MessageResult<'_>,
     options: &WriteOptions,
 ) -> Result<bool> {
-    change_packed_info(location, keys, source, options, |packed| {
-        updated(packed, result)
-    })
-}
-
-/// Replace `packed_info_data` of the message `source` with what `change` makes
-/// of it, in one transaction that reads the column first. Returns `false`, and
-/// writes nothing, when the row is gone or holds a system or recall notice.
-pub(crate) fn change_packed_info(
-    location: &ProfileLocation,
-    keys: &KeyFile,
-    source: &SourceMessageId,
-    options: &WriteOptions,
-    change: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
-) -> Result<bool> {
     ownership(location, keys, options)?;
     let local = source.local_id.parse::<i64>().ok();
     let Some(local) = local.filter(|id| *id > 0 && id.to_string() == source.local_id) else {
@@ -337,7 +322,7 @@ pub(crate) fn change_packed_info(
         return Ok(false);
     }
     let packed = packed_bytes(packed).ok_or(ProfileError::InvalidMetadata)?;
-    let changed = change(&packed)?;
+    let changed = updated(&packed, result)?;
     if changed != packed {
         tx.execute(
             &format!("UPDATE {table} SET packed_info_data=?2 WHERE local_id=?1"),
