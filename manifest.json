@@ -1,0 +1,42 @@
+[
+  {
+    "name": "favorites-starring",
+    "description": "Star a favorite from the detail topbar, filter the sidebar to Starred items, and unstar it.",
+    "viewport": "desktop",
+    "seconds": 13.6,
+    "chapters": [
+      {
+        "title": "Star a favorite",
+        "at": 0.729
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "favorites-starring.gif",
+      "mp4": "favorites-starring.mp4",
+      "frames": "favorites-starring-frames.png"
+    },
+    "commit": "e179f7878ca2c9f4b1f0bfa23969578700c0f3a2",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/51837485631"
+  },
+  {
+    "name": "moments-pinning",
+    "description": "View a pinned post in My Album Grid and Feed, unpin it, and pin a different post to the top of your album.",
+    "viewport": "desktop",
+    "seconds": 13.5,
+    "chapters": [
+      {
+        "title": "Pin a Moment on My Album",
+        "at": 0.711
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "moments-pinning.gif",
+      "mp4": "moments-pinning.mp4",
+      "frames": "moments-pinning-frames.png"
+    },
+    "commit": "e179f7878ca2c9f4b1f0bfa23969578700c0f3a2",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/51837485631"
+  }
+]
