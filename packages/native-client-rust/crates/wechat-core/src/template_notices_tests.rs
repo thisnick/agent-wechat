@@ -354,7 +354,7 @@ fn revokemsg_holds_batch_only_with_member_envelope_not_group_envelope() {
 #[test]
 fn plain_system_notice_updates_preview_without_raising_unread() {
     let (_temp, core) = joined_fixture();
-    let notice = b"You changed the group name to \"Sprint Sync\"";
+    let notice = b"You changed the group name to \"Sprint -> Q2\"";
     core.apply_sync_command(
         "one",
         &add(10000, ROOM, OWN, notice, 980, 450),
@@ -375,7 +375,7 @@ fn plain_system_notice_updates_preview_without_raising_unread() {
     assert_eq!(shown["type"], 10000);
     assert_eq!(
         shown["body"],
-        "You changed the group name to \"Sprint Sync\""
+        "You changed the group name to \"Sprint -> Q2\""
     );
     assert!(shown["senderId"].is_null());
     assert!(shown["direction"].is_null());
@@ -394,7 +394,155 @@ fn plain_system_notice_updates_preview_without_raising_unread() {
     assert_eq!(
         threads.items[0].raw_fields.get("summary"),
         Some(&SqlValue::Text(
-            "You changed the group name to \"Sprint Sync\"".into()
+            "You changed the group name to \"Sprint -> Q2\"".into()
         ))
+    );
+    let page = core
+        .catalog_page("one", "threads", None, &Default::default())
+        .unwrap();
+    let preview = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == ROOM)
+        .unwrap();
+    assert_eq!(
+        preview["lastMessage"]["text"],
+        "You changed the group name to \"Sprint -> Q2\""
+    );
+}
+
+#[test]
+fn direct_chat_transfer_and_other_member_group_notices_never_raise_unread() {
+    let (_temp, core) = joined_fixture();
+    let peer = "wxid_synthetic_peer";
+
+    // 1. Direct-chat plain type-10000 notice on a chat with 0 unread stays at 0,
+    //    and later preserves an existing unread count without incrementing it.
+    let direct_notice = b"You have added <Ada> as a friend";
+    core.apply_sync_command(
+        "one",
+        &add(10000, peer, OWN, direct_notice, 981, 451),
+        "projected:direct:notice:0",
+        "live",
+    )
+    .unwrap();
+    let unread = |chat: &str| {
+        core.profile_reader("one")
+            .unwrap()
+            .threads(&ListQuery {
+                search: Some(chat.into()),
+                ..Default::default()
+            })
+            .unwrap()
+            .items
+            .into_iter()
+            .find(|item| item.username == chat)
+            .unwrap()
+            .unread_count
+    };
+    let preview = |chat: &str| {
+        core.catalog_page("one", "threads", None, &Default::default())
+            .unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == chat)
+            .unwrap()["lastMessage"]["text"]
+            .clone()
+    };
+    assert_eq!(unread(peer), Some(0));
+    assert_eq!(preview(peer), "You have added <Ada> as a friend");
+
+    // Incoming ordinary text raises unread to 1; a follow-up transfer notice
+    // (type-10002 `<sysmsg type="paymsg">` PayMsgType 45 -> type-10000 row)
+    // updates the preview without raising unread above 1.
+    core.apply_sync_command(
+        "one",
+        &add(1, peer, OWN, b"hello", 982, 452),
+        "projected:direct:text:1",
+        "live",
+    )
+    .unwrap();
+    assert_eq!(unread(peer), Some(1));
+
+    let pay_xml = format!(
+        "<sysmsg type=\"paymsg\"><paymsg>\
+         <PayMsgType>45</PayMsgType>\
+         <fromusername>{peer}</fromusername>\
+         <tousername>{OWN}</tousername>\
+         <content><![CDATA[Your <_wc_custom_link_ href=\"weixin://wxpay/transfer/synthetic\">transfer</_wc_custom_link_> expires in 2 hours]]></content>\
+         <transferid><![CDATA[tr_synthetic_unread]]></transferid>\
+         <transfer_msg_type>2</transfer_msg_type>\
+         </paymsg></sysmsg>"
+    );
+    core.apply_sync_command(
+        "one",
+        &add(10002, peer, OWN, pay_xml.as_bytes(), 983, 453),
+        "projected:direct:pay:notice",
+        "live",
+    )
+    .unwrap();
+    assert_eq!(unread(peer), Some(1));
+    assert_eq!(preview(peer), "Your transfer expires in 2 hours");
+
+    // Transfer notice on a fresh direct chat with 0 unread also stays at 0.
+    let peer2 = "wxid_synthetic_peer_2";
+    let pay_xml_2 = format!(
+        "<sysmsg type=\"paymsg\"><paymsg>\
+         <PayMsgType>45</PayMsgType>\
+         <fromusername>{peer2}</fromusername>\
+         <tousername>{OWN}</tousername>\
+         <content><![CDATA[Your <_wc_custom_link_ href=\"weixin://wxpay/transfer/synthetic2\">transfer</_wc_custom_link_> expired]]></content>\
+         <transferid><![CDATA[tr_synthetic_unread_2]]></transferid>\
+         <transfer_msg_type>2</transfer_msg_type>\
+         </paymsg></sysmsg>"
+    );
+    core.apply_sync_command(
+        "one",
+        &add(10002, peer2, OWN, pay_xml_2.as_bytes(), 986, 456),
+        "projected:direct:pay:notice:fresh",
+        "live",
+    )
+    .unwrap();
+    assert_eq!(unread(peer2), Some(0));
+    assert_eq!(preview(peer2), "Your transfer expired");
+
+    // 2. Group notice caused by another member carrying user-typed angle brackets
+    //    (`<Ada>` renaming to `Book <club>`) updates the chat preview and keeps
+    //    unread unchanged after an earlier unread group message.
+    core.apply_sync_command(
+        "one",
+        &add(1, ROOM, OWN, b"wxid_ada:\nanyone here?", 984, 454),
+        "projected:group:text:1",
+        "live",
+    )
+    .unwrap();
+    assert_eq!(unread(ROOM), Some(1));
+
+    let tag_rename = format!(
+        "{ROOM}:\n<sysmsg type=\"sysmsgtemplate\"><sysmsgtemplate>\
+         <content_template type=\"tmpl_type_profile\">\
+         <plain><![CDATA[]]></plain>\
+         <template><![CDATA[\"$username$\" changed the group name to \"$remark$\"]]></template>\
+         <link_list>\
+         <link name=\"username\" type=\"link_profile\"><memberlist>\
+         <member><username>wxid_ada</username><nickname><![CDATA[<Ada>]]></nickname></member>\
+         </memberlist></link>\
+         <link name=\"remark\" type=\"link_plain\"><plain><![CDATA[Book <club>]]></plain></link>\
+         </link_list>\
+         </content_template></sysmsgtemplate></sysmsg>"
+    );
+    core.apply_sync_command(
+        "one",
+        &add(10002, ROOM, OWN, tag_rename.as_bytes(), 985, 455),
+        "projected:group:other-member:notice",
+        "live",
+    )
+    .unwrap();
+    assert_eq!(unread(ROOM), Some(1));
+    assert_eq!(
+        preview(ROOM),
+        "\"<Ada>\" changed the group name to \"Book <club>\""
     );
 }

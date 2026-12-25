@@ -220,14 +220,7 @@ fn message_summary(message: &Value, sender_name: Option<&str>) -> Value {
             (49, _) => "Shared content",
             (10000, _) => message["body"]
                 .as_str()
-                .filter(|text| {
-                    !text.trim().is_empty()
-                        && text.len() <= 16 * 1024
-                        && !crate::template_notices::has_leaked_markup(text)
-                        && !text
-                            .chars()
-                            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-                })
+                .and_then(crate::profile::plain_system_notice)
                 .unwrap_or("System message"),
             (10002, _) => "System message",
             _ => "Message",
@@ -395,11 +388,22 @@ mod tests {
             assert_eq!(message_summary(&message, None)["text"], expected);
         }
         message["type"] = json!(10000);
-        message["body"] = json!("\"Eve\" changed the group name to \"Sprint -> Q2\"");
-        assert_eq!(
-            message_summary(&message, None)["text"],
-            "\"Eve\" changed the group name to \"Sprint -> Q2\""
-        );
+        for expected in [
+            "\"Eve\" changed the group name to \"Sprint -> Q2\"",
+            "\"<Ada>\" changed the group name to \"Book <club>\"",
+            "You changed the group name to \"Sprint -> Q2\"",
+        ] {
+            message["body"] = json!(expected);
+            assert_eq!(message_summary(&message, None)["text"], expected);
+        }
+        for raw in [
+            "<sysmsg type=\"unknown\"><k>v</k></sysmsg>",
+            "You invited Ada <_wc_custom_link_ href=\"x\">Undo</_wc_custom_link_>",
+            "You recalled a message <a href=\"weixin://revoke_edit\">Edit</a>",
+        ] {
+            message["body"] = json!(raw);
+            assert_eq!(message_summary(&message, None)["text"], "System message");
+        }
     }
 
     #[test]

@@ -67,8 +67,9 @@ fn contains_xml_tag(text: &str) -> bool {
 }
 
 /// Whether `text` contains raw template markup that must not leak into a
-/// readable chat notice.
-pub(crate) fn has_leaked_markup(text: &str) -> bool {
+/// readable chat notice. Applied to `<template>` and `<pc_plain>`, never to
+/// user-typed names substituted from CDATA.
+fn has_leaked_markup(text: &str) -> bool {
     text.contains("_wc_custom_link_") || contains_xml_tag(text)
 }
 
@@ -104,8 +105,10 @@ fn link_text(link: roxmltree::Node<'_, '_>) -> String {
 }
 
 /// Replace each `$name$` from `links` in one pass. Fails with `None` if an
-/// unexpanded `$placeholder$` remains, if template or substituted text
-/// contains raw markup, or if the sentence grows past `MAX_TEXT_BYTES`.
+/// unexpanded `$placeholder$` remains, if `<template>` itself contains raw
+/// markup, or if the sentence grows past `MAX_TEXT_BYTES`. Substituted link
+/// values come from CDATA and are kept as plain text even when they contain
+/// user-typed angle brackets such as `Book <club>` or `<Ada>`.
 fn fill(template: &str, links: &BTreeMap<&str, String>) -> Option<String> {
     if has_leaked_markup(template) || template.contains(['<', '>']) {
         return None;
@@ -118,9 +121,6 @@ fn fill(template: &str, links: &BTreeMap<&str, String>) -> Option<String> {
         if let Some(end) = after.find('$') {
             let name = &after[..end];
             if let Some(text) = links.get(name) {
-                if has_leaked_markup(text) {
-                    return None;
-                }
                 out.push_str(text);
                 rest = &after[end + 1..];
             } else if is_placeholder_name(name) {
@@ -179,7 +179,6 @@ fn parse(content: &str) -> Option<String> {
     let text = text.trim();
     let readable = !text.is_empty()
         && text.len() <= MAX_TEXT_BYTES
-        && !has_leaked_markup(text)
         && !text
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'));
@@ -334,15 +333,53 @@ mod tests {
     }
 
     #[test]
+    fn substituted_user_names_with_angle_brackets_and_tag_like_text_are_preserved() {
+        let list = "<link_list>\
+            <link name=\"username\" type=\"link_profile\"><memberlist>\
+            <member><username>ada</username><nickname><![CDATA[<Ada>]]></nickname></member>\
+            </memberlist></link>\
+            <link name=\"group\" type=\"link_plain\"><plain><![CDATA[Book <club>]]></plain></link>\
+            <link name=\"arrow\" type=\"link_plain\"><plain><![CDATA[Sprint -> Q2]]></plain></link>\
+            </link_list>";
+        assert_eq!(
+            stored_notice(&xml(
+                "tmpl_type_profile",
+                "\"$username$\" changed the group name to \"$group$\"",
+                list
+            ))
+            .as_deref(),
+            Some("\"<Ada>\" changed the group name to \"Book <club>\"")
+        );
+        assert_eq!(
+            stored_notice(&xml(
+                "tmpl_type_profile",
+                "\"$username$\" changed the group name to \"$arrow$\"",
+                list
+            ))
+            .as_deref(),
+            Some("\"<Ada>\" changed the group name to \"Sprint -> Q2\"")
+        );
+        // Official-written group-prefixed row carrying tag-like member and group names.
+        let prefixed = format!(
+            "synthetic_room@chatroom:\n{}",
+            xml(
+                "tmpl_type_profile",
+                "\"$username$\" changed the group name to \"$group$\"",
+                list
+            )
+        );
+        assert_eq!(
+            stored_notice(&prefixed).as_deref(),
+            Some("\"<Ada>\" changed the group name to \"Book <club>\"")
+        );
+    }
+
+    #[test]
     fn leaked_placeholders_and_xml_markup_are_rejected() {
         let list = "<link_list>\
             <link name=\"username\" type=\"link_profile\"><memberlist>\
             <member><username>eve</username><nickname><![CDATA[Eve]]></nickname></member>\
             </memberlist></link>\
-            <link name=\"bad\" type=\"link_plain\"><plain><![CDATA[Book <club>]]></plain></link>\
-            <link name=\"custom\" type=\"link_plain\"><plain><![CDATA[_wc_custom_link_]]></plain></link>\
-            <link name=\"open\" type=\"link_plain\"><plain><![CDATA[<a]]></plain></link>\
-            <link name=\"close\" type=\"link_plain\"><plain><![CDATA[>]]></plain></link>\
             <link name=\"unknown_link\" type=\"link_unknown\"><memberlist>\
             <member><username>eve</username><nickname>Eve</nickname></member>\
             </memberlist></link>\
@@ -360,13 +397,6 @@ mod tests {
                 "<_wc_custom_link_ href=\"x\">Tap</_wc_custom_link_>",
                 list,
             ),
-            xml(
-                "tmpl_type_profile",
-                "\"$username$\" renamed to \"$bad$\"",
-                list,
-            ),
-            xml("tmpl_type_profile", "Notice $custom$", list),
-            xml("tmpl_type_profile", "Split $open$$close$", list),
             xml(
                 "tmpl_type_other_feature",
                 "",

@@ -647,7 +647,7 @@ fn detect_image_media_type(bytes: &[u8]) -> Option<&'static str> {
 pub(crate) fn plain_system_notice(text: &str) -> Option<&str> {
     (!text.trim().is_empty()
         && text.len() <= 16 * 1024
-        && !text.contains(['<', '>'])
+        && !crate::system_notices::is_raw_markup(text)
         && !text
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')))
@@ -790,8 +790,22 @@ mod tests {
         let value = normalized_message("example", message.clone(), Some("self"), "1").unwrap();
         assert_eq!(value["body"], "Location sharing has ended.");
         assert!(value["senderId"].is_null() && value["direction"].is_null());
+        for plain in [
+            "You changed the group name to \"Sprint -> Q2\"",
+            "You changed the group name to \"Book <club>\"",
+            "\"<Ada>\" joined the group chat",
+        ] {
+            message.content.text = Some(plain.into());
+            let shown = normalized_message("example", message.clone(), Some("self"), "1").unwrap();
+            assert_eq!(shown["body"], plain);
+            assert!(shown["senderId"].is_null() && shown["direction"].is_null());
+        }
         for text in [
             "<sysmsg><private>transport</private></sysmsg>".into(),
+            "synthetic_room@chatroom:\n<sysmsg type=\"unknown\"><k>v</k></sysmsg>".into(),
+            "<?xml version=\"1.0\"?><sysmsg/>".into(),
+            "You recalled a message <a href=\"weixin://revoke_edit\">Edit</a>".into(),
+            "You invited Ada <_wc_custom_link_ href=\"x\">Undo</_wc_custom_link_>".into(),
             "invalid\0notice".into(),
             "x".repeat(16385),
         ] {

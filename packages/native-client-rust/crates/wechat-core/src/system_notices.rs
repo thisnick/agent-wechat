@@ -43,6 +43,109 @@ pub(crate) fn control_xml(message: &AddMessage) -> Option<&str> {
     strip_envelope(text)
 }
 
+/// Whether `name` is an XML element name (`[A-Za-z_][A-Za-z0-9_:-]*`).
+fn is_xml_tag_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b':'))
+}
+
+/// Whether `lower` (ASCII-lowercased and trimmed) starts with one of WeChat's
+/// XML root elements.
+fn starts_with_wechat_xml_root(lower: &str) -> bool {
+    ["<sysmsg", "<revokemsg", "<msg", "<appmsg"]
+        .into_iter()
+        .any(|root| {
+            lower.strip_prefix(root).is_some_and(|rest| {
+                rest.is_empty()
+                    || rest.starts_with(|c: char| c.is_ascii_whitespace() || matches!(c, '>' | '/'))
+            })
+        })
+}
+
+/// Whether `lower` (ASCII-lowercased and trimmed) is wrapped in a single XML
+/// element (`<tag ...>...</tag>` or `<tag .../>`).
+fn is_xml_envelope(lower: &str) -> bool {
+    let Some(after) = lower.strip_prefix('<') else {
+        return false;
+    };
+    let Some(gt) = after.find('>') else {
+        return false;
+    };
+    let head = &after[..gt];
+    let name_end = head
+        .find(|c: char| c.is_ascii_whitespace() || c == '/')
+        .unwrap_or(head.len());
+    let name = &head[..name_end];
+    if !is_xml_tag_name(name) {
+        return false;
+    }
+    if gt + 1 == after.len() && head.trim_end().ends_with('/') {
+        return true;
+    }
+    lower
+        .strip_suffix('>')
+        .and_then(|s| s.strip_suffix(name))
+        .is_some_and(|s| s.ends_with("</"))
+}
+
+/// Whether `text` contains WeChat inline HTML/XML link or media tags (`<a ...>`,
+/// `</a>`, `<img .../>`, `<link ...>`, `</link>`). User-typed angle brackets
+/// such as `Sprint -> Q2`, `Book <club>`, or `<Ada>` return `false`.
+fn contains_wechat_inline_tag(text: &str) -> bool {
+    let mut rest = text;
+    while let Some(start) = rest.find('<') {
+        let after = &rest[start + 1..];
+        if let Some(gt) = after.find('>') {
+            let inside = &after[..gt];
+            if let Some(closing) = inside.strip_prefix('/') {
+                let name = closing.trim().to_ascii_lowercase();
+                if matches!(name.as_str(), "a" | "link" | "img") {
+                    return true;
+                }
+            } else {
+                let name_end = inside
+                    .find(|c: char| c.is_ascii_whitespace() || c == '/')
+                    .unwrap_or(inside.len());
+                let name = inside[..name_end].to_ascii_lowercase();
+                let tail = inside[name_end..].trim();
+                let self_closing = tail.ends_with('/');
+                let has_attribute = tail.contains('=');
+                if matches!(name.as_str(), "a" | "link" | "img") && (self_closing || has_attribute)
+                {
+                    return true;
+                }
+            }
+        }
+        rest = after;
+    }
+    false
+}
+
+/// Whether `text` looks like raw XML or WeChat inline link markup rather than
+/// readable plain notice text. Allows user-typed angle brackets such as
+/// `Sprint -> Q2`, `Book <club>`, and `<Ada>`.
+pub(crate) fn is_raw_markup(text: &str) -> bool {
+    if text.contains("_wc_custom_link_") || text.contains("]]>") {
+        return true;
+    }
+    let body = strip_envelope(text).unwrap_or(text).trim();
+    let lower = body.to_ascii_lowercase();
+    if lower.contains("<?xml")
+        || lower.contains("<!doctype")
+        || lower.contains("<![cdata[")
+        || lower.contains("<!--")
+    {
+        return true;
+    }
+    starts_with_wechat_xml_root(&lower)
+        || is_xml_envelope(&lower)
+        || contains_wechat_inline_tag(body)
+}
+
 /// The sentence of a system notice stored as XML.
 pub(crate) fn stored_notice(content: &str, own: Option<&str>) -> Option<String> {
     crate::payments::stored_notice(content)
