@@ -1,5 +1,6 @@
-//! Normal video is an owned encoding policy, not a reconstruction of official
-//! quality presets. Keep the entire video while fitting the legacy upload cap.
+//! Normal video uses the official Linux client's frame sizes and bitrate caps
+//! (see [`playback_limits`]). The rest is an owned encoding policy: keep the
+//! entire video while fitting the legacy upload cap.
 use anyhow::{bail, ensure, Context, Result};
 use std::{
     fs::File,
@@ -20,6 +21,47 @@ const REPORT_LIMIT: usize = 65_536;
 const STDERR_LIMIT: usize = 16_384;
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(300);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// The largest frame edge a playback copy can have, for any duration.
+const MAX_PLAYBACK_EDGE: u64 = 1280;
+
+struct PlaybackLimits {
+    longest_edge: u64,
+    video_bitrate: u64,
+}
+
+/// The official Linux client's built-in `C2CVideoCompressConfig` (4.1.13.29):
+/// 720x1280 at 1600 kbit/s up to 120 seconds, 540x960 at 1200 kbit/s above.
+/// The client reads only the larger number of each size, as a longest-edge limit.
+fn playback_limits(seconds: u32) -> PlaybackLimits {
+    if seconds <= 120 {
+        PlaybackLimits {
+            longest_edge: MAX_PLAYBACK_EDGE,
+            video_bitrate: 1_600_000,
+        }
+    } else {
+        PlaybackLimits {
+            longest_edge: 960,
+            video_bitrate: 1_200_000,
+        }
+    }
+}
+
+/// FFmpeg's `scale` with the official client's rounding (`modiVideoPara`). A
+/// frame over the limit gets the limit as its longest edge and a shorter edge
+/// rounded to the nearest multiple of 16. Other frames keep their size, with
+/// odd edges rounded up to even. FFmpeg applies this after display rotation.
+fn playback_scale(longest_edge: u64) -> String {
+    let edge = |this: &str, other: &str| {
+        format!(
+            "if(gt(max(iw,ih),{longest_edge}),\
+             if(gte({this},{other}),{longest_edge},\
+             max(16,trunc((trunc({this}*{longest_edge}/{other})+8)/16)*16)),\
+             ceil({this}/2)*2)"
+        )
+    };
+    format!("scale=w='{}':h='{}'", edge("iw", "ih"), edge("ih", "iw"))
+}
 
 /// [`prepare_normal_file`] for a source held in memory.
 #[cfg(test)]
@@ -47,8 +89,8 @@ pub(super) fn prepare_normal(
     prepare_normal_file(&source, seconds, cancelled)
 }
 
-/// Produce one MP4 with H.264 Main/yuv420p, longest edge at most 720, at most 30
-/// frames/second, and stereo 48kHz AAC when the source has audio. The bitrate
+/// Produce one MP4 with H.264 Main/yuv420p, the size from [`playback_scale`], at most
+/// 30 frames/second, and stereo 48kHz AAC when the source has audio. The bitrate
 /// budget reserves 20% of the upload cap for muxing/encoder variation. Inputs
 /// that cannot fit even 32kbps video plus 64kbps audio are refused. A file-size
 /// stop is only a safety guard: independently decoded frame counts and video
@@ -81,7 +123,9 @@ pub(super) fn prepare_normal_file(
         original.container_duration.ceil() as u32 == seconds,
         codes::VIDEO_DURATION_CHANGED
     );
-    let video_bitrate = bitrate_budget(original.duration, original.audio)?;
+    let limits = playback_limits(seconds);
+    let video_bitrate =
+        bitrate_budget(original.duration, original.audio)?.min(limits.video_bitrate);
     let mut command = Command::new("ffmpeg");
     command.args([
         "-v",
@@ -121,15 +165,19 @@ pub(super) fn prepare_normal_file(
         // Full-range sources (yuvj420p or color_range=pc) keep their range
         // through the encoder on FFmpeg 7 and later unless it is converted
         // here, and the result would fail the yuv420p check below.
-        "scale=w='min(720,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:out_range=tv,setsar=1,fps=30",
+        &format!(
+            "{}:out_range=tv,setsar=1,fps=30",
+            playback_scale(limits.longest_edge)
+        ),
         "-c:v",
         "libx264",
         "-preset",
         "fast",
         "-profile:v",
         "main",
+        // Level 3.1 ends at 1280x720. A 3:4 or square video needs more.
         "-level:v",
-        "3.1",
+        "4.0",
         "-pix_fmt",
         "yuv420p",
         "-threads",
@@ -301,8 +349,8 @@ fn parse_probe_inner(bytes: &[u8], normal: bool, require_frames: bool) -> Result
         ensure!(
             video["codec_name"] == "h264"
                 && video["pix_fmt"] == "yuv420p"
-                && width <= 720
-                && height <= 720
+                && width <= MAX_PLAYBACK_EDGE
+                && height <= MAX_PLAYBACK_EDGE
                 && width.is_multiple_of(2)
                 && height.is_multiple_of(2)
                 && frame_rate <= 30.01,
@@ -637,7 +685,7 @@ mod tests {
             .contains("incomplete"));
         for (key, invalid) in [
             ("codec_name", json!("hevc")),
-            ("width", json!(1280)),
+            ("width", json!(1920)),
             ("avg_frame_rate", json!("0/0")),
         ] {
             let mut value = report();
@@ -656,6 +704,70 @@ mod tests {
         assert!(bitrate_budget(3600.0, true).is_err());
         assert!(bitrate_budget(f64::NAN, false).is_err());
         assert!(read_pipe(&[1u8; 8][..], 7, Arc::new(AtomicBool::new(false))).is_err());
+    }
+
+    #[test]
+    fn playback_copies_have_the_official_client_size() {
+        let dir = wechat_platform::private_tempdir("wechat-video-size-test-").unwrap();
+        // The source, its duration, and what `modiVideoPara` returns for it.
+        for (source, seconds, expected) in [
+            ("1080x1440", 1, (960, 1280)),
+            ("1080x1920", 1, (720, 1280)),
+            ("1920x1080", 1, (1280, 720)),
+            ("1440x1440", 1, (1280, 1280)),
+            ("1000x1500", 1, (848, 1280)),
+            ("720x960", 1, (720, 960)),
+            ("464x848", 1, (464, 848)),
+            ("1080x1440", 121, (720, 960)),
+            ("1080x1920", 121, (544, 960)),
+        ] {
+            let path = dir.path().join("source.mp4");
+            let input = format!("color=c=blue:size={source}:rate=1:duration={seconds}");
+            assert!(Command::new("ffmpeg")
+                .args(["-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i"])
+                .arg(input)
+                .args(["-c:v", "libx264", "-preset", "ultrafast"])
+                .args(["-pix_fmt", "yuv420p"])
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success());
+            let encoded = prepare_normal_file(&path, seconds, || Ok(())).unwrap();
+            let output = dir.path().join("normal.mp4");
+            std::fs::write(&output, encoded).unwrap();
+            let deadline = Instant::now() + PREPARE_TIMEOUT;
+            let probe = probe(&output, true, deadline, &mut || Ok(())).unwrap();
+            assert_eq!((probe.width, probe.height), expected, "{source} {seconds}s");
+        }
+    }
+
+    #[test]
+    fn a_rotated_recording_keeps_its_display_orientation() {
+        let dir = wechat_platform::private_tempdir("wechat-video-rotation-test-").unwrap();
+        let plain = dir.path().join("plain.mp4");
+        let source = dir.path().join("source.mp4");
+        let ffmpeg = |args: &[&str], output: &Path| {
+            assert!(Command::new("ffmpeg")
+                .args(["-v", "error", "-nostdin"])
+                .args(args)
+                .arg(output)
+                .status()
+                .unwrap()
+                .success());
+        };
+        let input = "color=c=blue:size=1440x1080:rate=5:duration=1";
+        ffmpeg(&["-f", "lavfi", "-i", input, "-pix_fmt", "yuv420p"], &plain);
+        let plain = plain.to_str().unwrap();
+        ffmpeg(
+            &["-display_rotation", "90", "-i", plain, "-c", "copy"],
+            &source,
+        );
+        let encoded = prepare_normal_file(&source, 1, || Ok(())).unwrap();
+        let output = dir.path().join("normal.mp4");
+        std::fs::write(&output, encoded).unwrap();
+        let deadline = Instant::now() + PREPARE_TIMEOUT;
+        let probe = probe(&output, true, deadline, &mut || Ok(())).unwrap();
+        assert_eq!((probe.width, probe.height), (960, 1280));
     }
 
     #[test]
