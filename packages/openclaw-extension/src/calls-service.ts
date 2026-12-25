@@ -32,6 +32,7 @@ import { CallContextTracker, resolveCallIdentity, resolveCallInvitees, resolveCa
 import { MAX_CALL_INVITEES, waitForSpeechPlayed } from "./calls-control.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
 import { CallAudioTrace } from "./calls-audio-trace.ts";
+import { CallTimingTracker } from "./calls-timing.ts";
 import type { CallParentSession } from "./calls-session.ts";
 import { CallSummaryStore, CallTranscript, loadCallStartContext } from "./calls-memory.ts";
 import { captureCallReportTarget, runCallCompletion, type CallEndCause, type CallReportTarget } from "./calls-report.ts";
@@ -96,6 +97,7 @@ type Owned = {
   media?: CallMediaPort;
   output?: CallPcmOutput;
   trace?: CallAudioTrace;
+  timing: CallTimingTracker;
   timer?: ReturnType<typeof setTimeout>;
   endTimer?: ReturnType<typeof setTimeout>;
   voiceClosing?: Promise<void>;
@@ -420,7 +422,10 @@ export class NativeCallService {
             this.info(
               `context trace=${active.key.slice(0, 8)} stage=observed source=snapshot revision=${event.call.revision} participants=${active.context.snapshot().participants.length}`,
             );
-          if (event.call.state === "connected") active.connectedAt ??= Date.now();
+          if (event.call.state === "connected") {
+            active.connectedAt ??= Date.now();
+            active.timing.mark("call-connected");
+          }
           if (["ending", "ended", "uncertain"].includes(event.call.state)) {
             active.output?.close();
             active.media?.stopAudio();
@@ -575,8 +580,9 @@ export class NativeCallService {
         ? { conference: { groupId, name: groupId, ...(inviterId ? { inviter: { contactId: inviterId, name: inviterId } } : {}) } }
         : { remote: { contactId: peer, name: peer } }),
     });
+    const key = randomUUID();
     const active: Owned = {
-      key: randomUUID(),
+      key,
       peer,
       groupId,
       inviterId,
@@ -584,6 +590,7 @@ export class NativeCallService {
       nameRequests: new Set(),
       direction,
       transcript: new CallTranscript(),
+      timing: new CallTimingTracker(key, groupId ? "conference" : "direct", direction, (line) => this.info(line)),
       callId,
       claimed: false,
       submitted: false,
@@ -692,6 +699,7 @@ export class NativeCallService {
       bounded(this.conferenceInvitees(active), RECENT_CONTEXT_WAIT_MS).catch(() => undefined),
     ]);
     if (!this.current(active)) throw Error("Calling preflight superseded");
+    active.timing.mark("context-preflight-done");
     {
       const current = active.groupId ? this.groupPolicy(active.groupId) : undefined;
       const fresh = active.groupId
@@ -726,6 +734,7 @@ export class NativeCallService {
           },
           // Closing can publish the last transcript; it counts until the summary starts.
           transcript: (role, text, final, snapshot) => {
+            if (role === "user" && !active.timing.hasCallerTranscript() && text.trim()) active.timing.onCallerTranscript(final);
             if (!active.summarized) active.transcript.add(role, text, final, snapshot);
           },
           control: {
@@ -780,6 +789,7 @@ export class NativeCallService {
               : undefined,
         },
       );
+    active.timing.mark("voice-requested");
     const opening = runInBackgroundContext ? runInBackgroundContext(open) : open();
     // If timeout wins, a late provider must still be closed rather than adopted.
     void opening.then(
@@ -790,12 +800,14 @@ export class NativeCallService {
     );
     active.voice = await bounded(opening, 10000);
     if (!this.current(active)) throw Error("Calling preflight superseded");
+    active.timing.mark("voice-ready");
   }
   private async claim(active: Owned, offer: CallOffer, started = performance.now()): Promise<void> {
     if (!this.current(active) || active.claiming || active.claimed || !active.ready || !active.voice) return;
     active.claiming = true;
     try {
       active.submitted = true;
+      active.timing.mark("answer-sent");
       const result = await this.client!.answer(randomUUID(), offer.callId, offer.revision);
       if (!this.current(active)) return;
       if (result.callId !== offer.callId || !result.ownerToken) throw Error("Calling claim not admitted");
@@ -951,6 +963,7 @@ export class NativeCallService {
       assertAllowed();
       if (!this.current(active)) throw Error("Calling preflight superseded");
       active.submitted = true;
+      active.timing.mark(invitation ? "join-sent" : "start-sent");
       const result = invitation
         ? await this.client.joinConference!(randomUUID(), invitation.invitationId, invitation.revision)
         : await this.client.startConference!(randomUUID(), groupId, [...invitees!]);
@@ -1026,6 +1039,7 @@ export class NativeCallService {
       access.assertCurrent();
       if (!this.current(active)) throw Error("Calling preflight superseded");
       active.submitted = true;
+      active.timing.mark("dial-sent");
       const result = await this.client.dial(randomUUID(), peer);
       if (!this.current(active) || !result.callId || !result.ownerToken) throw Error("Calling dial outcome not admitted");
       active.callId = result.callId;
@@ -1109,8 +1123,10 @@ export class NativeCallService {
             if (this.current(active) && !active.endStarted) active.voice?.interruptOutput();
           },
           diagnostic: (line) => this.info(`audio trace=${active.key.slice(0, 8)} ${line}`),
+          onReplyAudioSent: (samples, bytes, frameBytes) => active.timing.onReplyAudioSent(samples, bytes, frameBytes),
         },
       );
+      active.timing.mark("media-attached");
       active.output.start();
       active.contextReady = true;
       this.scheduleCallContext(active);
@@ -1126,6 +1142,7 @@ export class NativeCallService {
         active.voice!.setMediaTimestamp(timestampMs);
         if (!this.current(active) || active.endStarted) return;
         active.voice!.sendAudio(audio);
+        active.timing.onAudioForwarded(audio.length);
         trace?.add("realtimeInputChunks");
         trace?.add("realtimeInputSamples", audio.length / 2);
         trace?.gap("realtimeInputGapMs", forwardAt);
@@ -1151,6 +1168,7 @@ export class NativeCallService {
         try {
           for await (const frame of media.frames()) {
             if (!this.current(active) || active.endStarted) break;
+            active.timing.onCallerAudio(frame.payload);
             const consumedAt = trace ? performance.now() : 0;
             const samples = frame.payload.byteLength / (this.format!.channels * 2);
             trace?.add("inputConsumedChunks");
@@ -1358,6 +1376,7 @@ export class NativeCallService {
     if (active.retired) return;
     active.retired = true;
     active.endedAt ??= Date.now();
+    active.timing.end(active.endCause ?? (this.state === "needs_review" ? "uncertain" : active.claimed ? "ended" : "not-answered"));
     clearTimeout(active.timer);
     clearTimeout(active.endTimer);
     active.output?.close();
