@@ -215,7 +215,7 @@ test("HubSession.revealMessageByServerId waits for slow history loads, pages old
   let slowMode = false;
   let failLoad = false;
   let failOlderOnce = false;
-  let expireCursorOnce = false;
+  let expiredHits = 0;
   let markReadFails = false;
   let infinitePageCalls = 0;
   const hub = new HubSession({
@@ -263,11 +263,14 @@ test("HubSession.revealMessageByServerId waits for slow history loads, pages old
         );
       }
       if (thread === "expire-chat") {
-        if (query.cursor === "exp-1" && expireCursorOnce) {
-          expireCursorOnce = false;
+        if (query.cursor === "exp-1") {
+          expiredHits += 1;
           throw new NativeApiError(410, "pagination_cursor_expired", false);
         }
-        return page([makeMsg({ id: "m-exp-0", threadId: "expire-chat", serverId: "20" })], "exp-1");
+        if (query.cursor === "exp-fresh") {
+          return page([makeMsg({ id: "m-exp-old", threadId: "expire-chat", serverId: "100", createdAt: "2026-12-25T09:00:00Z" })], null);
+        }
+        return page([makeMsg({ id: "m-exp-0", threadId: "expire-chat", serverId: "20" })], expiredHits === 0 ? "exp-1" : "exp-fresh");
       }
       if (query.cursor === "older-1") {
         if (failOlderOnce) {
@@ -334,10 +337,22 @@ test("HubSession.revealMessageByServerId waits for slow history loads, pages old
   assert.deepEqual(await hub.revealMessageByServerId("999", new AbortController().signal, 3), { status: "not_found" });
   assert.equal(infinitePageCalls, 3);
 
-  // Same-chat reload from pagination_cursor_expired returns cancelled (not not_found).
-  expireCursorOnce = true;
+  // Expired paging cursor reloads the chat once (even with unchanged sourceGeneration) and sends exp-1 only once.
+  expiredHits = 0;
   await hub.select("expire-chat");
-  assert.deepEqual(await hub.revealMessageByServerId("999", new AbortController().signal), { status: "cancelled" });
+  const recovered = await hub.revealMessageByServerId("100", new AbortController().signal);
+  assert.equal(recovered.status, "found");
+  assert.equal(recovered.message.id, "m-exp-old");
+  assert.equal(expiredHits, 1);
+
+  // External same-chat reload mid-jump returns cancelled (not not_found).
+  slowMode = true;
+  const selectSlowReload = hub.select("reload-same");
+  const sameChatCancelled = hub.revealMessageByServerId("100", new AbortController().signal);
+  const selectSlowReloadAgain = hub.select("reload-same", true);
+  assert.deepEqual(await sameChatCancelled, { status: "cancelled" });
+  resolveSlowLoad();
+  await Promise.all([selectSlowReload, selectSlowReloadAgain]);
 
   // Switching to another chat cancels a pending cold reveal immediately.
   slowMode = true;
@@ -355,7 +370,7 @@ test("HubSession.revealMessageByServerId waits for slow history loads, pages old
   assert.deepEqual(await failedReveal, { status: "failed" });
 });
 
-function ReminderWorkflowHarness({ connection, session, route, accountId, onNotFound, onReady }) {
+function ReminderWorkflowHarness({ connection, session, route, accountId, select = () => {}, onNotFound, onReady }) {
   onReady(
     useReminderWorkflow({
       connection,
@@ -364,7 +379,7 @@ function ReminderWorkflowHarness({ connection, session, route, accountId, onNotF
       connected: false,
       route,
       here: { server: "srv", account: accountId },
-      select: () => {},
+      select,
       onMessageNotFound: onNotFound,
     }),
   );
@@ -400,12 +415,14 @@ test("useReminderWorkflow and ReminderJumpController cancel slow jumps on leavin
     },
   };
   const fakeConnection = {};
-  const renderHarness = (route, accountId = "alex") =>
+  const selectedThreads = [];
+  const renderHarness = (route, accountId = "alex", select = (id) => selectedThreads.push(id)) =>
     createElement(ReminderWorkflowHarness, {
       connection: fakeConnection,
       session: fakeSession,
       route,
       accountId,
+      select,
       onNotFound: (threadId) => notFoundThreads.push(threadId),
       onReady: (value) => {
         workflow = value;
@@ -456,23 +473,79 @@ test("useReminderWorkflow and ReminderJumpController cancel slow jumps on leavin
     });
     assert.equal(replaced.length, 0);
 
-    // 3) Starting a second jump cancels the first; cancelled/failed outcomes suppress not-found, while not_found surfaces it.
+    // 3) Switching to another chat, switching account, and unmounting each abort the active jump.
+    await act(async () => {
+      root.render(renderHarness({ name: "chat", server: "srv", account: "alex", thread: "mei" }));
+    });
+    await act(async () => {
+      workflow.jumpToReminder(reminderA);
+    });
+    const chatSwitchSig = activeSignals.at(-1).signal;
+    assert.equal(chatSwitchSig.aborted, false);
     await act(async () => {
       root.render(renderHarness({ name: "chat", server: "srv", account: "alex", thread: "bob" }));
+    });
+    assert.equal(chatSwitchSig.aborted, true);
+
+    await act(async () => {
+      workflow.jumpToReminder(reminderB);
+    });
+    const acctSwitchSig = activeSignals.at(-1).signal;
+    assert.equal(acctSwitchSig.aborted, false);
+    await act(async () => {
+      root.render(renderHarness({ name: "chat", server: "srv", account: "ben", thread: "bob" }, "ben"));
+    });
+    assert.equal(acctSwitchSig.aborted, true);
+
+    // 4) Starting a second jump cancels the first; cancelled/failed outcomes suppress not-found, while not_found surfaces it.
+    await act(async () => {
+      root.render(renderHarness({ name: "chat", server: "srv", account: "alex", thread: "bob" }, "alex"));
     });
     await act(async () => {
       workflow.jumpToReminder(reminderA);
       workflow.jumpToReminder(reminderB);
     });
-    assert.equal(activeSignals[2].signal.aborted, true);
-    assert.equal(activeSignals[3].signal.aborted, false);
+    assert.equal(activeSignals.at(-2).signal.aborted, true);
+    assert.equal(activeSignals.at(-1).signal.aborted, false);
     await act(async () => {
       resolveReveal({ status: "not_found" });
       await new Promise((r) => setImmediate(r));
     });
     assert.deepEqual(notFoundThreads, ["bob"]);
 
-    // 4) Direct ReminderJumpController check: failed and cancelled outcomes never trigger onNotFound.
+    // 5) Cross-chat reminder jump selects the target thread and navigates to the message route when found.
+    let activeRoute = { name: "chat", server: "srv", account: "alex", thread: "bob" };
+    await act(async () => {
+      root.render(
+        renderHarness(activeRoute, "alex", (threadId) => {
+          selectedThreads.push(threadId);
+          activeRoute = { name: "chat", server: "srv", account: "alex", thread: threadId };
+          root.render(renderHarness(activeRoute, "alex"));
+        }),
+      );
+    });
+    await act(async () => {
+      workflow.jumpToReminder(reminderA);
+    });
+    assert.equal(selectedThreads.at(-1), "mei");
+    await act(async () => {
+      resolveReveal({ status: "found", message: makeMsg({ id: "m-found-mei", threadId: "mei" }) });
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.deepEqual(replaced.at(-1), { name: "message", server: "srv", account: "alex", thread: "mei", message: "m-found-mei" });
+
+    // 6) Unmounting while a jump is in flight aborts it cleanly.
+    await act(async () => {
+      workflow.jumpToReminder(reminderB);
+    });
+    const unmountSig = activeSignals.at(-1).signal;
+    assert.equal(unmountSig.aborted, false);
+    await act(async () => {
+      root.unmount();
+    });
+    assert.equal(unmountSig.aborted, true);
+
+    // 6) Direct ReminderJumpController check: failed and cancelled outcomes never trigger onNotFound.
     const jump = new ReminderJumpController();
     const directNotFound = [];
     await jump.start({

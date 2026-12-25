@@ -866,6 +866,7 @@
     "voiceMessageUnavailable": "Voice message unavailable"
   },
   "quotedReply": {
+    "couldntLoadHistory": "Couldn’t load older messages. Try again.",
     "excerpt": "Excerpt",
     "findingMessage": "Finding message…",
     "goQuotedMessage": "Go to quoted message",

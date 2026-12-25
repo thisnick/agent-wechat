@@ -1,7 +1,7 @@
 import { isRemindableMessage, NativeApiError, type MessageReminder, type NativeMessage, type NativeWeChatClient } from "@agent-wechat/shared";
 import { formatLocale, t } from "./i18n.ts";
 import { readableError } from "./readable-error.ts";
-import type { MessageRevealOutcome } from "./session-reveal.ts";
+import { MAX_REVEAL_PAGES, type MessageRevealOutcome } from "./session-reveal.ts";
 
 /** WeChat requires reminders to be strictly more than five minutes ahead. */
 export const MIN_REMINDER_LEAD_SECONDS = 300;
@@ -390,9 +390,6 @@ export class MessageRemindersStore {
   }
 }
 
-/** Maximum number of older history pages a reminder jump will fetch before reporting not found. */
-export const MAX_REMINDER_JUMP_PAGES = 20;
-
 /** Route fields used to confirm a reminder jump is still on its target chat view. */
 export type ReminderJumpRoute = {
   name: string;
@@ -439,7 +436,7 @@ export class ReminderJumpController {
     getRoute,
     onFound,
     onNotFound,
-    maxPages = MAX_REMINDER_JUMP_PAGES,
+    maxPages = MAX_REVEAL_PAGES,
   }: {
     accountId: string;
     reminder: MessageReminder;
