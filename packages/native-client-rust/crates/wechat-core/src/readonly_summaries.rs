@@ -45,7 +45,11 @@ fn notice_has_url(text: &str) -> bool {
 /// Bounded plain text for user-authored fields (allows `<3`, `->`, `//`, etc.;
 /// XML is already parsed by `roxmltree` and downstream renderers never interpret HTML).
 /// Values longer than `max_chars` are shortened at a char boundary instead of dropped.
-fn bounded_display_text(raw: &str, max_chars: usize, allow_multiline: bool) -> Option<String> {
+pub(crate) fn bounded_display_text(
+    raw: &str,
+    max_chars: usize,
+    allow_multiline: bool,
+) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -101,7 +105,7 @@ fn child_leaf(node: roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
     child(node, name).and_then(leaf)
 }
 
-fn child_display(
+pub(crate) fn child_display(
     node: roxmltree::Node<'_, '_>,
     name: &str,
     max_chars: usize,
@@ -358,31 +362,6 @@ fn parse_note_summary(app: roxmltree::Node<'_, '_>, title: Option<&str>) -> Opti
     Some(MessageSummary::Note { title, excerpt })
 }
 
-fn parse_mini_program_summary(
-    app: roxmltree::Node<'_, '_>,
-    subtype: i32,
-    title: Option<&str>,
-) -> Option<MessageSummary> {
-    let weapp = child(app, "weappinfo")?;
-    let app_name = child_display(app, "sourcedisplayname", 256, false)
-        .or_else(|| child_display(weapp, "sourcedisplayname", 256, false));
-    let title = title.and_then(|value| bounded_display_text(value, 512, false));
-    let description = child_display(app, "des", 1024, true).filter(|value| {
-        Some(value.as_str()) != title.as_deref() && Some(value.as_str()) != app_name.as_deref()
-    });
-    if title.is_none() && description.is_none() && app_name.is_none() {
-        return None;
-    }
-    let weapp_type = child_leaf(weapp, "type").and_then(|raw| parse_i32_text(&raw));
-    let is_profile_card = subtype == 33 && weapp_type == Some(1);
-    Some(MessageSummary::MiniProgram {
-        title,
-        description,
-        app_name,
-        is_profile_card,
-    })
-}
-
 fn parse_channels_live_summary(app: roxmltree::Node<'_, '_>) -> Option<MessageSummary> {
     let live = child(app, "finderLive")?;
     let host_name = child_display(live, "nickname", 256, false)
@@ -549,7 +528,7 @@ pub(crate) fn parse_extended_app_message(
 ) -> Option<MessageSummary> {
     match subtype {
         24 => parse_note_summary(app, title),
-        33 | 36 => parse_mini_program_summary(app, subtype, title),
+        33 | 36 => crate::mini_program_cards::parse_summary(app, subtype, title),
         crate::contact_cards::CHANNELS_CARD_SUBTYPE => {
             crate::contact_cards::parse_channels_card(content).map(|card| card.summary)
         }
