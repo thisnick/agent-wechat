@@ -1,0 +1,61 @@
+dialog.ui-dialog.contact-remark-image-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(680px, calc(100vw - 28px));
+  max-height: min(90dvh, 760px);
+}
+
+.contact-remark-image-dialog-head {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.contact-remark-image-dialog-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: var(--canvas);
+}
+
+.contact-remark-image-dialog-stage img {
+  display: block;
+  max-width: 100%;
+  max-height: min(64dvh, 560px);
+  width: auto;
+  height: auto;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  object-fit: contain;
+}
+
+.contact-remark-image-dialog-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  dialog.ui-dialog.contact-remark-image-dialog {
+    width: calc(100vw - 20px);
+  }
+  .contact-remark-image-dialog-head {
+    padding: 14px 16px;
+  }
+  .contact-remark-image-dialog-stage {
+    padding: 12px;
+  }
+  .contact-remark-image-dialog-foot {
+    padding: 10px 16px;
+  }
+}

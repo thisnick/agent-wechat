@@ -1,0 +1,279 @@
+/* Unified Private notes group inside ContactCard (#1415). */
+.contact-remark.contact-private-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.contact-private-notes .contact-remark-input {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.contact-private-notes .contact-remark-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.contact-notes-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.contact-note-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px dashed var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    color 120ms ease,
+    background-color 120ms ease;
+}
+
+.contact-note-chip-btn .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.contact-note-chip-btn:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--muted);
+  background: var(--canvas);
+}
+
+.contact-note-chip-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.contact-description-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.contact-private-notes .contact-description-wrap textarea {
+  display: block;
+  width: 100%;
+  min-height: 54px;
+  max-height: 140px;
+  margin: 0;
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  resize: vertical;
+}
+
+.contact-private-notes .contact-description-wrap textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.contact-private-notes .contact-description-wrap textarea[aria-invalid="true"] {
+  border-color: #b42318;
+}
+
+.dark .contact-private-notes .contact-description-wrap textarea[aria-invalid="true"] {
+  border-color: #e05246;
+}
+
+.contact-description-meta {
+  display: flex;
+  justify-content: flex-end;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.contact-description-meta.is-over {
+  color: #b42318;
+  font-weight: 600;
+}
+
+.dark .contact-description-meta.is-over {
+  color: #f89c94;
+}
+
+.contact-remark-image-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+}
+
+.contact-remark-image-thumb {
+  position: relative;
+  flex: none;
+  width: 64px;
+  height: 42px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--surface);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.contact-remark-image-thumb.is-unavailable {
+  cursor: default;
+}
+
+.contact-remark-image-thumb.is-unavailable .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.contact-remark-image-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.contact-remark-image-zoom {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: rgba(15, 16, 20, 0.66);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.contact-remark-image-zoom .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.contact-remark-image-thumb:hover .contact-remark-image-zoom,
+.contact-remark-image-thumb:focus-visible .contact-remark-image-zoom {
+  opacity: 1;
+}
+
+.contact-remark-image-status {
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.contact-remark-image-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.contact-remark-image-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.contact-remark-image-btn .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.contact-remark-image-btn:hover:not(:disabled) {
+  background: var(--canvas);
+}
+
+.dark .contact-remark-image-btn:hover:not(:disabled) {
+  background: #3a3c38;
+}
+
+.contact-remark-image-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.contact-remark-image-btn.is-danger {
+  color: #b42318;
+}
+
+.dark .contact-remark-image-btn.is-danger {
+  color: #f89c94;
+}
+
+.contact-remark-image-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .contact-remark-image-zoom {
+    opacity: 0.9;
+  }
+  .contact-note-chip-btn {
+    min-height: 34px;
+    padding: 6px 12px;
+  }
+  .contact-remark-image-btn {
+    min-height: 34px;
+    padding: 6px 12px;
+  }
+}
+
+@media (max-width: 480px) {
+  .contact-private-notes .contact-description-wrap textarea {
+    min-height: 64px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .contact-note-chip-btn,
+  .contact-remark-image-zoom {
+    transition: none;
+  }
+}
