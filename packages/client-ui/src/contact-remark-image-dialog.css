@@ -1,4 +1,4 @@
-dialog.ui-dialog.contact-remark-image-dialog {
+dialog.ui-dialog.contact-remark-image-dialog[open] {
   display: flex;
   flex-direction: column;
   width: min(680px, calc(100vw - 28px));

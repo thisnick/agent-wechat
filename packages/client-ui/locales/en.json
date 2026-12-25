@@ -95,6 +95,7 @@
     "groupChat": "Group chat",
     "markAsRead": "Mark as read",
     "markAsUnread": "Mark as unread",
+    "markReadFailed": "Could not mark this chat as read.",
     "markUnreadUnsupported": "This chat can’t be marked unread.",
     "markedRead": "Marked as read",
     "markedReadRemoteFailed": "Marked read here, but could not notify other devices.",

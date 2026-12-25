@@ -116,6 +116,7 @@ test("ThreadUnread marks unread, surfaces partial remote-sync failure with retry
     },
   });
   await hub.activate("a");
+  marks.length = 0;
   const controller = new ThreadUnread(hub, "a", "peer");
   t.after(() => controller.close());
 
@@ -211,4 +212,59 @@ test("ThreadUnread preserves transient markUnread errors for retry and clears pa
   await hub.select("peer");
   assert.equal(controller.snapshot().unread, false);
   assert.equal(controller.snapshot().error, "");
+});
+
+test("ThreadUnread distinguishes empty-thread markRead failure (projection: null) from partial remote failure and rejected markUnread", async (t) => {
+  const thread = {
+    id: "peer",
+    accountId: "a",
+    peerId: "peer",
+    kind: "direct",
+    displayName: "Peer",
+    history: {},
+    readStateVersion: "1",
+    unreadCount: 0,
+    markedUnread: true,
+    badgeCount: 1,
+  };
+  let readMode = "empty_failed";
+  const unreadMode = "rejected";
+  const { hub, marks } = hubWith(t, thread, {
+    markRead: async () => {
+      if (readMode === "empty_failed") {
+        // Empty marked-unread thread: local projection stays null and badge stays unread.
+        return { projection: null, phoneNotification: { state: "needs_review", retryable: true } };
+      }
+      Object.assign(thread, { markedUnread: false, unreadCount: 0, badgeCount: 0, readStateVersion: "2" });
+      return { projection: { readStateVersion: "2" }, phoneNotification: { state: "needs_review", retryable: false } };
+    },
+    markUnread: async () => {
+      Object.assign(thread, { markedUnread: true, badgeCount: 1, readStateVersion: "3" });
+      return { threadId: "peer", markedUnread: true, readStateVersion: "3", remoteSync: unreadMode, serviceCode: -1 };
+    },
+  });
+  await hub.activate("a");
+  marks.length = 0;
+  const controller = new ThreadUnread(hub, "a", "peer");
+  t.after(() => controller.close());
+
+  await controller.markRead();
+  assert.equal(marks.length, 1);
+  assert.equal(controller.snapshot().unread, true);
+  assert.match(controller.snapshot().error, /could not mark this chat as read/i);
+  assert.equal(controller.snapshot().canRetry, true);
+
+  // Retry succeeds locally with non-retryable phone notification warning.
+  readMode = "partial_remote";
+  await controller.retry();
+  assert.equal(marks.length, 2);
+  assert.equal(controller.snapshot().unread, false);
+  assert.match(controller.snapshot().error, /Marked read here, but could not notify other devices/i);
+  assert.equal(controller.snapshot().canRetry, false);
+
+  // Rejected remoteSync on markUnread shows warning without retry.
+  await controller.markUnread();
+  assert.equal(controller.snapshot().unread, true);
+  assert.match(controller.snapshot().error, /could not notify other devices/i);
+  assert.equal(controller.snapshot().canRetry, false);
 });

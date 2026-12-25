@@ -195,6 +195,7 @@ export function useContactEditor({
     saved,
     fallbackDescription,
     dataReads: currentReads.data,
+    getDataReads: () => reads().data,
     runner,
     failed,
     onClearPollBase: () => {
@@ -474,11 +475,13 @@ export function useContactEditor({
     descriptionBytes: description.bytes,
     descriptionTooLong: description.tooLong,
     descriptionInvalidChars: description.invalidChars,
+    descriptionEdited: description.edited,
     setDescription: description.setDescription,
     leaveDescription: description.leaveDescription,
     remarkImageRevision: saved ? saved.remarkImageRevision : (fallbackRemarkImageRevision ?? null),
     remarkPending: saved?.remarkPending === true,
     dataReads: currentReads.data,
+    getDataReads: () => reads().data,
     starred,
     setStarred(value: boolean) {
       if (!saved || uncertain || checking || permissionDenied || readError || paused) return;

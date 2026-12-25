@@ -59,8 +59,10 @@ export type ThreadUnreadState = {
 };
 
 type PhoneNotificationResult = {
+  projection?: unknown;
   phoneNotification?: {
     state?: string;
+    retryable?: boolean;
   };
 };
 
@@ -167,7 +169,7 @@ export class ThreadUnread {
       if (result.remoteSync === "failed" || result.remoteSync === "rejected") {
         this.partialRemoteUnread = true;
         this.error = t("conversationRow.markedUnreadRemoteFailed");
-        this.canRetry = true;
+        this.canRetry = result.remoteSync === "failed";
         this.announcement = this.error;
       } else {
         this.partialRemoteUnread = false;
@@ -213,7 +215,11 @@ export class ThreadUnread {
       const result = (await this.session.markRead(this.threadId)) as PhoneNotificationResult | null | undefined;
       if (this.stopped) return;
       const notifyState = result?.phoneNotification?.state;
-      if (notifyState === "needs_review" || notifyState === "rejected") {
+      if (result?.projection === null) {
+        this.error = t("conversationRow.markReadFailed");
+        this.canRetry = result?.phoneNotification?.retryable === true;
+        this.announcement = this.error;
+      } else if (notifyState === "needs_review" || notifyState === "rejected") {
         this.error = t("conversationRow.markedReadRemoteFailed");
         this.canRetry = false;
         this.announcement = this.error;

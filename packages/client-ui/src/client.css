@@ -2258,7 +2258,8 @@ button.video-poster:hover:not(:disabled) .video-play,
   }
   .chat-row-frame .chat-top,
   .chat-row-frame:hover .chat-top,
-  .chat-row-frame:focus-within .chat-top {
+  .chat-row-frame:focus-within .chat-top,
+  .chat-row-frame[data-menu-open="true"] .chat-top {
     padding-right: 0;
   }
   .thread-info-card {

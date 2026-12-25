@@ -88,6 +88,7 @@ export function ContactMarksSection({
           descriptionBytes={editor.descriptionBytes}
           descriptionTooLong={editor.descriptionTooLong}
           descriptionInvalidChars={editor.descriptionInvalidChars}
+          descriptionEdited={editor.descriptionEdited}
           descriptionDetail={editor.detail("description")}
           descriptionState={descriptionState}
           descriptionRetry={editor.retry("description")}
@@ -96,6 +97,7 @@ export function ContactMarksSection({
           remarkImageRevision={editor.remarkImageRevision}
           remarkPending={editor.remarkPending}
           dataReads={editor.dataReads}
+          getDataReads={editor.getDataReads}
           onCheckEdit={editor.check}
           onRetryOriginalEdit={editor.retryOriginal}
           onRefreshContact={editor.refresh}

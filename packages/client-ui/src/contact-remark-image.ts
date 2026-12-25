@@ -1,219 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { NativeApiError, type NativeWeChatClient } from "@agent-wechat/shared";
-import type { BrowserCache, SavedBlob } from "./browser-cache.ts";
+import { NativeApiError } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { MAX_CONTACT_REMARK_IMAGE_BYTES } from "./contact-privacy.ts";
 import { t } from "./i18n.ts";
 import { readableError } from "./readable-error.ts";
 
+export {
+  ContactRemarkImageCache,
+  type ContactRemarkImageFetcher,
+  type ContactRemarkImagePersistentStore,
+  type ContactRemarkImageUrlOps,
+  type RemarkImageInvalidation,
+  type RemarkImageLoadResult,
+} from "./contact-remark-image-cache.ts";
+
 const ALLOWED_IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 const REMARK_IMAGE_SAVED_FLASH_MS = 2_000;
-
-export type ContactRemarkImageFetcher = Pick<NativeWeChatClient, "contactRemarkImage">;
-export type ContactRemarkImagePersistentStore = Pick<BrowserCache, "blob" | "saveBlob" | "deleteBlob">;
-
-export type ContactRemarkImageUrlOps = {
-  createObjectURL: (blob: Blob) => string;
-  revokeObjectURL: (url: string) => void;
-};
-
-export type RemarkImageLoadResult = { kind: "loaded"; url: string } | { kind: "not_set" } | { kind: "forbidden" } | { kind: "error"; message: string };
-
-type CachedEntry = {
-  revision: string;
-  url: string;
-  contentType: string;
-};
-
-type PendingLoad = {
-  revision: string;
-  controller: AbortController;
-  promise: Promise<RemarkImageLoadResult>;
-};
-
-const cacheKey = (account: string, contactId: string) => JSON.stringify([account, contactId]);
-const blobKey = (contactId: string) => `remark-image:${contactId}`;
-
-/**
- * Per-connection cache for contacts' private remark images, keyed by account,
- * contact ID, and `remarkImageRevision`, backed by IndexedDB across reloads.
- */
-export class ContactRemarkImageCache {
-  private readonly client: ContactRemarkImageFetcher;
-  private readonly persistent?: ContactRemarkImagePersistentStore;
-  private readonly now: () => number;
-  private readonly urlOps: ContactRemarkImageUrlOps;
-  private readonly entries = new Map<string, CachedEntry>();
-  private readonly pending = new Map<string, PendingLoad>();
-  private readonly generations = new Map<string, number>();
-  private globalGeneration = 0;
-  private closed = false;
-
-  constructor(
-    client: ContactRemarkImageFetcher,
-    options: {
-      persistent?: ContactRemarkImagePersistentStore;
-      now?: () => number;
-      urlOps?: ContactRemarkImageUrlOps;
-    } = {},
-  ) {
-    this.client = client;
-    this.persistent = options.persistent;
-    this.now = options.now ?? Date.now;
-    this.urlOps = options.urlOps ?? {
-      createObjectURL: (blob) => URL.createObjectURL(blob),
-      revokeObjectURL: (url) => URL.revokeObjectURL(url),
-    };
-  }
-
-  private generation(key: string): string {
-    return `${this.globalGeneration}:${this.generations.get(key) ?? 0}`;
-  }
-
-  private bump(key?: string): void {
-    if (key === undefined) {
-      this.globalGeneration += 1;
-      return;
-    }
-    this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
-  }
-
-  peek(account: string, contactId: string, revision: string): string | null {
-    const entry = this.entries.get(cacheKey(account, contactId));
-    if (!entry || entry.revision !== revision) return null;
-    return entry.url;
-  }
-
-  load(account: string, contactId: string, revision: string, options: { force?: boolean } = {}): Promise<RemarkImageLoadResult> {
-    if (this.closed) return Promise.resolve({ kind: "not_set" });
-    const key = cacheKey(account, contactId);
-    const force = options.force === true;
-
-    if (!force) {
-      const inFlight = this.pending.get(key);
-      if (inFlight && inFlight.revision === revision) return inFlight.promise;
-      const cached = this.entries.get(key);
-      if (cached && cached.revision === revision) return Promise.resolve({ kind: "loaded", url: cached.url });
-    }
-
-    const previous = this.pending.get(key);
-    if (previous) {
-      previous.controller.abort();
-      this.pending.delete(key);
-    }
-
-    const controller = new AbortController();
-    const expectedGen = this.generation(key);
-    const record: PendingLoad = {
-      revision,
-      controller,
-      promise: Promise.resolve({ kind: "not_set" }),
-    };
-
-    const run = async (): Promise<RemarkImageLoadResult> => {
-      try {
-        if (!force && this.persistent) {
-          let saved: SavedBlob | undefined;
-          try {
-            saved = await this.persistent.blob("media", account, blobKey(contactId));
-          } catch {
-            saved = undefined;
-          }
-          if (this.closed || controller.signal.aborted || this.generation(key) !== expectedGen) {
-            return { kind: "not_set" };
-          }
-          if (saved && saved.etag === revision && saved.blob.size > 0) {
-            return { kind: "loaded", url: this.commit(key, revision, saved.blob, saved.blob.type || "image/jpeg") };
-          }
-        }
-
-        const reply = await this.client.contactRemarkImage(account, contactId, controller.signal);
-        if (this.closed || controller.signal.aborted || this.generation(key) !== expectedGen) {
-          return { kind: "not_set" };
-        }
-        const blob = new Blob([new Uint8Array(reply.bytes)], { type: reply.contentType });
-        const url = this.commit(key, revision, blob, reply.contentType);
-        if (this.persistent) {
-          this.persistent.saveBlob("media", account, blobKey(contactId), {
-            blob,
-            checkedAt: this.now(),
-            etag: revision,
-          });
-        }
-        return { kind: "loaded", url };
-      } catch (error) {
-        if (controller.signal.aborted || this.closed || this.generation(key) !== expectedGen) {
-          return { kind: "not_set" };
-        }
-        if (error instanceof NativeApiError) {
-          if (error.code === "contact_remark_image_not_set" || error.status === 404) return { kind: "not_set" };
-          if (error.status === 403 || error.status === 401) return { kind: "forbidden" };
-        }
-        return { kind: "error", message: readableError(error) };
-      } finally {
-        if (this.pending.get(key) === record) this.pending.delete(key);
-      }
-    };
-
-    record.promise = run();
-    this.pending.set(key, record);
-    return record.promise;
-  }
-
-  private commit(key: string, revision: string, blob: Blob, contentType: string): string {
-    const nextUrl = this.urlOps.createObjectURL(blob);
-    const previous = this.entries.get(key);
-    this.entries.set(key, { revision, url: nextUrl, contentType });
-    if (previous && previous.url !== nextUrl) this.urlOps.revokeObjectURL(previous.url);
-    return nextUrl;
-  }
-
-  remove(account: string, contactId: string): void {
-    const key = cacheKey(account, contactId);
-    this.bump(key);
-    const inFlight = this.pending.get(key);
-    if (inFlight) {
-      inFlight.controller.abort();
-      this.pending.delete(key);
-    }
-    const existing = this.entries.get(key);
-    if (existing) {
-      this.entries.delete(key);
-      this.urlOps.revokeObjectURL(existing.url);
-    }
-    this.persistent?.deleteBlob("media", account, blobKey(contactId));
-  }
-
-  clear(account?: string): void {
-    if (account !== undefined) {
-      for (const [key, inFlight] of [...this.pending]) {
-        if ((JSON.parse(key) as string[])[0] === account) {
-          this.bump(key);
-          inFlight.controller.abort();
-          this.pending.delete(key);
-        }
-      }
-      for (const [key, entry] of [...this.entries]) {
-        if ((JSON.parse(key) as string[])[0] === account) {
-          this.bump(key);
-          this.entries.delete(key);
-          this.urlOps.revokeObjectURL(entry.url);
-        }
-      }
-      return;
-    }
-    this.bump();
-    for (const inFlight of this.pending.values()) inFlight.controller.abort();
-    this.pending.clear();
-    for (const entry of this.entries.values()) this.urlOps.revokeObjectURL(entry.url);
-    this.entries.clear();
-  }
-
-  close(): void {
-    this.closed = true;
-    this.clear();
-  }
-}
+const REMARK_IMAGE_POLL_MS = 2_500;
+const REMARK_IMAGE_POLL_LIMIT = 6;
 
 /** Validate a user-selected file before uploading it as a contact's remark image. */
 export function validateRemarkImageFile(file: { size: number; type: string }): string | null {
@@ -254,36 +58,32 @@ export function classifyRemarkImageWriteError(error: unknown): {
   };
 }
 
-export type RemarkImagePhase = "idle" | "uploading" | "removing" | "updating" | "saved" | "removed" | "failed" | "uncertain";
+export type RemarkImagePhase = "idle" | "uploading" | "removing" | "updating" | "unsynced" | "saved" | "removed" | "failed" | "uncertain";
 
-/**
- * Loads, uploads, replaces, and removes an ordinary contact's private remark image,
- * using `ContactRemarkImageCache` for revision-keyed caching and never silently retrying
- * uncertain writes.
- */
-export function useContactRemarkImage({
+type PendingImageChange = {
+  kind: "set" | "remove";
+  previousRevision: string | null;
+  afterReads: number;
+};
+
+/** Loads and tracks the cached object URL for one contact's remark image, dropping revoked URLs on cache invalidation. */
+function useRemarkImageLoader({
   connection,
   account,
   contactId,
   revision,
-  remarkPending,
-  dataReads,
   enabled,
-  refreshContact,
-  changed,
+  suspended,
 }: {
   connection: Connection;
   account: string;
   contactId: string | null;
   revision: string | null;
-  remarkPending: boolean;
-  dataReads: number;
   enabled: boolean;
-  refreshContact: () => void;
-  changed: () => void;
+  suspended: boolean;
 }) {
   const [url, setUrl] = useState<string | null>(() =>
-    enabled && contactId && revision ? connection.contactRemarkImages.peek(account, contactId, revision) : null,
+    enabled && contactId && revision && !suspended ? connection.contactRemarkImages.peek(account, contactId, revision) : null,
   );
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -291,42 +91,35 @@ export function useContactRemarkImage({
   const [notSetConfirmed, setNotSetConfirmed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
 
-  const [phase, setPhase] = useState<RemarkImagePhase>("idle");
-  const [actionError, setActionError] = useState("");
-  const [actionPermissionDenied, setActionPermissionDenied] = useState(false);
-  const [pendingChange, setPendingChange] = useState<{ kind: "set" | "remove"; previousRevision: string | null; afterReads: number } | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
-  const mountedRef = useRef(true);
   const scopeKey = `${account}\0${contactId ?? ""}\0${enabled}`;
   const scopeRef = useRef(scopeKey);
+  const suspendedRef = useRef(suspended);
+  suspendedRef.current = suspended;
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      abortRef.current?.abort();
-    };
-  }, []);
-
-  // Reset per-contact state when switching contact or account.
   useEffect(() => {
     if (scopeRef.current === scopeKey) return;
     scopeRef.current = scopeKey;
-    abortRef.current?.abort();
-    abortRef.current = null;
-    setPhase("idle");
-    setActionError("");
-    setActionPermissionDenied(false);
-    setPendingChange(null);
+    setUrl(null);
+    setLoading(false);
     setLoadError("");
     setLoadPermissionDenied(false);
     setNotSetConfirmed(false);
     setLoadAttempt(0);
   }, [scopeKey]);
 
-  // Load cached/remote image whenever revision is present.
+  // Drop revoked URLs whenever the cache invalidates this contact or account.
   useEffect(() => {
-    if (!enabled || !contactId || !revision) {
+    if (!enabled || !contactId) return;
+    return connection.contactRemarkImages.subscribe((event) => {
+      if (event.account && event.account !== account) return;
+      if (event.contactId && event.contactId !== contactId) return;
+      setUrl(null);
+      if (!suspendedRef.current) setLoadAttempt((n) => n + 1);
+    });
+  }, [account, connection, contactId, enabled]);
+
+  useEffect(() => {
+    if (!enabled || !contactId || !revision || suspended) {
       setUrl(null);
       setLoading(false);
       setLoadError("");
@@ -349,7 +142,7 @@ export function useContactRemarkImage({
     setLoadPermissionDenied(false);
     setNotSetConfirmed(false);
     void connection.contactRemarkImages.load(account, contactId, revision, { force: loadAttempt > 0 }).then((result) => {
-      if (cancelled || !mountedRef.current) return;
+      if (cancelled) return;
       setLoading(false);
       if (result.kind === "loaded") {
         setUrl(result.url);
@@ -359,6 +152,8 @@ export function useContactRemarkImage({
       } else if (result.kind === "forbidden") {
         setUrl(null);
         setLoadPermissionDenied(true);
+      } else if (result.kind === "aborted") {
+        setUrl(null);
       } else {
         setUrl(null);
         setLoadError(result.message);
@@ -367,7 +162,89 @@ export function useContactRemarkImage({
     return () => {
       cancelled = true;
     };
-  }, [account, contactId, revision, enabled, loadAttempt, connection]);
+  }, [account, connection, contactId, enabled, loadAttempt, revision, suspended]);
+
+  const reload = useCallback(() => {
+    setLoadAttempt((n) => n + 1);
+  }, []);
+
+  const clearUrl = useCallback(() => {
+    setUrl(null);
+  }, []);
+
+  return { url, loading, loadError, loadPermissionDenied, notSetConfirmed, reload, clearUrl };
+}
+
+/**
+ * Loads, uploads, replaces, and removes an ordinary contact's private remark image,
+ * using `ContactRemarkImageCache` for revision-keyed caching, polling boundedly while
+ * background sync completes, and never silently retrying uncertain writes.
+ */
+export function useContactRemarkImage({
+  connection,
+  account,
+  contactId,
+  revision,
+  remarkPending,
+  dataReads,
+  getDataReads,
+  enabled,
+  refreshContact,
+  changed,
+}: {
+  connection: Connection;
+  account: string;
+  contactId: string | null;
+  revision: string | null;
+  remarkPending: boolean;
+  dataReads: number;
+  getDataReads: () => number;
+  enabled: boolean;
+  refreshContact: () => void;
+  changed: () => void;
+}) {
+  const [phase, setPhase] = useState<RemarkImagePhase>("idle");
+  const [actionError, setActionError] = useState("");
+  const [actionPermissionDenied, setActionPermissionDenied] = useState(false);
+  const [pendingChange, setPendingChange] = useState<PendingImageChange | null>(null);
+  const [pollCount, setPollCount] = useState(0);
+
+  const mountedRef = useRef(true);
+  const scopeKey = `${account}\0${contactId ?? ""}\0${enabled}`;
+  const scopeRef = useRef(scopeKey);
+  const refreshRef = useRef(refreshContact);
+  refreshRef.current = refreshContact;
+  const getDataReadsRef = useRef(getDataReads);
+  getDataReadsRef.current = getDataReads;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (scopeRef.current === scopeKey) return;
+    scopeRef.current = scopeKey;
+    setPhase("idle");
+    setActionError("");
+    setActionPermissionDenied(false);
+    setPendingChange(null);
+    setPollCount(0);
+  }, [scopeKey]);
+
+  const busy = phase === "uploading" || phase === "removing";
+  const updating = phase === "updating";
+
+  const loader = useRemarkImageLoader({
+    connection,
+    account,
+    contactId,
+    revision,
+    enabled,
+    suspended: busy || updating,
+  });
 
   // Settle post-upload / post-remove pending state once remarkPending clears after a fresh read.
   useEffect(() => {
@@ -377,11 +254,24 @@ export function useContactRemarkImage({
       !remarkPending && (pendingChange.kind === "remove" ? revision === null : revision !== null && (revision !== pendingChange.previousRevision || freshRead));
     if (!settled) return;
     setPendingChange(null);
+    setPollCount(0);
     setPhase(pendingChange.kind === "remove" ? "removed" : "saved");
-    if (pendingChange.kind === "set" && revision === pendingChange.previousRevision) {
-      setLoadAttempt((n) => n + 1);
+    if (pendingChange.kind === "set") loader.reload();
+  }, [pendingChange, remarkPending, revision, dataReads, loader.reload]);
+
+  // Bounded polling while waiting for background contact refresh after PUT/DELETE.
+  useEffect(() => {
+    if (!pendingChange || phase !== "updating") return;
+    if (pollCount >= REMARK_IMAGE_POLL_LIMIT) {
+      setPhase("unsynced");
+      return;
     }
-  }, [pendingChange, remarkPending, revision, dataReads]);
+    const timer = setTimeout(() => {
+      setPollCount((count) => count + 1);
+      refreshRef.current();
+    }, REMARK_IMAGE_POLL_MS);
+    return () => clearTimeout(timer);
+  }, [pendingChange, phase, pollCount]);
 
   // Auto-fade transient saved/removed status.
   useEffect(() => {
@@ -390,113 +280,86 @@ export function useContactRemarkImage({
     return () => clearTimeout(timer);
   }, [phase]);
 
-  const busy = phase === "uploading" || phase === "removing";
-
-  const upload = useCallback(
-    async (file: File) => {
-      if (!enabled || !contactId || busy) return;
-      const validationError = validateRemarkImageFile(file);
-      if (validationError) {
-        setActionError(validationError);
-        setPhase("failed");
-        return;
+  const runMutation = useCallback(
+    async (kind: "set" | "remove", file?: File) => {
+      if (!enabled || !contactId || busy || updating) return;
+      if (kind === "set" && file) {
+        const validationError = validateRemarkImageFile(file);
+        if (validationError) {
+          setActionError(validationError);
+          setPhase("failed");
+          return;
+        }
       }
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
+      const callScope = scopeRef.current;
       const previousRevision = revision;
       setActionError("");
-      setPhase("uploading");
+      setPendingChange(null);
+      setPollCount(0);
+      setPhase(kind === "set" ? "uploading" : "removing");
       try {
-        const updated = await connection.session.client.setContactRemarkImage(account, contactId, file, file.type || "image/jpeg", controller.signal);
-        if (controller.signal.aborted || !mountedRef.current) return;
+        // Do not abort on unmount: accepted daemon writes must still invalidate caches and refresh.
+        const updated =
+          kind === "set" && file
+            ? await connection.session.client.setContactRemarkImage(account, contactId, file, file.type || "image/jpeg")
+            : await connection.session.client.removeContactRemarkImage(account, contactId);
         connection.contactRemarkImages.remove(account, contactId);
-        refreshContact();
+        refreshRef.current();
         changed();
-        if (updated.remarkPending || updated.remarkImageRevision === null) {
-          setPendingChange({ kind: "set", previousRevision, afterReads: dataReads });
+        if (!mountedRef.current || scopeRef.current !== callScope) return;
+        loader.clearUrl();
+        const stillPending =
+          kind === "set" ? updated.remarkPending || updated.remarkImageRevision === null : updated.remarkPending || updated.remarkImageRevision !== null;
+        if (stillPending) {
+          setPendingChange({ kind, previousRevision, afterReads: getDataReadsRef.current() });
           setPhase("updating");
         } else {
-          setPendingChange(null);
-          setPhase("saved");
-          if (updated.remarkImageRevision === previousRevision) setLoadAttempt((n) => n + 1);
+          setPhase(kind === "set" ? "saved" : "removed");
+          if (kind === "set") loader.reload();
         }
       } catch (error) {
-        if (controller.signal.aborted || !mountedRef.current) return;
+        refreshRef.current();
+        if (!mountedRef.current || scopeRef.current !== callScope) return;
         const classified = classifyRemarkImageWriteError(error);
         setActionError(classified.message);
         if (classified.permissionDenied) setActionPermissionDenied(true);
         setPhase(classified.uncertain ? "uncertain" : "failed");
-        refreshContact();
-      } finally {
-        if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    [account, busy, changed, connection, contactId, dataReads, enabled, refreshContact, revision],
+    [account, busy, changed, connection, contactId, enabled, loader.clearUrl, loader.reload, revision, updating],
   );
 
-  const remove = useCallback(async () => {
-    if (!enabled || !contactId || busy) return;
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-    const previousRevision = revision;
-    setActionError("");
-    setPhase("removing");
-    try {
-      const updated = await connection.session.client.removeContactRemarkImage(account, contactId, controller.signal);
-      if (controller.signal.aborted || !mountedRef.current) return;
-      connection.contactRemarkImages.remove(account, contactId);
-      setUrl(null);
-      refreshContact();
-      changed();
-      if (updated.remarkPending || updated.remarkImageRevision !== null) {
-        setPendingChange({ kind: "remove", previousRevision, afterReads: dataReads });
-        setPhase("updating");
-      } else {
-        setPendingChange(null);
-        setPhase("removed");
-      }
-    } catch (error) {
-      if (controller.signal.aborted || !mountedRef.current) return;
-      const classified = classifyRemarkImageWriteError(error);
-      setActionError(classified.message);
-      if (classified.permissionDenied) setActionPermissionDenied(true);
-      setPhase(classified.uncertain ? "uncertain" : "failed");
-      refreshContact();
-    } finally {
-      if (abortRef.current === controller) abortRef.current = null;
-    }
-  }, [account, busy, changed, connection, contactId, dataReads, enabled, refreshContact, revision]);
+  const upload = useCallback((file: File) => runMutation("set", file), [runMutation]);
+  const remove = useCallback(() => runMutation("remove"), [runMutation]);
 
   const checkStatus = useCallback(() => {
     setActionError("");
-    setPhase("idle");
-    setPendingChange(null);
-    refreshContact();
-    setLoadAttempt((n) => n + 1);
-  }, [refreshContact]);
+    setPollCount(0);
+    if (pendingChange) {
+      setPhase("updating");
+    } else {
+      setPhase("idle");
+    }
+    refreshRef.current();
+    loader.reload();
+  }, [loader.reload, pendingChange]);
 
-  const retryLoad = useCallback(() => {
-    setLoadAttempt((n) => n + 1);
-  }, []);
-
-  const hasImage = enabled && revision !== null && !notSetConfirmed;
+  const hasImage = enabled && revision !== null && !loader.notSetConfirmed;
 
   return {
-    url,
+    url: loader.url,
     hasImage,
-    loading,
-    loadError,
-    loadPermissionDenied,
+    loading: loader.loading,
+    loadError: loader.loadError,
+    loadPermissionDenied: loader.loadPermissionDenied,
     phase,
     busy,
-    updating: phase === "updating",
+    updating,
     actionError,
     actionPermissionDenied,
     upload,
     remove,
-    retryLoad,
+    retryLoad: loader.reload,
     checkStatus,
   };
 }

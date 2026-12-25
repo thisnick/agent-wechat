@@ -1,5 +1,5 @@
 /* Unified Private notes group inside ContactCard (#1415). */
-.contact-private-notes {
+.contact-remark.contact-private-notes {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -71,7 +71,7 @@
   gap: 4px;
 }
 
-.contact-description-wrap textarea {
+.contact-private-notes .contact-description-wrap textarea {
   display: block;
   width: 100%;
   min-height: 54px;
@@ -88,16 +88,16 @@
   resize: vertical;
 }
 
-.contact-description-wrap textarea:focus {
+.contact-private-notes .contact-description-wrap textarea:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
-.contact-description-wrap textarea[aria-invalid="true"] {
+.contact-private-notes .contact-description-wrap textarea[aria-invalid="true"] {
   border-color: #b42318;
 }
 
-.dark .contact-description-wrap textarea[aria-invalid="true"] {
+.dark .contact-private-notes .contact-description-wrap textarea[aria-invalid="true"] {
   border-color: #e05246;
 }
 
@@ -266,7 +266,7 @@
 }
 
 @media (max-width: 480px) {
-  .contact-description-wrap textarea {
+  .contact-private-notes .contact-description-wrap textarea {
     min-height: 64px;
   }
 }

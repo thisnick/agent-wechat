@@ -70,6 +70,8 @@ export function resolvePrivateNotesHeadingStatus({
     candidates.push({ priority: 4, status: { kind: "save", state: "saving", check: checkImage } });
   } else if (imagePhase === "updating") {
     candidates.push({ priority: 3, status: { kind: "updating" } });
+  } else if (imagePhase === "unsynced") {
+    candidates.push({ priority: 2, status: { kind: "save", state: "unsynced", check: checkImage } });
   } else if (imagePhase === "saved") {
     candidates.push({ priority: 1, status: { kind: "save", state: "saved", check: checkImage } });
   } else if (imagePhase === "removed") {
@@ -107,6 +109,7 @@ export function ContactPrivateNotes({
   descriptionBytes,
   descriptionTooLong,
   descriptionInvalidChars,
+  descriptionEdited,
   descriptionDetail,
   descriptionState,
   descriptionRetry,
@@ -115,6 +118,7 @@ export function ContactPrivateNotes({
   remarkImageRevision,
   remarkPending,
   dataReads,
+  getDataReads,
   onCheckEdit,
   onRetryOriginalEdit,
   onRefreshContact,
@@ -140,6 +144,7 @@ export function ContactPrivateNotes({
   descriptionBytes: number;
   descriptionTooLong: boolean;
   descriptionInvalidChars: boolean;
+  descriptionEdited: boolean;
   descriptionDetail: string | null;
   descriptionState: SaveState | null;
   descriptionRetry?: () => void;
@@ -148,6 +153,7 @@ export function ContactPrivateNotes({
   remarkImageRevision: string | null;
   remarkPending: boolean;
   dataReads: number;
+  getDataReads: () => number;
   onCheckEdit: () => void;
   onRetryOriginalEdit?: () => void;
   onRefreshContact: () => void;
@@ -176,6 +182,7 @@ export function ContactPrivateNotes({
     revision: remarkImageRevision,
     remarkPending,
     dataReads,
+    getDataReads,
     enabled: supportsFullNotes,
     refreshContact: onRefreshContact,
     changed,
@@ -204,7 +211,8 @@ export function ContactPrivateNotes({
       descriptionState === "failed" ||
       descriptionState === "uncertain");
 
-  const showImageLoadingRow = supportsFullNotes && (image.busy || (image.loading && !image.url));
+  const imageInFlight = image.busy || image.updating;
+  const showImageLoadingRow = supportsFullNotes && (imageInFlight || (image.loading && !image.url));
   const showImageCard = supportsFullNotes && !showImageLoadingRow && (image.hasImage || !!image.url);
   const showAddDescription = supportsFullNotes && !descriptionActive;
   const showAddImage = supportsFullNotes && !showImageLoadingRow && !showImageCard;
@@ -232,7 +240,7 @@ export function ContactPrivateNotes({
   const showDescriptionCounter = descriptionBytes >= DESCRIPTION_COUNTER_THRESHOLD || descriptionTooLong;
 
   const openFilePicker = () => {
-    if (locked || image.busy || image.actionPermissionDenied) return;
+    if (locked || imageInFlight || image.actionPermissionDenied) return;
     fileInputRef.current?.click();
   };
 
@@ -329,7 +337,7 @@ export function ContactPrivateNotes({
             onChange={(e) => onDescriptionChange(e.target.value)}
             onBlur={() => {
               onDescriptionBlur();
-              if (!descriptionValue.trim() && !descriptionDetail && !descriptionState) {
+              if (!descriptionEdited && !descriptionValue.trim() && !descriptionDetail && !descriptionState) {
                 setDescriptionExpanded(false);
               }
             }}
@@ -351,7 +359,15 @@ export function ContactPrivateNotes({
         <div className="contact-remark-image-loading" role="status">
           <Spinner size="xs" tone="accent" />
           <span>
-            {t(image.phase === "uploading" ? "contactsUi.uploadingImage" : image.phase === "removing" ? "contactsUi.removingImage" : "contactsUi.loadingImage")}
+            {t(
+              image.phase === "uploading"
+                ? "contactsUi.uploadingImage"
+                : image.phase === "removing"
+                  ? "contactsUi.removingImage"
+                  : image.phase === "updating"
+                    ? "contactsUi.updating"
+                    : "contactsUi.loadingImage",
+            )}
           </span>
         </div>
       )}
@@ -381,13 +397,18 @@ export function ContactPrivateNotes({
                 {t("contactsUi.retry")}
               </button>
             )}
-            <button type="button" className="contact-remark-image-btn" disabled={locked || image.busy || image.actionPermissionDenied} onClick={openFilePicker}>
+            <button
+              type="button"
+              className="contact-remark-image-btn"
+              disabled={locked || imageInFlight || image.actionPermissionDenied}
+              onClick={openFilePicker}
+            >
               {t("contactsUi.replaceImage")}
             </button>
             <button
               type="button"
               className="contact-remark-image-btn is-danger"
-              disabled={locked || image.busy || image.actionPermissionDenied}
+              disabled={locked || imageInFlight || image.actionPermissionDenied}
               onClick={() => void image.remove()}
             >
               {t("contactsUi.removeImage")}
@@ -413,7 +434,7 @@ export function ContactPrivateNotes({
             </button>
           )}
           {showAddImage && (
-            <button type="button" className="contact-note-chip-btn" disabled={locked || image.busy || image.actionPermissionDenied} onClick={openFilePicker}>
+            <button type="button" className="contact-note-chip-btn" disabled={locked || imageInFlight || image.actionPermissionDenied} onClick={openFilePicker}>
               <Icon name="image-plus" />
               <span>{t("contactsUi.addImage")}</span>
             </button>

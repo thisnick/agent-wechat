@@ -51,6 +51,7 @@ export function useContactDescriptionEditor({
   saved,
   fallbackDescription,
   dataReads,
+  getDataReads,
   runner,
   failed,
   onClearPollBase,
@@ -65,6 +66,7 @@ export function useContactDescriptionEditor({
   saved: ContactPrivacySnapshot | undefined;
   fallbackDescription: string | null | undefined;
   dataReads: number;
+  getDataReads: () => number;
   runner: ContactEditRunner;
   failed: (field: EditField, error: unknown) => void;
   onClearPollBase: () => void;
@@ -98,7 +100,7 @@ export function useContactDescriptionEditor({
         );
         if (!operation) return;
         onClearPollBase();
-        setConfirm({ value: description, after: dataReads, awaitSync: operationAwaitsContactSync(operation) });
+        setConfirm({ value: description, after: getDataReads(), awaitSync: operationAwaitsContactSync(operation) });
         runner.refresh();
       },
       onMutate: () => setFlashDone((done) => ({ ...done, description: false })),

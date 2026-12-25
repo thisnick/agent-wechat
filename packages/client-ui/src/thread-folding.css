@@ -196,4 +196,12 @@
   .chat-row-frame.has-four-actions .thread-row-mute {
     display: none;
   }
+  .chat-row-frame.has-three-actions:hover .chat-top,
+  .chat-row-frame.has-three-actions:focus-within .chat-top,
+  .chat-row-frame.has-three-actions[data-menu-open="true"] .chat-top,
+  .chat-row-frame.has-four-actions:hover .chat-top,
+  .chat-row-frame.has-four-actions:focus-within .chat-top,
+  .chat-row-frame.has-four-actions[data-menu-open="true"] .chat-top {
+    padding-right: 0;
+  }
 }

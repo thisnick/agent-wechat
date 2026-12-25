@@ -5,6 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { NativeApiError } from "@agent-wechat/shared";
 import ts from "typescript";
+import { mountHook } from "./fixtures/react-dom-harness.mjs";
 
 registerHooks({
   load(url, context, nextLoad) {
@@ -30,7 +31,9 @@ registerHooks({
 const { contactDescriptionBytes, contactDescriptionHasInvalidChars, normalizeContactDescription, shouldSkipDescriptionEdit } = await import(
   "../src/contact-description-editor.ts"
 );
-const { ContactRemarkImageCache, classifyRemarkImageWriteError, validateRemarkImageFile } = await import("../src/contact-remark-image.ts");
+const { ContactRemarkImageCache, classifyRemarkImageWriteError, useContactRemarkImage, validateRemarkImageFile } = await import(
+  "../src/contact-remark-image.ts"
+);
 const { resolvePrivateNotesHeadingStatus } = await import("../src/contact-private-notes.tsx");
 const { MAX_CONTACT_DESCRIPTION_BYTES, MAX_CONTACT_REMARK_IMAGE_BYTES } = await import("../src/contact-privacy.ts");
 
@@ -167,7 +170,145 @@ test("resolvePrivateNotesHeadingStatus prioritizes uncertain > failed > saving >
   assert.equal(resolvePrivateNotesHeadingStatus(base), null);
   assert.deepEqual(resolvePrivateNotesHeadingStatus({ ...base, imagePhase: "updating" }), { kind: "updating" });
   assert.deepEqual(resolvePrivateNotesHeadingStatus({ ...base, imagePhase: "removed" }), { kind: "removed" });
+  assert.equal(resolvePrivateNotesHeadingStatus({ ...base, imagePhase: "unsynced" })?.state, "unsynced");
   assert.equal(resolvePrivateNotesHeadingStatus({ ...base, remarkState: "saved", descriptionState: "saving" })?.state, "saving");
   assert.equal(resolvePrivateNotesHeadingStatus({ ...base, remarkState: "saving", descriptionState: "failed" })?.state, "failed");
   assert.equal(resolvePrivateNotesHeadingStatus({ ...base, remarkState: "failed", imagePhase: "uncertain" })?.kind, "image_uncertain");
+});
+
+test("ContactRemarkImageCache enforces LRU eviction, emits invalidation events, and returns aborted on clear", async () => {
+  let seq = 0;
+  const revoked = [];
+  const events = [];
+  let releasePending;
+
+  const cache = new ContactRemarkImageCache(
+    {
+      contactRemarkImage: async (_account, contactId) => {
+        if (contactId === "slow") {
+          await new Promise((resolve) => {
+            releasePending = resolve;
+          });
+        }
+        return { bytes: new Uint8Array([1, 2, 3, 4]), contentType: "image/jpeg", etag: `"rev-${contactId}"` };
+      },
+    },
+    {
+      maxEntries: 2,
+      urlOps: {
+        createObjectURL: () => `blob:lru-${++seq}`,
+        revokeObjectURL: (url) => revoked.push(url),
+      },
+    },
+  );
+  const stop = cache.subscribe((event) => events.push(event));
+
+  await cache.load("a", "c1", "r1");
+  await cache.load("a", "c2", "r2");
+  // Touch c1 so c2 is least-recently-used.
+  assert.equal(cache.peek("a", "c1", "r1"), "blob:lru-1");
+  await cache.load("a", "c3", "r3");
+  assert.equal(cache.peek("a", "c2", "r2"), null, "c2 evicted");
+  assert.equal(cache.peek("a", "c1", "r1"), "blob:lru-1", "c1 retained");
+  assert.deepEqual(revoked, ["blob:lru-2"]);
+  assert.deepEqual(events, [{ account: "a", contactId: "c2" }]);
+
+  // Clearing while a load is in flight resolves as aborted (never not_set).
+  const slowLoad = cache.load("a", "slow", "r-slow");
+  cache.clear("a");
+  releasePending?.();
+  assert.deepEqual(await slowLoad, { kind: "aborted" });
+
+  stop();
+  cache.close();
+});
+
+test("useContactRemarkImage clears revoked URLs on replace/remove with remarkPending and keeps hasImage on aborted loads", async (t) => {
+  let seq = 0;
+  const revoked = new Set();
+  let reads = 1;
+  let refreshes = 0;
+  let changes = 0;
+
+  const cache = new ContactRemarkImageCache(
+    {
+      contactRemarkImage: async () => ({ bytes: new Uint8Array([9, 8, 7]), contentType: "image/jpeg", etag: '"r1"' }),
+    },
+    {
+      urlOps: {
+        createObjectURL: () => `blob:hook-${++seq}`,
+        revokeObjectURL: (url) => revoked.add(url),
+      },
+    },
+  );
+  t.after(() => cache.close());
+
+  const connection = {
+    contactRemarkImages: cache,
+    session: {
+      client: {
+        setContactRemarkImage: async () => ({ remarkPending: true, remarkImageRevision: "rev-1" }),
+        removeContactRemarkImage: async () => ({ remarkPending: true, remarkImageRevision: "rev-2" }),
+      },
+    },
+  };
+
+  const makeProps = (overrides = {}) => ({
+    connection,
+    account: "a",
+    contactId: "sim_mei",
+    revision: "rev-1",
+    remarkPending: false,
+    dataReads: reads,
+    getDataReads: () => reads,
+    enabled: true,
+    refreshContact: () => {
+      refreshes += 1;
+    },
+    changed: () => {
+      changes += 1;
+    },
+    ...overrides,
+  });
+
+  const hook = await mountHook(useContactRemarkImage, makeProps());
+  t.after(() => hook.unmount());
+  await hook.flush(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  assert.equal(hook.current().url, "blob:hook-1");
+  assert.equal(hook.current().hasImage, true);
+
+  // Replace returns remarkPending: true with old revision: old blob URL is revoked and never exposed.
+  await hook.flush(async () => {
+    await hook.current().upload({ size: 128, type: "image/jpeg" });
+  });
+  assert.equal(revoked.has("blob:hook-1"), true);
+  assert.equal(hook.current().url, null, "revoked blob URL must not remain rendered");
+  assert.equal(hook.current().updating, true);
+  assert.equal(refreshes, 1);
+  assert.equal(changes, 1);
+
+  // Once background refresh finishes with new revision and remarkPending: false, phase settles to saved and loads fresh URL.
+  reads += 1;
+  await hook.rerender(makeProps({ revision: "rev-2", remarkPending: false, dataReads: reads }));
+  await hook.flush(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  assert.equal(hook.current().phase, "saved");
+  assert.equal(hook.current().url, "blob:hook-2");
+
+  // Remove returns remarkPending: true while revision is still non-null: stays updating with null URL until revision clears.
+  await hook.flush(async () => {
+    await hook.current().remove();
+  });
+  assert.equal(hook.current().url, null);
+  assert.equal(hook.current().updating, true);
+
+  reads += 1;
+  await hook.rerender(makeProps({ revision: null, remarkPending: false, dataReads: reads }));
+  assert.equal(hook.current().phase, "removed");
+  assert.equal(hook.current().hasImage, false);
 });
