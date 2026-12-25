@@ -78,8 +78,11 @@ test("account-wide contact tools require a live trusted private owner, and are o
   assert.equal(registered[0][0].contextVersion, 2);
   assert.equal(registered[0][1].optional, true);
 });
-// OpenClaw's Claude CLI tool bridge supplies the owner bit, session, requester and
-// invocation authority, but no memory audience. The stored session decides.
+// OpenClaw's Claude CLI tool bridge (2026.12.20 `buildCliMcpGrantContext` ->
+// `resolveGatewayScopedTools` -> `resolveOpenClawPluginToolInputs`) passes the
+// owner bit, session, requester, invocation authority, `messageChannel`,
+// `agentAccountId`, and `deliveryContext`, without a `memoryAudience` when no
+// native memory plugin is loaded.
 const ownerDelivery = { channel: "agent-wechat", to: "wechat:wxid_owner", accountId: "default" };
 const ownerChat = {
   sessionId: "s1",
@@ -138,6 +141,8 @@ function cliBridge(
       sessionKey: "agent:main:agent-wechat:direct:wxid_owner",
       sessionId: "s1",
       requesterSenderId: "wxid_owner",
+      messageChannel: "agent-wechat",
+      agentAccountId: "default",
       deliveryContext: ownerDelivery,
       ...extra,
     },
@@ -171,13 +176,28 @@ test("without a host memory audience, async hosts decide visibility from context
       {
         requesterSenderId: "+15550100",
         sessionKey: "agent:main:whatsapp:direct:+15550100",
-        deliveryContext: { channel: "whatsapp", to: "+15550100" },
+        messageChannel: "whatsapp",
+        agentAccountId: "default",
+        deliveryContext: { channel: "whatsapp", to: "+15550100", accountId: "default" },
         inputProvenance: { kind: "external_user" },
       },
       withRoute({ channel: "whatsapp", to: "+15550100" }),
     ).tools.length,
     2,
   );
+
+  // If deliveryContext omits `to` (or deliveryContext itself is omitted while messageChannel +
+  // agentAccountId + requesterSenderId are present), the exact DM route match still shows the
+  // tools for the owner's DM while staying hidden from groups and non-owners.
+  for (const extra of [{ deliveryContext: { channel: "agent-wechat", accountId: "default" } }, { deliveryContext: undefined }]) {
+    const noTo = cliBridge(extra, ownerChat, undefined, "both");
+    assert.equal(noTo.tools.length, 2, JSON.stringify(extra));
+    await noTo.run({ action: "list" });
+    assert.equal(noTo.store.syncReads, 0);
+    assert.equal(noTo.store.reads, 3);
+    assert.equal(cliBridge({ ...extra, senderIsOwner: false }, ownerChat, undefined, "both").tools.length, 0);
+    assert.equal(cliBridge({ ...extra, sessionKey: "agent:main:agent-wechat:group:12345@chatroom" }, ownerChat, undefined, "both").tools.length, 0);
+  }
 
   // Hidden from non-owners, group chats, other people, internal/background contexts, and shared/invalid routes.
   const routedTo = (route: any) => () => route;
@@ -199,21 +219,31 @@ test("without a host memory audience, async hosts decide visibility from context
     { senderIsOwner: undefined },
     { assertInvocationCurrent: undefined },
     { requesterSenderId: undefined },
-    // Group chats must stay hidden even for the owner.
+    // Group chats must stay hidden even for the owner (exact OpenClaw 2026.12.20 group shape + legacy forms).
+    {
+      sessionKey: "agent:main:agent-wechat:group:12345@chatroom",
+      deliveryContext: { channel: "agent-wechat", to: "wechat:12345@chatroom", accountId: "default" },
+    },
     { sessionKey: "agent:main:agent-wechat:group:1@chatroom", deliveryContext: { channel: "agent-wechat", to: "channel:1@chatroom", accountId: "default" } },
     {
       sessionKey: "agent:main:agent-wechat:group:1@chatroom",
       deliveryContext: { channel: "agent-wechat", to: "wechat:group:1@chatroom", accountId: "default" },
     },
+    { deliveryContext: { channel: "agent-wechat", to: "wechat:12345@chatroom", accountId: "default" } },
     { deliveryContext: { channel: "agent-wechat", to: "channel:1@chatroom", accountId: "default" } },
     { deliveryContext: { channel: "agent-wechat", to: "wechat:wxid_alice", accountId: "default" } },
+    { deliveryContext: { channel: "agent-wechat", to: "", accountId: "default" } },
     { deliveryContext: { channel: "agent-wechat", to: "wechat:wxid_owner", accountId: "b" } },
+    { deliveryContext: { channel: "agent-wechat", accountId: "b" } },
+    { deliveryContext: { channel: "whatsapp", to: "wxid_owner", accountId: "default" } },
+    { deliveryContext: { channel: "", accountId: "default" } },
     { deliveryContext: { channel: "agent-wechat", to: "wechat:wxid_owner", accountId: "default", threadId: "9" } },
-    { deliveryContext: undefined },
-    { deliveryContext: { channel: "webchat", to: "wxid_owner" } },
-    { deliveryContext: { channel: "cron", to: "wxid_owner" } },
-    { deliveryContext: { channel: "heartbeat", to: "wxid_owner" } },
-    { deliveryContext: { channel: "voice", to: "wxid_owner" } },
+    { deliveryContext: { channel: "agent-wechat", accountId: "default", threadId: "9" } },
+    { messageChannel: undefined, deliveryContext: undefined },
+    { messageChannel: "webchat", deliveryContext: { channel: "webchat", to: "wxid_owner" } },
+    { messageChannel: "cron", deliveryContext: { channel: "cron", to: "wxid_owner" } },
+    { messageChannel: "heartbeat", deliveryContext: { channel: "heartbeat", to: "wxid_owner" } },
+    { messageChannel: "voice", deliveryContext: { channel: "voice", to: "wxid_owner" } },
     { messageChannel: "webchat" },
     { backgroundRun: { sourceSessionKey: "agent:main:main" } },
     { inputProvenance: { kind: "internal_system" } },
@@ -257,7 +287,7 @@ test("without a host memory audience, async hosts decide visibility from context
   );
 });
 test("older hosts without getSessionEntryAsync keep synchronous stored-session visibility", async () => {
-  const valid = cliBridge({ deliveryContext: undefined }, ownerChat, undefined, "sync-only");
+  const valid = cliBridge({ messageChannel: undefined, agentAccountId: undefined, deliveryContext: undefined }, ownerChat, undefined, "sync-only");
   assert.equal(valid.tools.length, 2);
   assert.equal(valid.store.syncReads, 1);
   await valid.run({ action: "list" });

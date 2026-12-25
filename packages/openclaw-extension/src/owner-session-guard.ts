@@ -33,19 +33,21 @@ function isOwnerDirectRoute(
   owner: { cfg: unknown; accountId: string; routing?: OwnerRouteResolver },
 ): boolean {
   const sender = context.requesterSenderId;
+  const channel = route?.channel?.trim().toLowerCase();
   if (
     !sender ||
-    !route?.channel?.trim() ||
-    INTERNAL_DELIVERY_CHANNELS.has(route.channel.trim().toLowerCase()) ||
+    !route ||
+    !channel ||
+    INTERNAL_DELIVERY_CHANNELS.has(channel) ||
     route.threadId !== undefined ||
-    (route.channel === "agent-wechat" && (route.accountId ?? "default") !== owner.accountId) ||
-    ![sender, `${route.channel}:${sender}`, ...(route.channel === "agent-wechat" ? [`wechat:${sender}`] : [])].includes(route.to ?? "")
+    (channel === "agent-wechat" && (route.accountId ?? "default") !== owner.accountId) ||
+    ![sender, `${channel}:${sender}`, ...(channel === "agent-wechat" ? [`wechat:${sender}`] : [])].includes(route.to ?? "")
   )
     return false;
   try {
     const resolved = owner.routing?.resolveAgentRoute({
       cfg: owner.cfg as never,
-      channel: route.channel,
+      channel,
       accountId: route.accountId,
       peer: { kind: "direct", id: sender },
     });
@@ -74,17 +76,33 @@ function isOwnerChatSession(
 
 /**
  * Context-only visibility check for hosts with `getSessionEntryAsync`: verifies
- * a direct external delivery route to the requester under a per-person DM scope,
- * excluding background runs and non-external input provenance.
+ * a direct external route to the requester under a per-person DM scope,
+ * excluding background runs and non-external input provenance. Uses
+ * `deliveryContext` when supplied and falls back to `messageChannel`,
+ * `agentAccountId`, and `requesterSenderId` if `deliveryContext` or its `to` is
+ * omitted; any supplied `deliveryContext` field that disagrees stays hidden.
  */
 function isOwnerChatContext(context: OpenClawPluginToolContext, owner: { cfg: unknown; accountId: string; routing?: OwnerRouteResolver }): boolean {
+  const messageChannel = context.messageChannel?.trim().toLowerCase();
+  const delivery = context.deliveryContext;
+  const deliveryChannel = delivery?.channel?.trim().toLowerCase();
   if (
     context.backgroundRun !== undefined ||
     (context.inputProvenance !== undefined && context.inputProvenance.kind !== "external_user") ||
-    (context.messageChannel !== undefined && INTERNAL_DELIVERY_CHANNELS.has(context.messageChannel.trim().toLowerCase()))
+    (context.messageChannel !== undefined && (!messageChannel || INTERNAL_DELIVERY_CHANNELS.has(messageChannel))) ||
+    (delivery?.channel !== undefined && !deliveryChannel) ||
+    (deliveryChannel && messageChannel && deliveryChannel !== messageChannel) ||
+    (delivery?.accountId !== undefined && !delivery.accountId.trim()) ||
+    (delivery?.accountId && context.agentAccountId && delivery.accountId !== context.agentAccountId)
   )
     return false;
-  return isOwnerDirectRoute(context.deliveryContext, context, owner);
+  const route: DeliveryRoute = {
+    channel: deliveryChannel || messageChannel,
+    to: delivery?.to !== undefined ? delivery.to : context.requesterSenderId,
+    accountId: delivery?.accountId ?? context.agentAccountId,
+    threadId: delivery?.threadId,
+  };
+  return isOwnerDirectRoute(route, context, owner);
 }
 
 export type OwnerSessionGate = {
@@ -110,8 +128,9 @@ export function createOwnerSessionGate(
   const ownerAuthority = () => context.senderIsOwner === true && typeof context.assertInvocationCurrent === "function";
   // A memory audience that OpenClaw resolves decides privacy whenever it is supplied.
   const audienceOwner = () => context.memoryAudience?.kind === "owner-private" && typeof context.assertMemoryAudienceCurrent === "function";
-  // OpenClaw's Claude CLI tool bridge passes the owner bit, session and requester
-  // but no memory audience. Without one, check the stored session ourselves.
+  // OpenClaw's Claude CLI tool bridge passes the owner bit, session, requester,
+  // channel, and delivery context, without a memory audience when no native
+  // memory plugin is loaded. Without one, verify the owner chat ourselves.
   const noAudience = () =>
     context.memoryAudience === undefined &&
     context.assertMemoryAudienceCurrent === undefined &&

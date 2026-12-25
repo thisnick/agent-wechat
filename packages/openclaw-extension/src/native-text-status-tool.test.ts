@@ -346,6 +346,8 @@ test("wechat_text_status enforces Claude CLI stored-session privacy without sync
         sessionKey: "agent:main:agent-wechat:direct:wxid_owner",
         sessionId: "s1",
         requesterSenderId: "wxid_owner",
+        messageChannel: "agent-wechat",
+        agentAccountId: "default",
         deliveryContext: ownerDelivery,
         ...extra,
       },
@@ -361,10 +363,15 @@ test("wechat_text_status enforces Claude CLI stored-session privacy without sync
     };
   };
 
-  // Hidden from non-owners, group chats, background runs, and internal provenance on async hosts.
+  // Hidden from non-owners, group chats, disagreeing deliveryContext, background runs, and internal provenance.
   for (const extra of [
     { senderIsOwner: false },
-    { sessionKey: "agent:main:agent-wechat:group:1@chatroom", deliveryContext: { channel: "agent-wechat", to: "channel:1@chatroom", accountId: "default" } },
+    {
+      sessionKey: "agent:main:agent-wechat:group:12345@chatroom",
+      deliveryContext: { channel: "agent-wechat", to: "wechat:12345@chatroom", accountId: "default" },
+    },
+    { sessionKey: "agent:main:agent-wechat:group:12345@chatroom", deliveryContext: { channel: "agent-wechat", accountId: "default" } },
+    { deliveryContext: { channel: "agent-wechat", to: "wechat:wxid_alice", accountId: "default" } },
     { backgroundRun: { sourceSessionKey: "agent:main:main" } },
     { inputProvenance: { kind: "internal_system" } },
     { inputProvenance: { kind: "inter_session" } },
@@ -373,6 +380,13 @@ test("wechat_text_status enforces Claude CLI stored-session privacy without sync
     assert.equal(hidden.f.tools.length, 0, JSON.stringify(extra));
     assert.equal(hidden.getSyncReads(), 0);
   }
+
+  // Context without deliveryContext.to still lists the tool for the owner's direct chat and checks the stored session on execute.
+  const noTo = makeCli({ deliveryContext: { channel: "agent-wechat", accountId: "default" } }, ownerChat, "both");
+  assert.equal(noTo.f.tools.length, 1);
+  await noTo.f.run({ action: "get" });
+  assert.equal(noTo.getSyncReads(), 0);
+  assert.equal(noTo.getReads(), 3);
 
   // Every text-status read and change action is refused before any daemon request when the stored session is invalid.
   const allActions: Array<Record<string, unknown>> = [
