@@ -226,6 +226,7 @@ fn frozen_tokens(connection: &Connection, table: &str, rowid: i64) -> Result<Vec
     Ok(tokens)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ensure_no_paired_shard_fts_collision(
     location: &ProfileLocation,
     keys: &KeyFile,
@@ -233,6 +234,7 @@ fn ensure_no_paired_shard_fts_collision(
     source: &SourceMessageId,
     local: i64,
     sort: i64,
+    server_id: i64,
     options: &WriteOptions,
 ) -> Result<()> {
     if !crate::message_routing::is_business_message_peer(peer) {
@@ -256,10 +258,10 @@ fn ensure_no_paired_shard_fts_collision(
     if present != 0 {
         let colliding: i64 = other.query_row(
             &format!(
-                "SELECT count(*) FROM {} WHERE local_id=?1 AND sort_seq=?2",
+                "SELECT count(*) FROM {} WHERE local_id=?1 AND sort_seq=?2 AND server_id!=?3",
                 quote_identifier(&source.table)
             ),
-            params![local, sort],
+            params![local, sort, server_id],
             |r| r.get(0),
         )?;
         if colliding != 0 {
@@ -303,7 +305,9 @@ pub fn remove_recalled_search(
     let Some(database) = search_database(location)? else {
         return Ok(());
     };
-    if find_projected_message(location, keys, peer, server, options)?.as_ref() != Some(source) {
+    if !crate::projection::shards::find_projected_messages(location, keys, peer, server, options)?
+        .contains(source)
+    {
         return Err(ProfileError::InvalidMetadata);
     }
     let main = open_write(location, &source.database, keys, options.allow_plaintext)?;
@@ -320,7 +324,16 @@ pub fn remove_recalled_search(
         return Err(ProfileError::InvalidMetadata);
     }
     drop(main);
-    ensure_no_paired_shard_fts_collision(location, keys, peer, source, local, sort, options)?;
+    ensure_no_paired_shard_fts_collision(
+        location,
+        keys,
+        peer,
+        source,
+        local,
+        sort,
+        server_id as i64,
+        options,
+    )?;
     let mut connection = open_write(location, &database, keys, options.allow_plaintext)?;
     let start = Instant::now();
     connection.progress_handler(1000, Some(move || start.elapsed().as_secs() >= 10));

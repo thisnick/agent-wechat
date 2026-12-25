@@ -150,8 +150,23 @@ fn project_message_session(
             |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
         )
         .optional()?;
-    if unread.is_some_and(|v| v != (local, time)) {
-        return Err(ProfileError::InvalidMetadata);
+    if let Some((unread_local, unread_created)) = unread {
+        if unread_created != time
+            || (unread_local != local
+                && !crate::projection::shards::paired_shard_has_server_row(
+                    location,
+                    keys,
+                    &input.peer,
+                    &input.source.database,
+                    &input.source.table,
+                    unread_local,
+                    server,
+                    time,
+                    options,
+                )?)
+        {
+            return Err(ProfileError::InvalidMetadata);
+        }
     }
     let old_session = OldSession {
         local: old.1,

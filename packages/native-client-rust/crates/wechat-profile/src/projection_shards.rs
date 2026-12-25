@@ -131,20 +131,17 @@ pub(crate) fn legacy_sort_seq_exists(
     Ok(count != 0)
 }
 
-/// Find one exact server identity in the peer's supported message shard(s).
-/// Business peers search `biz_message_0.db` first and then legacy rows in
-/// `message_0.db`. Duplicate server IDs within any single shard fail; if a
-/// taken-over profile holds one copy in each file (e.g. an official-client row
-/// in `biz_message_0.db` alongside an older daemon row in `message_0.db`), the
-/// canonical `biz_message_0.db` row is preferred. This never adopts a first
-/// match from a rotated shard family.
-pub fn find_projected_message(
+/// Find exact rows matching `server_id` across the peer's supported message
+/// shard(s), canonical shard first (`biz_message_0.db` then `message_0.db` for
+/// business peers). Any single shard holding more than one matching row fails
+/// with `InvalidMetadata`.
+pub(crate) fn find_projected_messages(
     location: &ProfileLocation,
     keys: &KeyFile,
     peer: &str,
     server_id: &str,
     options: &WriteOptions,
-) -> Result<Option<SourceMessageId>> {
+) -> Result<Vec<SourceMessageId>> {
     ownership(location, keys, options)?;
     identity(peer)?;
     let sid = server_id
@@ -155,7 +152,7 @@ pub fn find_projected_message(
     }
     let table = format!("Msg_{:x}", Md5::digest(peer.as_bytes()));
     let databases = crate::writer::message_lookup_databases(location, peer)?;
-    let mut found = None;
+    let mut found = Vec::new();
     for db in databases {
         let c = open_read(location, &db, keys, options.allow_plaintext)?;
         let present = c.query_row(
@@ -177,17 +174,36 @@ pub fn find_projected_message(
         if ids.len() > 1 {
             return Err(ProfileError::InvalidMetadata);
         }
-        if found.is_none() {
-            if let Some(id) = ids.into_iter().next() {
-                found = Some(SourceMessageId {
-                    database: db,
-                    table: table.clone(),
-                    local_id: id.to_string(),
-                });
-            }
+        if let Some(id) = ids.into_iter().next() {
+            found.push(SourceMessageId {
+                database: db,
+                table: table.clone(),
+                local_id: id.to_string(),
+            });
         }
     }
     Ok(found)
+}
+
+/// Find one exact server identity in the peer's supported message shard(s).
+/// Business peers search `biz_message_0.db` first and then legacy rows in
+/// `message_0.db`. Duplicate server IDs within any single shard fail; if a
+/// taken-over profile holds one copy in each file (e.g. an official-client row
+/// in `biz_message_0.db` alongside an older daemon row in `message_0.db`), the
+/// canonical `biz_message_0.db` row is preferred. This never adopts a first
+/// match from a rotated shard family.
+pub fn find_projected_message(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    peer: &str,
+    server_id: &str,
+    options: &WriteOptions,
+) -> Result<Option<SourceMessageId>> {
+    Ok(
+        find_projected_messages(location, keys, peer, server_id, options)?
+            .into_iter()
+            .next(),
+    )
 }
 
 /// Choose the first unused millisecond slot in this message's second, or retain
@@ -338,6 +354,46 @@ pub(crate) fn paired_shard_has_newer_row(
             quote_identifier(&source.table)
         ),
         params![local, created, sort],
+        |r| r.get(0),
+    )?;
+    Ok(count != 0)
+}
+
+/// Whether the paired message shard of a split business chat holds a row with
+/// the exact `(local_id, server_id, create_time)` tuple. Used to accept an
+/// existing `SessionUnreadListTable_1` entry written for the other shard's copy
+/// of the same `server_id` when a redelivery resolves to the canonical shard.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paired_shard_has_server_row(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    peer: &str,
+    current_database: &str,
+    table: &str,
+    local: i64,
+    server: i64,
+    created: i64,
+    options: &WriteOptions,
+) -> Result<bool> {
+    let Some(other_db) = paired_message_database(location, peer, current_database)? else {
+        return Ok(false);
+    };
+    let other = open_read(location, &other_db, keys, options.allow_plaintext)?;
+    let present: i64 = other.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1",
+        [table],
+        |r| r.get(0),
+    )?;
+    if present == 0 {
+        return Ok(false);
+    }
+    crate::writer::exact_columns(&other, &other_db, table, crate::writer::MESSAGE_COLUMNS)?;
+    let count: i64 = other.query_row(
+        &format!(
+            "SELECT count(*) FROM {} WHERE local_id=?1 AND server_id=?2 AND create_time=?3",
+            quote_identifier(table)
+        ),
+        params![local, server, created],
         |r| r.get(0),
     )?;
     Ok(count != 0)

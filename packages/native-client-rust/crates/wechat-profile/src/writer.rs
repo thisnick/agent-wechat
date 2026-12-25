@@ -634,8 +634,23 @@ pub fn apply_incoming_text(
     };
     let tx = sessions.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let unread_existing=tx.query_row("SELECT local_id,create_time FROM SessionUnreadListTable_1 WHERE username_id=?1 AND server_id=?2",params![session_name,signed],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).optional()?;
-    if unread_existing.is_some_and(|(l, t)| l != local || t != input.create_time) {
-        return Err(ProfileError::InvalidMetadata);
+    if let Some((unread_local, unread_created)) = unread_existing {
+        if unread_created != input.create_time
+            || (unread_local != local
+                && !crate::projection::shards::paired_shard_has_server_row(
+                    location,
+                    keys,
+                    &input.peer,
+                    &result_db,
+                    &table,
+                    unread_local,
+                    signed,
+                    input.create_time,
+                    options,
+                )?)
+        {
+            return Err(ProfileError::InvalidMetadata);
+        }
     }
     // Never resurrect an unread entry already consumed by a later official read.
     // The summary ID is the durable evidence that this exact projection completed.
