@@ -702,6 +702,160 @@ async fn direct_gh_follow_already_followed_noop_and_stranger_filter() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn target_ref_already_followed_skips_rpc_and_contact_sync_settles_follow() {
+    let (_dir, core, mock) = fixture();
+    core.store
+        .put_runtime("one", "desired", b"connected")
+        .unwrap();
+    core.store
+        .put_runtime(
+            "one",
+            "validated-generation",
+            core.ownership_generation.as_bytes(),
+        )
+        .unwrap();
+
+    // 1. Search matching an already-followed OA ("dailynews" -> gh_news):
+    // following with that targetRef skips CGI 137 completely.
+    let existing_search = p::message(&[
+        p::bytes(1, &p::int32(1, 0)),
+        p::bytes(2, &p::bytes(1, b"v3_existing@stranger")),
+        p::bytes(3, &p::bytes(1, b"Daily News")),
+        p::uint(12, 24),
+        p::bytes(16, b"dailynews"),
+        p::bytes(30, b"v4_existing@stranger"),
+    ])
+    .unwrap();
+    mock.contact_rpc_replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(existing_search));
+    let found_existing = core
+        .search_official_account("one", "dailynews")
+        .await
+        .unwrap();
+    assert!(found_existing.followed);
+    let rpcs_before = mock.seen_contact_rpcs.lock().unwrap().len();
+    let noop_ref_op = core
+        .follow_official_account(
+            "one",
+            crate::FollowOfficialAccountRequest {
+                id: None,
+                target_ref: found_existing.target_ref,
+            },
+            "follow-existing-ref-1",
+        )
+        .await
+        .unwrap();
+    let noop_ref_done = wait_contact_op(&core, &noop_ref_op.id).await;
+    assert_eq!(noop_ref_done.state, "succeeded", "{}", noop_ref_done.result);
+    assert_eq!(noop_ref_done.result["changed"], false);
+    assert_eq!(noop_ref_done.result["relationship"], "followed");
+    assert_eq!(noop_ref_done.result["accountId"], "gh_news");
+    assert_eq!(mock.seen_contact_rpcs.lock().unwrap().len(), rpcs_before);
+
+    // 2. Follow with canonical username in CGI 137 reply settles via contact sync.
+    let follow_ok = p::message(&[
+        p::bytes(1, &p::int32(1, 0)),
+        p::bytes(2, b"gh_settled_direct"),
+    ])
+    .unwrap();
+    mock.contact_rpc_replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(follow_ok));
+    let op1 = core
+        .follow_official_account(
+            "one",
+            crate::FollowOfficialAccountRequest {
+                id: Some("gh_settled_direct".into()),
+                target_ref: None,
+            },
+            "follow-settle-1",
+        )
+        .await
+        .unwrap();
+    let pending1 = wait_contact_op(&core, &op1.id).await;
+    assert_eq!(
+        pending1.result["profileProjection"],
+        "awaiting_contact_sync"
+    );
+    core.settle_contact_relationship("one", "gh_settled_direct", true, "rcpt-1")
+        .unwrap();
+    let settled1 = core.store.operation("one", &op1.id).unwrap();
+    assert_eq!(settled1.result["relationship"], "followed");
+    assert_eq!(settled1.result["profileProjection"], "complete");
+    assert_eq!(settled1.result["accountId"], "gh_settled_direct");
+
+    // 3. Follow by targetRef where CGI 137 omits canonical username settles through
+    // encrypt_username (@stranger) lookup in contact.db once ModContact projects.
+    let anon_search = p::message(&[
+        p::bytes(1, &p::int32(1, 0)),
+        p::bytes(2, &p::bytes(1, b"v3_settle_anon@stranger")),
+        p::bytes(3, &p::bytes(1, b"Anon OA")),
+        p::uint(12, 24),
+        p::bytes(16, b"anonoa"),
+        p::bytes(30, b"v4_settle_anon@stranger"),
+    ])
+    .unwrap();
+    let follow_no_username = p::message(&[p::bytes(1, &p::int32(1, 0))]).unwrap();
+    {
+        let mut q = mock.contact_rpc_replies.lock().unwrap();
+        q.push_back(Ok(anon_search));
+        q.push_back(Ok(follow_no_username));
+    }
+    let found_anon = core.search_official_account("one", "anonoa").await.unwrap();
+    let op2 = core
+        .follow_official_account(
+            "one",
+            crate::FollowOfficialAccountRequest {
+                id: None,
+                target_ref: found_anon.target_ref,
+            },
+            "follow-settle-anon-1",
+        )
+        .await
+        .unwrap();
+    let pending2 = wait_contact_op(&core, &op2.id).await;
+    assert_eq!(
+        pending2.result["profileProjection"],
+        "awaiting_contact_sync"
+    );
+    assert!(pending2.result["accountId"].is_null());
+
+    let (location, _) = core.profile_location_keys("one").unwrap();
+    let conn =
+        rusqlite::Connection::open(location.root().join("db_storage/contact/contact.db")).unwrap();
+    assert_eq!(
+        unsafe { rusqlite::ffi::sqlite3_key(conn.handle(), [7u8; 32].as_ptr().cast(), 32) },
+        0
+    );
+    conn.execute_batch(
+        "PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;",
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO contact(id,username,local_type,alias,encrypt_username,flag,delete_flag,\
+         verify_flag,remark,remark_quan_pin,remark_pin_yin_initial,nick_name,pin_yin_initial,\
+         quan_pin,big_head_url,small_head_url,head_img_md5,chat_room_notify,is_in_chat_room,\
+         description,extra_buffer,chat_room_type) VALUES \
+         (20,'gh_settled_anon',1,'anonoa','v3_settle_anon@stranger',3,0,24,'','','','Anon OA',\
+          'AO','AnonOA','','','',0,0,'',X'',0)",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    core.settle_contact_relationship("one", "gh_settled_anon", true, "rcpt-2")
+        .unwrap();
+    let settled2 = core.store.operation("one", &op2.id).unwrap();
+    assert_eq!(settled2.result["relationship"], "followed");
+    assert_eq!(settled2.result["profileProjection"], "complete");
+    assert_eq!(settled2.result["accountId"], "gh_settled_anon");
+    assert_eq!(settled2.result["peerId"], "gh_settled_anon");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn official_account_target_ref_security_and_search_errors() {
     let (_dir, core, mock) = fixture();
     core.store

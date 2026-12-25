@@ -115,6 +115,8 @@ struct SealedOfficialAccountTarget {
     username: String,
     ticket: String,
     query: String,
+    #[serde(default)]
+    alias: Option<String>,
     session: String,
     epoch: Option<Vec<u8>>,
     expires: i64,
@@ -218,6 +220,7 @@ impl Core {
                             username: found.username,
                             ticket: found.ticket,
                             query: query.clone(),
+                            alias: found.alias.clone(),
                             session: sha256_hex(&state.session_key),
                             epoch: core.store.runtime(&account, "logout-epoch")?,
                             expires,
@@ -377,6 +380,41 @@ impl Core {
             }
             (None, Some(reference)) => {
                 let opened = self.open_official_account_target(account, reference, state)?;
+                let reader = self.profile_reader_owned(account)?;
+                let existing_username = reader
+                    .contact_for_request(&opened.username)?
+                    .and_then(|c| reader.official_account(&c.username).ok().flatten())
+                    .filter(|row| (row.flag & 1) != 0)
+                    .map(|row| row.username)
+                    .or_else(|| {
+                        reader
+                            .official_accounts()
+                            .ok()?
+                            .into_iter()
+                            .find(|row| {
+                                (row.flag & 1) != 0
+                                    && (row.username.eq_ignore_ascii_case(&opened.username)
+                                        || row.username.eq_ignore_ascii_case(&opened.query)
+                                        || row.alias.as_deref().is_some_and(|a| {
+                                            a.eq_ignore_ascii_case(&opened.query)
+                                                || opened
+                                                    .alias
+                                                    .as_deref()
+                                                    .is_some_and(|oa| a.eq_ignore_ascii_case(oa))
+                                        }))
+                            })
+                            .map(|row| row.username)
+                    });
+                if let Some(canonical) = existing_username {
+                    return Ok((
+                        None,
+                        Some(ContactRequestTarget {
+                            username: canonical,
+                            ticket: String::new(),
+                            scene: 3,
+                        }),
+                    ));
+                }
                 let target = ContactRequestTarget {
                     username: opened.username.clone(),
                     ticket: opened.ticket.clone(),
