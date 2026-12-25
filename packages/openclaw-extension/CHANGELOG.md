@@ -1,5 +1,11 @@
 # @agent-wechat/wechat
 
+## 4.16.0
+
+### Patch Changes
+
+- [#1487](https://github.com/thisnick/agent-wechat/pull/1487) [`7dca10a`](https://github.com/thisnick/agent-wechat/commit/7dca10a23dfe459dd627db2c3f4a4031a2b959c0) Thanks [@thisnick](https://github.com/thisnick)! - Use OpenClaw's async realtime voice provider and session lookup APIs (`resolveConfiguredRealtimeVoiceProviderAsync` and `getSessionEntryAsync`) and `onPreparedAgentRunStart` for voice consultations, keeping fallbacks for older supported OpenClaw releases, and validate against OpenClaw 2026.12.20.
+
 ## 4.15.0
 
 ### Minor Changes
