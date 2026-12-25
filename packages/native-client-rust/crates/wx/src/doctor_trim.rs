@@ -16,7 +16,14 @@ use wechat_store::{AccountTrimReport, Store};
 const WARN_TRIM_RECLAIM_BYTES: i64 = 16 * 1024 * 1024;
 const WARN_TRIM_REMOVED_ROWS: i64 = 1_000;
 const HUMAN_RUNTIME_FAMILY_LIMIT: usize = 20;
-const MEDIA_DIRECTORY_REPLACE_HINT: &str = "Replace agent/media with a normal folder owned by your user, then run `wx daemon doctor --fix` while stopped.";
+const MEDIA_DIRECTORY_REPLACE_ACTION: &str = concat!(
+    "copy any existing .bin files from agent/media into a new normal folder owned by ",
+    "your user before replacing it"
+);
+const MEDIA_DIRECTORY_REPLACE_HINT: &str = concat!(
+    "Copy any existing .bin files from agent/media into a new normal folder owned by ",
+    "your user before replacing it, then run `wx daemon doctor --fix` while stopped."
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -133,9 +140,11 @@ fn preview_stopped_account(
                     warnings.push(warning.as_str());
                 }
                 let next = match (&report.vault_warning, &report.media_warning) {
-                    (Some(_), Some(_)) => {
-                        "Check storage-key permissions/integrity, replace agent/media with a normal folder owned by your user, then run `wx daemon doctor --fix` while stopped."
-                    }
+                    (Some(_), Some(_)) => concat!(
+                        "Check storage-key permissions/integrity, copy any existing .bin files ",
+                        "from agent/media into a new normal folder owned by your user before ",
+                        "replacing it, then run `wx daemon doctor --fix` while stopped."
+                    ),
                     (Some(_), None) => {
                         "Check storage-key permissions and integrity, then run `wx daemon doctor --fix` while stopped."
                     }
@@ -329,7 +338,7 @@ pub(super) fn apply_stopped_store_trims(
                     }
                     if let Some(warning) = &report.media_warning {
                         notes.push(warning.clone());
-                        actions.push("replace agent/media with a normal folder owned by your user");
+                        actions.push(MEDIA_DIRECTORY_REPLACE_ACTION);
                     }
                     let next = format!(
                         "{}, then run `wx daemon doctor --fix` again.",

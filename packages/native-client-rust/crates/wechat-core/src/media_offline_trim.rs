@@ -10,8 +10,11 @@ use super::*;
 use std::path::Path;
 use wechat_store::{AccountTrimReport, PreviewAccountStore, Store, TrimOutcome};
 
-const UNSAFE_MEDIA_DIRECTORY_WARNING: &str =
-    "skipped agent/media cleanup because agent/media is a symlink, not a directory, or owned by another user; replace it with a normal folder owned by this user";
+const UNSAFE_MEDIA_DIRECTORY_WARNING: &str = concat!(
+    "skipped agent/media cleanup because agent/media is a symlink, not a directory, ",
+    "or owned by another user; copy any existing .bin files from it into a new normal ",
+    "folder owned by this user before replacing it"
+);
 
 /// Open an existing `storage-key` file strictly read-only (`create = false`).
 ///

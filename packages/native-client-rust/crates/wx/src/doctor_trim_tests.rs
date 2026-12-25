@@ -894,14 +894,30 @@ async fn doctor_and_fix_warn_on_symlinked_media_dir_while_still_trimming_databas
         .find(|c| c.id == "account.acct1.trim")
         .unwrap();
     assert_eq!(preview_check.status, CheckStatus::Warn);
+    let preview_warning = preview.store_trims[0]
+        .report
+        .media_warning
+        .as_deref()
+        .unwrap_or("");
+    assert!(preview_warning.contains(".bin"), "{preview_warning}");
+    assert!(
+        preview_warning.contains("normal folder"),
+        "{preview_warning}"
+    );
+    assert!(
+        preview_warning.contains("before replacing"),
+        "{preview_warning}"
+    );
     let preview_next = preview_check.next.as_deref().unwrap_or("");
+    assert!(preview_next.contains(".bin"), "{preview_next}");
     assert!(preview_next.contains("normal folder"), "{preview_next}");
+    assert!(preview_next.contains("before replacing"), "{preview_next}");
     assert!(!preview_next.contains("TMPDIR"), "{preview_next}");
     assert!(!format_human(&preview).contains("media_storage_unsafe"));
     assert_eq!(fs::read(&outside_orphan).unwrap(), b"preserve-outside");
 
     // `doctor --fix` trims and vacuums control.sqlite, skips sweeping the symlink target,
-    // and warns with instructions to replace agent/media with a normal owned folder.
+    // and warns with instructions to copy existing .bin files before replacing agent/media.
     let applied = diagnose(
         &overrides,
         &env,
@@ -924,8 +940,18 @@ async fn doctor_and_fix_warn_on_symlinked_media_dir_while_still_trimming_databas
         .find(|c| c.id == "account.acct1.trim")
         .unwrap();
     assert_eq!(fix_check.status, CheckStatus::Warn);
+    let fix_warning = applied.store_trims[0]
+        .report
+        .media_warning
+        .as_deref()
+        .unwrap_or("");
+    assert!(fix_warning.contains(".bin"), "{fix_warning}");
+    assert!(fix_warning.contains("normal folder"), "{fix_warning}");
+    assert!(fix_warning.contains("before replacing"), "{fix_warning}");
     let fix_next = fix_check.next.as_deref().unwrap_or("");
+    assert!(fix_next.contains(".bin"), "{fix_next}");
     assert!(fix_next.contains("normal folder"), "{fix_next}");
+    assert!(fix_next.contains("before replacing"), "{fix_next}");
     assert!(!format_human(&applied).contains("media_storage_unsafe"));
     assert_eq!(fs::read(&outside_orphan).unwrap(), b"preserve-outside");
 }
