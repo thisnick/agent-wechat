@@ -19,6 +19,39 @@ pub(super) const MAX_AUTO_RETRIES: u32 = RESEND_BACKOFF.len() as u32;
 /// How often the backoff wait checks for cancel, logout, network suspension, or shutdown.
 pub(super) const WAIT_STEP: Duration = Duration::from_millis(100);
 
+/// Internal `send_batch.data_json` flag recorded once an item exhausts both automatic retries so
+/// later items skip automatic retries (including across pause/resume) until an item succeeds.
+const AUTO_RETRIES_SUPPRESSED_KEY: &str = "autoRetriesSuppressed";
+
+/// Whether automatic retries are currently suppressed for later items of this batch.
+pub(super) fn batch_auto_retries_suppressed(data: &serde_json::Value) -> bool {
+    data.get(AUTO_RETRIES_SUPPRESSED_KEY)
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// Record or clear the internal outage-suppression flag on a `send_batch` row's `data_json`.
+pub(super) fn set_batch_auto_retries_suppressed(data: &mut serde_json::Value, suppressed: bool) {
+    let Some(map) = data.as_object_mut() else {
+        return;
+    };
+    if suppressed {
+        map.insert(
+            AUTO_RETRIES_SUPPRESSED_KEY.into(),
+            serde_json::Value::Bool(true),
+        );
+    } else {
+        map.remove(AUTO_RETRIES_SUPPRESSED_KEY);
+    }
+}
+
+/// Action taken after `start_batch_item` fails for one item.
+pub(super) enum StartItemErrorAction {
+    Continue,
+    Paused,
+    LogoutFenced,
+}
+
 /// Outcome of attempting automatic resends for a batch item whose child job just ended.
 pub(super) enum ResendOutcome {
     /// Apply `job` to the item and continue the batch normally.
@@ -49,7 +82,7 @@ enum WaitOutcome {
 }
 
 /// Whether `job` failed retryably with `transport_unavailable` before WeChat could accept it.
-fn dropped_before_submission(job: &MediaJob) -> bool {
+pub(super) fn dropped_before_submission(job: &MediaJob) -> bool {
     JobState::of(&job.state) == Some(JobState::Failed)
         && job.retryable
         && !job.cancel_requested
@@ -131,13 +164,16 @@ impl Core {
     }
 
     /// Apply the existing child's state when a batch cancel raced with starting item `index`, or
-    /// mark item `index` cancelled if no child job exists yet.
+    /// mark item `index` cancelled if no child job exists yet. If the child is already queued or
+    /// running (for example from a direct retry), wait for it so an accepted photo is never
+    /// reported as failed.
     pub(super) async fn apply_existing_or_cancelled_item(
         self: &Arc<Self>,
         account: &str,
         id: &str,
         index: usize,
         result: &mut MediaBatchResult,
+        cancel: &AtomicBool,
     ) -> Result<()> {
         let (core, owned, batch_id) = (self.clone(), account.to_owned(), id.to_owned());
         let existing = blocking(move || {
@@ -150,7 +186,10 @@ impl Core {
         })
         .await?;
         if let Some(existing) = existing {
-            apply_item_job(&mut result.items[index], &existing);
+            let live = self
+                .live_child_for_cancel(account, &existing.id, cancel)
+                .await?;
+            apply_item_job(&mut result.items[index], &live);
         } else {
             let item = &mut result.items[index];
             item.state = Item::Cancelled;
@@ -160,8 +199,93 @@ impl Core {
         Ok(())
     }
 
+    /// Handle an error from `start_batch_item`, keeping `send_batch_items` concise.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn handle_start_batch_item_error(
+        self: &Arc<Self>,
+        account: &str,
+        id: &str,
+        plan: &Arc<BatchPlan>,
+        index: usize,
+        result: &mut MediaBatchResult,
+        cancel: &AtomicBool,
+        cancelled_during_wait: &mut bool,
+        auto_retries_suppressed: bool,
+        error: anyhow::Error,
+    ) -> Result<StartItemErrorAction> {
+        if self.is_batch_logout_fenced(account, plan).await? {
+            return Ok(StartItemErrorAction::LogoutFenced);
+        }
+        if codes::MEDIA_CANCELLED.is_in(&error) {
+            cancel.store(true, Ordering::SeqCst);
+            *cancelled_during_wait = true;
+            self.apply_existing_or_cancelled_item(account, id, index, result, cancel)
+                .await?;
+            if result.items[index].state == Item::Sending {
+                return Ok(StartItemErrorAction::Paused);
+            }
+            self.save_batch_progress(account, id, plan, result, auto_retries_suppressed)
+                .await?;
+            return Ok(StartItemErrorAction::Continue);
+        }
+        let item = &mut result.items[index];
+        item.state = Item::Failed;
+        item.reason = Some(classify_error(&error));
+        // Only a full queue or a stopped worker can pass on a later try; the item's upload,
+        // request or own job is otherwise refused for good.
+        item.retryable =
+            codes::MEDIA_QUEUE_FULL.is_in(&error) || codes::MEDIA_WORKER_STOPPED.is_in(&error);
+        self.save_batch_progress(account, id, plan, result, auto_retries_suppressed)
+            .await?;
+        Ok(StartItemErrorAction::Continue)
+    }
+
+    /// Update the outage-suppression flag after an item settles directly from `start_batch_item`.
+    pub(super) async fn note_settled_item_for_suppression(
+        self: &Arc<Self>,
+        account: &str,
+        item_state: Item,
+        job: &MediaJob,
+        auto_retries_suppressed: &mut bool,
+    ) -> Result<()> {
+        if item_state == Item::Accepted {
+            *auto_retries_suppressed = false;
+        } else if item_state == Item::Failed
+            && dropped_before_submission(job)
+            && self.child_run_auto_retries(account, &job.id).await? >= MAX_AUTO_RETRIES
+        {
+            *auto_retries_suppressed = true;
+        }
+        Ok(())
+    }
+
+    /// Re-read `child_id` before cancelling the batch so a direct child retry during the wait is
+    /// never overwritten with the stale pre-wait `failed` snapshot. Waits for a still-active child
+    /// while propagating `cancel`.
+    async fn live_child_for_cancel(
+        self: &Arc<Self>,
+        account: &str,
+        child_id: &str,
+        cancel: &AtomicBool,
+    ) -> Result<MediaJob> {
+        let (core, owned, id) = (self.clone(), account.to_owned(), child_id.to_owned());
+        let current = blocking(move || core.media_job(&owned, &id)).await?;
+        if matches!(
+            JobState::of(&current.state),
+            Some(JobState::Queued | JobState::Running)
+        ) {
+            self.wait_media_job_for(account, &current.id, cancel, Duration::ZERO)
+                .await
+        } else {
+            Ok(current)
+        }
+    }
+
     /// Automatically retry item `index` with exponential backoff while its child job failed before
     /// WeChat could accept the message. The next item waits meanwhile so a set keeps its order.
+    /// Once an item exhausts all automatic retries, `auto_retries_suppressed` is set so later
+    /// items skip automatic retries until an item succeeds again.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn resend_dropped_item(
         self: &Arc<Self>,
         account: &str,
@@ -170,13 +294,18 @@ impl Core {
         index: usize,
         mut job: MediaJob,
         cancel: &AtomicBool,
+        auto_retries_suppressed: &mut bool,
     ) -> Result<ResendOutcome> {
+        if *auto_retries_suppressed {
+            return Ok(ResendOutcome::Settled(job));
+        }
         loop {
             if !dropped_before_submission(&job) {
                 return Ok(ResendOutcome::Settled(job));
             }
             let used = self.child_run_auto_retries(account, &job.id).await?;
             let Some(&delay) = RESEND_BACKOFF.get(used as usize) else {
+                *auto_retries_suppressed = true;
                 return Ok(ResendOutcome::Settled(job));
             };
             match self
@@ -186,7 +315,8 @@ impl Core {
                 WaitOutcome::Ready => {}
                 WaitOutcome::Cancelled => {
                     cancel.store(true, Ordering::SeqCst);
-                    return Ok(ResendOutcome::Cancelled(job));
+                    let current = self.live_child_for_cancel(account, &job.id, cancel).await?;
+                    return Ok(ResendOutcome::Cancelled(current));
                 }
                 WaitOutcome::LogoutFenced => return Ok(ResendOutcome::LogoutFenced),
                 WaitOutcome::Suspended => {
@@ -196,7 +326,11 @@ impl Core {
                     {
                         SuspendAction::Paused => Ok(ResendOutcome::Paused),
                         SuspendAction::LogoutFenced => Ok(ResendOutcome::LogoutFenced),
-                        SuspendAction::Cancelled => Ok(ResendOutcome::Cancelled(job)),
+                        SuspendAction::Cancelled => {
+                            let current =
+                                self.live_child_for_cancel(account, &job.id, cancel).await?;
+                            Ok(ResendOutcome::Cancelled(current))
+                        }
                     };
                 }
                 WaitOutcome::Stopping => {
@@ -225,7 +359,8 @@ impl Core {
                 }
                 Err(error) if codes::MEDIA_CANCELLED.is(&error) => {
                     cancel.store(true, Ordering::SeqCst);
-                    return Ok(ResendOutcome::Cancelled(job));
+                    let current = self.live_child_for_cancel(account, &job.id, cancel).await?;
+                    return Ok(ResendOutcome::Cancelled(current));
                 }
                 Err(error) if codes::MEDIA_DISCONNECTED.is(&error) => {
                     return match self
@@ -234,7 +369,11 @@ impl Core {
                     {
                         SuspendAction::Paused => Ok(ResendOutcome::Paused),
                         SuspendAction::LogoutFenced => Ok(ResendOutcome::LogoutFenced),
-                        SuspendAction::Cancelled => Ok(ResendOutcome::Cancelled(job)),
+                        SuspendAction::Cancelled => {
+                            let current =
+                                self.live_child_for_cancel(account, &job.id, cancel).await?;
+                            Ok(ResendOutcome::Cancelled(current))
+                        }
                     };
                 }
                 Err(error) if codes::MEDIA_JOB_NOT_RETRYABLE.is(&error) => {
@@ -269,7 +408,11 @@ impl Core {
         }
     }
 
-    async fn child_run_auto_retries(self: &Arc<Self>, account: &str, job_id: &str) -> Result<u32> {
+    pub(super) async fn child_run_auto_retries(
+        self: &Arc<Self>,
+        account: &str,
+        job_id: &str,
+    ) -> Result<u32> {
         let (core, owned, id) = (self.clone(), account.to_owned(), job_id.to_owned());
         blocking(move || Ok(core.store.media_job(&owned, &id)?.run_automatic_retries())).await
     }

@@ -879,7 +879,7 @@ response MediaAsset.variant | string, required, values best|thumbnail|standard|o
 response MediaJob | object | A background media or sticker operation, with its progress and outcome.
 response MediaJob.accountId | string, required | ID of the account the job belongs to.
 response MediaJob.assetId | string, required, nullable | ID of the attachment being downloaded. Null for sends.
-response MediaJob.attempts | integer, required, min 0, format uint32 | How many times the job has been started. A failed job can be retried only while this is below 3.
+response MediaJob.attempts | integer, required, min 0, format uint32 | How many times the job has been started, not counting a batch's automatic retries. A failed job can be retried only while this is below 3.
 response MediaJob.cancelRequested | boolean, required | True when a cancel has been requested for the job.
 response MediaJob.completedBytes | integer, required, min 0, format uint64 | Bytes transferred so far.
 response MediaJob.createdAt | string, required | When the job was created, as an RFC 3339 time.

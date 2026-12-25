@@ -574,3 +574,215 @@ async fn logout_during_backoff_wait_fences_batch_including_last_item() {
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn direct_child_retry_then_batch_cancel_during_wait_keeps_live_child_state() {
+    // 1. Direct child retry settles as accepted before batch cancel: item 0 must stay accepted
+    // (never reported as failed/retryable), and a later batch retry sends only items 1 and 2.
+    let (_dir, core, cdn, _) = connected(None, png(2));
+    let mut clock = core.media_projection_hooks.batch_resend.install_clock();
+    cdn.unreachable.store(1, Ordering::SeqCst);
+    let items = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
+    let job = core
+        .send_media_batch("one", "direct-retry-then-cancel", batch(items, true))
+        .await
+        .unwrap();
+
+    assert_eq!(clock.next_wait().await, Duration::from_secs(2));
+    let item0_id = child(&core, &job.id, 0).id;
+    core.retry_media_job("one", &item0_id).unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        core.media_projection_hooks.wait_workers_idle(&item0_id),
+    )
+    .await
+    .expect("direct child retry did not finish");
+    assert_eq!(core.media_job("one", &item0_id).unwrap().state, "accepted");
+
+    core.cancel_media_job("one", &job.id).unwrap();
+    clock.advance(WAIT_STEP);
+    wait_batch_idle(&core, &job.id).await;
+
+    let cancelled = core.media_job("one", &job.id).unwrap();
+    assert_eq!(cancelled.state, "cancelled");
+    assert!(cancelled.retryable);
+    use MediaBatchItemState::{Accepted, Cancelled, NeedsReview};
+    let outcome = result(&cancelled);
+    assert_eq!(
+        outcome.items.iter().map(|i| i.state).collect::<Vec<_>>(),
+        vec![Accepted, Cancelled, Cancelled]
+    );
+    assert!(!outcome.items[0].retryable);
+    assert!(outcome.items[0].server_message_id.is_some());
+    assert_eq!(cdn.sent.lock().unwrap().len(), 1);
+
+    // Retrying the cancelled batch sends only items 1 and 2; item 0 is never sent twice.
+    core.retry_media_job("one", &job.id).unwrap();
+    wait_batch_idle(&core, &job.id).await;
+    let done = core.media_job("one", &job.id).unwrap();
+    assert_eq!(done.state, "accepted");
+    assert_eq!(cdn.sent.lock().unwrap().len(), 3);
+    assert!(same_set_groups(&cdn, 3));
+
+    // 2. Direct child retry is still running (in upload) when batch cancel arrives: batch waits
+    // for the active child to settle instead of overwriting it with the stale failed snapshot.
+    let (_dir, core, cdn, starts) = connected(Some(Hold::Upload), png(2));
+    let mut clock = core.media_projection_hooks.batch_resend.install_clock();
+    cdn.unreachable.store(1, Ordering::SeqCst);
+    let items = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
+    let job = core
+        .send_media_batch("one", "direct-running-then-cancel", batch(items, true))
+        .await
+        .unwrap();
+
+    assert_eq!(clock.next_wait().await, Duration::from_secs(2));
+    let item0_id = child(&core, &job.id, 0).id;
+    core.retry_media_job("one", &item0_id).unwrap();
+    assert_eq!(
+        starts.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Hold::Upload
+    );
+    assert_eq!(core.media_job("one", &item0_id).unwrap().state, "running");
+
+    core.cancel_media_job("one", &job.id).unwrap();
+    clock.advance(WAIT_STEP);
+    cdn.release();
+    wait_batch_idle(&core, &job.id).await;
+
+    let done = core.media_job("one", &job.id).unwrap();
+    assert_eq!(done.state, "needs_review");
+    let outcome = result(&done);
+    assert_eq!(
+        outcome.items.iter().map(|i| i.state).collect::<Vec<_>>(),
+        vec![NeedsReview, Cancelled, Cancelled]
+    );
+    assert!(!outcome.items[0].retryable);
+    assert!(outcome.items[1].retryable && outcome.items[2].retryable);
+    assert!(done.retryable);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn outage_skips_auto_retries_for_later_items_until_an_item_succeeds() {
+    let (_dir, core, cdn, starts) = connected(Some(Hold::Upload), png(2));
+    let mut clock = core.media_projection_hooks.batch_resend.install_clock();
+    // Item 0 uses 3 failing attempts (initial + 2 auto-retries); item 1 fails its 1st attempt
+    // and gets 0 auto-retries; item 2 reaches Upload and succeeds, re-enabling auto-retries.
+    cdn.unreachable.store(4, Ordering::SeqCst);
+    let items = (0..5).map(|n| image(&core, &format!("{n}.png"))).collect();
+    let job = core
+        .send_media_batch("one", "outage-circuit-breaker", batch(items, true))
+        .await
+        .unwrap();
+
+    assert_eq!(clock.next_wait().await, Duration::from_secs(2));
+    clock.advance(Duration::from_secs(2));
+    assert_eq!(clock.next_wait().await, Duration::from_secs(8));
+    clock.advance(Duration::from_secs(8));
+
+    // Item 1 skipped auto-retries and item 2 is now uploading; inject one drop for item 3.
+    assert_eq!(
+        starts.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Hold::Upload
+    );
+    assert_eq!(clock.try_next_wait(), None);
+    cdn.unreachable.store(1, Ordering::SeqCst);
+    cdn.release();
+
+    // After item 2 succeeds, item 3 gets automatic retries again.
+    assert_eq!(clock.next_wait().await, Duration::from_secs(2));
+    clock.advance(Duration::from_secs(2));
+    wait_batch_idle(&core, &job.id).await;
+
+    let done = core.media_job("one", &job.id).unwrap();
+    assert_eq!(done.state, "partial");
+    use MediaBatchItemState::{Accepted, Failed};
+    let states: Vec<_> = result(&done).items.iter().map(|i| i.state).collect();
+    assert_eq!(states, vec![Failed, Failed, Accepted, Accepted, Accepted]);
+    assert_eq!(
+        (0..5)
+            .map(|i| {
+                let row = child(&core, &job.id, i);
+                (row.attempts, row.automatic_retries())
+            })
+            .collect::<Vec<_>>(),
+        vec![(1, 2), (1, 0), (1, 0), (1, 1), (1, 0)]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn outage_suppression_survives_pause_and_resume_and_resets_on_manual_retry() {
+    let (_dir, core, cdn, starts) = connected(Some(Hold::Readback), png(2));
+    let mut clock = core.media_projection_hooks.batch_resend.install_clock();
+    // Item 0 fails 3 route lookups (exhausting auto-retries); item 1 reaches readback, where we
+    // trigger a disconnect and a readback drop so item 1 fails without auto-retries and item 2
+    // pauses the batch while suppression is persisted.
+    cdn.unreachable.store(3, Ordering::SeqCst);
+    cdn.failing_downloads.store(1, Ordering::SeqCst);
+    let items = (0..4).map(|n| image(&core, &format!("{n}.png"))).collect();
+    let job = core
+        .send_media_batch("one", "outage-pause-resume", batch(items, true))
+        .await
+        .unwrap();
+
+    assert_eq!(clock.next_wait().await, Duration::from_secs(2));
+    clock.advance(Duration::from_secs(2));
+    assert_eq!(clock.next_wait().await, Duration::from_secs(8));
+    clock.advance(Duration::from_secs(8));
+
+    assert_eq!(
+        starts.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Hold::Readback
+    );
+    core.disconnect("one").unwrap();
+    cdn.unreachable.store(10, Ordering::SeqCst);
+    cdn.release();
+    wait_batch_idle(&core, &job.id).await;
+
+    let paused = core.media_job("one", &job.id).unwrap();
+    assert_eq!(paused.state, "queued");
+    use MediaBatchItemState::{Failed, Pending};
+    assert_eq!(
+        result(&paused)
+            .items
+            .iter()
+            .map(|i| i.state)
+            .collect::<Vec<_>>(),
+        vec![Failed, Failed, Pending, Pending]
+    );
+    assert_eq!(clock.try_next_wait(), None);
+
+    // Resuming while the outage continues must keep automatic retries suppressed for items 2 and 3.
+    core.store
+        .put_runtime("one", "desired", b"connected")
+        .unwrap();
+    assert_eq!(core.resume_media_jobs().unwrap(), 1);
+    wait_batch_idle(&core, &job.id).await;
+
+    let failed = core.media_job("one", &job.id).unwrap();
+    assert_eq!(failed.state, "failed");
+    assert!(failed.retryable);
+    assert_eq!(clock.try_next_wait(), None);
+    assert_eq!(
+        (0..4)
+            .map(|i| {
+                let row = child(&core, &job.id, i);
+                (row.attempts, row.automatic_retries())
+            })
+            .collect::<Vec<_>>(),
+        vec![(1, 2), (1, 0), (1, 0), (1, 0)]
+    );
+
+    // A manual batch retry clears suppression so item 0 gets automatic retries again.
+    cdn.unreachable.store(1, Ordering::SeqCst);
+    cdn.failing_downloads.store(0, Ordering::SeqCst);
+    core.retry_media_job("one", &job.id).unwrap();
+    assert_eq!(clock.next_wait().await, Duration::from_secs(2));
+    clock.advance(Duration::from_secs(2));
+    wait_batch_idle(&core, &job.id).await;
+
+    let done = core.media_job("one", &job.id).unwrap();
+    assert_eq!(done.state, "accepted");
+    assert_eq!(child(&core, &job.id, 0).attempts, 2);
+    assert_eq!(child(&core, &job.id, 0).automatic_retries(), 3);
+    assert_eq!(cdn.sent.lock().unwrap().len(), 4);
+}

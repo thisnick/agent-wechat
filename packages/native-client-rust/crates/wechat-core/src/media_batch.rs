@@ -185,6 +185,7 @@ fn record_progress(
     row: &mut MediaJobRecord,
     plan: &BatchPlan,
     result: &mut MediaBatchResult,
+    auto_retries_suppressed: bool,
 ) -> Result<()> {
     result.message_ids = result
         .items
@@ -200,6 +201,7 @@ fn record_progress(
         .sum();
     row.data["completedBytes"] = done.into();
     row.data["result"] = serde_json::to_value(&*result)?;
+    resend::set_batch_auto_retries_suppressed(&mut row.data, auto_retries_suppressed);
     Ok(())
 }
 
@@ -427,6 +429,7 @@ impl Core {
         ensure!(again, codes::MEDIA_JOB_NOT_RETRYABLE);
         let mut data = row.data.clone();
         data["result"] = serde_json::to_value(&result)?;
+        resend::set_batch_auto_retries_suppressed(&mut data, false);
         let row =
             self.store
                 .requeue_media_batch(account, id, &data, plan.logout_epoch.as_deref())?;
@@ -441,7 +444,7 @@ impl Core {
             return Ok(());
         }
         let (core, owned, job) = (self.clone(), account.to_owned(), id.to_owned());
-        let Some((plan, mut result)) = blocking(move || {
+        let Some((plan, mut result, mut auto_retries_suppressed)) = blocking(move || {
             if !core.store.claim_media_job(&owned, &job)? {
                 return Ok(None);
             }
@@ -452,7 +455,8 @@ impl Core {
                 &row.payload,
             )?)?;
             let result: MediaBatchResult = serde_json::from_value(row.data["result"].clone())?;
-            Ok(Some((plan, result)))
+            let suppressed = resend::batch_auto_retries_suppressed(&row.data);
+            Ok(Some((plan, result, suppressed)))
         })
         .await?
         else {
@@ -466,7 +470,14 @@ impl Core {
             cancel.clone(),
         ));
         let sent = self
-            .send_batch_items(account, id, &plan, &mut result, &cancel)
+            .send_batch_items(
+                account,
+                id,
+                &plan,
+                &mut result,
+                &cancel,
+                &mut auto_retries_suppressed,
+            )
             .await;
         watcher.abort();
         let BatchRun::Finished {
@@ -487,6 +498,7 @@ impl Core {
                 &mut result,
                 logout_fenced,
                 cancelled_during_wait,
+                auto_retries_suppressed,
             )
         })
         .await
@@ -501,6 +513,7 @@ impl Core {
         plan: &Arc<BatchPlan>,
         result: &mut MediaBatchResult,
         cancel: &AtomicBool,
+        auto_retries_suppressed: &mut bool,
     ) -> Result<BatchRun> {
         let mut cancelled_during_wait = false;
         for index in 0..result.items.len() {
@@ -545,15 +558,17 @@ impl Core {
                 return Ok(BatchRun::Paused);
             }
             let item_state = result.items[index].state;
+            let suppressed = *auto_retries_suppressed;
             let (core, owned, job, batch) = (
                 self.clone(),
                 account.to_owned(),
                 id.to_owned(),
                 plan.clone(),
             );
-            let started =
-                blocking(move || core.start_batch_item(&owned, &job, &batch, index, item_state))
-                    .await;
+            let started = blocking(move || {
+                core.start_batch_item(&owned, &job, &batch, index, item_state, suppressed)
+            })
+            .await;
             let job = match started {
                 Ok(job) => {
                     #[cfg(test)]
@@ -562,38 +577,46 @@ impl Core {
                     job
                 }
                 Err(error) => {
-                    if self.is_batch_logout_fenced(account, plan).await? {
-                        return self
-                            .finish_logout_fenced_items(
-                                account,
-                                id,
-                                index,
-                                result,
-                                cancelled_during_wait,
-                            )
-                            .await;
+                    match self
+                        .handle_start_batch_item_error(
+                            account,
+                            id,
+                            plan,
+                            index,
+                            result,
+                            cancel,
+                            &mut cancelled_during_wait,
+                            *auto_retries_suppressed,
+                            error,
+                        )
+                        .await?
+                    {
+                        resend::StartItemErrorAction::Continue => continue,
+                        resend::StartItemErrorAction::Paused => return Ok(BatchRun::Paused),
+                        resend::StartItemErrorAction::LogoutFenced => {
+                            return self
+                                .finish_logout_fenced_items(
+                                    account,
+                                    id,
+                                    index,
+                                    result,
+                                    cancelled_during_wait,
+                                )
+                                .await;
+                        }
                     }
-                    if codes::MEDIA_CANCELLED.is_in(&error) {
-                        cancel.store(true, Ordering::SeqCst);
-                        cancelled_during_wait = true;
-                        self.apply_existing_or_cancelled_item(account, id, index, result)
-                            .await?;
-                        self.save_batch_progress(account, id, plan, result).await?;
-                        continue;
-                    }
-                    let item = &mut result.items[index];
-                    item.state = Item::Failed;
-                    item.reason = Some(classify_error(&error));
-                    // Only a full queue or a stopped worker can pass on a later try; the item's
-                    // upload, request or own job is otherwise refused for good.
-                    item.retryable = codes::MEDIA_QUEUE_FULL.is_in(&error)
-                        || codes::MEDIA_WORKER_STOPPED.is_in(&error);
-                    self.save_batch_progress(account, id, plan, result).await?;
-                    continue;
                 }
             };
             apply_item_job(&mut result.items[index], &job);
-            self.save_batch_progress(account, id, plan, result).await?;
+            self.note_settled_item_for_suppression(
+                account,
+                result.items[index].state,
+                &job,
+                auto_retries_suppressed,
+            )
+            .await?;
+            self.save_batch_progress(account, id, plan, result, *auto_retries_suppressed)
+                .await?;
             if result.items[index].state != Item::Sending {
                 continue;
             }
@@ -603,7 +626,15 @@ impl Core {
                 .wait_media_job_for(account, &job.id, cancel, Duration::ZERO)
                 .await?;
             let done = match self
-                .resend_dropped_item(account, id, plan, index, done, cancel)
+                .resend_dropped_item(
+                    account,
+                    id,
+                    plan,
+                    index,
+                    done,
+                    cancel,
+                    auto_retries_suppressed,
+                )
                 .await?
             {
                 resend::ResendOutcome::Settled(done) => done,
@@ -623,7 +654,11 @@ impl Core {
                 // The daemon is stopping; the item's job resumes on its own.
                 return Ok(BatchRun::Paused);
             }
-            self.save_batch_progress(account, id, plan, result).await?;
+            if result.items[index].state == Item::Accepted {
+                *auto_retries_suppressed = false;
+            }
+            self.save_batch_progress(account, id, plan, result, *auto_retries_suppressed)
+                .await?;
         }
         let logout_fenced = self.is_batch_logout_fenced(account, plan).await?;
         Ok(BatchRun::Finished {
@@ -742,6 +777,7 @@ impl Core {
         plan: &BatchPlan,
         index: usize,
         item_state: Item,
+        auto_retries_suppressed: bool,
     ) -> Result<MediaJob> {
         ensure!(
             !self.batch_fenced_by_logout(account, plan)?,
@@ -761,7 +797,10 @@ impl Core {
                 .map(|group| group.with_media_expire_at(expires));
             return self.send_media_in_group(account, &key, request, group, quote);
         };
-        if item_state == Item::Sending && resend::can_resume_auto_retry(&row) {
+        if item_state == Item::Sending
+            && !auto_retries_suppressed
+            && resend::can_resume_auto_retry(&row)
+        {
             match self.store.requeue_batch_item_auto_retry(
                 account,
                 id,
@@ -798,6 +837,7 @@ impl Core {
         id: &str,
         plan: &Arc<BatchPlan>,
         result: &MediaBatchResult,
+        auto_retries_suppressed: bool,
     ) -> Result<()> {
         let (core, owned, job, batch) = (
             self.clone(),
@@ -808,7 +848,7 @@ impl Core {
         let mut result = result.clone();
         blocking(move || {
             let mut row = core.store.media_job(&owned, &job)?;
-            record_progress(&mut row, &batch, &mut result)?;
+            record_progress(&mut row, &batch, &mut result, auto_retries_suppressed)?;
             core.store.save_media_job(&owned, &row)?;
             Ok(())
         })
@@ -816,6 +856,7 @@ impl Core {
     }
 
     /// Record how the batch ended.
+    #[allow(clippy::too_many_arguments)]
     fn finish_media_batch(
         &self,
         account: &str,
@@ -824,6 +865,7 @@ impl Core {
         result: &mut MediaBatchResult,
         logout_fenced: bool,
         cancelled_during_wait: bool,
+        auto_retries_suppressed: bool,
     ) -> Result<()> {
         let mut row = self.store.media_job(account, id)?;
         let logout_fenced = logout_fenced || self.batch_fenced_by_logout(account, plan)?;
@@ -846,7 +888,7 @@ impl Core {
             state.reason(&result.items)
         };
         row.retryable = !logout_fenced && result.items.iter().any(|item| item.retryable);
-        record_progress(&mut row, plan, result)?;
+        record_progress(&mut row, plan, result, auto_retries_suppressed)?;
         self.store.save_media_job(account, &row)?;
         Ok(())
     }

@@ -5335,8 +5335,8 @@ state: string,
  */
 phase: string,
 /**
- * How many times the job has been started. A failed job can be retried only while this is
- * below 3.
+ * How many times the job has been started, not counting a batch's automatic retries. A failed
+ * job can be retried only while this is below 3.
  */
 attempts: number,
 /**
@@ -6969,7 +6969,7 @@ accountId: string,
  */
 assetId: string | null,
 /**
- * How many times the job has been started.
+ * How many times the job has been started, not counting a batch's automatic retries.
  */
 attempts: number,
 /**
