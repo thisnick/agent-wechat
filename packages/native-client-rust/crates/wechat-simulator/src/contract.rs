@@ -231,6 +231,18 @@ pub enum Request {
         receiver: String,
         status: wechat_protocol::typing::TypingStatus,
     },
+    /// Refresh an Official Account's public attributes (`bizattrsync`, CGI 1075).
+    SyncOfficialAccountAttributes {
+        session: Session,
+        username: String,
+        last_attr_version: Vec<u8>,
+    },
+    /// Query read-only subscribe-message settings for an Official Account (`subscribemsg`, CGI 2920).
+    OfficialAccountNotices {
+        session: Session,
+        username: String,
+        action: wechat_protocol::official_accounts::SubscribeMsgReadAction,
+    },
 }
 impl Request {
     /// The request's `op` tag, for counting what the hub asked for.
@@ -280,6 +292,8 @@ impl Request {
             Self::Favorites { request, .. } => request.op(),
             Self::SyncTypingTickets { .. } => "sync_typing_tickets",
             Self::SendTyping { .. } => "send_typing",
+            Self::SyncOfficialAccountAttributes { .. } => "sync_official_account_attributes",
+            Self::OfficialAccountNotices { .. } => "official_account_notices",
         }
     }
 }
@@ -622,6 +636,11 @@ pub enum Control {
     /// Seed a synthetic WeCom (`@openim`) friend (`sim_wecom@openim`) with
     /// company wording and custom profile fields via OpenIM sync (CGI 810).
     SeedWecom {
+        account: String,
+    },
+    /// Seed two synthetic followed Official Accounts (`gh_sim_harbour` and
+    /// `gh_sim_transit`) along with a multi-article push and a template card.
+    SeedOfficialAccounts {
         account: String,
     },
     /// The account's next `count` valid lookups of one metadata kind, for any

@@ -294,6 +294,66 @@ pub(super) async fn record_last_used_if_due(app: &App, grant: &AccessToken) {
     }
 }
 
+pub fn read_token(path: &std::path::Path) -> Result<String> {
+    use std::io::Read;
+    let file = wechat_platform::OpenOptions::new()
+        .read(true)
+        .custom_flags(wechat_platform::NOFOLLOW)
+        .open(path)
+        .context("cannot open API token file")?;
+    let meta = file.metadata().context("cannot read API token metadata")?;
+    if !meta.is_file() || !wechat_platform::private_file(&file)? || meta.len() > 1024 {
+        bail!("API token must be an owner-only regular file of at most 1024 bytes");
+    }
+    let mut token = String::new();
+    file.take(1025)
+        .read_to_string(&mut token)
+        .context("cannot read API token file")?;
+    if token.len() > 1024 {
+        bail!("API token file is too large");
+    }
+    let token = token.trim();
+    if token.len() < 32 || !token.bytes().all(|b| b.is_ascii_graphic()) {
+        bail!("invalid API token file");
+    }
+    Ok(token.into())
+}
+
+/// A new random owner token: 32 bytes from the OS, as 64 hex characters.
+pub fn generate_token() -> String {
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn provision_token(path: &std::path::Path, allow_create: bool) -> Result<String> {
+    use std::io::Write;
+    if std::fs::symlink_metadata(path).is_ok() {
+        return read_token(path);
+    }
+    if !allow_create {
+        bail!("explicit API token file is missing");
+    }
+    let parent = path.parent().context("token file needs a parent")?;
+    wechat_store::private_dir(parent)?;
+    let token = generate_token();
+    match wechat_platform::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+    {
+        Ok(mut file) => {
+            writeln!(file, "{token}")?;
+            file.sync_all()?;
+            wechat_platform::sync_dir(parent)?;
+            Ok(token)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => read_token(path),
+        Err(e) => Err(e).context("cannot provision API token"),
+    }
+}
+
 #[cfg(test)]
 #[path = "tokens_tests.rs"]
 mod tests;

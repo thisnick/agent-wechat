@@ -27,8 +27,10 @@ import {
   formatTimeInputValue,
   isUncertainReminderError,
   parseLocalDateTime,
+  ReminderJumpController,
   toRfc3339Utc,
   validateReminderTime,
+  type ReminderJumpRoute,
   type ReminderPresetId,
 } from "./message-reminders-helpers.ts";
 import { router } from "./router.ts";
@@ -62,6 +64,7 @@ export function useReminderWorkflow({
   session,
   accountId,
   connected = true,
+  route,
   here,
   select,
   onMessageNotFound,
@@ -70,13 +73,17 @@ export function useReminderWorkflow({
   session: HubSession;
   accountId: string | null;
   connected?: boolean;
+  route: ReminderJumpRoute;
   here: { server: string; account: string };
   select: (id: string) => void;
   onMessageNotFound?: (threadId: string) => void;
 }) {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [dialogMessage, setDialogMessage] = useState<NativeMessage | null>(null);
-  const jumpAbortRef = useRef<AbortController | null>(null);
+  const jumpRef = useRef<ReminderJumpController | null>(null);
+  if (!jumpRef.current) jumpRef.current = new ReminderJumpController();
+  const routeRef = useRef(route);
+  routeRef.current = route;
   const scopeRef = useRef({ accountId, connection });
 
   useEffect(() => {
@@ -84,8 +91,14 @@ export function useReminderWorkflow({
     scopeRef.current = { accountId, connection };
     setPopoverOpen(false);
     setDialogMessage(null);
-    jumpAbortRef.current?.abort();
+    jumpRef.current?.cancel();
   }, [accountId, connection]);
+
+  const routeAccount = "account" in route ? route.account : undefined;
+  const routeThread = "thread" in route ? route.thread : undefined;
+  useEffect(() => {
+    jumpRef.current?.syncContext(accountId, { name: route.name, account: routeAccount, thread: routeThread });
+  }, [accountId, route.name, routeAccount, routeThread]);
 
   // Load reminders once at app start, account switch, and reconnect (never polling).
   useEffect(() => {
@@ -95,30 +108,24 @@ export function useReminderWorkflow({
 
   useEffect(() => {
     return () => {
-      jumpAbortRef.current?.abort();
+      jumpRef.current?.cancel();
     };
   }, []);
 
   const jumpToReminder = useCallback(
     (reminder: MessageReminder) => {
-      if (!accountId) return;
-      jumpAbortRef.current?.abort();
-      const controller = new AbortController();
-      jumpAbortRef.current = controller;
-      select(reminder.threadId);
-      void session
-        .revealMessageByServerId(reminder.serverId, controller.signal)
-        .then((found) => {
-          if (controller.signal.aborted) return;
-          const snap = session.snapshot();
-          if (snap.account !== accountId || snap.selected !== reminder.threadId) return;
-          if (found) {
-            router.replace({ name: "message", ...here, thread: reminder.threadId, message: found.id });
-          } else if (!snap.error) {
-            onMessageNotFound?.(reminder.threadId);
-          }
-        })
-        .catch(() => {});
+      if (!accountId || !jumpRef.current) return;
+      void jumpRef.current.start({
+        accountId,
+        reminder,
+        select,
+        reveal: (serverId, signal, maxPages) => session.revealMessageByServerId(serverId, signal, maxPages),
+        getRoute: () => routeRef.current,
+        onFound: (threadId, messageId) => {
+          router.replace({ name: "message", ...here, thread: threadId, message: messageId });
+        },
+        onNotFound: onMessageNotFound,
+      });
     },
     [accountId, here, onMessageNotFound, select, session],
   );

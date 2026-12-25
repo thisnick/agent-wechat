@@ -41,10 +41,11 @@ const {
   MessageRemindersStore,
   nextReminderDueDelayMs,
   parseLocalDateTime,
+  ReminderJumpController,
   toRfc3339Utc,
   validateReminderTime,
 } = await import("../src/message-reminders-helpers.ts");
-const { RemindersHeaderButton, SetReminderDialog } = await import("../src/message-reminders.tsx");
+const { RemindersHeaderButton, SetReminderDialog, useReminderWorkflow } = await import("../src/message-reminders.tsx");
 const { HubSession } = await import("../src/session.ts");
 const { readableError } = await import("../src/readable-error.ts");
 
@@ -213,11 +214,25 @@ test("HubSession.revealMessageByServerId waits for slow history loads, pages old
   let resolveSlowLoad;
   let slowMode = false;
   let failLoad = false;
+  let failOlderOnce = false;
+  let expireCursorOnce = false;
+  let markReadFails = false;
+  let infinitePageCalls = 0;
   const hub = new HubSession({
     threads: async () =>
       page([
         { id: "other", accountId: "alex", peerId: "other", kind: "direct", displayName: "Other", unreadCount: 0, readStateVersion: "1", history: {} },
         { id: "mei", accountId: "alex", peerId: "mei", kind: "direct", displayName: "Mei", unreadCount: 0, readStateVersion: "1", history: {} },
+        {
+          id: "unread-err",
+          accountId: "alex",
+          peerId: "unread-err",
+          kind: "direct",
+          displayName: "Unread",
+          unreadCount: 2,
+          readStateVersion: "1",
+          history: {},
+        },
       ]),
     thread: async (_account, id) => ({
       id,
@@ -225,25 +240,48 @@ test("HubSession.revealMessageByServerId waits for slow history loads, pages old
       peerId: id,
       kind: "direct",
       displayName: id,
-      unreadCount: 0,
+      unreadCount: id === "unread-err" ? 2 : 0,
       readStateVersion: "1",
       history: {},
     }),
+    markRead: async () => {
+      if (markReadFails) throw new Error("mark read failed");
+      return {};
+    },
     contacts: async () => page([]),
     capabilities: async () => ({ mediaKinds: [] }),
     accounts: async () => ({ items: [{ id: "alex", authenticated: true }] }),
     messages: async (_account, thread, query = {}, signal) => {
       if (failLoad) throw new Error("Hub offline");
       if (thread === "other") return page([makeMsg({ id: "m-other", threadId: "other", serverId: "500" })]);
+      if (thread === "infinite") {
+        if (!query.cursor) return page([makeMsg({ id: "m-inf-0", threadId: "infinite", serverId: "1" })], "inf-1");
+        infinitePageCalls += 1;
+        return page(
+          [makeMsg({ id: `m-inf-${infinitePageCalls}`, threadId: "infinite", serverId: String(infinitePageCalls + 1) })],
+          `inf-${infinitePageCalls + 1}`,
+        );
+      }
+      if (thread === "expire-chat") {
+        if (query.cursor === "exp-1" && expireCursorOnce) {
+          expireCursorOnce = false;
+          throw new NativeApiError(410, "pagination_cursor_expired", false);
+        }
+        return page([makeMsg({ id: "m-exp-0", threadId: "expire-chat", serverId: "20" })], "exp-1");
+      }
       if (query.cursor === "older-1") {
-        return page([makeMsg({ id: "m-old", serverId: "100", createdAt: "2026-12-25T09:00:00Z" })], null);
+        if (failOlderOnce) {
+          failOlderOnce = false;
+          throw new Error("Transient older page failure");
+        }
+        return page([makeMsg({ id: "m-old", threadId: thread, serverId: "100", createdAt: "2026-12-25T09:00:00Z" })], null);
       }
       if (!slowMode) {
-        return page([makeMsg({ id: "m-new", serverId: "200", createdAt: "2026-12-25T10:00:00Z" })], "older-1");
+        return page([makeMsg({ id: "m-new", threadId: thread, serverId: "200", createdAt: "2026-12-25T10:00:00Z" })], "older-1");
       }
       return new Promise((resolve, reject) => {
         signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
-        resolveSlowLoad = () => resolve(page([makeMsg({ id: "m-new", serverId: "200", createdAt: "2026-12-25T10:00:00Z" })], "older-1"));
+        resolveSlowLoad = () => resolve(page([makeMsg({ id: "m-new", threadId: thread, serverId: "200", createdAt: "2026-12-25T10:00:00Z" })], "older-1"));
       });
     },
     async *watch(_account, _after, signal) {
@@ -265,24 +303,204 @@ test("HubSession.revealMessageByServerId waits for slow history loads, pages old
   resolveSlowLoad();
   await selectPromise;
   const found = await revealPromise;
-  assert.equal(found?.id, "m-old");
+  assert.equal(found.status, "found");
+  assert.equal(found.message.id, "m-old");
 
-  // Missing serverId returns undefined once history is exhausted.
-  assert.equal(await hub.revealMessageByServerId("999", controller.signal), undefined);
+  // Missing serverId returns not_found once history is exhausted.
+  assert.deepEqual(await hub.revealMessageByServerId("999", controller.signal), { status: "not_found" });
+
+  // Unrelated session error (failed markRead) must NOT stop paging or suppress not_found.
+  slowMode = false;
+  markReadFails = true;
+  await hub.select("unread-err");
+  assert.ok(hub.snapshot().error, "expected unrelated markRead error banner");
+  const foundDespiteError = await hub.revealMessageByServerId("100", new AbortController().signal);
+  assert.equal(foundDespiteError.status, "found");
+  assert.equal(foundDespiteError.message.id, "m-old");
+  assert.deepEqual(await hub.revealMessageByServerId("999", new AbortController().signal), { status: "not_found" });
+  markReadFails = false;
+
+  // Transient older-page failure returns failed, and retrying succeeds even while the error banner remains set.
+  failOlderOnce = true;
+  await hub.select("retry-older");
+  assert.deepEqual(await hub.revealMessageByServerId("100", new AbortController().signal), { status: "failed" });
+  assert.ok(hub.snapshot().error);
+  const retried = await hub.revealMessageByServerId("100", new AbortController().signal);
+  assert.equal(retried.status, "found");
+  assert.equal(retried.message.id, "m-old");
+
+  // Bounded paging stops cleanly after maxPages and reports not_found.
+  await hub.select("infinite");
+  assert.deepEqual(await hub.revealMessageByServerId("999", new AbortController().signal, 3), { status: "not_found" });
+  assert.equal(infinitePageCalls, 3);
+
+  // Same-chat reload from pagination_cursor_expired returns cancelled (not not_found).
+  expireCursorOnce = true;
+  await hub.select("expire-chat");
+  assert.deepEqual(await hub.revealMessageByServerId("999", new AbortController().signal), { status: "cancelled" });
 
   // Switching to another chat cancels a pending cold reveal immediately.
+  slowMode = true;
   const selectSlowAgain = hub.select("slow-thread");
   const cancelledReveal = hub.revealMessageByServerId("100", new AbortController().signal);
   await hub.select("other");
-  assert.equal(await cancelledReveal, undefined);
+  assert.deepEqual(await cancelledReveal, { status: "cancelled" });
   await selectSlowAgain;
 
-  // Loading failure stops a cold reveal instead of hanging.
+  // Initial load failure stops a cold reveal with status: failed (not not_found).
   failLoad = true;
   const selectFail = hub.select("fail-thread");
   const failedReveal = hub.revealMessageByServerId("100", new AbortController().signal);
   await selectFail;
-  assert.equal(await failedReveal, undefined);
+  assert.deepEqual(await failedReveal, { status: "failed" });
+});
+
+function ReminderWorkflowHarness({ connection, session, route, accountId, onNotFound, onReady }) {
+  onReady(
+    useReminderWorkflow({
+      connection,
+      session,
+      accountId,
+      connected: false,
+      route,
+      here: { server: "srv", account: accountId },
+      select: () => {},
+      onMessageNotFound: onNotFound,
+    }),
+  );
+  return null;
+}
+
+test("useReminderWorkflow and ReminderJumpController cancel slow jumps on leaving for Moments/Settings, chat/account switch, or new jump", async () => {
+  const doc = ensureFakeDom();
+  if (!doc.createElementNS) doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container);
+
+  const { router } = await import("../src/router.ts");
+  const origReplace = router.replace.bind(router);
+  const replaced = [];
+  router.replace = (next) => {
+    replaced.push(next);
+  };
+
+  let workflow = null;
+  const notFoundThreads = [];
+  const activeSignals = [];
+  let resolveReveal = null;
+
+  const fakeSession = {
+    revealMessageByServerId(_serverId, signal, maxPages) {
+      activeSignals.push({ signal, maxPages });
+      return new Promise((resolve) => {
+        signal.addEventListener("abort", () => resolve({ status: "cancelled" }), { once: true });
+        resolveReveal = resolve;
+      });
+    },
+  };
+  const fakeConnection = {};
+  const renderHarness = (route, accountId = "alex") =>
+    createElement(ReminderWorkflowHarness, {
+      connection: fakeConnection,
+      session: fakeSession,
+      route,
+      accountId,
+      onNotFound: (threadId) => notFoundThreads.push(threadId),
+      onReady: (value) => {
+        workflow = value;
+      },
+    });
+
+  const reminderA = { id: "r1", threadId: "mei", threadName: "Mei", serverId: "100", text: "Hello", remindAt: "2026-12-26T00:00:00Z", createdAt: null };
+  const reminderB = { id: "r2", threadId: "bob", threadName: "Bob", serverId: "200", text: "Other", remindAt: "2026-12-26T01:00:00Z", createdAt: null };
+
+  try {
+    // 1) Leaving the chat view for Moments during a slow jump aborts the jump and never hijacks navigation.
+    await act(async () => {
+      root.render(renderHarness({ name: "chat", server: "srv", account: "alex", thread: "mei" }));
+    });
+    await act(async () => {
+      workflow.jumpToReminder(reminderA);
+    });
+    assert.equal(activeSignals.length, 1);
+    assert.equal(activeSignals[0].signal.aborted, false);
+    assert.equal(activeSignals[0].maxPages, 20);
+
+    await act(async () => {
+      root.render(renderHarness({ name: "moments", server: "srv", account: "alex" }));
+    });
+    assert.equal(activeSignals[0].signal.aborted, true);
+    await act(async () => {
+      resolveReveal({ status: "found", message: makeMsg({ id: "m-late" }) });
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.equal(replaced.length, 0);
+    assert.equal(notFoundThreads.length, 0);
+
+    // 2) Opening Settings during a slow jump also aborts the jump and never navigates back to chat.
+    await act(async () => {
+      root.render(renderHarness({ name: "chat", server: "srv", account: "alex", thread: "mei" }));
+    });
+    await act(async () => {
+      workflow.jumpToReminder(reminderA);
+    });
+    assert.equal(activeSignals[1].signal.aborted, false);
+    await act(async () => {
+      root.render(renderHarness({ name: "settings", server: "srv", account: "alex" }));
+    });
+    assert.equal(activeSignals[1].signal.aborted, true);
+    await act(async () => {
+      resolveReveal({ status: "found", message: makeMsg({ id: "m-late-2" }) });
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.equal(replaced.length, 0);
+
+    // 3) Starting a second jump cancels the first; cancelled/failed outcomes suppress not-found, while not_found surfaces it.
+    await act(async () => {
+      root.render(renderHarness({ name: "chat", server: "srv", account: "alex", thread: "bob" }));
+    });
+    await act(async () => {
+      workflow.jumpToReminder(reminderA);
+      workflow.jumpToReminder(reminderB);
+    });
+    assert.equal(activeSignals[2].signal.aborted, true);
+    assert.equal(activeSignals[3].signal.aborted, false);
+    await act(async () => {
+      resolveReveal({ status: "not_found" });
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.deepEqual(notFoundThreads, ["bob"]);
+
+    // 4) Direct ReminderJumpController check: failed and cancelled outcomes never trigger onNotFound.
+    const jump = new ReminderJumpController();
+    const directNotFound = [];
+    await jump.start({
+      accountId: "alex",
+      reminder: reminderA,
+      select: () => {},
+      reveal: async () => ({ status: "failed" }),
+      getRoute: () => ({ name: "chat", account: "alex", thread: "mei" }),
+      onFound: () => assert.fail("should not navigate on failed"),
+      onNotFound: (id) => directNotFound.push(id),
+    });
+    await jump.start({
+      accountId: "alex",
+      reminder: reminderA,
+      select: () => {},
+      reveal: async () => ({ status: "cancelled" }),
+      getRoute: () => ({ name: "chat", account: "alex", thread: "mei" }),
+      onFound: () => assert.fail("should not navigate on cancelled"),
+      onNotFound: (id) => directNotFound.push(id),
+    });
+    assert.deepEqual(directNotFound, []);
+  } finally {
+    router.replace = origReplace;
+    await act(async () => {
+      root.unmount();
+    });
+    container.parentNode?.removeChild(container);
+  }
 });
 
 test("MessageRemindersStore filters due items from badge count, fires one-shot due refresh, and connect() refreshes on due reminder card arrival", async (t) => {

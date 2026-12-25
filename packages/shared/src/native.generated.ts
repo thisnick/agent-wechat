@@ -2320,6 +2320,44 @@ text: string,
  * When the entry was added, as an RFC 3339 time. Omitted when absent.
  */
 createdAt?: string, };
+export type OfficialAccountArticleItem = {
+/**
+ * Zero-based position of this article within the push (`0` is the cover article).
+ */
+index: number,
+/**
+ * Article title. May be empty when the push only carries a link or digest.
+ */
+title: string,
+/**
+ * Short summary text carried on the item. Omitted when absent or identical to `title`.
+ */
+digest?: string,
+/**
+ * Validated `http` or `https` address of the article. Omitted when absent.
+ */
+url?: string,
+/**
+ * Validated `http` or `https` cover image address. Omitted when absent.
+ */
+coverUrl?: string,
+/**
+ * Publication timestamp as RFC 3339 when supplied in `<pub_time>`.
+ */
+publishedAt?: string,
+/**
+ * True when `url` points at `mp.weixin.qq.com` and can be read via `GET /messages/{id}/article?item=<index>`.
+ */
+articleReadable: boolean, };
+export type TemplateNotificationField = {
+/**
+ * Field label (may be empty for standalone value rows).
+ */
+label: string,
+/**
+ * Field value.
+ */
+value: string, };
 export type MessageSummary = { "kind": "contact_card",
 /**
  * Category of the shared contact card.
@@ -2535,7 +2573,43 @@ template: string,
 /**
  * The patted member's pat suffix, when the server supplies one.
  */
-suffix?: string, };
+suffix?: string, } | { "kind": "official_account_articles",
+/**
+ * Display name of the Official Account that sent the push, when carried in the message.
+ */
+accountName?: string,
+/**
+ * Username of the Official Account that sent the push, when carried in the message.
+ */
+accountId?: string,
+/**
+ * Total article count when `items` is truncated for thread previews.
+ */
+totalCount?: number,
+/**
+ * Articles in this push in order (`0` is the cover article; `1..N-1` are secondary items).
+ */
+items: Array<OfficialAccountArticleItem>, } | { "kind": "template_notification",
+/**
+ * Card title when present.
+ */
+title?: string,
+/**
+ * Secondary description when present and distinct from `title`.
+ */
+subtitle?: string,
+/**
+ * Publishing account display name when present.
+ */
+accountName?: string,
+/**
+ * Ordered key/value detail rows carried on the template card.
+ */
+fields?: Array<TemplateNotificationField>,
+/**
+ * Destination `http` or `https` URL when carried on the card.
+ */
+url?: string, };
 export type NativeRecallInfo = {
 /**
  * When the daemon first saw the recall, as an RFC 3339 time.
@@ -6506,6 +6580,11 @@ createdAt: string,
  * When the operation last changed, as an RFC 3339 time.
  */
 updatedAt: string, };
+export type MessageArticleQuery = {
+/**
+ * Zero-based index of the article to read in a multi-article Official Account push (default 0, the cover article).
+ */
+item?: number, };
 export type ArticleUnavailableReason = "authorization_invalid" | "destination_not_allowed" | "timeout" | "response_too_large" | "fetch_failed" | "redirect_not_allowed" | "too_many_redirects" | "http_status" | "body_missing" | "body_empty";
 export type ArticleMediaKind = "image" | "video" | "audio";
 export type ArticleMediaSourceKind = "direct" | "player" | "reference";
@@ -6679,6 +6758,357 @@ release?: MiniProgramRelease,
  * Addresses the program may connect to.
  */
 domains: MiniProgramDomains, };
+export type OfficialAccountKind = "subscription" | "service" | "other";
+export type OfficialAccountMenuItemKind = "group" | "click" | "view" | "mini_program" | "other";
+export type OfficialAccountSubMenuItem = {
+/**
+ * Server-assigned menu button identifier, when present.
+ */
+id?: string,
+/**
+ * Display label shown on the button.
+ */
+name: string,
+/**
+ * Interaction kind of this button.
+ */
+kind: OfficialAccountMenuItemKind,
+/**
+ * Click key submitted for `click` buttons. Omitted for other kinds.
+ */
+key?: string,
+/**
+ * Target URL for `view` buttons when valid `http` or `https`. Omitted otherwise.
+ */
+url?: string, };
+export type OfficialAccountMenuItem = {
+/**
+ * Server-assigned menu button identifier, when present.
+ */
+id?: string,
+/**
+ * Display label shown on the button.
+ */
+name: string,
+/**
+ * Interaction kind of this button.
+ */
+kind: OfficialAccountMenuItemKind,
+/**
+ * Click key submitted for `click` buttons. Omitted for other kinds.
+ */
+key?: string,
+/**
+ * Target URL for `view` buttons when valid `http` or `https`. Omitted otherwise.
+ */
+url?: string,
+/**
+ * Child menu buttons when `kind` is `group`. Omitted when empty.
+ */
+subItems?: Array<OfficialAccountSubMenuItem>, };
+export type OfficialAccount = {
+/**
+ * WeChat username of the Official Account (for example `gh_…` or a verified system ID).
+ */
+id: string,
+/**
+ * Display name shown in lists (local remark, nickname, alias, or ID).
+ */
+displayName: string,
+/**
+ * Account nickname when present.
+ */
+nickname?: string,
+/**
+ * Public WeChat alias (ID handle) when present.
+ */
+alias?: string,
+/**
+ * Whether this is a Subscription Account, Service Account, or other type.
+ */
+kind: OfficialAccountKind,
+/**
+ * True when the signed-in account currently follows this Official Account (`flag & 1`).
+ */
+followed: boolean,
+/**
+ * True when WeChat's Official Account verification bit is set (`verify_flag & 8`).
+ */
+verified: boolean,
+/**
+ * Verification authority or organization description when available.
+ */
+verifyInfo?: string,
+/**
+ * Account introduction / signature when available.
+ */
+signature?: string,
+/**
+ * True when the account is starred (`flag & 0x40`).
+ */
+starred: boolean,
+/**
+ * True when notifications from this account are muted (`flag & 0x200`).
+ */
+muted: boolean,
+/**
+ * True when this account's chat is pinned (`flag & 0x800`).
+ */
+pinned: boolean,
+/**
+ * True when the account advertises custom menu buttons in stored metadata.
+ */
+hasMenu: boolean,
+/**
+ * Total count of custom menu buttons (including nested child buttons).
+ */
+menuItemCount: number,
+/**
+ * True when an avatar can be fetched through the contact avatar route.
+ */
+avatarAvailable: boolean,
+/**
+ * Last attribute sync version stored in `biz_info.sync_version`, when present.
+ */
+syncVersion?: string, };
+export type OfficialAccountList = {
+/**
+ * Followed Official Accounts on this page.
+ */
+items: Array<OfficialAccount>,
+/**
+ * Opaque continuation token for the next page, when more accounts match.
+ */
+nextCursor?: string,
+/**
+ * Total number of followed Official Accounts matching the filter.
+ */
+total: number, };
+export type OfficialAccountsQuery = {
+/**
+ * Optional case-insensitive text filter matched against name, alias, ID, signature and verification text.
+ */
+q?: string,
+/**
+ * Filter by Official Account kind (`subscription`, `service`, `other`).
+ */
+kind?: OfficialAccountKind,
+/**
+ * Filter by starred state when provided.
+ */
+starred?: boolean,
+/**
+ * Maximum number of accounts to return (1 to 200; default 50).
+ */
+limit?: number,
+/**
+ * Opaque pagination cursor from an earlier page's `nextCursor`.
+ */
+cursor?: string, };
+export type OfficialAccountFeedItem = {
+/**
+ * Message ID to pass to `GET /messages/{id}/article?item=<N>` to read an article.
+ */
+messageId: string,
+/**
+ * Username of the Official Account that sent this push.
+ */
+accountId: string,
+/**
+ * Display name of the Official Account.
+ */
+accountName: string,
+/**
+ * Category of the Official Account (`subscription`, `service`, `other`).
+ */
+accountKind: OfficialAccountKind,
+/**
+ * When the push message was created, as an RFC 3339 timestamp.
+ */
+createdAt?: string,
+/**
+ * Articles contained in this push in order (`0` is the cover article; `1..N-1` are secondary articles).
+ */
+articles: Array<OfficialAccountArticleItem>, };
+export type OfficialAccountFeed = {
+/**
+ * Article pushes on this page, newest first.
+ */
+items: Array<OfficialAccountFeedItem>,
+/**
+ * Opaque continuation token for the next page, when older pushes exist.
+ */
+nextCursor?: string, };
+export type OfficialAccountFeedQuery = {
+/**
+ * Restrict the feed to one Official Account username. Omit for all followed Official Accounts.
+ */
+accountId?: string,
+/**
+ * Maximum number of pushes to return (1 to 200; default 50).
+ */
+limit?: number,
+/**
+ * Opaque pagination cursor from an earlier page's `nextCursor`.
+ */
+cursor?: string, };
+export type OfficialAccountSearchRequest = {
+/**
+ * Exact public WeChat ID / alias of the Official Account to look up.
+ */
+query: string, };
+export type OfficialAccountSearchResult = {
+/**
+ * Submitted discovery query.
+ */
+query: string,
+/**
+ * Display name returned by WeChat (nickname, alias, or query).
+ */
+displayName: string,
+/**
+ * Account nickname when returned.
+ */
+nickname?: string,
+/**
+ * Public WeChat alias when returned.
+ */
+alias?: string,
+/**
+ * Category of the Official Account (`subscription`, `service`, `other`).
+ */
+kind: OfficialAccountKind,
+/**
+ * True when WeChat's Official Account verification bit is set (`verify_flag & 8`).
+ */
+verified: boolean,
+/**
+ * Verification authority or organization description when returned.
+ */
+verifyInfo?: string,
+/**
+ * Account introduction / signature when returned.
+ */
+signature?: string,
+/**
+ * True when the account advertises custom menu buttons.
+ */
+hasMenu: boolean,
+/**
+ * Total count of advertised custom menu buttons.
+ */
+menuItemCount: number,
+/**
+ * True when this Official Account already matches a followed account in the profile.
+ */
+followed: boolean,
+/**
+ * Existing local Official Account username (`gh_…`) when `followed` is true.
+ */
+existingAccountId?: string,
+/**
+ * Account- and session-bound opaque token to pass to `POST /official-accounts` to follow.
+ * Omitted if WeChat did not issue a follow ticket.
+ */
+targetRef?: string,
+/**
+ * Unix timestamp in seconds when `targetRef` expires.
+ */
+expiresAt: number, };
+export type FollowOfficialAccountRequest = {
+/**
+ * Direct Official Account username (for example `gh_…`). Mutually exclusive with `targetRef`.
+ */
+id?: string,
+/**
+ * Opaque `targetRef` returned by `POST /official-accounts/search`. Mutually exclusive with `id`.
+ */
+targetRef?: string, };
+export type OfficialAccountStarRequest = {
+/**
+ * True to star the Official Account; false to remove the star.
+ */
+starred: boolean, };
+export type OfficialAccountMenu = {
+/**
+ * WeChat username of the Official Account.
+ */
+accountId: string,
+/**
+ * Display name of the Official Account.
+ */
+displayName: string,
+/**
+ * True when the saved metadata advertises at least one custom menu button.
+ */
+hasMenu: boolean,
+/**
+ * Top-level custom menu buttons (and their nested child items).
+ */
+buttons: Array<OfficialAccountMenuItem>,
+/**
+ * Last attribute sync version stored in `biz_info.sync_version`, when present.
+ */
+syncVersion?: string, };
+export type OfficialAccountMenuClickRequest = {
+/**
+ * Server-assigned button identifier from `GET /official-accounts/{id}/menu`.
+ */
+buttonId: number,
+/**
+ * Event key of the `click` button from `GET /official-accounts/{id}/menu`.
+ */
+key: string, };
+export type OfficialAccountNoticeTemplate = {
+/**
+ * Server-assigned template identifier.
+ */
+templateId: string,
+/**
+ * Human-readable template title.
+ */
+title: string,
+/**
+ * Raw setting status code reported by WeChat.
+ */
+settingStatus: number,
+/**
+ * True when notifications for this template are enabled.
+ */
+isOpen: boolean,
+/**
+ * True when this template is banned.
+ */
+isBan: boolean, };
+export type OfficialAccountNotices = {
+/**
+ * WeChat username of the Official Account.
+ */
+accountId: string,
+/**
+ * Master subscribe-message open state reported by WeChat (`field 11 != 0`).
+ */
+isOpen: boolean,
+/**
+ * Localized wording returned by WeChat, when present.
+ */
+wording?: string,
+/**
+ * Official Account display name returned by WeChat, when present.
+ */
+accountName?: string,
+/**
+ * Official Account icon URL returned by WeChat, when present.
+ */
+accountIconUrl?: string,
+/**
+ * Raw notify switch status code reported by WeChat, when present.
+ */
+notifySwitchStatus?: number,
+/**
+ * Authorized subscribe-message templates for this account.
+ */
+items: Array<OfficialAccountNoticeTemplate>, };
 export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "moment_notice.read" | "moment_feed.updated" | "moment_feed.read" | "moment.published" | "account.push" | "projection.blocked" | "group.refresh_blocked";
 export type MessageDirection = "incoming" | "outgoing";
 export type MessageChange = "file_upload_completed" | "file_upload_removed" | "payment_status_changed" | "voice_note_finished" | "chat_history_expanded";

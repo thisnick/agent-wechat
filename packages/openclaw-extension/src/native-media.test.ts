@@ -711,3 +711,71 @@ test("foreign account or message asset metadata never reaches content retrieval"
     assert.equal(reads, 0);
   }
 });
+
+test("Official Account article pushes with links preserve URLs and cover preview in OpenClaw input", async () => {
+  const thumb = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const thumbHash = createHash("sha256").update(thumb).digest("hex");
+  const metadata = asset({
+    kind: "image",
+    variant: "thumbnail",
+    actualVariant: "thumbnail",
+    contentType: "image/png",
+    filename: "cover.png",
+    byteLength: thumb.length,
+    sha256: thumbHash,
+  });
+  const client = {
+    mediaAssets: async () => ({ items: [metadata] }),
+    mediaContent: async () => ({ bytes: new Uint8Array(thumb), contentType: "image/png" }),
+  } as unknown as NativeWeChatClient;
+  const oaMessage: NativeMessage = {
+    ...message,
+    type: 49,
+    appMessageType: 5,
+    link: {
+      title: "Five quiet trails",
+      description: "Routes and travel times",
+      url: "https://mp.weixin.qq.com/s?__biz=a&mid=1&idx=1&sn=s1",
+      sourceName: "Harbour Hiking Club",
+    },
+    summary: {
+      kind: "official_account_articles",
+      accountName: "Harbour Hiking Club",
+      accountId: "gh_sim_harbour",
+      items: [
+        {
+          index: 0,
+          title: "Five quiet trails",
+          digest: "Routes and travel times",
+          url: "https://mp.weixin.qq.com/s?__biz=a&mid=1&idx=1&sn=s1",
+          articleReadable: true,
+        },
+        {
+          index: 1,
+          title: "Packing for ridge fog",
+          digest: "Layers and headlamps",
+          url: "https://mp.weixin.qq.com/s?__biz=a&mid=1&idx=2&sn=s2",
+          articleReadable: true,
+        },
+      ],
+    },
+  };
+  const result = await prepareNativeAttachment({
+    client,
+    account,
+    message: oaMessage,
+    core: {
+      channel: {
+        media: {
+          saveMediaBuffer: async () => ({ path: "/managed/cover.png" }),
+        },
+      },
+    },
+  });
+  assert.equal(result.pending, false);
+  assert.equal(result.mediaPath, "/managed/cover.png");
+  assert.ok(result.body.includes("https://mp.weixin.qq.com/s?__biz=a&mid=1&idx=1&sn=s1"));
+  assert.ok(result.body.includes("https://mp.weixin.qq.com/s?__biz=a&mid=1&idx=2&sn=s2"));
+  assert.ok(result.body.includes("Routes and travel times"));
+  assert.ok(result.body.includes("[Link preview]"));
+});

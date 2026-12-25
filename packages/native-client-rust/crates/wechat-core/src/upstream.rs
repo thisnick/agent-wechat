@@ -215,6 +215,24 @@ pub trait Upstream: Send + Sync {
     ) -> Result<wechat_protocol::miniprogram::MiniProgramPackageLink> {
         bail!(unavailable(self.kind()))
     }
+    /// Fetch an Official Account's public attributes (`bizattrsync`).
+    fn sync_official_account_attributes(
+        &self,
+        _state: &mut AccountState,
+        _username: &str,
+        _last_attr_version: &[u8],
+    ) -> Result<wechat_protocol::official_accounts::BizAttrSyncReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Query read-only subscribe-message settings for an Official Account (`subscribemsg`, CGI 2920).
+    fn official_account_notices(
+        &self,
+        _state: &mut AccountState,
+        _username: &str,
+        _action: wechat_protocol::official_accounts::SubscribeMsgReadAction,
+    ) -> Result<wechat_protocol::official_accounts::SubscribeMsgReply> {
+        bail!(unavailable(self.kind()))
+    }
     fn group_detail_raw(&self, _state: &mut AccountState, _room: &str) -> Result<Vec<u8>> {
         bail!(
             "{}",

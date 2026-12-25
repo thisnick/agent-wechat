@@ -11,6 +11,7 @@ import { t } from "./i18n.ts";
 import { emojiText } from "./emoji-text.ts";
 import { contactCardSubline, type ContactCardSummary } from "./contact-card-helpers.ts";
 import { MiniProgramCard } from "./mini-program-dialog.tsx";
+import { OfficialAccountArticlesCard, TemplateNotificationCard } from "./official-accounts/official-account-message-cards.tsx";
 import { RedPacketCard } from "./red-packet-card.tsx";
 import { callOutcomeText, contactCardLabel, splitBillInvolvementText, transferStatusBadge, transferStatusText } from "./message-summary-text.ts";
 import "./message-summary.css";
@@ -305,6 +306,12 @@ export function MessageSummaryCard({
           </div>
         </div>
       );
+
+    case "official_account_articles":
+      return <OfficialAccountArticlesCard summary={summary} connection={connection} account={account} messageId={messageId} />;
+
+    case "template_notification":
+      return <TemplateNotificationCard summary={summary} />;
 
     default:
       return null;

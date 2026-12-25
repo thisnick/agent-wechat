@@ -23,4 +23,6 @@ route /{server}/{account}/moments/album/{username} | params server, account, use
 route /{server}/{account}/moments/notices | params server, account | Likes, comments, replies, and mentions on Moments posts for one account.
 route /{server}/{account}/moments/{postId} | params server, account, postId | One Moments post with its media, likes and comments.
 route /{server}/{account}/new-chat | params server, account | The dialog for starting a conversation or creating a group.
+route /{server}/{account}/official-accounts | params server, account | Followed Official Accounts and their combined article feed for one account.
+route /{server}/{account}/official-accounts/{officialAccount} | params server, account, officialAccount | One followed Official Account with its profile summary and saved articles.
 route /{server}/{account}/settings | params server, account | Settings for the app, the hub and the account.

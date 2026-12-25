@@ -89,6 +89,8 @@ pub enum Service {
     MiniProgramPackage,
     /// Own 24-hour text status service (`modtextstatus`, icon catalog, self history, clear).
     TextStatus,
+    /// Official Accounts service (`bizattrsync`, `clickcommand`, `subscribemsg`).
+    Biz,
 }
 
 impl Service {
@@ -136,6 +138,7 @@ impl Service {
             Self::MiniProgram => "Mini Program service",
             Self::MiniProgramPackage => "Mini Program package",
             Self::TextStatus => "TextStatus service",
+            Self::Biz => "Official account service",
         }
     }
 }
@@ -211,6 +214,7 @@ impl ServiceRejected {
                     | Service::GroupAdministration
                     | Service::MiniProgram
                     | Service::TextStatus
+                    | Service::Biz
             )
     }
 }
@@ -337,6 +341,7 @@ mod tests {
             Service::GroupAdministration,
             Service::MiniProgram,
             Service::TextStatus,
+            Service::Biz,
         ] {
             assert!(is_session_rejected(
                 &ServiceRejected::new(service, -13).into()

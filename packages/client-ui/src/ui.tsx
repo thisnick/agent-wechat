@@ -41,6 +41,7 @@ import {
   Mic,
   MicOff,
   Minimize2,
+  Newspaper,
   PanelRight,
   Paperclip,
   Pause,
@@ -159,6 +160,7 @@ export const LUCIDE_ICONS = {
   folder: Folder,
   "folder-output": FolderOutput,
   bookmark: Bookmark,
+  "official-accounts": Newspaper,
   trash: Trash2,
   external: ArrowUpRight,
 } as const satisfies Record<string, LucideIcon>;

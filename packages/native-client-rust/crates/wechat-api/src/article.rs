@@ -12,9 +12,20 @@ pub(super) fn routes() -> Router<App> {
         .api_route("/v1/accounts/{a}/moments/{id}/article", get(moment_article))
 }
 
-pub(crate) fn declarations() -> [String; 5] {
+/// Query parameters for reading an article linked from a saved message.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ts_rs::TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct MessageArticleQuery {
+    /// Zero-based index of the article to read in a multi-article Official Account push (default 0, the cover article).
+    #[serde(default)]
+    #[ts(optional)]
+    pub item: Option<u32>,
+}
+
+pub(crate) fn declarations() -> [String; 6] {
     use ts_rs::TS;
     [
+        MessageArticleQuery::decl(),
         wechat_core::ArticleUnavailableReason::decl(),
         wechat_core::ArticleMediaKind::decl(),
         wechat_core::ArticleMediaSourceKind::decl(),
@@ -27,9 +38,14 @@ async fn article(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
+    Query(query): Query<MessageArticleQuery>,
 ) -> ApiResult<Json<wechat_core::MessageArticle>> {
     c.require(Some(&a), "read")?;
-    Ok(Json(app.core.message_article(&a, &id).await?))
+    Ok(Json(
+        app.core
+            .message_article_item(&a, &id, query.item.unwrap_or(0) as usize)
+            .await?,
+    ))
 }
 
 async fn favorite_article(
