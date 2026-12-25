@@ -1,5 +1,6 @@
 import type { CallAudioFormat, NativeCallMediaClient } from "@agent-wechat/shared";
 import type { CallAudioTrace } from "./calls-audio-trace.ts";
+import { hasPcm16NonSilence } from "./calls-timing.ts";
 import type { PreparedCallVoice, StreamingPcmResampler } from "./calls-voice.ts";
 
 const MAX_RESPONSE_BACKLOG_MS = 10 * 60 * 1000;
@@ -9,7 +10,6 @@ const MAX_CONTINUOUS_BACKLOG_MS = 3_000;
 // provider stall never drains by itself. Above this lead, silent chunks are
 // skipped so the next pause catches up without cutting speech.
 const CONTINUOUS_TARGET_LEAD_MS = 250;
-const SILENT_PEAK = 64;
 const LOOK_AHEAD_FRAMES = 2;
 const MAX_QUEUED_SPANS = 256;
 // Reply items a clear revokes, and items it has revoked, kept by recency. A
@@ -18,11 +18,6 @@ const MAX_TRACKED_ITEMS = 256;
 type AudioSpan = { itemId: string; bytes: number };
 type PlayoutSpan = AudioSpan & { startsAt: number; endsAt: number };
 export type CallAudioClearReason = "application" | "barge-in" | "output-budget" | "continuity-reset" | "consultation" | "authority" | "provider";
-
-function isSilent(pcm: Buffer): boolean {
-  for (let i = 0; i + 1 < pcm.length; i += 2) if (Math.abs(pcm.readInt16LE(i)) > SILENT_PEAK) return false;
-  return true;
-}
 
 /** Clocked call output with silence in the slots the provider leaves empty.
  * Response mode tracks recent provider reply items so a clear can reject their
@@ -58,7 +53,7 @@ export class CallPcmOutput {
   private readonly continuous: boolean;
   private readonly onResponseOverflow?: () => void;
   private readonly diagnostic?: (line: string) => void;
-  private readonly onReplyAudioSent?: (bytes: number) => void;
+  private readonly onReplyAudioSent?: (samples: Int16Array, replyBytes: number, frameBytes: number) => void;
   constructor(
     media: Pick<NativeCallMediaClient, "sendPcm" | "tracks">,
     format: CallAudioFormat,
@@ -70,7 +65,7 @@ export class CallPcmOutput {
       continuous?: boolean;
       onResponseOverflow?: () => void;
       diagnostic?: (line: string) => void;
-      onReplyAudioSent?: (bytes: number) => void;
+      onReplyAudioSent?: (samples: Int16Array, replyBytes: number, frameBytes: number) => void;
     },
   ) {
     if (format.channels !== 1 || format.frameMs !== 20 || ![8000, 12000, 16000, 24000, 48000].includes(format.sampleRate))
@@ -142,7 +137,7 @@ export class CallPcmOutput {
       return;
     }
     if (converted.length % 2 !== 0) return this.fail();
-    if (this.continuous && this.pendingBytes > this.bytesPerMs * CONTINUOUS_TARGET_LEAD_MS && isSilent(converted)) {
+    if (this.continuous && this.pendingBytes > this.bytesPerMs * CONTINUOUS_TARGET_LEAD_MS && !hasPcm16NonSilence(converted)) {
       this.trace?.add("outputSkippedSilenceSamples", converted.length / 2);
       return;
     }
@@ -306,7 +301,7 @@ export class CallPcmOutput {
       this.media.sendPcm(samples, generation);
       if (bytes > 0 && this.onReplyAudioSent) {
         try {
-          this.onReplyAudioSent(bytes);
+          this.onReplyAudioSent(samples, bytes, this.frameBytes);
         } catch {
           /* Diagnostics cannot affect audio. */
         }

@@ -1123,7 +1123,7 @@ export class NativeCallService {
             if (this.current(active) && !active.endStarted) active.voice?.interruptOutput();
           },
           diagnostic: (line) => this.info(`audio trace=${active.key.slice(0, 8)} ${line}`),
-          onReplyAudioSent: (bytes) => active.timing.onReplyAudioSent(bytes),
+          onReplyAudioSent: (samples, bytes, frameBytes) => active.timing.onReplyAudioSent(samples, bytes, frameBytes),
         },
       );
       active.timing.mark("media-attached");
