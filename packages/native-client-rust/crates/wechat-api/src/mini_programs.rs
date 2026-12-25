@@ -97,3 +97,7 @@ async fn package(
 #[cfg(test)]
 #[path = "mini_programs_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "mini_program_card_tests.rs"]
+mod card_tests;
