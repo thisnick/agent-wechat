@@ -1,7 +1,7 @@
 ---
 title: 更改语言、通知和下载设置
 description: 设置应用语言、桌面通知，以及自动下载的大小上限。
-sourceHash: "9c99b73d13ef"
+sourceHash: "570ef7205060"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -91,12 +91,12 @@ curl -X PATCH "$BASE/v1/accounts/$ACCOUNT/settings" \
 
 ## 个人信息 \{#personal-profile}
 
-你的账号身份（头像、朋友圈封面、名字、性别、地区、个性签名、拍一拍后缀和个人二维码）位于 **我** 中，而不在设置里。你在手机或其他设备上所做的更改会自动同步到本地 Profile 和实时界面，无需 `--refresh`。
+你的账号身份（头像、朋友圈封面、24 小时状态、名字、性别、地区、个性签名、拍一拍后缀和个人二维码）位于 **我** 中，而不在设置里。你在手机或其他设备上所做的个人信息更改会自动同步到本地 Profile 和实时界面，无需 `--refresh`。你的 24 小时状态会从微信实时读取。通过 agent-wechat 发布的每条状态都会保存一份加密记录，保留 7 天，以防止重复发布。
 
 <Tabs syncKey="client">
 <TabItem label="应用">
 
-点击左侧导航栏顶部的头像，打开 **我**。直接在页面中编辑个人信息字段；选择 **更换头像** 或 **更换朋友圈封面**，即可裁剪并上传新图片；或打开 **我的二维码**，复制、保存或重置你的个人二维码。你的 **我的朋友圈** 相册会显示同样的实时封面和头像，也可以直接在那里更新两者。
+点击左侧导航栏顶部的头像，打开 **我**。使用 **状态** 卡片查看、设置、更改或清除你的 24 小时状态。发布前，编辑器会显示谁能看到你的状态。直接在页面中编辑个人信息字段；选择 **更换头像** 或 **更换朋友圈封面**，即可裁剪并上传新图片；或打开 **我的二维码**，复制、保存或重置你的个人二维码。你的 **我的朋友圈** 相册会显示同样的实时封面和头像，也可以直接在那里更新两者。
 
 </TabItem>
 <TabItem label="CLI">
@@ -104,12 +104,16 @@ curl -X PATCH "$BASE/v1/accounts/$ACCOUNT/settings" \
 ```sh
 wx --account personal me get --refresh
 wx --account personal me set --nickname "Alex" --signature "Hello" --pat-suffix "hat"
+wx --account personal me status icons
+wx --account personal me status set "Coffee break" --icon 1011 --only-me
+wx --account personal me status get
+wx --account personal me status clear
 wx --account personal me avatar set ./avatar.png
 wx --account personal me cover set ./cover.jpg --offset 0
 wx --account personal me qr-code --output ./my-qr.png
 ```
 
-所有子命令和参数，请参见 [`wx me` 参考](/reference/cli/me/)。
+`wx me status set` 要求你选择谁可以看到该状态（`--everyone`、`--only-me`、`--visible-to` 或 `--hidden-from`），`get` 和 `set` 都会输出当前生效的可见范围。所有子命令和参数，请参见 [`wx me` 参考](/reference/cli/me/)。
 
 </TabItem>
 <TabItem label="HTTP API">
@@ -119,14 +123,21 @@ curl -X PATCH "$BASE/v1/accounts/$ACCOUNT/profile" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"nickname": "Alex", "signature": "Hello"}'
+
+curl -X PUT "$BASE/v1/accounts/$ACCOUNT/profile/status" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Idempotency-Key: status-1" \
+  -H "Content-Type: application/json" \
+  -d '{"iconId": "1011", "text": "Coffee break", "visibility": {"kind": "only_me"}}'
 ```
 
-读取个人信息字段需要 `read`，读取头像或封面图片需要 `media`；编辑字段、上传图片，以及读取和重置个人二维码，需要 `admin`。所有路由和字段，请参见 [个人信息 HTTP 参考](/reference/http/profile/)。
+读取个人信息字段、当前生效的状态或可用的状态图标需要 `read`；读取头像或封面图片需要 `media`；编辑字段、发布或清除状态、上传图片，以及读取和重置个人二维码需要 `admin`。发布状态时需要 `Idempotency-Key`，清除状态时不需要。所有路由和字段，请参见 [个人信息 HTTP 参考](/reference/http/profile/)。
 
 </TabItem>
 </Tabs>
 
 <Aside title="使用提示">
+- 个人状态的有效期为 24 小时，可以附带不超过 2,000 个半角字符的文字（ASCII 字符计为 1，非 ASCII 字符计为 2），并从微信实时读取。通过 agent-wechat 发布的每条状态都会保存一份加密记录，保留 7 天，以防止重复发布。暂不支持查看联系人的状态。
 - 修改微信号需要使用手机微信。
 - 设置为男或女后，微信允许在两者之间切换，但不允许清除回未设置状态。
 - 上传的头像和朋友圈封面支持 JPEG、PNG、WebP 或 GIF 格式，大小不超过 10 MiB。头像每条边最多 2560 像素，PNG 保持在 10 MiB 以内；其他输入以及超出大小限制的 PNG 输出会改用 JPEG。朋友圈封面始终使用 JPEG。上传前会删除源图片的元数据。微信可能保留较小的 PNG，也可能将其转换为 JPEG；如果微信拒绝高分辨率或 PNG 头像，会以 1440 像素的 JPEG 重试一次。
