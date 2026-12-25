@@ -1,0 +1,42 @@
+[
+  {
+    "name": "chat-mark-unread",
+    "description": "Mark a read chat unread from the conversation row menu, then clear the badge with Mark as read.",
+    "viewport": "desktop",
+    "seconds": 13.2,
+    "chapters": [
+      {
+        "title": "Mark a chat unread",
+        "at": 0.726
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "chat-mark-unread.gif",
+      "mp4": "chat-mark-unread.mp4",
+      "frames": "chat-mark-unread-frames.png"
+    },
+    "commit": "94778914aceab85fc9f0db538791d105025609bf",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/51823174464"
+  },
+  {
+    "name": "contact-private-notes",
+    "description": "Open a contact card, add a private description and remark image, inspect the image full size, and remove it.",
+    "viewport": "desktop",
+    "seconds": 19.7,
+    "chapters": [
+      {
+        "title": "Private notes on a contact card",
+        "at": 0.713
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "contact-private-notes.gif",
+      "mp4": "contact-private-notes.mp4",
+      "frames": "contact-private-notes-frames.png"
+    },
+    "commit": "94778914aceab85fc9f0db538791d105025609bf",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/51823174464"
+  }
+]
