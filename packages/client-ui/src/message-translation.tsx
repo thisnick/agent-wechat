@@ -2,6 +2,7 @@ import type { NativeMessage } from "@agent-wechat/shared";
 import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -73,17 +74,20 @@ function TranslationLanguagePicker({
   activeCode,
   label,
   disabled,
+  triggerRef: externalTriggerRef,
   onSelect,
 }: {
   activeCode: TranslationLanguageCode | null;
   label: string;
   disabled?: boolean;
+  triggerRef?: RefObject<HTMLButtonElement | null>;
   onSelect: (code: TranslationLanguageCode) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [menuStyle, setMenuStyle] = useState<CSSProperties | undefined>(undefined);
   const wrapRef = useRef<HTMLSpanElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const localTriggerRef = useRef<HTMLButtonElement>(null);
+  const triggerRef = externalTriggerRef ?? localTriggerRef;
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -94,7 +98,7 @@ function TranslationLanguagePicker({
     const trigger = triggerRef.current;
     if (!trigger) return;
     setMenuStyle(computeLanguageMenuStyle(trigger));
-  }, []);
+  }, [triggerRef]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -192,10 +196,14 @@ function TranslationLanguagePicker({
         className="translation-lang-btn"
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-disabled={disabled || undefined}
         aria-label={t("messageTranslation.changeLanguage", { language: label })}
-        disabled={disabled}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          if (disabled) return;
+          setOpen((value) => !value);
+        }}
         onKeyDown={(event) => {
+          if (disabled) return;
           if (!open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
             event.preventDefault();
             setOpen(true);
@@ -219,16 +227,32 @@ export function MessageTranslationPanel({ message, connection }: { message: Nati
     store ? () => store.entry(message.accountId, message.id) : EMPTY_SNAPSHOT,
     EMPTY_SNAPSHOT,
   );
+  const footerPickerRef = useRef<HTMLButtonElement>(null);
+  const noticePickerRef = useRef<HTMLButtonElement>(null);
+  const restorePickerFocusRef = useRef(false);
   useEffect(() => {
     store?.reconcileMessage(message);
   }, [store, message]);
-  if (!store || !canTranslateMessage(message)) return null;
 
-  const transcript = effectiveTranscript(message, entry);
-  const translation = effectiveTranslation(message, entry);
+  const eligible = Boolean(store && canTranslateMessage(message));
+  const transcript = eligible ? effectiveTranscript(message, entry) : undefined;
+  const translation = eligible ? effectiveTranslation(message, entry) : undefined;
   const hasTranslation = Boolean(translation?.text);
   const pendingVoiceTarget = transcript?.status === "done" && transcript.text.trim() ? null : entry.needsTranscriptForTranslation;
   const translationNotice = entry.translationNotice;
+
+  useEffect(() => {
+    if (!eligible || entry.translatingTo || !restorePickerFocusRef.current) return;
+    restorePickerFocusRef.current = false;
+    if (hasTranslation) {
+      focusElement(footerPickerRef.current);
+    } else if (translationNotice?.kind === "not_needed") {
+      focusElement(noticePickerRef.current);
+    }
+  }, [eligible, entry.translatingTo, hasTranslation, translationNotice?.kind]);
+
+  if (!store || !eligible) return null;
+
   const hasContent = Boolean(entry.translatingTo || pendingVoiceTarget || translationNotice || hasTranslation);
   if (!hasContent) return null;
 
@@ -274,7 +298,11 @@ export function MessageTranslationPanel({ message, connection }: { message: Nati
               <TranslationLanguagePicker
                 activeCode={translationNotice.targetLang}
                 label={translationLanguageLabel(translationNotice.targetLang)}
-                onSelect={(code) => void store.translate(message, code, true)}
+                triggerRef={noticePickerRef}
+                onSelect={(code) => {
+                  restorePickerFocusRef.current = true;
+                  void store.translate(message, code, true);
+                }}
               />
             )}
             {translationNotice.retryable && (
@@ -301,6 +329,7 @@ export function MessageTranslationPanel({ message, connection }: { message: Nati
               activeCode={activeCode}
               label={activeLabel}
               disabled={Boolean(entry.translatingTo || entry.clearingTranslation)}
+              triggerRef={footerPickerRef}
               onSelect={(code) => void store.translate(message, code, true)}
             />
             <button

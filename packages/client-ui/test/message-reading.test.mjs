@@ -608,13 +608,23 @@ test("language picker menu supports keyboard focus, arrow/Home/End navigation, E
   doc.body.appendChild(container);
   const root = createRoot(container);
   const selectedLangs = [];
+  let pendingResolve = null;
+  let mode = "pending";
   const store = new MessageReadingStore({
     async transcribeMessage() {
       throw new Error("unexpected");
     },
-    async translateMessage(_account, _id, to) {
+    translateMessage(_account, _id, to) {
       selectedLangs.push(to);
-      return { provider: "wechat", text: `Translated (${to})`, to };
+      if (mode === "not_needed") {
+        return Promise.reject(new NativeApiError(409, "translation_not_needed", false));
+      }
+      if (mode === "pending") {
+        return new Promise((resolve) => {
+          pendingResolve = () => resolve({ provider: "wechat", text: `Translated (${to})`, to });
+        });
+      }
+      return Promise.resolve({ provider: "wechat", text: `Translated (${to})`, to });
     },
     async clearMessageTranslation() {
       throw new Error("unexpected");
@@ -681,7 +691,8 @@ test("language picker menu supports keyboard focus, arrow/Home/End navigation, E
     assert.equal(findAll(doc.body, (n) => n.getAttribute?.("role") === "menu").length, 0);
     assert.equal(doc.activeElement, trigger);
 
-    // Reopen via ArrowDown on trigger, select French, confirm focus returns to trigger.
+    // Reopen via ArrowDown on trigger, select French: while translating, trigger uses
+    // aria-disabled (not disabled) so browsers keep focus on it, and repeat clicks are ignored.
     await act(async () => {
       assert.equal(dispatchKeyDown(trigger, "ArrowDown"), true);
     });
@@ -691,11 +702,52 @@ test("language picker menu supports keyboard focus, arrow/Home/End navigation, E
     assert.ok(frOption);
     await act(async () => {
       clickNode(frOption);
-      await new Promise((r) => setTimeout(r, 0));
     });
     assert.deepEqual(selectedLangs, ["fr"]);
     assert.equal(findAll(doc.body, (n) => n.getAttribute?.("role") === "menu").length, 0);
     assert.equal(doc.activeElement, trigger);
+    assert.equal(trigger.getAttribute("disabled"), null, "trigger must not become disabled while focused");
+    assert.equal(trigger.getAttribute("aria-disabled"), "true");
+
+    // Repeat click and ArrowDown while busy are ignored (menu stays closed).
+    await act(async () => {
+      clickNode(trigger);
+      dispatchKeyDown(trigger, "ArrowDown");
+    });
+    assert.equal(findAll(doc.body, (n) => n.getAttribute?.("role") === "menu").length, 0);
+
+    await act(async () => {
+      pendingResolve();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    assert.equal(trigger.getAttribute("aria-disabled"), null);
+    assert.equal(doc.activeElement, trigger);
+
+    // In the "Already in…" notice (no prior translation), choosing a language moves focus
+    // onto the newly rendered footer translation picker once the request resolves.
+    const untranslatedMsg = makeMessage({ id: "msg-notice-focus", serverId: "1009" });
+    mode = "not_needed";
+    await store.translate(untranslatedMsg, "en", false);
+    await act(async () => {
+      root.render(createElement(MessageTranslationPanel, { message: untranslatedMsg, connection }));
+    });
+    const noticeTrigger = findAll(container, (n) => n.tagName === "BUTTON" && (n.getAttribute("aria-label") ?? "").startsWith("Translation language:"))[0];
+    assert.ok(noticeTrigger);
+    mode = "resolve";
+    await act(async () => {
+      clickNode(noticeTrigger);
+    });
+    const noticeMenu = findAll(doc.body, (n) => n.getAttribute?.("role") === "menu")[0];
+    assert.ok(noticeMenu);
+    const esOption = findAll(noticeMenu, (n) => n.getAttribute?.("role") === "menuitemradio" && textContent(n).trim() === "Español")[0];
+    assert.ok(esOption);
+    await act(async () => {
+      clickNode(esOption);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const footerTrigger = findAll(container, (n) => n.tagName === "BUTTON" && (n.getAttribute("aria-label") ?? "").startsWith("Translation language:"))[0];
+    assert.ok(footerTrigger);
+    assert.equal(doc.activeElement, footerTrigger);
   } finally {
     store.close();
     await act(async () => {

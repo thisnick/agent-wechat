@@ -216,16 +216,21 @@
   height: 12px;
 }
 
-.translation-lang-btn:hover:not(:disabled) {
+.translation-lang-btn[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.translation-lang-btn:hover:not([aria-disabled="true"]) {
   background: var(--canvas);
   color: var(--ink);
 }
 
-.dark .translation-lang-btn:hover:not(:disabled) {
+.dark .translation-lang-btn:hover:not([aria-disabled="true"]) {
   background: color-mix(in srgb, var(--surface) 70%, var(--canvas));
 }
 
-.message.own .translation-lang-btn:hover:not(:disabled) {
+.message.own .translation-lang-btn:hover:not([aria-disabled="true"]) {
   background: color-mix(in srgb, var(--surface) 45%, transparent);
   color: var(--outgoing-ink, var(--ink));
 }
