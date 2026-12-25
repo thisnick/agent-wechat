@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
-import { isFavoritableMessage, type NativeMessage } from "@agent-wechat/shared";
+import { isFavoritableMessage, isPinnableGroupMessage, type NativeMessage } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
+import { useGroupPins } from "./group-pins-context.tsx";
 import { t } from "./i18n.ts";
 import { readableError } from "./session.ts";
 import { canRecall } from "./message-recall.ts";
@@ -17,7 +18,7 @@ import { emojiText } from "./emoji-text.ts";
 import { Button, Icon } from "./ui.tsx";
 import { Dialog } from "./primitives/dialog.tsx";
 import { ModalHeader } from "./primitives/modal-header.tsx";
-import { useDismissableLayer } from "./use-dismissable-layer.ts";
+import { MessageMenu } from "./message-menu.tsx";
 import { waitStickerJob } from "./stickers.tsx";
 
 export function MessageActions({ message, connection }: { message: NativeMessage; connection: Connection }) {
@@ -25,6 +26,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
   const composer = useReply();
   const forward = useForward();
   const momentComposer = useMomentComposer();
+  const groupPins = useGroupPins();
   const presentation = messagePresentation(message);
   const copyable = ["text", "reply", "forwarded", "link", "summary", "group_note"].includes(presentation) && !!message.body;
   const photo = [3, 43].includes(message.type) && !message.recall && gallery;
@@ -33,30 +35,20 @@ export function MessageActions({ message, connection }: { message: NativeMessage
   const selectable = !!forward && (forward.enabled || forward.downloadEnabled) && forward.canSelect(message);
   const favoritable = isFavoritableMessage(message);
   const momentShare = momentComposer ? prefillFromMessage(message) : null;
+  const existingPin = groupPins?.canManage && groupPins.groupId === message.threadId ? groupPins.findPin(message) : undefined;
+  const groupPinAction =
+    groupPins?.canManage && groupPins.groupId === message.threadId ? (existingPin ? "unpin" : isPinnableGroupMessage(message) ? "pin" : null) : null;
   const saveKey = useRef(crypto.randomUUID()),
     saveBusy = useRef(false),
     favoriteBusy = useRef(false);
   const [status, setStatus] = useState<{ text: string; persistent?: boolean } | null>(null);
-  const [open, setOpen] = useState(false);
-  const menu = useRef<HTMLDetailsElement>(null);
-  useDismissableLayer(open, {
-    isInside: (target) => Boolean(menu.current?.contains(target)),
-    onDismiss: () => {
-      if (menu.current) menu.current.open = false;
-    },
-    onEscapeDismiss: () => {
-      if (menu.current) {
-        menu.current.open = false;
-        menu.current.querySelector("summary")?.focus();
-      }
-    },
-  });
   useEffect(() => {
     if (!status || status.persistent) return;
     const timer = setTimeout(() => setStatus(null), 2500);
     return () => clearTimeout(timer);
   }, [status]);
   if (forward?.selecting) return null;
+  const hasMenu = copyable || photo || sticker || selectable || favoritable || Boolean(momentShare) || Boolean(groupPinAction);
   return (
     <>
       <div className="message-actions" role="toolbar" aria-label={t("messageActions.messageActions")}>
@@ -65,138 +57,145 @@ export function MessageActions({ message, connection }: { message: NativeMessage
         )}
         {forwardable && <Button key="forward" icon="forward" label={t("forward.forward")} onClick={() => forward.forwardOne(message)} />}
         {canRecall(message) && <RecallButton key="recall" message={message} connection={connection} />}
-        {(copyable || photo || sticker || selectable || favoritable || Boolean(momentShare)) && (
-          <details
-            key="more"
-            className="message-menu"
-            ref={menu}
-            onToggle={(event) => setOpen(event.currentTarget.open)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && menu.current) {
-                menu.current.open = false;
-                menu.current.querySelector("summary")?.focus();
-                event.stopPropagation();
-              }
-            }}
-          >
-            <summary aria-label={t("messageActions.moreMessageActions")} title={t("messageActions.more")}>
-              <Icon name="more" />
-            </summary>
-            <div className="message-menu-items">
-              {momentShare && momentComposer && (
-                <button
-                  key="share-to-moments"
-                  type="button"
-                  onClick={() => {
-                    if (menu.current) menu.current.open = false;
-                    momentComposer.openComposer(momentShare);
-                  }}
-                >
-                  {t("moments.shareToMoments")}
-                </button>
-              )}
-              {favoritable && (
-                <button
-                  key="favorite-message"
-                  type="button"
-                  onClick={() => {
-                    if (favoriteBusy.current) return;
-                    favoriteBusy.current = true;
-                    setStatus({ text: t("favorites.savingToFavorites"), persistent: true });
-                    void connection.session.client
-                      .addFavorite(message.accountId, { messageId: message.id })
-                      .then((result) => {
-                        if (result.outcome === "applied") setStatus({ text: t("favorites.savedToFavorites") });
-                        else if (result.outcome === "unconfirmed") setStatus({ text: t("favorites.saveUnconfirmedShort") });
-                        else setStatus({ text: t("favorites.saveRefused") });
-                      })
-                      .catch((error) => setStatus({ text: readableError(error) }))
-                      .finally(() => {
-                        favoriteBusy.current = false;
-                      });
-                    if (menu.current) menu.current.open = false;
-                  }}
-                >
-                  {t("favorites.favoriteAction")}
-                </button>
-              )}
-              {selectable && (
-                <button
-                  key="select-messages"
-                  type="button"
-                  onClick={() => {
-                    forward.startSelect(message);
-                    if (menu.current) menu.current.open = false;
-                  }}
-                >
-                  {t("forward.selectMessages")}
-                </button>
-              )}
-              {sticker && (
-                <button
-                  key="save-sticker"
-                  onClick={() => {
-                    if (saveBusy.current) return;
-                    saveBusy.current = true;
-                    setStatus({ text: t("stickers.saving"), persistent: true });
-                    const client = connection.session.client,
-                      account = message.accountId;
-                    void (async () => {
-                      let asset = (await client.mediaAssets(account, message.id)).items.find((item) => item.kind === "sticker" && item.variant === "original");
-                      if (!asset) throw Error(t("stickers.originalUnavailable"));
-                      if (asset.state !== "available") {
+        {hasMenu && (
+          <MessageMenu key="more">
+            {(close) => (
+              <>
+                {groupPinAction && (
+                  <button
+                    key={groupPinAction === "unpin" ? "unpin-in-group" : "pin-in-group"}
+                    type="button"
+                    disabled={groupPins?.busy}
+                    onClick={() => {
+                      close();
+                      if (groupPinAction === "unpin" && existingPin) groupPins?.requestUnpin(existingPin);
+                      else groupPins?.requestPin(message);
+                    }}
+                  >
+                    <Icon name={groupPinAction === "unpin" ? "unpin" : "pin"} />
+                    {groupPinAction === "unpin" ? t("groupPins.unpinFromGroup") : t("groupPins.pinInGroup")}
+                  </button>
+                )}
+                {momentShare && momentComposer && (
+                  <button
+                    key="share-to-moments"
+                    type="button"
+                    onClick={() => {
+                      close();
+                      momentComposer.openComposer(momentShare);
+                    }}
+                  >
+                    {t("moments.shareToMoments")}
+                  </button>
+                )}
+                {favoritable && (
+                  <button
+                    key="favorite-message"
+                    type="button"
+                    onClick={() => {
+                      if (favoriteBusy.current) return;
+                      favoriteBusy.current = true;
+                      setStatus({ text: t("favorites.savingToFavorites"), persistent: true });
+                      void connection.session.client
+                        .addFavorite(message.accountId, { messageId: message.id })
+                        .then((result) => {
+                          if (result.outcome === "applied") setStatus({ text: t("favorites.savedToFavorites") });
+                          else if (result.outcome === "unconfirmed") setStatus({ text: t("favorites.saveUnconfirmedShort") });
+                          else setStatus({ text: t("favorites.saveRefused") });
+                        })
+                        .catch((error) => setStatus({ text: readableError(error) }))
+                        .finally(() => {
+                          favoriteBusy.current = false;
+                        });
+                      close();
+                    }}
+                  >
+                    {t("favorites.favoriteAction")}
+                  </button>
+                )}
+                {selectable && (
+                  <button
+                    key="select-messages"
+                    type="button"
+                    onClick={() => {
+                      forward.startSelect(message);
+                      close();
+                    }}
+                  >
+                    {t("forward.selectMessages")}
+                  </button>
+                )}
+                {sticker && (
+                  <button
+                    key="save-sticker"
+                    type="button"
+                    onClick={() => {
+                      if (saveBusy.current) return;
+                      saveBusy.current = true;
+                      setStatus({ text: t("stickers.saving"), persistent: true });
+                      const client = connection.session.client,
+                        account = message.accountId;
+                      void (async () => {
+                        let asset = (await client.mediaAssets(account, message.id)).items.find(
+                          (item) => item.kind === "sticker" && item.variant === "original",
+                        );
+                        if (!asset) throw Error(t("stickers.originalUnavailable"));
+                        if (asset.state !== "available") {
+                          await waitStickerJob(
+                            client,
+                            account,
+                            await client.transferMedia(account, { messageId: message.id, assetId: asset.id, quality: "original" }),
+                          );
+                          asset = (await client.mediaAssets(account, message.id)).items.find((item) => item.id === asset!.id);
+                        }
+                        if (!asset || asset.state !== "available") throw Error(t("stickers.originalUnavailable"));
                         await waitStickerJob(
                           client,
                           account,
-                          await client.transferMedia(account, { messageId: message.id, assetId: asset.id, quality: "original" }),
+                          await client.addCustomSticker(account, { source: { kind: "message", messageId: message.id, assetId: asset.id } }, saveKey.current),
                         );
-                        asset = (await client.mediaAssets(account, message.id)).items.find((item) => item.id === asset!.id);
-                      }
-                      if (!asset || asset.state !== "available") throw Error(t("stickers.originalUnavailable"));
-                      await waitStickerJob(
-                        client,
-                        account,
-                        await client.addCustomSticker(account, { source: { kind: "message", messageId: message.id, assetId: asset.id } }, saveKey.current),
-                      );
-                      setStatus({ text: t("stickers.savedReceived") });
-                    })()
-                      .catch((error) => setStatus({ text: error instanceof Error ? error.message : t("stickers.originalUnavailable") }))
-                      .finally(() => {
-                        saveBusy.current = false;
-                      });
-                    if (menu.current) menu.current.open = false;
-                  }}
-                >
-                  {t("stickers.saveReceived")}
-                </button>
-              )}
-              {copyable && (
-                <button
-                  key="copy-text"
-                  onClick={() => {
-                    void navigator.clipboard
-                      .writeText(message.body!)
-                      .then(() => setStatus({ text: t("messageActions.copied") }))
-                      .catch(() => setStatus({ text: t("messageActions.couldnTCopyText") }));
-                    if (menu.current) menu.current.open = false;
-                  }}
-                >
-                  {t("messageActions.copyText")}
-                </button>
-              )}
-              {photo && (
-                <button
-                  key="open-photo"
-                  onClick={() => {
-                    gallery.open(message);
-                    if (menu.current) menu.current.open = false;
-                  }}
-                >
-                  {message.type === 43 ? t("messageActions.openVideo") : t("messageActions.openPhoto")}
-                </button>
-              )}
-            </div>
-          </details>
+                        setStatus({ text: t("stickers.savedReceived") });
+                      })()
+                        .catch((error) => setStatus({ text: error instanceof Error ? error.message : t("stickers.originalUnavailable") }))
+                        .finally(() => {
+                          saveBusy.current = false;
+                        });
+                      close();
+                    }}
+                  >
+                    {t("stickers.saveReceived")}
+                  </button>
+                )}
+                {copyable && (
+                  <button
+                    key="copy-text"
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard
+                        .writeText(message.body!)
+                        .then(() => setStatus({ text: t("messageActions.copied") }))
+                        .catch(() => setStatus({ text: t("messageActions.couldnTCopyText") }));
+                      close();
+                    }}
+                  >
+                    {t("messageActions.copyText")}
+                  </button>
+                )}
+                {photo && (
+                  <button
+                    key="open-photo"
+                    type="button"
+                    onClick={() => {
+                      gallery.open(message);
+                      close();
+                    }}
+                  >
+                    {message.type === 43 ? t("messageActions.openVideo") : t("messageActions.openPhoto")}
+                  </button>
+                )}
+              </>
+            )}
+          </MessageMenu>
         )}
       </div>
       {status && (

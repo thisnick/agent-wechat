@@ -33,6 +33,7 @@ import { downloadScenes } from "./download-scenes.mjs";
 import { fileUploadScenes } from "./file-upload-scenes.mjs";
 import { redPacketScenes } from "./red-packet-scenes.mjs";
 import { groupExtrasScenes } from "./group-extras-scenes.mjs";
+import { groupManagementScenes } from "./group-management-scenes.mjs";
 import { foldScenes } from "./fold-scenes.mjs";
 import { favoritesScenes } from "./favorites-scenes.mjs";
 import { markedUnreadScenes } from "./marked-unread-scenes.mjs";
@@ -750,6 +751,7 @@ export const scenes = [
   ...channelsScenes,
   ...contactScenes,
   ...groupExtrasScenes,
+  ...groupManagementScenes,
   ...foldScenes,
   ...markedUnreadScenes,
   {
