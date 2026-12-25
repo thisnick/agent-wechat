@@ -8,14 +8,6 @@
 
 [快速上手](#快速上手) · [为什么选择 Agent WeChat](#为什么选择-agent-wechat) · [功能支持](#功能支持) · [OpenClaw](#openclaw) · [文档](https://thisnick.github.io/agent-wechat/zh-cn/) · [下载](https://github.com/thisnick/agent-wechat/releases)
 
-> [!WARNING]
-> **风险提示与免责声明**
->
-> - **非官方声明：** Agent WeChat 为独立开源项目，与腾讯或微信无任何隶属、合作、授权或背书关系。
-> - **账号与风控风险：** 通过非官方协议客户端接入微信可能违反微信相关服务协议，存在触发安全风控、功能受限乃至账号永久封禁的风险。请充分了解相关风险后再行使用，切勿在无法承受风险的情况下用于主力或重要账号。
-> - **适用范围与严禁滥用：** 本项目仅用于个人合理使用、互操作性探索及技术学习研究。**严禁**将本项目或其底层协议库用于批量群发/垃圾信息、诈骗、冒充他人、违规抓取数据、自动化养号、非法商业化云控/外挂或其他任何黑灰产及违法违规活动。
-> - **责任自负：** 作者及贡献者不对因使用、修改或滥用本软件导致的任何账号损失、数据损失或法律责任承担任何担保或赔偿义务；使用者及下游集成方须自行遵守所在司法辖区的法律法规与相关平台规则。
-
 ## 效果演示
 
 https://github.com/user-attachments/assets/62a60a63-18c3-40c0-a450-31c80e4d6070
@@ -135,4 +127,11 @@ pnpm client:dev
 
 ## 许可证
 
-MIT 许可证（[LICENSE](LICENSE)）。第三方组件声明见 [THIRD_PARTY_NOTICES.txt](packages/cli/THIRD_PARTY_NOTICES.txt) 与 [OFL.txt](docs/demo/video/fonts/OFL.txt)。
+Agent WeChat 采用 [MIT 许可证](LICENSE)发布。你可以使用、修改、分享和销售它，也可以用于商业产品，但须保留版权声明和许可声明。本软件不提供任何担保，作者不对因使用本软件产生的问题承担责任。
+
+许可证只涵盖本项目的代码，不涵盖微信本身：
+
+- Agent WeChat 是独立项目，并非由腾讯开发，也未获腾讯认可。
+- 微信自身的条款仍适用于你的账号，微信可能会限制使用非官方客户端的账号。
+
+第三方组件声明见 [THIRD_PARTY_NOTICES.txt](packages/cli/THIRD_PARTY_NOTICES.txt) 与 [OFL.txt](docs/demo/video/fonts/OFL.txt)。
