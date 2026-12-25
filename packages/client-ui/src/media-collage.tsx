@@ -1,4 +1,4 @@
-import { isFavoritableMessage, WECHAT_MESSAGE_TYPE, type NativeMessage, type NativeThread } from "@agent-wechat/shared";
+import { isFavoritableMessage, isPinnableGroupMessage, WECHAT_MESSAGE_TYPE, type NativeMessage, type NativeThread } from "@agent-wechat/shared";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { AvatarMenu } from "./avatar-menu.tsx";
@@ -9,6 +9,7 @@ import { useConversationNavigation } from "./conversation-navigation.tsx";
 import { canDownloadMessage } from "./download-helpers.ts";
 import { useForward } from "./forward-context.ts";
 import { canForwardMessage } from "./forward-helpers.ts";
+import { useGroupPins } from "./group-pins-context.tsx";
 import { t } from "./i18n.ts";
 import { ProgressiveImage } from "./media-frame.tsx";
 import { collageLayout, MAX_COLLAGE_TILES } from "./media-groups.ts";
@@ -16,6 +17,7 @@ import { cachedVariant, canAutoRetrieve, canRetrieve, imagePreview, isVideoMessa
 import { useMediaViewer } from "./media-viewer-context.ts";
 import { useAssetPreview } from "./media.tsx";
 import { RecallConfirmation } from "./message-actions.tsx";
+import { MessageMenu } from "./message-menu.tsx";
 import { canRecall } from "./message-recall.ts";
 import { messageDate as date, messageTime as time } from "./message-time.ts";
 import { useMomentComposer } from "./moments/moment-composer-context.tsx";
@@ -366,21 +368,6 @@ function MediaCollageTile({
 function MediaCollageActions({ messages }: { messages: NativeMessage[] }) {
   const gallery = useMediaViewer();
   const forward = useForward();
-  const [open, setOpen] = useState(false);
-  const menu = useRef<HTMLDetailsElement>(null);
-
-  useDismissableLayer(open, {
-    isInside: (target) => Boolean(menu.current?.contains(target)),
-    onDismiss: () => {
-      if (menu.current) menu.current.open = false;
-    },
-    onEscapeDismiss: () => {
-      if (menu.current) {
-        menu.current.open = false;
-        menu.current.querySelector("summary")?.focus();
-      }
-    },
-  });
 
   if (forward?.selecting) return null;
 
@@ -394,57 +381,48 @@ function MediaCollageActions({ messages }: { messages: NativeMessage[] }) {
     <div className="message-actions" role="toolbar" aria-label={t("messageActions.messageActions")}>
       {forwardable.length > 0 && forward && <Button icon="forward" label={t("forward.forward")} onClick={() => forward.forwardMany(forwardable)} />}
       {hasMenu && (
-        <details
-          className="message-menu"
-          ref={menu}
-          onToggle={(event) => setOpen(event.currentTarget.open)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && menu.current) {
-              menu.current.open = false;
-              menu.current.querySelector("summary")?.focus();
-              event.stopPropagation();
-            }
-          }}
-        >
-          <summary aria-label={t("messageActions.moreMessageActions")} title={t("messageActions.more")}>
-            <Icon name="more" />
-          </summary>
-          <div className="message-menu-items">
-            {gallery && (
-              <button
-                type="button"
-                onClick={() => {
-                  gallery.open(messages[0]);
-                  if (menu.current) menu.current.open = false;
-                }}
-              >
-                {messages[0].type === WECHAT_MESSAGE_TYPE.VIDEO ? t("messageActions.openVideo") : t("messageActions.openPhoto")}
-              </button>
-            )}
-            {selectable.length > 0 && forward && (
-              <button
-                type="button"
-                onClick={() => {
-                  forward.startSelectMany(selectable);
-                  if (menu.current) menu.current.open = false;
-                }}
-              >
-                {t("forward.selectMessages")}
-              </button>
-            )}
-            {downloadable.length > 0 && forward && (
-              <button
-                type="button"
-                onClick={() => {
-                  forward.downloadMany(downloadable);
-                  if (menu.current) menu.current.open = false;
-                }}
-              >
-                {t("mediaCollage.downloadSet")}
-              </button>
-            )}
-          </div>
-        </details>
+        <MessageMenu>
+          {(close) => (
+            <>
+              {gallery && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    gallery.open(messages[0]);
+                    close();
+                  }}
+                >
+                  {messages[0].type === WECHAT_MESSAGE_TYPE.VIDEO ? t("messageActions.openVideo") : t("messageActions.openPhoto")}
+                </button>
+              )}
+              {selectable.length > 0 && forward && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    forward.startSelectMany(selectable);
+                    close();
+                  }}
+                >
+                  {t("forward.selectMessages")}
+                </button>
+              )}
+              {downloadable.length > 0 && forward && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    forward.downloadMany(downloadable);
+                    close();
+                  }}
+                >
+                  {t("mediaCollage.downloadSet")}
+                </button>
+              )}
+            </>
+          )}
+        </MessageMenu>
       )}
     </div>
   );
@@ -508,6 +486,9 @@ function MediaCollageTileMenu({
   const replyable = Boolean(composer?.enabled && canReply(message));
   const forwardable = Boolean(forward?.enabled && canForwardMessage(message));
   const selectable = Boolean(forward && (forward.enabled || forward.downloadEnabled) && forward.canSelect(message));
+  const groupPins = useGroupPins();
+  const existingPin = groupPins?.canManage && groupPins.groupId === message.threadId ? groupPins.findPin(message) : undefined;
+  const canPinTile = Boolean(groupPins?.canManage && groupPins.groupId === message.threadId && (existingPin || isPinnableGroupMessage(message)));
   const favoritable = isFavoritableMessage(message);
   const momentShare = momentComposer ? prefillFromMessage(message) : null;
   const recallable = canRecall(message) || Boolean(recallState.operation);
@@ -583,6 +564,20 @@ function MediaCollageTileMenu({
           }}
         >
           {t("moments.shareToMoments")}
+        </button>
+      )}
+      {canPinTile && groupPins && (
+        <button
+          type="button"
+          role="menuitem"
+          disabled={groupPins.busy}
+          onClick={() => {
+            onClose();
+            if (existingPin) groupPins.requestUnpin(existingPin);
+            else groupPins.requestPin(message);
+          }}
+        >
+          {existingPin ? t("groupPins.unpinFromGroup") : t("groupPins.pinInGroup")}
         </button>
       )}
       {favoritable && (
