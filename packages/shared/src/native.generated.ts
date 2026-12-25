@@ -2410,7 +2410,31 @@ appName?: string,
 /**
  * True when subtype 33 carries a Mini Program profile card instead of a page share.
  */
-isProfileCard: boolean, } | { "kind": "channels_live",
+isProfileCard: boolean,
+/**
+ * Mini Program AppID from `<weappinfo><appid>`. Populated only on single-message reads
+ * (`GET /v1/accounts/{account}/messages/{id}`), omitted on lists, search, events, exports,
+ * quoted cards, and when absent.
+ */
+appId?: string,
+/**
+ * Mini Program username (`gh_…@app`) from `<weappinfo><username>`. Populated only on
+ * single-message reads (`GET /v1/accounts/{account}/messages/{id}`), omitted elsewhere
+ * and when absent.
+ */
+appUsername?: string,
+/**
+ * Mini Program page path including its query string as stored in `<weappinfo><pagepath>`.
+ * Populated only on single-message reads (`GET /v1/accounts/{account}/messages/{id}`),
+ * omitted elsewhere and when absent or over 8,192 bytes.
+ */
+pagePath?: string,
+/**
+ * Whether the card carries a share token (`<shareId>` or `<sharekey>`). The raw token is
+ * never returned. Populated only on single-message reads
+ * (`GET /v1/accounts/{account}/messages/{id}`), omitted elsewhere.
+ */
+hasShareToken?: boolean, } | { "kind": "channels_live",
 /**
  * Stream title or description when present.
  */

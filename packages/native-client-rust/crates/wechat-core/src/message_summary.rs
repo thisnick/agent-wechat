@@ -255,6 +255,34 @@ pub enum MessageSummary {
         /// True when subtype 33 carries a Mini Program profile card instead of a page share.
         #[serde(rename = "isProfileCard")]
         is_profile_card: bool,
+        /// Mini Program AppID from `<weappinfo><appid>`. Populated only on single-message reads
+        /// (`GET /v1/accounts/{account}/messages/{id}`), omitted on lists, search, events, exports,
+        /// quoted cards, and when absent.
+        #[serde(rename = "appId")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        app_id: Option<String>,
+        /// Mini Program username (`gh_…@app`) from `<weappinfo><username>`. Populated only on
+        /// single-message reads (`GET /v1/accounts/{account}/messages/{id}`), omitted elsewhere
+        /// and when absent.
+        #[serde(rename = "appUsername")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        app_username: Option<String>,
+        /// Mini Program page path including its query string as stored in `<weappinfo><pagepath>`.
+        /// Populated only on single-message reads (`GET /v1/accounts/{account}/messages/{id}`),
+        /// omitted elsewhere and when absent or over 8,192 bytes.
+        #[serde(rename = "pagePath")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        page_path: Option<String>,
+        /// Whether the card carries a share token (`<shareId>` or `<sharekey>`). The raw token is
+        /// never returned. Populated only on single-message reads
+        /// (`GET /v1/accounts/{account}/messages/{id}`), omitted elsewhere.
+        #[serde(rename = "hasShareToken")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        has_share_token: Option<bool>,
     },
     /// Shared WeChat Channels live stream card (type 49, subtype 63).
     ChannelsLive {

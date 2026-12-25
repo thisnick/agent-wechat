@@ -72,6 +72,9 @@ pub use message_summary::{
     RedPacketScene, RedPacketStatus, SplitBillInvolvement, TransferStatus,
 };
 mod mention_send;
+#[cfg(test)]
+mod mini_program_card_tests;
+mod mini_program_cards;
 mod mini_programs;
 pub use mini_programs::{
     MiniProgram, MiniProgramDomains, MiniProgramPackage, MiniProgramRelease, MiniProgramSubpackage,

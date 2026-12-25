@@ -5746,8 +5746,22 @@
           {
             "description": "Shared Mini Program card or Mini Program profile card (type 49, subtypes 33 and 36).",
             "properties": {
+              "appId": {
+                "description": "Mini Program AppID from `<weappinfo><appid>`. Populated only on single-message reads\n(`GET /v1/accounts/{account}/messages/{id}`), omitted on lists, search, events, exports,\nquoted cards, and when absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "appName": {
                 "description": "Mini Program display name when present.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "appUsername": {
+                "description": "Mini Program username (`gh_…@app`) from `<weappinfo><username>`. Populated only on\nsingle-message reads (`GET /v1/accounts/{account}/messages/{id}`), omitted elsewhere\nand when absent.",
                 "type": [
                   "string",
                   "null"
@@ -5760,6 +5774,13 @@
                   "null"
                 ]
               },
+              "hasShareToken": {
+                "description": "Whether the card carries a share token (`<shareId>` or `<sharekey>`). The raw token is\nnever returned. Populated only on single-message reads\n(`GET /v1/accounts/{account}/messages/{id}`), omitted elsewhere.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
               "isProfileCard": {
                 "description": "True when subtype 33 carries a Mini Program profile card instead of a page share.",
                 "type": "boolean"
@@ -5767,6 +5788,13 @@
               "kind": {
                 "const": "mini_program",
                 "type": "string"
+              },
+              "pagePath": {
+                "description": "Mini Program page path including its query string as stored in `<weappinfo><pagepath>`.\nPopulated only on single-message reads (`GET /v1/accounts/{account}/messages/{id}`),\nomitted elsewhere and when absent or over 8,192 bytes.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "title": {
                 "description": "Card title when present.",

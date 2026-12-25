@@ -604,11 +604,8 @@ pub(crate) fn app_msg_echo_matches(
         }
         3..=5 => xml_field(a, "url") == xml_field(b, "url"),
         33 | 36 => {
-            let weapp_key = |app: roxmltree::Node<'_, '_>| {
-                let info = xml_child(app, "weappinfo")?;
-                Some((xml_field(info, "username"), xml_field(info, "pagepath")))
-            };
-            weapp_key(a) == weapp_key(b)
+            crate::mini_program_cards::weapp_echo_key(a)
+                == crate::mini_program_cards::weapp_echo_key(b)
         }
         51 => {
             let finder_id = |app: roxmltree::Node<'_, '_>| {

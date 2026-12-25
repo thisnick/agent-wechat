@@ -174,6 +174,46 @@ curl -H "Authorization: Bearer $TOKEN" -o demo.wxapkg \
 - **Nothing is saved in the daemon.** Each request asks WeChat again.
 </Aside>
 
+### Read a Mini Program card's page link
+
+When someone sends a Mini Program card (app message subtype `33` or `36`), reading that single message shows the page link stored in the card. This reads only the saved message without contacting WeChat or running the Mini Program.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages get MESSAGE_ID
+```
+
+```text
+Summary:
+  App ID: wx0123456789abcdef
+  App Name: Express Demo
+  App Username: gh_0123456789ab@app
+  Has Share Token: Yes
+  Is Profile Card: No
+  Kind: mini_program
+  Page Path: pages/detail/index.html?waybillCode=DEMO123&from=share
+  Title: Parcel delivery status
+```
+
+Add `--json` to parse `summary.appId`, `summary.appUsername`, `summary.pagePath` and `summary.hasShareToken`.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID"
+```
+
+The response's `summary` gains `appId`, `appUsername` and `pagePath` (including its query string as stored) when present, plus `hasShareToken` (`true` or `false`). The token needs `read` scope.
+
+</TabItem>
+</Tabs>
+
+- **Only single-message reads include these fields.** Message lists, chat lists, search, exports, event streams, quoted replies and combined chat histories leave them out.
+- **Share tokens stay hidden.** `hasShareToken` says whether the card carries a WeChat share ID or share key without returning its value. Any parameter stored inside `pagePath`'s own query string is returned as stored.
+
 ## Set a reminder about a message
 
 WeChat can remind you of a message later. Only you see the reminder.
