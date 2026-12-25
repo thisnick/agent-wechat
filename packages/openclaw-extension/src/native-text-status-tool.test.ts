@@ -349,10 +349,10 @@ test("wechat_text_status enforces Claude CLI stored-session privacy differently 
   );
   assert.ok(setCase.getReads() >= 3);
 
-  // Mutation (`clear`) also warns that a change may already have been made.
+  // Mutation (`clear`) also warns that a change may already have been made and points to `get`.
   const clearCase = makeCli();
   clearCase.f.after(clearCase.corrupt);
-  await assert.rejects(clearCase.f.run({ action: "clear" }), /a change may already have been made/i);
+  await assert.rejects(clearCase.f.run({ action: "clear" }), /a change may already have been made.*action get before retrying/i);
 
   // Read (`get`) fails with the plain owner-session error without the mutation warning.
   const readCase = makeCli();

@@ -155,7 +155,7 @@ export function createNativeTextStatusTools(
   const gate = createOwnerSessionGate(context, {
     sessions: dependencies.sessions,
     routing: dependencies.routing,
-    afterChangeHint: "Check the active status with action get and retain the same idempotencyKey before retrying set.",
+    afterChangeHint: "Check the active status with action get before retrying; if retrying the same set, reuse its idempotencyKey.",
   });
   if (!gate) return [];
   const { accountId, guard, ownerSessionCurrent } = gate;
@@ -165,7 +165,7 @@ export function createNativeTextStatusTools(
       name: TOOL_NAME,
       label: "WeChat Text Status",
       description:
-        "View, set, clear, or list active icons for your own 24-hour WeChat personal text status. Optional and owner-only in a private owner session. Status reads are live from WeChat without storing a local copy. Setting a status requires an explicit visibility (everyone, only_me, visible_to, or hidden_from) and an idempotencyKey; always tell the owner who can see the status. Clearing ends any active status and takes no key.",
+        "View, set, clear, or list active icons for your own 24-hour WeChat personal text status. Optional and owner-only in a private owner session. Status reads are live from WeChat; an encrypted publish receipt is kept for 7 days to prevent duplicate posts. Setting a status requires an explicit visibility (everyone, only_me, visible_to, or hidden_from) and a fresh idempotencyKey for each new status; always tell the owner who can see the status. After an uncertain or timed-out set, check with action get before retrying. Clearing ends any active status and takes no key.",
       parameters: {
         type: "object",
         additionalProperties: false,
@@ -216,7 +216,8 @@ export function createNativeTextStatusTools(
             type: "string",
             minLength: 1,
             maxLength: 200,
-            description: "Required stable non-blank ASCII key for set so retries never publish twice; retain the same key after uncertain outcomes.",
+            description:
+              "Required non-blank ASCII key for set. Use a new key for each new status, including posting the same one again after it was cleared or expired; reuse a key only to retry the same set.",
           },
         },
       } as ChannelAgentTool["parameters"],
