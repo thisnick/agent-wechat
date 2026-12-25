@@ -34,3 +34,58 @@ test("a Channels contact card names its kind and verification", () => {
     "[Contact card (Channels)] Studio Acoustic (Verified · Music creator · Username: v2_example@finder)",
   );
 });
+
+test("Official Account multi-article pushes and template cards format cleanly with digests and URLs", () => {
+  const push = {
+    kind: "official_account_articles" as const,
+    accountName: "Harbour Hiking Club",
+    accountId: "gh_sim_harbour",
+    items: [
+      {
+        index: 0,
+        title: "Five quiet trails",
+        digest: "Routes and travel times",
+        url: "https://mp.weixin.qq.com/s?__biz=a&mid=1&idx=1&sn=s1",
+        articleReadable: true,
+      },
+      {
+        index: 1,
+        title: "Packing for ridge fog",
+        digest: "Layers and headlamps",
+        url: "https://mp.weixin.qq.com/s?__biz=a&mid=1&idx=2&sn=s2",
+        articleReadable: true,
+      },
+    ],
+  };
+  assert.equal(isKnownNativeSummary(push), true);
+  assert.equal(summaryQuoteLabel(push), "Official Account articles");
+  assert.equal(
+    formatNativeSummary(push),
+    [
+      "[Official Account · Harbour Hiking Club]",
+      "1. Five quiet trails",
+      "Routes and travel times",
+      "https://mp.weixin.qq.com/s?__biz=a&mid=1&idx=1&sn=s1",
+      "2. Packing for ridge fog",
+      "Layers and headlamps",
+      "https://mp.weixin.qq.com/s?__biz=a&mid=1&idx=2&sn=s2",
+    ].join("\n"),
+  );
+
+  const card = {
+    kind: "template_notification" as const,
+    accountName: "Harbour Transit",
+    title: "Ferry timetable update",
+    subtitle: "Weekend crossing",
+    fields: [{ label: "Route", value: "Central to North Pier" }],
+    url: "https://example.com/ferries/1",
+  };
+  assert.equal(isKnownNativeSummary(card), true);
+  assert.equal(summaryQuoteLabel(card), "notification");
+  assert.equal(
+    formatNativeSummary(card),
+    ["[Notification · Harbour Transit]", "Ferry timetable update", "Weekend crossing", "Route: Central to North Pier", "https://example.com/ferries/1"].join(
+      "\n",
+    ),
+  );
+});

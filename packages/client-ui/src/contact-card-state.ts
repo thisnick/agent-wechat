@@ -170,6 +170,8 @@ export function useContactCardState({
     actions,
     paused: contactRefreshing,
     fallbackRemark: savedContact?.remark,
+    fallbackDescription: savedContact?.description,
+    fallbackRemarkImageRevision: savedContact?.remarkImageRevision,
     fallbackStarred: savedContact?.starred,
     fallbackBlocked: savedContact?.blocked,
     fallbackLabels: savedContact?.labels,

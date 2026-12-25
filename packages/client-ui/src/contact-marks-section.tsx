@@ -1,78 +1,64 @@
-import { useId, useState, type ReactNode, type RefObject } from "react";
-import { t } from "./i18n.ts";
+import { useId, useState, type ReactNode } from "react";
+import type { Connection } from "./connection.ts";
+import type { useContactEditor } from "./contact-editor.ts";
+import { ContactPrivateNotes } from "./contact-private-notes.tsx";
 import type { ContactPrivacy } from "./contact-privacy.ts";
+import { t } from "./i18n.ts";
 import { InfoPopover } from "./info-popover.tsx";
 import { Switch } from "./primitives/switch.tsx";
 
 /**
  * Friend & request controls inside `ContactCard`:
- * - Remark (autosaved; ordinary & WeCom)
+ * - Private notes (remark, description, remark image for ordinary; remark only for WeCom)
  * - Moments privacy (`Chats only ⓘ` + `Hide My Posts` / `Hide Their Posts` for ordinary;
  *   only `Hide Their Posts` for WeCom requests; omitted for saved WeCom contacts)
  * - Block switch (ordinary & WeCom friends; turning ON opens inline confirm strip)
- * - Quiet `WeCom contact ⓘ` footer for WeCom contacts (no bulky warning box)
  */
 export function ContactMarksSection({
+  connection,
+  account,
+  friendId,
+  contactName,
   isFriend,
   isWeCom,
   removal,
-  denied,
-  hasSnapshot,
-  hasPrivacy,
   showPrivacy,
-  loading,
-  waiting,
-  readError,
-  locked,
   privacyLocked,
-  remarkInput,
-  remarkValue,
-  remarkTooLong,
-  remarkDetail,
-  remarkStatus,
-  onRemarkChange,
-  onRemarkBlur,
+  editor,
+  changed,
   privacy,
   privacyStatus,
-  privacyDetail,
   onPrivacyChange,
-  blocked,
   blockStatus,
-  blockDetail,
-  onBlockChange,
 }: {
+  connection: Connection;
+  account: string;
+  friendId: string | null;
+  contactName: string;
   isFriend: boolean;
   isWeCom: boolean;
   removal: boolean;
-  denied: boolean;
-  hasSnapshot: boolean;
-  hasPrivacy: boolean;
   showPrivacy: boolean;
-  loading: boolean;
-  waiting: boolean;
-  readError: string;
-  locked: boolean;
   privacyLocked: boolean;
-  remarkInput: RefObject<HTMLInputElement | null>;
-  remarkValue: string;
-  remarkTooLong: boolean;
-  remarkDetail: string | null;
-  remarkStatus?: ReactNode;
-  onRemarkChange: (value: string) => void;
-  onRemarkBlur: () => void;
+  editor: ReturnType<typeof useContactEditor>;
+  changed: () => void;
   privacy: ContactPrivacy;
   privacyStatus?: ReactNode;
-  privacyDetail: string | null;
   onPrivacyChange: (value: ContactPrivacy) => void;
-  blocked: boolean;
   blockStatus?: ReactNode;
-  blockDetail: string | null;
-  onBlockChange: (value: boolean) => void;
 }) {
   const remarkFieldId = useId();
   const [confirmBlock, setConfirmBlock] = useState(false);
 
-  const showRemark = isFriend && !removal && !denied && (hasSnapshot || !!remarkStatus);
+  const { denied, loading, waiting, readError, locked, blocked } = editor;
+  const hasSnapshot = !!editor.snapshot;
+  const hasPrivacy = !!editor.snapshot?.privacy || editor.privacyEdited;
+  const remarkState = editor.status("remark");
+  const descriptionState = editor.status("description");
+  const privacyDetail = editor.detail("privacy");
+  const blockDetail = editor.detail("block");
+
+  const showNotes = isFriend && !!friendId && !removal && !denied && (hasSnapshot || !!remarkState || !!descriptionState);
   const showBlock = isFriend && !removal && !denied && (hasSnapshot || !!blockStatus);
   // Saved WeCom contacts have no Moments privacy; WeCom requests allow only Hide Their Posts.
   const showOrdinaryPrivacy = showPrivacy && !isWeCom && (!isFriend || hasPrivacy || !!privacyStatus);
@@ -80,28 +66,43 @@ export function ContactMarksSection({
 
   return (
     <>
-      {showRemark && (
-        <div className="contact-remark">
-          <div className="contact-field-heading">
-            <label htmlFor={remarkFieldId}>{t("contactsUi.remark")}</label>
-            {remarkStatus}
-          </div>
-          <input
-            ref={remarkInput}
-            id={remarkFieldId}
-            value={remarkValue}
-            placeholder={t("contactsUi.remarkPlaceholder")}
-            disabled={locked}
-            aria-invalid={remarkTooLong || !!remarkDetail || undefined}
-            onChange={(e) => onRemarkChange(e.target.value)}
-            onBlur={onRemarkBlur}
-          />
-          {(remarkTooLong || remarkDetail) && (
-            <small className="contact-field-problem" role="alert">
-              {remarkTooLong ? t("contactsUi.remarkTooLong") : remarkDetail}
-            </small>
-          )}
-        </div>
+      {showNotes && (
+        <ContactPrivateNotes
+          connection={connection}
+          account={account}
+          friendId={friendId}
+          contactName={contactName}
+          isWeCom={isWeCom}
+          locked={locked}
+          checking={editor.checking}
+          remarkInput={editor.remarkInput}
+          remarkValue={editor.remarkValue}
+          remarkTooLong={editor.remarkTooLong}
+          remarkDetail={editor.detail("remark")}
+          remarkState={remarkState}
+          remarkRetry={editor.retry("remark")}
+          onRemarkChange={editor.setRemark}
+          onRemarkBlur={editor.leaveRemark}
+          descriptionInput={editor.descriptionInput}
+          descriptionValue={editor.descriptionValue}
+          descriptionBytes={editor.descriptionBytes}
+          descriptionTooLong={editor.descriptionTooLong}
+          descriptionInvalidChars={editor.descriptionInvalidChars}
+          descriptionEdited={editor.descriptionEdited}
+          descriptionDetail={editor.detail("description")}
+          descriptionState={descriptionState}
+          descriptionRetry={editor.retry("description")}
+          onDescriptionChange={editor.setDescription}
+          onDescriptionBlur={editor.leaveDescription}
+          remarkImageRevision={editor.remarkImageRevision}
+          remarkPending={editor.remarkPending}
+          dataReads={editor.dataReads}
+          getDataReads={editor.getDataReads}
+          onCheckEdit={editor.check}
+          onRetryOriginalEdit={editor.retryOriginal}
+          onRefreshContact={editor.refresh}
+          changed={changed}
+        />
       )}
 
       {(showOrdinaryPrivacy || showWeComRequestPrivacy || (isFriend && !removal && (loading || !!readError))) && (
@@ -195,7 +196,7 @@ export function ContactMarksSection({
                   setConfirmBlock(false);
                 } else {
                   setConfirmBlock(false);
-                  onBlockChange(false);
+                  editor.setBlocked(false);
                 }
               }}
             />
@@ -213,7 +214,7 @@ export function ContactMarksSection({
                   disabled={locked}
                   onClick={() => {
                     setConfirmBlock(false);
-                    onBlockChange(true);
+                    editor.setBlocked(true);
                   }}
                 >
                   {t("contactsUi.blockConfirmAction")}

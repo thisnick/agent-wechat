@@ -39,14 +39,22 @@ function fixture(extra: Record<string, unknown> = {}, deps: Record<string, unkno
           },
           sendContactRequest: async (...args: unknown[]) => {
             calls.push(["send", ...args]);
+            after();
+            return { id: "op", accountId: "a", kind: "contact_mutation" };
+          },
+          acceptContactRequest: async (...args: unknown[]) => {
+            calls.push(["accept", ...args]);
+            after();
             return { id: "op", accountId: "a", kind: "contact_mutation" };
           },
           removeContact: async (...args: unknown[]) => {
             calls.push(["remove", ...args]);
+            after();
             return { id: "op", accountId: "a", kind: "contact_mutation" };
           },
           deleteContactRequest: async (...args: unknown[]) => {
             calls.push(["delete", ...args]);
+            after();
             return { id: "op", accountId: "a", kind: "contact_mutation" };
           },
           operation: async () => ({ id: "op", accountId: "other", kind: "group_mutation" }),
@@ -410,6 +418,56 @@ test("owner, audience and account changes are rechecked across awaits before res
   };
   await assert.rejects(g.run({ action: "list" }), /stale/);
   assert.equal(g.calls.length, 0);
+
+  // Under host memoryAudience "owner-private", changing actions on
+  // wechat_contact_request warn that a change may already have been made, while
+  // reads fail with the plain guard error.
+  const sendDrifted = fixture();
+  sendDrifted.after(() => {
+    sendDrifted.cfg.channels["agent-wechat"].native.accountId = "other";
+  });
+  await assert.rejects(
+    sendDrifted.run({ action: "send", recipientRef: "opaque", message: "hello", idempotencyKey: "k-owner-private" }),
+    /configuration changed.*a change may already have been made.*same idempotency key/i,
+  );
+  assert.equal(sendDrifted.calls.length, 1);
+
+  const acceptRevoked = fixture();
+  acceptRevoked.after(() => {
+    acceptRevoked.context.assertMemoryAudienceCurrent = () => {
+      throw Error("audience expired");
+    };
+  });
+  await assert.rejects(
+    acceptRevoked.run({ action: "accept", id: "req-1", expectedVersion: "v1", idempotencyKey: "k-accept" }),
+    /audience expired.*a change may already have been made.*same idempotency key/i,
+  );
+  assert.equal(acceptRevoked.calls.length, 1);
+
+  const deleteRevoked = fixture();
+  deleteRevoked.after(() => {
+    deleteRevoked.context.assertMemoryAudienceCurrent = () => {
+      throw Error("audience expired");
+    };
+  });
+  await assert.rejects(
+    deleteRevoked.run({ action: "delete", id: "req-1", expectedVersion: "v1" }),
+    /audience expired.*a change may already have been made.*Inspect the request with list or get/i,
+  );
+  assert.equal(deleteRevoked.calls.length, 1);
+
+  const readRevoked = fixture();
+  readRevoked.after(() => {
+    readRevoked.context.assertMemoryAudienceCurrent = () => {
+      throw Error("audience expired");
+    };
+  });
+  await assert.rejects(readRevoked.run({ action: "list" }), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.match(error.message, /audience expired/i);
+    assert.doesNotMatch(error.message, /a change may already have been made/i);
+    return true;
+  });
 });
 test("one send preserves the caller's original greeting, recipient reference and stable key", async () => {
   const f = fixture();

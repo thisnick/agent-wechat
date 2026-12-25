@@ -27,7 +27,10 @@ use media::{PendingRecord, RecordReady};
 mod source;
 #[path = "forward_time.rs"]
 mod time;
-use source::{fallback_upload_name, upload_name};
+use source::{
+    fallback_upload_name, forward_image_quality, upload_name, PreparedForwardSource,
+    ORIGINAL_UPGRADE_WAIT_LIMIT,
+};
 
 const MAX_NOTE_BYTES: usize = 64 * 1024;
 const MAX_TITLE_BYTES: usize = 1024;
@@ -604,11 +607,8 @@ pub(crate) fn app_msg_echo_matches(
         }
         3..=5 => xml_field(a, "url") == xml_field(b, "url"),
         33 | 36 => {
-            let weapp_key = |app: roxmltree::Node<'_, '_>| {
-                let info = xml_child(app, "weappinfo")?;
-                Some((xml_field(info, "username"), xml_field(info, "pagepath")))
-            };
-            weapp_key(a) == weapp_key(b)
+            crate::mini_program_cards::weapp_echo_key(a)
+                == crate::mini_program_cards::weapp_echo_key(b)
         }
         51 => {
             let finder_id = |app: roxmltree::Node<'_, '_>| {
@@ -1359,6 +1359,7 @@ impl Core {
 
         let mut overall_code: Option<String> = None;
         let mut stop_state: Option<&'static str> = None;
+        let mut original_upgrade_budget = ORIGINAL_UPGRADE_WAIT_LIMIT;
 
         for idx in start_step..plan.steps.len() {
             // Honor user cancellation vs daemon shutdown BEFORE starting the next unstarted step.
@@ -1397,11 +1398,18 @@ impl Core {
                     kind,
                     filename,
                 } => {
-                    let asset = match self
-                        .resolve_source_media_asset(account, source_message_id, &cancel, None)
+                    match self
+                        .prepare_forward_media_source(
+                            account,
+                            source_message_id,
+                            *kind,
+                            filename.clone(),
+                            &cancel,
+                            &mut original_upgrade_budget,
+                        )
                         .await
                     {
-                        Ok(asset) => asset,
+                        Ok(prepared) => Some(prepared),
                         Err(err) => {
                             if codes::FORWARD_OPERATION_INTERRUPTED.is(&err)
                                 || (self.stopping.load(Ordering::Acquire)
@@ -1429,82 +1437,6 @@ impl Core {
                                 overall_code = Some("forward_media_unavailable".into());
                                 stop_state = Some("failed");
                             }
-                            break;
-                        }
-                    };
-                    if cancel.load(Ordering::SeqCst) {
-                        for item in receipts.items.iter_mut().skip(idx) {
-                            if item.state == "queued" {
-                                item.state = "cancelled".into();
-                            }
-                        }
-                        overall_code = Some("cancelled".into());
-                        stop_state = Some("cancelled");
-                        break;
-                    }
-                    if self.stopping.load(Ordering::Acquire) {
-                        bail!(codes::FORWARD_OPERATION_INTERRUPTED);
-                    }
-                    let core = self.clone();
-                    let account_s = account.to_owned();
-                    let asset_id = asset.id.clone();
-                    let media_kind = *kind;
-                    let desired_name = upload_name(
-                        filename.clone().or(asset.filename.clone()),
-                        fallback_upload_name(*kind),
-                    );
-                    let source = blocking(move || -> Result<String> {
-                        let mut stream =
-                            core.media_content_stream(&account_s, &asset_id, |_, _| None)?;
-                        let uploaded = if media_kind == MediaKind::Image
-                            && stream.content_type == "image/x-wxgf"
-                        {
-                            use std::io::Read;
-                            let mut raw = Vec::new();
-                            stream
-                                .body
-                                .take(crate::MAX_ORDINARY_SOURCE_BYTES as u64 + 1)
-                                .read_to_end(&mut raw)?;
-                            ensure!(
-                                raw.len() <= crate::MAX_ORDINARY_SOURCE_BYTES,
-                                codes::FORWARD_MEDIA_UNAVAILABLE
-                            );
-                            let decoded = wechat_media::wxgf_preview(&raw)?;
-                            let upload_name = match decoded.inspection.content_type.as_str() {
-                                "image/png" => "forwarded-image.png",
-                                "image/gif" => "forwarded-image.gif",
-                                _ => "forwarded-image.jpg",
-                            };
-                            core.upload_source(
-                                &account_s,
-                                upload_name,
-                                &decoded.inspection.content_type,
-                                &decoded.bytes,
-                            )?
-                        } else {
-                            core.upload_source_stream(
-                                &account_s,
-                                &desired_name,
-                                &stream.content_type,
-                                &mut stream.body,
-                            )?
-                        };
-                        Ok(uploaded.id)
-                    })
-                    .await;
-                    match source {
-                        Ok(source_id) => Some((source_id, None)),
-                        Err(_) => {
-                            receipts.items[idx].state = "failed".into();
-                            receipts.items[idx].error_code =
-                                Some("forward_media_unavailable".into());
-                            for rest in receipts.items.iter_mut().skip(idx + 1) {
-                                if rest.state == "queued" {
-                                    rest.state = "cancelled".into();
-                                }
-                            }
-                            overall_code = Some("forward_media_unavailable".into());
-                            stop_state = Some("failed");
                             break;
                         }
                     }
@@ -1669,7 +1601,9 @@ impl Core {
                         }
                         break;
                     }
-                    Some((String::new(), Some(prep_job.id)))
+                    Some(PreparedForwardSource::Sticker {
+                        preparation_id: prep_job.id,
+                    })
                 }
                 _ => None,
             };
@@ -1699,7 +1633,11 @@ impl Core {
             let began = match fenced {
                 Ok(began) => began,
                 Err(error) => {
-                    if let Some((source_id, _)) = prepared_source.filter(|(s, _)| !s.is_empty()) {
+                    if let Some(source_id) = prepared_source
+                        .as_ref()
+                        .and_then(PreparedForwardSource::media_source_id)
+                        .map(str::to_owned)
+                    {
                         let core = self.clone();
                         let account_s = account.to_owned();
                         let _ = blocking(move || {
@@ -1721,7 +1659,11 @@ impl Core {
                 }
             };
             if !began {
-                if let Some((source_id, _)) = prepared_source.filter(|(s, _)| !s.is_empty()) {
+                if let Some(source_id) = prepared_source
+                    .as_ref()
+                    .and_then(PreparedForwardSource::media_source_id)
+                    .map(str::to_owned)
+                {
                     let core = self.clone();
                     let account_s = account.to_owned();
                     let _ =
@@ -1734,10 +1676,17 @@ impl Core {
             // Submit ONCE according to step kind (never retry uncertain outcomes).
             let step_receipt = match &step.payload {
                 ForwardStepPayload::Media { kind, .. } => {
-                    let (source_id, _) = prepared_source.unwrap_or_default();
+                    let (source_id, actual_variant) = match prepared_source {
+                        Some(PreparedForwardSource::Media {
+                            source_id,
+                            actual_variant,
+                        }) => (source_id, actual_variant),
+                        _ => (String::new(), None),
+                    };
                     let send_key = format!("__fwd:{id}:{idx}");
                     let destination = plan.request.destination.clone();
                     let media_kind = *kind;
+                    let image_quality = forward_image_quality(media_kind, actual_variant);
                     let job = {
                         let guard = self.lock_account(account).await?;
                         let core = self.clone();
@@ -1757,7 +1706,7 @@ impl Core {
                                     play_seconds: None,
                                     duration_ms: None,
                                     video_quality: None,
-                                    image_quality: None,
+                                    image_quality,
                                     quote: None,
                                 },
                             ) {
@@ -1838,7 +1787,10 @@ impl Core {
                     }
                 }
                 ForwardStepPayload::Sticker { .. } => {
-                    let preparation_id = prepared_source.and_then(|(_, id)| id).unwrap_or_default();
+                    let preparation_id = match prepared_source {
+                        Some(PreparedForwardSource::Sticker { preparation_id }) => preparation_id,
+                        _ => String::new(),
+                    };
                     let send_key = format!("__fwd:{id}:{idx}");
                     let request = StickerSendRequest {
                         kind: crate::StickerSendKind::Sticker,

@@ -153,11 +153,15 @@ export function Dialog({
       aria-describedby={describedBy}
       aria-busy={busy || undefined}
       onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
+        event.stopPropagation();
         if (latestRef.current.closeDisabled) return;
         (latestRef.current.onEscape ?? latestRef.current.onClose)();
       }}
-      onClose={() => {
+      onClose={(event) => {
+        if (event.target !== event.currentTarget) return;
+        event.stopPropagation();
         if (closingInCleanupRef.current || dialogRef.current?.open) return;
         if (latestRef.current.closeDisabled) {
           const target = dialogRef.current;

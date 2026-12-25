@@ -3,6 +3,7 @@ import { ContactCardSendError } from "./contact-card-helpers.ts";
 import { FavoriteActionError } from "./favorites/favorites-helpers.ts";
 import { ForwardError } from "./forward-helpers.ts";
 import { t } from "./i18n.ts";
+import { OfficialAccountActionError } from "./official-accounts/official-account-error.ts";
 import { partialQuoteErrorMessages } from "./selection-quote.ts";
 import { StickerJobError } from "./sticker-jobs.ts";
 
@@ -11,6 +12,7 @@ export function readableError(error: unknown): string {
   if (error instanceof ContactCardSendError) return error.message;
   if (error instanceof ForwardError) return error.message;
   if (error instanceof FavoriteActionError) return error.message;
+  if (error instanceof OfficialAccountActionError) return error.message;
   if (error instanceof NativeApiError)
     return (
       (
@@ -65,11 +67,28 @@ export function readableError(error: unknown): string {
           unsupported_group_creation: t("session.groupCreationIsnTAvailable"),
           invalid_group_members: t("session.chooseDistinctContactsGroupCreation"),
           ordinary_contact_required: t("session.oneTheseContactsCannotAdded"),
+          ordinary_thread_required: t("conversationRow.markUnreadUnsupported"),
+          invalid_contact_input: t("session.invalidContactInput"),
+          contact_remark_image_not_set: t("session.contactRemarkImageNotSet"),
+          contact_remark_image_unavailable: t("session.contactRemarkImageUnavailable"),
+          contact_remark_image_update_failed: t("session.contactRemarkImageUpdateFailed"),
+          invalid_contact_remark_image: t("contactsUi.remarkImageFormatError"),
+          image_size_limit: t("contactsUi.remarkImageFormatError"),
           ordinary_group_required: t("session.refreshGroupCheckStillMember"),
           group_contact_unavailable: t("session.refreshGroupBeforeChangingSettings"),
           group_state_incomplete: t("session.refreshGroupBeforeChangingSettings"),
           contact_snapshot_unavailable: t("session.refreshGroupBeforeChangingSettings"),
           group_qr_code_unavailable: t("session.groupQrUnavailable"),
+          group_pin_rejected: t("groupPins.changeRejected"),
+          group_pin_uncertain: t("groupPins.changeUncertain"),
+          group_pin_not_found: t("groupPins.pinAlreadyRemoved"),
+          group_pin_limit_reached: t("groupPins.limitReachedError"),
+          group_pin_unsupported_message: t("groupPins.unsupportedMessage"),
+          group_pins_unavailable: t("groupPins.loadUnavailable"),
+          group_pin_id_invalid: t("groupPins.invalidPinId"),
+          group_change_rejected: t("groupAdmin.changeRejected"),
+          group_change_uncertain: t("groupAdmin.changeUncertain"),
+          group_member_not_found: t("groupAdmin.memberNotFound"),
           invalid_group_operation: t("session.invalidGroupOperation"),
           operation_cannot_cancel: t("session.changeHasStartedCanNo"),
           invalid_group_text: t("session.useNameMost512Utf"),

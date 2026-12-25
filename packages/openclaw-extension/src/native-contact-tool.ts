@@ -4,7 +4,6 @@ import { ensureNativeHost } from "./native-host.ts";
 import { createOwnerSessionGate, type OwnerRouteResolver, type OwnerSessionReader } from "./owner-session-guard.ts";
 
 const names = ["wechat_contacts", "wechat_contact_request"];
-
 /** Account-wide contact tools require live owner authority in the owner's private chat. */
 export function createNativeContactTools(
   context: OpenClawPluginToolContext,
@@ -15,7 +14,7 @@ export function createNativeContactTools(
     routing: dependencies.routing,
   });
   if (!gate) return [];
-  const { accountId, guard, ownerSessionCurrent } = gate;
+  const { accountId, guard, ownerSessionCurrent, recheckAfterCall } = gate;
   const text = (description: string, maxLength = 8192) => ({
     type: "string",
     minLength: 1,
@@ -199,11 +198,15 @@ export function createNativeContactTools(
             break;
           }
         }
-      guard(signal);
       // Only a change may have done something by now; a read just fails with the
       // plain owner-session error.
-      await ownerSessionCurrent(CHANGE_ACTIONS.has(action));
-      guard(signal);
+      const afterChangeHint =
+        action === "remove"
+          ? "Inspect the contact with get or list before retrying."
+          : action === "delete"
+            ? "Inspect the request with list or get before retrying."
+            : undefined;
+      await recheckAfterCall(CHANGE_ACTIONS.has(action), afterChangeHint, signal);
       const details = { accountId, result };
       return { content: [{ type: "text" as const, text: JSON.stringify(details) }], details };
     },

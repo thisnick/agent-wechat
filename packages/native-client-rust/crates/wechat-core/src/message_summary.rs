@@ -397,6 +397,88 @@ pub enum MessageSummary {
         #[ts(optional)]
         suffix: Option<String>,
     },
+    /// Official Account single- or multi-article push (`<mmreader><category><item>`).
+    OfficialAccountArticles {
+        /// Display name of the Official Account that sent the push, when carried in the message.
+        #[serde(rename = "accountName")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        account_name: Option<String>,
+        /// Username of the Official Account that sent the push, when carried in the message.
+        #[serde(rename = "accountId")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        account_id: Option<String>,
+        /// Total article count when `items` is truncated for thread previews.
+        #[serde(rename = "totalCount")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        total_count: Option<u32>,
+        /// Articles in this push in order (`0` is the cover article; `1..N-1` are secondary items).
+        items: Vec<OfficialAccountArticleItem>,
+    },
+    /// Official Account or Service Notification template card (`<mmreader><template_detail>`).
+    TemplateNotification {
+        /// Card title when present.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        title: Option<String>,
+        /// Secondary description when present and distinct from `title`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        subtitle: Option<String>,
+        /// Publishing account display name when present.
+        #[serde(rename = "accountName")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        account_name: Option<String>,
+        /// Ordered key/value detail rows carried on the template card.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<_>")]
+        fields: Vec<TemplateNotificationField>,
+        /// Destination `http` or `https` URL when carried on the card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        url: Option<String>,
+    },
+}
+
+/// One article entry inside an Official Account `<mmreader>` push message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OfficialAccountArticleItem {
+    /// Zero-based position of this article within the push (`0` is the cover article).
+    pub index: u32,
+    /// Article title. May be empty when the push only carries a link or digest.
+    pub title: String,
+    /// Short summary text carried on the item. Omitted when absent or identical to `title`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub digest: Option<String>,
+    /// Validated `http` or `https` address of the article. Omitted when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub url: Option<String>,
+    /// Validated `http` or `https` cover image address. Omitted when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cover_url: Option<String>,
+    /// Publication timestamp as RFC 3339 when supplied in `<pub_time>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub published_at: Option<String>,
+    /// True when `url` points at `mp.weixin.qq.com` and can be read via `GET /messages/{id}/article?item=<index>`.
+    pub article_readable: bool,
+}
+
+/// One label/value row inside a WeChat template notification card.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateNotificationField {
+    /// Field label (may be empty for standalone value rows).
+    pub label: String,
+    /// Field value.
+    pub value: String,
 }
 
 /// One entry of a Group Note.
@@ -453,6 +535,9 @@ pub(crate) fn parse_app_notice_summary(
         // the plain-text field rather than exposing that document as markup.
         87 => crate::links::text(app, "textannouncement", 16384)
             .map(|text| MessageSummary::GroupAnnouncement { text }),
+        crate::app_subtypes::LINK => {
+            crate::official_account_messages::parse_mmreader_summary(app, subtype)
+        }
         _ => None,
     }
 }

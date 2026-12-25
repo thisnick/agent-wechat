@@ -46,6 +46,8 @@ import { useMessageSelection } from "./message-selection.ts";
 import { FavoritesSidebar } from "./favorites/favorites-sidebar.tsx";
 import { parseFavoriteRouteId } from "./favorites/favorites-helpers.ts";
 import { useFavorites } from "./favorites/use-favorites.ts";
+import { OfficialAccountsSidebar } from "./official-accounts/official-accounts-sidebar.tsx";
+import { useOfficialAccounts } from "./official-accounts/use-official-accounts.ts";
 import { MomentComposerProvider } from "./moments/moment-composer-context.tsx";
 import { useMomentFeedStatus } from "./moments/use-moment-feed-status.ts";
 import { useMomentNotices } from "./moments/use-moment-notices.ts";
@@ -104,7 +106,17 @@ function homeRoute(connection: Connection, accounts: Account[]): Exclude<Route, 
   if (!returning) return { name: "accounts", server };
   const section = connection.cache.view(returning.id).section;
   const name =
-    section === "me" ? "me" : section === "contacts" ? "contacts" : section === "favorites" ? "favorites" : section === "moments" ? "moments" : "chats";
+    section === "me"
+      ? "me"
+      : section === "contacts"
+        ? "contacts"
+        : section === "favorites"
+          ? "favorites"
+          : section === "official-accounts"
+            ? "official-accounts"
+            : section === "moments"
+              ? "moments"
+              : "chats";
   return { name, server, account: returning.id };
 }
 function App() {
@@ -612,7 +624,7 @@ function Chats({
   const lastView = useRef<ViewRoute>({ name: "chats", ...here });
   if (isViewRoute(route)) lastView.current = route;
   const view = isViewRoute(route) ? route : lastView.current;
-  const section: "chats" | "contacts" | "favorites" | "moments" | "me" =
+  const section: "chats" | "contacts" | "favorites" | "official-accounts" | "moments" | "me" =
     view.name === "me"
       ? "me"
       : view.name === "moments" || view.name === "moment-album" || view.name === "moment-notices" || view.name === "moment-detail"
@@ -621,13 +633,16 @@ function Chats({
           ? "contacts"
           : view.name === "favorites" || view.name === "favorite" || view.name === "favorite-new"
             ? "favorites"
-            : "chats";
+            : view.name === "official-accounts" || view.name === "official-account"
+              ? "official-accounts"
+              : "chats";
   const callSplitActive =
     callStageOpen &&
     callSplitChat &&
     view.name !== "friend-requests" &&
     view.name !== "contact-labels" &&
     section !== "favorites" &&
+    section !== "official-accounts" &&
     section !== "moments" &&
     section !== "me";
   const contactLabels = useContactLabels(connection, state.account, section === "contacts");
@@ -638,6 +653,19 @@ function Chats({
     account: state.account,
     active: section === "favorites",
     selectedId: selectedFavoriteId,
+  });
+  const selectedOfficialAccountId = view.name === "official-account" ? view.officialAccount : null;
+  const [mobileOfficialFeedOpen, setMobileOfficialFeedOpen] = useState(false);
+  useEffect(() => {
+    if (section !== "official-accounts" || view.name === "official-account") {
+      setMobileOfficialFeedOpen(false);
+    }
+  }, [section, view.name]);
+  const officialAccounts = useOfficialAccounts({
+    connection,
+    account: state.account,
+    active: section === "official-accounts",
+    selectedId: selectedOfficialAccountId,
   });
   const momentNotices = useMomentNotices(connection, state.account);
   const momentFeedStatus = useMomentFeedStatus(connection, state.account);
@@ -657,6 +685,8 @@ function Chats({
     view.name === "contact-labels" ||
     view.name === "favorite" ||
     view.name === "favorite-new" ||
+    view.name === "official-account" ||
+    (view.name === "official-accounts" && mobileOfficialFeedOpen) ||
     section === "moments" ||
     section === "me";
   const conversationVisible = useConversationVisible({
@@ -1007,6 +1037,7 @@ function Chats({
         view.name === "friend-requests" ||
         view.name === "contact-labels" ||
         section === "favorites" ||
+        section === "official-accounts" ||
         section === "moments" ||
         section === "me"
       ) {
@@ -1047,6 +1078,25 @@ function Chats({
           here={here}
           selectedId={selectedFavoriteId}
           favorites={favorites}
+          localHubBanner={localHubBanner}
+          localHubStatus={localHubStatus}
+          setFocusTroubleshoot={setFocusTroubleshoot}
+        />
+      ) : section === "official-accounts" ? (
+        <OfficialAccountsSidebar
+          connection={connection}
+          state={state}
+          account={account}
+          simulator={simulator}
+          here={here}
+          selectedId={selectedOfficialAccountId}
+          officialAccounts={officialAccounts}
+          onOpenFeed={() => {
+            setMobileOfficialFeedOpen(true);
+            if (route.name !== "official-accounts") {
+              router.push({ name: "official-accounts", ...here });
+            }
+          }}
           localHubBanner={localHubBanner}
           localHubStatus={localHubStatus}
           setFocusTroubleshoot={setFocusTroubleshoot}
@@ -1140,6 +1190,9 @@ function Chats({
           requests={requests}
           setRequestSelection={setRequestSelection}
           favorites={favorites}
+          officialAccounts={officialAccounts}
+          mobileOfficialFeedOpen={mobileOfficialFeedOpen}
+          onCloseMobileOfficialFeed={() => setMobileOfficialFeedOpen(false)}
           momentNotices={momentNotices}
           momentFeedStatus={momentFeedStatus}
           momentsFeedReloadToken={momentsFeedReloadToken}

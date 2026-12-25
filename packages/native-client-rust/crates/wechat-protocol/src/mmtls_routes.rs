@@ -20,6 +20,8 @@ impl std::error::Error for UnsupportedNativeRoute {}
 const EXACT_SHORT_ROUTES: &[&str] = &[
     crate::miniprogram::INFO_PATH,
     crate::miniprogram::PACKAGE_LINK_PATH,
+    crate::official_accounts::BIZ_ATTR_SYNC_PATH,
+    crate::official_accounts::SUBSCRIBE_MSG_PATH,
     "/cgi-bin/micromsg-bin/mm_ilink_cloud_app_auth",
     "/cgi-bin/mmpay-bin/receivewxhb",
     "/cgi-bin/mmpay-bin/openwxhb",
@@ -110,6 +112,21 @@ mod tests {
                 .unwrap_err()
                 .is::<UnsupportedNativeRoute>());
         }
+    }
+    #[test]
+    fn official_account_attr_sync_and_notices_routes_are_allowed_only_exactly() {
+        for path in [
+            "/cgi-bin/mmbiz-bin/bizattr/bizattrsync",
+            "/cgi-bin/mmbiz-bin/bizattr/subscribemsg",
+        ] {
+            assert!(validate_short_route(path).is_ok());
+            for suffix in ["2", "/", "/extra", "?x=1", "#x", "\0"] {
+                assert!(validate_short_route(&format!("{path}{suffix}")).is_err());
+            }
+        }
+        assert!(validate_short_route("/cgi-bin/mmbiz-bin/bizattr/other").is_err());
+        assert!(validate_short_route("/cgi-bin/mmbiz-bin/bizattr/bizprofilev2").is_err());
+        assert!(validate_short_route("/cgi-bin/mmbiz-bin/timeline/getrecommendfeedsv2").is_err());
     }
     #[test]
     fn language_detection_is_the_only_route_of_its_folder() {

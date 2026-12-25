@@ -40,7 +40,7 @@ impl Core {
                     && if thread_id.ends_with("@chatroom") {
                         p::scalar(&fields, 8)? & 0x10000000 != 0
                     } else {
-                        p::scalar(&fields, 83)? & 0x80 != 0
+                        p::optional(&fields, 83)?.is_some() && p::scalar(&fields, 83)? & 0x80 != 0
                     };
                 requests
             }

@@ -18,7 +18,10 @@ pub(crate) enum ImageVariantSizing {
     /// The first recipe without enlarging.
     DownscaleOnly,
     /// The official clients' sizes, formats and white background; see `media_image_official.rs`.
+    /// Kept for jobs uploaded before lossless PNG metadata stripping was introduced.
     Official,
+    /// Official clients' recipe with lossless metadata stripping for unresized PNG standard copies.
+    OfficialStripPng,
 }
 
 /// Maximum edge accepted when decoding an outbound image or Favorites note picture.
@@ -71,9 +74,21 @@ pub(crate) fn image_variants(
 ) -> Result<ImageCopies> {
     let standard = standard.map(supplied_jpeg).transpose()?;
     let thumbnail = thumbnail.map(supplied_jpeg).transpose()?;
-    if let ImageVariantSizing::Official = sizing {
-        let with_original = quality == ImageSendQuality::Original;
-        return official::official_image_copies(bytes, standard, thumbnail, with_original);
+    match sizing {
+        ImageVariantSizing::Official => {
+            let with_original = quality == ImageSendQuality::Original;
+            return official::official_image_copies_legacy_png(
+                bytes,
+                standard,
+                thumbnail,
+                with_original,
+            );
+        }
+        ImageVariantSizing::OfficialStripPng => {
+            let with_original = quality == ImageSendQuality::Original;
+            return official::official_image_copies(bytes, standard, thumbnail, with_original);
+        }
+        ImageVariantSizing::Legacy | ImageVariantSizing::DownscaleOnly => {}
     }
     let decoded = decode_send_image(bytes)?;
     let (original, original_image) = match quality {
@@ -239,9 +254,9 @@ pub(crate) fn fit_jpeg(
 ) -> Result<Vec<u8>> {
     let input_edge = match sizing {
         ImageVariantSizing::Legacy => u32::MAX,
-        ImageVariantSizing::DownscaleOnly | ImageVariantSizing::Official => {
-            image.width().max(image.height())
-        }
+        ImageVariantSizing::DownscaleOnly
+        | ImageVariantSizing::Official
+        | ImageVariantSizing::OfficialStripPng => image.width().max(image.height()),
     };
     for edge in [max_edge, max_edge / 2, max_edge / 4, max_edge / 8] {
         let edge = edge.max(1).min(input_edge);

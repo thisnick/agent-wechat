@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
 description: 列出和搜索聊天与消息，阅读分享的文章，查找小程序，置顶和折叠聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈及其通知。
-sourceHash: "bbbd529bf965"
+sourceHash: "abcb471bb918"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -101,10 +101,11 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages?query=inv
 </TabItem>
 <TabItem label="CLI">
 
-使用 `wx messages list --json` 输出中的消息 ID。
+使用 `wx messages list --json` 输出中的消息 ID。对于包含多篇文章的公众号推送，传入 `--item N`（`0` 是头条文章，`1` 是第二篇，依此类推）。
 
 ```bash
 wx messages article MESSAGE_ID
+wx messages article MESSAGE_ID --item 1
 ```
 
 ```text
@@ -124,6 +125,7 @@ We are open on **Saturday** from 10:00.
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/article"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/article?item=1"
 ```
 
 响应包含 `url`（消息中携带的链接）、`title`、`markdown`，以及页面提供时的 `author`、`accountName`、`publishedAt` 和 `media`。令牌需要 `read` 权限范围。
@@ -134,11 +136,72 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_I
 守护进程会以你的账号身份、与微信相同的方式打开页面，并且不运行页面中的任何脚本。文字、标题、列表、引用、代码、简单表格和链接会保留在 `markdown` 中（纯媒体页面的 `markdown` 可能为空）；可见的图片、视频或音频链接、嵌入式播放器以及仅含 ID 的媒体引用，会按文档中的顺序出现在 `media` 中。小程序卡片会被省略。内容不会被保存，因此每次请求都会重新获取页面。
 
 <Aside title="使用提示">
-- **只读取文章链接。** 不含链接的消息，或指向其他网站的链接，会返回 `article_link_required`（HTTP 409）。
-- **页面不是文章时返回 `article_unavailable`（HTTP 502）**，并附带说明具体情况的 `reason`（例如 `timeout`、`destination_not_allowed`、`redirect_not_allowed`、`too_many_redirects`、带整数 `upstreamStatus` 的 `http_status`、`body_missing` 或 `body_empty`）。`article_upstream_rejected` 表示微信拒绝为该账号打开此页面。
+- **只读取文章链接。** 不含链接的消息，或指向其他网站的链接，会返回 `article_link_required`（HTTP 409）。`--item` / `item=` 的索引超出范围时，会返回 `article_item_not_found`（HTTP 404）。
+- **页面不是文章时返回 `article_unavailable`（HTTP 502）**，并附带说明具体情况的 `reason`（例如 `timeout`、`destination_not_allowed`、`redirect_not_allowed`、`too_many_redirects`、带整数 `upstreamStatus` 的 `http_status`、`body_missing` 或 `body_empty`）。`article_upstream_rejected` 表示微信拒绝为该账号打开此页面。`article_blocked` 表示微信返回的是拦截提示页，而不是文章；这种情况尚未用真实文章确认过。
 - **每次读取都会向微信请求每个页面一次**，与你在应用中点击链接时发出的请求相同。
 - **在应用中，图片会直接通过 HTTPS 从微信的图片服务器（`mmbiz.qpic.cn`、`mmbiz.qlogo.cn`）加载**，且不发送 Referer。桌面应用中其他服务器的图片，或任何无法加载的图片，会显示为可在浏览器中打开的链接。
 </Aside>
+
+## 阅读与管理公众号 \{#read-and-manage-official-accounts}
+
+浏览你关注的公众号、按准确的微信号搜索、关注或取消关注公众号、为其加星标、查看或点击自定义菜单按钮、读取订阅消息通知设置、从微信刷新公开资料，以及在同一个信息流中阅读已保存的多图文推送。你关注的公众号同样支持 `wx chats pin` 和 `wx chats mute`。
+
+<Tabs syncKey="client">
+<TabItem label="App">
+
+在导航栏中打开**公众号**标签，即可看到你所关注公众号的已保存文章合并信息流。在侧边栏中可按订阅号、服务号或星标进行筛选。选择 **+**，输入准确的微信号（或直接输入 `gh_` 开头的 ID），即可搜索并关注公众号。选中一个公众号可以查看其资料、加星标或取消星标、从微信刷新资料、取消关注，或打开其聊天。多图文推送和模板消息卡片会在聊天中完整显示每一项和每个字段，每篇可阅读的文章都会在内置阅读器中打开。
+
+</TabItem>
+<TabItem label="CLI">
+
+```bash
+wx official-accounts list
+wx official-accounts list --kind subscription --starred
+wx official-accounts get gh_example
+wx official-accounts refresh gh_example
+wx official-accounts feed --limit 20
+wx official-accounts feed --account-id gh_example
+wx official-accounts search exact_wechat_id
+wx official-accounts follow --target-ref TARGET_REF
+wx official-accounts follow gh_example
+wx official-accounts star gh_example
+wx official-accounts unstar gh_example
+wx official-accounts unfollow gh_example
+wx official-accounts menu gh_example
+wx official-accounts menu click gh_example --button-id 10 --key k_help
+wx official-accounts notices gh_example
+wx chats pin gh_example
+wx chats mute gh_example
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example"
+curl -X POST -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example/refresh"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/feed?limit=20"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"query":"exact_wechat_id"}' "$WX/accounts/$ACCOUNT/official-accounts/search"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: follow-1" \
+  -H "Content-Type: application/json" -d '{"targetRef":"TARGET_REF"}' \
+  "$WX/accounts/$ACCOUNT/official-accounts"
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"starred":true}' "$WX/accounts/$ACCOUNT/official-accounts/gh_example/star"
+curl -X DELETE -H "Authorization: Bearer $TOKEN" \
+  "$WX/accounts/$ACCOUNT/official-accounts/gh_example"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example/menu"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: click-1" \
+  -H "Content-Type: application/json" -d '{"buttonId":10,"key":"k_help"}' \
+  "$WX/accounts/$ACCOUNT/official-accounts/gh_example/menu-clicks"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example/notices"
+```
+
+读取、搜索、菜单和通知相关的路由需要 `read` 权限范围；点击菜单按钮需要 `send` 权限范围和 `Idempotency-Key`；关注、取消关注和加星标需要 `admin` 权限范围。关注时必须提供 `Idempotency-Key` 请求头，并可以使用 `search` 返回的不透明 `targetRef`，也可以直接传入 `gh_` 开头的 `id`。通知设置（`notices`）为只读。`feed` 中的每一项都会列出该次推送的全部文章，并附带从 0 开始的 `index`，将其传给 `GET /messages/{id}/article?item=<index>` 即可读取。
+
+</TabItem>
+</Tabs>
 
 ## 查找小程序 \{#look-up-a-mini-program}
 
@@ -174,6 +237,47 @@ curl -H "Authorization: Bearer $TOKEN" -o demo.wxapkg \
 - **程序包是他人的代码。** 守护进程会用微信的 MD5 校验它，这只能说明文件完整到达，并不代表可以安全运行。
 - **守护进程不保存任何内容。** 每次请求都会再次向微信获取。
 </Aside>
+
+### 读取小程序卡片的页面链接 \{#read-a-mini-program-cards-page-link}
+
+当有人发送小程序卡片（应用消息子类型为 `33` 或 `36`）时，单独读取该消息即可看到卡片中保存的页面链接。这只会读取已保存的消息，不会联系微信，也不会运行小程序。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages get MESSAGE_ID
+```
+
+```text
+Mini Program:
+  App ID: wx0123456789abcdef
+  App Username: gh_0123456789ab@app
+  Has Share Token: Yes
+  Page Path: pages/detail/index.html?waybillCode=DEMO123&from=share
+Summary:
+  App Name: Express Demo
+  Is Profile Card: No
+  Kind: mini_program
+  Title: Parcel delivery status
+```
+
+添加 `--json` 即可解析 `miniProgram.appId`、`miniProgram.appUsername`、`miniProgram.pagePath` 和 `miniProgram.hasShareToken`。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID"
+```
+
+响应包含 `miniProgram` 对象（存在时包括 `appId`、`appUsername` 和 `pagePath`，`pagePath` 按保存的原样包含其查询字符串），以及 `hasShareToken`（`true` 或 `false`）。`summary` 与消息列表中的保持一致。令牌需要 `read` 权限范围。
+
+</TabItem>
+</Tabs>
+
+- **只有单条消息的读取会包含 `miniProgram`。** 消息列表、聊天列表、搜索、导出、事件流、引用回复和合并的聊天记录都不会包含它。
+- **分享令牌不会显示。** `hasShareToken` 只说明卡片是否带有微信分享 ID 或分享密钥，不返回其值。`pagePath` 自身查询字符串中保存的参数会按原样返回。
 
 ## 设置消息提醒 \{#set-a-reminder-about-a-message}
 
@@ -388,6 +492,11 @@ wx events watch --cursor-file ~/.cache/wx-events.cursor
 要稍后再回到某个聊天，可以将其标记为未读，与在微信的聊天列表中操作相同：
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+在聊天列表中右键点击会话，或在悬停或触屏时选择 **···** 按钮，然后选择**标为未读**。对于已有未读角标的聊天，同一菜单会提供**标为已读**。
+
+</TabItem>
 <TabItem label="CLI">
 
 ```bash
@@ -523,6 +632,8 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json
    wx moments list --author WXID
    ```
 
+   添加 `--pinned` 可只列出此人在相册中置顶的动态。
+
 2. 将页面中的 `next` 值作为 `--before` 传入，即可阅读更早的动态。使用动态 ID 和位置保存照片或视频：
 
    ```bash
@@ -538,12 +649,12 @@ curl -H "Authorization: Bearer $TOKEN" -o photo.jpg \
   "$WX/accounts/$ACCOUNT/moments/POST_ID/media/0/content"
 ```
 
-若要查看相册，请添加 `author=WXID`；若要查看更早的动态，请添加 `before=NEXT`。
+若要查看相册，请添加 `author=WXID`；若要只查看置顶动态，请在此基础上添加 `pinned=true`；若要查看更早的动态，请添加 `before=NEXT`。
 
 </TabItem>
 </Tabs>
 
-第一页来自微信；更早的页面则来自 Profile，直到其中保存的动态用完为止。若要重新从微信获取较早的页面（例如查看新的点赞和评论），请添加 `--refresh`（HTTP API 中为 `refresh=true`）。动态、照片和视频以官方客户端的格式保存在 Profile 中。点赞和评论的方法请参见[朋友圈点赞与评论](/use/send/#react-to-moments)；发表或删除你自己的动态，请参见[发表朋友圈](/use/send/#post-to-moments)。
+第一页来自微信；更早的页面则来自 Profile，直到其中保存的动态用完为止。若要重新从微信获取较早的页面（例如查看新的点赞和评论），请添加 `--refresh`（HTTP API 中为 `refresh=true`）。动态的 `pinned` 表示其作者在上次读取该动态时是否已将其置顶。动态、照片和视频以官方客户端的格式保存在 Profile 中。点赞和评论的方法请参见[朋友圈点赞与评论](/use/send/#react-to-moments)；发表或删除你自己的动态，请参见[发表朋友圈](/use/send/#post-to-moments)。
 
 照片和视频只通过加密连接下载，并会检查服务器的证书。与官方客户端一样，位于微信视频服务器上的视频通过朋友圈 CDN 获取；其他内容则从其自身服务器通过 HTTPS 获取。官方客户端会回退到未加密连接的情况，agent-wechat 会改用 HTTPS 或拒绝下载。如果服务器出示的证书与其名称不匹配，下载会失败并返回 `moments_media_certificate_mismatch`，守护进程日志会列出主机名以及证书涵盖的名称。
 

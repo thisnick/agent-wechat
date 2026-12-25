@@ -393,6 +393,7 @@ test("registration separates default current-thread tools from optional account-
     "wechat_contacts",
     "wechat_contact_request",
     "wechat_text_status",
+    "wechat_official_accounts",
   ]);
   for (const name of archiveNames) assert.equal(manifest.toolMetadata[name].optional, true);
   for (const tool of fixture().tools) {
@@ -1231,4 +1232,59 @@ test("history tools expose contact card details and forwarded batches (49/19 and
   assert.equal(single.details.summary.contactId, undefined);
   assert.equal(single.details.summary.isSelf, undefined);
   assert.equal(single.details.summary.avatarAvailable, undefined);
+});
+
+test("history and single-message lookup tools omit Mini Program link metadata", async (t) => {
+  const value = await mediaFixture(t);
+  value.setMessages([
+    {
+      id: "mp-1",
+      accountId: "a",
+      threadId: "room@chatroom",
+      senderId: "u1",
+      direction: "incoming",
+      type: 49,
+      appMessageType: 33,
+      body: "[Mini Program]\nExpress Demo\nParcel delivery status",
+      summary: {
+        kind: "mini_program",
+        appName: "Express Demo",
+        title: "Parcel delivery status",
+        isProfileCard: false,
+      },
+      miniProgram: {
+        appId: "wx0123456789abcdef",
+        appUsername: "gh_0123456789ab@app",
+        pagePath: "pages/detail/index.html?waybillCode=DEMO123",
+        hasShareToken: true,
+      },
+    },
+  ]);
+  const listed = (await value.run("wechat_history", {})) as {
+    details: { items: Array<{ summary?: unknown }> };
+  };
+  assert.equal(listed.details.items.length, 1);
+  assert.deepEqual(listed.details.items[0].summary, {
+    kind: "mini_program",
+    appName: "Express Demo",
+    title: "Parcel delivery status",
+    isProfileCard: false,
+  });
+  for (const hidden of ["wx0123456789abcdef", "gh_0123456789ab@app", "DEMO123", "hasShareToken", "miniProgram"]) {
+    assert.ok(!JSON.stringify(listed).includes(hidden));
+  }
+
+  const single = (await value.run("wechat_message", { messageId: "mp-1" })) as {
+    details: { body?: string; summary?: unknown };
+  };
+  assert.equal(single.details.body, "[Mini Program · Express Demo]\nParcel delivery status");
+  assert.deepEqual(single.details.summary, {
+    kind: "mini_program",
+    appName: "Express Demo",
+    title: "Parcel delivery status",
+    isProfileCard: false,
+  });
+  for (const hidden of ["wx0123456789abcdef", "gh_0123456789ab@app", "DEMO123", "hasShareToken", "miniProgram"]) {
+    assert.ok(!JSON.stringify(single).includes(hidden));
+  }
 });
