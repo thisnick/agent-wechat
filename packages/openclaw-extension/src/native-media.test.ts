@@ -736,7 +736,7 @@ test("Official Account article pushes with links preserve URLs and cover preview
       title: "Five quiet trails",
       description: "Routes and travel times",
       url: "https://mp.weixin.qq.com/s?__biz=a&mid=1&idx=1&sn=s1",
-      thumbnailAvailable: true,
+      sourceName: "Harbour Hiking Club",
     },
     summary: {
       kind: "official_account_articles",

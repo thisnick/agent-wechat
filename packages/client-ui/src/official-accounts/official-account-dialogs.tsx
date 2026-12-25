@@ -17,11 +17,12 @@ export function FollowOfficialAccountDialog({
   onClose,
 }: {
   onSearch: (query: string) => Promise<OfficialAccountSearchResult>;
-  onFollow: (input: FollowOfficialAccountRequest) => Promise<string | null>;
+  onFollow: (input: FollowOfficialAccountRequest, idempotencyKey?: string) => Promise<string | null>;
   onOpenExisting: (id: string) => void;
   onClose: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const followAttemptKeyRef = useRef<{ target: string; key: string } | null>(null);
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -35,6 +36,7 @@ export function FollowOfficialAccountDialog({
   async function handleSearch(event: FormEvent) {
     event.preventDefault();
     if (!trimmed || searching || following) return;
+    followAttemptKeyRef.current = null;
     setSearching(true);
     setSearchError(null);
     setFollowError(null);
@@ -51,10 +53,16 @@ export function FollowOfficialAccountDialog({
 
   async function handleFollow(input: FollowOfficialAccountRequest) {
     if (following) return;
+    const target = input.targetRef ? `ref:${input.targetRef}` : `id:${input.id ?? ""}`;
+    if (followAttemptKeyRef.current?.target !== target) {
+      followAttemptKeyRef.current = { target, key: `oa-follow-${crypto.randomUUID()}` };
+    }
+    const idempotencyKey = followAttemptKeyRef.current.key;
     setFollowing(true);
     setFollowError(null);
     try {
-      const canonical = await onFollow(input);
+      const canonical = await onFollow(input, idempotencyKey);
+      followAttemptKeyRef.current = null;
       onClose();
       if (canonical) onOpenExisting(canonical);
     } catch (err) {
@@ -94,6 +102,7 @@ export function FollowOfficialAccountDialog({
             aria-label={t("officialAccounts.searchIdPlaceholder")}
             disabled={searching || following}
             onChange={(event) => {
+              followAttemptKeyRef.current = null;
               setQuery(event.target.value);
               setMatch(null);
               setSearchError(null);

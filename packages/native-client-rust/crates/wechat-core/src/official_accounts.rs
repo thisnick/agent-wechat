@@ -339,12 +339,10 @@ impl Core {
                 let Some(oa) = accounts.get(peer) else {
                     continue;
                 };
-                let message_id = crate::message_id(&msg.id)?;
-                match self.ensure_message_not_recalled_with_reader(account, &message_id, &reader) {
-                    Ok(()) => {}
-                    Err(err) if codes::MESSAGE_RECALLED.is_in(&err) => continue,
-                    Err(err) => return Err(err),
+                if self.observe_profile_recall(account, &msg)?.is_some() {
+                    continue;
                 }
+                let message_id = crate::message_id(&msg.id)?;
                 let Some(app) = crate::quotes::message_app(&msg) else {
                     continue;
                 };

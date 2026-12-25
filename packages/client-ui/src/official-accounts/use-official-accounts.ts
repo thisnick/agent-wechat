@@ -8,8 +8,10 @@ import {
   type OfficialAccountSearchResult,
 } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
+import { t } from "../i18n.ts";
 import { nextCursorGuard } from "../infinite-scroll-state.ts";
 import { readableError } from "../session.ts";
+import { OfficialAccountActionError } from "./official-account-error.ts";
 
 export type OfficialAccountFilterId = "all" | "subscription" | "service" | "starred";
 
@@ -48,7 +50,7 @@ export type OfficialAccountsState = {
   loadMoreFeed: () => Promise<void>;
   refreshAccount: (id: string) => Promise<void>;
   searchAccount: (query: string) => Promise<OfficialAccountSearchResult>;
-  followAccount: (input: FollowOfficialAccountRequest) => Promise<string | null>;
+  followAccount: (input: FollowOfficialAccountRequest, idempotencyKey?: string) => Promise<string | null>;
   unfollowAccount: (id: string) => Promise<boolean>;
   toggleStarAccount: (id: string, starred: boolean) => Promise<void>;
 };
@@ -57,6 +59,23 @@ function opStringField(result: unknown, key: string): string | null {
   if (!result || typeof result !== "object" || Array.isArray(result)) return null;
   const value = (result as Record<string, unknown>)[key];
   return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function opNumberField(result: unknown, key: string): number | null {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return null;
+  const value = (result as Record<string, unknown>)[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function describeOperationFailure(done: NativeOperation): string {
+  if (done.state === "needs_review") {
+    return t("officialAccounts.operationNeedsReview");
+  }
+  if (opStringField(done.result, "remoteOutcome") === "rejected") {
+    const serviceCode = opNumberField(done.result, "serviceCode");
+    return serviceCode != null ? t("officialAccounts.operationRejectedCode", { code: serviceCode }) : t("officialAccounts.operationRejected");
+  }
+  return opStringField(done.result, "code") ?? done.state;
 }
 
 async function waitForContactOperation(
@@ -74,7 +93,7 @@ async function waitForContactOperation(
       return current;
     }
     if (Date.now() > deadline) {
-      throw new Error("Timed out waiting for operation to complete.");
+      throw new OfficialAccountActionError(t("officialAccounts.operationTimedOut"));
     }
     await new Promise((resolve) => setTimeout(resolve, OP_POLL_MS));
   }
@@ -224,15 +243,24 @@ export function useOfficialAccounts({
           if (generation !== generationRef.current || baseFeedRequest !== feedRequestRef.current || silentRequest !== silentFeedRequestRef.current) {
             return;
           }
-          setFeedItems((current) => {
-            if (!feedPagedRef.current && !loadingMoreRef.current && current.length <= reply.items.length) {
-              return reply.items;
+          const current = feedItemsRef.current;
+          const pagedOrLoading = feedPagedRef.current || loadingMoreRef.current;
+          const currentIds = new Set(current.map((item) => item.messageId));
+          const overlaps = reply.items.some((item) => currentIds.has(item.messageId));
+          if (!pagedOrLoading || (!overlaps && reply.nextCursor)) {
+            if (pagedOrLoading) {
+              // No overlap with the paged tail: reset to page 1 so scrolling does not leave a gap,
+              // and cancel any in-flight loadMoreFeed targeting the obsolete cursor.
+              feedRequestRef.current += 1;
+              feedPagedRef.current = false;
+              loadingMoreRef.current = false;
+              setFeedLoadingMore(false);
             }
-            const incomingIds = new Set(reply.items.map((item) => item.messageId));
-            return [...reply.items, ...current.filter((item) => !incomingIds.has(item.messageId))];
-          });
-          if (!feedPagedRef.current && !loadingMoreRef.current) {
+            setFeedItems(reply.items);
             setFeedNextCursor(reply.nextCursor ?? null);
+          } else {
+            const incomingIds = new Set(reply.items.map((item) => item.messageId));
+            setFeedItems((prev) => [...reply.items, ...prev.filter((item) => !incomingIds.has(item.messageId))]);
           }
           setFeedError(null);
           setFeedLoading(false);
@@ -423,16 +451,16 @@ export function useOfficialAccounts({
   );
 
   const followAccount = useCallback(
-    async (input: FollowOfficialAccountRequest) => {
+    async (input: FollowOfficialAccountRequest, idempotencyKey?: string) => {
       if (!account) throw new Error("No active account");
       const generation = generationRef.current;
       const isStale = () => unmountedRef.current || generation !== generationRef.current;
-      const key = `oa-follow-${crypto.randomUUID()}`;
+      const key = idempotencyKey ?? `oa-follow-${crypto.randomUUID()}`;
       const op = await session.client.followOfficialAccount(account, input, key);
       const done = await waitForContactOperation(session.client, account, op.id, isStale);
       if (!done || isStale()) return null;
       if (done.state !== "succeeded") {
-        throw new Error(opStringField(done.result, "code") ?? done.state);
+        throw new OfficialAccountActionError(describeOperationFailure(done));
       }
       const canonical = opStringField(done.result, "accountId") ?? opStringField(done.result, "peerId") ?? input.id ?? null;
       void session.client.sync(account).catch(() => {});
@@ -471,7 +499,7 @@ export function useOfficialAccounts({
         const done = await waitForContactOperation(session.client, account, op.id, isStale);
         if (!done || isStale()) return false;
         if (done.state !== "succeeded") {
-          throw new Error(opStringField(done.result, "code") ?? done.state);
+          throw new OfficialAccountActionError(describeOperationFailure(done));
         }
         void session.client.sync(account).catch(() => {});
         // Poll the single account record until followed becomes false or the row disappears.
@@ -516,7 +544,7 @@ export function useOfficialAccounts({
         const done = await waitForContactOperation(session.client, account, op.id, isStale);
         if (!done || isStale()) return;
         if (done.state !== "succeeded") {
-          throw new Error(opStringField(done.result, "code") ?? done.state);
+          throw new OfficialAccountActionError(describeOperationFailure(done));
         }
         await fetchAccounts(account, generation, true);
         if (!isStale()) {

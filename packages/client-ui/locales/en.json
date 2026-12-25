@@ -2512,6 +2512,10 @@
     "unfollowDialogTitle": "Unfollow {{name}}?",
     "unfollowDialogDescription": "You will stop receiving new pushes from this Official Account. Saved chat history stays on this device.",
     "couldntUnfollow": "Couldn’t unfollow Official Account",
+    "operationRejected": "WeChat rejected this change.",
+    "operationRejectedCode": "WeChat rejected this change (code {{code}}).",
+    "operationNeedsReview": "This change may already have gone through. Check the account before trying again.",
+    "operationTimedOut": "Timed out waiting for this change to finish.",
     "close": "Close"
   }
 }
