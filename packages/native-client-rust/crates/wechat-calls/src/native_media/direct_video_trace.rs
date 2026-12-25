@@ -1,10 +1,7 @@
 //! Counters and log lines behind the opt-in `WX_CALL_VIDEO_TRACE=1` output of a
 //! direct call.
 use super::*;
-use wechat_protocol::calls::{
-    audio_packet::OpenedPayload,
-    video_packet::{ReassembledVideoFrame, RsmPacketHeader},
-};
+use wechat_protocol::calls::video_packet::{ReassembledVideoFrame, RsmPacketHeader};
 
 /// Counters behind the opt-in `WX_CALL_VIDEO_TRACE=1` lines of a direct call.
 pub(super) struct DirectVideoTrace {
@@ -15,7 +12,8 @@ pub(super) struct DirectVideoTrace {
     pub(super) fec_ok: u64,
     pub(super) drops: u64,
     pub(super) last_orient: u8,
-    vf_logged: bool,
+    last_orient_logged: Option<u8>,
+    vf_logged: u64,
     kf_logged: u32,
     iframe_frames_logged: u32,
     last_iframe_fidx: Option<u32>,
@@ -39,7 +37,8 @@ impl DirectVideoTrace {
             fec_ok: 0,
             drops: 0,
             last_orient: 0,
-            vf_logged: false,
+            last_orient_logged: None,
+            vf_logged: 0,
             kf_logged: 0,
             iframe_frames_logged: 0,
             last_iframe_fidx: None,
@@ -57,18 +56,16 @@ impl DirectVideoTrace {
     pub(super) fn rsm_header(
         &mut self,
         video_trace: bool,
-        opened: &OpenedPayload,
+        ext_byte: u8,
         channel_stream_id: u8,
         raw: &[u8],
         hdr: &RsmPacketHeader,
     ) {
-        if video_trace && !self.vf_logged && hdr.is_virtual_frame {
-            self.vf_logged = true;
+        if video_trace && hdr.is_virtual_frame {
+            self.vf_logged = self.vf_logged.saturating_add(1);
             eprintln!(
-                "[wechat-call-video] rx vf ext_byte={} stream={} hdr={:02x?}",
-                opened.extension_byte(),
-                channel_stream_id,
-                &raw[..raw.len().min(32)]
+                "{}",
+                format_vf_trace_line(self.vf_logged, ext_byte, channel_stream_id, raw, hdr)
             );
         }
         if video_trace
@@ -106,9 +103,14 @@ impl DirectVideoTrace {
         if frame.prior_frames_dropped {
             self.drops += 1;
         }
+        let orient_changed = self
+            .last_orient_logged
+            .is_some_and(|prev| prev != frame.orientation);
         self.last_orient = frame.orientation;
+        self.last_orient_logged = Some(frame.orientation);
         if video_trace
             && (self.frames_ok <= 3
+                || orient_changed
                 || (frame.is_keyframe && self.kf_logged < 32)
                 || (frame.fec_recovered && self.fec_logged < 16)
                 || (frame.prior_frames_dropped && self.drop_logged < 16))
@@ -136,5 +138,82 @@ impl DirectVideoTrace {
                 frame.payload.len()
             );
         }
+    }
+}
+
+fn format_vf_trace_line(
+    vf_count: u64,
+    ext_byte: u8,
+    channel_stream_id: u8,
+    raw: &[u8],
+    hdr: &RsmPacketHeader,
+) -> String {
+    let proto_tail = raw
+        .get(hdr.payload_offset.saturating_add(0x80)..)
+        .map_or(&[][..], |tail| &tail[..tail.len().min(64)]);
+    format!(
+        "[wechat-call-video] rx vf #{vf_count} ext_byte={ext_byte} ch_stream={channel_stream_id} hdr_stream={} fidx={} ts={} hdr_orient={} vf_orient={:?} x={} hdr={:02x?} proto={:02x?}",
+        hdr.stream_id,
+        hdr.frame_index,
+        hdr.timestamp_ms,
+        hdr.orientation,
+        hdr.virtual_frame_orientation,
+        hdr.x_groups,
+        &raw[..raw.len().min(32)],
+        proto_tail,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wechat_protocol::calls::video_packet::{
+        parse_rsm_packet_header, RsmVideoPacketizer, VideoWireCodec,
+    };
+
+    #[test]
+    fn traces_every_virtual_frame_orientation_packet_and_frame_orientation_change() {
+        let mut trace = DirectVideoTrace::new(Instant::now());
+        let mut p1 = RsmVideoPacketizer::new(7, 1).with_orientation(1);
+        let mut p2 = RsmVideoPacketizer::new(7, 1).with_orientation(2);
+        let vf1 = p1
+            .build_orientation_metadata_packet(VideoWireCodec::H265, 100, 15)
+            .unwrap();
+        let vf2 = p2
+            .build_orientation_metadata_packet(VideoWireCodec::H265, 1100, 15)
+            .unwrap();
+        let h1 = parse_rsm_packet_header(&vf1).unwrap();
+        let h2 = parse_rsm_packet_header(&vf2).unwrap();
+        trace.rsm_header(true, 0, 1, &vf1, &h1);
+        trace.rsm_header(true, 0, 1, &vf2, &h2);
+        assert_eq!(trace.vf_logged, 2);
+
+        let line1 = format_vf_trace_line(1, 0, 1, &vf1, &h1);
+        let line2 = format_vf_trace_line(2, 0, 1, &vf2, &h2);
+        assert!(line1.contains("rx vf #1") && line1.contains("vf_orient=Some(1)"));
+        assert!(line2.contains("rx vf #2") && line2.contains("vf_orient=Some(2)"));
+        assert!(line2.contains("proto=["));
+
+        for (idx, orient) in [(1, 1), (2, 1), (3, 1), (4, 2)] {
+            trace.frame(
+                true,
+                &ReassembledVideoFrame {
+                    codec: VideoWireCodec::H265,
+                    member_id: 7,
+                    stream_id: 1,
+                    frame_index: idx,
+                    timestamp_ms: idx * 66,
+                    orientation: orient,
+                    prior_frames_dropped: false,
+                    fec_recovered: false,
+                    is_keyframe: idx == 1,
+                    has_codec_config: idx == 1,
+                    payload: vec![0, 0, 0, 1, 0x02, 0x01],
+                },
+            );
+        }
+        assert_eq!(trace.frames_ok, 4);
+        assert_eq!(trace.last_orient, 2);
+        assert_eq!(trace.last_orient_logged, Some(2));
     }
 }

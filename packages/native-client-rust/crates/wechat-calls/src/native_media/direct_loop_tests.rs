@@ -18,6 +18,24 @@ fn video_retry_becomes_retransmittable_only_after_submission() {
     let mut pacer = VideoTxPacer::new(3, 1);
     let mut cache = VideoArqSendCache::new();
     let mut original = Vec::new();
+    // Send the leading orientation virtual frame first, then exercise blocked-then-retried
+    // submission on Frame 1's media packet so its ARQ cache visibility is checked.
+    let mut vf_seen = false;
+    pacer
+        .drain_and_pace(
+            &rx,
+            1,
+            10,
+            1,
+            |_| {},
+            |_, packet, retry| {
+                assert!(parse_rsm_packet_header(packet).unwrap().is_virtual_frame);
+                vf_seen = true;
+                submit_video(&mut cache, packet, 10, retry, || Ok(vec![41]), |_| Ok(true))
+            },
+        )
+        .unwrap();
+    assert!(vf_seen);
     for (now, submitted) in [(10, false), (20, true)] {
         pacer
             .drain_and_pace(

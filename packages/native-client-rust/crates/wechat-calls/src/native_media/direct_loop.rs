@@ -322,8 +322,13 @@ impl<H: DirectMediaHost> DirectLoop<'_, H> {
         };
         self.trace.rx_pkts += 1;
         if let Some(hdr) = batch.header {
-            self.trace
-                .rsm_header(self.video_trace, opened, channel_stream_id, raw, &hdr);
+            self.trace.rsm_header(
+                self.video_trace,
+                opened.extension_byte(),
+                channel_stream_id,
+                raw,
+                &hdr,
+            );
         }
         if let Some(err) = batch.ingest_error {
             self.trace.drops += 1;

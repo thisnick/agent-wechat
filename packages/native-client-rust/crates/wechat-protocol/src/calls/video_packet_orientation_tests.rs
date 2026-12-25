@@ -1,0 +1,312 @@
+//! Orientation packetization, virtual-frame parsing, and mid-call update tests for
+//! kind-3 MP/iLink RSM video packets.
+//!
+//! Includes hand-constructed raw wire byte vectors built directly from the kind-3
+//! RSM header and protobuf field 3 wire layout (not produced by `RsmVideoPacketizer`).
+
+use super::*;
+
+/// Hand-construct a raw kind-3 H.265 virtual-frame orientation metadata packet for
+/// member 2 / stream 1 directly from wire bytes (bypassing `RsmVideoPacketizer`),
+/// placing `proto_tail` after the 128-byte leading block.
+fn raw_wire_vf_packet(
+    total_pkg_seq: u16,
+    timestamp_ms: u32,
+    header_orientation: u8,
+    x_groups: u8,
+    proto_tail: &[u8],
+) -> Vec<u8> {
+    let mp_ms: u16 = 2 | (1u16 << 11);
+    let mut pkt = Vec::with_capacity(3 + 21 + 5 + 0x80 + proto_tail.len());
+    // 3-byte MP/iLink prefix: [H.265 (0x0f), LE16(member 2 | (stream 1 << 11))].
+    pkt.push(0x0f);
+    pkt.extend_from_slice(&mp_ms.to_le_bytes());
+    // 21-byte kind-3 header: hkind=3, is_iframe=0, frame_idx_lo=0x10; pkg_idx_lo6=3, r_lo2=0.
+    pkt.push(0x03 | (0x10 << 3));
+    pkt.push(0x03 << 2);
+    pkt.extend_from_slice(&total_pkg_seq.to_be_bytes());
+    pkt.extend_from_slice(&0u16.to_be_bytes()); // virtual frames keep pkg_seq = 0
+    pkt.extend_from_slice(&timestamp_ms.to_be_bytes());
+    pkt.push(0x00); // fps/kbps_hi
+    pkt.push(0x00); // kbps_lo
+    pkt.push((1 << 2) | 3); // s_lo6 = 1, frame_count_minus_1 = 3
+    pkt.push((header_orientation & 0x07) << 5);
+    pkt.push(0x00); // r_hi4 = 0, group_idx_x = 0
+    pkt.push(x_groups & 0x07);
+    pkt.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
+    // ext_len = 5, followed by 5-byte TLV extension: ext_mask = 0x004c, frame_idx_hi = 0 | 0x0800, bw_est_seq = 1.
+    pkt.push(5);
+    pkt.extend_from_slice(&[0x00, 0x4c, 0x00, 0x08, 0x01]);
+    // 128-byte leading block followed by raw protobuf wire bytes.
+    pkt.resize(pkt.len() + 0x80, 0);
+    pkt.extend_from_slice(proto_tail);
+    pkt
+}
+
+/// Hand-construct a raw single-packet kind-3 H.265 media packet for member 2 / stream 1
+/// directly from wire bytes (bypassing `RsmVideoPacketizer`).
+fn raw_wire_h265_media_packet(
+    frame_idx: u16,
+    total_pkg_seq: u16,
+    pkg_seq: u16,
+    timestamp_ms: u32,
+    is_iframe: bool,
+    header_orientation: u8,
+    annexb: &[u8],
+) -> Vec<u8> {
+    let mp_ms: u16 = 2 | (1u16 << 11);
+    let frame_idx_lo = (frame_idx & 0x1f) as u8;
+    let frame_idx_hi = (frame_idx >> 5) & 0x07ff;
+    let mut pkt = Vec::with_capacity(3 + 21 + 5 + 4 + annexb.len());
+    // 3-byte MP/iLink prefix: H.265 (0x0f) + member/stream.
+    pkt.push(0x0f);
+    pkt.extend_from_slice(&mp_ms.to_le_bytes());
+    // 21-byte kind-3 header: hkind=3, is_iframe, frame_idx_lo; pkg_idx=1, r=0.
+    pkt.push(0x03 | (u8::from(is_iframe) << 2) | (frame_idx_lo << 3));
+    pkt.push(0x01 << 2);
+    pkt.extend_from_slice(&total_pkg_seq.to_be_bytes());
+    pkt.extend_from_slice(&pkg_seq.to_be_bytes());
+    pkt.extend_from_slice(&timestamp_ms.to_be_bytes());
+    pkt.push(15); // fps = 15, kbps_hi = 0
+    pkt.push(0x2c); // kbps_lo = 44 (300 kbps -> 0x012c)
+    pkt.push(1 << 2); // s_lo6 = 1, frame_count = 1 (encoded as 0)
+    pkt.push((header_orientation & 0x07) << 5);
+    pkt.push(0x00); // r_hi4 = 0, group_idx_x = 0
+    pkt.push(0x49); // x_groups = 1, hpp = 1, sw_enc = 1
+    pkt.extend_from_slice(&[0x00, 0x00, 0x01, 0x01]); // s_ovf=0, pkg_ovf=0, f_pkt=1, f_tot=1
+    pkt.push(5); // ext_len
+    pkt.extend_from_slice(&[
+        0x00,
+        0x44,
+        (frame_idx_hi & 0xff) as u8,
+        ((frame_idx_hi >> 8) & 0x07) as u8,
+        0x01,
+    ]);
+    // 1-section framed Annex-B payload: [BE16(len), BE16(0), annexb].
+    pkt.extend_from_slice(&(annexb.len() as u16).to_be_bytes());
+    pkt.extend_from_slice(&0u16.to_be_bytes());
+    pkt.extend_from_slice(annexb);
+    pkt
+}
+
+#[test]
+fn with_media_header_orientation_separates_media_header_from_virtual_frame_code() {
+    let mut p_frame = vec![0, 0, 0, 1, 0x02, 0x01];
+    p_frame.extend_from_slice(&[0x44; 24]);
+
+    let mut tx = RsmVideoPacketizer::new(7, 1)
+        .with_orientation(1)
+        .with_media_header_orientation(5);
+    let vf = tx
+        .build_orientation_metadata_packet(VideoWireCodec::H265, 100, 15)
+        .unwrap();
+    let media = tx
+        .packetize(VideoWireCodec::H265, &p_frame, 100, 15, 350)
+        .unwrap();
+
+    assert_eq!(vf[16], 5 << 5);
+    let vf_hdr = parse_rsm_packet_header(&vf).unwrap();
+    assert!(vf_hdr.is_virtual_frame);
+    assert_eq!(vf_hdr.orientation, 5);
+    assert_eq!(vf_hdr.virtual_frame_orientation, Some(1));
+
+    assert_eq!(media[0][16], 5 << 5);
+    let media_hdr = parse_rsm_packet_header(&media[0]).unwrap();
+    assert!(!media_hdr.is_virtual_frame);
+    assert_eq!(media_hdr.orientation, 5);
+    assert_eq!(media_hdr.virtual_frame_orientation, None);
+
+    // Without `with_media_header_orientation`, `with_orientation` controls both paths as before.
+    let mut legacy = RsmVideoPacketizer::new(7, 1).with_orientation(3);
+    let legacy_media = legacy
+        .packetize(VideoWireCodec::H265, &p_frame, 200, 15, 350)
+        .unwrap();
+    let legacy_vf = legacy
+        .build_orientation_metadata_packet(VideoWireCodec::H265, 200, 15)
+        .unwrap();
+    assert_eq!(
+        parse_rsm_packet_header(&legacy_media[0])
+            .unwrap()
+            .orientation,
+        3
+    );
+    assert_eq!(
+        parse_rsm_packet_header(&legacy_vf)
+            .unwrap()
+            .virtual_frame_orientation,
+        Some(3)
+    );
+}
+
+#[test]
+fn raw_wire_virtual_frame_with_non_unit_x_groups_updates_orientation() {
+    // Raw protobuf bytes: field 1 (fps) = 15 (0x08 0x0f), field 3 (orientation) = 2 (0x18 0x02).
+    // Header byte 15 carries x_groups = 2 instead of 0/1.
+    let vf = raw_wire_vf_packet(1, 1000, 5, 2, &[0x08, 0x0f, 0x18, 0x02]);
+    let vf_hdr = parse_rsm_packet_header(&vf).unwrap();
+    assert!(vf_hdr.is_virtual_frame);
+    assert_eq!(vf_hdr.x_groups, 2);
+    assert_eq!(vf_hdr.pkg_seq, None);
+    assert_eq!(vf_hdr.virtual_frame_orientation, Some(2));
+
+    let slice = [0x00, 0x00, 0x00, 0x01, 0x02, 0x01, 0x55, 0x66];
+    let media = raw_wire_h265_media_packet(1, 2, 1, 1033, false, 5, &slice);
+
+    let mut rx = RsmVideoReassembler::new();
+    assert_eq!(rx.ingest(&vf).unwrap(), RsmIngestOutcome::Pending);
+    let RsmIngestOutcome::Frame(frame) = rx.ingest(&media).unwrap() else {
+        panic!("expected media frame");
+    };
+    assert_eq!(frame.orientation, 2);
+    assert_eq!(
+        VideoRotation::from_wire(frame.orientation, false),
+        VideoRotation::Deg0
+    );
+}
+
+#[test]
+fn raw_wire_mid_call_orientation_cycle_updates_reassembled_frames() {
+    let slice = [0x00, 0x00, 0x00, 0x01, 0x02, 0x01, 0x11, 0x22];
+    let mut rx = RsmVideoReassembler::new();
+    let mut total_seq = 0u16;
+    let mut media_seq = 0u16;
+    let mut frame_idx = 0u16;
+    let mut ts = 1000u32;
+
+    for (vf_code, expected_rotation) in [
+        (1u8, VideoRotation::Deg90),
+        (2u8, VideoRotation::Deg0),
+        (3u8, VideoRotation::Deg270),
+        (4u8, VideoRotation::Deg180),
+        (1u8, VideoRotation::Deg90),
+    ] {
+        total_seq += 1;
+        // Raw protobuf: field 1 = 15, field 3 = vf_code.
+        let vf = raw_wire_vf_packet(total_seq, ts, 5, 0, &[0x08, 0x0f, 0x18, vf_code]);
+        assert_eq!(rx.ingest(&vf).unwrap(), RsmIngestOutcome::Pending);
+
+        total_seq += 1;
+        media_seq += 1;
+        frame_idx += 1;
+        ts += 66;
+        // Regular media packets keep fixed workMode = 3 header orientation code 5.
+        let media =
+            raw_wire_h265_media_packet(frame_idx, total_seq, media_seq, ts, false, 5, &slice);
+        let RsmIngestOutcome::Frame(frame) = rx.ingest(&media).unwrap() else {
+            panic!("expected reassembled frame for orientation {vf_code}");
+        };
+        assert_eq!(frame.orientation, vf_code);
+        assert_eq!(
+            VideoRotation::from_wire(frame.orientation, false),
+            expected_rotation
+        );
+    }
+}
+
+#[test]
+fn raw_wire_explicit_zero_updates_and_absent_field3_preserves_orientation() {
+    let slice = [0x00, 0x00, 0x00, 0x01, 0x02, 0x01, 0x33, 0x44];
+    let mut rx = RsmVideoReassembler::new();
+
+    // Establish orientation = 2 via VF field 3 = 2.
+    let vf_two = raw_wire_vf_packet(1, 1000, 5, 0, &[0x08, 0x0f, 0x18, 0x02]);
+    assert_eq!(rx.ingest(&vf_two).unwrap(), RsmIngestOutcome::Pending);
+
+    // A VF packet omitting field 3 (carrying only field 1 = 15) leaves prior orientation intact.
+    let vf_omitted = raw_wire_vf_packet(2, 1033, 5, 0, &[0x08, 0x0f]);
+    assert_eq!(
+        parse_rsm_packet_header(&vf_omitted)
+            .unwrap()
+            .virtual_frame_orientation,
+        None
+    );
+    assert_eq!(rx.ingest(&vf_omitted).unwrap(), RsmIngestOutcome::Pending);
+    let f1 = raw_wire_h265_media_packet(1, 3, 1, 1066, false, 5, &slice);
+    let RsmIngestOutcome::Frame(out1) = rx.ingest(&f1).unwrap() else {
+        panic!("expected frame 1");
+    };
+    assert_eq!(out1.orientation, 2);
+
+    // An explicit protobuf field 3 = 0 (`0x18 0x00`) updates orientation to 0 (90° CW in direct).
+    let vf_zero = raw_wire_vf_packet(4, 1100, 5, 0, &[0x08, 0x0f, 0x18, 0x00]);
+    assert_eq!(
+        parse_rsm_packet_header(&vf_zero)
+            .unwrap()
+            .virtual_frame_orientation,
+        Some(0)
+    );
+    assert_eq!(rx.ingest(&vf_zero).unwrap(), RsmIngestOutcome::Pending);
+    let f2 = raw_wire_h265_media_packet(2, 5, 2, 1133, false, 5, &slice);
+    let RsmIngestOutcome::Frame(out2) = rx.ingest(&f2).unwrap() else {
+        panic!("expected frame 2");
+    };
+    assert_eq!(out2.orientation, 0);
+    assert_eq!(
+        VideoRotation::from_wire(out2.orientation, false),
+        VideoRotation::Deg90
+    );
+}
+
+#[test]
+fn encoder_restart_clears_stale_virtual_frame_orientation() {
+    let slice = [0x00, 0x00, 0x00, 0x01, 0x02, 0x01, 0x77, 0x88];
+    let idr = [0x00, 0x00, 0x00, 0x01, 0x26, 0x01, 0xaa, 0xbb];
+    let mut rx = RsmVideoReassembler::new();
+
+    // Stream starts with VF orientation = 2 and advances past frame index 32 + timestamp > 5000 ms.
+    let vf_two = raw_wire_vf_packet(1, 10_000, 5, 0, &[0x08, 0x0f, 0x18, 0x02]);
+    assert_eq!(rx.ingest(&vf_two).unwrap(), RsmIngestOutcome::Pending);
+    let pre = raw_wire_h265_media_packet(40, 2, 1, 10_066, true, 5, &idr);
+    let RsmIngestOutcome::Frame(before_restart) = rx.ingest(&pre).unwrap() else {
+        panic!("expected pre-restart IDR");
+    };
+    assert_eq!(before_restart.orientation, 2);
+
+    // Encoder restarts with low frame index (1) and reset timestamp (100 ms) before any new VF
+    // arrives: `restart()` must clear stale `vf_orientation = Some(2)` so the new IDR reports
+    // its own header orientation (1) instead of inheriting the pre-restart virtual frame.
+    let restarted = raw_wire_h265_media_packet(1, 3, 2, 100, true, 1, &idr);
+    let RsmIngestOutcome::Frame(after_restart) = rx.ingest(&restarted).unwrap() else {
+        panic!("expected post-restart IDR");
+    };
+    assert_eq!(after_restart.orientation, 1);
+
+    // A subsequent VF packet on the restarted stream applies normally.
+    let vf_three = raw_wire_vf_packet(4, 166, 5, 0, &[0x08, 0x0f, 0x18, 0x03]);
+    assert_eq!(rx.ingest(&vf_three).unwrap(), RsmIngestOutcome::Pending);
+    let post_p = raw_wire_h265_media_packet(2, 5, 3, 200, false, 5, &slice);
+    let RsmIngestOutcome::Frame(after_vf) = rx.ingest(&post_p).unwrap() else {
+        panic!("expected post-restart P-frame");
+    };
+    assert_eq!(after_vf.orientation, 3);
+}
+
+#[test]
+fn encoder_restart_preserves_fresh_virtual_frame_sent_ahead_of_restarted_idr() {
+    let idr = [0x00, 0x00, 0x00, 0x01, 0x26, 0x01, 0xaa, 0xbb];
+    let mut rx = RsmVideoReassembler::new();
+
+    // Pre-restart stream at frame 40, timestamp 10_066 ms with VF orientation = 2.
+    let vf_old = raw_wire_vf_packet(1, 10_000, 5, 0, &[0x08, 0x0f, 0x18, 0x02]);
+    assert_eq!(rx.ingest(&vf_old).unwrap(), RsmIngestOutcome::Pending);
+    let pre = raw_wire_h265_media_packet(40, 2, 1, 10_066, true, 5, &idr);
+    let RsmIngestOutcome::Frame(before) = rx.ingest(&pre).unwrap() else {
+        panic!("expected pre-restart IDR");
+    };
+    assert_eq!(before.orientation, 2);
+
+    // Restarted sender emits a fresh VF packet (orientation = 1, ts = 100 ms) immediately
+    // before the restarted IDR (frame 1, ts = 100 ms, media header code 5). `restart()`
+    // must keep the post-restart VF orientation instead of falling back to media header 5.
+    let vf_new = raw_wire_vf_packet(3, 100, 5, 0, &[0x08, 0x0f, 0x18, 0x01]);
+    assert_eq!(rx.ingest(&vf_new).unwrap(), RsmIngestOutcome::Pending);
+    let restarted = raw_wire_h265_media_packet(1, 4, 2, 100, true, 5, &idr);
+    let RsmIngestOutcome::Frame(after) = rx.ingest(&restarted).unwrap() else {
+        panic!("expected post-restart IDR");
+    };
+    assert_eq!(after.orientation, 1);
+    assert_eq!(
+        VideoRotation::from_wire(after.orientation, false),
+        VideoRotation::Deg90
+    );
+}
