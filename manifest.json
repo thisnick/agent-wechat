@@ -1,0 +1,22 @@
+[
+  {
+    "name": "official-accounts-manage",
+    "description": "Searching for an Official Account by exact ID, following it, starring and unstarring it, and unfollowing it.",
+    "viewport": "desktop",
+    "seconds": 13.8,
+    "chapters": [
+      {
+        "title": "Manage Official Accounts",
+        "at": 0.711
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "official-accounts-manage.gif",
+      "mp4": "official-accounts-manage.mp4",
+      "frames": "official-accounts-manage-frames.png"
+    },
+    "commit": "ecc939c49251b6e9df8755a31e74c4459165e328",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/51761238056"
+  }
+]
