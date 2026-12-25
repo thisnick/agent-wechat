@@ -533,7 +533,7 @@ impl Core {
         }
         Ok(())
     }
-    pub(in crate::runtime) fn settle_contact_relationship(
+    pub(crate) fn settle_contact_relationship(
         &self,
         account: &str,
         username: &str,

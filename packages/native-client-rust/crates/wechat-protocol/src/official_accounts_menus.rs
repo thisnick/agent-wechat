@@ -297,6 +297,10 @@ mod tests {
         .unwrap();
         assert_eq!(rpc.cgi, 359);
         assert_eq!(rpc.path, "/cgi-bin/micromsg-bin/clickcommand");
+        crate::client::contact_requests::validate_contact_rpc(&rpc).unwrap();
+        let mut bad_path = rpc.clone();
+        bad_path.path = "/cgi-bin/micromsg-bin/other".into();
+        assert!(crate::client::contact_requests::validate_contact_rpc(&bad_path).is_err());
         let fields = p::decode(&rpc.body).unwrap();
         assert_eq!(p::scalar(&fields, 2).unwrap(), 1);
         assert_eq!(p::scalar(&fields, 7).unwrap(), 1);
