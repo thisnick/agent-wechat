@@ -443,40 +443,6 @@ async fn feed_pagination_and_secondary_article_read() {
     assert_eq!(page2.items[0].account_id, "gh_news");
     assert!(page2.next_cursor.is_none());
 
-    // 5. A recall that is still pending projection leaves the profile row as a
-    // type-49 article message; observe_profile_recall must hide that push from
-    // the feed while keeping the other pushes intact.
-    let before_recall = core
-        .official_accounts_feed("one", &OfficialAccountFeedQuery::default())
-        .unwrap();
-    assert_eq!(before_recall.items.len(), 3);
-    let recalled_message_id = page1.items[0].message_id.clone();
-    core.store
-        .record_recall(
-            "one",
-            "weixin",
-            "9002",
-            None,
-            None,
-            Some(1_735_000_250),
-            "sync",
-        )
-        .unwrap();
-    assert_eq!(core.store.pending_recall_projections("one").unwrap(), 1);
-    let after_recall = core
-        .official_accounts_feed("one", &OfficialAccountFeedQuery::default())
-        .unwrap();
-    assert_eq!(after_recall.items.len(), 2);
-    assert!(
-        after_recall
-            .items
-            .iter()
-            .all(|item| item.message_id != recalled_message_id),
-        "recalled push 9002 should be excluded from the feed"
-    );
-    assert_eq!(after_recall.items[0].account_id, "weixin");
-    assert_eq!(after_recall.items[1].account_id, "gh_news");
-
     // Malformed cursor fails with INVALID_CURSOR.
     let bad = core
         .official_accounts_feed(
@@ -1028,4 +994,70 @@ async fn official_account_target_ref_security_and_search_errors() {
     };
     let requests = wechat_protocol::contact_pinning_requests(&oa_record, true).unwrap();
     assert!(!requests.is_empty());
+}
+
+#[test]
+fn feed_excludes_push_with_pending_recall() {
+    let (_dir, core, _mock) = fixture();
+    let push_xml = r#"<msg><appmsg>
+        <title>Daily Briefing</title>
+        <type>5</type>
+        <url>https://mp.weixin.qq.com/s?__biz=b&amp;mid=30&amp;idx=1&amp;sn=brief</url>
+        <mmreader>
+            <category count="1">
+                <item>
+                    <title>Daily Briefing</title>
+                    <url>https://mp.weixin.qq.com/s?__biz=b&amp;mid=30&amp;idx=1&amp;sn=brief</url>
+                </item>
+            </category>
+        </mmreader>
+    </appmsg></msg>"#;
+    for (seq, (peer, sid, ts)) in [
+        ("gh_news", 9101, 1_735_001_100),
+        ("weixin", 9102, 1_735_001_200),
+        ("weixin", 9103, 1_735_001_300),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cmd = add_msg_cmd(49, peer, "synthetic_self", push_xml, sid, ts);
+        core.apply_sync_command("one", &cmd, &format!("oa-recall-seed-{seq}"), "live")
+            .unwrap();
+    }
+
+    let before = core
+        .official_accounts_feed("one", &OfficialAccountFeedQuery::default())
+        .unwrap();
+    assert_eq!(before.items.len(), 3);
+    let recalled_message_id = before.items[1].message_id.clone();
+
+    // A recall still pending projection leaves the profile row as a type-49
+    // article message; observe_profile_recall must hide that push from the feed
+    // while keeping the other pushes intact.
+    core.store
+        .record_recall(
+            "one",
+            "weixin",
+            "9102",
+            None,
+            None,
+            Some(1_735_001_250),
+            "sync",
+        )
+        .unwrap();
+    assert_eq!(core.store.pending_recall_projections("one").unwrap(), 1);
+
+    let after = core
+        .official_accounts_feed("one", &OfficialAccountFeedQuery::default())
+        .unwrap();
+    assert_eq!(after.items.len(), 2);
+    assert!(
+        after
+            .items
+            .iter()
+            .all(|item| item.message_id != recalled_message_id),
+        "recalled push 9102 should be excluded from the feed"
+    );
+    assert_eq!(after.items[0].account_id, "weixin");
+    assert_eq!(after.items[1].account_id, "gh_news");
 }
