@@ -18,8 +18,6 @@ export function createRouter(win: Environment) {
   let lastHash = win.location?.hash ?? "";
   let lastState: unknown = win.history?.state;
   let bypassExternal = false;
-  // In-memory only (reset on reload/restart): remembers a hash navigated to explicitly in this session.
-  let explicitOpenHash: string | null = null;
 
   const notify = () => {
     for (const listener of [...listeners]) listener();
@@ -40,7 +38,6 @@ export function createRouter(win: Environment) {
     }
     if (bypassExternal) {
       bypassExternal = false;
-      explicitOpenHash = null;
       lastHash = nextHash;
       lastState = win.history.state;
       notify();
@@ -55,7 +52,6 @@ export function createRouter(win: Environment) {
       win.history.pushState(lastState, "", lastHash);
       return;
     }
-    explicitOpenHash = nextHash;
     lastHash = nextHash;
     lastState = win.history.state;
     notify();
@@ -93,18 +89,11 @@ export function createRouter(win: Environment) {
   }
   function push(route: Route): void {
     const next = formatRoute(route);
-    if (next === hash()) {
-      explicitOpenHash = next;
-      return;
-    }
+    if (next === hash()) return;
     const commit = () => {
-      if (next === hash()) {
-        explicitOpenHash = next;
-        return;
-      }
+      if (next === hash()) return;
       const entry: Entry = { from: hash() };
       bypassExternal = false;
-      explicitOpenHash = next;
       win.history.pushState(entry, "", next);
       lastHash = next;
       lastState = entry;
@@ -116,7 +105,6 @@ export function createRouter(win: Environment) {
   /** Rewrites the current entry without invoking user navigation guards (used for forced redirects and post-save updates). */
   function replace(route: Route): void {
     const next = formatRoute(route);
-    explicitOpenHash = null;
     if (next === hash()) return;
     bypassExternal = false;
     win.history.replaceState(win.history.state, "", next);
@@ -155,13 +143,7 @@ export function createRouter(win: Environment) {
     if (blocked(targetRoute, commit)) return;
     commit();
   }
-  /** Returns true once when `expectedHash` was opened explicitly during this session (not restored on startup/reload). */
-  function consumeExplicitOpen(expectedHash: string = hash()): boolean {
-    if (explicitOpenHash === null || explicitOpenHash !== expectedHash) return false;
-    explicitOpenHash = null;
-    return true;
-  }
-  return { subscribe, guard, hash, push, replace, up, back, consumeExplicitOpen };
+  return { subscribe, guard, hash, push, replace, up, back };
 }
 
 export type Router = ReturnType<typeof createRouter>;

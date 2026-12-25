@@ -410,7 +410,7 @@ function fakeNavWindow(start = "") {
   };
 }
 
-test("opening a chat from a notification in another account or same account marks it read, while restart and fallback preserve the unread mark", async (t) => {
+test("opening a chat by click, marking it unread, signing out and signing back in keeps it unread; notification opens mark read once", async (t) => {
   const threadsByAccount = {
     a: [
       {
@@ -431,13 +431,14 @@ test("opening a chat from a notification in another account or same account mark
       { id: "other_b", accountId: "b", peerId: "other_b", kind: "direct", displayName: "Other B", history: {}, readStateVersion: "20", ...marked },
     ],
   };
+  const auth = { a: true, b: true };
   const marks = [];
   const page = (items) => ({ items, nextCursor: null, coverage: {}, sourceGeneration: "1", asOfEventCursor: "20" });
   const client = {
     accounts: async () => ({
       items: [
-        { id: "a", authenticated: true, ownUsername: "wxid_a" },
-        { id: "b", authenticated: true, ownUsername: "wxid_b" },
+        { id: "a", authenticated: auth.a, ownUsername: "wxid_a" },
+        { id: "b", authenticated: auth.b, ownUsername: "wxid_b" },
       ],
     }),
     capabilities: async () => ({ mediaKinds: [] }),
@@ -451,55 +452,93 @@ test("opening a chat from a notification in another account or same account mark
       if (found) Object.assign(found, { markedUnread: false, unreadCount: 0, badgeCount: 0, readStateVersion: `${Number(version) + 1}` });
       return {};
     },
+    markUnread: async (account, id) => {
+      const found = threadsByAccount[account].find((item) => item.id === id);
+      if (found) Object.assign(found, { markedUnread: true, badgeCount: 1, readStateVersion: `${Number(found.readStateVersion) + 1}` });
+      return { threadId: id, markedUnread: true, readStateVersion: found?.readStateVersion ?? "2", remoteSync: "accepted", serviceCode: 0 };
+    },
     async *watch(_account, _after, signal, options) {
       options?.onActivity?.();
       await new Promise((done) => (signal.aborted ? done() : signal.addEventListener("abort", done, { once: true })));
     },
   };
 
+  const nav = createRouter(fakeNavWindow("#/hub/a/chats"));
   const hub = new HubSession(client);
   t.after(() => hub.close());
+  await hub.accounts();
   await hub.activate("a");
-  assert.equal(hub.snapshot().account, "a");
 
-  // 1. Clicking a notification for a manually marked-unread chat in another account (account b).
-  const nav = createRouter(fakeNavWindow("#/hub/a/chats/peer_a"));
+  // 1. Open chat by click (router.push + session.select), mark it unread, sign out, and sign in again: stays unread.
+  nav.push({ name: "chat", server: "hub", account: "a", thread: "peer_a" });
+  await hub.select("peer_a");
+  const controllerA = new ThreadUnread(hub, "a", "peer_a");
+  t.after(() => controllerA.close());
+  await controllerA.markUnread();
+  assert.equal(threadBadgeCount(hub.snapshot().threads[0]), 1);
+
+  // Account signs out (URL stays on #/hub/a/chats/peer_a) and then signs back in.
+  auth.a = false;
+  await hub.accounts();
+  assert.equal(hub.snapshot().account, null, "signed-out account clears active session");
+  assert.equal(hub.snapshot().signInRequired, "a");
+
+  auth.a = true;
+  await hub.accounts();
+  const routeAfterSignIn = parseRoute(nav.hash());
+  assert.ok(routeAfterSignIn && "thread" in routeAfterSignIn);
+  await hub.activate(routeAfterSignIn.account, routeAfterSignIn.thread);
+  assert.deepEqual(marks, [], "signing back in on the same chat route must keep a manual unread mark");
+  assert.equal(threadBadgeCount(hub.snapshot().threads[0]), 1);
+
+  // 2. Clicking a notification for a manually marked-unread chat in another account (account b) marks it read once open.
   const route = notificationRoute({ connectionId: "c", serverId: "hub", accountId: "b", threadId: "peer_b", messageId: "m1" });
-  openDesktopNotificationRoute({ session: hub }, route, nav);
+  const stopCross = openDesktopNotificationRoute({ session: hub }, route, nav);
+  t.after(stopCross);
   const parsed = parseRoute(nav.hash());
   assert.ok(parsed && "thread" in parsed);
-  const explicitOpen = nav.consumeExplicitOpen();
-  assert.equal(explicitOpen, true, "notification push marks the cross-account route as an explicit open");
-  await hub.activate(parsed.account, parsed.thread, { explicitOpen });
+  await hub.activate(parsed.account, parsed.thread);
+  await new Promise((done) => setTimeout(done, 30));
   assert.deepEqual(marks, [["b", "peer_b", "10"]], "notification open in another account marks the chat read");
   assert.equal(threadBadgeCount(hub.snapshot().threads.find((item) => item.id === "peer_b")), 0);
 
-  // 2. Same-account notification for an already-selected chat that was marked unread again also marks it read.
+  // 3. Marking peer_b unread again, then signing out and signing back in preserves the unread mark.
   Object.assign(threadsByAccount.b[0], { markedUnread: true, badgeCount: 1, readStateVersion: "12" });
-  await hub.refreshConversations("b");
+  auth.b = false;
+  await hub.accounts();
+  auth.b = true;
+  await hub.accounts();
+  await hub.activate("b", "peer_b");
+  await new Promise((done) => setTimeout(done, 30));
+  assert.equal(marks.length, 1, "completed notification listener must never clear a later manual unread mark on sign-in");
   assert.equal(threadBadgeCount(hub.snapshot().threads.find((item) => item.id === "peer_b")), 1);
-  openDesktopNotificationRoute({ session: hub }, { name: "chat", server: "hub", account: "b", thread: "peer_b" }, nav);
+
+  // 4. Same-account notification for an already-selected marked-unread chat marks it read immediately.
+  const stopSame = openDesktopNotificationRoute({ session: hub }, { name: "chat", server: "hub", account: "b", thread: "peer_b" }, nav);
+  t.after(stopSame);
   await new Promise((done) => setTimeout(done, 30));
   assert.deepEqual(marks, [
     ["b", "peer_b", "10"],
     ["b", "peer_b", "12"],
   ]);
 
-  // 3. Restarting on the exact same saved chat hash (#/hub/b/chats/peer_b) preserves the manual unread mark.
-  Object.assign(threadsByAccount.b[0], { markedUnread: true, badgeCount: 1, readStateVersion: "14" });
-  const restartedNav = createRouter(fakeNavWindow("#/hub/b/chats/peer_b"));
-  const restartedHub = new HubSession(client);
-  t.after(() => restartedHub.close());
-  const restartExplicit = restartedNav.consumeExplicitOpen();
-  assert.equal(restartExplicit, false);
-  await restartedHub.activate("b", "peer_b", restartExplicit ? { explicitOpen: true } : undefined);
-  assert.equal(marks.length, 2, "restart restoring the same route must NOT clear a manual unread mark");
-  assert.equal(threadBadgeCount(restartedHub.snapshot().threads.find((item) => item.id === "peer_b")), 1);
+  // 5. Navigating away before a cross-account notification finishes cancels the pending acknowledgement.
+  Object.assign(threadsByAccount.b[1], { markedUnread: true, badgeCount: 1, readStateVersion: "20" });
+  await hub.activate("a");
+  const stopCancelled = openDesktopNotificationRoute({ session: hub }, { name: "chat", server: "hub", account: "b", thread: "other_b" }, nav);
+  t.after(stopCancelled);
+  nav.push({ name: "chats", server: "hub", account: "b" });
+  await hub.activate("b", "other_b");
+  await new Promise((done) => setTimeout(done, 30));
+  assert.equal(marks.length, 2, "navigating away cancels pending notification read acknowledgement");
 
-  // 4. Explicit open for a missing preferred thread falling back to firstActive must NOT mark the fallback chat read.
-  const fallbackHub = new HubSession(client);
-  t.after(() => fallbackHub.close());
-  await fallbackHub.activate("b", "missing_thread", { explicitOpen: true });
-  assert.equal(fallbackHub.snapshot().selected, "peer_b");
+  // 6. Notification targeting a thread absent from first page falling back to peer_b must NOT mark peer_b read.
+  Object.assign(threadsByAccount.b[0], { markedUnread: true, badgeCount: 1, readStateVersion: "14" });
+  await hub.activate("a");
+  const stopFallback = openDesktopNotificationRoute({ session: hub }, { name: "chat", server: "hub", account: "b", thread: "missing_thread" }, nav);
+  t.after(stopFallback);
+  await hub.activate("b", "missing_thread");
+  await new Promise((done) => setTimeout(done, 30));
+  assert.equal(hub.snapshot().selected, "peer_b");
   assert.equal(marks.length, 2, "fallback to another thread must preserve that thread's manual unread mark");
 });

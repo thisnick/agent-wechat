@@ -240,33 +240,3 @@ test("guard also intercepts up, back, browser Back (popstate), and manual hashch
   unguard2();
   unsubscribe();
 });
-
-test("consumeExplicitOpen is true once for in-session push or external hash navigation, and false on startup restore or replace", () => {
-  // Cold start / reload on an existing chat hash is NOT an explicit in-session open.
-  const startupWin = fakeWindow("#/s/a/chats/t");
-  const startupRouter = createRouter(startupWin);
-  assert.equal(startupRouter.consumeExplicitOpen(), false);
-
-  // Pushing a chat route (e.g., clicking a notification) marks that hash as an explicit open once.
-  const win = fakeWindow("#/s/a/chats");
-  const router = createRouter(win);
-  router.push({ name: "chat", server: "s", account: "b", thread: "peer" });
-  assert.equal(router.consumeExplicitOpen(), true);
-  assert.equal(router.consumeExplicitOpen(), false, "explicit-open marker is consumed once");
-
-  // Pushing the same hash (e.g., notification for the startup hash) still marks explicit open.
-  router.push({ name: "chat", server: "s", account: "b", thread: "peer" });
-  assert.equal(router.consumeExplicitOpen(), true);
-
-  // Forced redirects via replace clear any explicit-open marker.
-  router.push({ name: "chat", server: "s", account: "b", thread: "peer2" });
-  router.replace({ name: "chats", server: "s", account: "b" });
-  assert.equal(router.consumeExplicitOpen(), false);
-
-  // External hashchange in a running session counts as an explicit open.
-  const stop = router.subscribe(() => {});
-  win.history.pushState(null, "", "#/s/b/chats/peer3");
-  for (const fn of win.listeners.get("hashchange") ?? []) fn();
-  assert.equal(router.consumeExplicitOpen(), true);
-  stop();
-});
