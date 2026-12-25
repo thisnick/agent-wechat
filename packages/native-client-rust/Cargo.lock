@@ -3850,6 +3850,7 @@ dependencies = [
  "wechat-error",
  "wechat-media",
  "wechat-platform",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

@@ -783,6 +783,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::MEDIA_SOURCE_CHANGED, 409, "media_source_changed"),
     (codes::MEDIA_SOURCE_LIMIT, 500, "operation_failed"),
     (codes::MEDIA_SOURCE_MISSING, 500, "operation_failed"),
+    (codes::MEDIA_STORAGE_UNSAFE, 409, "media_storage_unsafe"),
     (
         codes::MEDIA_VOICE_LENGTH_MISSING,
         409,
