@@ -46,6 +46,7 @@ function scopeLabel(scope: TokenScope): string {
     case "admin":
       return t("accessKeys.scopeAdminLabel");
     case "unsafe-rpc":
+    case "unsafe-read":
       return scope;
   }
 }
@@ -67,6 +68,7 @@ function scopeDescription(scope: TokenScope): string {
     case "admin":
       return t("accessKeys.scopeAdminDesc");
     case "unsafe-rpc":
+    case "unsafe-read":
       return "";
   }
 }

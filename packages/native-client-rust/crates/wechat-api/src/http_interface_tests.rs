@@ -110,6 +110,13 @@ payloads! {
     "OwnTextStatusView" => wechat_core::OwnTextStatusView,
     "OwnTextStatusClearResult" => wechat_core::OwnTextStatusClearResult,
     "TextStatusIconCatalog" => wechat_core::TextStatusIconCatalog,
+    "UnsafeMessageRawResponse" => wechat_core::UnsafeMessageRawResponse,
+    "UnsafePushAckRequest" => wechat_core::UnsafePushAckRequest,
+    "UnsafePushAckResponse" => wechat_core::UnsafePushAckResponse,
+    "UnsafePushDetailResponse" => wechat_core::UnsafePushDetailResponse,
+    "UnsafePushListQuery" => wechat_core::UnsafePushListQuery,
+    "UnsafePushListResponse" => wechat_core::UnsafePushListResponse,
+    "UnsafePushStreamEvent" => wechat_core::UnsafePushStreamEvent,
     "UnsafeRpcRequest" => wechat_core::UnsafeRpcRequest,
     "UnsafeRpcResponse" => wechat_core::UnsafeRpcResponse,
     "CustomSticker" => wechat_core::CustomSticker,
@@ -451,6 +458,7 @@ fn param_doc(path: &str, name: &str) -> String {
                 "favorite-tags" => "Favorites tag ID, from the tag list.",
                 "official-accounts" => "Official Account username (for example `gh_...` or a verified service ID).",
                 "message-reminders" => "Reminder ID, from the reminder list.",
+                "pushes" => "Unrecognized push ID, from `GET /unsafe/pushes` or the push stream.",
                 other => panic!("describe the {{id}} parameter after /{other}/"),
             }
         }

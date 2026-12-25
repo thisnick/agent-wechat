@@ -786,7 +786,7 @@ async fn inspect_folder(
         data_dir_exists,
         config_ok,
         data_dir_ok,
-        config.storage_key_file.as_deref(),
+        config,
         daemon_running,
         daemon_pid,
         daemon_owner,

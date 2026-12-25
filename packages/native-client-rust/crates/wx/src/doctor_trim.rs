@@ -40,7 +40,7 @@ pub(super) fn run_folder_trim(
     data_dir_exists: bool,
     config_ok: bool,
     data_dir_ok: bool,
-    storage_key_file: Option<&Path>,
+    server_config: &config::ServerConfig,
     daemon_running: bool,
     daemon_pid: Option<u32>,
     daemon_owner: Option<DaemonOwner>,
@@ -52,6 +52,8 @@ pub(super) fn run_folder_trim(
     checks: &mut Vec<Check>,
     store_trims: &mut Vec<AccountTrimEntry>,
 ) {
+    let storage_key_file = server_config.storage_key_file.as_deref();
+    let allow_unsafe_protocol = server_config.allow_unsafe_protocol;
     let now = chrono::Utc::now().timestamp();
     if fix {
         if daemon_running {
@@ -69,6 +71,7 @@ pub(super) fn run_folder_trim(
             apply_stopped_store_trims(
                 raw_data_dir,
                 storage_key_file,
+                allow_unsafe_protocol,
                 registry_ok,
                 account_ids,
                 registered_ids,
@@ -94,6 +97,7 @@ pub(super) fn run_folder_trim(
                 key_path,
                 account_id,
                 now,
+                allow_unsafe_protocol,
                 checks,
                 store_trims,
             );
@@ -103,12 +107,14 @@ pub(super) fn run_folder_trim(
 
 /// Preview what `--fix` would trim on one stopped, healthy registered account
 /// without writing to the data folder or acquiring `owner.lock`.
+#[allow(clippy::too_many_arguments)]
 fn preview_stopped_account(
     control_path: &Path,
     media_dir: &Path,
     storage_key: &Path,
     account_id: &str,
     now: i64,
+    allow_unsafe_protocol: bool,
     checks: &mut Vec<Check>,
     store_trims: &mut Vec<AccountTrimEntry>,
 ) {
@@ -118,6 +124,7 @@ fn preview_stopped_account(
         storage_key,
         account_id,
         now,
+        allow_unsafe_protocol,
     ) {
         Ok(Some(report)) => {
             let file_before = format_bytes(report.file_bytes_before.max(0) as u64);
@@ -211,6 +218,7 @@ pub(super) fn refuse_fix_while_running(
 pub(super) fn apply_stopped_store_trims(
     data_dir: &Path,
     storage_key_file: Option<&Path>,
+    allow_unsafe_protocol: bool,
     registry_ok: bool,
     account_ids: &BTreeSet<String>,
     registered_ids: &BTreeSet<String>,
@@ -261,7 +269,10 @@ pub(super) fn apply_stopped_store_trims(
     }
 
     let store = match Store::open_existing(data_dir) {
-        Ok(store) => store,
+        Ok(store) => {
+            store.set_allow_unsafe_protocol(allow_unsafe_protocol);
+            store
+        }
         Err(err) => {
             checks.push(Check::fail(
                 "store.trim",

@@ -207,11 +207,18 @@ test("facade blocks /unsafe/* routes even for an enabled account", async (t) => 
     await handler(req, res);
   });
   t.after(() => handler.stop());
-  for (const sub of ["unsafe/rpc", "%75nsafe/rpc"]) {
+  for (const [method, sub] of [
+    ["POST", "unsafe/rpc"],
+    ["POST", "%75nsafe/rpc"],
+    ["GET", "unsafe/pushes"],
+    ["GET", "unsafe/pushes/stream"],
+    ["POST", "unsafe/pushes/push_00000000000000000001/ack"],
+    ["GET", "unsafe/messages/msg_1/raw"],
+  ]) {
     const response = await fetch(`${gateway}${facadePrefix(config)}/v1/accounts/a/${sub}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Idempotency-Key": "k1" },
-      body: "{}",
+      method,
+      headers: method === "POST" ? { "Content-Type": "application/json", "Idempotency-Key": "k1" } : {},
+      body: method === "POST" ? "{}" : undefined,
     });
     assert.equal(response.status, 403);
     assert.deepEqual(await response.json(), { error: { code: "facade_route_forbidden" } });

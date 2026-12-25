@@ -1,9 +1,10 @@
 //! Simulator handlers for raw authenticated RPC rules (`Control::RawRpcRule`, `Request::RawRpc`).
 
-use crate::contract::{RawRpcSimBehavior, RawRpcSimResponse, Session};
+use crate::contract::{Control, RawRpcSimBehavior, RawRpcSimResponse, Session};
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use wechat_protocol::protobuf as p;
+use wechat_protocol::wire::SyncCommand;
 
 pub(super) fn create(db: &Connection) -> Result<()> {
     db.execute_batch(
@@ -15,6 +16,70 @@ pub(super) fn create(db: &Connection) -> Result<()> {
            PRIMARY KEY(account,cgi,path)\
          );",
     )?;
+    Ok(())
+}
+
+pub(super) fn handle_control(db: &mut Connection, control: Control) -> Result<()> {
+    match control {
+        Control::RawRpcRule {
+            account,
+            cgi,
+            path,
+            behavior,
+        } => {
+            super::seed(db, &account)?;
+            set_rule(db, &account, cgi, &path, &behavior)?;
+        }
+        Control::RawSyncCommand {
+            account,
+            command_id,
+            payload,
+            notify,
+        } => {
+            super::seed(db, &account)?;
+            let tx = db.transaction()?;
+            super::append(
+                &tx,
+                &account,
+                &SyncCommand {
+                    id: command_id,
+                    payload,
+                },
+            )?;
+            if notify {
+                super::notify(&tx, &account, 1)?;
+            }
+            tx.commit()?;
+        }
+        Control::RawInboundMessage {
+            account,
+            peer,
+            message_type,
+            content,
+            source,
+            notify,
+        } => {
+            super::seed(db, &account)?;
+            let tx = db.transaction()?;
+            let own_id = super::own(&account);
+            let src = source.as_deref().unwrap_or("<msgsource/>");
+            let (_, command) = super::store_message(
+                &tx,
+                &account,
+                u32::try_from(message_type)?,
+                &peer,
+                &own_id,
+                (&content, src),
+                super::clock(&tx)?,
+            )?;
+            super::append(&tx, &account, &command)?;
+            if notify {
+                super::notify(&tx, &account, 1)?;
+            }
+            tx.commit()?;
+        }
+        _ => unreachable!("raw_rpc::handle_control only handles raw control variants"),
+    }
     Ok(())
 }
 

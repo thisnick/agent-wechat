@@ -51,6 +51,11 @@ pub enum TokenScope {
     /// tokens with this scope, so refusing it directly is an accident guard, not a boundary).
     #[serde(rename = "unsafe-rpc")]
     UnsafeRpc,
+    /// Opt-in unsafe scope for reading unrecognized pushes and raw stored non-call messages
+    /// (`GET /unsafe/pushes/*`, `POST /unsafe/pushes/{id}/ack`, `GET /unsafe/messages/{id}/raw`).
+    /// Never implied by `read`, `admin`, or the default owner token.
+    #[serde(rename = "unsafe-read")]
+    UnsafeRead,
 }
 
 impl TokenScope {
@@ -75,6 +80,7 @@ impl TokenScope {
         Self::Calls,
         Self::Admin,
         Self::UnsafeRpc,
+        Self::UnsafeRead,
     ];
 
     /// Wire name of this scope.
@@ -88,6 +94,7 @@ impl TokenScope {
             Self::Calls => "calls",
             Self::Admin => "admin",
             Self::UnsafeRpc => "unsafe-rpc",
+            Self::UnsafeRead => "unsafe-read",
         }
     }
 
@@ -102,6 +109,7 @@ impl TokenScope {
             "calls" => Some(Self::Calls),
             "admin" => Some(Self::Admin),
             "unsafe-rpc" => Some(Self::UnsafeRpc),
+            "unsafe-read" => Some(Self::UnsafeRead),
             _ => None,
         }
     }

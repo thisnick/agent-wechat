@@ -65,6 +65,7 @@ impl Core {
     /// Enable or disable the opt-in `/unsafe/*` routes on this backend. Off by default.
     pub fn configure_allow_unsafe_protocol(&self, allow: bool) {
         self.allow_unsafe_protocol.store(allow, Ordering::Release);
+        self.store.set_allow_unsafe_protocol(allow);
     }
 
     /// True when the daemon's server configuration enabled `/unsafe/*` routes.

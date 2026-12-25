@@ -640,9 +640,21 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::UNREQUESTED_STICKER_METADATA, 500, "operation_failed"),
     (
+        codes::UNSAFE_MESSAGE_RAW_UNAVAILABLE,
+        409,
+        "unsafe_message_raw_unavailable",
+    ),
+    (
         codes::UNSAFE_PROTOCOL_DISABLED,
         403,
         "unsafe_protocol_disabled",
+    ),
+    (codes::UNSAFE_PUSH_EXPIRED, 410, "unsafe_push_expired"),
+    (codes::UNSAFE_PUSH_NOT_FOUND, 404, "unsafe_push_not_found"),
+    (
+        codes::UNSAFE_READ_SCOPE_REQUIRED,
+        403,
+        "unsafe_read_scope_required",
     ),
     (
         codes::UNSAFE_RPC_ALREADY_SUBMITTED,

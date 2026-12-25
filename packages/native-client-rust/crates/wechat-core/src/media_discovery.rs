@@ -7,6 +7,12 @@ use wechat_error::codes;
 
 /// The attachments a message's XML describes: checks and parses the XML, then picks the step
 /// for the message type.
+/// Whether `msg` carries at least one built-in downloadable attachment (such as
+/// an image, video, voice note, file `49/6`, or shared sticker `49/8`).
+pub(crate) fn has_discoverable_media(msg: &wechat_profile::Message, content: &str) -> bool {
+    discover(msg, content).is_ok_and(|items| !items.is_empty())
+}
+
 pub(super) fn discover(
     msg: &wechat_profile::Message,
     content: &str,

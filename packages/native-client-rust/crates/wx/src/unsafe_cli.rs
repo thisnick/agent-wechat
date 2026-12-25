@@ -79,6 +79,36 @@ Warnings:\n\
         #[arg(long)]
         yes: bool,
     },
+    /// UNSUPPORTED: Stream, list, inspect, acknowledge, or replay unrecognized non-call pushes from the sidecar inbox.
+    #[command(
+        subcommand,
+        long_about = "UNSUPPORTED — ADVANCED USE ONLY.\n\n\
+Stream, inspect, acknowledge, or replay unrecognized non-call pushes captured while allowUnsafeProtocol = true.\n\n\
+Boundaries and warnings:\n\
+- Raw pushes stay sealed solely in the account sidecar (agent/control.sqlite) and are never written to the official profile.\n\
+- User handlers only observe pushes agent-wechat does not handle; they can never replace, delay, or veto built-in processing.\n\
+- When a later release of agent-wechat learns to handle a push or card subtype, built-in processing takes over automatically and that push no longer reaches user handlers.\n\
+- Audio and video call signaling is excluded completely.\n\
+- Requires allowUnsafeProtocol = true in server/config.toml and a dedicated token with the unsafe-read scope.\n\
+  Refusing the owner token directly prevents accidents, but is not a security boundary against someone\n\
+  holding the owner token (which can mint unsafe-read tokens)."
+    )]
+    Pushes(crate::unsafe_pushes_cli::UnsafePushesCommand),
+    /// UNSUPPORTED: Read raw stored XML/content for one saved non-call message.
+    #[command(long_about = "UNSUPPORTED — ADVANCED USE ONLY.\n\n\
+Read raw stored XML/content and source metadata for one saved non-call message.\n\
+Refuses recalled messages, type-50 call records, and VoIP signaling XML.\n\
+Requires allowUnsafeProtocol = true in server/config.toml and a dedicated token with the unsafe-read scope.")]
+    MessageRaw {
+        /// Public message ID to read raw stored content for.
+        message_id: String,
+        /// Write raw stored content bytes to a private (0600) file instead of printing to stdout.
+        #[arg(long, value_name = "PATH", conflicts_with = "out_format")]
+        out_file: Option<PathBuf>,
+        /// Encoding used when printing raw content to stdout (text, base64 or hex; default text).
+        #[arg(long, value_enum, default_value_t = crate::unsafe_pushes_cli::RawMessageFormat::Text)]
+        out_format: crate::unsafe_pushes_cli::RawMessageFormat,
+    },
 }
 
 /// Maximum daemon HTTP response bytes accepted for `POST /unsafe/rpc`
@@ -167,6 +197,21 @@ pub(crate) async fn run(
                 output,
             )?;
             Ok(None)
+        }
+        UnsafeCommand::Pushes(sub) => crate::unsafe_pushes_cli::run_pushes(r, sub, output).await,
+        UnsafeCommand::MessageRaw {
+            message_id,
+            out_file,
+            out_format,
+        } => {
+            crate::unsafe_pushes_cli::run_message_raw(
+                r,
+                &message_id,
+                out_file.as_deref(),
+                out_format,
+                output,
+            )
+            .await
         }
     }
 }
@@ -442,7 +487,7 @@ fn hex_nibble(byte: u8) -> Result<u8> {
     }
 }
 
-fn encode_hex(bytes: &[u8]) -> String {
+pub(crate) fn encode_hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
     for &byte in bytes {
@@ -466,7 +511,7 @@ fn out_file_parent(path: &Path) -> Result<&Path> {
         .unwrap_or_else(|| Path::new(".")))
 }
 
-fn validate_out_file_path(path: &Path) -> Result<()> {
+pub(crate) fn validate_out_file_path(path: &Path) -> Result<()> {
     let parent = out_file_parent(path)?;
     let parent_meta = std::fs::metadata(parent).map_err(|_| {
         failure(
@@ -508,6 +553,32 @@ fn prepare_private_reply(path: &Path) -> Result<tempfile::NamedTempFile> {
             "cannot create private temporary file in --out-file directory",
         )
     })
+}
+
+pub(crate) fn write_private_reply(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut temp = prepare_private_reply(path)?;
+    temp.write_all(bytes).map_err(|_| {
+        failure(
+            2,
+            "invalid_configuration_or_input",
+            "cannot write --out-file",
+        )
+    })?;
+    temp.as_file().sync_all().map_err(|_| {
+        failure(
+            2,
+            "invalid_configuration_or_input",
+            "cannot sync --out-file",
+        )
+    })?;
+    temp.persist(path).map_err(|_| {
+        failure(
+            2,
+            "invalid_configuration_or_input",
+            "cannot save --out-file",
+        )
+    })?;
+    Ok(())
 }
 
 fn finish_private_reply(

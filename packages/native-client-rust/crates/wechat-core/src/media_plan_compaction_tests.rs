@@ -955,7 +955,7 @@ fn core_trim_account_store_prunes_sealed_plans_and_vacuums() {
     let db_before = std::fs::read(&db_path).unwrap();
     let media_count_before = std::fs::read_dir(&media_dir).unwrap().count();
     let preview =
-        crate::preview_account_trim_offline(&db_path, &media_dir, &storage_key, "one", now)
+        crate::preview_account_trim_offline(&db_path, &media_dir, &storage_key, "one", now, false)
             .unwrap()
             .expect("preview must produce a report");
     assert_eq!(

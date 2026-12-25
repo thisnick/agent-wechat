@@ -24,14 +24,14 @@ mod sync_replay_tests;
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ProjectionBlocked {
-    command_id: i32,
-    message_type: Option<i32>,
+    pub(super) command_id: i32,
+    pub(super) message_type: Option<i32>,
     pub(super) classification: &'static str,
-    operation_ids: Vec<u32>,
-    system_kind: Option<&'static str>,
+    pub(super) operation_ids: Vec<u32>,
+    pub(super) system_kind: Option<&'static str>,
     /// A label for the control's peer, never its identity; see [`peer_kind`].
     #[serde(skip_serializing_if = "Option::is_none")]
-    peer_kind: Option<&'static str>,
+    pub(super) peer_kind: Option<&'static str>,
     pub(super) reason: &'static str,
 }
 /// Blocker reasons for commands this build can't apply: status/system controls
@@ -538,6 +538,7 @@ impl Core {
         // An earlier version recorded this command as blocking its batch.
         self.store
             .clear_runtime(account, &format!("blocked-control:{receipt}"))?;
+        self.enqueue_unsafe_sync_push(account, receipt, command, blocked)?;
         self.store.put_runtime(account, receipt, b"1")?;
         Ok(())
     }

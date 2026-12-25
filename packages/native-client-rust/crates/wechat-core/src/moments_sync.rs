@@ -689,6 +689,7 @@ impl Core {
             &format!("skipped-control:{receipt}"),
             &serde_json::to_vec(&label)?,
         )?;
+        self.enqueue_unsafe_moments_push(account, receipt, command, raw, classification, reason)?;
         Ok(())
     }
 }
