@@ -486,7 +486,7 @@ test("an answered call is summarized in its session, remembered for the contact'
     agent: {
       session: {
         resolveStorePath: () => "/synthetic/store",
-        getSessionEntry: ({ sessionKey }: { sessionKey: string }) => (sessionKey === parentKey ? { sessionId: "owner-session" } : undefined),
+        getSessionEntryAsync: async ({ sessionKey }: { sessionKey: string }) => (sessionKey === parentKey ? { sessionId: "owner-session" } : undefined),
       },
     },
     channel: {
@@ -590,7 +590,7 @@ test("a call placed from another agent's group session reports its summary there
           stores.push(agentId);
           return `/synthetic/${agentId}`;
         },
-        getSessionEntry: ({ sessionKey }: { sessionKey: string }) => (sessionKey === groupKey ? { sessionId: "group-session" } : undefined),
+        getSessionEntryAsync: async ({ sessionKey }: { sessionKey: string }) => (sessionKey === groupKey ? { sessionId: "group-session" } : undefined),
       },
     },
   } as unknown as PluginRuntime;

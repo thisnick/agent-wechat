@@ -32,14 +32,15 @@ test("recoverable provider errors preserve audio; continuity reset cancels old c
         finalizeInboundContext: (ctx: unknown) => ctx,
         dispatchReplyWithBufferedBlockDispatcher: async (params: any) => {
           dispatches.push(params);
-          params.replyOptions.onAgentRunStart();
+          assert.equal(params.replyOptions.onAgentRunStart, undefined);
+          params.replyOptions.onPreparedAgentRunStart?.({ runId: params.replyOptions.runId ?? "run", transcriptStart: null });
           await hold;
           await params.dispatcherOptions.deliver({ text: "Synthetic agent result" }, { kind: "final" });
           params.replyOptions.onAgentRunTerminalOutcome("completed");
         },
       },
     },
-    agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntry: () => undefined } },
+    agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntryAsync: async () => undefined } },
   } as unknown as PluginRuntime;
   const provider = {
     id: "openai",
@@ -72,7 +73,7 @@ test("recoverable provider errors preserve audio; continuity reset cancels old c
   const prepared = await prepareOpenClawCallVoice(config, {}, runtime, {
     voiceSdk: {
       ...sdk,
-      resolveConfiguredRealtimeVoiceProvider: () => ({
+      resolveConfiguredRealtimeVoiceProviderAsync: async () => ({
         provider,
         providerConfig: {},
         capabilities: {

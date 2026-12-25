@@ -74,8 +74,16 @@ export async function captureCallReportTarget(
   warn: (line: string) => void,
   options?: { signal?: AbortSignal; timeoutMs?: number },
 ): Promise<CallReportTarget | undefined> {
-  const parent = await resolveDialingSession(cfg, runtime, parentSession);
-  if (!parent) return undefined;
+  if (options?.signal?.aborted) return undefined;
+  let parent: Awaited<ReturnType<typeof resolveDialingSession>>;
+  try {
+    const resolving = resolveDialingSession(cfg, runtime, parentSession);
+    void resolving.catch(() => {});
+    parent = await boundedCapture(resolving, options?.timeoutMs ?? CAPTURE_TARGET_TIMEOUT_MS, options?.signal);
+  } catch {
+    return undefined;
+  }
+  if (options?.signal?.aborted || !parent) return undefined;
   const pinnedParent: CallParentSession = { key: parent.key, expectedSessionId: parent.sessionId };
   const system = systemEventsOf(runtime);
   if (typeof system?.enqueueSessionEvent !== "function" || typeof system.captureSessionEventTarget !== "function") {

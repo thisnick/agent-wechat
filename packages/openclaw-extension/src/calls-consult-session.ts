@@ -106,7 +106,7 @@ export async function consultCallSession(params: CallConsultation): Promise<{ te
           thinkingLevelOverride: params.thinking,
           fastModeOverride: params.fastMode,
           ...(params.toolsAllow ? { toolsAllow: [...params.toolsAllow] } : {}),
-          onAgentRunStart: () => {
+          onPreparedAgentRunStart: () => {
             try {
               params.assertCurrent();
             } catch (error) {

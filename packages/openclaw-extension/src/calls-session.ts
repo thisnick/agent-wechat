@@ -88,15 +88,24 @@ export function callerChatSessionKey(cfg: OpenClawConfig, runtime: PluginRuntime
 }
 
 /** Whether a call session already exists, i.e. an earlier call created it. */
-export function callSessionExists(cfg: OpenClawConfig, runtime: PluginRuntime, agentId: string, key: string): boolean {
-  return Boolean(readParentSession(cfg, runtime, agentId, key)?.sessionId);
+export async function callSessionExists(cfg: OpenClawConfig, runtime: PluginRuntime, agentId: string, key: string): Promise<boolean> {
+  return Boolean((await readParentSession(cfg, runtime, agentId, key))?.sessionId);
 }
 
-function readParentSession(cfg: OpenClawConfig, runtime: PluginRuntime, agentId: string, key: string) {
+type SessionEntryReadAsync = PluginRuntime["agent"]["session"]["getSessionEntryAsync"];
+type CallSessionStore = Pick<PluginRuntime["agent"]["session"], "resolveStorePath"> & {
+  getSessionEntryAsync?: SessionEntryReadAsync;
+  getSessionEntry?: (...args: Parameters<SessionEntryReadAsync>) => Awaited<ReturnType<SessionEntryReadAsync>>;
+};
+
+async function readParentSession(cfg: OpenClawConfig, runtime: PluginRuntime, agentId: string, key: string) {
   try {
-    const session = runtime.agent.session;
+    const session = runtime.agent?.session as CallSessionStore | undefined;
+    if (!session) return;
     const storePath = session.resolveStorePath(cfg.session?.store, { agentId });
-    return session.getSessionEntry({ agentId, storePath, sessionKey: key, readConsistency: "latest" });
+    const params = { agentId, storePath, sessionKey: key, readConsistency: "latest" as const };
+    if (typeof session.getSessionEntryAsync === "function") return await session.getSessionEntryAsync(params);
+    return session.getSessionEntry?.(params);
   } catch {
     /* A missing or unavailable parent leaves the new call session isolated. */
   }
@@ -125,19 +134,19 @@ export async function resolveCallParentSession(
 ): Promise<BoundCallParentSession | undefined> {
   const key = await canonicalCallSessionKey(cfg, agentId, requested.key);
   if (!key) return;
-  const sessionId = readParentSession(cfg, runtime, agentId, key)?.sessionId;
+  const sessionId = (await readParentSession(cfg, runtime, agentId, key))?.sessionId;
   if (sessionId && (requested.expectedSessionId === undefined || requested.expectedSessionId === sessionId)) return { key, sessionId };
 }
 
-export function currentCallParentKey(
+export async function currentCallParentKey(
   cfg: OpenClawConfig,
   runtime: PluginRuntime,
   agentId: string,
   bound: BoundCallParentSession | undefined,
   ownerPeer?: { senderId: string; accountId: string; group?: boolean },
-): string | undefined {
+): Promise<string | undefined> {
   if (!bound) return;
-  const entry = readParentSession(cfg, runtime, agentId, bound.key);
+  const entry = await readParentSession(cfg, runtime, agentId, bound.key);
   if (!entry || entry.sessionId !== bound.sessionId) return;
   if (ownerPeer) {
     // The SDK inherits delivery context from a fork. Require a positive
