@@ -189,6 +189,7 @@ export function MeWorkspace({
           labels={contactLabels}
           onSave={ownStatus.setStatus}
           onClear={ownStatus.clearStatus}
+          onRefresh={ownStatus.refresh}
           onClose={() => setStatusDialogOpen(false)}
         />
       )}

@@ -1,7 +1,16 @@
-import type { OwnTextStatus, SetOwnTextStatusInput } from "@agent-wechat/shared";
+import { NativeApiError, type OwnTextStatus, type SetOwnTextStatusInput } from "@agent-wechat/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Connection } from "../connection.ts";
 import { readableProfileError } from "./profile-helpers.ts";
+
+/** Whether a failed status publish may have been accepted by WeChat before the reply was lost. */
+export function isUncertainStatusPublishError(cause: unknown): boolean {
+  if (cause instanceof NativeApiError) {
+    if (cause.code === "text_status_uncertain") return true;
+    return cause.status >= 500 && cause.code !== "text_status_rejected" && cause.code !== "upstream_unavailable";
+  }
+  return true;
+}
 
 export type OwnStatusHandle = {
   status: OwnTextStatus | null;
@@ -17,7 +26,7 @@ export type OwnStatusHandle = {
 
 /**
  * Live state hook for the logged-in account's 24-hour personal status.
- * Reads live from WeChat without maintaining a stored local copy.
+ * Reads live from WeChat; publish idempotency receipts stay in the daemon sidecar.
  */
 export function useOwnStatus(connection: Connection, accountId: string | null): OwnStatusHandle {
   const [status, setStatusState] = useState<OwnTextStatus | null>(null);
@@ -40,8 +49,13 @@ export function useOwnStatus(connection: Connection, accountId: string | null): 
       const controller = new AbortController();
       abortRef.current = controller;
       const reqId = ++requestIdRef.current;
-      if (isRefresh) setRefreshing(true);
-      else setLoading(true);
+      if (isRefresh) {
+        setLoading(false);
+        setRefreshing(true);
+      } else {
+        setRefreshing(false);
+        setLoading(true);
+      }
       setError("");
       try {
         const view = await connection.session.client.ownTextStatus(target, controller.signal);
@@ -97,6 +111,8 @@ export function useOwnStatus(connection: Connection, accountId: string | null): 
       const target = accountId;
       abortRef.current?.abort();
       requestIdRef.current += 1;
+      setLoading(false);
+      setRefreshing(false);
       setSaving(true);
       try {
         const created = await connection.session.client.setOwnTextStatus(target, input, idempotencyKey);
@@ -105,13 +121,18 @@ export function useOwnStatus(connection: Connection, accountId: string | null): 
           setError("");
         }
         return created;
+      } catch (cause) {
+        if (isUncertainStatusPublishError(cause) && mountedRef.current && activeAccountRef.current === target) {
+          await load(true);
+        }
+        throw cause;
       } finally {
         if (mountedRef.current && activeAccountRef.current === target) {
           setSaving(false);
         }
       }
     },
-    [accountId, connection.session.client],
+    [accountId, connection.session.client, load],
   );
 
   const clearStatus = useCallback(async () => {
@@ -119,6 +140,8 @@ export function useOwnStatus(connection: Connection, accountId: string | null): 
     const target = accountId;
     abortRef.current?.abort();
     requestIdRef.current += 1;
+    setLoading(false);
+    setRefreshing(false);
     setClearing(true);
     setError("");
     try {

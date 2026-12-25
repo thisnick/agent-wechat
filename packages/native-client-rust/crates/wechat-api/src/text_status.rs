@@ -32,7 +32,7 @@ pub(crate) const ROUTES: &[Route] = &[
         response: Body::Type("OwnTextStatusView"),
         status: 200,
         sdk: &[("response", "OwnTextStatusView")],
-        summary: "Read the logged-in account's currently active 24-hour personal text status live from WeChat without keeping a stored copy.",
+        summary: "Read the logged-in account's currently active 24-hour personal text status live from WeChat.",
     },
     Route {
         method: "PUT",
@@ -49,7 +49,7 @@ pub(crate) const ROUTES: &[Route] = &[
             ("request", "SetOwnTextStatusInput"),
             ("response", "OwnTextStatus"),
         ],
-        summary: "Publish or replace the logged-in account's 24-hour personal text status with an explicit visibility audience. Requires Idempotency-Key so retries never publish twice.",
+        summary: "Publish or replace the logged-in account's 24-hour personal text status with an explicit visibility audience. Requires Idempotency-Key; an encrypted publish receipt is kept for 7 days so retries never publish twice.",
     },
     Route {
         method: "DELETE",

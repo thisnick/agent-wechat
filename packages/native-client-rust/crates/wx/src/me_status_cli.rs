@@ -49,7 +49,7 @@ pub(crate) struct MeStatusSetArgs {
     /// Hide the status from contacts with this label ID (from `wx contacts labels list`); repeat for more labels.
     #[arg(long, value_name = "ID")]
     hidden_from_label: Vec<u32>,
-    /// Reuse this key when retrying so the daemon publishes the status only once.
+    /// Use a fresh key for each new status; reuse a key only when retrying the same publish.
     #[arg(long, value_name = "KEY")]
     idempotency_key: Option<String>,
 }
@@ -167,6 +167,48 @@ fn format_icons_text(catalog: &TextStatusIconCatalog) -> String {
     out
 }
 
+/// Publishing a status is visible to others, so when the daemon was reached
+/// but its answer wasn't (or the daemon reported `text_status_uncertain`), the
+/// CLI must report exit 8 (`retryable: false`), show the idempotency key, and
+/// point the caller to `wx me status get`.
+fn set_error(error: anyhow::Error, key: &str) -> anyhow::Error {
+    let described = crate::outcome::describe(&error);
+    if described.code == "text_status_uncertain" {
+        return crate::outcome::failure_with_next(
+            8,
+            "text_status_uncertain",
+            format!(
+                "the status may have been published (idempotency key: {key}); \
+                 check with `wx me status get` before publishing again: {error:#}"
+            ),
+            false,
+            vec!["wx me status get".into()],
+        );
+    }
+    let unanswered = error
+        .chain()
+        .filter_map(|cause| cause.downcast_ref::<reqwest::Error>())
+        .any(|cause| !cause.is_connect() && !cause.is_builder())
+        || error
+            .chain()
+            .any(|cause| cause.downcast_ref::<serde_json::Error>().is_some());
+    let from_proxy = (described.exit, described.code.as_str()) == (3, "request_failed");
+    if !unanswered && !from_proxy {
+        return error;
+    }
+    crate::outcome::failure_with_next(
+        8,
+        "text_status_uncertain",
+        format!(
+            "the status may have been published (idempotency key: {key}); \
+             check with `wx me status get`, or retry only this publish with \
+             --idempotency-key {key}: {error:#}"
+        ),
+        false,
+        vec!["wx me status get".into()],
+    )
+}
+
 pub(crate) async fn run(
     r: &Remote,
     command: Option<MeStatusCommand>,
@@ -190,16 +232,18 @@ pub(crate) async fn run(
         MeStatusCommand::Set(args) => {
             let (input, provided_key) = build_set_input(args)?;
             let key = provided_key.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            let path = r.path("profile/status")?;
             let body = serde_json::to_value(&input)?;
-            let value = r
-                .request(
-                    reqwest::Method::PUT,
-                    &r.path("profile/status")?,
-                    Some(body),
-                    Some(&key),
-                )
-                .await?;
+            // Print before sending so an interrupted or timed-out run never loses the retry key.
+            eprintln!("Idempotency key: {key}");
+            let mut value = r
+                .request(reqwest::Method::PUT, &path, Some(body), Some(&key))
+                .await
+                .map_err(|error| set_error(error, &key))?;
             if output.is_json() {
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("idempotencyKey".into(), Value::String(key));
+                }
                 return output.print(&value);
             }
             outcome::record(&value);
@@ -320,5 +364,55 @@ mod tests {
             }),
             "Everyone except contacts: wxid_a"
         );
+    }
+
+    #[tokio::test]
+    async fn an_unanswered_or_uncertain_set_reports_key_and_is_not_retryable() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let put = || reqwest::Client::new().put(&url).body("{}").send();
+        let key = "status-key-123";
+
+        // The connection is accepted and closed without an answer.
+        let (error, _) = tokio::join!(put(), async { drop(listener.accept().await) });
+        let described = crate::outcome::describe(&set_error(error.unwrap_err().into(), key));
+        assert_eq!((described.exit, described.retryable), (8, false));
+        assert_eq!(described.code, "text_status_uncertain");
+        assert!(described.message.contains(key), "{}", described.message);
+        assert_eq!(described.next, ["wx me status get"]);
+
+        // A reverse proxy timed out waiting for the daemon and returned a bare 504.
+        let proxied =
+            crate::outcome::daemon_failure(reqwest::StatusCode::GATEWAY_TIMEOUT, &Value::Null);
+        let described = crate::outcome::describe(&set_error(proxied, key));
+        assert_eq!((described.exit, described.retryable), (8, false));
+        assert_eq!(described.code, "text_status_uncertain");
+        assert!(described.message.contains(key), "{}", described.message);
+        assert_eq!(described.next, ["wx me status get"]);
+
+        // The daemon itself reported text_status_uncertain.
+        let daemon_uncertain = crate::outcome::daemon_failure(
+            reqwest::StatusCode::BAD_GATEWAY,
+            &json!({"code": "text_status_uncertain", "error": "text_status_uncertain"}),
+        );
+        let described = crate::outcome::describe(&set_error(daemon_uncertain, key));
+        assert_eq!((described.exit, described.retryable), (8, false));
+        assert_eq!(described.code, "text_status_uncertain");
+        assert!(described.message.contains(key), "{}", described.message);
+        assert_eq!(described.next, ["wx me status get"]);
+
+        // An explicit daemon refusal stays exit 9 and keeps its original error code.
+        let refused_input = crate::outcome::daemon_failure(
+            reqwest::StatusCode::BAD_REQUEST,
+            &json!({"code": "invalid_text_status", "error": "invalid_text_status"}),
+        );
+        let described = crate::outcome::describe(&set_error(refused_input, key));
+        assert_eq!((described.exit, described.retryable), (9, false));
+        assert_eq!(described.code, "invalid_text_status");
+
+        // Nothing listens, so nothing was sent and the connection failure stays retryable.
+        drop(listener);
+        let not_listening = set_error(put().await.unwrap_err().into(), key);
+        assert!(crate::outcome::describe(&not_listening).retryable);
     }
 }

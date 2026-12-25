@@ -735,7 +735,7 @@ wx me status set --hidden-from | takes <WXID>, repeatable | Hide the status from
 wx me status set --hidden-from-label | takes <ID>, repeatable | Hide the status from contacts with this label ID (from `wx contacts labels list`); repeat for more labels
 wx me status set --icon | required, takes <ID> | Active status icon ID from `wx me status icons` (for example `1011` or `userdefine`)
 wx me status set --icon-label | takes <LABEL> | Display label for the icon (required when `--icon userdefine`)
-wx me status set --idempotency-key | takes <KEY> | Reuse this key when retrying so the daemon publishes the status only once
+wx me status set --idempotency-key | takes <KEY> | Use a fresh key for each new status; reuse a key only when retrying the same publish
 wx me status set --only-me | switch | Show the status only to you
 wx me status set --visible-to | takes <WXID>, repeatable | Show the status only to this contact WeChat ID; repeat for more contacts
 wx me status set --visible-to-label | takes <ID>, repeatable | Show the status only to contacts with this label ID (from `wx contacts labels list`); repeat for more labels

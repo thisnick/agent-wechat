@@ -121,7 +121,8 @@ Your account's identity — profile photo, Moments cover, 24-hour status, name, 
 region, What's Up (signature), Tickle (pat suffix) and personal QR code — lives under
 **Me** rather than Settings. Profile changes made on your phone or another device sync
 into the local profile and live UI automatically without needing `--refresh`; your
-24-hour status is read live from WeChat without storing a local copy.
+24-hour status is read live from WeChat, and an encrypted record of each publish made
+through agent-wechat is kept for 7 days to prevent duplicate posts.
 
 <Tabs syncKey="client">
 <TabItem label="App">
@@ -179,8 +180,9 @@ a status requires `Idempotency-Key`, while clearing it does not. See the
 
 <Aside title="Good to know">
 - Personal statuses last 24 hours, allow optional text up to 2,000 half-width units (ASCII
-  counts as 1, non-ASCII as 2), and are read live from WeChat without storing a local copy.
-  Contacts' statuses are not available to a Linux login.
+  counts as 1, non-ASCII as 2), and are read live from WeChat. An encrypted record of each
+  publish made through agent-wechat is kept for 7 days to prevent duplicate posts.
+  Viewing contacts' statuses is not supported.
 - Changing your WeChat ID requires WeChat on your phone.
 - Once gender is set to Male or Female, WeChat allows switching between them but does not
   allow clearing it back to unset.

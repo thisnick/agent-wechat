@@ -71,9 +71,13 @@ export const meScenes = [
       await page.getByRole("button", { name: "Set status" }).click();
       const dialog = page.getByRole("dialog", { name: "24-Hour Status" });
       await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Post status" })).toBeDisabled();
       await dialog.getByRole("button", { name: "Coffee" }).click();
       await dialog.getByLabel("Status text (optional)").fill("Afternoon pour-over");
-      await expect(dialog.getByRole("status")).toContainText("Visible to:");
+      await expect(dialog.getByRole("button", { name: "Post status" })).toBeDisabled();
+      await dialog.getByRole("button", { name: /^Visibility:/i }).click();
+      await dialog.getByRole("button", { name: "Only me" }).click();
+      await expect(dialog.getByRole("status")).toContainText("Visible to: Only me");
       await expect(dialog.getByRole("button", { name: "Post status" })).toBeEnabled();
     },
   },

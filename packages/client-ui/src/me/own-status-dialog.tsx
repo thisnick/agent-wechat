@@ -25,6 +25,7 @@ import {
   readableProfileError,
 } from "./profile-helpers.ts";
 import { StatusIconGlyph } from "./status-icon-glyph.tsx";
+import { isUncertainStatusPublishError } from "./use-own-status.ts";
 import "./own-status-dialog.css";
 
 function freshKey(): string {
@@ -53,6 +54,7 @@ export function OwnStatusDialog({
   labels,
   onSave,
   onClear,
+  onRefresh,
   onClose,
 }: {
   connection: Connection;
@@ -63,6 +65,7 @@ export function OwnStatusDialog({
   labels: readonly NativeContactLabel[];
   onSave: (input: SetOwnTextStatusInput, idempotencyKey: string) => Promise<OwnTextStatus>;
   onClear: () => Promise<void>;
+  onRefresh?: () => Promise<void>;
   onClose: () => void;
 }) {
   const titleId = useId();
@@ -72,7 +75,7 @@ export function OwnStatusDialog({
   const [iconId, setIconId] = useState(currentStatus?.iconId ?? "");
   const [customLabel, setCustomLabel] = useState(currentStatus?.iconId === CUSTOM_STATUS_ICON_ID ? currentStatus.iconLabel : "");
   const [text, setText] = useState(currentStatus?.text ?? "");
-  const [visibilityKind, setVisibilityKind] = useState<MomentVisibilityKind>(currentStatus?.visibility.kind ?? "everyone");
+  const [visibilityKind, setVisibilityKind] = useState<MomentVisibilityKind | null>(currentStatus?.visibility.kind ?? null);
   const [visibilityUsers, setVisibilityUsers] = useState<string[]>(() =>
     currentStatus && (currentStatus.visibility.kind === "visible_to" || currentStatus.visibility.kind === "hidden_from")
       ? [...currentStatus.visibility.users]
@@ -86,6 +89,8 @@ export function OwnStatusDialog({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [refreshingStatus, setRefreshingStatus] = useState(false);
+  const [publishUncertain, setPublishUncertain] = useState(false);
   const [error, setError] = useState("");
   const keyRef = useRef<string>(freshKey());
   const iconsAbortRef = useRef<AbortController | null>(null);
@@ -106,7 +111,7 @@ export function OwnStatusDialog({
         setIconId((prev) => {
           const allIcons = next.groups.flatMap((group) => group.icons);
           if (prev && allIcons.some((icon) => icon.id === prev)) return prev;
-          return allIcons[0]?.id ?? "";
+          return "";
         });
       })
       .catch((cause) => {
@@ -126,6 +131,7 @@ export function OwnStatusDialog({
   function markDraftChanged() {
     keyRef.current = freshKey();
     setError("");
+    setPublishUncertain(false);
   }
 
   const textUnits = halfWidthUnits(text);
@@ -134,18 +140,21 @@ export function OwnStatusDialog({
   const customTrimmed = customLabel.trim();
   const customUnits = halfWidthUnits(customTrimmed);
   const customInvalid = isCustomIcon && (!customTrimmed || customUnits > MAX_STATUS_CUSTOM_LABEL_UNITS);
-  const visibility = buildVisibility(visibilityKind, visibilityUsers, visibilityLabels);
-  const needsAudience = (visibilityKind === "visible_to" || visibilityKind === "hidden_from") && visibilityUsers.length === 0 && visibilityLabels.length === 0;
-  const busy = submitting || clearing;
-  const canPost = !busy && !loadingIcons && Boolean(iconId) && !textOver && !customInvalid && !needsAudience;
-  const audienceSummary = describeStatusVisibility(visibility, selectableFriends, labels);
-  const AudienceIcon = visibilityKind === "everyone" ? Globe : visibilityKind === "only_me" ? Lock : visibilityKind === "visible_to" ? Users : EyeOff;
+  const visibility = visibilityKind ? buildVisibility(visibilityKind, visibilityUsers, visibilityLabels) : null;
+  const needsAudience =
+    visibilityKind === null ||
+    ((visibilityKind === "visible_to" || visibilityKind === "hidden_from") && visibilityUsers.length === 0 && visibilityLabels.length === 0);
+  const busy = submitting || clearing || refreshingStatus;
+  const canPost = !busy && !loadingIcons && Boolean(iconId) && !textOver && !customInvalid && !needsAudience && visibility !== null;
+  const audienceSummary = visibility ? describeStatusVisibility(visibility, selectableFriends, labels) : "";
+  const AudienceIcon = visibilityKind === "everyone" ? Globe : visibilityKind === "only_me" ? Lock : visibilityKind === "hidden_from" ? EyeOff : Users;
 
   async function submit() {
-    if (!canPost) return;
+    if (!canPost || !visibility) return;
     setPickerOpen(false);
     setSubmitting(true);
     setError("");
+    setPublishUncertain(false);
     const payload: SetOwnTextStatusInput = {
       iconId,
       ...(isCustomIcon ? { iconLabel: customTrimmed } : {}),
@@ -157,8 +166,19 @@ export function OwnStatusDialog({
       onClose();
     } catch (cause) {
       setError(readableProfileError(cause));
+      setPublishUncertain(isUncertainStatusPublishError(cause));
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function refreshStatus() {
+    if (!onRefresh || busy) return;
+    setRefreshingStatus(true);
+    try {
+      await onRefresh();
+    } finally {
+      setRefreshingStatus(false);
     }
   }
 
@@ -166,6 +186,7 @@ export function OwnStatusDialog({
     setPickerOpen(false);
     setClearing(true);
     setError("");
+    setPublishUncertain(false);
     try {
       await onClear();
       onClose();
@@ -282,6 +303,7 @@ export function OwnStatusDialog({
               labelIds={visibilityLabels}
               open={pickerOpen}
               disabled={busy}
+              placeholderLabel={t("me.statusAudienceChoose")}
               onToggle={() => setPickerOpen((open) => !open)}
             />
           </div>
@@ -313,7 +335,13 @@ export function OwnStatusDialog({
 
           <div className={`own-status-audience-preview${needsAudience ? " is-warning" : ""}`} role="status">
             <AudienceIcon size={15} strokeWidth={1.85} aria-hidden="true" />
-            <span>{needsAudience ? t("me.statusAudienceNeedSelection") : t("me.statusAudienceBanner", { audience: audienceSummary })}</span>
+            <span>
+              {visibilityKind === null
+                ? t("me.statusAudienceNeedChoice")
+                : needsAudience
+                  ? t("me.statusAudienceNeedSelection")
+                  : t("me.statusAudienceBanner", { audience: audienceSummary })}
+            </span>
           </div>
         </div>
 
@@ -324,6 +352,11 @@ export function OwnStatusDialog({
             {!catalog && !loadingIcons && (
               <button type="button" className="me-row-link" onClick={loadIcons}>
                 {t("me.retry")}
+              </button>
+            )}
+            {publishUncertain && onRefresh && (
+              <button type="button" className="me-row-link" disabled={busy} onClick={() => void refreshStatus()}>
+                {t("me.statusRefresh")}
               </button>
             )}
           </div>
