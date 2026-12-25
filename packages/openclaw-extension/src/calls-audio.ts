@@ -58,6 +58,7 @@ export class CallPcmOutput {
   private readonly continuous: boolean;
   private readonly onResponseOverflow?: () => void;
   private readonly diagnostic?: (line: string) => void;
+  private readonly onReplyAudioSent?: (bytes: number) => void;
   constructor(
     media: Pick<NativeCallMediaClient, "sendPcm" | "tracks">,
     format: CallAudioFormat,
@@ -65,7 +66,12 @@ export class CallPcmOutput {
     clearRemote: () => Promise<unknown>,
     failed: (error?: unknown) => void,
     trace?: CallAudioTrace,
-    options?: { continuous?: boolean; onResponseOverflow?: () => void; diagnostic?: (line: string) => void },
+    options?: {
+      continuous?: boolean;
+      onResponseOverflow?: () => void;
+      diagnostic?: (line: string) => void;
+      onReplyAudioSent?: (bytes: number) => void;
+    },
   ) {
     if (format.channels !== 1 || format.frameMs !== 20 || ![8000, 12000, 16000, 24000, 48000].includes(format.sampleRate))
       throw Error("Calling PCM format unsupported");
@@ -78,6 +84,7 @@ export class CallPcmOutput {
     this.continuous = options?.continuous === true;
     this.onResponseOverflow = options?.onResponseOverflow;
     this.diagnostic = options?.diagnostic;
+    this.onReplyAudioSent = options?.onReplyAudioSent;
     this.bytesPerMs = (format.sampleRate * 2) / 1000;
     this.frameBytes = this.bytesPerMs * format.frameMs;
     const capacityMs = this.continuous ? MAX_CONTINUOUS_BACKLOG_MS : MAX_RESPONSE_BACKLOG_MS;
@@ -297,6 +304,13 @@ export class CallPcmOutput {
       this.submittedUntilMs = playoutStart + slotBytes / this.bytesPerMs;
       const leadAfterSubmit = this.submittedUntilMs - started;
       this.media.sendPcm(samples, generation);
+      if (bytes > 0 && this.onReplyAudioSent) {
+        try {
+          this.onReplyAudioSent(bytes);
+        } catch {
+          /* Diagnostics cannot affect audio. */
+        }
+      }
       this.trace?.add("daemonOutputChunks");
       this.trace?.add("daemonOutputSamples", samples.length);
       this.trace?.add("outputSilenceSamples", (slotBytes - bytes) / 2);
