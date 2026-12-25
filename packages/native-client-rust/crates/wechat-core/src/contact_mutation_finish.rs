@@ -1,6 +1,7 @@
 //! Finishing a contact mutation: reading WeChat's sealed reply, saving the
 //! result, and settling operations that wait for contact sync.
 use super::*;
+use wechat_protocol::byp_sync::is_clawbot_chat;
 
 /// The `profileProjection` (and `relationship`) an operation reports while it
 /// waits for a contact record to show its outcome.
@@ -289,6 +290,10 @@ impl Core {
                 op.result["setting"] = json!(flag);
                 op.result["on"] = json!(on);
                 op.result["changed"] = json!(attempt.rpc.is_some());
+                if is_clawbot_chat(username) {
+                    let time = receipts.time.context(codes::CONTACT_RECEIPT_TIME_MISSING)?;
+                    return self.project_clawbot_flag(account, id, username, *flag, *on, time);
+                }
                 // WeChat holds an ordinary star or block now, whether it
                 // accepted the write or already had it: save it. A WeCom
                 // contact's waits for sync.

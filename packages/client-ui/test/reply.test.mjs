@@ -30,6 +30,7 @@ test("reply eligibility matches native supported types and preserves full unsign
   ])
     assert.equal(canReply({ ...message, ...change }), false);
   assert.equal(canReply({ ...message, direction: "outgoing" }), true);
+  assert.equal(canReply({ ...message, threadId: "bot@weclaw" }), false);
   assert.equal(canReply({ ...message, type: 48, location: { latitude: 1, longitude: 2, name: "Park" } }), true);
   assert.equal(canReply({ ...message, type: 42, body: "[Shared contact]\nMei" }), true);
   assert.equal(

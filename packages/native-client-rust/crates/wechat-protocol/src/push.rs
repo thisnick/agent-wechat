@@ -48,6 +48,17 @@ const RELIABLE_NOTIFY_COMMAND: u32 = 356;
 /// ReliableNotify action code whose biz bitmask starts at biz 0. Action 12's
 /// starts at biz 64, so it never names either contact stream.
 const RELIABLE_NOTIFY_ACTION: u64 = 11;
+/// ReliableNotify action that announces work on the `bypsync` streams. Field 1
+/// of its data repeats, once per selector.
+const BYP_NOTIFY_ACTION: u64 = 2;
+/// The `command` reported for an action-2 notice that names the ClawBot
+/// selector. It is not a wire command number.
+const CLAWBOT_NOTICE: u32 = 356_002;
+/// The `command` reported for a ReliableNotify whose biz bitmask has bit 30: a
+/// ClawBot contact record changed. It is not a wire command number.
+const CLAWBOT_CONTACT_NOTICE: u32 = 356_030;
+/// ReliableNotify biz 30, ClawBot contacts, as a bit of the action-11 mask.
+const CLAWBOT_CONTACT_RELIABLE_BIZ: u64 = 1 << 30;
 /// ReliableNotify biz 7, per-contact typing ticket sync, as a bit of the action-11 mask.
 const TYPING_TICKET_RELIABLE_BIZ: u64 = 1 << 7;
 /// ReliableNotify biz 11, the contact drain, as a bit of the action-11 mask.
@@ -91,6 +102,17 @@ impl Notification {
         self.command == TYPING_TICKET_NOTICE
     }
 
+    /// True for a [`CLAWBOT_NOTICE`]: read the ClawBot stream (CGI 3673).
+    pub fn is_clawbot_notice(&self) -> bool {
+        self.command == CLAWBOT_NOTICE
+    }
+
+    /// True for a [`CLAWBOT_CONTACT_NOTICE`]: read the contact records of the
+    /// ClawBot chats again (CGI 15915).
+    pub fn is_clawbot_contact_notice(&self) -> bool {
+        self.command == CLAWBOT_CONTACT_NOTICE
+    }
+
     /// True for an [`OPENIM_CONTACT_NOTICE`]: run CGI 15031 with scene 3 and
     /// this notification's `selector` as the notify sequence.
     pub fn is_openim_contact_notice(&self) -> bool {
@@ -122,6 +144,22 @@ fn reliable_notices(packet: &Longlink) -> Result<Vec<Notification>> {
         "Contact hint exceeds limit"
     );
     let fields = p::decode(&packet.payload)?;
+    if p::scalar(&fields, 2)? == BYP_NOTIFY_ACTION {
+        let wanted = match p::optional_data(&fields, 3)? {
+            Some(raw) => p::decode(raw)?.iter().any(|field| {
+                field.number == 1
+                    && matches!(field.value, p::Value::Varint(selector) if selector == u64::from(crate::byp_sync::CLAWBOT_SELECTOR))
+            }),
+            None => false,
+        };
+        return Ok(wanted
+            .then_some(Notification {
+                command: CLAWBOT_NOTICE,
+                selector: crate::byp_sync::CLAWBOT_SELECTOR,
+            })
+            .into_iter()
+            .collect());
+    }
     if p::scalar(&fields, 2)? != RELIABLE_NOTIFY_ACTION {
         return Ok(Vec::new());
     }
@@ -144,6 +182,7 @@ fn reliable_notices(packet: &Longlink) -> Result<Vec<Notification>> {
         (TYPING_TICKET_RELIABLE_BIZ, TYPING_TICKET_NOTICE),
         (CONTACT_RELIABLE_BIZ, RELIABLE_NOTIFY_COMMAND),
         (OPENIM_RELIABLE_BIZ, OPENIM_CONTACT_NOTICE),
+        (CLAWBOT_CONTACT_RELIABLE_BIZ, CLAWBOT_CONTACT_NOTICE),
     ];
     Ok(streams
         .into_iter()
@@ -561,6 +600,23 @@ mod tests {
         assert_eq!((messages.command, messages.selector), (24, 2));
         assert!(!messages.is_favorites_notice());
     }
+    #[test]
+    fn an_action_2_notice_asks_for_clawbot_sync_only_for_its_selector() {
+        let found = notifications(&reliable("10021a020818")).unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(found[0].is_clawbot_notice() && found[0].selector == 24);
+        assert!(!found[0].is_contact_notice() && !found[0].requests_message_sync());
+        assert!(notifications(&reliable("10021a020817")).unwrap().is_empty());
+        assert!(notifications(&reliable("10031a020818")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_action_11_mask_with_bit_30_asks_for_clawbot_contacts() {
+        let found = notifications(&reliable("100b1a06088080808004")).unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(found[0].is_clawbot_contact_notice() && !found[0].is_contact_notice());
+    }
+
     /// A longlink 356 from hand-written hex.
     fn reliable(payload: &str) -> Longlink {
         Longlink {

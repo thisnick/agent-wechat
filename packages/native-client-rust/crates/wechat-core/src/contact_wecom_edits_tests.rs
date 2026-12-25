@@ -430,7 +430,7 @@ fn the_thread_routes_pin_and_mute_wecom_chats_as_contact_edits() {
         pinned: true,
     };
     assert!(matches!(
-        wecom_chat_setting(&pin),
+        contact_chat_setting(&pin),
         Some(ContactMutation::SetContactFlag {
             flag: ContactFlag::Pin,
             on: true,
@@ -442,7 +442,7 @@ fn the_thread_routes_pin_and_mute_wecom_chats_as_contact_edits() {
         muted: false,
     };
     assert!(matches!(
-        wecom_chat_setting(&mute),
+        contact_chat_setting(&mute),
         Some(ContactMutation::SetContactFlag {
             flag: ContactFlag::Mute,
             on: false,
@@ -453,7 +453,7 @@ fn the_thread_routes_pin_and_mute_wecom_chats_as_contact_edits() {
         thread_id: "peer".into(),
         pinned: true,
     };
-    assert!(wecom_chat_setting(&ordinary).is_none());
+    assert!(contact_chat_setting(&ordinary).is_none());
 }
 
 #[tokio::test]

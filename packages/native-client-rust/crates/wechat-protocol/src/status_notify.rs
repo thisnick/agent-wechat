@@ -11,6 +11,8 @@ pub(crate) const PATH: &str = "/cgi-bin/micromsg-bin/statusnotify";
 const CODE_READ_SESSION: u64 = 1;
 const CODE_FUNCTION: u64 = 7;
 const CODE_MARK_UNREAD: u64 = 13;
+/// Takes a ClawBot chat's unread mark away.
+const CODE_CLEAR_UNREAD: u64 = 14;
 const FUNCTION_LAST_MESSAGE: &[u8] = b"lastMessage";
 const FUNCTION_MOMENTS_UNREAD_MSG_STATUS: &[u8] = b"MomentsUnreadMsgStatus";
 
@@ -107,20 +109,46 @@ fn encode_request(
     p::message(&fields)
 }
 
-pub(crate) fn request(
-    state: &AccountState,
-    notification: &SessionReadNotification,
-) -> Result<Vec<u8>> {
+/// The argument of `lastMessage`: the last message read.
+fn last_message_argument(notification: &SessionReadNotification) -> Result<Vec<u8>> {
     let id = notification.last_message_server_id.parse::<u64>();
     ensure!(
         id.is_ok_and(|id| id != 0 && id.to_string() == notification.last_message_server_id)
             && notification.last_message_create_time != 0,
         "Invalid read notification boundary"
     );
-    let argument = serde_json::to_vec(&serde_json::json!({
+    Ok(serde_json::to_vec(&serde_json::json!({
         "messageSvrId": notification.last_message_server_id,
         "MsgCreateTime": notification.last_message_create_time.to_string(),
-    }))?;
+    }))?)
+}
+
+/// The status a ClawBot chat's read notice carries inside its message: the
+/// code in field 2 and the function in field 3.
+pub(crate) fn read_status(notification: &SessionReadNotification) -> Result<Vec<u8>> {
+    let argument = last_message_argument(notification)?;
+    let function = [p::bytes(1, FUNCTION_LAST_MESSAGE), p::bytes(2, &argument)];
+    p::message(&[
+        p::uint(2, CODE_READ_SESSION),
+        p::bytes(3, &p::message(&function)?),
+    ])
+}
+
+/// The status a ClawBot chat's mark carries inside its message, which has no
+/// function.
+pub(crate) fn mark_status(mark: SessionMark) -> Result<Vec<u8>> {
+    let code = match mark {
+        SessionMark::Read => CODE_CLEAR_UNREAD,
+        SessionMark::Unread => CODE_MARK_UNREAD,
+    };
+    p::message(&[p::uint(2, code)])
+}
+
+pub(crate) fn request(
+    state: &AccountState,
+    notification: &SessionReadNotification,
+) -> Result<Vec<u8>> {
+    let argument = last_message_argument(notification)?;
     encode_request(
         state,
         CODE_READ_SESSION,

@@ -291,6 +291,11 @@ fn preview_in(message: &Value, language: &str) -> Option<String> {
             label("previewServiceNotification")
         }
         MSG_TYPE_APP => match message["appMessageType"].as_u64() {
+            // A text without a type of its own, as ClawBot sends its replies.
+            Some(1) => message["body"]
+                .as_str()
+                .filter(|body| !body.trim().is_empty())
+                .map_or_else(|| label("previewAttachment"), str::to_owned),
             Some(5) => label("previewSharedLink"),
             Some(6) => label("previewFile"),
             _ => label("previewAttachment"),
@@ -396,7 +401,11 @@ fn notification_heading_in(
     if let Some((Some(card_title), _)) = service_notification_card(message) {
         return (card_title, None);
     }
-    let fallback = if is_reminders_thread(message) {
+    // A ClawBot without a name of its own comes with its ID instead.
+    let bot = thread["id"].as_str().filter(|id| clawbot(id));
+    let fallback = if bot.is_some() {
+        crate::i18n::text_in(language, "clawBot")
+    } else if is_reminders_thread(message) {
         crate::i18n::text_in(language, "reminderNotification")
     } else if is_service_notification_thread(message) {
         crate::i18n::text_in(language, "serviceNotification")
@@ -405,7 +414,7 @@ fn notification_heading_in(
     };
     let name: String = thread["displayName"]
         .as_str()
-        .filter(|name| !name.trim().is_empty())
+        .filter(|name| !name.trim().is_empty() && Some(*name) != bot)
         .unwrap_or(&fallback)
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -466,11 +475,15 @@ fn notification_target_for_message(
         delivery_message_id,
     )
 }
+/// Whether this is a WeChat ClawBot chat.
+fn clawbot(thread: &str) -> bool {
+    thread.ends_with("@weclaw")
+}
 fn thread_muted_for_alert(thread: &Value, thread_id: &str) -> bool {
-    if is_reminder_or_service_thread(thread_id) {
+    if is_reminder_or_service_thread(thread_id) || clawbot(thread_id) {
         // Built-in reminder and service-notification threads are unfollowed system
         // accounts whose normal profile row reports `muted: null`; suppress only
-        // when explicitly muted.
+        // when explicitly muted. A ClawBot may have no contact record yet either.
         thread["muted"].as_bool() == Some(true)
     } else {
         thread["muted"].as_bool() != Some(false)
@@ -1289,11 +1302,11 @@ fn reply_request(request_id: &str, payload: &Payload, text: &str) -> Option<(Str
         return None;
     }
     let key = format!("desktop-reply-{:x}", Sha256::digest(request_id.as_bytes()));
-    let body = serde_json::json!({
-        "threadId": payload.target.thread_id,
-        "text": text,
-        "quote": { "messageId": message_id, "serverId": server_id },
-    });
+    let mut body = serde_json::json!({ "threadId": payload.target.thread_id, "text": text });
+    // A ClawBot takes no quotes, so it gets the text alone.
+    if !clawbot(&payload.target.thread_id) {
+        body["quote"] = serde_json::json!({ "messageId": message_id, "serverId": server_id });
+    }
     Some((key, body))
 }
 /// Sends a reply typed into an alert as a quote of the alert's message. Returns

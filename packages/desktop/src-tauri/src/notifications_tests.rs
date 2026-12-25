@@ -934,3 +934,41 @@ fn invalid_or_non_message_reminder_cards_fall_back_and_target_json_stays_compati
     .unwrap();
     assert_eq!(legacy.reminder_server_id, None);
 }
+
+#[test]
+fn a_clawbot_alerts_by_name_unless_it_is_muted() {
+    let target = notification_target("hub", "server", "me", "bot@weclaw", "m-1");
+    let thread = |muted: Value, name: &str| json!({ "id": "bot@weclaw", "muted": muted, "displayName": name });
+    let unnamed = thread(Value::Null, "bot@weclaw");
+    assert!(!muted_or_read(&unnamed, "bot@weclaw", None, &target, false));
+    assert!(muted_or_read(
+        &thread(json!(true), ""),
+        "bot@weclaw",
+        None,
+        &target,
+        false
+    ));
+    let title = |thread: &Value| notification_heading(thread, &json!({}), None).0;
+    assert_eq!(title(&unnamed), "WeChat ClawBot");
+    assert_eq!(title(&thread(Value::Null, "Helper")), "Helper");
+}
+
+/// ClawBot writes its replies as app messages of type 1, which hold only text.
+#[test]
+fn a_text_card_alerts_with_its_text() {
+    let card = |body: Value| json!({"direction":"incoming","type":49,"appMessageType":1,"threadId":"bot@weclaw","body":body});
+    assert_eq!(
+        preview(&card(json!("First line\nSecond line"))).as_deref(),
+        Some("First line Second line")
+    );
+    assert_eq!(preview(&card(Value::Null)).as_deref(), Some("Attachment"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_reply_to_a_clawbot_carries_no_quote() {
+    let mut payload = quoted(Some("73"), Some("m-1"));
+    payload.target.thread_id = "bot@weclaw".into();
+    let (_, body) = reply_request("hub|me|m-1", &payload, "Hi").unwrap();
+    assert_eq!(body, json!({ "threadId": "bot@weclaw", "text": "Hi" }));
+}

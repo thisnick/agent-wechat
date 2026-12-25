@@ -2,7 +2,11 @@
 use super::*;
 use crate::async_bridge::block_on;
 use wechat_error::codes;
+use wechat_protocol::byp_sync::is_clawbot_chat;
 use wechat_protocol::{AccountPersistence, AsyncAccountRequest, NativeClient};
+
+#[path = "native_clawbot.rs"]
+mod clawbot;
 
 pub(super) struct BoundUpstream {
     client: NativeClient,
@@ -694,9 +698,36 @@ impl crate::upstream::Upstream for BoundUpstream {
     }
     forward!(download_voice(server_id: u64, length: u32, offset: u32) -> wechat_protocol::VoiceChunk => download_voice_chunk);
     forward!(download_app_attach(request: &wechat_protocol::AppAttachRequest) -> wechat_protocol::AppAttachChunk => download_app_attach_chunk);
-    forward!(notify_read(request: &wechat_protocol::SessionReadNotification) -> wechat_protocol::SessionReadReply => notify_read_session);
+    fn notify_read(
+        &self,
+        state: &mut AccountState,
+        request: &wechat_protocol::SessionReadNotification,
+    ) -> Result<wechat_protocol::SessionReadReply> {
+        let clawbot = is_clawbot_chat(&request.peer_username);
+        mirror(&self.client, state, async |upstream| {
+            if clawbot {
+                upstream.notify_clawbot_read(request).await
+            } else {
+                upstream.notify_read_session(request).await
+            }
+        })
+    }
     forward!(sync_typing_tickets(synckey: u64, scene: u32) -> wechat_protocol::typing::TypingTicketSyncReply => sync_typing_tickets);
-    forward!(notify_session_mark(request: &wechat_protocol::SessionMarkNotification) -> wechat_protocol::SessionReadReply => notify_session_mark);
+    forward!(clawbot_sync(position: &[u8]) -> wechat_protocol::byp_sync::BypSyncPage => clawbot_sync);
+    fn notify_session_mark(
+        &self,
+        state: &mut AccountState,
+        request: &wechat_protocol::SessionMarkNotification,
+    ) -> Result<wechat_protocol::SessionReadReply> {
+        let clawbot = is_clawbot_chat(&request.peer_username);
+        mirror(&self.client, state, async |upstream| {
+            if clawbot {
+                upstream.notify_clawbot_mark(request).await
+            } else {
+                upstream.notify_session_mark(request).await
+            }
+        })
+    }
     forward!(notify_moment_notices_read(request: &wechat_protocol::MomentNoticesReadNotification) -> wechat_protocol::SessionReadReply => notify_moment_notices_read);
     forward!(send_share(destination: &str, client_id: &str, created_at: u32, content: &str) -> wechat_protocol::media_send::MediaSendResult => send_share);
     forward!(send_quote(destination: &str, client_id: &str, created_at: u32, content: &str, source: Option<&str>) -> wechat_protocol::media_send::MediaSendResult => send_quote);
@@ -761,6 +792,12 @@ impl crate::upstream::Upstream for BoundUpstream {
         client_message_id: u32,
         before_submit: crate::upstream::TextSendGuard,
     ) -> Result<wechat_protocol::TextSendResult> {
+        if is_clawbot_chat(destination) {
+            let id = client_message_id.to_string();
+            let message = wechat_protocol::byp_send::ClawBotMessage::Text(content.into());
+            let sent = self.send_clawbot(state, destination, &id, message, before_submit)?;
+            return Ok(sent.into());
+        }
         mirror(&self.client, state, async |request| {
             request
                 .send_text_guarded(
@@ -940,6 +977,9 @@ impl crate::upstream::Upstream for BoundUpstream {
         input: crate::upstream::media::MediaSubmission<'_>,
     ) -> Result<wechat_protocol::media_send::MediaSendResult> {
         use crate::upstream::media::MediaBody;
+        if is_clawbot_chat(input.destination) {
+            return self.submit_clawbot_media(state, input);
+        }
         let mut options = wechat_protocol::media_send::MediaSendOptions::new();
         if let Some(group) = input.group {
             options = options.with_group(group);
@@ -977,6 +1017,9 @@ impl crate::upstream::Upstream for BoundUpstream {
                         options,
                     )
                     .await
+            }
+            MediaBody::UploadedVoice { .. } => {
+                anyhow::bail!("Only a ClawBot chat takes an uploaded voice note")
             }
             MediaBody::Voice {
                 encoded,

@@ -56,6 +56,10 @@ pub(crate) mod message_results;
 #[path = "text_status.rs"]
 mod text_status;
 pub use message_results::{MessageResultProvider, MessageTranscript, TranscriptStatus};
+#[path = "clawbot_contacts.rs"]
+mod clawbot_contacts;
+#[path = "clawbot_sync.rs"]
+pub(crate) mod clawbot_sync;
 #[path = "message_translations.rs"]
 mod message_translations;
 #[path = "metadata.rs"]
@@ -255,6 +259,8 @@ pub struct CoreShared {
     pub(crate) account_wakers: Mutex<BTreeMap<String, Arc<tokio::sync::Notify>>>,
     /// Sessions a renewal produced that no request has been accepted on yet.
     pub(crate) renewed_sessions: Mutex<BTreeMap<String, session_auth::RenewedSession>>,
+    /// ClawBot syncs that failed or stopped at the page limit, still to be made up for.
+    clawbot_retries: Mutex<BTreeMap<String, clawbot_sync::Retry>>,
     /// Scheduled session renewal's interval and the requests it waits for.
     session_renewal: session_auth::SessionRenewal,
     pub(crate) computer_name: Mutex<String>,
@@ -519,6 +525,7 @@ impl Core {
                 typing_caches: Mutex::new(BTreeMap::new()),
                 account_wakers: Mutex::new(BTreeMap::new()),
                 renewed_sessions: Mutex::new(BTreeMap::new()),
+                clawbot_retries: Mutex::default(),
                 session_renewal: session_auth::SessionRenewal::new(),
                 computer_name: Mutex::new(Self::DEFAULT_COMPUTER_NAME.into()),
                 call_epochs: Mutex::new(BTreeMap::new()),
@@ -1677,6 +1684,10 @@ impl Core {
         {
             bail!("invalid send request");
         }
+        clawbot_sync::ensure_supported(
+            destination,
+            share.is_none() && !sealed_target && quote.is_none() && mentions.is_none(),
+        )?;
         let client_id =
             wechat_protocol::wire::client_message_id(format!("{account}:{key}").as_bytes()).max(1);
         let resolved_mentions = mentions

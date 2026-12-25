@@ -328,7 +328,7 @@ impl Upstream for Arc<ReplyTestUpstream> {
             MediaBody::Image(_) => "image",
             MediaBody::Video { .. } => "video",
             MediaBody::File { .. } => "file",
-            MediaBody::Voice { .. } => "voice",
+            MediaBody::Voice { .. } | MediaBody::UploadedVoice { .. } => "voice",
         };
         self.submissions.lock().unwrap().push(RecordedSubmission {
             destination: submission.destination.to_owned(),

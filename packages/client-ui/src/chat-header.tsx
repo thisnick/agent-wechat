@@ -1,3 +1,4 @@
+import { isClawBotChat } from "@agent-wechat/shared";
 import { currentLanguage, t } from "./i18n.ts";
 import type { Connection } from "./connection.ts";
 import type { Account, SessionState } from "./session.ts";
@@ -55,7 +56,9 @@ export function ChatHeader({
   setInChat: (text: string) => void;
 }) {
   const isGroup = Boolean(state.selected && (state.selected.endsWith("@chatroom") || isWeComGroupId(state.selected)));
-  const isDirectPerson = Boolean(state.selected && state.account && !isGroup && state.selected !== "filehelper" && state.selected !== account?.ownUsername);
+  const isDirectPerson = Boolean(
+    state.selected && state.account && !isGroup && !isClawBotChat(state.selected) && state.selected !== "filehelper" && state.selected !== account?.ownUsername,
+  );
   const directContact = isDirectPerson ? state.contacts.find((row) => row.id === state.selected) : undefined;
   const selectedThread = state.selected ? state.threads.find((thread) => thread.id === state.selected) : undefined;
   const wecom = isDirectPerson && isWeComContact({ id: state.selected, classification: directContact?.classification ?? selectedThread?.classification });

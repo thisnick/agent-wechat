@@ -5,6 +5,7 @@
 //! unpins it with a second request (`contact_wecom_fold.rs`). Labels aren't
 //! offered for WeCom contacts: Linux has no way to set them and stores none.
 use super::*;
+use wechat_protocol::byp_sync::is_clawbot_chat;
 use wechat_protocol::openim::{self, OpenImContactRecord, OpenImOplog};
 
 /// A contact setting kept as one `contact.flag` bit. A WeCom contact's is
@@ -57,9 +58,10 @@ impl ContactFlag {
     }
 }
 
-/// The contact request for pinning, muting or folding a WeCom (`@openim`)
-/// chat from the thread routes, or `None` for every other group route action.
-pub(in crate::runtime) fn wecom_chat_setting(
+/// The contact request for pinning, muting or folding a WeCom (`@openim`) or
+/// ClawBot (`@weclaw`) chat from the thread routes, or `None` for every other
+/// group route action.
+pub(in crate::runtime) fn contact_chat_setting(
     action: &wechat_protocol::GroupMutation,
 ) -> Option<ContactMutation> {
     use wechat_protocol::GroupMutation;
@@ -69,7 +71,8 @@ pub(in crate::runtime) fn wecom_chat_setting(
         GroupMutation::Fold { thread_id, folded } => (thread_id, ContactFlag::Fold, *folded),
         _ => return None,
     };
-    is_wecom(username).then(|| ContactMutation::SetContactFlag {
+    let own_service = is_wecom(username) || is_clawbot_chat(username);
+    own_service.then(|| ContactMutation::SetContactFlag {
         username: username.clone(),
         flag,
         on,

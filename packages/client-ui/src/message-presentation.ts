@@ -8,6 +8,9 @@ export function textMessageLink(message: NativeMessage) {
   return messagePresentation(message) === "text" && text && !/\s/.test(text) ? sharedLinkTarget(text) : null;
 }
 
+/** A shared text whose text the hub could not read, most likely because the message is too long. */
+export const textUnavailable = (message: NativeMessage) => message.type === 49 && message.appMessageType === 1 && !message.body?.trim();
+
 export function recallText(message: NativeMessage) {
   // The original author controls placement, not the wording of who recalled it.
   const replacement = message.recall?.replacementText;

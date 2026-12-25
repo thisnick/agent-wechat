@@ -1,4 +1,4 @@
-import type { NativeMessage, QuotePartialSelection, QuoteSendReference } from "@agent-wechat/shared";
+import { isClawBotChat, type NativeMessage, type QuotePartialSelection, type QuoteSendReference } from "@agent-wechat/shared";
 
 const utf8Encoder = new TextEncoder();
 
@@ -40,6 +40,7 @@ export function validQuoteReference(value: unknown): value is QuoteSendReference
 export function canReply(message: NativeMessage): boolean {
   return (
     !message.recall &&
+    !isClawBotChat(message.threadId) &&
     !!message.senderId &&
     ["incoming", "outgoing"].includes(message.direction ?? "") &&
     validQuoteReference({

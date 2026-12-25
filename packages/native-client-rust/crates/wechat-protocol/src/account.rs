@@ -950,6 +950,8 @@ pub(crate) use scoped::RequestScope;
 mod push;
 pub use push::AsyncPushConnection;
 
+#[path = "account_clawbot.rs"]
+mod clawbot;
 #[path = "account_groups.rs"]
 mod groups;
 #[path = "account_operations.rs"]

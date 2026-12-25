@@ -11,8 +11,9 @@ use super::*;
 use wechat_protocol::ContactMark;
 
 impl Core {
-    /// The request for one flag setting: a WeCom chat's pin, mute or fold
-    /// from the thread routes, or a contact's star or block.
+    /// The request for one flag setting: a WeCom chat's pin, mute or fold or a
+    /// ClawBot chat's pin or mute from the thread routes, or a contact's star
+    /// or block.
     pub(super) fn flag_rpc(
         &self,
         account: &str,
@@ -21,6 +22,9 @@ impl Core {
         on: bool,
         expected_version: Option<&str>,
     ) -> Result<Option<ContactRpc>> {
+        if wechat_protocol::byp_sync::is_clawbot_chat(username) {
+            return self.clawbot_flag_rpc(account, username, flag, on);
+        }
         match flag {
             ContactFlag::Pin | ContactFlag::Mute => {
                 self.wecom_flag_rpc(account, username, flag, on)

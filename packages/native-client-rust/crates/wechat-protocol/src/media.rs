@@ -290,6 +290,8 @@ pub enum MediaQuality {
     Video,
     File,
     LargeFile,
+    /// A voice note.
+    Voice,
 }
 impl MediaQuality {
     pub fn filetype(self) -> u32 {
@@ -300,6 +302,7 @@ impl MediaQuality {
             Self::Video => 4,
             Self::File => 5,
             Self::LargeFile => 7,
+            Self::Voice => 15,
         }
     }
 }
@@ -489,7 +492,8 @@ impl PreparedUpload {
                     MediaQuality::LargeFile,
                     MediaQuality::Original,
                     MediaQuality::Standard,
-                    MediaQuality::Video
+                    MediaQuality::Video,
+                    MediaQuality::Voice
                 ]
                 .contains(&kind),
             "Unsupported upload profile"

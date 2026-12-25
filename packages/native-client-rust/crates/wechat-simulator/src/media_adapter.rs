@@ -279,6 +279,9 @@ pub(super) fn submit(
             wechat_protocol::media_send::local_video_xml(upload, seconds)?,
             None,
         ),
+        MediaBody::UploadedVoice { .. } => {
+            anyhow::bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
+        }
         MediaBody::Voice {
             encoded,
             duration_ms,

@@ -115,6 +115,13 @@ impl Core {
             standard.as_ref().map(|source| source.byte_length),
             thumbnail.as_ref().map(|source| source.byte_length),
         )?;
+        // A larger file needs a reservation the ClawBot send service lacks.
+        crate::runtime::clawbot_sync::ensure_supported(
+            &request.thread_id,
+            request.quote.is_none()
+                && (request.kind != MediaKind::File
+                    || source.byte_length <= MAX_ORDINARY_SOURCE_BYTES as u64),
+        )?;
         let hash = media_request_hash(
             &request,
             &source.sha256,

@@ -914,6 +914,14 @@ pub trait Upstream: Send + Sync {
     ) -> Result<wechat_protocol::typing::TypingTicketSyncReply> {
         bail!(unavailable(self.kind()))
     }
+    /// Read the ClawBot page after `position` (CGI 3673, `bypsync`).
+    fn clawbot_sync(
+        &self,
+        _state: &mut AccountState,
+        _position: &[u8],
+    ) -> Result<wechat_protocol::byp_sync::BypSyncPage> {
+        bail!(unavailable(self.kind()))
+    }
     /// Direct typing delivery used by the local simulator without polling a long-link mailbox.
     fn send_typing_direct(
         &self,

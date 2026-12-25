@@ -1,3 +1,4 @@
+use super::clawbot_sync::{Retry, RETRY_AFTER};
 use super::openim_sync::OpenImTrigger;
 use super::*;
 use wechat_error::codes;
@@ -171,6 +172,8 @@ impl Core {
             )
             .await;
         self.openim_outcome(account, login)?;
+        let run = self.refresh_clawbot_contacts(account, &fence, false).await;
+        self.sync_outcome(crate::SyncWork::ClawBotSyncFailed, run)?;
         // A sign-out during the drains must not be announced as connected.
         self.check_not_signed_out(account, &fence)?;
         ready.store(true, Ordering::Release);
@@ -224,6 +227,8 @@ impl Core {
                     .on_push_heartbeat(account, result.0, &fence, &result.1)
                     .await?;
             }
+            self.retry_clawbot_sync(account, &fence, Some(Instant::now()))
+                .await?;
             let pieces = mailbox.clone();
             let result = blocking(move || {
                 let notification = poll_with_long_link(
@@ -264,6 +269,7 @@ impl Core {
                 .await;
             self.openim_outcome(account, run)?;
         }
+        self.retry_clawbot_sync(account, fence, None).await?;
         Ok(connection)
     }
     /// Act on one push notice: the contact or WeCom contact sync, WeCom
@@ -308,6 +314,12 @@ impl Core {
                 .run_openim_sync(account, fence, OpenImTrigger::Push)
                 .await;
             self.openim_outcome(account, run)?;
+        } else if notification.is_clawbot_notice() {
+            self.clawbot_sync_with(account, fence, Retry::Soon(Instant::now() + RETRY_AFTER))
+                .await?;
+        } else if notification.is_clawbot_contact_notice() {
+            let run = self.refresh_clawbot_contacts(account, fence, false).await;
+            self.sync_outcome(crate::SyncWork::ClawBotSyncFailed, run)?;
         } else if notification.is_typing_ticket_notice() {
             let _ = self
                 .refresh_typing_tickets_if_active(

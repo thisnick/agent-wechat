@@ -705,3 +705,31 @@ fn finish_media_send_records_service_code_on_rejection_and_keeps_native_receipt(
     assert_eq!(job2.state, "failed");
     assert!(job2.result.get("serviceCode").is_none());
 }
+
+/// A voice note for a ClawBot chat is uploaded before it is sent; one for any
+/// other chat travels in the send itself.
+#[test]
+fn only_a_clawbot_voice_note_is_uploaded_first() {
+    for (thread, uploads) in [("bot@weclaw", 1), ("peer", 0)] {
+        let (_dir, core, cdn, _starts, id) = media_send(MediaKind::File, None);
+        let row = core.store.media_job("one", &id).unwrap();
+        let sealed = core
+            .vault
+            .open_record("one", &format!("media-job:{id}"), &row.payload)
+            .unwrap();
+        let mut plan: SendPlan = serde_json::from_slice(&sealed).unwrap();
+        plan.request.kind = MediaKind::Voice;
+        plan.request.thread_id = thread.into();
+        plan.voice.push(VoicePart {
+            client_id: "note".into(),
+            encoded: b"\x02#!SILK_V3 synthetic".to_vec(),
+            duration_ms: 1000,
+            status: send::VOICE_NOTE_PREPARED.into(),
+            server_id: None,
+        });
+        core.save_send_plan("one", &id, &plan).unwrap();
+        core.perform_media_send("one", &id).unwrap();
+        assert_eq!(cdn.uploads.load(Ordering::SeqCst), uploads, "{thread}");
+        assert_eq!(cdn.sent.lock().unwrap().len(), 1, "{thread}");
+    }
+}
