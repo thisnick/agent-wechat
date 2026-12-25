@@ -296,22 +296,40 @@ test("wechat_text_status rejects mid-turn authority revocation and account confi
   await assert.rejects(drifted.run({ action: "get" }), /configuration changed/i);
 });
 
-test("wechat_text_status enforces Claude CLI stored-session privacy differently for reads vs changes", async () => {
+test("wechat_text_status enforces Claude CLI stored-session privacy without sync reads on async hosts", async () => {
+  const ownerDelivery = { channel: "agent-wechat", to: "wechat:wxid_owner", accountId: "default" };
   const ownerChat = {
     sessionId: "s1",
     chatType: "direct",
-    delivery: { kind: "external", context: { channel: "agent-wechat", to: "wechat:wxid_owner", accountId: "default" } },
+    delivery: { kind: "external", context: ownerDelivery },
   };
-  const makeCli = () => {
-    let stored: Record<string, unknown> = ownerChat;
+  const makeCli = (
+    extra: Record<string, unknown> = {},
+    initialStored: Record<string, unknown> | null = ownerChat,
+    mode: "async-only" | "both" | "sync-only" = "async-only",
+  ) => {
+    let stored: Record<string, unknown> | null = initialStored;
     let reads = 0;
+    let syncReads = 0;
     const sessions = {
       resolveStorePath: () => "/private/store",
-      getSessionEntry: () => stored,
-      getSessionEntryAsync: async () => {
-        reads += 1;
-        return stored;
-      },
+      ...(mode !== "async-only"
+        ? {
+            getSessionEntry: () => {
+              syncReads += 1;
+              if (mode === "both") throw Error("deprecated sync getSessionEntry must not be called when getSessionEntryAsync exists");
+              return stored;
+            },
+          }
+        : {}),
+      ...(mode !== "sync-only"
+        ? {
+            getSessionEntryAsync: async () => {
+              reads += 1;
+              return stored;
+            },
+          }
+        : {}),
     } as unknown as OwnerSessionReader;
     const routing = {
       resolveAgentRoute: (input: { channel: string; peer?: { id: string } }) => ({
@@ -328,6 +346,8 @@ test("wechat_text_status enforces Claude CLI stored-session privacy differently 
         sessionKey: "agent:main:agent-wechat:direct:wxid_owner",
         sessionId: "s1",
         requesterSenderId: "wxid_owner",
+        deliveryContext: ownerDelivery,
+        ...extra,
       },
       { sessions, routing },
     );
@@ -337,10 +357,54 @@ test("wechat_text_status enforces Claude CLI stored-session privacy differently 
         stored = { ...ownerChat, chatType: "group" };
       },
       getReads: () => reads,
+      getSyncReads: () => syncReads,
     };
   };
 
-  // Mutation (`set`) warns that a change may already have been made.
+  // Hidden from non-owners, group chats, background runs, and internal provenance on async hosts.
+  for (const extra of [
+    { senderIsOwner: false },
+    { sessionKey: "agent:main:agent-wechat:group:1@chatroom", deliveryContext: { channel: "agent-wechat", to: "channel:1@chatroom", accountId: "default" } },
+    { backgroundRun: { sourceSessionKey: "agent:main:main" } },
+    { inputProvenance: { kind: "internal_system" } },
+    { inputProvenance: { kind: "inter_session" } },
+  ]) {
+    const hidden = makeCli(extra, ownerChat, "both");
+    assert.equal(hidden.f.tools.length, 0, JSON.stringify(extra));
+    assert.equal(hidden.getSyncReads(), 0);
+  }
+
+  // Every text-status read and change action is refused before any daemon request when the stored session is invalid.
+  const allActions: Array<Record<string, unknown>> = [
+    { action: "get" },
+    { action: "icons" },
+    { action: "set", iconId: "1011", text: "test", visibility: "only_me", idempotencyKey: "k-refuse" },
+    { action: "clear" },
+  ];
+  for (const [label, stored] of [
+    ["reset or stale", { ...ownerChat, sessionId: "s0" }],
+    ["missing", null],
+    ["spawned", { ...ownerChat, spawnedBy: "agent:main:main" }],
+    ["non-direct", { ...ownerChat, chatType: "group" }],
+    ["internal", { ...ownerChat, delivery: { kind: "internal" } }],
+  ] as const) {
+    const c = makeCli({}, stored, "both");
+    assert.equal(c.f.tools.length, 1, label);
+    for (const input of allActions) {
+      await assert.rejects(c.f.run(input), /private OpenClaw owner session is required/i, `${label} ${String(input.action)}`);
+    }
+    assert.equal(c.f.calls.length, 0, `${label}: no daemon calls`);
+    assert.equal(c.f.hostStarts.count, 0, `${label}: refused before host start`);
+    assert.equal(c.getSyncReads(), 0);
+  }
+
+  // Older host without getSessionEntryAsync keeps sync visibility.
+  const legacy = makeCli({ deliveryContext: undefined }, ownerChat, "sync-only");
+  assert.equal(legacy.f.tools.length, 1);
+  assert.equal(legacy.getSyncReads(), 1);
+  assert.equal(makeCli({ deliveryContext: undefined }, null, "sync-only").f.tools.length, 0);
+
+  // Mutation (`set`) warns that a change may already have been made (sync method absent).
   const setCase = makeCli();
   setCase.f.after(setCase.corrupt);
   await assert.rejects(

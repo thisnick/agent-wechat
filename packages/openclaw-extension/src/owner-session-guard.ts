@@ -13,29 +13,30 @@ export type OwnerRouteResolver = Pick<PluginRuntime["channel"]["routing"], "reso
 type StoredSession = Awaited<ReturnType<SessionEntryReadAsync>>;
 
 const PER_PERSON_DM_SCOPES = new Set(["per-peer", "per-channel-peer", "per-account-channel-peer"]);
+const INTERNAL_DELIVERY_CHANNELS = new Set(["webchat", "heartbeat", "cron", "webhook", "voice", "sessions_send"]);
+
+type DeliveryRoute = {
+  channel?: string;
+  to?: string;
+  accountId?: string;
+  threadId?: string | number;
+};
 
 /**
- * The owner's own chat, judged from the stored session as OpenClaw judges an
- * owner-private memory audience (a root `direct` session of this incarnation),
- * plus: its external delivery route goes back to the requester (a WeChat route on
- * the plugin's account), and OpenClaw's router gives this requester exactly this
- * session under a per-person DM scope. Cron and `main` sessions route nowhere
- * external, and a session shared with others is not the requester's own.
+ * Shared route check: an external, non-threaded direct route back to the
+ * requester (on this plugin's account for `agent-wechat`), routed by OpenClaw
+ * to this exact agent and session under a per-person DM scope.
  */
-function isOwnerChatSession(
-  entry: StoredSession,
+function isOwnerDirectRoute(
+  route: DeliveryRoute | undefined,
   context: OpenClawPluginToolContext,
   owner: { cfg: unknown; accountId: string; routing?: OwnerRouteResolver },
 ): boolean {
   const sender = context.requesterSenderId;
-  const route = entry?.delivery?.kind === "external" ? entry.delivery.context : undefined;
   if (
-    !entry ||
     !sender ||
-    entry.sessionId !== context.sessionId ||
-    entry.chatType !== "direct" ||
-    entry.spawnedBy !== undefined ||
-    !route?.channel ||
+    !route?.channel?.trim() ||
+    INTERNAL_DELIVERY_CHANNELS.has(route.channel.trim().toLowerCase()) ||
     route.threadId !== undefined ||
     (route.channel === "agent-wechat" && (route.accountId ?? "default") !== owner.accountId) ||
     ![sender, `${route.channel}:${sender}`, ...(route.channel === "agent-wechat" ? [`wechat:${sender}`] : [])].includes(route.to ?? "")
@@ -52,6 +53,38 @@ function isOwnerChatSession(
   } catch {
     return false;
   }
+}
+
+/**
+ * The owner's own chat, judged from the stored session as OpenClaw judges an
+ * owner-private memory audience (a root `direct` session of this incarnation),
+ * plus the external direct-route check in `isOwnerDirectRoute`. Cron and `main`
+ * sessions route nowhere external, and a session shared with others is not the
+ * requester's own.
+ */
+function isOwnerChatSession(
+  entry: StoredSession,
+  context: OpenClawPluginToolContext,
+  owner: { cfg: unknown; accountId: string; routing?: OwnerRouteResolver },
+): boolean {
+  const route = entry?.delivery?.kind === "external" ? entry.delivery.context : undefined;
+  if (!entry || entry.sessionId !== context.sessionId || entry.chatType !== "direct" || entry.spawnedBy !== undefined) return false;
+  return isOwnerDirectRoute(route, context, owner);
+}
+
+/**
+ * Context-only visibility check for hosts with `getSessionEntryAsync`: verifies
+ * a direct external delivery route to the requester under a per-person DM scope,
+ * excluding background runs and non-external input provenance.
+ */
+function isOwnerChatContext(context: OpenClawPluginToolContext, owner: { cfg: unknown; accountId: string; routing?: OwnerRouteResolver }): boolean {
+  if (
+    context.backgroundRun !== undefined ||
+    (context.inputProvenance !== undefined && context.inputProvenance.kind !== "external_user") ||
+    (context.messageChannel !== undefined && INTERNAL_DELIVERY_CHANNELS.has(context.messageChannel.trim().toLowerCase()))
+  )
+    return false;
+  return isOwnerDirectRoute(context.deliveryContext, context, owner);
 }
 
 export type OwnerSessionGate = {
@@ -107,12 +140,26 @@ export function createOwnerSessionGate(
       accountId: selected.accountId,
       routing: dependencies.routing,
     });
-  // Whether the model sees the tools needs an answer now, so it uses the
-  // synchronous read; without one the tools stay hidden. Each call decides with a
-  // fresh asynchronous read before its effect and again before its result.
+  // Whether the model sees the tools needs a synchronous answer. Hosts with
+  // `getSessionEntryAsync` (OpenClaw 2026.12.20+) check the synchronous tool
+  // context instead of calling the deprecated sync `getSessionEntry` (removed
+  // after 2026-12-31), so the tools may be listed in a few extra owner
+  // sessions (reset/stale, missing, spawned, non-direct, internal) where every
+  // call is refused. Older hosts without the async reader keep the sync
+  // stored-session read. Every call still enforces the full stored-session
+  // check asynchronously before its effect and again before its result.
   const readOwnerChatNow = () => {
+    const sessions = dependencies.sessions;
+    if (!sessions || typeof sessions.resolveStorePath !== "function") return false;
+    if (typeof sessions.getSessionEntryAsync === "function") {
+      return isOwnerChatContext(context, {
+        cfg: currentConfig(),
+        accountId: selected.accountId,
+        routing: dependencies.routing,
+      });
+    }
     try {
-      return ownerChat(dependencies.sessions?.getSessionEntry?.(sessionQuery()));
+      return ownerChat(sessions.getSessionEntry?.(sessionQuery()));
     } catch {
       return false;
     }
