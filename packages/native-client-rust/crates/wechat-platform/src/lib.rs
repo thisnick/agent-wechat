@@ -227,11 +227,21 @@ pub fn protect_path(path: &Path, directory: bool) -> io::Result<()> {
 pub fn private_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
+        use std::os::unix::fs::PermissionsExt;
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(path)?;
+        // A directory that already exists keeps whatever mode it has. Tighten
+        // it instead of refusing to use it: an older build or the system can
+        // leave a directory this user owns with group or other access, and
+        // failing here blocks every upload, download and payload read beneath
+        // it until someone chmods the tree by hand.
+        let metadata = std::fs::symlink_metadata(path)?;
+        if metadata.is_dir() && metadata.mode() & 0o077 != 0 {
+            protect_path(path, true)?;
+        }
     }
     #[cfg(windows)]
     windows::create_dir(path)?;
@@ -554,5 +564,21 @@ mod tests {
             .read(true)
             .open(temp.path().join("link"))
             .is_err());
+    }
+    #[test]
+    #[cfg(unix)]
+    fn an_existing_public_directory_is_tightened_instead_of_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("media");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!private_path(&path).unwrap());
+        private_dir(&path).unwrap();
+        assert!(private_path(&path).unwrap());
+        assert_eq!(
+            std::fs::symlink_metadata(&path).unwrap().mode() & 0o777,
+            0o700
+        );
     }
 }
